@@ -121,7 +121,7 @@ impl Command for Health {
                 None => None,
             }
         };
-        let (usage, errors, roles, speed, found, said, completion, mood) = futures::join!(
+        let (usage, errors, roles, speed, found, said, completion, mood, ai) = futures::join!(
             read::usage(q, &p.id, &src, &f, &key, feature.success.as_deref()),
             read::errors(q, &p.id, &src, &f, &key, &paths),
             read::roles(q, &p.id, &src, &f, &key),
@@ -141,6 +141,8 @@ impl Command for Health {
             completion,
             // How people feel on its pages (#1120): said, never weighed.
             crate::mood_score::feature(q, &p.id, &src, &f, &key, DAYS),
+            // What becomes of its AI answers (#1101): said, never weighed.
+            crate::ai_outcomes::outcomes(q, &p.id, Some(&map), &f, Some(key.as_str()), DAYS),
         );
         let (mut pages, speed) = speed.unwrap_or_else(|_| {
             unread.push(Unread::Speed);
@@ -227,6 +229,7 @@ impl Command for Health {
             completion,
             targets: feature.targets,
             mood: mood.ok().flatten(),
+            ai: ai.ok().and_then(|r| r.features.into_iter().next()),
         };
         Ok(feature_health::judge(&key, &feature.name, &env, m))
     }

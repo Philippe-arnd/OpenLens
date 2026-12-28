@@ -50,6 +50,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "feature_relations",
     "feedback",
     "searches",
+    "ai_outcomes",
     "set_flag",
     "update_flag",
     "flags",

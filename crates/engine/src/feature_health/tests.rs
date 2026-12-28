@@ -46,6 +46,7 @@ fn fine() -> Measures {
         completion: None,
         targets: openlens_featuremap::Targets::default(),
         mood: None,
+        ai: None,
     }
 }
 

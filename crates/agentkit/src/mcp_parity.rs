@@ -134,6 +134,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("feedback.list", "feedback"),
     // Searches with no result and help asked for (#1104).
     ("searches.list", "searches"),
+    // What becomes of the AI features' answers (#1101).
+    ("ai.outcomes", "ai_outcomes"),
     // Account health (#719).
     ("accounts.list", "accounts"),
     // API tokens and their owners (#807, D-127).

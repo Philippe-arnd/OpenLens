@@ -67,6 +67,24 @@ func TestBatchesAndFlags(t *testing.T) {
 	}
 }
 
+func TestAIOutcomeCarriesLabelsAndItsSession(t *testing.T) {
+	ol, err := New(Config{Host: "http://127.0.0.1:9", Key: "pk_t", Timeout: time.Second, FlushInterval: time.Minute, OnError: func(error) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ol.AIOutcome("u1", "summary", "edited", AIAnswer{PromptVersion: "v2", SessionID: "s-1"})
+	ol.mu.Lock()
+	ev := ol.queue[0]
+	ol.mu.Unlock()
+	if ev.Event != "$ai_outcome" || ev.SessionID != "s-1" || ev.Properties["$outcome"] != "edited" || ev.Properties["$prompt_version"] != "v2" {
+		t.Fatalf("event %v", ev)
+	}
+	if _, ok := ev.Properties["$model"]; ok {
+		t.Fatal("no model was given")
+	}
+	ol.Shutdown()
+}
+
 func TestNeverPanicsWhenDown(t *testing.T) {
 	var errs []error
 	var mu sync.Mutex

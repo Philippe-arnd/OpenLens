@@ -108,6 +108,16 @@ Any SDK or app that sends route stats can send the trace filter; it must compute
 
 Use the same `distinct_id` as the browser SDK's `identify()`, so server and browser events belong to the same person. Every SDK's `identify` also takes the account's creation date, its signup (#707): `created_at` in Node, Python (`created_at=`), Ruby (`created_at:`) and PHP (`['created_at' => …]`), `Traits{CreatedAt: t}` in Go, as a date or an RFC 3339 string; it is sent as `$created_at` on `$identify` (a raw `POST /capture` can send that property too). A date in the future or before 1990 is ignored, and the earliest valid one is kept. Success events sent from the server count for the feature map like any other event.
 
+## AI outcomes
+
+What became of one answer of an AI feature (#1101): `shown`, `accepted`, `edited`, `rejected`, `retried` or `abandoned`. Send labels only, never the prompt or the answer: capture drops every other field. With the session id of the request context, OpenLens also reads whether the feature's success event followed.
+
+```js
+ol.aiOutcome(userId, "summary", "accepted", { promptVersion: "v3", model: "large", id: answerId, sessionId: req.openlens.sessionId });
+```
+
+`ai_outcome(...)` in Python and Ruby (`prompt_version`, `model`, `id`, `session_id`), `AIOutcome(..., AIAnswer{...})` in Go, `aiOutcome(..., [...])` in PHP.
+
 ## Server errors in Python, Go, Ruby and PHP
 
 The same `$error` of kind *server* as Node: grouped with the browser's errors, alerted on and judged per release, and linked to the session and its replay when the browser SDK sent `x-openlens-session`. Report an error where your app or framework handles it, and turn on the crash report once at start-up.

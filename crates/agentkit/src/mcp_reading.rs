@@ -104,11 +104,18 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "ai_outcomes",
+        &[
+            "One answer is one `interaction` id, or one event without an id; its outcome is the last one that is not `shown`. `rates.answers` counts the answers with an outcome, `only_shown` the others. Each share is `count` of `of` answers with its 95% range (`low`, `high`); `success` is over the answers with a session, when the map declares the feature's success event.",
+            "`prompt_versions` and `models` are the newest first, by their first answer in the period; `comparisons` sets the newest against the one before: `difference` is now minus before, with its own 95% range. A range that holds 0 means the sample does not tell the two apart. When both versions answered over the same days, for different people, other causes weigh less than when one replaced the other. An edit can be a good sign (the answer was worth keeping) or a bad one: read some sessions before you decide.",
+        ],
+    ),
+    (
         "feature_health",
         &[
             "`label` is the verdict in words, `summary` one sentence why. Rules, the first that holds wins: fewer than 3 people used the app, or 1 or 2 used the feature: not_enough_data; nobody used it in 30 days: unused; its success event stopped (3 or more people reached it in the 30 days before, none now) or half of its sessions hit an error on its pages (from 10 sessions): broken; 5% of its sessions with an error on its pages, a friction touching 5 recorded sessions and 10% of its page's, a page whose main content shows poor (LCP p75), or a mean rating under 3 from 5 ratings: used_but_painful; else healthy.",
             "A feature with `targets` in the map is held to them (D-173): each replaces only its rule (error_free_sessions the 5% rule, lcp_p75_ms the poor page, rating the under 3), completion and inp_p75_ms are added checks, and a missed one makes it used_but_painful; `targets` lists each met, missed or unchecked (too small a sample: never met), `target_drafts` the stricter targets its last 30 days support, to propose to a person before writing them with `set_feature`. `reasons` lists each rule that holds with its window, `unchecked` the signals that could not be read (no recordings, too few measurements or ratings): a healthy verdict with unchecked signals is not proven.",
-            "`signals` are the five tiles (used by, sessions with errors, struggle, speed, feedback), and a sixth, how people feel (the mood check's net score on its pages with its range, last 30 days, D-178), when its pages asked: it never weighs in the verdict (`counts` false); `measures.mood` gives its counts. `pages` gives each page's speed and, when slow, its cause in words (the server, the visitor's network, the connection, redirects, a late or heavy main content, a late draw). `frictions` are its groups as `frictions` returns them (its clicks and every moment on its pages, last 14 days), `roles` its use per role. Use, errors, speed and feedback: last 30 days.",
+            "`signals` are the five tiles (used by, sessions with errors, struggle, speed, feedback), and a sixth, how people feel (the mood check's net score on its pages with its range, last 30 days, D-178), when its pages asked: it never weighs in the verdict (`counts` false); `measures.mood` gives its counts. An AI feature has one more, AI answers (the share accepted, with its range; `measures.ai` as `ai_outcomes` returns it): a number that never weighs either. `pages` gives each page's speed and, when slow, its cause in words (the server, the visitor's network, the connection, redirects, a late or heavy main content, a late draw). `frictions` are its groups as `frictions` returns them (its clicks and every moment on its pages, last 14 days), `roles` its use per role. Use, errors, speed and feedback: last 30 days.",
         ],
     ),
     (

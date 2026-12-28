@@ -387,6 +387,16 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             }))}),
         },
         ToolSpec {
+            name: "ai_outcomes",
+            effect: Effect::ReadOnly,
+            description: "What becomes of an AI feature's answers: how often people accept, edit, reject, ask again or give up, whether the feature's success event follows, and the newest prompt version and model against the one before. Use it after a change of prompt or model, and to choose which answers to review. Numbers with their ranges, no verdict. Needs an app that sends `$ai_outcome` events; they never hold a prompt or an answer.",
+            input_schema: json!({"type":"object","properties":with(json!({
+                "feature":{"description":"One feature key of the map (default: every AI feature)","type":"string"},
+                "days":{"description":"Days of the period, 1 to 90 (default: 30)","type":"integer","minimum":1,"maximum":90},
+                "env":{"description":"The environment (default: production)","type":"string"}
+            }))}),
+        },
+        ToolSpec {
             name: "record_feedback",
             effect: Effect::Additive,
             description: "Record what someone said that OpenLens could not capture: in a call or a meeting (`source` conversation), an email or a support thread. It becomes a feedback with its feature (a key of the map) and, if the person gave one, their rating 1 to 5. Pass `distinct_id` whenever you know who said it, as OpenLens knows them (user_timeline), so it is erased with them; recording for an erased person is refused. Write what was said, not who said it: no names, emails or phone numbers in the text. `feedback` lists it with its source; admins and the automation token read it, and the text is removed after 90 days. It is second-hand: it never counts as the person's activity, and its rating is in no mean.",
@@ -895,6 +905,10 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
         "searches" => get(
             c,
             &numbered(args, "/searches", &["feature", "env"], &["days", "limit"]),
+        ),
+        "ai_outcomes" => get(
+            c,
+            &numbered(args, "/ai-outcomes", &["feature", "env"], &["days"]),
         ),
         "record_feedback" => record_feedback(c, args),
         "pages" => pages(c, args),

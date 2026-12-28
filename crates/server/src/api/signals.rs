@@ -1,19 +1,22 @@
 //! What an app tells OpenLens on top of the captured events: searches with
-//! no result and help asked for (#1104), as JSON.
+//! no result and help asked for (#1104), and what becomes of the AI
+//! features' answers (#1101), as JSON.
 
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
-use openlens_engine::commands::{Command, Error, searches};
+use openlens_engine::commands::{Command, Error, ai_outcomes, searches};
 use serde::Deserialize;
 
 use super::{err, guard, known_project};
 use crate::AppState;
 
 pub(super) fn routes() -> Router<AppState> {
-    Router::new().route("/api/projects/{project}/searches", get(searches_list))
+    Router::new()
+        .route("/api/projects/{project}/searches", get(searches_list))
+        .route("/api/projects/{project}/ai-outcomes", get(ai_outcomes_list))
 }
 
 /// A command's answer, or its error.
@@ -65,6 +68,38 @@ async fn searches_list(
         ..Default::default()
     };
     answer(searches::List::run(&state, &caller, input).await)
+}
+
+#[derive(Deserialize)]
+struct AiQuery {
+    feature: Option<String>,
+    days: Option<i64>,
+    env: Option<String>,
+}
+
+/// `GET /api/projects/{id}/ai-outcomes[?feature=][&days=][&env=]`:
+/// `ai.outcomes` (#1101, D-221), counts and shares only.
+async fn ai_outcomes_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<AiQuery>,
+) -> Response {
+    if let Some(r) = guard(&state, &headers) {
+        return r;
+    }
+    let p = match known_project(&state, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let input = ai_outcomes::OutcomesInput {
+        project: p.id,
+        feature: q.feature,
+        days: q.days,
+        environment: q.env,
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    answer(ai_outcomes::Outcomes::run(&state, &caller, input).await)
 }
 
 /// The searches with no result and the help asked for in `env`, for a page

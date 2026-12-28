@@ -40,6 +40,15 @@ check(preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 check($ol->isEnabled('beta', 'u1', ['role' => 'admin']), 'flag on for admin');
 check(!$ol->isEnabled('beta', 'u2', ['role' => 'member']), 'flag off for member');
 
+$ai = new OpenLens("http://127.0.0.1:$port/", 'pk_t');
+$ai->aiOutcome('u1', 'summary', 'edited', ['promptVersion' => 'v2', 'sessionId' => 's-1', 'prompt' => 'SECRET']);
+$ai->flush();
+$aiLines = array_values(array_filter(explode("\n", (string) file_get_contents($log)), fn ($l) => str_contains($l, 'ai_outcome')));
+$aiEvent = json_decode($aiLines[0] ?? '{}', true)['body']['batch'][0] ?? [];
+check(($aiEvent['session_id'] ?? '') === 's-1', 'AI outcome session');
+check(($aiEvent['properties']['$prompt_version'] ?? '') === 'v2' && !array_key_exists('$model', $aiEvent['properties']), 'AI outcome labels');
+check(!str_contains($aiLines[0] ?? '', 'SECRET'), 'AI outcome without content');
+
 $ciErrors = [];
 $ci = new OpenLens("http://127.0.0.1:$port", 'pk_t', ['onError' => function (\Throwable $e) use (&$ciErrors): void {
     $ciErrors[] = $e;

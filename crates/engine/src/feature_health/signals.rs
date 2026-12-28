@@ -302,12 +302,39 @@ pub(super) fn signals(
     if let Some(s) = &m.mood {
         out.push(mood(s));
     }
+    if let Some(x) = &m.ai {
+        out.push(ai(x));
+    }
     if !judged {
         for s in &mut out {
             s.counts = false;
         }
     }
     out
+}
+
+/// What becomes of its AI answers (#1101): the share accepted as they were,
+/// with its range. A number, never a judgement: no tone, and it never
+/// counts.
+fn ai(x: &crate::ai_outcomes::AiFeature) -> Signal {
+    let r = &x.rates;
+    let pct = |v: Option<f64>| v.map_or_else(|| "—".to_owned(), |v| format!("{:.0}%", v * 100.0));
+    Signal {
+        label: "AI answers",
+        value: pct(r.accepted.share),
+        change: "accepted".to_owned(),
+        detail: match (r.accepted.low, r.accepted.high) {
+            (Some(low), Some(high)) => format!(
+                "Range {} to {}, {} answers",
+                pct(Some(low)),
+                pct(Some(high)),
+                r.answers
+            ),
+            _ => format!("{} shown, no outcome yet", r.only_shown),
+        },
+        tone: "muted",
+        counts: false,
+    }
 }
 
 /// How people feel on its pages (#1120): the net score with its range and

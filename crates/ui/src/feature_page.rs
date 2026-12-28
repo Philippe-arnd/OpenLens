@@ -229,6 +229,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                     Some(h) => {
                         (crate::feature_health::signals(h))
                         (crate::feature_health::targets(h))
+                        @if let Some(x) = &h.measures.ai { (crate::ai_outcomes::card(x, openlens_engine::feature_health::DAYS)) }
                         (crate::feature_health::struggle(pid, h))
                         (crate::feature_health::pages(h))
                         (crate::feature_health::people_and_changes(pid, h, v.ctx))

@@ -17,7 +17,7 @@ import { type Decision, type Draw, decide, drawEvents, sample, validRate } from 
 import { type Sender, type Store, UnloadBudget, clearParked, park, takeParked } from "./unload";
 import { mayAdopt, takeAnon, validSisters, withAnon } from "./link";
 import { type MoodBridge, due } from "./mood-rules";
-import { searchProps } from "./signals";
+import { type AiAnswer, type AiOutcome, aiProps, searchProps } from "./signals";
 
 declare global {
   interface Window {
@@ -361,6 +361,16 @@ function maybeSurvey(event: string): void {
 /** A search in the app and how many results it gave. Its text is sent only when it found nothing. */
 export function search(query: string, opts: { results: number }): void {
   track("$search", searchProps(query, opts.results));
+}
+
+/**
+ * What became of one answer of an AI feature (#1101). Never the prompt nor
+ * the answer. An import of the npm package only, not a method of the default
+ * export: the script-tag bundle has no room for it, and sends the same event
+ * with `openlens.track("$ai_outcome", { feature, outcome, prompt_version, model, interaction })`.
+ */
+export function aiOutcome(feature: string, outcome: AiOutcome, answer?: AiAnswer): void {
+  track("$ai_outcome", aiProps(feature, outcome, answer));
 }
 
 /** Mark a use of a feature (a task start), for features without a data-feature control. */

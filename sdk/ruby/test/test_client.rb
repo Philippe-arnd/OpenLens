@@ -72,6 +72,21 @@ class ClientTest < Minitest::Test
     srv&.stop
   end
 
+  def test_ai_outcome_carries_labels_and_its_session
+    srv = FakeServer.new
+    ol = OpenLens::Client.new(host: "http://127.0.0.1:#{srv.port}/", key: "pk_t", flush_interval: 60)
+    ol.ai_outcome("u1", "summary", "edited", prompt_version: "v2", session_id: "s-1")
+    ol.shutdown
+    ev = srv.posts[0][1]["batch"][0]
+    assert_equal "$ai_outcome", ev["event"]
+    assert_equal "s-1", ev["session_id"]
+    assert_equal "edited", ev["properties"]["$outcome"]
+    assert_equal "v2", ev["properties"]["$prompt_version"]
+    refute ev["properties"].key?("$model")
+  ensure
+    srv&.stop
+  end
+
   def test_flushes_on_its_own_every_interval
     srv = FakeServer.new
     ol = OpenLens::Client.new(host: "http://127.0.0.1:#{srv.port}", key: "pk_t", flush_interval: 0.1)

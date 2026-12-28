@@ -182,6 +182,16 @@ module OpenLens
       capture(distinct_id, "$feature", (properties || {}).merge("$feature" => key))
     end
 
+    # What became of one answer of an AI feature: shown, accepted, edited,
+    # rejected, retried or abandoned. Never the prompt nor the answer. id: is
+    # your own id of the answer (its outcomes count once); session_id: comes
+    # from OpenLens.request_context(headers).
+    def ai_outcome(distinct_id, feature, outcome, prompt_version: nil, model: nil, id: nil, session_id: nil)
+      labels = { "$about" => feature, "$outcome" => outcome, "$prompt_version" => prompt_version,
+                 "$model" => model, "$interaction" => id }.compact
+      push(distinct_id, "$ai_outcome", labels, session_id.to_s.match?(SESSION_ID) ? session_id.to_s : nil)
+    end
+
     # Set the user's role (and account, plan): what OpenLens slices every KPI by.
     # created_at (a Time or an RFC 3339 string) is when the account was
     # created: its signup, so a user who signed up before the wiring is not new.
