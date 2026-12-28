@@ -497,6 +497,7 @@ mod tests {
             state,
             mood: None,
             team: None,
+            recurring: Vec::new(),
         }
     }
 

@@ -39,6 +39,8 @@ pub(super) fn section(x: &Accounts) -> Markup {
     let listed = x.at_risk + x.inactive + x.healthy;
     // The column only once an account's people answered (#1120).
     let asked = x.accounts.iter().any(|a| a.mood.is_some());
+    // The column only when the app records subscriptions (#1102).
+    let paid = x.accounts.iter().any(|a| !a.recurring.is_empty());
     html! {
         section.card.pad.stack aria-labelledby="acc-h" {
             div.section-head {
@@ -51,6 +53,7 @@ pub(super) fn section(x: &Accounts) -> Markup {
                         th scope="col" { "Account" } th scope="col" { "State" }
                         (th_num("Users")) (th_num("Active, 30 days")) (th_num("30 days before"))
                         (th_num("Back the next week")) (th_num("Churned")) th scope="col" { "Plan" }
+                        @if paid { (th_num("A month now")) }
                         @if asked { (th_num("How people feel")) }
                     } }
                     tbody { @for a in &x.accounts {
@@ -63,6 +66,10 @@ pub(super) fn section(x: &Accounts) -> Markup {
                             td.num { @match a.retention { Some(r) => { (pct(r)) }, None => span.muted { "—" } } }
                             td.num { (compact(a.churned)) }
                             td { (a.plan.as_deref().unwrap_or("—")) }
+                            @if paid { td.num {
+                                @if a.recurring.is_empty() { span.muted { "—" } }
+                                @for (i, l) in a.recurring.iter().enumerate() { @if i > 0 { " + " } (super::money(l.now, &l.currency)) }
+                            } }
                             @if asked { td.num { (felt(a.mood.as_ref())) } }
                         }
                     } }
@@ -103,6 +110,7 @@ mod tests {
             state: AccountState::Healthy,
             mood,
             team: None,
+            recurring: Vec::new(),
         }
     }
 

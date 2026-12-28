@@ -120,7 +120,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-116](D-116.md) | 2026-11-28 | What users say: a `$feedback` event, its text kept 90 days and read by admins only | accepted |
 | [D-117](D-117.md) | 2026-11-28 | Account health: fixed windows and thresholds, small accounts grouped, shown on People › Audience | amended by [D-250](D-250.md) |
 | [D-118](D-118.md) | 2026-11-28 | The portfolio reads kept boards, and the digest across projects follows its order | accepted |
-| [D-119](D-119.md) | 2026-11-28 | Goals on business outcomes, each offered only when its data exists; the lifecycle's paid stage reads the plans | accepted |
+| [D-119](D-119.md) | 2026-11-28 | Goals on business outcomes, each offered only when its data exists; the lifecycle's paid stage reads the plans | amended by [D-251](D-251.md) |
 | [D-120](D-120.md) | 2026-11-28 | Node SDK: RegExp routes get a template, and one optional `route` function names the rest | accepted |
 | [D-121](D-121.md) | 2026-11-29 | Next actions: a route slowing down over weeks, compared week to week across releases | accepted |
 | [D-122](D-122.md) | 2026-11-29 | Data-store time per route: per kind, from the Node SDK, `pg` first | accepted |
@@ -195,3 +195,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-200](D-200.md) | 2026-12-28 | OpenLens measures, the agent judges: no judgement constant and no automatic verdict; only facts alert without a rule; rules belong to the project, with author, reason, history and undo; the list of every judgement constant with the issue that removes it (#1138) | accepted |
 | [D-208](D-208.md) | 2026-12-28 | An MCP tool's description helps choose and call it; how to read its result is a note sent with the result, as a second content block outside the untrusted-data envelope, never with an error; no size limit on descriptions | accepted |
 | [D-250](D-250.md) | 2026-12-28 | Teams that grow: `invite_sent` and `invite_accepted` without an address, `seats` on `identify`, invitations, seats, team activation and days to 3 members per account, an *invited* stage in the lifecycle (#1103) | accepted |
+| [D-251](D-251.md) | 2026-12-28 | Recurring revenue: subscriptions recorded by the app's server with a write token, never the public key, kept in the metadata store; monthly movements, quick ratio, net and gross retention, per account and per feature; the goal KPI `recurring_revenue` (#1102) | accepted |

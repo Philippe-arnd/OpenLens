@@ -10,6 +10,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_starts_with((string) $path, '/c
     echo '{}';
     return true;
 }
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_starts_with((string) $path, '/api/projects/')) {
+    // Subscriptions: recorded with what authorises them; the project `closed` refuses.
+    file_put_contents($log, json_encode(['subscription' => $path, 'auth' => $_SERVER['HTTP_AUTHORIZATION'] ?? '', 'key' => $_SERVER['HTTP_X_OPENLENS_KEY'] ?? '', 'change' => json_decode(file_get_contents('php://input'), true)]) . "\n", FILE_APPEND);
+    http_response_code(str_contains((string) $path, '/closed/') ? 422 : 200);
+    echo '{}';
+    return true;
+}
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $key = $_SERVER['HTTP_X_OPENLENS_KEY'] ?? '';
     file_put_contents($log, json_encode(['key' => $key, 'body' => json_decode(file_get_contents('php://input'), true)]) . "\n", FILE_APPEND);

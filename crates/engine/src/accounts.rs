@@ -102,6 +102,10 @@ pub struct AccountHealth {
     /// seats.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub team: Option<crate::teams::Team>,
+    /// What it pays a month now and paid 30 days ago (#1102), when the
+    /// app's server records its subscriptions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recurring: Vec<crate::recurring::Level>,
 }
 
 /// The accounts with fewer than [`MIN_USERS`] known users, together.
@@ -241,6 +245,7 @@ pub fn assemble(
             mood: None,
             // Read by `accounts.list` (#1103).
             team: None,
+            recurring: Vec::new(),
         });
     }
     out.sort_by(|x, y| {

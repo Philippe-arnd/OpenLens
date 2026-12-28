@@ -53,6 +53,24 @@ check(!str_contains($checkIns[0]['check_in'], 'pk_t'), 'key not in the URL');
 check($checkIns[0]['check_in'] === '/check-in/nightly-export?status=error&ms=1234&expectEvery=86400', 'check-in path and query');
 check(!$ci->checkIn('too-fast') && count($ciErrors) === 1, 'a refused check-in is false and reaches onError');
 
+// Subscriptions (#1102): the token, never the key; no other field.
+$subErrors = [];
+$subOpts = ['environment' => 'production', 'onError' => function (\Throwable $e) use (&$subErrors): void {
+    $subErrors[] = $e;
+}];
+$change = ['account' => 'acme', 'amount' => 49.9, 'currency' => 'EUR', 'status' => 'active', 'seats' => 3];
+$shop = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts + ['token' => 'olt_t', 'project' => 'shop']);
+check($shop->subscription($change + ['card' => 'x']), 'subscription sent');
+$entries = array_map(fn ($l) => json_decode($l, true), array_values(array_filter(explode("\n", (string) file_get_contents($log)))));
+$subs = array_values(array_filter($entries, fn ($e) => isset($e['subscription'])));
+check(count($subs) === 1 && $subs[0]['subscription'] === '/api/projects/shop/subscriptions', 'subscription path');
+check($subs[0]['auth'] === 'Bearer olt_t' && $subs[0]['key'] === '', 'subscription with the token, not the key');
+check($subs[0]['change'] == $change + ['environment' => 'production'], 'subscription body');
+$closed = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts + ['token' => 'olt_t', 'project' => 'closed']);
+check(!$closed->subscription($change) && count($subErrors) === 1, 'a refused subscription is false and reaches onError');
+$bare = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts);
+check(!$bare->subscription($change) && count($subErrors) === 2, 'no token, nothing sent');
+
 $errors = [];
 $down = new OpenLens('http://127.0.0.1:9', 'pk_t', ['timeout' => 1.0, 'onError' => function (\Throwable $e) use (&$errors): void {
     $errors[] = $e;

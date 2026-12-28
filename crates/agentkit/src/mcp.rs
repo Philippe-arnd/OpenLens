@@ -190,7 +190,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "set_goal",
                 effect: Effect::Additive,
-                description: "Set a goal: a KPI, a target in its units, and a deadline or a number of releases. The business KPIs (revenue, paid_conversion, signup_rate, weekly_retention, feature_adoption:<feature key>, and not_great or not_great:<feature> for the mood check, lower is better) are offered only when their data exists: `goals` lists those not available, and a refused one says why. Optional guardrails: KPIs that must not get worse.",
+                description: "Set a goal: a KPI, a target in its units, and a deadline or a number of releases. The business KPIs (revenue, recurring_revenue, paid_conversion, signup_rate, weekly_retention, feature_adoption:<feature key>, and not_great or not_great:<feature> for the mood check, lower is better) are offered only when their data exists: `goals` lists those not available, and a refused one says why. Optional guardrails: KPIs that must not get worse.",
                 input_schema: json!({"type":"object","properties":with(json!({
                     "kpi":{"description":"The KPI key, from the suggestions of `goals`, or success:<feature>","type":"string"},
                     "target":{"description":"The value to reach, in the KPI's units (a share as 0 to 1)","type":"number"},

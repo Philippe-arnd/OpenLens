@@ -20,6 +20,28 @@ export interface Options {
   /** Stats window in seconds: 60, 300 or 600 (anything else is ignored). Default: the window the
    * server advertises in `x-openlens-stats-window`, else 600. Set it only to pin one (D-091). */
   statsWindowSeconds?: number;
+  /** An API token with the `write` scope on the project, for `subscription()` only. Keep it secret. */
+  token?: string;
+  /** The project's id, for `subscription()`. Default: "default". */
+  project?: string;
+}
+/** What a subscription became, for `subscription()`. No card, no billing address. */
+export interface Subscription {
+  /** The account that pays, as `identify` names it. */
+  account: string;
+  /** The subscription's id. Default: the account. */
+  subscription?: string;
+  plan?: string;
+  /** What one interval costs, seats included, in units of the currency (49.9, not 4990). */
+  amount: number;
+  /** ISO 4217 code. */
+  currency: string;
+  /** Default: "month". */
+  interval?: "month" | "quarter" | "year";
+  status: "trialing" | "active" | "past_due" | "paused" | "canceled";
+  seats?: number;
+  /** When it changed (RFC 3339 or a Date). Default: now. */
+  at?: string | Date;
 }
 /** Request context the middleware puts on `req.openlens`. */
 export interface RequestContext { traceId?: string; sessionId?: string }
@@ -80,6 +102,8 @@ export declare class OpenLens {
   expressErrors(): (err: unknown, req: any, res: any, next: (err?: unknown) => void) => void;
   /** Job check-in at the end of a cron or background job; false on any error, never throws. */
   checkIn(slug: string, opts?: { status?: "ok" | "error"; ms?: number; expectEvery?: number }): Promise<boolean>;
+  /** What a subscription became, from your billing webhooks; needs `token`. False on any error, never throws. */
+  subscription(change: Subscription): Promise<boolean>;
   /** Send queued events now; `all` also sends the stats of the open window. */
   flush(all?: boolean): Promise<void>;
   shutdown(): Promise<void>;

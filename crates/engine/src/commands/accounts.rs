@@ -113,12 +113,23 @@ impl Command for List {
             truncated,
             note,
         };
-        // How the accounts grow as teams (#1103), when the app says it.
         let map = host.feature_map(&p.id).await.map(|(m, _)| m);
-        let mut growth =
-            crate::teams::read(host.query(), &p.id, map.as_ref(), &f, chrono::Utc::now())
-                .await
-                .map_err(|e| Error::Unavailable(e.to_string()))?;
+        // What each pays (#1102), when the app's server records it.
+        let now = chrono::Utc::now();
+        let subs = host
+            .meta()
+            .subscriptions(&p.id, &f.environment)
+            .map_err(|e| Error::Unavailable(e.to_string()))?;
+        let settings = map.as_ref().and_then(|m| m.revenue.as_ref());
+        let mut pays = crate::recurring::per_account(&subs, settings, now);
+        for a in &mut out.accounts {
+            a.recurring = pays.remove(&a.account).unwrap_or_default();
+        }
+        // How the accounts grow as teams (#1103), when the app says it.
+        let paid = crate::recurring::seats(&subs, now);
+        let mut growth = crate::teams::read(host.query(), &p.id, map.as_ref(), &f, paid, now)
+            .await
+            .map_err(|e| Error::Unavailable(e.to_string()))?;
         if !growth.is_empty() {
             growth.grew = host
                 .meta()

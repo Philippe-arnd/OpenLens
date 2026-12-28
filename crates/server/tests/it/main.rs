@@ -50,6 +50,7 @@ mod pages;
 mod portfolio;
 mod privacy;
 mod reach;
+mod recurring;
 mod releases;
 mod replay_csp;
 mod replay_story;

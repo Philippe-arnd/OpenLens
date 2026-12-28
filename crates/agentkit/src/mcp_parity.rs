@@ -134,6 +134,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("feedback.list", "feedback"),
     // Account health (#719).
     ("accounts.list", "accounts"),
+    // Recurring revenue (#1102).
+    ("subscriptions.report", "recurring_revenue"),
     // API tokens and their owners (#807, D-127).
     ("tokens.list", "tokens"),
     ("tokens.create", "create_token"),
@@ -164,6 +166,10 @@ const PENDING: &[&str] = &[
     // Run by the deploy hook (`/hooks/deploy/<secret>`), which a platform
     // calls, not an agent.
     "deploys.record",
+    // Revenue is written by the app's own server, from its billing
+    // webhooks with its own token (#1102, D-251): an agent wires that call
+    // (docs/agents/wire.md), it does not write amounts itself.
+    "subscriptions.record",
     // Ask's own lookups, in Ask's fixed filters (D-057). Agents get the same
     // data from `board`/`insights`, `feature_context`, `errors`, `vitals`,
     // `goals` and `sql`, whose routes run other code.

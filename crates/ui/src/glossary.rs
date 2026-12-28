@@ -393,6 +393,50 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "vs baseline",
         "The difference with the baseline variant, and whether it is significant yet (p < 0.05, at least 30 users each).",
     ),
+    // Recurring revenue (#1102, docs/kpis.md).
+    ("Start", "Recurring revenue a month when the month started."),
+    ("New", "From accounts that never paid before."),
+    (
+        "Resurrected",
+        "From accounts that had stopped paying and pay again.",
+    ),
+    (
+        "Expansion",
+        "What accounts that already paid pay more: a higher plan, more seats.",
+    ),
+    ("Contraction", "What accounts that still pay pay less."),
+    (
+        "Churned revenue",
+        "What the accounts that stopped paying paid.",
+    ),
+    (
+        "End",
+        "Recurring revenue a month when the month ended, or now: the start and every movement.",
+    ),
+    (
+        "Paying accounts",
+        "Accounts with a subscription that pays at the end of the month.",
+    ),
+    (
+        "Quick ratio",
+        "What was won (new, resurrected, expansion) divided by what was lost (contraction, churned). None when nothing was lost.",
+    ),
+    (
+        "Net retention",
+        "What the accounts paying at the start pay at the end, divided by what they paid at the start. New accounts are left out.",
+    ),
+    (
+        "Gross retention",
+        "The same without expansion: how much of the revenue at the start was kept.",
+    ),
+    (
+        "A month now",
+        "What the account pays a month, yearly amounts spread over their months.",
+    ),
+    (
+        "A month 30 days ago",
+        "What the account paid a month 30 days ago.",
+    ),
 ];
 
 /// Numeric headers that are plain facts, not metrics (no definition).

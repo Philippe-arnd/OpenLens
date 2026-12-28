@@ -8,13 +8,14 @@ require "openlens"
 # A tiny HTTP server on a random port: POST bodies are recorded, GET /flags
 # answers "beta" for admins.
 class FakeServer
-  attr_reader :port, :posts, :check_ins
+  attr_reader :port, :posts, :check_ins, :subscriptions
 
   def initialize
     @server = TCPServer.new("127.0.0.1", 0)
     @port = @server.addr[1]
     @posts = []
     @check_ins = []
+    @subscriptions = []
     @thread = Thread.new { loop { handle(@server.accept) } }
   end
 
@@ -29,6 +30,10 @@ class FakeServer
     if method == "POST" && path.start_with?("/check-in/")
       @check_ins << [path, headers["x-openlens-key"]]
       reply(sock, "{}", @check_ins.size == 1 ? "200 OK" : "429 Too Many Requests")
+    elsif method == "POST" && path.start_with?("/api/")
+      body = JSON.parse(sock.read(headers["content-length"].to_i))
+      @subscriptions << [path, headers["authorization"], headers["x-openlens-key"], body]
+      reply(sock, "{}", @subscriptions.size == 1 ? "200 OK" : "422 Unprocessable Entity")
     elsif method == "POST"
       body = sock.read(headers["content-length"].to_i)
       @posts << [headers["x-openlens-key"], JSON.parse(body)]
@@ -110,6 +115,29 @@ class ClientTest < Minitest::Test
     refute ol.check_in("nightly-export"), "a refusal is false"
     assert_operator errors.size, :>=, 1
     ol.shutdown
+  ensure
+    srv&.stop
+  end
+
+  def test_subscription_posts_with_the_token_and_never_raises
+    srv = FakeServer.new
+    errors = []
+    opts = { host: "http://127.0.0.1:#{srv.port}", key: "pk_t", environment: "production", flush_interval: 60,
+             on_error: ->(e) { errors << e } }
+    ol = OpenLens::Client.new(**opts, token: "olt_t", project: "shop")
+    change = { account: "acme", amount: 49.9, currency: "EUR", status: "active", seats: 3 }
+    assert ol.subscription(**change)
+    path, auth, key, body = srv.subscriptions[0]
+    assert_equal ["/api/projects/shop/subscriptions", "Bearer olt_t"], [path, auth]
+    assert_nil key
+    assert_equal({ "account" => "acme", "amount" => 49.9, "currency" => "EUR", "status" => "active", "seats" => 3,
+                   "environment" => "production" }, body)
+    refute ol.subscription(**change), "a refusal is false"
+    ol.shutdown
+    bare = OpenLens::Client.new(**opts)
+    refute bare.subscription(**change), "no token, nothing sent"
+    bare.shutdown
+    assert_equal [2, 2], [srv.subscriptions.size, errors.size]
   ensure
     srv&.stop
   end

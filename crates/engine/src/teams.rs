@@ -140,7 +140,9 @@ impl Growth {
     }
 }
 
-/// Read [`Growth`] in `f`'s environment, without the time to three
+/// Read [`Growth`] in `f`'s environment, with the seats the app's
+/// subscriptions pay (`paid`, #1102: they win over those of an
+/// `identify`), without the time to three
 /// members, which the metadata store holds
 /// (`openlens_meta::Meta::account_growth`).
 ///
@@ -151,6 +153,7 @@ pub async fn read(
     project: &str,
     map: Option<&FeatureMap>,
     f: &Filters,
+    paid: BTreeMap<String, i64>,
     now: DateTime<Utc>,
 ) -> Result<Growth> {
     let q = &q.with_params(&f.params()?);
@@ -212,6 +215,7 @@ pub async fn read(
             .collect(),
         ..Growth::default()
     };
+    out.seats.extend(paid);
     // The success events are read only for an app that sends team data.
     let successes = map
         .map(|m| {

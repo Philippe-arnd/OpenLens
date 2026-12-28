@@ -50,6 +50,7 @@ pub mod routes;
 pub mod runtime;
 pub mod setup;
 pub mod status_page;
+pub mod subscriptions;
 pub mod tickets;
 pub mod tokens;
 pub mod uptime;
@@ -229,6 +230,9 @@ pub const REGISTRY: &[Spec] = &[
     spec::<feedback::Record>(),
     // Account health (#719).
     spec::<accounts::List>(),
+    // Recurring revenue (#1102, D-251).
+    spec::<subscriptions::Record>(),
+    spec::<subscriptions::Report>(),
     // Get started, the instance's first setup (#777).
     spec::<setup::Get>(),
     // What the agent did on a project, and its status lines (#805).

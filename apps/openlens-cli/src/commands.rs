@@ -484,6 +484,11 @@ pub(super) enum Command {
         #[arg(long)]
         limit: Option<u32>,
     },
+    /// Recurring revenue (#1102, JSON), when the app's server records its
+    /// subscriptions: per month what was new, resurrected, expanded,
+    /// contracted and churned, the quick ratio, net and gross retention,
+    /// and what each account pays.
+    RecurringRevenue(crate::recurring::RecurringArgs),
     /// The lifecycle of the last 30 days: visitor → account → invited →
     /// activated → paid → retained, the stages with data only (#708).
     Lifecycle {

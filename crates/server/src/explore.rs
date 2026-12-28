@@ -422,10 +422,14 @@ pub(crate) async fn revenue(
         .map_err(|e| e.to_string())
         .and_then(|(b, r)| Ok((b, r?)));
     match found {
-        Ok((b, r)) => html_page(
-            StatusCode::OK,
-            openlens_ui::revenue(&info, &b, &f, r.as_ref()),
-        ),
+        Ok((b, r)) => {
+            // Shown only when a subscription paid (#1102).
+            let rec = crate::subscriptions::of_project(&state, &p.id, &f.environment).await;
+            html_page(
+                StatusCode::OK,
+                openlens_ui::revenue(&info, &b, &f, r.as_ref(), rec.as_ref()),
+            )
+        }
         Err(e) => html_page(
             StatusCode::BAD_REQUEST,
             openlens_ui::message("Can't show that", &e),

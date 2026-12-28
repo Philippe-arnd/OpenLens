@@ -188,9 +188,7 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
         .board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
         .await
         .map_err(|e| Error::Unavailable(e.to_string()))?;
-    let w = goals::weekly(host.query(), &p.id, map.as_ref().map(|(m, _)| m), &f)
-        .await
-        .unwrap_or_default();
+    let w = super::subscriptions::weekly(host, &p.id, map.as_ref().map(|(m, _)| m), &f).await;
     let today = chrono::Utc::now().date_naive();
     let releases: Vec<(String, String)> = b
         .releases

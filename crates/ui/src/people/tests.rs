@@ -250,7 +250,7 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
         )),
         render(acquisition(&p, &b, &f, &[], "channel", false)),
         churn_page(vec![("billing".into(), 12, 0.4, 0.1)]),
-        render(revenue(&p, &b, &f, Some(&rev))),
+        render(revenue(&p, &b, &f, Some(&rev), None)),
         render(goals(
             &p,
             &rows,
@@ -282,6 +282,7 @@ fn revenue_without_payments_shows_the_snippet() {
         &project(),
         &Board::default(),
         &Filters::default(),
+        None,
         None,
     ));
     assert_eq!(html.matches("class=\"card empty\"").count(), 1);

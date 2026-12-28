@@ -20,6 +20,7 @@ What each SDK covers:
 | | Node | Python | Go | Ruby | PHP | Java |
 | --- | --- | --- | --- | --- | --- | --- |
 | Events, identify, flags, job check-ins | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
+| Subscriptions, for recurring revenue | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
 | Release read from the host's commit | ✅ | ✅ | ✅ | ✅ | ✅ | you pass it |
 | Server errors, with the session and trace | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
 | Route stats and their exemplars | ✅ | over OTLP | over OTLP | over OTLP | over OTLP | over OTLP |
@@ -163,6 +164,41 @@ In a web framework, call it from the framework's own error-reporting hook (one p
 - **Never in the way:** the call never raises or panics. The same exception object is reported once (Go errors are values: each call counts), and one message at most 5 times a minute.
 - **Crashes:** Python's own report, Ruby's exit status and PHP's fatal error are kept: OpenLens reports, sends at once, then lets the process fail as it would have. `CapturePanic` panics again with the same value, so `net/http`'s own recovery still answers 500.
 - **Route:** pass the template (`/entries/{id}`, `/entries/:id`), never the raw URL: a URL can carry ids and tokens.
+
+## Subscriptions
+
+For an app that sells subscriptions (#1102). Call it from your billing webhooks each time a subscription starts, changes or ends, and OpenLens shows recurring revenue month by month. It needs an **API token** with the `write` scope, best limited to the project (Settings → API tokens). The project key is public, so it cannot write revenue. Keep the token on the server.
+
+```js
+const ol = new OpenLens({ host, key, token: process.env.OPENLENS_BILLING_TOKEN, project: "shop" });
+await ol.subscription({ account: "acme", subscription: "s_42", plan: "pro", amount: 49.9, currency: "EUR", status: "active", seats: 12 });
+```
+
+```python
+ol = OpenLens(host=host, key=key, token=os.environ["OPENLENS_BILLING_TOKEN"], project="shop")
+ol.subscription(account="acme", plan="pro", amount=49.9, currency="EUR", status="active")
+```
+
+```go
+ol, _ := openlens.New(openlens.Config{Host: host, Key: key, Token: os.Getenv("OPENLENS_BILLING_TOKEN"), Project: "shop"})
+ol.Subscription(ctx, openlens.SubscriptionChange{Account: "acme", Plan: "pro", Amount: 49.9, Currency: "EUR", Status: "active"})
+```
+
+```ruby
+OL = OpenLens::Client.new(host: host, key: key, token: ENV["OPENLENS_BILLING_TOKEN"], project: "shop")
+OL.subscription(account: "acme", plan: "pro", amount: 49.9, currency: "EUR", status: "active")
+```
+
+```php
+$ol = new \OpenLens\OpenLens($host, $key, ['token' => getenv('OPENLENS_BILLING_TOKEN'), 'project' => 'shop']);
+$ol->subscription(['account' => 'acme', 'plan' => 'pro', 'amount' => 49.9, 'currency' => 'EUR', 'status' => 'active']);
+```
+
+- **Amount:** what one `interval` (`month`, the default, `quarter` or `year`) costs, seats included, in units of the currency: 49.9, not 4990.
+- **Status:** `trialing`, `active`, `past_due`, `paused` or `canceled`. Only `active` and `past_due` count as revenue.
+- **Never a card, an address or a name:** any other field refuses the call.
+- **Environment:** the client's own, so a test environment stays out of production's numbers.
+- **Never in the way:** sent at once, false on any error, never throws. Sending the same state twice adds nothing, so a webhook can be retried.
 
 ## Job check-ins
 

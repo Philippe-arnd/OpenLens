@@ -10,6 +10,7 @@ use crate::*;
 
 mod accounts;
 mod churn;
+mod recurring;
 mod retention;
 mod teams;
 pub use churn::*;
@@ -306,12 +307,14 @@ pub fn money(v: f64, cur: &str) -> String {
     if cur == "?" { n } else { format!("{n} {cur}") }
 }
 
-/// Revenue on success events (#231).
+/// Revenue on success events (#231), and recurring revenue when the app's
+/// server records its subscriptions (#1102).
 pub fn revenue(
     p: &ProjectInfo<'_>,
     b: &Board,
     f: &Filters,
     r: Option<&openlens_engine::Revenue>,
+    subscriptions: Option<&openlens_engine::recurring::Recurring>,
 ) -> Markup {
     // A breakdown: each amount as a bar, the share of its currency's total.
     let table =
@@ -343,7 +346,9 @@ pub fn revenue(
         html! {
             div.board.people {
                 (head("Revenue", html! { "Amounts carried by success events (" code { "revenue" } " or " code { "value" } ", with an optional " code { "currency" } "), last 30 days, " strong { (f.environment) } "." }))
+                @if let Some(x) = subscriptions { (recurring::section(x)) }
                 @match r {
+                    None if subscriptions.is_some() => {}
                     // One explained empty state (#544): which event, with the snippet.
                     None => section.card.empty aria-labelledby="no-revenue" {
                         (crate::tables::empty_art())

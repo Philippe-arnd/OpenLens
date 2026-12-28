@@ -66,6 +66,44 @@ if __name__ == "__main__":
     unittest.main()
 
 
+SUBSCRIPTIONS = []
+
+
+class SubscriptionHandler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        SUBSCRIPTIONS.append((self.path, self.headers["authorization"], self.headers["x-openlens-key"], body))
+        self.send_response(200 if len(SUBSCRIPTIONS) == 1 else 422)
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+
+class SubscriptionTest(unittest.TestCase):
+    def test_subscription_posts_with_the_token_and_never_raises(self):
+        srv = HTTPServer(("127.0.0.1", 0), SubscriptionHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        errors = []
+        host = f"http://127.0.0.1:{srv.server_port}"
+        ol = OpenLens(host=host, key="pk_t", environment="production", flush_interval=60, on_error=errors.append, token="olt_t", project="shop")
+        change = {"account": "acme", "amount": 49.9, "currency": "EUR", "status": "active", "seats": 3}
+        self.assertTrue(ol.subscription(**change))
+        self.assertEqual(
+            SUBSCRIPTIONS[0],
+            ("/api/projects/shop/subscriptions", "Bearer olt_t", None, {**change, "environment": "production"}),
+        )
+        self.assertFalse(ol.subscription(**change), "a refusal is False")
+        ol.shutdown()
+        bare = OpenLens(host=host, key="pk_t", flush_interval=60, on_error=errors.append)
+        self.assertFalse(bare.subscription(**change), "no token, nothing sent")
+        bare.shutdown()
+        self.assertEqual((len(SUBSCRIPTIONS), len(errors)), (2, 2))
+        srv.shutdown()
+        srv.server_close()
+
+
 CHECK_INS = []
 
 

@@ -516,9 +516,8 @@ pub async fn draft<H: Host>(
     };
     let (current, n) = match metric.as_deref() {
         Some(k) => {
-            let w = goals::weekly(host.query(), &p.id, map.as_ref().map(|(m, _)| m), &f)
-                .await
-                .unwrap_or_default();
+            let w =
+                super::subscriptions::weekly(host, &p.id, map.as_ref().map(|(m, _)| m), &f).await;
             let n = crate::not_great::answers(&w.not_great, k);
             (
                 goals::kpi_values_with(&b, &w, k).0,
@@ -656,9 +655,7 @@ pub async fn hourly<H: Host>(host: &H, p: &Project) {
     else {
         return;
     };
-    let w = goals::weekly(host.query(), &p.id, map.as_ref().map(|(m, _)| m), &f)
-        .await
-        .unwrap_or_default();
+    let w = super::subscriptions::weekly(host, &p.id, map.as_ref().map(|(m, _)| m), &f).await;
     let today = chrono::Utc::now().date_naive();
     let mut changed = false;
     for t in all.iter_mut().filter(|t| t.outcome.is_none()) {

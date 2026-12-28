@@ -96,6 +96,8 @@ pub mod person_story;
 pub mod plans;
 pub mod reach;
 pub mod reads;
+/// Recurring revenue from the app's subscriptions (#1102, D-251).
+pub mod recurring;
 pub mod relations;
 /// The features each release touched, from its changed files and the map's
 /// code paths (#576).

@@ -34,6 +34,12 @@ pub const KPIS: &[(&str, &str, bool, bool)] = &[
     ("inp_p75", "Interaction delay p75 (ms)", false, false),
     ("cls_p75", "Layout shift p75", false, false),
     ("revenue", "Revenue, last 30 days", true, false),
+    (
+        "recurring_revenue",
+        "Recurring revenue a month",
+        true,
+        false,
+    ),
     ("paid_conversion", "Free → paid conversion", true, true),
     ("signup_rate", "Visitor → account rate", true, true),
     ("weekly_retention", "Week-1 retention", true, true),
@@ -50,6 +56,7 @@ pub const RETIRED: &[&str] = &["tasks_per_session"];
 pub fn business_kpis(map: Option<&FeatureMap>) -> Vec<String> {
     let mut keys: Vec<String> = [
         "revenue",
+        "recurring_revenue",
         "paid_conversion",
         "signup_rate",
         "weekly_retention",
@@ -86,6 +93,11 @@ pub fn why_not(kpi: &str, map: Option<&FeatureMap>, b: &Board, w: &Weekly) -> Op
                 }
             })
         }
+        "recurring_revenue" => w.recurring.refused.clone().or_else(|| {
+            (!has()).then(|| {
+                "the app's server has recorded no subscription (docs/agents/wire.md)".to_owned()
+            })
+        }),
         "paid_conversion" => {
             if !map.is_some_and(FeatureMap::knows_paid) {
                 return Some(
@@ -321,6 +333,8 @@ pub struct Weekly {
     pub vitals: BTreeMap<String, Vec<(String, f64)>>,
     /// Revenue of the 30 days ending each week (#714).
     pub revenue: RevenueWeeks,
+    /// Recurring revenue a month, now and at the end of each week (#1102).
+    pub recurring: RevenueWeeks,
     /// Per feature of the map: share of the week's active users who used
     /// it (#714).
     pub adoption: BTreeMap<String, Vec<(String, f64)>>,
@@ -683,6 +697,7 @@ pub fn kpi_values_with(b: &Board, w: &Weekly, kpi: &str) -> (Option<f64>, Vec<(S
         "inp_p75" => (None, w.vitals.get("INP").cloned().unwrap_or_default()),
         "cls_p75" => (None, w.vitals.get("CLS").cloned().unwrap_or_default()),
         "revenue" => (w.revenue.now, w.revenue.series.clone()),
+        "recurring_revenue" => (w.recurring.now, w.recurring.series.clone()),
         "paid_conversion" => (
             None,
             b.plans
@@ -726,6 +741,7 @@ pub fn weekly_series(w: &Weekly, kpi: &str) -> Vec<(String, f64)> {
         "inp_p75" => w.vitals.get("INP").cloned().unwrap_or_default(),
         "cls_p75" => w.vitals.get("CLS").cloned().unwrap_or_default(),
         "revenue" => w.revenue.series.clone(),
+        "recurring_revenue" => w.recurring.series.clone(),
         k => match (
             k.strip_prefix("success:"),
             k.strip_prefix("feature_adoption:"),
