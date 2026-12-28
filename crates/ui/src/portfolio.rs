@@ -1,9 +1,9 @@
-//! The portfolio (#717, D-118): one row per project the reader may see,
-//! the ones that need attention first. Each row shows the board's
-//! Outcomes in compact form, the newest production release and its
-//! finding, goals missed, open incidents and the top
-//! insight card, read from the board as last computed, and how people
-//! feel when the app asks (#1120). A project whose
+//! The portfolio (#717, D-118): one row per project the reader may see, by
+//! the priority the author of a finding gave, then by activity. Each row
+//! shows the board's Outcomes in compact form, the newest production
+//! release and its finding, goals missed, open incidents, the first open
+//! finding and when the app was last analysed (#1148, D-212), and how
+//! people feel when the app asks (#1120). A project whose
 //! board is not kept yet says *computing* (with the last compute time,
 //! D-073) instead of numbers.
 
@@ -53,23 +53,13 @@ fn felt(m: Option<&MoodScore>) -> Markup {
     }
 }
 
-/// A finding's tag classes and icon, as on the Releases page.
-fn verdict_look(verdict: &str) -> (&'static str, Option<&'static str>) {
-    match verdict {
-        "healthy" => ("tag tone-good", Some("task")),
-        "regressed" => ("tag tone-bad", Some("down")),
-        _ => ("tag", None),
-    }
-}
-
 fn release(pid: &str, r: Option<&ReleaseLine>) -> Markup {
     let Some(r) = r else {
         return html! { span.muted { "—" } };
     };
-    let (class, glyph) = verdict_look(&r.verdict);
     html! {
         @if let Some(name) = &r.release { a href={ "/p/" (pid) "/releases?env=production" } { code { (name) } } " " }
-        span class=(class) { @if let Some(g) = glyph { (icon(g)) } (r.verdict.replace('_', " ")) }
+        (crate::release_verdict::conclusion_tag(&r.verdict))
         @if let Some(why) = &r.reason { br; span.muted.small { (why) } }
     }
 }
@@ -84,6 +74,22 @@ fn goals(pid: &str, r: &Row) -> Markup {
             }
             @if let Some((line, status)) = &r.worst_goal { br; span.muted.small { (line) " (" (status) ")" } }
         }
+    }
+}
+
+/// The first open finding, in its author's words, how many more there are,
+/// and when the app was last analysed.
+fn finding(r: &Row) -> Markup {
+    let unread = r.findings_unavailable.is_some();
+    html! {
+        @if let Some(f) = &r.finding {
+            a href={ (r.board_url) "#find-h" } { (f.headline()) }
+            @if !f.latest.said.reason.is_empty() { br; (f.latest.said.reason) }
+            br; span.muted.small { (crate::analysed::when(f)) }
+            @if r.open_findings > 1 { br; span.muted.small { (r.open_findings - 1) " more open" } }
+            br;
+        }
+        span.muted.small { (crate::analysed::last(r.last_analysis.as_ref(), unread)) }
     }
 }
 
@@ -121,12 +127,7 @@ fn row(r: &Row) -> Markup {
                 @if r.open_incidents == 0 { span.muted { "0" } }
                 @else { a href={ "/p/" (pid) "/uptime" } { span.tag.tone-bad { (r.open_incidents) " open" } } }
             }
-            td.small {
-                @match &r.top_insight {
-                    Some(t) => a href=(r.board_url) { (t) },
-                    None => span.muted { "—" },
-                }
-            }
+            td.small { (finding(r)) }
         }
     }
 }
@@ -139,7 +140,7 @@ pub fn portfolio(p: &Portfolio) -> Markup {
         html! {
             div.heading { div {
                 h1 { "Portfolio" }
-                p.muted { "Every project you can open, the ones that need you first: a regressed release, goals missed, open incidents, then the busiest. The numbers are each board's Outcomes as last computed; nothing is computed for this page. Reach, value, quality, speed and how people feel cover the last 7 days, whatever the board's window, so a deploy does not empty them; all visitors (logged in or not) cover the last 30 days; retention is the churn rate of the Churn page." }
+                p.muted { "Every project you can open, by the priority given to its findings, then the busiest first. Findings are what you or your agent concluded: a project without one was not analysed, which says nothing about how it does. The numbers are each board's Outcomes as last computed; nothing is computed for this page. Reach, value, quality, speed and how people feel cover the last 7 days, whatever the board's window, so a deploy does not empty them; all visitors (logged in or not) cover the last 30 days; retention is the churn rate of the Churn page." }
             } }
             @if p.projects.is_empty() {
                 section.card.empty { div {
@@ -153,7 +154,7 @@ pub fn portfolio(p: &Portfolio) -> Markup {
                     cols: &[
                         Col::Shown("Project"), Col::Num("Reach"), Col::Num("All visitors (30 d)"), Col::Num("Value"), Col::Num("Retention"),
                         Col::Num("Quality"), Col::Num("Speed"), Col::Num("How people feel"), Col::Shown("Latest release"), Col::Shown("Goals"),
-                        Col::Num("Incidents"), Col::Shown("Top action"),
+                        Col::Num("Incidents"), Col::Shown("Findings"),
                     ],
                     body: html! { @for r in &p.projects { (row(r)) } },
                     foot: html! {},
@@ -184,7 +185,10 @@ mod tests {
             goals_missed: 0,
             worst_goal: None,
             open_incidents: 0,
-            top_insight: kept.then(|| "Exports keep people".to_owned()),
+            finding: None,
+            open_findings: 0,
+            last_analysis: None,
+            findings_unavailable: None,
         }
     }
 
@@ -250,6 +254,34 @@ mod tests {
         let blog = &html[html.find("/p/blog").unwrap()..];
         assert!(blog.contains("Computing") && blog.contains("about 3 s"));
         let shop = &html[html.find("/p/shop").unwrap()..html.find("/p/blog").unwrap()];
-        assert!(!shop.contains("Computing") && shop.contains("Exports keep people"));
+        assert!(!shop.contains("Computing") && shop.contains("Not analysed yet"));
+    }
+
+    /// #1148: the author's words and when, even while the board computes.
+    #[test]
+    fn a_row_gives_the_first_finding_in_its_author_s_words() {
+        use openlens_engine::analysed::LastAnalysis;
+        use openlens_engine::findings::Kind;
+        let mut blog = r("blog", false);
+        let mut f = crate::analysed::finding(Kind::Feature, "export", "painful");
+        f.latest.said.reason = "<i>One</i> in three gives up.".into();
+        blog.last_analysis = Some(LastAnalysis {
+            at: f.latest.at.clone(),
+            by: "claude".into(),
+        });
+        blog.finding = Some(f);
+        blog.open_findings = 3;
+        let html = portfolio(&Portfolio {
+            projects: vec![blog],
+        })
+        .into_string();
+        for said in [
+            "Feature export: painful",
+            "&lt;i&gt;One&lt;/i&gt; in three gives up.",
+            "2 more open",
+            "Last analysis: 27 Dec 2026, by claude",
+        ] {
+            assert!(html.contains(said), "{said}: {html}");
+        }
     }
 }

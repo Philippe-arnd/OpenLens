@@ -21,6 +21,8 @@ pub mod adjust;
 pub mod agent_visitors;
 /// What becomes of the AI features' answers (#1101, D-221).
 pub mod ai_outcomes;
+/// The findings as pages show them (#1148, D-212).
+pub mod analysed;
 /// Comparisons that may be read at any time (#1095, D-243).
 pub mod anytime;
 /// Who uses a project: solo (2 identified users at most) or normal (#1002, D-160).
@@ -181,7 +183,7 @@ pub use board_window::{BoardWindow, Period, ReleaseMarker};
 pub use churn::{ChurnLine, ChurnReport, QuietUser, churn};
 pub use digest::{
     Delta, Digest, DigestSection, MapChange, MapStatus, RELEASE_LINES, digest, digest_markdown,
-    digests_markdown, mark_map_changes, release_lines, release_week,
+    digests_markdown, mark_map_changes, older_findings, release_lines, release_week,
 };
 pub use errors::{
     ErrorGroup, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit, error_groups,
@@ -718,14 +720,13 @@ pub struct Board {
     /// the card next to the usage chart.
     #[serde(skip)]
     pub in_flight: commands::in_flight::InFlight,
-    /// Set by the server (#718): feedbacks of the last 7 days per feature
-    /// key, for "N feedback this week" on the insight cards. Counts only.
+    /// Set at each serving (#1148): the open findings and last analysis.
+    pub analysed: analysed::Analysed,
+    /// Set by the server (#718): feedbacks of the last 7 days per feature.
     #[serde(skip)]
     pub feedback_week: Vec<(String, i64)>,
     /// Set by the server with the board (#1060): the friction groups
-    /// across recorded sessions of the last 14 days that rank among the
-    /// insights (D-155, [`frictions::card_groups`]); none when they were
-    /// not read (not the same as none found).
+    /// ([`commands::frictions::board_groups`]); none when they were not read.
     #[serde(skip)]
     pub frictions: Option<Vec<frictions::Group>>,
     /// Set by the server with the board (#1060): the active accounts,
@@ -766,7 +767,9 @@ pub struct Board {
     /// tag of the Features table reads it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quiet: Vec<(String, &'static str)>,
-    /// Ranked insight cards (at most 7).
+    /// The cards picked by limits, shown nowhere (#1148): `tickets.draft`
+    /// alone still reads them, for a subject it was given.
+    #[serde(skip)]
     pub insights: Vec<Insight>,
     /// How close the project is to retention insights.
     pub readiness: Readiness,

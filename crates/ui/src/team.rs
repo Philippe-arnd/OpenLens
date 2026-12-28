@@ -377,9 +377,9 @@ fn task_row(
 
 /// The weekly digest page (#551): the board's parts, read-only. The week
 /// in a few sentences (#1064), the key numbers as tiles, completed tasks
-/// as a table, the insights as the lead card and the ranked list, the
-/// releases, where people struggled, the Web Vitals that got worse, the
-/// accounts, the feedback and the goals.
+/// as a table, the findings of the week and when the app was last analysed
+/// (#1148), the releases, the targets missed, the frictions, the Web
+/// Vitals, the accounts, the feedback and the goals.
 pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) -> Markup {
     layout(
         "Weekly digest",
@@ -413,39 +413,7 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                         html! {},
                     ))
                 }
-                @if !d.insights.is_empty() {
-                    section.focus aria-labelledby="digest-focus-h" {
-                        h2.eyebrow #digest-focus-h { "What to focus on" " " span.count { (d.insights.len()) } }
-                        div.focus-grid {
-                            @if let Some(i) = d.insights.first() {
-                                article.card.lead {
-                                    div.lead-top { span.rank aria-hidden="true" { "01" } }
-                                    div.lead-text {
-                                        h2 { span.sr-only { "Insight 1: " } (i.title) }
-                                        p.evidence { (i.evidence) }
-                                    }
-                                    div.next { (icon("idea")) div { strong { "Next step" } p { (i.next_step) } } }
-                                }
-                            }
-                            @if d.insights.len() > 1 {
-                                div.card.ranked {
-                                    ol start="2" {
-                                        @for (n, i) in d.insights.iter().enumerate().skip(1) {
-                                            li.row {
-                                                span.rank aria-hidden="true" { (format!("{:02}", n + 1)) }
-                                                div {
-                                                    h3 { span.sr-only { "Insight " (n + 1) ": " } (i.title) }
-                                                    div.meta { span { (i.evidence) } }
-                                                    p.step { span.label { "Next step: " } (i.next_step) }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                (crate::digest_story::findings(d))
                 @if !d.releases.is_empty() {
                     (crate::features::table_card(
                         "Releases this week",

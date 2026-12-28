@@ -29,6 +29,7 @@ use crate::auth;
 use crate::llm::{self, Call, Msg, Tool};
 use crate::web::html_page;
 
+mod findings;
 mod map_brief;
 mod settings;
 pub(crate) mod usage;
@@ -90,7 +91,12 @@ fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "insights",
-            description: "The ranked insight cards of the board: what changed, for whom, with evidence and next step.",
+            description: "Comparisons between two groups (who stayed, funnel steps, roles, flags, releases), the least likely by chance first: both sizes, the difference, its 95% interval and its p-value. Among many comparisons some look unlikely by chance alone, and none is a cause.",
+            schema: obj(json!({}), &[]),
+        },
+        Tool {
+            name: "findings",
+            description: "What the owner and their agent concluded about releases, tickets, features and the app, by the priority they gave, with why, the next step, who and when, and when the app was last analysed. OpenLens itself concludes nothing: without a finding, give the numbers and say that it was not analysed.",
             schema: obj(json!({}), &[]),
         },
         Tool {
@@ -217,12 +223,8 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
                 ));
             }
         }
-        if !b.insights.is_empty() {
-            s.push_str("\n## Top insights\n");
-            for i in b.insights.iter().take(5) {
-                s.push_str(&format!("- {} ({})\n", i.title, i.evidence));
-            }
-        }
+        // The findings change more often than this brief: a tool reads them.
+        s.push_str("\nWhat was concluded about this app: the `findings` tool.\n");
     }
     let ask_cmd::GoalsStatus { missed, goals } = goals_status(state, &p.id).await;
     if !goals.is_empty() {
@@ -330,14 +332,49 @@ async fn run_tool(
             };
             match ask_cmd::Board::run(state, &caller, input).await {
                 Ok(b) => {
-                    let mut t = String::from("title\tevidence\tnext step");
-                    for i in &b.insights {
-                        t.push_str(&format!("\n{}\t{}\t{}", i.title, i.evidence, i.next_step));
+                    let mut t = String::from(
+                        "kind\tabout\tmeasure\tgroup\tvalue\tn\tagainst\tvalue\tn\tdifference\t95% interval\tp",
+                    );
+                    for c in b.comparisons().iter().take(MAX_ROWS) {
+                        t.push_str(&format!(
+                            "\n{}\t{}\t{} ({})\t{}\t{:.3}\t{}\t{}\t{:.3}\t{}\t{:+.3}\t{}\t{}",
+                            c.kind,
+                            c.subject,
+                            c.measure,
+                            c.unit,
+                            c.a.who,
+                            c.a.value,
+                            c.a.n,
+                            c.b.who,
+                            c.b.value,
+                            c.b.n,
+                            c.difference,
+                            c.interval.map_or_else(
+                                || "not computed".to_owned(),
+                                |(lo, hi)| format!("{lo:+.3} to {hi:+.3}")
+                            ),
+                            c.p.map_or_else(|| "not computed".to_owned(), |p| format!("{p:.3}"))
+                        ));
                     }
-                    (t, Some(("Insight cards".into(), base)))
+                    (t, Some(("Comparisons".into(), base)))
                 }
                 Err(e) => (failed(&e), None),
             }
+        }
+        "findings" => {
+            let env = openlens_engine::releases::PRODUCTION;
+            let (meta, id) = (state.meta.clone(), p.id.clone());
+            let read = tokio::task::spawn_blocking(move || {
+                openlens_engine::analysed::read(&meta, &id, env)
+            })
+            .await;
+            let Ok(a) = read else {
+                return ("the findings could not be read".into(), None);
+            };
+            (
+                findings::text(&a, chrono::Utc::now()),
+                Some(("Findings".into(), base)),
+            )
         }
         "feature_context" => {
             let Some(k) = arg("key") else {

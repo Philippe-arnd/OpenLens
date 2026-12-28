@@ -89,7 +89,7 @@ On the first login, the PM is asked for their email, and their admin account is 
 
 Each feature is off until its variables are set ([docs/deploy/coolify.md](coolify.md) lists them):
 - the SMTP weekly email;
-- LLM rewording of cards;
+- Ask, the AI chat;
 - OpenID Connect single sign-on;
 - an S3 copy.
 

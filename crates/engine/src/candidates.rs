@@ -196,6 +196,21 @@ impl Compared {
     }
 }
 
+impl crate::Board {
+    /// The comparisons kept with the board, the least likely by chance
+    /// first; with a solo audience, those between people are left out
+    /// (#1002, D-160).
+    #[must_use]
+    pub fn comparisons(&self) -> Vec<&Candidate> {
+        let solo = self.audience.is_solo();
+        self.compared
+            .list
+            .iter()
+            .filter(|c| !(solo && crate::insights::found::PEOPLE.contains(&c.kind)))
+            .collect()
+    }
+}
+
 /// The order of the candidates listed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

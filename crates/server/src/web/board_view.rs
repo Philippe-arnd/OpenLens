@@ -199,16 +199,6 @@ pub(crate) fn render_board(
             .map(|s| (s.done, s.total));
         }
         b.alerts = Some(openlens_engine::commands::alerts::status_now(state, &p.id).await);
-        // The subtraction review's card (#1082, D-176), on a board of the
-        // whole app: read in the background, appended last with a score
-        // of 0, so it never outranks another card.
-        if let Some(v) = b
-            .map_version
-            .filter(|_| f.role.is_none() && f.release.is_none())
-            && let Some(card) = crate::subtraction::card(state, &p.id, &f.environment, v)
-        {
-            b.insights.push(card);
-        }
         // Since your visit (#1060, D-168): recorded by the default board
         // page only (the last 7 days, no role, release or team filter),
         // never by a share link or the API. One row read and written.
@@ -259,19 +249,7 @@ pub(crate) fn render_board(
     match board {
         Ok(b) => html(
             StatusCode::OK,
-            openlens_ui::board(
-                &info,
-                &b,
-                f,
-                host,
-                &crate::reword::plain(state, &b.insights)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|p| (p.title, p.next_step))
-                    .collect::<Vec<_>>(),
-                revenue,
-                &marks,
-            ),
+            openlens_ui::board(&info, &b, f, host, revenue, &marks),
         ),
         Err(e) => html(
             StatusCode::BAD_REQUEST,

@@ -4,37 +4,24 @@ fn d(s: &str) -> NaiveDate {
     NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
 }
 
-fn card(kind: &'static str, subject: &str, score: f64) -> Insight {
-    Insight {
-        kind,
-        title: format!("{kind} on {subject}"),
-        evidence: "numbers".into(),
-        next_step: "look".into(),
-        score,
+/// The action of a finding `subject`, with the priority its author gave.
+fn found(subject: &str, priority: Option<Priority>) -> Finding {
+    Finding {
+        kind: noted::KIND.into(),
         subject: subject.into(),
-        figure: None,
+        title: format!("Finding {subject}"),
+        evidence: vec!["numbers".into()],
+        links: Vec::new(),
+        priority,
+        written: None,
         app_outcomes: Vec::new(),
-        sessions: Vec::new(),
-    }
-}
-
-fn lead(release: &str) -> Lead {
-    Lead {
-        release: release.into(),
-        previous: Some("v1".into()),
-        sessions: (800, Some(900)),
-        headline: "More sessions hit an error".into(),
-        evidence: "800 sessions on v2, 900 on v1.".into(),
-        next_step: "Open the errors of v2".into(),
-        layers: Vec::new(),
-        metric: Some("error_rate".into()),
     }
 }
 
 fn tracked(id: &str, since: &str) -> Tracked {
     Tracked {
         id: id.into(),
-        finding: from_card("p", &card("friction", id, 1.0)),
+        finding: found(id, None),
         since: since.into(),
         proposed: None,
         approved: None,
@@ -43,34 +30,43 @@ fn tracked(id: &str, since: &str) -> Tracked {
     }
 }
 
-#[test]
-fn the_same_finding_seen_twice_is_one_action() {
-    let c = card("friction", "checkout", 3.0);
-    let found = vec![from_card("p", &c), from_card("p", &c)];
-    let all = assemble("p", found, &[], &[], d("2026-11-28"));
-    assert_eq!(all.len(), 1);
-    assert_eq!(all[0].state, State::New);
-    assert_eq!(all[0].id, id_of("p", "insight", "friction:checkout"));
+fn order(all: Vec<Finding>) -> Vec<String> {
+    assemble("p", all, &[], &[], d("2026-11-28"))
+        .into_iter()
+        .map(|a| a.finding.subject)
+        .collect()
 }
 
 #[test]
-fn a_regressed_release_ranks_above_a_low_impact_card() {
-    let low = from_card("p", &card("friction", "search", 0.5));
-    let big = from_card("p", &card("stick_driver", "export", 40.0));
-    let rel = from_lead("p", "production", &lead("v2"));
-    let all = assemble("p", vec![low, big, rel], &[], &[], d("2026-11-28"));
-    let order: Vec<&str> = all.iter().map(|a| a.finding.subject.as_str()).collect();
-    assert_eq!(
-        order,
-        ["production:v2", "stick_driver:export", "friction:search"]
-    );
-    assert!(all.windows(2).all(|w| w[0].rank >= w[1].rank));
+fn the_same_finding_seen_twice_is_one_action() {
+    let both = vec![found("1", None), found("1", None)];
+    let all = assemble("p", both, &[], &[], d("2026-11-28"));
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].state, State::New);
+    assert_eq!(all[0].id, id_of("p", "finding", "1"));
+}
+
+/// The order is the author's priority (#1148, D-212); one without any
+/// comes last, and the latest written first among equals.
+#[test]
+fn the_author_s_priority_is_the_order() {
+    let mut late = found("late", None);
+    late.written = Some("2026-12-27T10:00:00Z".into());
+    let mut early = found("early", None);
+    early.written = Some("2026-12-01T10:00:00Z".into());
+    let got = order(vec![
+        early,
+        late,
+        found("low", Some(Priority::Low)),
+        found("high", Some(Priority::High)),
+        found("medium", Some(Priority::Medium)),
+    ]);
+    assert_eq!(got, ["high", "medium", "low", "late", "early"]);
 }
 
 #[test]
 fn a_dismissed_action_stays_hidden_for_thirty_days() {
-    let c = card("friction", "checkout", 3.0);
-    let id = id_of("p", "insight", "friction:checkout");
+    let id = id_of("p", "finding", "1");
     let today = d("2026-11-28");
     let mut t = tracked(&id, "2026-11-28");
     t.dismissed = Some(Dismissal {
@@ -80,12 +76,12 @@ fn a_dismissed_action_stays_hidden_for_thirty_days() {
     let seen = |on: NaiveDate| {
         let all = assemble(
             "p",
-            vec![from_card("p", &c)],
+            vec![found("1", None)],
             std::slice::from_ref(&t),
             &[],
             on,
         );
-        list(all, None, Vec::new())
+        list(all, None, None, Vec::new())
     };
     let before = seen(today + chrono::Duration::days(DISMISS_DAYS - 1));
     assert!(before.actions.is_empty() && before.dismissed == 1);
@@ -95,14 +91,29 @@ fn a_dismissed_action_stays_hidden_for_thirty_days() {
 }
 
 #[test]
-fn a_finding_that_left_the_board_while_new_leaves_the_list() {
-    let id = id_of("p", "insight", "friction:checkout");
+fn a_finding_closed_while_new_leaves_the_list() {
+    let id = id_of("p", "finding", "1");
     let mut t = tracked(&id, "2026-11-01");
     let today = d("2026-11-28");
     assert!(assemble("p", Vec::new(), &[], &[], today).is_empty());
     t.approved = Some("2026-11-02".into());
     let gone = assemble("p", Vec::new(), &[t], &[], today);
     assert!(gone.len() == 1 && !gone[0].current && gone[0].state == State::Approved);
+}
+
+/// What was acted on before #1148 (a card, an error) still loads and is
+/// still followed; its rank is forgotten.
+#[test]
+fn an_action_stored_with_an_impact_is_still_read() {
+    let old = r#"[{"id": "a1", "since": "2026-11-01", "approved": "2026-11-02",
+        "finding": {"kind": "insight", "subject": "friction:cart", "title": "Cart",
+            "evidence": [], "links": [], "impact": 0.5, "confidence": 0.5}}]"#;
+    let t: Vec<Tracked> = serde_json::from_str(old).unwrap();
+    let all = assemble("p", Vec::new(), &t, &[], d("2026-11-28"));
+    assert_eq!(all[0].state, State::Approved);
+    assert_eq!(all[0].finding.priority, None);
+    let json = serde_json::to_string(&all).unwrap();
+    assert!(!json.contains("impact") && !json.contains("rank"), "{json}");
 }
 
 #[test]
@@ -122,36 +133,24 @@ fn pruning_drops_the_finished_first() {
     assert!(all.iter().all(|t| !done.contains(&t.id.as_str())));
 }
 
-/// At equal rank, a finding linked to an app outcome comes first (#1077,
-/// D-171), whatever the ids say; rank still wins over the link.
+/// At equal priority, a finding linked to an app outcome comes first
+/// (#1077, D-171), whatever the ids say; the priority still wins.
 #[test]
-fn at_equal_rank_a_finding_linked_to_an_outcome_comes_first() {
-    let linked = |subject: &str, score: f64| {
-        let mut c = card("stick_driver", subject, score);
-        c.app_outcomes = vec![crate::outcomes::Named {
+fn at_equal_priority_a_finding_linked_to_an_outcome_comes_first() {
+    let linked = |subject: &str| {
+        let mut f = found(subject, Some(Priority::Medium));
+        f.app_outcomes = vec![crate::outcomes::Named {
             key: "reflect".into(),
             name: "People reflect".into(),
         }];
-        from_card("p", &c)
-    };
-    let order = |found: Vec<Finding>| -> Vec<String> {
-        assemble("p", found, &[], &[], d("2026-11-28"))
-            .into_iter()
-            .map(|a| a.finding.subject)
-            .collect()
+        f
     };
     for (a, b) in [("a", "z"), ("z", "a")] {
-        let got = order(vec![
-            from_card("p", &card("stick_driver", a, 3.0)),
-            linked(b, 3.0),
-        ]);
-        assert_eq!(got[0], format!("stick_driver:{b}"), "{got:?}");
+        let got = order(vec![found(a, Some(Priority::Medium)), linked(b)]);
+        assert_eq!(got[0], b, "{got:?}");
     }
-    let got = order(vec![
-        from_card("p", &card("stick_driver", "big", 9.0)),
-        linked("small", 3.0),
-    ]);
-    assert_eq!(got[0], "stick_driver:big", "rank first");
+    let got = order(vec![linked("small"), found("big", Some(Priority::High))]);
+    assert_eq!(got[0], "big", "the author's priority first");
 }
 
 /// What is no longer among the findings does not take the place of what
@@ -180,7 +179,7 @@ fn a_finding_that_is_gone_leaves_the_inbox_or_comes_last() {
         proposed("card", "insight"),
     ];
     let waiting = |unread: bool| -> Vec<String> {
-        let now = vec![from_card("p", &card("friction", "checkout", 3.0))];
+        let now = vec![found("1", None)];
         let all = assemble("p", now, &records, &[], today);
         inbox::split(all, unread)
             .0
@@ -188,7 +187,7 @@ fn a_finding_that_is_gone_leaves_the_inbox_or_comes_last() {
             .map(|a| a.id)
             .collect()
     };
-    let seen = id_of("p", "insight", "friction:checkout");
+    let seen = id_of("p", noted::KIND, "1");
     assert_eq!(waiting(false), [seen.clone(), "card".into()]);
     let all = waiting(true);
     assert!(all.len() == 4 && all[0] == seen, "{all:?}");

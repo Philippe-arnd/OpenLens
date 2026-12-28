@@ -46,7 +46,7 @@ ingress:
   annotations: {}
   # cert-manager.io/cluster-issuer: letsencrypt
 
-# Optional features (SMTP digest, LLM rewording, OIDC, S3 copy) read their
+# Optional features (SMTP digest, Ask, OIDC, S3 copy) read their
 # OPENLENS_* variables from Secrets or ConfigMaps you create (never values):
 # extraEnvFrom:
 #   - secretRef:

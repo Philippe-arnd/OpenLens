@@ -1,9 +1,10 @@
 //! The Focus board's tests (#543 adds the v2 ones at the end).
 
 use super::*;
-use openlens_engine::{
-    BoardWindow, Insight, Period, ReleaseRow, RetentionRow, Sessions, TaskValue,
-};
+use crate::analysed::finding;
+use openlens_engine::analysed::Analysed;
+use openlens_engine::findings::{Finding, Kind, Priority};
+use openlens_engine::{BoardWindow, Period, ReleaseRow, RetentionRow, Sessions, TaskValue};
 
 #[test]
 fn the_waiting_panel_says_the_wait_and_hides_when_the_board_follows() {
@@ -209,13 +210,13 @@ fn the_board_reads_in_the_mockup_order() {
         html.find(needle)
             .unwrap_or_else(|| panic!("{needle} missing: {html}"))
     };
-    // The v3 mockup (#1059): focus, what people use most, is the product
-    // getting better, the trends beside in flight, then the people.
+    // The measures first, then what was concluded of them (#1148), what
+    // people use most, the trends beside in flight, then the people.
     let order = [
+        r#"id="out-h""#,
         r#"class="card lead""#,
         r#"class="card ranked""#,
         r#"id="use-h""#,
-        r#"id="out-h""#,
         r#"id="trend-h""#,
         r#"id="loop-h""#,
         "Do they come back?",
@@ -231,17 +232,6 @@ fn the_board_reads_in_the_mockup_order() {
         "{tail}"
     );
     assert!(!html.contains(r#"class="card disclose"#), "{html}");
-}
-
-#[test]
-fn ranked_insights_carry_no_next_step() {
-    let b = full();
-    let html = page(&b);
-    let ranked = between(&html, r#"class="card ranked""#, "</ol>");
-    assert!(!ranked.contains("Next step"), "{ranked}");
-    assert!(!ranked.contains(&b.insights[1].next_step), "{ranked}");
-    let lead = between(&html, r#"class="card lead""#, r#"class="card ranked""#);
-    assert!(lead.contains("Next step") && lead.contains(&b.insights[0].next_step));
 }
 
 #[test]
@@ -265,7 +255,7 @@ fn the_release_table_prints_first_seen_as_the_other_screens_do() {
         }],
         ..Board::default()
     };
-    let html = board(&p, &b, &Filters::default(), "h", &[], None, &[]).into_string();
+    let html = board(&p, &b, &Filters::default(), "h", None, &[]).into_string();
     assert!(
         !html.contains("2026-11-16 20:49") && !html.contains("First seen"),
         "{html}"
@@ -281,21 +271,25 @@ pub(super) fn project() -> ProjectInfo<'static> {
     }
 }
 
-pub(super) fn insight(kind: &'static str, subject: &str) -> Insight {
-    Insight {
-        kind,
-        title: format!("{kind} title"),
-        evidence: format!("{kind} evidence"),
-        next_step: format!("{kind} next step"),
-        score: 1.0,
-        subject: subject.into(),
-        figure: None,
-        app_outcomes: Vec::new(),
-        sessions: Vec::new(),
-    }
+/// The findings of [`full`]: one on the newest release, two on features,
+/// each with its author's priority and next step.
+pub(super) fn three() -> Vec<Finding> {
+    [
+        (Kind::Release, "v2", "regressed", Priority::High),
+        (Kind::Feature, "billing", "painful", Priority::Medium),
+        (Kind::Feature, "reports", "healthy", Priority::Low),
+    ]
+    .into_iter()
+    .map(|(kind, on, word, p)| {
+        let mut f = finding(kind, on, word);
+        f.latest.said.priority = Some(p);
+        f.latest.said.next_step = Some(format!("Look at {on}."));
+        f
+    })
+    .collect()
 }
 
-/// A board with three insights, a window compared with the one before,
+/// A board with three findings, a window compared with the one before,
 /// a few days of active users, two releases and three cohorts.
 pub(super) fn full() -> Board {
     let now = Sessions {
@@ -310,11 +304,7 @@ pub(super) fn full() -> Board {
     };
     Board {
         total_events: 100,
-        insights: vec![
-            insight("release_regression", "v2"),
-            insight("churn_point", "billing"),
-            insight("role_blind_spot", "admin:reports"),
-        ],
+        analysed: Analysed::of(three(), "production"),
         sessions: now.clone(),
         window: Some(BoardWindow {
             release: Some("v2".into()),
@@ -423,11 +413,14 @@ fn cohorts() -> Vec<RetentionRow> {
 }
 
 pub(super) fn page(b: &Board) -> String {
-    board(&project(), b, &Filters::default(), "h", &[], None, &[]).into_string()
+    board(&project(), b, &Filters::default(), "h", None, &[]).into_string()
 }
 
-fn shared_page(b: &Board) -> String {
-    render_shared(|| board(&project(), b, &Filters::default(), "h", &[], None, &[])).into_string()
+/// As the server renders it for a share link (`share.rs`).
+pub(super) fn shared_page(b: &Board) -> String {
+    let mut b = b.clone();
+    b.share_findings();
+    render_shared(|| board(&project(), &b, &Filters::default(), "h", None, &[])).into_string()
 }
 
 /// The part of `html` from `from` to the next `to` after it.
@@ -435,43 +428,6 @@ pub(super) fn between<'a>(html: &'a str, from: &str, to: &str) -> &'a str {
     let start = html.find(from).unwrap();
     let end = html[start..].find(to).map_or(html.len(), |e| start + e);
     &html[start..end]
-}
-
-#[test]
-fn the_first_insight_leads_and_the_others_are_ranked() {
-    let b = full();
-    let html = page(&b);
-    assert_eq!(html.matches(r#"class="card lead""#).count(), 1, "{html}");
-    assert_eq!(
-        html.matches(r#"<li class="row">"#).count(),
-        b.insights.len() - 1,
-        "{html}"
-    );
-    assert!(html.contains(&format!(
-        r#"<span class="count">{}</span>"#,
-        b.insights.len()
-    )));
-    let lead = between(&html, r#"class="card lead""#, r#"class="card ranked""#);
-    assert!(lead.contains(&b.insights[0].title), "{lead}");
-    assert_eq!(lead.matches("btn primary").count(), 1, "one primary action");
-    assert!(
-        !lead.contains("Create ticket") && !lead.contains("/tickets/new"),
-        "OpenLens creates no ticket (D-166): {lead}"
-    );
-    // The release table holds both error rates: the lead compares them.
-    assert!(lead.contains(r#"<dl class="compare">"#), "{lead}");
-    assert!(lead.contains("4,814 sessions"), "{lead}");
-    // A churn insight carries no two comparable values: no comparison.
-    let mut churn = full();
-    churn.insights.remove(0);
-    let html = page(&churn);
-    let lead = between(&html, r#"class="card lead""#, r#"class="card ranked""#);
-    assert!(lead.contains(&churn.insights[0].title), "{lead}");
-    assert!(!lead.contains("compare"), "{lead}");
-    assert_eq!(
-        html.matches(r#"<li class="row">"#).count(),
-        churn.insights.len() - 1
-    );
 }
 
 #[test]
@@ -495,20 +451,19 @@ fn every_kpi_delta_has_a_sign_and_says_what_it_compares_with() {
             "what it is compared with: {d}"
         );
     }
-    // Errors went up: that tile alerts, says it in words, and only it.
-    assert_eq!(tiles.matches("is-alert").count(), 1);
-    let alert = between(tiles, "is-alert", "</a>");
-    assert!(alert.contains("Sessions with errors"), "{alert}");
+    // Errors went up: the tile says so in words, and stands out no more
+    // than the others (#1148).
+    let errors = between(tiles, "Sessions with errors", "</a>");
     assert!(
-        alert.contains("(worse)") && alert.contains("was 3.0%"),
-        "{alert}"
+        errors.contains("(worse)") && errors.contains("was 3.0%"),
+        "{errors}"
     );
     // Without a window compared with the one before, no delta at all.
     let mut fixed = full();
     fixed.window = None;
     let html = page(&fixed);
     let tiles = between(&html, r#"id="out-h""#, "</section>");
-    assert!(!tiles.contains(r#"class="delta "#) && !tiles.contains("is-alert"));
+    assert!(!tiles.contains(r#"class="delta "#));
 }
 
 #[test]
@@ -568,19 +523,14 @@ fn the_shared_board_hides_what_needs_a_login() {
         by: None,
         author_id: None,
     }];
-    let render = || board(&project(), &b, &Filters::default(), "h", &[], None, &marks);
+    let render = || board(&project(), &b, &Filters::default(), "h", None, &marks);
     let own = render().into_string();
     let shared = render_shared(render).into_string();
     assert!(
-        shared.contains(&b.insights[0].title) && shared.contains("Is the product getting better?")
+        shared.contains("Release v2: regressed")
+            && shared.contains("Is the product getting better?")
     );
-    for needle in [
-        "/digest",
-        "/watch?",
-        r#"<a class="card kpi"#,
-        "/errors?",
-        "/timeline",
-    ] {
+    for needle in ["/digest", r#"<a class="card kpi"#, "/errors?", "/timeline"] {
         assert!(own.contains(needle), "the signed-in board has {needle}");
         assert!(!shared.contains(needle), "the shared board hides {needle}");
     }
@@ -748,7 +698,7 @@ fn the_setup_folds_into_a_header_chip_once_its_required_steps_are_done() {
     let html = page(&done);
     let chip = html.find("Setup 4 of 6").unwrap();
     assert!(html.find("Focus board</h1>").unwrap() < chip);
-    assert!(chip < html.find(r#"class="card lead""#).unwrap());
+    assert!(chip < html.find(r#"id="out-h""#).unwrap());
     let link = &html[html[..chip].rfind("<a ").unwrap()..chip];
     assert!(link.contains(r#"href="/p/p1/setup""#), "{link}");
     // A shared board never shows it.
@@ -771,8 +721,8 @@ fn the_status_strip_says_each_state_in_a_word_and_drops_setup_once_done() {
         ..full()
     };
     let html = page(&fine);
-    // Before what to focus on, after the page head.
-    assert!(html.find(r#"class="card now""#) < html.find(r#"class="card lead""#));
+    // Before the outcomes, after the page head.
+    assert!(html.find(r#"class="card now""#) < html.find(r#"id="out-h""#));
     let all = cells(&html);
     // Setup done and every role mapped: no Setup cell, it would say the
     // same every day.
@@ -857,102 +807,6 @@ fn an_app_without_traffic_is_up_with_an_open_incident() {
     );
 }
 
-#[test]
-fn a_release_found_regressed_leads_and_its_card_is_not_repeated() {
-    let b = Board {
-        latest_release: Some(found(80, "regressed")),
-        ..full()
-    };
-    let html = page(&b);
-    assert_eq!(html.matches(r#"class="card lead""#).count(), 1);
-    let lead = between(&html, r#"class="card lead""#, r#"class="card ranked""#);
-    // The finding's words, escaped, with its author.
-    assert!(lead.contains("Release regressed"), "{lead}");
-    assert!(
-        lead.contains("hits &lt;an&gt; error") && lead.contains("by claude"),
-        "{lead}"
-    );
-    // The measures by layer, with their samples.
-    assert!(
-        lead.contains(r#"<div class="layers">"#) && lead.contains("Browser"),
-        "{lead}"
-    );
-    assert!(lead.contains("n 500 → 400"), "{lead}");
-    for action in ["Next step", "Errors on v2", "Full comparison"] {
-        assert!(lead.contains(action), "{action}: {lead}");
-    }
-    assert!(
-        !lead.contains("/tickets/new"),
-        "no ticket button (D-166): {lead}"
-    );
-    // The release regression card is the lead now: not in the list.
-    assert!(!html.contains(&b.insights[0].title), "no duplicate: {html}");
-    let ranked = between(&html, r#"class="card ranked""#, "</ol>");
-    assert_eq!(
-        ranked.matches(r#"<li class="row">"#).count(),
-        b.insights.len() - 1
-    );
-    assert!(ranked.contains(&b.insights[1].title), "{ranked}");
-    assert!(html.contains(&format!(
-        r#"<span class="count">{}</span>"#,
-        b.insights.len()
-    )));
-    // The same numbers without a finding: the top insight leads (#1145).
-    let healthy = Board {
-        latest_release: Some(compared(80)),
-        ..full()
-    };
-    let html = page(&healthy);
-    let lead = between(&html, r#"class="card lead""#, r#"class="card ranked""#);
-    assert!(
-        lead.contains(&healthy.insights[0].title) && !lead.contains("Full comparison"),
-        "{lead}"
-    );
-    // On a share link, the finding stays and its actions go.
-    let shared = shared_page(&b);
-    let lead = between(&shared, r#"class="card lead""#, r#"class="card ranked""#);
-    assert!(
-        lead.contains("Release v2") && !lead.contains("Create ticket"),
-        "{lead}"
-    );
-}
-
-#[test]
-fn the_ranked_list_shows_four_rows_and_the_rest_on_demand() {
-    let kinds = [
-        "churn_point",
-        "friction",
-        "funnel_drop",
-        "stick_driver",
-        "value_moment",
-        "slow_pages",
-        "flag_win",
-    ];
-    let b = Board {
-        insights: kinds.iter().map(|&k| insight(k, "x")).collect(),
-        ..full()
-    };
-    let html = page(&b);
-    let card = between(&html, r#"class="card ranked""#, "</details>");
-    let (ranked, more) = card.split_once("<details").unwrap();
-    assert_eq!(ranked.matches(r#"<li class="row">"#).count(), 4, "{ranked}");
-    assert!(
-        more.contains(&format!("Show all {}", kinds.len())),
-        "{more}"
-    );
-    assert_eq!(
-        more.matches(r#"<li class="row">"#).count(),
-        kinds.len() - 5,
-        "{more}"
-    );
-    // Four or fewer: no disclosure.
-    let few = Board {
-        insights: kinds.iter().take(5).map(|&k| insight(k, "x")).collect(),
-        ..full()
-    };
-    assert!(!page(&few).contains("Show all"));
-}
-
 /// Get started's compact line tops the board while it is not done (#777).
 #[test]
 fn the_board_carries_get_started_while_it_is_not_done() {
@@ -966,10 +820,10 @@ fn the_board_carries_get_started_while_it_is_not_done() {
         get_started: Some((2, 4)),
         ..Board::default()
     };
-    let empty = board(&p, &b, &f, "http://x", &[], None, &[]).into_string();
+    let empty = board(&p, &b, &f, "http://x", None, &[]).into_string();
     assert!(empty.contains("get-started-line") && empty.contains("2 of 4"));
     b.get_started = Some((4, 4));
-    let done = board(&p, &b, &f, "http://x", &[], None, &[]).into_string();
+    let done = board(&p, &b, &f, "http://x", None, &[]).into_string();
     assert!(!done.contains("get-started-line"));
 }
 

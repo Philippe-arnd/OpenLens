@@ -179,8 +179,6 @@ pub struct Caches {
     pub(crate) icons_in_flight: Bounded<String, ()>,
     /// OIDC: the provider's endpoints per issuer (an hour).
     pub(crate) oidc: Bounded<String, crate::oidc::Discovery>,
-    /// Reworded insight cards (`None`: being asked) per card set.
-    pub(crate) reword: Bounded<String, Option<Vec<crate::reword::Plain>>>,
     /// Rendered share-link pages (5 minutes).
     pub(crate) share_pages: Bounded<String, String>,
     /// Login emails: sends in the last hour, and per address the last one.
@@ -233,11 +231,6 @@ pub struct Caches {
     pub(crate) handbook: Bounded<String, std::sync::Arc<openlens_engine::handbook::Read>>,
     /// The handbook reads running now, so each starts once.
     pub(crate) handbook_reading: Bounded<String, ()>,
-    /// The subtraction review's board card (#1082, D-176) per project,
-    /// environment and map version, read in the background (an hour).
-    pub(crate) subtraction: Bounded<String, std::sync::Arc<Option<openlens_engine::Insight>>>,
-    /// The subtraction reviews running now, so each starts once.
-    pub(crate) subtraction_reading: Bounded<String, ()>,
 }
 
 impl Default for Caches {
@@ -266,7 +259,6 @@ impl Default for Caches {
             agent_fetches: Mutex::default(),
             icons_in_flight: Bounded::new(10_000, 5 * MIN),
             oidc: Bounded::new(16, 60 * MIN),
-            reword: Bounded::new(1_000, crate::reword::TTL),
             share_pages: Bounded::new(1_000, 5 * MIN),
             login_emails: Bounded::new(10_000, 60 * MIN),
             env_rules: Bounded::new(10_000, MIN),
@@ -288,8 +280,6 @@ impl Default for Caches {
             ),
             handbook: Bounded::new(1_000, 60 * MIN),
             handbook_reading: Bounded::new(1_000, 30 * MIN),
-            subtraction: Bounded::new(1_000, 60 * MIN),
-            subtraction_reading: Bounded::new(1_000, 30 * MIN),
         }
     }
 }
@@ -318,7 +308,6 @@ impl Caches {
             ("agent_misses", n(self.agent_misses.len())),
             ("icons_in_flight", n(self.icons_in_flight.len())),
             ("oidc", n(self.oidc.len())),
-            ("reword", n(self.reword.len())),
             ("share_pages", n(self.share_pages.len())),
             ("login_emails", n(self.login_emails.len())),
             ("env_rules", n(self.env_rules.len())),
@@ -332,8 +321,6 @@ impl Caches {
             ("otlp_series", n(self.otlp_series.len())),
             ("handbook", n(self.handbook.len())),
             ("handbook_reading", n(self.handbook_reading.len())),
-            ("subtraction", n(self.subtraction.len())),
-            ("subtraction_reading", n(self.subtraction_reading.len())),
         ]
     }
 }

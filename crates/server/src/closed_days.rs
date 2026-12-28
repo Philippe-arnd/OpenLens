@@ -4,7 +4,7 @@
 //!
 //! A board's cache ([`crate::boards`]) drops every result of a project when
 //! new data lands in it, which is right for the blocks that end now (DAU,
-//! Web Vitals, the insight cards…) but makes a long date range in the past
+//! Web Vitals, the comparisons…) but makes a long date range in the past
 //! read all its days again because of an event captured today. Here the
 //! period blocks of such a range (`openlens_engine::PeriodBlocks`) are kept
 //! per (project, filters, map version), with the UTC days the range and

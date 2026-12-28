@@ -181,10 +181,6 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "Accounts created out of visitors and accounts: a lower bound, since a visitor who signs up on another device is not linked.",
     ),
     (
-        "Rank",
-        "Impact × confidence, from 0 to 1, with a fixed formula per kind of finding: a regressed release ranks highest, then missed goals, errors that hit many users, and insight cards.",
-    ),
-    (
         "Rage clicks",
         "Clicks in a burst: three fast clicks on the same element, a sign that it did not respond as expected.",
     ),
@@ -577,7 +573,7 @@ mod tests {
     fn every_tile_has_a_definition() {
         let sources = [
             include_str!("board/mod.rs"),
-            include_str!("board/focus.rs"),
+            include_str!("board/findings.rs"),
             include_str!("board/tiles.rs"),
             include_str!("board/charts.rs"),
             include_str!("vitals.rs"),
@@ -622,7 +618,7 @@ mod tests {
                     );
                 }
             }
-            // (kpi_to(&detail_url(.., "/path", f), "Label", "Question", k, alert)): the board (#543, #616)
+            // (kpi_to(&detail_url(.., "/path", f), "Label", "Question", k, curve)): the board (#543, #616)
             for call in src.split("(kpi_to(").skip(1) {
                 let label = call
                     .split('"')
@@ -678,7 +674,7 @@ mod tests {
     fn every_metric_column_has_a_definition() {
         let sources = [
             include_str!("board/mod.rs"),
-            include_str!("board/focus.rs"),
+            include_str!("board/findings.rs"),
             include_str!("board/tiles.rs"),
             include_str!("board/charts.rs"),
             include_str!("vitals.rs"),

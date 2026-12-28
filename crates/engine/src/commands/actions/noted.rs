@@ -7,7 +7,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_meta::Meta;
 
 use super::Finding;
-use crate::findings::{self, Kind, Priority};
+use crate::findings::{self, Kind};
 
 /// The kind of these actions.
 pub(crate) const KIND: &str = "finding";
@@ -69,12 +69,8 @@ pub(super) fn all(
                 title,
                 evidence,
                 links: vec![page(pid, f)],
-                impact: match f.latest.said.priority {
-                    Some(Priority::High) => 1.0,
-                    Some(Priority::Medium) => 0.6,
-                    Some(Priority::Low) | None => 0.3,
-                },
-                confidence: 1.0,
+                priority: f.latest.said.priority,
+                written: Some(f.latest.at.clone()),
                 app_outcomes: outcomes(map, f),
             }
         })

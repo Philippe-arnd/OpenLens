@@ -74,7 +74,7 @@ fn row(a: &Action, pid: &str, admin: bool) -> Markup {
                 @if let Some(rel) = a.ticket.as_ref().and_then(|t| t.shipped_in.as_ref()) { br; span.muted.small { "in " code { (rel) } } }
                 @if let Some((w, _)) = a.ticket.as_ref().and_then(|t| t.outcome.as_ref()) { br; span.muted.small { (openlens_engine::findings::words(w)) } }
             }
-            td.num { (format!("{:.2}", a.rank)) }
+            td { @match a.finding.priority { Some(p) => (p.word()), None => span.muted { "—" } } }
             @if admin {
                 td.small {
                     @if a.state == State::NeedsEvidence {
@@ -180,7 +180,7 @@ pub fn next_actions(p: &ProjectInfo<'_>, v: &Inbox, admin: bool, orders: &Markup
         crate::tables::Col::Shown("Action"),
         crate::tables::Col::Shown("From"),
         crate::tables::Col::Signal("State"),
-        crate::tables::Col::Num("Rank"),
+        crate::tables::Col::Shown("Priority"),
     ]
     .into_iter()
     .chain(admin.then_some(crate::tables::Col::Shown("Decide")))
@@ -193,6 +193,7 @@ pub fn next_actions(p: &ProjectInfo<'_>, v: &Inbox, admin: bool, orders: &Markup
             div.heading { div {
                 h1 { "Next actions" }
                 p.muted { "The decisions that wait for you, a few at a time, what an agent proposes first. Approving files nothing: your agent files the issue with its own tools and records its link, and OpenLens follows it to the release that ships it, and measures its effect when the agent asks." }
+                p.muted.small { (crate::analysed::last(v.last_analysis.as_ref(), v.unavailable.iter().any(|u| u.starts_with("findings:")))) "." }
             } }
             @if !v.unavailable.is_empty() {
                 p.muted.small { "Not read now, so missing from the list: " (v.unavailable.join("; ")) }
@@ -203,7 +204,7 @@ pub fn next_actions(p: &ProjectInfo<'_>, v: &Inbox, admin: bool, orders: &Markup
                     div {
                         h2 #no-actions { "Nothing to decide" }
                         p { "No finding waits for a decision right now"
-                            @if v.dismissed > 0 { " (" (v.dismissed) " dismissed for now)" } "." }
+                            @if v.dismissed > 0 { " (" (v.dismissed) " dismissed for now)" } ". That does not say that all is well: only that nobody asks you anything." }
                         div.actions {
                             a.btn.primary href={ "/p/" (p.id) } { "Open the Focus board" }
                             a.btn href={ "/p/" (p.id) "/tickets" } { "Tickets" }
@@ -244,13 +245,12 @@ mod tests {
         let action = serde_json::json!({
             "id": id, "since": "2026-12-01",
             "finding": {"kind": "error", "subject": "x", "title": title, "evidence": ["9 users"],
-                "links": ["/p/p1/errors"], "impact": 0.5, "confidence": 0.5},
+                "links": ["/p/p1/errors"], "priority": "high"},
         });
         let t: openlens_engine::commands::actions::Tracked =
             serde_json::from_value(action).unwrap();
         Decision {
             action: Action {
-                rank: t.finding.rank(),
                 id: t.id,
                 state: State::New,
                 finding: t.finding,
@@ -290,6 +290,7 @@ mod tests {
         }
         assert!(page.contains("Decisions waiting (4)") && page.contains("3 more"));
         assert!(!page.contains("<b>Ship"), "an agent's words are escaped");
+        assert!(page.contains("Not analysed yet"), "{page}");
         let reader = render(next_actions(&p, &v, false, &html! {}));
         assert!(!reader.contains("/actions/a1/"), "a viewer decides nothing");
     }

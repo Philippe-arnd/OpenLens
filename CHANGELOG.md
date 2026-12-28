@@ -170,6 +170,13 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
+- **Breaking: the board, the next actions, the digest and the portfolio show your findings, not OpenLens's** (#1148, D-212). OpenLens no longer picks what matters. Each place gives its numbers, then the findings you or your agent recorded, in your words and by the priority you gave, with when the app was last analysed and by whom, or *Not analysed yet*. Ask your agent to analyse the app and to use `record_finding`: until then the board shows measures only.
+  - `board`: `insights` is gone; `analysed` holds the findings and the last analysis. `insights` (the tool) lists every comparison.
+  - `next_actions`: `impact`, `confidence` and `rank` are gone; each finding has its `priority` and when it was `written`, and the answer has `last_analysis`. It lists the findings that call for an action and the missed goals. Error groups, feature map errors, slow routes and cards no longer enter by themselves; what you already acted on stays.
+  - `digest`: `insights` is gone; read `findings`, `older_findings` and `last_analysis`. `vitals` lists every vital measured this week, with `samples` and `samples_before`; `before` can be null.
+  - `portfolio`: `top_insight` is gone; read `finding`, `open_findings` and `last_analysis`. Projects are ordered by the highest priority in their findings, then by activity. `value` and `quality` show from the first session.
+  - `subtraction_review`: `verdict`, `why`, `retire` and `stick_driver` are gone; read `finding`, `retention`, `added_days` and `retire_steps`.
+  - A share link shows what a finding concludes and when, never why nor who wrote it.
 - **Breaking:** OpenLens gives no verdict on a ticket (#1146, D-211). There is no check 14 days after the release any more: the ticket's `outcome` is the finding you or your agent record on it (`improved`, `worse`, `no_change` or `not_enough_evidence`), with `concluded` saying who, when and over which days. The comment on the issue is that finding, once per version. Tell your agent to read `measure_ticket` and to conclude with `record_finding`.
   - Outcomes judged before 0.19 stay readable, marked as judged by OpenLens; `learning.judged_by_openlens` counts them. `method` is set on those only.
   - In `in_flight`, a shipped ticket has `since` (the day of its release) instead of `measure_on`.
@@ -301,6 +308,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Removed
 
+- **Rewording of cards by a model** (#1148, D-212): the cards are gone from the board. `OPENLENS_LLM_API_KEY` now turns on Ask only.
 - **Creating tickets from OpenLens** (#1033, D-166): the *Create ticket* buttons (board, In flight, Goals, Errors, map health), the ticket draft page `/p/{id}/tickets/new` and its *Open an issue* form, the engine command `tickets.file` and the MCP tool `create_ticket` (now an unknown tool). See **Changed**.
 - **A project's time zone** (#947, #858, D-137): the MCP tool `set_timezone`, `init`'s `timezone` argument, `openlens-cli timezone` and `init --timezone` are gone. `POST /api/projects` and `PATCH /api/projects/{id}` ignore a `timezone` field like any unknown field (a `PATCH` with nothing else answers 400 *nothing to change*), and project answers no longer carry `"timezone"` or a `deprecated` note.
 - **The old MCP tool names** (#947, #689): `feature_map_lint`, `flag_set` and the other names listed under *Deprecated* below are now unknown tools; call the verb-first names. Tool descriptions no longer mention them.

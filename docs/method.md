@@ -1,6 +1,6 @@
 # The OpenLens method
 
-OpenLens is a **method for product managers to see everything that happens in a web app and know what to change next**. In most small apps, the product manager is a founder or a lead developer. The software is how the method is carried out. Agents do all the setup, so the PM's first contact is a dashboard that already holds data and insights. Where the method goes next is set by the North Star (D-170), at the end of this page.
+OpenLens is a **method for product managers to see everything that happens in a web app and know what to change next**. In most small apps, the product manager is a founder or a lead developer. The software is how the method is carried out. Agents do all the setup, so the PM's first contact is a dashboard that already holds data. Where the method goes next is set by the North Star (D-170), at the end of this page.
 
 ## It is DMAIC
 
@@ -25,8 +25,8 @@ Control is meant in the Six Sigma sense. A change is read against the normal var
    │      features, success,     one dependency,        │
    │      roles (agent-kept)     backfill, releases     ▼
 5. COMPARE                                         3. FOCUS
-   release vs release,                         ranked insights:
-   env vs env                                  stick, churn, journeys
+   release vs release,                         the numbers, then
+   env vs env                                  the findings
    ▲                                                    │
    └──────────── 4. ACT ◄───────────────────────────────┘
           change shipped as a release
@@ -39,14 +39,14 @@ Control is meant in the Six Sigma sense. A change is read against the normal var
 
    No map, no insight. Every metric is "per feature" and "per role".
 2. **Measure.** One dependency (a script tag or the npm package) captures usage, sessions, errors, Web Vitals, the **environment** and the **release**. History is **backfilled** from the app's own database, so the first day already has months of signal.
-3. **Focus.** The home screen ranks a handful of insights:
+3. **Focus.** The home screen gives the numbers and their change. The agent reads them, with every comparison behind them:
    - what makes users stick (features and the *value moment*)
    - where they churn
    - which journeys lead to value
    - which roles use what
 
-   Every card shows the numbers and the cohort size behind it, plus a suggested next step.
-4. **Act.** The PM picks a card. An agent turns it into a change (fix the drop-off step, guide new users to the value moment, surface an unused sticky feature) and ships it as a new release, optionally behind a flag for one role.
+   It records what it concludes as **findings**, each with its reason, its priority and a next step. The board shows them in the agent's words, with their date. OpenLens concludes nothing itself (D-200).
+4. **Act.** The PM picks a finding. An agent turns it into a change (fix the drop-off step, guide new users to the value moment, surface an unused sticky feature) and ships it as a new release, optionally behind a flag for one role.
 5. **Compare.** The board reads the last 7 days against the 7 before, with each release marked on the day it went out (D-161): with a deploy on every merge, a release can last minutes, so time is the axis and releases are change markers on it. A release report compares a release with the 7 days before it, with other days or with another release, on the same KPIs, each with its interval and samples (D-210). What the release did is a finding the owner or their agent records. The period picker reads one release alone. An environment is compared with another the same way. The board says whether the change moved the number. Then the loop starts again.
 
 ## Day zero: no human setup
@@ -68,7 +68,7 @@ From then on, the app's agents keep the feature map in sync (a rule in the app's
   - *Users:* DAU/MAU, churn, average session duration, tasks per user
   - *Performance:* error rate, Web Vitals, failed requests
   - *Features:* most and least used, longest tasks
-- **Insight cards** (3–7), ranked by impact.
+- **Findings**, by the priority their author gave, with when the app was last analysed.
 - **Drill-down** from every number to the people, sessions and events behind it.
 
 Everything deeper is for agents: MCP tools, read-only SQL and full exports. The PM asks their agent; the agent asks OpenLens.

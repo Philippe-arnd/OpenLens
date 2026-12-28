@@ -106,25 +106,19 @@ fn def_id(label: &str) -> String {
 }
 
 /// A board tile that opens `href` (#409), its daily `curve` last
-/// (#1059). It is marked `is-alert` when its delta is bad and `alert`
-/// says that matters (sessions with errors).
-pub(super) fn kpi_to(href: &str, label: &str, k: Kpi, alert: bool, curve: Markup) -> Markup {
-    kpi_card(Some(href), label, k, alert, curve)
+/// (#1059). No tile stands out: which number matters is for a finding
+/// (#1148).
+pub(super) fn kpi_to(href: &str, label: &str, k: Kpi, curve: Markup) -> Markup {
+    kpi_card(Some(href), label, k, curve)
 }
 
 /// A plain tile when `href` is none: a detail page's own numbers (People
 /// screens, #550), which lead nowhere else.
-pub(crate) fn kpi_tile(href: Option<&str>, label: &str, k: Kpi, alert: bool) -> Markup {
-    kpi_card(href, label, k, alert, html! {})
+pub(crate) fn kpi_tile(href: Option<&str>, label: &str, k: Kpi) -> Markup {
+    kpi_card(href, label, k, html! {})
 }
 
-fn kpi_card(href: Option<&str>, label: &str, k: Kpi, alert: bool, curve: Markup) -> Markup {
-    let alerting = alert && k.moved.as_ref().is_some_and(|(d, _)| d.tone == "bad");
-    let cls = if alerting {
-        "card kpi is-alert"
-    } else {
-        "card kpi"
-    };
+fn kpi_card(href: Option<&str>, label: &str, k: Kpi, curve: Markup) -> Markup {
     let id = def_id(label);
     let inner = html! {
         div.kpi-head { span { (label) } }
@@ -141,8 +135,8 @@ fn kpi_card(href: Option<&str>, label: &str, k: Kpi, alert: bool, curve: Markup)
     html! {
         div.kpi-slot {
             @match href.filter(|_| !shared()) {
-                Some(href) => a class=(cls) href=(href) { (inner) },
-                None => div class=(cls) { (inner) },
+                Some(href) => a.card.kpi href=(href) { (inner) },
+                None => div.card.kpi { (inner) },
             }
             @if let Some(def) = crate::glossary::definition(label) {
                 button.info type="button" id={ (id) "-btn" } popovertarget=(id) aria-label={ "Definition: " (label) } { (icon("info")) }
@@ -513,23 +507,23 @@ pub(super) fn outcomes(
                 }
             }
             div.kpis {
-                (kpi_to(&detail_url(pid, "/audience", f), "Active users", reach, false, tile_curve(b, |d| Some(d.users as f64))))
-                (kpi_to(&detail_url(pid, "/features", f), if v.completion { "Task completion" } else { "Sessions with a completed task" }, value, false, tile_curve(b, |d| d.value.rate)))
+                (kpi_to(&detail_url(pid, "/audience", f), "Active users", reach, tile_curve(b, |d| Some(d.users as f64))))
+                (kpi_to(&detail_url(pid, "/features", f), if v.completion { "Task completion" } else { "Sessions with a completed task" }, value, tile_curve(b, |d| d.value.rate)))
                 // Active accounts in the third place when the app sends
                 // accounts (#1060, the v3 mockup), else the churn rate.
                 @if let Some(a) = &b.accounts {
-                    (kpi_to(&accounts_href, "Active accounts", accounts_tile(a), false, html! {}))
+                    (kpi_to(&accounts_href, "Active accounts", accounts_tile(a), html! {}))
                 } @else {
-                    (kpi_to(&detail_url(pid, "/churn", f), "Churn rate", retention, false, html! {}))
+                    (kpi_to(&detail_url(pid, "/churn", f), "Churn rate", retention, html! {}))
                 }
-                (kpi_to(&detail_url(pid, "/errors", f), "Sessions with errors", quality, true, tile_curve(b, openlens_engine::CurveDay::error_rate)))
-                (kpi_to(&detail_url(pid, "/pages", f), "Largest paint p75", speed, false, tile_curve(b, |d| d.lcp_p75)))
+                (kpi_to(&detail_url(pid, "/errors", f), "Sessions with errors", quality, tile_curve(b, openlens_engine::CurveDay::error_rate)))
+                (kpi_to(&detail_url(pid, "/pages", f), "Largest paint p75", speed, tile_curve(b, |d| d.lcp_p75)))
                 @if let Some(k) = mood {
                     // no_detail: no page of the answers yet; the tile says it all.
-                    (kpi_card(None, "How people feel", k, false, tile_curve(b, openlens_engine::CurveDay::mood_net)))
+                    (kpi_card(None, "How people feel", k, tile_curve(b, openlens_engine::CurveDay::mood_net)))
                 }
                 @if let Some(k) = money_tile {
-                    (kpi_to(&detail_url(pid, "/revenue", f), "Revenue", k, false, html! {}))
+                    (kpi_to(&detail_url(pid, "/revenue", f), "Revenue", k, html! {}))
                 }
                 @if let Some(k) = plans_tile {
                     (kpi_to(&detail_url(pid, "/audience", f), "Upgrades", k, false, html! {}))

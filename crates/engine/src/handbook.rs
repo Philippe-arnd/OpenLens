@@ -3,6 +3,7 @@
 //! Per feature, grouped by area: its purpose, owner, the outcomes it
 //! serves, its stage, expected use and the users' words, its targets, its
 //! health in numbers (`features.health`, as the feature page says it),
+//! the open finding on it in its author's words (#1148, D-212),
 //! the latest releases that touched its code and the tickets that name it.
 //!
 //! Every feature's health is read by the host in the background, two at
@@ -26,6 +27,7 @@ use openlens_featuremap::{Feature, FeatureMap, Targets};
 use openlens_meta::User;
 use serde::Serialize;
 
+use crate::analysed::Noted;
 use crate::commands::tickets::Ticket;
 use crate::commands::{Caller, Command, Host};
 use crate::feature_health::{FeatureHealth, TargetCheck, targets};
@@ -292,6 +294,9 @@ pub struct Entry {
     /// Its health, once read; none while being read or when it could not
     /// be read ([`Handbook::health_read_at`] tells which).
     pub health: Option<HealthBrief>,
+    /// The open finding on it, on production.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finding: Option<Noted>,
     /// The latest releases that touched its code, with the files changed.
     pub releases: Vec<(String, i64)>,
     /// The latest tickets that name it.
@@ -346,6 +351,9 @@ pub struct Sources<'a> {
     pub health: Option<&'a Read>,
     /// The project's tickets, oldest first.
     pub tickets: &'a [Ticket],
+    /// The open finding on each feature, or why they could not be read
+    /// ([`crate::analysed::on_features`]).
+    pub findings: &'a Result<BTreeMap<String, Noted>, String>,
     /// The recorded releases and the features they touched.
     pub history: &'a crate::inforce::History,
     /// The team.
@@ -399,6 +407,12 @@ pub fn build(s: &Sources<'_>) -> Handbook {
             success: f.success.clone(),
             targets: f.targets,
             health: s.health.and_then(|r| r.features.get(&f.key)).cloned(),
+            finding: s
+                .findings
+                .as_ref()
+                .ok()
+                .and_then(|n| n.get(&f.key))
+                .cloned(),
             releases,
             tickets: tickets_of(f, s.tickets),
         };
@@ -422,6 +436,9 @@ pub fn build(s: &Sources<'_>) -> Handbook {
             "Health read {} UTC, as each feature's page says it; it is read again after an hour.",
             r.at.format("%Y-%m-%d %H:%M")
         )),
+    }
+    if s.findings.is_err() {
+        notes.push(format!("{}.", crate::analysed::UNREAD));
     }
     if not_routed > 0 {
         notes.push(format!(
@@ -526,6 +543,9 @@ pub fn markdown(h: &Handbook) -> String {
             let _ = writeln!(s, "- **Health:** {}", health_words(h, e));
             if let Some(x) = &e.health {
                 let _ = writeln!(s, "- **Numbers:** {}", numbers(x).join(" · "));
+            }
+            if let Some(n) = &e.finding {
+                let _ = writeln!(s, "- **Finding:** {}", n.line());
             }
             if let Some(o) = &e.owner {
                 let _ = writeln!(

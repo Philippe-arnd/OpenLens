@@ -4,15 +4,14 @@
 //! cached with it: numbers, and no verdict.
 //!
 //! When the owner or their agent concluded that it *regressed* (#1144),
-//! that finding leads *What to focus on* (#615): [`lead`] gives it with
-//! its author and date, the measures grouped by layer beside it, and its
-//! release regression card is not repeated in the ranked list
-//! ([`crate::Board::ranked_insights`]).
+//! [`lead`] gives that finding with its author and date and the measures
+//! grouped by layer beside it: `tickets.draft` writes the issue from it
+//! (#615).
 
 use serde::Serialize;
 
+use crate::Board;
 use crate::verdict::{Check, Report};
-use crate::{Board, Insight};
 
 /// The newest release of the board's environment, compared.
 #[derive(Debug, Clone, Serialize)]
@@ -227,28 +226,13 @@ pub fn layers(r: &Report) -> Vec<Layer> {
 
 impl Board {
     /// The lead of a latest release found regressed (#615, #1145); none
-    /// otherwise, and then the top insight leads.
+    /// otherwise.
     #[must_use]
     pub fn release_lead(&self) -> Option<Lead> {
         self.latest_release
             .as_ref()
             .and_then(LatestRelease::report)
             .and_then(lead)
-    }
-
-    /// The insights of the ranked list, with their index in
-    /// [`Board::insights`]: every one, but the release regression card of
-    /// a release whose finding leads (#615).
-    #[must_use]
-    pub fn ranked_insights(&self) -> Vec<(usize, &Insight)> {
-        let leading = self.release_lead().map(|l| l.release);
-        self.insights
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| {
-                !(c.kind == "release_regression" && leading.as_deref() == Some(c.subject.as_str()))
-            })
-            .collect()
     }
 }
 
@@ -273,20 +257,6 @@ mod tests {
         }
     }
 
-    fn card(kind: &'static str, subject: &str) -> Insight {
-        Insight {
-            kind,
-            title: kind.into(),
-            evidence: String::new(),
-            next_step: String::new(),
-            score: 1.0,
-            subject: subject.into(),
-            figure: None,
-            app_outcomes: Vec::new(),
-            sessions: Vec::new(),
-        }
-    }
-
     /// Release v2 compared with v1, `new` its numbers, with the finding on
     /// it.
     fn board(new: &Side, finding: Option<Finding>) -> Board {
@@ -295,10 +265,6 @@ mod tests {
         r.set_finding(finding);
         Board {
             latest_release: Some(LatestRelease::Compared(Box::new(r))),
-            insights: vec![
-                card("release_regression", "v2"),
-                card("churn_point", "billing"),
-            ],
             ..Board::default()
         }
     }
@@ -310,7 +276,6 @@ mod tests {
         let bad = side("v2", 120, 400, 80);
         let b = board(&bad, None);
         assert!(b.release_lead().is_none());
-        assert_eq!(b.ranked_insights().len(), b.insights.len());
         // The agent concludes: its words lead, once, with who and when.
         let f = crate::findings::tests::on_release("v2", "regressed", Some("Fix the export."));
         let b = board(&bad, Some(f));
@@ -318,9 +283,6 @@ mod tests {
         assert_eq!(l.headline, "Release v2: regressed");
         assert!(l.evidence.contains("by agent"), "{}", l.evidence);
         assert_eq!(l.next_step, "Fix the export.");
-        let ranked: Vec<&str> = b.ranked_insights().iter().map(|(_, c)| c.kind).collect();
-        assert_eq!(ranked, ["churn_point"]);
-        assert_eq!(b.ranked_insights()[0].0, 1, "its index on the board");
         // Another conclusion, or nothing compared: nothing leads.
         let f = crate::findings::tests::on_release("v2", "healthy", None);
         let healthy = board(&bad, Some(f));

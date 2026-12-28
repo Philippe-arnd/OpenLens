@@ -240,7 +240,10 @@ pub(crate) async fn view(
                 // The cached board carries the week's feedback (#718, #791);
                 // a shared board never linked to it.
                 b.feedback_week.clear();
-                openlens_ui::render_shared(|| openlens_ui::board(&info, &b, &f, "", &[], None, &[]))
+                // Of a finding, what it concludes and when: not why, nor
+                // who wrote it (#1148).
+                b.share_findings();
+                openlens_ui::render_shared(|| openlens_ui::board(&info, &b, &f, "", None, &[]))
             };
             let h = markup.into_string();
             state.caches.share_pages.insert(key, h.clone());

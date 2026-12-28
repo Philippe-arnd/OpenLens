@@ -137,14 +137,14 @@ pub fn churn(
             more: None,
             sub: quiet_words(c.quiet_filter),
             moved: None,
-        }, false))
+        }))
         (kpi_tile(Some(&detail_url(pid, "/retention", f)), "Median lifetime", Kpi {
             value: html! { (c.median_days.map_or_else(|| "over 90 days".into(), |d| format!("{d} days"))) },
             graded: None,
             more: None,
             sub: "half the users are gone by then; the curve is on Retention".to_owned(),
             moved: None,
-        }, false))
+        }))
     };
     layout_in(
         "Churn",

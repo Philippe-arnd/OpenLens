@@ -409,8 +409,7 @@ fn pages_carry_no_inline_style_and_no_script() {
         setup: Some((1, 3)),
         ..Board::default()
     };
-    let board =
-        crate::board(&demo(), &b, &Filters::default(), "http://x", &[], None, &[]).into_string();
+    let board = crate::board(&demo(), &b, &Filters::default(), "http://x", None, &[]).into_string();
     // The alerts and the setup are one status strip (#614).
     assert_eq!(board.matches(r#"class="card now""#).count(), 1);
     assert!(board.contains("class=\"topbar\"") && board.contains("aria-label=\"Breadcrumb\""));

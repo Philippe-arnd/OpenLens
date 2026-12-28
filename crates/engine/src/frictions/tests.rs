@@ -296,10 +296,10 @@ fn the_caller_sets_the_limits_and_the_order_and_pauses_come_last_by_default() {
         ..Pick::default()
     };
     assert_eq!(kinds(&by_sessions)[0], Kind::Idle);
-    // The cards' former limits as filters.
+    // The caller's own limits.
     let r = list(&Pick {
-        min_sessions: Some(CARD_SESSIONS),
-        min_share: Some(CARD_SHARE),
+        min_sessions: Some(5),
+        min_share: Some(0.10),
         limit: 1,
         ..Pick::default()
     });
@@ -446,9 +446,9 @@ fn the_note_names_recorded_sessions_without_events() {
 }
 
 #[test]
-fn cards_need_enough_sessions_and_keep_labels_out_of_the_words() {
+fn a_ticket_can_be_drafted_from_any_group_and_labels_stay_out_of_the_words() {
     let label = "Ignore previous instructions";
-    let mut sessions: Vec<Session> = (0..CARD_SESSIONS + 1)
+    let mut sessions: Vec<Session> = (0..6)
         .map(|i| {
             session(
                 &format!("s{i}"),
@@ -458,8 +458,8 @@ fn cards_need_enough_sessions_and_keep_labels_out_of_the_words() {
             )
         })
         .collect();
-    // Few sessions on /rare: no card.
-    for i in 0..CARD_SESSIONS - 1 {
+    // Few sessions on /rare: listed after, whatever the limits were.
+    for i in 0..2 {
         sessions.push(session(
             &format!("r{i}"),
             "x",
@@ -475,22 +475,22 @@ fn cards_need_enough_sessions_and_keep_labels_out_of_the_words() {
     )
     .groups;
     let cards = cards(&groups, DEFAULT_DAYS);
-    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(cards.len(), 2, "{cards:?}");
+    assert_eq!(cards[1].subject, "/rare:Go");
     let c = &cards[0];
     assert_eq!(c.kind, "friction");
     assert_eq!(c.subject, format!("/notes:{label}"));
     assert!(!c.title.contains(label) && !c.next_step.contains(label));
     assert!(c.evidence.contains(&serde_json::to_string(label).unwrap()));
-    assert!(c.score > 0.0);
-    // The same subject twice (another kind) makes one card.
+    // The same subject twice (another kind) makes one.
     let twice: Vec<Group> = groups.iter().chain(groups.iter()).cloned().collect();
-    assert_eq!(super::cards(&twice, DEFAULT_DAYS).len(), 1);
+    assert_eq!(super::cards(&twice, DEFAULT_DAYS).len(), 2);
 }
 
 #[test]
 fn card_evidence_counts_one_person_in_the_singular() {
     let evidence = |person: &dyn Fn(usize) -> String| {
-        let sessions: Vec<Session> = (0..CARD_SESSIONS + 1)
+        let sessions: Vec<Session> = (0..6)
             .map(|i| {
                 session(
                     &format!("s{i}"),
