@@ -612,6 +612,12 @@ pub fn urgent(meta: &Meta, project: &str, incident: &str) -> bool {
     stored(meta, project, incident).is_some_and(|r| r.urgent)
 }
 
+/// What the rule behind an incident measures; none for another alert, or a
+/// removed rule.
+pub(crate) fn measure(meta: &Meta, project: &str, incident: &str) -> Option<Measure> {
+    stored(meta, project, incident).map(|r| r.measure)
+}
+
 fn stored(meta: &Meta, project: &str, incident: &str) -> Option<Rule> {
     let key = super::key_of(incident)?;
     meta.alert_rules(project)

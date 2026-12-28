@@ -254,9 +254,9 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "set_jobs",
             effect: Effect::Destructive,
-            description: "Change the jobs of a project: in_availability (true or false: count the time of a missed or failed run as down time in production's availability; off by default), and/or remove (a job's slug: forget it and its check-ins, its open incidents close without a message).",
+            description: "Change the jobs of a project: in_availability (true or false: count the time a declared run is missed or a run failed as down time in production's availability; off by default), and/or remove (a job's slug: forget it and its check-ins, its open incidents close without a message).",
             input_schema: json!({"type":"object","properties":with(json!({
-                "in_availability":{"description":"Count missed and failed runs as down time in availability (off by default)","type":"boolean"},
+                "in_availability":{"description":"Count declared runs missed and failed runs as down time in availability (off by default)","type":"boolean"},
                 "remove":{"description":"A job's slug: forget it and its check-ins","type":"string"}
             }))}),
         },

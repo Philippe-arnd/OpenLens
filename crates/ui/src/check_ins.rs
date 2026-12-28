@@ -104,7 +104,7 @@ pub fn check_ins_card(p: &ProjectInfo<'_>, v: &CheckInsView) -> Markup {
                     } }
                 } }
                 p.muted.small.pad {
-                    @if v.in_availability { "Counted in availability: while a run is missed or failed, production counts as down. " }
+                    @if v.in_availability { "Counted in availability: while a declared run is missed or a run failed, production counts as down. " }
                     @else { "Not counted in availability. " }
                     "At most " (v.max) " jobs; a removed job starts learning again at its next check-in."
                 }
@@ -113,7 +113,7 @@ pub fn check_ins_card(p: &ProjectInfo<'_>, v: &CheckInsView) -> Markup {
                 form.inline.pad method="post" action={ (base) "/availability" } {
                     label.check {
                         input type="checkbox" name="on" checked[v.in_availability];
-                        " Count missed and failed runs as down time in availability"
+                        " Count declared runs that are missed, and failed runs, as down time in availability"
                     }
                     button.btn.sm type="submit" { "Save" }
                 }

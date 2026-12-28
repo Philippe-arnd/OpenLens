@@ -268,7 +268,8 @@ pub struct Uptime {
     /// Availability of production over the last day and week: time up
     /// over time measured, the figure of the Availability block (D-145),
     /// planned maintenance left out (#563, D-076); with the project's
-    /// switch on, a job's missed or failed run counts as down time (#609).
+    /// switch on, a declared run missed or a failed run counts as down time
+    /// (#609, D-204).
     /// `None` until half the window is measured.
     pub avail: (Option<f64>, Option<f64>),
     /// The figures behind [`Self::avail`] (`24h`, then `7d`): time
