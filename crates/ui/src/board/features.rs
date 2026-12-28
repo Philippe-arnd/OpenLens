@@ -20,8 +20,8 @@ fn share(r: f64) -> String {
     format!("{:.0}%", r * 100.0)
 }
 
-/// The map health finding for a success event that fires on entry.
-fn on_entry_finding(pid: &str, key: &str) -> String {
+/// The map health finding for a success event every user reaches.
+fn always_finding(pid: &str, key: &str) -> String {
     format!(
         "/p/{pid}/features#{}",
         crate::features::finding_anchor("success_always", Some(key))
@@ -190,23 +190,23 @@ fn curve_days(b: &Board) -> String {
 }
 
 /// Whether `x` is a task the card can count: declared, with a success
-/// event reached, and not one that fires on entry (#612).
+/// event reached.
 fn is_task(x: &FeatureUse) -> bool {
-    x.declared && x.users > 0 && x.completed_users > 0 && !x.success_on_entry()
+    x.declared && x.users > 0 && x.completed_users > 0
 }
 
 /// Most done tasks: the features with a success event, by success events
 /// reached, with the share of their users who reached it. A success
-/// that fires on entry is no task (#612): it is named apart, with its
-/// Map health finding.
+/// every user reaches may fire on entry (#612): it is said under the
+/// list, with its Map health finding, and the reader knows which.
 fn tasks(pid: &str, f: &Filters, b: &Board) -> Markup {
     let mut done: Vec<&FeatureUse> = b.features.iter().filter(|x| is_task(x)).collect();
     done.sort_by_key(|x| std::cmp::Reverse(x.completed));
     done.truncate(TASKS);
-    let on_entry: Vec<&FeatureUse> = b
-        .features
+    let always: Vec<&FeatureUse> = done
         .iter()
-        .filter(|x| x.users > 0 && x.success_on_entry())
+        .copied()
+        .filter(|x| x.success_always())
         .collect();
     html! {
         div.card.pad.tasks {
@@ -231,11 +231,11 @@ fn tasks(pid: &str, f: &Filters, b: &Board) -> Markup {
                 @if shared() { div.task { (row) } }
                 @else { a.task href=(detail_url(pid, &format!("/features/{}", url_enc(&x.key)), f)) { (row) } }
             }
-            @for x in &on_entry {
+            @for x in &always {
                 p.small.muted {
                     @if shared() { (x.name.as_deref().unwrap_or(&x.key)) }
-                    @else { a href=(on_entry_finding(pid, &x.key)) { (x.name.as_deref().unwrap_or(&x.key)) } }
-                    " is not counted: its success event fires on entry, so every user reaches it."
+                    @else { a href=(always_finding(pid, &x.key)) { (x.name.as_deref().unwrap_or(&x.key)) } }
+                    ": every user reached its success event. Check that it does not fire on entry."
                 }
             }
             @if !done.is_empty() {

@@ -416,8 +416,8 @@ fn mcp_init_returns_the_deploy_hook_like_the_cli() {
 #[test]
 fn suggested_features_turns_unclaimed_production_usage_into_entries() {
     // Findings as map health writes them (crates/engine/src/maphealth.rs, drift.rs).
-    let health = json!({ "score": 70, "findings": [
-        { "kind": "coverage", "level": "error", "feature": null,
+    let health = json!({ "coverage": 0.7, "findings": [
+        { "kind": "coverage", "level": "warning", "feature": null,
           "message": "`/billing/:id/invoices` is used but belongs to no feature",
           "evidence": "400 pages and clicks in 30 days (20% of all)",
           "fix": "# Add the route to the feature it belongs to, or declare it:\n- key: billing-invoices\n  name: billing invoices\n  entry:\n    routes: [\"/billing/:id/invoices\"]",

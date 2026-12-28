@@ -405,7 +405,7 @@ pub async fn draft<H: Host>(
                 vec![x.evidence.clone()],
                 vec![format!("Feature map: {base}/features")],
                 None,
-                "If we apply the change below, the map's health score goes up.".into(),
+                "If we apply the change below, map health does not list it any more.".into(),
             )
         }
         // A route slowing down over weeks (#771): `<environment>:<METHOD> <route>`.

@@ -797,16 +797,20 @@ pub(super) enum FeaturesCmd {
         /// App source root to scan for data-feature attributes and routes.
         #[arg(long, default_value = ".")]
         src: PathBuf,
-        /// Also measure the pushed map on real usage (score, findings
-        /// with fixes, areas, adoption ladder): needs the server.
+        /// Also measure the pushed map on real usage (coverage, findings
+        /// with their numbers and fixes, areas, adoption ladder): needs the server.
         #[arg(long)]
         live: bool,
         /// Project id (with --live).
         #[arg(long, default_value = "default")]
         project: String,
-        /// With --live: fail (exit 1) below this score (0-100).
+        /// With --live: fail (exit 1) when features claim less than this
+        /// percentage of pages and clicks (0-100).
         #[arg(long)]
-        min_score: Option<u8>,
+        min_coverage: Option<u8>,
+        /// With --live: fail (exit 1) with more warnings than this.
+        #[arg(long)]
+        max_warnings: Option<u64>,
     },
     /// Validate and upload the map (new version on the server).
     Push {
@@ -829,7 +833,7 @@ pub(super) enum FeaturesCmd {
         #[arg(long, default_value = "default")]
         project: String,
     },
-    /// Map health without its findings: score, coverage, features, areas,
+    /// Map health without its findings: coverage, warnings, features, areas,
     /// adoption ladder (JSON).
     Overview {
         /// Project id.

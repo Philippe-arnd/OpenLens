@@ -1,6 +1,6 @@
 //! How each feature is cut, and the order of its steps (#283), measured
 //! on what sessions did: candidates with their numbers (#1149, D-218), not
-//! findings. They do not lower the map's score, and nothing says a feature
+//! findings. Nothing says a feature
 //! should be split or merged: the owner or their agent decides.
 //!
 //! - `split`: the feature's pages and events fall into two or more groups

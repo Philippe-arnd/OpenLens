@@ -152,8 +152,8 @@ fn probe_dominated(rows: &[Value]) -> Option<Value> {
         .map(|(route, n)| json!({ "route": route, "share": (n * 100 / total) }))
 }
 
-/// The project's one checklist (#799), as `setup.status` has it (with the
-/// map's health score), and the labels of the required steps that wait
+/// The project's one checklist (#799), as `setup.status` has it (with
+/// what the map covers), and the labels of the required steps that wait
 /// for the human: tell your user, with the checklist's `watch_url`.
 fn checklist<A: Api + ?Sized>(c: &A, project: &str) -> Result<(Value, Value), String> {
     let (status, v) = c.call("GET", &format!("/api/setup?project={project}"), None)?;

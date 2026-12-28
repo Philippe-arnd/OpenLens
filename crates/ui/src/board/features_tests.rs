@@ -50,7 +50,7 @@ fn a_feature_nobody_used_is_no_done_task_even_with_successes() {
 }
 
 #[test]
-fn a_success_that_fires_on_entry_is_no_task_but_its_finding_is_named() {
+fn a_success_every_user_reaches_is_listed_and_its_finding_named() {
     let task = |feature: &str, median_secs: f64| openlens_engine::TaskTime {
         feature: feature.into(),
         median_secs,
@@ -67,8 +67,11 @@ fn a_success_that_fires_on_entry_is_no_task_but_its_finding_is_named() {
     let card = tasks(&html);
     // A real task is timed and shows how often it succeeds.
     assert!(card.contains("Task time") && card.contains("25%"), "{card}");
-    assert!(!card.contains("/features/home"), "not a task: {card}");
-    assert!(!card.contains("100%"), "{card}");
+    // Everyone reached home's: the number is given, with no task time (it
+    // lasts no time at all), and what to check (D-253).
+    assert!(card.contains("/features/home\""), "{card}");
+    assert_eq!(card.matches("Task time").count(), 1, "{card}");
+    assert!(card.contains("every user reached"), "{card}");
     // It links to the Map health finding, which carries that anchor.
     let prefix = "href=\"/p/p1/features#";
     let at = card.find(prefix).unwrap() + prefix.len();
@@ -76,10 +79,11 @@ fn a_success_that_fires_on_entry_is_no_task_but_its_finding_is_named() {
     let h = openlens_engine::MapHealth {
         findings: vec![openlens_engine::maphealth::Finding {
             kind: "success_always",
-            level: "warning",
+            level: "info",
             feature: Some("home".into()),
             message: "every user reaches it".into(),
             evidence: "40 of 40".into(),
+            numbers: openlens_engine::maphealth::Numbers::share(40, 40),
             fix: None,
             impact: 40,
         }],

@@ -141,17 +141,6 @@ pub(crate) fn table_card(
     }
 }
 
-/// The tone and word of a map health score.
-fn health_tone(score: u8) -> (&'static str, &'static str) {
-    if score >= 80 {
-        ("good", "Healthy")
-    } else if score >= 50 {
-        ("warn", "Needs work")
-    } else {
-        ("bad", "Unhealthy")
-    }
-}
-
 /// A finding's message, its `backticked` words as code (the engine
 /// writes them for agents, in Markdown).
 fn ticks(text: &str) -> Markup {
@@ -197,42 +186,45 @@ pub(crate) fn finding_anchor(kind: &str, feature: Option<&str>) -> String {
     format!("finding-{kind}-{key}")
 }
 
-/// The measured health of the map (#240, #551): the score as a lead card,
-/// the findings as a ranked list in the order given (highest impact
-/// first), each with its suggested change folded (the agent files the
-/// ticket and records its link, D-166); then the
-/// areas and the adoption ladder as tables.
+/// The map against real usage (#240, #551): the share of pages and clicks
+/// it covers and the count of warnings as a lead card, with no score and
+/// no word on them (D-253); the findings as a ranked list in the order
+/// given (the warnings first, then the highest impact), each with its
+/// suggested change folded (the agent files the ticket and records its
+/// link, D-166); then the areas and the adoption ladder as tables.
 pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
-    let (tone, word) = health_tone(h.score);
+    let listed = h.findings.len();
     html! {
         section.map-health aria-labelledby="health-h" {
             div.focus-grid {
                 article.card.lead {
                     div.lead-top {
-                        span class={ "tag tone-" (tone) } { (icon(if tone == "good" { "task" } else { "alert" })) (word) }
-                        span.muted.small { (h.findings.len()) " findings" }
+                        span.tag.tone-info { (h.warnings) (if h.warnings == 1 { " warning" } else { " warnings" }) }
+                        span.muted.small { (listed) " findings listed"
+                            @if h.findings_left_out > 0 { ", " (h.findings_left_out) " more" }
+                        }
                     }
                     div.lead-text {
                         h2 #health-h { "Map health, last 30 days" }
-                        p.score { strong { (h.score) } small { " / 100" } }
-                        svg.progress role="img" aria-label={ "Score " (h.score) " out of 100" } viewBox="0 0 100 6" preserveAspectRatio="none" {
+                        p.score { strong { (ranged(h.coverage, h.coverage_range)) } }
+                        svg.progress role="img" aria-label={ (pct(h.coverage)) " of pages and clicks covered" } viewBox="0 0 100 6" preserveAspectRatio="none" {
                             rect.track width="100" height="6" {}
-                            rect.bar width=(h.score.min(100)) height="6" {}
+                            rect.bar width=(format!("{:.1}", (h.coverage * 100.0).clamp(0.0, 100.0))) height="6" {}
                         }
-                        p.evidence { (ranged(h.coverage, h.coverage_range)) " of pages and clicks belong to a feature." }
+                        p.evidence { "of " (compact(h.interactions)) " pages and clicks belong to a feature." }
                     }
                     (crate::cost::unavailable_note(&h.unavailable_days))
                     div.next {
                         (icon("idea"))
                         div {
-                            strong { "How it is scored" }
-                            p { "100, minus up to 40 for pages and clicks no feature claims, 10 per error and 4 per warning. Agents read the same report with " code { "openlens-cli features lint --live" } "." }
+                            strong { "How to read it" }
+                            p { "A warning means that the map and the usage say two different things. Each finding gives its numbers; you decide which ones matter. Agents read the same report with " code { "openlens-cli features lint --live" } "." }
                         }
                     }
                 }
                 @if h.findings.is_empty() {
                     div.card.pad.focus-empty {
-                        p { strong { "Nothing to fix." } " Every feature is used, its success fires and no route overlaps." }
+                        p { strong { "Nothing to report." } " Every feature was used, its success event came and no route overlaps." }
                     }
                 } @else {
                     div.card.ranked.findings {
@@ -243,7 +235,7 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
                                     div {
                                         h3 { span.sr-only { "Finding " (i + 1) ": " } (ticks(&f.message)) }
                                         div.meta {
-                                            span class={ "tag tone-" (match f.level { "error" => "bad", "warning" => "warn", _ => "info" }) } title=(f.level) {
+                                            span class={ "tag tone-" (if f.level == "warning" { "warn" } else { "info" }) } title=(f.level) {
                                                 (icon("alert")) span.sr-only { (f.level) ": " } (f.kind.replace('_', " "))
                                             }
                                             span { (f.evidence) }
@@ -284,7 +276,7 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
                         td.num { (compact(r.skipped)) }
                     }
                 } },
-                html! { div.pager { span { "From the map's " code { "requires" } ": of the users of a feature, the share who went on to the one that requires it. Where most skip it, the requirement is probably wrong." } } },
+                html! { div.pager { span { "From the map's " code { "requires" } ": of the users of a feature, the share who went on to the one that requires it. The last column counts those who used the second without the first in the same 30 days." } } },
             ))
         }
         @if !h.relations.is_empty() { (relations(pid, &h.relations)) }
@@ -326,7 +318,7 @@ pub(crate) fn shapes(
                 } }
             } }
             p.muted.small {
-                "Splits, merges and step orders to weigh, from the sessions of the last 30 days. They do not lower the score: whether a feature should change is yours to say."
+                "Splits, merges and step orders to weigh, from the sessions of the last 30 days. Whether a feature should change is yours to say."
                 @if left_out > 0 { " " (left_out) " more are not listed." }
             }
         }
