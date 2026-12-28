@@ -582,9 +582,11 @@ async fn announce_new<H: Host>(
     let meta = host.meta();
     let at = now.timestamp();
     let base = incident(key);
-    let known: HashMap<String, i64> = meta
-        .incidents_by_rule(&p.id, &format!("{base}:"))
-        .unwrap_or_default()
+    // Unread, every error would look new, and be announced again.
+    let Ok(announced) = meta.incidents_by_rule(&p.id, &format!("{base}:")) else {
+        return not_read();
+    };
+    let known: HashMap<String, i64> = announced
         .into_iter()
         .map(|(r, started, _)| (r, started))
         .collect();
