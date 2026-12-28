@@ -37,8 +37,9 @@ pub const PLACES: usize = 20;
 pub const LATEST: i64 = 20;
 /// Most texts one call returns.
 pub const MAX_LATEST: i64 = 200;
-/// Most searches with no result whose text is read, the newest.
-pub const MAX_ROWS: usize = 10_000;
+/// Most searches with no result whose text is read, the newest: under the
+/// rows one query returns, so a cut is seen.
+pub const MAX_ROWS: usize = 5_000;
 
 /// The condition of a click on the app's help, in a query over a
 /// [`crate::source`]: an element the app marks, or a link to an address

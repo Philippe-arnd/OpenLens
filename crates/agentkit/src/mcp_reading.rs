@@ -99,7 +99,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
     (
         "searches",
         &[
-            "`searches` counts the searches the app reported, `no_result` those that found nothing, `people` who made them, `help` the clicks on the app's help. `places` gives them by page and feature, the most first, 20 at most. `top` holds the texts searched most with no result, upper and lower case together, as last written; `capped` when only the newest 10,000 were read. Texts are gone after 90 days, the counts stay. A click on a link the map lists under `help` is counted for 30 days only: a click then loses its link; one on an element marked `data-openlens-help` keeps counting.",
+            "`searches` counts the searches the app reported, `no_result` those that found nothing, `people` who made them, `help` the clicks on the app's help. `places` gives them by page and feature, the most first, 20 at most. `top` holds the texts searched most with no result, upper and lower case together, as last written; `capped` when only the newest 5,000 were read. Texts are gone after 90 days, the counts stay. A click on a link the map lists under `help` is counted for 30 days only: a click then loses its link; one on an element marked `data-openlens-help` keeps counting.",
             "In recorded sessions both are frictions: `search_no_result` (never with its text) and `help` in `frictions` and `session_digest`.",
         ],
     ),
