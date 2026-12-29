@@ -276,7 +276,7 @@ mod tests {
         };
         let app = Router::new()
             .route("/", axum::routing::get(slowly))
-            .route("/index.html", axum::routing::get(|| async { "done" }));
+            .fallback(|| async { "done" });
         tokio::spawn(serve(listener, app, std::future::pending()));
         let slow: [&[u8]; 2] = [b"GET / HTTP/1.1\r\n", b"host: x\r\n\r\n"];
         let slow2: [&[u8]; 2] = [HTTP2, HTTP2_GET];
