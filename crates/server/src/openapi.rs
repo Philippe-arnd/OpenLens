@@ -205,7 +205,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/next-actions",
         "read",
-        "Next actions: the open findings that call for an action and the missed goals, by the priority the author gave, each with its state (new, proposed, needs_evidence, approved, shipped, learned); `state` keeps one state. `last_analysis` says when the app was last analysed and by whom (null: never).",
+        "Next actions: the open findings that call for an action and the missed goals, by the priority the author gave, each with its state (new, proposed, needs_evidence, approved, shipped, learned) and a `mark` of what it says: the page sends it back with a decision, which is refused when the action changed in between (D-325); `state` keeps one state. `last_analysis` says when the app was last analysed and by whom (null: never).",
     ),
     (
         "POST",
@@ -277,7 +277,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/releases/{release}/report",
         "read",
-        "One release (`env`: its environment, production by default) compared with the days before it (`before_days`, 1 to 28, default 7) or with another release (`with`): numbers, no verdict (#1145). Every check has its value before and after, the difference, its 95% interval and p-value for a share, and both samples (sessions with errors, bounce, tasks, Web Vitals, features with a success event, goals and guardrails, server routes, restarts); then the new error groups, the releases that touched each feature, and the `finding` recorded on it. `verdict` and `reasons` are deprecated: they repeat the finding.",
+        "One release (`env`: its environment, production by default) compared with the days before it (`before_days`, 1 to 28, default 7) or with another release (`with`): numbers, no verdict (#1145). Every check has its value before and after, the difference, its 95% interval and p-value for a share, and both samples (sessions with errors, bounce, tasks, Web Vitals, features with a success event, goals and guardrails, server routes, restarts); then the new error groups, the releases that touched each feature, and the `finding` recorded on it.",
     ),
     (
         "POST",

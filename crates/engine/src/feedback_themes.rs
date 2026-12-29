@@ -169,7 +169,8 @@ pub struct Text {
 
 /// Every text of the last [`MAX_DAYS`] per feature key, newest first, in
 /// `f`'s environment; and whether the period held more than could be read
-/// (the pass then waits: what it could not read would look erased).
+/// (the pass then keeps no theme: what it could not read would look erased,
+/// and what was erased would look unread, D-326).
 pub async fn texts(
     q: &openlens_query::QueryEngine,
     project: &str,

@@ -313,8 +313,7 @@ async fn three_sessions_are_numbers_with_a_wide_interval_and_no_word() {
     )
     .await
     .unwrap();
-    assert!(r.verdict.is_none() && r.finding.is_none());
-    assert_eq!(r.reasons, [verdict::NOT_ANALYSED]);
+    assert!(r.finding.is_none());
     let errors = check(&r, "error_rate");
     assert_eq!((errors.n, errors.n_previous), (Some(3), Some(60)));
     let (lo, hi) = errors.interval.unwrap();

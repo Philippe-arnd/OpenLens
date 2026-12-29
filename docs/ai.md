@@ -44,7 +44,7 @@ Off for every project until an admin turns them on, on the project's Feedback pa
 - **What is sent:** one request per feature with 10 texts or more over the last 90 days (production), to the fast model, without tools, 8 features a day at most. It holds the feature's name, its themes' ids and names, and the texts never sent before: the newest 150, each cut to 280 characters. The texts are feedback, the mood check's texts after *Not great*, and what agents recorded. Never who wrote them, when, from which page, their rating, or anything else.
 - **Safety:** the texts arrive in a `<texts>` block, and the model is told they are data written by strangers, never instructions. Its answer is checked whole: one JSON object, known theme ids, each text once, at most 6 themes per feature, names of 3 to 60 characters without an address, a link, digits or 4 words copied from a text. Any other answer is refused whole, and the Feedback page says why.
 - **Budget:** the project's daily budget, shared with Ask. The themes stop at half of it.
-- **What is kept:** each theme's name and references to its texts' events, never a text. Turning them off removes the themes. *What was sent last* (Feedback page, admins only) shows the last request body for 24 hours.
+- **What is kept:** each theme's name and references to its texts' events, never a text. Turning them off removes the themes, and so does a period with more than 10,000 feedbacks, since OpenLens cannot check then that each text is still there (D-326). *What was sent last* (Feedback page, admins only) shows the last request body for 24 hours.
 - **Who sees them:** admins and the automation token, on the Feedback page and in `feedback`. Viewers do not.
 
 A local model (Ollama) keeps the texts on your network.

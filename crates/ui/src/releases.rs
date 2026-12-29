@@ -300,8 +300,6 @@ mod tests {
             staged_as: Some("2026-11-19.1".into()),
             deployed_at: Some("2026-11-20 09:58".into()),
             deploy: Some(Status::Succeeded),
-            verdict: None,
-            reasons: Vec::new(),
             finding: Some(finding("v2", "regressed", "New error: TypeError <x>")),
             runtime: None,
         };
@@ -381,8 +379,6 @@ mod tests {
             staged_as: None,
             deployed_at: None,
             deploy: None,
-            verdict: None,
-            reasons: Vec::new(),
             finding: None,
             runtime: None,
         };
@@ -466,8 +462,6 @@ mod tests {
             staged_as: None,
             deployed_at: None,
             deploy: None,
-            verdict: None,
-            reasons: Vec::new(),
             finding: None,
             runtime: None,
         };
@@ -504,7 +498,6 @@ mod tests {
                     release: "v2".into(),
                     environment: "production".into(),
                     previous_release: Some("v1".into()),
-                    verdict: None,
                     finding: None,
                     layers: Vec::new(),
                     backend: false,

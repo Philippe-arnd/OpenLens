@@ -94,7 +94,19 @@ async fn ask_for_more_reaches_the_agent_and_its_answer_comes_back() {
     assert!(!page.contains("<b>Safari"));
 
     let approve = format!("/p/default/actions/{id}/approve");
-    let expect = "direction=improve&confidence=60&size=";
+    // The page sends what the person read (D-325). A page opened before the
+    // agent answered said something else.
+    let state = serde_json::json!({"state": "proposed"});
+    let v = over_mcp(&h, &token, "next_actions", state).await;
+    let mark = v["actions"][0]["mark"].as_str().unwrap().to_owned();
+    assert!(page.contains(&format!(r#"name="seen" value="{mark}""#)));
+    let (s, said) = post_form_body(&h, &approve, &admin, "seen=0a1b2c3d4e5f").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(
+        said.contains("Read it again") && said.contains(PAGE),
+        "{said}"
+    );
+    let expect = &format!("seen={mark}&direction=improve&confidence=60&size=");
     assert_eq!(
         post_form(&h, &approve, &admin, expect).await,
         StatusCode::SEE_OTHER
