@@ -280,6 +280,9 @@ pub struct QueryEngine {
     slots: Arc<tokio::sync::Semaphore>,
     /// How many `slots` there are: [`QueryEngine::alone`] takes them all.
     hot_slots: u32,
+    /// The turns of the background queries (D-310), one less than the slots.
+    /// Shared by every copy of the engine, as the slots are.
+    turns: Arc<tokio::sync::Semaphore>,
     /// Queries stopped at the time limit, shared by every copy (#346).
     timeouts: Arc<std::sync::atomic::AtomicU64>,
     /// Values for the `$name` placeholders of this copy's queries (#310).
@@ -290,6 +293,8 @@ pub struct QueryEngine {
     /// Queries of this copy run on one thread, with no other hot query
     /// beside them ([`QueryEngine::alone`]).
     alone: bool,
+    /// No page waits for the queries of this copy ([`Self::behind_pages`]).
+    background: bool,
     /// When the queries of this copy stop, whatever their own limit leaves
     /// them ([`QueryEngine::patient`]).
     end: Option<Instant>,
@@ -312,6 +317,8 @@ impl QueryEngine {
             u64::try_from(limits.memory).unwrap_or(u64::MAX),
             host::query_threads(),
         );
+        let hot_slots = u32::try_from(hot_slots).unwrap_or(u32::MAX);
+        let permits = |n: u32| tokio::sync::Semaphore::new(usize::try_from(n).unwrap_or(1));
         Self {
             root: root.into(),
             limits,
@@ -323,12 +330,14 @@ impl QueryEngine {
             identity_scans: Arc::default(),
             identity_gen: Arc::default(),
             cold_turn: Arc::new(tokio::sync::Semaphore::new(COLD_TURNS)),
-            slots: Arc::new(tokio::sync::Semaphore::new(hot_slots)),
-            hot_slots: u32::try_from(hot_slots).unwrap_or(u32::MAX),
+            slots: Arc::new(permits(hot_slots)),
+            hot_slots,
+            turns: Arc::new(permits(slots::background_turns(hot_slots))),
             timeouts: Arc::default(),
             params: Arc::default(),
             cold: false,
             alone: false,
+            background: false,
             end: None,
             reads: None,
             failing: Arc::default(),

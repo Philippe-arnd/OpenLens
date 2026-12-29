@@ -381,11 +381,15 @@ impl QueryEngine {
     ) -> Result<Vec<(&'static str, RecordBatch)>, QueryError> {
         // This engine's own limit when it is longer (`cargo xtask bench-gen`).
         let limit = self.limits.timeout.max(TABLE_LIMIT);
+        // Never on a page's behalf, and as heavy as any query (D-310).
+        let engine = self.behind_pages();
         let mut out = Vec::new();
         for (name, schema) in openlens_storage::rollup::tables() {
             if wanted.is_some_and(|w| !w.iter().any(|n| n == name)) {
                 continue;
             }
+            // One slot per table, waited for before the limit starts.
+            let _slot = engine.slot().await;
             // A page's query that runs out of memory beside it runs again.
             let _running = crate::retry::Running::start();
             let table = async {

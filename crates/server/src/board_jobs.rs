@@ -326,7 +326,8 @@ pub(crate) fn start(state: &AppState, new: NewJob) -> Result<String, Refused> {
         );
     }
     let task = {
-        let (state, id) = (state.clone(), id.clone());
+        // Its starter comes back for it: no page waits (D-310).
+        let (state, id) = (state.behind_pages(), id.clone());
         let (project, filters, map) = (new.project, new.filters, new.map);
         let whole = new.whole;
         async move {

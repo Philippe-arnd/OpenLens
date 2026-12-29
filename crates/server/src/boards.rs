@@ -850,7 +850,7 @@ fn derive_frictions(state: &AppState, project: &str, f: &Filters) {
         return;
     };
     let (state, project, env, release) = (
-        state.clone(),
+        state.behind_pages(),
         project.to_owned(),
         f.environment.clone(),
         f.release.clone(),
@@ -879,7 +879,7 @@ fn refresh_later(
     let Some(busy) = Busy::with(&state.boards, |b| &b.refreshing, key.clone()) else {
         return;
     };
-    let state = state.clone();
+    let state = state.behind_pages();
     tokio::spawn(async move {
         let _busy = busy;
         tokio::time::sleep(rest).await;

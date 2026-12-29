@@ -164,7 +164,7 @@ pub(crate) fn spawn_seed(state: &AppState, project: &str) {
         return;
     }
     state.caches.env_seeding.insert(key.clone(), ());
-    let st = state.clone();
+    let st = state.behind_pages();
     tokio::spawn(async move {
         // Read again: rules that could not be read look unseeded.
         let before = match read(&st, &key) {
