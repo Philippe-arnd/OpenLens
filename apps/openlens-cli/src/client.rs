@@ -7,11 +7,13 @@ use std::time::Duration;
 use openlens_agentkit::{Api, Body, SqlRows, query_value};
 use serde_json::Value;
 
-/// How long a call may take, its answer included.
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a server may take to be there.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a call may take, its answer included. The server gives up after
+/// two minutes and says why: a little longer, so that its answer is read.
+const TIMEOUT: Duration = Duration::from_secs(130);
 /// The same for a call that sends a file: a source map, a chunk of an
-/// import. The server gives up after two minutes and says why: a little
-/// longer, so that its answer is read.
+/// import.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(150);
 
 /// Plain HTTP is accepted only where the token never crosses the internet:
@@ -78,6 +80,7 @@ impl Client {
         }
         let token = token.ok_or("missing --token (or OPENLENS_TOKEN)")?;
         let agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(CONNECT_TIMEOUT))
             .timeout_global(Some(TIMEOUT))
             .http_status_as_error(false)
             .build()
