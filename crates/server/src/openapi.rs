@@ -283,7 +283,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/releases",
         "read",
-        "Releases per environment over 90 days (`env` for one): state (rolling out, live, superseded, rolled back; failed or deploying for a deploy with no traffic) from the share of daily visitors (logged in or not, without the team unless nobody else came), first and last seen, users (identified people, as the release report counts them), `all_visitors`, time in staging, deploy time and last deploy status; the deploys the deploy hook recorded; when the hook was set up. `read_from`, when present: the first day whose visitors were read; the older days did not fit in one read.",
+        "Releases per environment over 90 days (`env` for one): state (rolling out, live, superseded, rolled back; failed or deploying for a deploy with no traffic) from the share of daily visitors (logged in or not, without the team unless nobody else came), first and last seen, users (identified people, as the release report counts them), `users_change` (when some users are measured anonymously: the change against the release before in the same environment, made before the rounding), `all_visitors`, time in staging, deploy time and last deploy status; the deploys the deploy hook recorded; when the hook was set up. `read_from`, when present: the first day whose visitors were read; the older days did not fit in one read. `kept_per_day`, when present: there are more releases and days than one read returns, and states and shares rest on that many releases a day at most, those with the most people first, with a part for every environment.",
     ),
     (
         "GET",
@@ -295,7 +295,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/releases",
         "write",
-        "Record a release from the deploy step (`{release, commit?, from?, environment?, first_commit_at?, dry_run?}`; `openlens-cli release`): a succeeded deploy with its commit range, from `from` or the environment's previous deployed commit to `commit`. Idempotent: the same commit recorded again in the same environment adds nothing and answers `duplicate: true` with the stored release.",
+        "Record a release from the deploy step (`{release, commit?, from?, environment?, first_commit_at?, dry_run?}`; `openlens-cli release`): a succeeded deploy with its commit range, from `from` or the environment's previous deployed commit to `commit`. Idempotent: the same commit recorded again in the same environment adds nothing and answers `duplicate: true` with the stored release. After a rollback, record the release that is back: the next range then starts at its commit.",
     ),
     (
         "POST",
@@ -854,13 +854,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/rhythm",
         "read",
-        "The app's rhythm (#1098): how often people come back, over the last 90 days (UTC days), for the app (`app`) and per feature of use (`features`, the most used first, 100 at most). `median_days` is the median, over the people active on 3 days or more (`sample`, of `used_by`), of the mean days between two active days, with its 95% range (`low`, `high`); `rhythm` is `daily`, `weekly` or `monthly` when the whole range gives the same one, else null and `why`. A feature has its `declared` cadence and whether the learnt one `differs`. `windows` are the periods that fit (`period_days`, `churn_after_days`, `cohort_days`; `learnt` false: today's windows). A measure: no number changes by itself, and `churn_in_force` is the churn window in use. `env`, `role`, `release` and `internal` filter.",
+        "The app's rhythm (#1098): how often people come back, over the last 90 days (UTC days), for the app (`app`) and per feature of use (`features`, the most used first, 100 at most). `median_days` is the median, over the people active on 3 days or more (`sample`, of `used_by`), of the mean days between two active days, with its 95% range (`low`, `high`); `rhythm` is `daily`, `weekly` or `monthly` when the whole range gives the same one, else null and `why`. A feature has its `declared` cadence and whether the learnt one `differs`. `windows` are the periods that fit (`period_days`, `churn_after_days`, `cohort_days`; `learnt` false: today's windows). A measure: no number changes by itself, and `churn_in_force` is the churn window in use. `unavailable_days`: closed days not counted per feature; `uncounted_days`: those of them that count for the app neither. `env`, `role`, `release` and `internal` filter.",
     ),
     (
         "GET",
         "/api/projects/{project}/use-shape",
         "read",
-        "The shape of use (#1105). `active_days`: how many people were active on 1, 2 … N days of the last period, and the same per role (`roles`) and feature (`features`), 12 of each at most, those with 3 people or more. `growth`: per period, oldest first, the people who are `new`, `back`, `stayed` or `left`; `change` is always `new` + `back` − `left`, and `quick_ratio` is (`new` + `back`) ÷ `left`. `accounts`: the same for the accounts, when the app sends `account`. A period is 7, 28 or 84 whole UTC days ending yesterday: the one that fits the app's rhythm (`period_from`: `rhythm`, or `default` when it is not known), or `period` = `week`, `month` or `quarter`. `feature` or `account` keeps one (422 for an account with fewer than 3 people). Counts only. `env`, `role`, `release` and `internal` filter.",
+        "The shape of use (#1105). `active_days`: how many people were active on 1, 2 … N days of the last period, and the same per role (`roles`) and feature (`features`), 12 of each at most, those with 3 people or more. `growth`: per period, oldest first, the people who are `new`, `back`, `stayed` or `left`; `change` is always `new` + `back` − `left`, and `quick_ratio` is (`new` + `back`) ÷ `left`. `accounts`: the same for the accounts, when the app sends `account`. A period is 7, 28 or 84 whole UTC days ending yesterday: the one that fits the app's rhythm (`period_from`: `rhythm`, or `default` when it is not known), or `period` = `week`, `month` or `quarter`. `feature` or `account` keeps one (422 for an account with fewer than 3 people). `unavailable_days`: closed days not counted per feature; `uncounted_days`: closed days in no number of everyone. Counts only. `env`, `role`, `release` and `internal` filter.",
     ),
     (
         "GET",

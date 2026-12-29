@@ -60,7 +60,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         &[
             RANGES,
             UNREAD_PARTS,
-            "`success_rate`: users who reached the feature's success event over its users, null without a success event. In `ladder`, `reached_rate`: of the users of `from`, the share who went on to `to`.",
+            "`success_rate`: users who reached the feature's success event over its users, null without a success event. In `ladder`, `reached_rate`: of the users of `from`, the share who also used `to` in the last 30 days; when some users are measured anonymously, of the people who share detailed usage alone.",
         ],
     ),
     (
@@ -68,6 +68,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         &[
             "State: rolling out, live at 95 % or more of the latest day's visitors (logged in or not, without the team unless nobody else came), superseded by a newer release, rolled back when an older release took the majority back. With deploy records, the release of the latest succeeded deploy is live and every release before it superseded, traffic or not: an old release still seen is open tabs, its share. For production, the time in staging comes from the same name or build fingerprint first seen in staging. With the deploy hook: each release's deploy time and last deploy status, the deploys recorded, and releases with no traffic whose deploy failed ('failed'), was rolled back, or is under way ('deploying').",
             NOT_JUDGED,
+            "`users_change`, when some users are measured anonymously: the change of `users` against the release before it in the same environment, made before the averages are rounded; use it instead of comparing two `users`.",
             "`latest`: the newest release of the environment compared with the 7 days before it, its measures by layer and its routes, key actions first; `release_report` gives every number.",
             "`notes`: release notes of the newest releases recorded with a commit range, of `env` when given (merged pull requests read from GitHub hourly, grouped Added/Fixed/Changed, with counts, and `touched`: the features their changed files touched), or `unavailable` saying why there are none.",
             WHO,
@@ -192,7 +193,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         &[
             "Fixed definitions (docs/kpis.md): visitor (anonymous visitors never linked, plus the accounts whose anonymous visits were linked) → account created (signup in the window: `created_at` from identify or import, else the first identify) → invited (of them, those who sent `invite_accepted` in the window; listed only when there is one) → activated (reached a success event of the map) → paid (revenue on a success event) → retained (of the accounts older than the churn window, active in the last 7 days; `retention` also has `judged` and `churned`).",
             "Every stage after visitor is a signup cohort: people who signed up before the window are in none of them, and `existing` (`active`, `retained_7d`, `churned`, same churn rule) counts them when the window ends now; when no account was created, `note` says why (for example `no signup in this window; 1 existing user active`). Only the stages with data are listed: an internal tool (everyone logged in) has no visitor stage, a project without revenue no paid stage.",
-            "`visitor_rate.rate` is the visitor → account rate, a lower bound (linked accounts ÷ (never-linked visitors + linked accounts)), with `upper` (every account created ÷ (visitors + accounts)); in cookieless mode it is not available and says why. `groups` is the split asked with `by`. The board's Lifecycle block shows the same numbers for the same filters.",
+            "`visitor_rate.rate` is the visitor → account rate, a lower bound (linked accounts ÷ (never-linked visitors + linked accounts)), with `upper` (every account created ÷ (visitors + accounts)); in cookieless mode it is not available and says why. When some users are measured anonymously, the visitor stage holds the visitors of an average day and the other stages the people who share detailed usage, so the stages are not steps of one funnel. `groups` is the split asked with `by`. The board's Lifecycle block shows the same numbers for the same filters.",
             WHO,
         ],
     ),
@@ -301,7 +302,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         &[
             "`median_days` is the median, over the `sample` (people active on 3 days or more, of the `used_by` who came), of the mean number of days between two active days: one vote per person. `low` and `high` are its 95% range. `rhythm` is the nearest of a day, a week and a month, given only when the whole range agrees; otherwise it is null and `why` says why (under 6 people, or a range over two rhythms). Days are UTC days.",
             "`windows` are the periods that fit the rhythm: `period_days` to compare with the period before, `churn_after_days`, `cohort_days`. `learnt` false means today's windows, because the rhythm is not known. Nothing changes by itself: `churn_in_force` is the churn window the numbers use, and `churn_after_days` in the feature map changes it. Agree with your owner before you change it.",
-            "A feature's `declared` is its `cadence` in the map. `differs` true means people come back at another rhythm: it can be a wrong declaration, or a feature that does not serve as often as it should. `unavailable_days` could not be counted.",
+            "A feature's `declared` is its `cadence` in the map. `differs` true means people come back at another rhythm: it can be a wrong declaration, or a feature that does not serve as often as it should. `unavailable_days` could not be counted per feature; `uncounted_days`, among them, count for the app neither.",
             WHO,
         ],
     ),
@@ -310,7 +311,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         &[
             "A period is `period_days` whole UTC days, the last one ending yesterday; `period_from` says where it comes from: `rhythm` (learnt from the app), `default` (the rhythm is not known, 7 days) or `asked`. Active means one interaction or more, so `people` can be under the board's active users, which count any event.",
             "`active_days` counts the people active on 1, 2 … N days: the first number came once, the last ones are the core. `roles` and `features` are the same per role and feature, those with 3 people or more; someone with two roles counts in both.",
-            "`growth` has one entry per period, oldest first: `new` (first use), `back` (after a period or more without use), `stayed`, `left` (active in the period before, not in this one). `change` = `active` − `before` = `new` + `back` − `left`, always. `quick_ratio` is (`new` + `back`) ÷ `left`, null when nobody left. With `feature`, new means new to the feature in the days read. `accounts` is the same for accounts, null when the app sends none or when `notes` says why. `unavailable_days` could not be counted.",
+            "`growth` has one entry per period, oldest first: `new` (first use), `back` (after a period or more without use), `stayed`, `left` (active in the period before, not in this one). `change` = `active` − `before` = `new` + `back` − `left`, always. `quick_ratio` is (`new` + `back`) ÷ `left`, null when nobody left. With `feature`, new means new to the feature in the days read. `accounts` is the same for accounts, null when the app sends none or when `notes` says why. `unavailable_days` could not be counted (without `feature` and `account`, in the curves of the features only); `uncounted_days` are in no number of everyone either.",
             WHO,
         ],
     ),

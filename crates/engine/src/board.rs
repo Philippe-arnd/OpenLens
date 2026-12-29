@@ -359,10 +359,13 @@ pub(crate) async fn board_of(
             Month {
                 mau,
                 known,
-                // The rest of everybody who came on an average day; not
-                // nobody when a visitor came.
-                anonymous: (month.mean(daily.of_all(), everyone) - mau)
-                    .max(i64::from(everyone > users)),
+                // The rest of everybody who came on an average day, rounded
+                // once; not nobody when a visitor came.
+                anonymous: population::whole(
+                    month.average(daily.of_all(), everyone) - month.average(daily, users),
+                )
+                .max(i64::from(everyone > users)),
+                everyone: Some(month.mean(daily.of_all(), everyone)),
                 followed,
                 days: users,
             }
@@ -376,6 +379,7 @@ pub(crate) async fn board_of(
                 mau,
                 known,
                 anonymous,
+                everyone: None,
                 followed: mau,
                 days: mau,
             }
@@ -843,6 +847,8 @@ struct Month {
     mau: i64,
     known: i64,
     anonymous: i64,
+    /// [`Users::everyone`].
+    everyone: Option<i64>,
     /// Different people of the month: `mau` counts them, but for anonymous
     /// users.
     followed: i64,
@@ -877,6 +883,7 @@ impl Month {
             stickiness_range: Range::of(day, month),
             resurrected: None,
             anonymous: self.anonymous,
+            everyone: self.everyone,
             known: self.known.max(month),
         }
     }

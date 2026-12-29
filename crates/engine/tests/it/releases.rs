@@ -119,8 +119,37 @@ async fn made_up_release_names_do_not_push_the_real_ones_out() {
     assert!(find("v3").is_some());
     // Every day is there, with its real releases.
     assert_eq!(r.read_from, None);
+    assert_eq!(r.kept_per_day, Some(100));
     let days = &r.daily["production"];
     for release in ["v1", "v2", "v3"] {
         assert!(days.iter().any(|d| d.release == release), "{release}");
     }
+}
+
+/// When a day has more releases than are kept, an environment few people come
+/// to keeps its own (#1277, D-343): staging has no more people in a day than
+/// any of the other releases of production.
+#[tokio::test]
+async fn a_small_environment_keeps_its_releases_among_many() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let mut evs: Vec<Event> = Vec::new();
+    for n in 0..5_100 {
+        for user in 0..2 {
+            evs.push(ev(evs.len(), "production", &format!("r-{n}"), user, 1));
+        }
+        evs.push(ev(evs.len(), "production", &format!("r-{n}"), 0, 2));
+    }
+    evs.push(ev(evs.len(), "staging", "next", 9, 1));
+    evs.push(ev(evs.len(), "staging", "next", 9, 2));
+    w.append(&evs).unwrap();
+    w.flush().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let traffic = openlens_engine::releases::traffic(&q, "p", "UTC", None)
+        .await
+        .unwrap();
+    let r = traffic.releases(&[], &[]);
+    assert_eq!((r.read_from.as_deref(), r.kept_per_day), (None, Some(100)));
+    assert_eq!(r.daily["staging"].len(), 2);
+    assert_eq!(r.daily["production"].len(), 2 * 99);
 }

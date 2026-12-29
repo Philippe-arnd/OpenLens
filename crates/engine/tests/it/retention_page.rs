@@ -733,6 +733,44 @@ async fn the_four_blocks_agree_on_a_day_rolled_up_with_an_older_map() {
     assert!(last.iter().all(|d| *d >= first), "{last:?}");
 }
 
+/// A day rolled up before OpenLens kept when people were active, whose events
+/// are gone, counts for who was there and not for who was active. The two
+/// blocks that say who was active name it, whatever feature map it had.
+#[tokio::test]
+async fn a_day_that_counts_for_nobody_is_named() {
+    let (dir, _) = store(&regulars());
+    let map = map();
+    let m = Some((&map, 1));
+    let (rolled, days) = rolled_with(dir.path(), PEOPLE, &day_features(m)).await;
+    let f = Filters::default();
+    let engine = || QueryEngine::new(rolled.path(), Limits::default());
+    let named = async |q: &QueryEngine| {
+        let r = rhythm::read(q, "p", m, &f, true).await.unwrap();
+        let s = shape(q, m, &f, None).await;
+        assert!(
+            r.uncounted_days
+                .iter()
+                .all(|d| r.unavailable_days.contains(d))
+        );
+        (r.app.sample, r.uncounted_days, s.uncounted_days)
+    };
+    // Its events are still there: it is read from them.
+    strip_interactions(rolled.path());
+    assert_eq!(named(&engine()).await, (8, Vec::new(), Vec::new()));
+
+    drop_events(rolled.path(), &days);
+    let q = engine();
+    let (sample, rhythm, shape) = named(&q).await;
+    assert_eq!(sample, 0);
+    let mut all: Vec<String> = days.iter().map(ToString::to_string).collect();
+    all.sort();
+    assert_eq!(rhythm, all);
+    // The curves read fewer days than the rhythm.
+    assert!(!shape.is_empty() && all.ends_with(&shape), "{shape:?}");
+    let cohorts = retention_cohorts(&q, "p", &f, m).await.unwrap();
+    assert_eq!(cohorts.iter().map(|c| c.users).sum::<i64>(), 8);
+}
+
 /// The page reads the people once and the features once, on the server, for
 /// all of its blocks.
 #[tokio::test]

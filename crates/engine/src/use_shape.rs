@@ -111,6 +111,11 @@ pub struct Shape {
     /// Closed days that could not be counted: in the curves of the features
     /// only, unless a feature or an account was asked for (D-070, D-328).
     pub unavailable_days: Vec<String>,
+    /// Closed days that count for nobody in the curves and the growth of
+    /// everyone: an old version rolled them up without the time people were
+    /// active (D-148). Empty for a feature or an account, whose
+    /// `unavailable_days` hold them.
+    pub uncounted_days: Vec<String>,
     /// What to know before reading it.
     pub notes: Vec<String>,
 }
@@ -346,6 +351,7 @@ pub async fn read(
         } else {
             days.unavailable
         },
+        uncounted_days: used.uncounted,
         notes,
     }))
 }
@@ -363,6 +369,8 @@ struct Used {
     roles: Vec<Group>,
     /// The same per feature.
     features: Vec<Group>,
+    /// [`Shape::uncounted_days`].
+    uncounted: Vec<String>,
 }
 
 /// The use of the whole app, from the scans that the other blocks of People ›
@@ -383,6 +391,7 @@ async fn everyone(
         today: people.today,
         changes: people.changes.get(&period).cloned().unwrap_or_default(),
         active_days: people.all.active_days(period),
+        uncounted: people.uncounted(days_read(period)),
         ..Used::default()
     };
     if groups {

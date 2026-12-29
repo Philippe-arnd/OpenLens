@@ -51,8 +51,9 @@ pub const PRODUCTION: &str = openlens_event::DEFAULT_ENVIRONMENT;
 /// public key, so half of the places go to the releases most people came
 /// with, and the other half to the latest of the others (D-315).
 const MAX_RELEASES: usize = 500;
-/// Releases kept per day, those with the most people, when the days of all
-/// of them are more rows than one query returns (D-315).
+/// Releases kept per day when the days of all of them are more rows than one
+/// query returns: half of the places go to those with the most people, and
+/// each environment in turn gives its next one for the others (D-315, D-343).
 const MAX_PER_DAY: usize = 100;
 
 /// Where a release stands in an environment.
@@ -111,6 +112,12 @@ pub struct Release {
     /// Distinct users in the window (identified people, else every
     /// visitor, D-191).
     pub users: i64,
+    /// The change of `users` against the release before it in the same
+    /// environment (0.1 is 10% more), when they are averages of days: made
+    /// before `users` is rounded (D-322). None without anonymous users, where
+    /// `users` counts each person once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub users_change: Option<f64>,
     /// Everyone in the window, users and anonymous visitors, the team left
     /// out (#1169, D-194).
     pub all_visitors: i64,
@@ -171,6 +178,11 @@ pub struct Releases {
     /// states and shares rest on the days from it on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub read_from: Option<String>,
+    /// How many releases a day rests on at most, over all the environments,
+    /// when there are more releases and days than one read returns (D-343).
+    /// The states and shares rest on these alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept_per_day: Option<usize>,
     /// Per environment, the days the states rest on, the latest first. The
     /// delivery metrics count from them too ([`crate::delivery`]).
     #[serde(skip)]
@@ -390,6 +402,8 @@ struct Total {
     environment: String,
     release: String,
     users: i64,
+    /// With anonymous users, `users` before it is rounded.
+    average: Option<f64>,
     all_visitors: i64,
     events: i64,
     /// Its first and last events, in seconds since 1970.
@@ -411,6 +425,8 @@ pub struct Traffic {
     daily: HashMap<String, Vec<Daily>>,
     /// [`Releases::read_from`].
     read_from: Option<String>,
+    /// [`Releases::kept_per_day`].
+    kept_per_day: Option<usize>,
     /// Whether some releases have no row in `daily` on a day they were seen:
     /// the read was cut, or kept the [`MAX_PER_DAY`] of each day.
     partial: bool,
@@ -520,8 +536,15 @@ pub async fn traffic(
     let daily = format!(
         "SELECT * FROM (SELECT *, count(*) OVER () AS total, \
          row_number() OVER (PARTITION BY day ORDER BY everyone DESC, first DESC, \
-         environment, release) AS place FROM ({daily}) AS d) AS r \
-         WHERE total <= {ROWS} OR place <= {MAX_PER_DAY} ORDER BY day DESC LIMIT {ASK}"
+         environment, release) AS place, \
+         row_number() OVER (PARTITION BY day, environment ORDER BY everyone DESC, first DESC, \
+         release) AS in_environment FROM ({daily}) AS d) AS r"
+    );
+    let daily = format!(
+        "SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY day ORDER BY place > {}, \
+         in_environment, place) AS kept FROM ({daily}) AS d) AS r \
+         WHERE total <= {ROWS} OR kept <= {MAX_PER_DAY} ORDER BY day DESC LIMIT {ASK}",
+        MAX_PER_DAY / 2
     );
     let (totals, daily) = futures::try_join!(q.sql(project, &totals), q.sql(project, &daily))?;
     // The latest days first: a cut read lacks the oldest ones.
@@ -529,7 +552,8 @@ pub async fn traffic(
     let read_from = cut
         .then(|| rows.last().and_then(|r| text(r, "day")))
         .flatten();
-    let partial = cut || rows.first().is_some_and(|r| int(r, "total") > ROWS as i64);
+    let many = rows.first().is_some_and(|r| int(r, "total") > ROWS as i64);
+    let partial = cut || many;
     let visited = visited(&rows);
     let mut daily: HashMap<String, Vec<Daily>> = HashMap::new();
     for row in &rows {
@@ -550,10 +574,16 @@ pub async fn traffic(
             let people = |daily: openlens_query::Daily, n: i64| {
                 daily.mean_between(n, first as i64, last as i64)
             };
+            let date = |t: f64| DateTime::from_timestamp(t as i64, 0).map(|t| t.date_naive());
+            let days = date(first)
+                .zip(date(last))
+                .filter(|_| counted.on())
+                .map(|(from, to)| counted.days_between(from, to));
             Total {
                 environment: text(row, "environment").unwrap_or_default(),
                 release: text(row, "release").unwrap_or_default(),
                 users: people(counted, int(row, "users")),
+                average: days.map(|n| int(row, "users") as f64 / n as f64),
                 all_visitors: people(counted.of_all(), int(row, "visitors")),
                 events: int(row, "events"),
                 first,
@@ -567,6 +597,7 @@ pub async fn traffic(
         totals,
         daily,
         read_from,
+        kept_per_day: many.then_some(MAX_PER_DAY),
         partial,
     })
 }
@@ -631,6 +662,7 @@ impl Traffic {
                     first_seen: local(t.first, tz),
                     last_seen: local(t.last, tz),
                     users: t.users,
+                    users_change: None,
                     all_visitors: t.all_visitors,
                     events: t.events,
                     staging_secs: promo.map(|p| p.0),
@@ -658,6 +690,7 @@ impl Traffic {
                 .then_with(|| b.first_seen.cmp(&a.first_seen))
                 .then_with(|| a.release.cmp(&b.release))
         });
+        self.compare_users(&mut releases);
         Releases {
             audience: None,
             days: WINDOW_DAYS,
@@ -670,7 +703,33 @@ impl Traffic {
             armed: Vec::new(),
             latest: None,
             read_from: self.read_from.clone(),
+            kept_per_day: self.kept_per_day,
             daily: self.daily.clone(),
+        }
+    }
+
+    /// Fill [`Release::users_change`] of `releases`, listed with the newest
+    /// first within an environment.
+    fn compare_users(&self, releases: &mut [Release]) {
+        let averages: HashMap<(&str, &str), f64> = self
+            .totals
+            .iter()
+            .filter_map(|t| Some(((t.environment.as_str(), t.release.as_str()), t.average?)))
+            .collect();
+        let average = |r: &Release| {
+            let of = (r.environment.as_str(), r.release.as_str());
+            averages.get(&of).copied()
+        };
+        let changes: Vec<Option<f64>> = releases
+            .iter()
+            .zip(releases.iter().skip(1))
+            .map(|(r, older)| {
+                let before = average(older).filter(|n| *n > 0.0)?;
+                (r.environment == older.environment).then_some((average(r)? - before) / before)
+            })
+            .collect();
+        for (r, change) in releases.iter_mut().zip(changes) {
+            r.users_change = change;
         }
     }
 }
@@ -764,6 +823,7 @@ fn with_deploys(
             first_seen: when.clone(),
             last_seen: when.clone(),
             users: 0,
+            users_change: None,
             all_visitors: 0,
             events: 0,
             staging_secs: None,

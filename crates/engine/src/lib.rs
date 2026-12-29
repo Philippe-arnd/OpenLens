@@ -478,12 +478,23 @@ pub struct Users {
     /// Visitors who were never identified, last 30 days (not in the user
     /// counts above).
     pub anonymous: i64,
+    /// Everybody who came on an average day of these 30, with anonymous
+    /// users: rounded once, so it can be one away from `mau` and `anonymous`
+    /// added up. None when these two are whole people.
+    #[serde(skip)]
+    pub everyone: Option<i64>,
     /// Known users: identified users seen in the last 90 days, the
     /// denominator of the active shares (docs/kpis.md).
     pub known: i64,
 }
 
 impl Users {
+    /// Everybody of the last 30 days, users and visitors.
+    #[must_use]
+    pub fn all_visitors(&self) -> i64 {
+        self.everyone.unwrap_or(self.mau + self.anonymous)
+    }
+
     /// Share of known users active in the last 24 h.
     #[must_use]
     pub fn dau_share(&self) -> f64 {

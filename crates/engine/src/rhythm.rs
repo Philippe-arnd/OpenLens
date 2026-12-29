@@ -242,6 +242,9 @@ pub struct Rhythm {
     /// Closed days that could not be counted per feature: their events are
     /// gone, and they were rolled up with another feature map (D-070, D-328).
     pub unavailable_days: Vec<String>,
+    /// Of them, those that count for nobody, the app included: an old
+    /// version rolled them up without the time people were active (D-148).
+    pub uncounted_days: Vec<String>,
     /// The result in a sentence.
     pub note: String,
 }
@@ -261,7 +264,8 @@ pub async fn read(
     f: &Filters,
     features: bool,
 ) -> Result<Rhythm> {
-    let (app, windows) = of_app(q, project, map.map(|(m, _)| m), f).await?;
+    let people = spans::people(q, project, map.map(|(m, _)| m), f, spans::BACK).await?;
+    let (app, windows) = fits(&people, map.map(|(m, _)| m));
     let mut note = note(&app, &windows);
     let mut rows = Vec::new();
     let unavailable_days = if features {
@@ -300,6 +304,7 @@ pub async fn read(
         },
         features: rows,
         unavailable_days,
+        uncounted_days: people.uncounted(DAYS),
         note,
     })
 }
@@ -312,9 +317,13 @@ pub(crate) async fn of_app(
     f: &Filters,
 ) -> Result<(Interval, Windows)> {
     let people = spans::people(q, project, map, f, spans::BACK).await?;
+    Ok(fits(&people, map))
+}
+
+fn fits(people: &spans::People, map: Option<&FeatureMap>) -> (Interval, Windows) {
     let app = people.all.interval();
     let windows = Windows::of(&app, map.and_then(|m| m.churn_after_days));
-    Ok((app, windows))
+    (app, windows)
 }
 
 /// Why no `things` are listed, after another sentence.

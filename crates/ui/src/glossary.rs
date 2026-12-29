@@ -228,7 +228,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "Uses (7 d)",
-        "Times the feature was used in the last 7 days, by everyone, visitors included.",
+        "Times the feature was used in the last 7 days (7 times 24 hours), by everyone, visitors included, in every environment.",
     ),
     (
         "Went on",

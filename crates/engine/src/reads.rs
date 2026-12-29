@@ -24,24 +24,30 @@ pub struct MapLive {
 
 /// [`MapLive`] for a project: uses and users per feature, hits per
 /// success event, raw roles no role matches. A query that fails leaves
-/// its part empty.
+/// its part empty. The window is the last 7 times 24 hours, as on the board,
+/// in every environment.
 pub async fn map_live(q: &QueryEngine, project: &str, map: Option<&FeatureMap>) -> MapLive {
     let mut out = MapLive::default();
     let Some(m) = map else { return out };
-    let since = (Utc::now() - Duration::days(7)).format("%Y-%m-%d");
+    let (now, week) = (Utc::now(), Span::days(7));
+    // The date prunes the files, the time cuts the first day.
+    let recent = format!(
+        "date >= '{}' AND timestamp >= {}",
+        (now - Duration::days(7)).format("%Y-%m-%d"),
+        before(now, week.start)
+    );
     let src = source(Some(m));
     let uses = format!(
         "SELECT feature, count(*) AS n, \
          {users} AS u FROM {src} \
-         WHERE date >= '{since}' AND feature IS NOT NULL GROUP BY feature",
+         WHERE {recent} AND feature IS NOT NULL GROUP BY feature",
         users = population::per_day(
             &population::user_days("timestamp", "NOT is_internal(distinct_id)"),
-            // Today and the 7 days before it.
-            Span::days(8)
+            week
         ),
     );
     let roles = format!(
-        "SELECT DISTINCT role FROM raw_events WHERE date >= '{since}' AND role IS NOT NULL LIMIT 200"
+        "SELECT DISTINCT role FROM raw_events WHERE {recent} AND role IS NOT NULL LIMIT 200"
     );
     // Bound, not spliced (#310).
     let mut params = openlens_sqlgen::Params::new();
@@ -53,12 +59,12 @@ pub async fn map_live(q: &QueryEngine, project: &str, map: Option<&FeatureMap>) 
         .collect();
     let hits = (!successes.is_empty()).then(|| {
         format!(
-            "SELECT event, count(*) AS n FROM events WHERE date >= '{since}' AND event IN ({}) GROUP BY event",
+            "SELECT event, count(*) AS n FROM events WHERE {recent} AND event IN ({}) GROUP BY event",
             successes.join(", ")
         )
     });
     let plans = format!(
-        "SELECT DISTINCT plan FROM raw_events WHERE date >= '{since}' AND plan IS NOT NULL LIMIT 200"
+        "SELECT DISTINCT plan FROM raw_events WHERE {recent} AND plan IS NOT NULL LIMIT 200"
     );
     let plans_fut = async {
         if m.plans.is_empty() {

@@ -274,7 +274,10 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
                         th scope="row" { code { (r.from) } }
                         td { code { (r.to) } }
                         td.num { (compact(r.from_users)) }
-                        td.num { strong { (ranged(r.reached_rate.unwrap_or(0.0), r.reached_rate_range)) } }
+                        td.num { @match r.reached_rate {
+                            Some(rate) => { strong { (ranged(rate, r.reached_rate_range)) } }
+                            None => { span.muted { "—" } }
+                        }  }
                         td.num { (compact(r.skipped)) }
                     }
                 } },

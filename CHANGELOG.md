@@ -4,6 +4,18 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+<!-- 0.21 -->
+### Fixed
+- **The adoption ladder of an app that measures people anonymously** (#1277, D-340) follows the people measured in detail over 30 days. It compared features within one day, so a step done once, such as a setup, looked skipped. The `requires` finding of map health does the same, and both say so.
+- **Who a follow-up question asks** (#1277): someone who finished a feature in a session, then used it again the same day outside any session, counts as having left it unfinished on the days that are over too.
+- **The days that count for nobody in People › Usage are named** (#1277). An old version rolled some days up without the time people were active. Once their events are gone, these days are in no number of the rhythm or of the shape of use. The page now says how many there are, and `rhythm` and `use_shape` list them in `uncounted_days`.
+- **A small environment keeps its releases when there are too many to read** (#1277, D-343). Above 10,000 releases and days, each day kept the 100 releases with the most people, so staging could lose its states and shares. Half of these places now go to every environment in turn. The *Releases* page says when this happens, and the API and the agent tool give `kept_per_day`.
+- **The change of users on the *Releases* page, in an app that measures people anonymously** (#1277), is made from the averages before they are rounded: 4 users a day then 2.3 are 42% fewer, not 50%. The API gives it: `users_change`.
+- **The release after a rollback** (#1277, D-342) has the right commit range when the deploy step records the release it went back to: the range starts there, not at the release that was taken back.
+- **The visitors of the *Lifecycle* block, in an app that measures people anonymously** (#1277, D-341), are those of an average day, as the note of the board says. They were the sum of the days, so the number falls once.
+- **The anonymous visitors of the board, in an app that measures people anonymously** (#1277), are rounded once. The number was one rounded average less another, so it could be one visitor away.
+- ***Uses (7 d)* on the *Features* page** (#1277) counts the last 7 times 24 hours, as the board does. It took the whole of the first day too, so up to 8 days. The users beside it and the hits of each success event follow the same days.
+
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.
   - In the anonymous mode the browser keeps nothing, no session is recorded, and `identify` sends no id and no trait: only that somebody is signed in. What an older version kept in the browser is removed.
