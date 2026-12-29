@@ -2,7 +2,7 @@
 //! anonymous users (#1234, D-322): the engine makes each one from the days,
 //! before their average is rounded to whole people.
 
-use openlens_engine::{Filters, History, feature_context, role_matrix};
+use openlens_engine::{Filters, History, board, feature_context, role_matrix};
 
 use super::anonymous_users::{four_a_day, host};
 use super::users_rule::{Kind, map};
@@ -47,4 +47,30 @@ async fn a_flag_makes_its_share_of_the_users_from_the_days() {
         .unwrap();
     assert_eq!(ctx.health.unwrap().users, 4, "of an average day");
     assert_eq!((ctx.flags[0].users, ctx.flags[0].share), (1, Some(0.025)));
+}
+
+/// Of the 4 users a day who start a search, one finishes, on one day of ten:
+/// 1 in 40, in the comparisons and in the funnel, not 1 in 4.
+#[tokio::test]
+async fn a_comparison_makes_its_shares_from_the_days() {
+    let evs = four_a_day(|day| Kind {
+        came: 4,
+        used: 4,
+        done: usize::from(day == 0),
+    });
+    let host = host(&evs).await;
+    let mut m = map();
+    m.features[0].steps = vec!["$click".into()];
+    let b = board(&host.query, "p", &Filters::default(), Some((&m, 1)))
+        .await
+        .unwrap();
+    let steps = &b.detail.funnels[0].steps;
+    assert_eq!((steps[0].users, steps[1].users), (4, 1), "{steps:?}");
+    let all = b.comparisons();
+    for (kind, subject) in [("finish", "search"), ("funnel_step", "search:search_done")] {
+        let c = all.iter().find(|c| c.kind == kind && c.subject == subject);
+        let c = c.unwrap();
+        assert_eq!(c.a.n, 40, "{c:?}");
+        assert!((c.a.value - 0.025).abs() < 1e-9, "{c:?}");
+    }
 }

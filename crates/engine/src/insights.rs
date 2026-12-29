@@ -11,7 +11,7 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::population::{FOLLOWED, people_over, per_day};
+use crate::population::{FOLLOWED, people_days};
 use crate::{Filters, Result, Span, TaskValue, USER, int, text};
 use openlens_query::QueryEngine;
 
@@ -102,17 +102,18 @@ pub(crate) async fn compute(
          (SELECT feature AS place, count(DISTINCT distinct_id) AS users FROM ev WHERE feature IS NOT NULL GROUP BY feature) r \
          CROSS JOIN (SELECT count(DISTINCT distinct_id) AS everyone FROM ev) t"
     );
-    let month = Span::days(30);
+    // Shares are compared: with anonymous users, each person counts once a
+    // day, and nothing is averaged (D-322).
     let roles_sql = format!(
         "SELECT role, feature, {} AS users FROM {} \
          WHERE {USER} AND role IS NOT NULL AND feature IS NOT NULL GROUP BY role, feature",
-        people_over("day", month),
+        people_days("day"),
         tables.roles30
     );
     let role_totals_sql = format!(
         "SELECT role, {} AS users FROM {} \
          WHERE {USER} AND role IS NOT NULL GROUP BY role",
-        people_over("day", month),
+        people_days("day"),
         tables.roles30
     );
     // One row per session, then one per release: the sessions that two
@@ -130,13 +131,11 @@ pub(crate) async fn compute(
     // as the board counts tasks (D-038, D-054).
     let friction_sql = (!successes.is_empty()).then(|| {
         format!(
-            "SELECT feature, {} AS started, {} AS succeeded FROM \
+            "SELECT feature, count(*) AS started, sum(succeeded) AS succeeded FROM \
              (SELECT feature, max(CASE WHEN successes > 0 THEN 1 ELSE 0 END) AS succeeded \
               FROM {} WHERE {USER} AND feature IS NOT NULL \
               GROUP BY feature, on_day(distinct_id, day)) AS p \
              GROUP BY feature",
-            per_day("count(*)", month),
-            per_day("sum(succeeded)", month),
             tables.people30
         )
     });
@@ -406,6 +405,10 @@ pub struct FunnelStep {
     pub event: String,
     /// Users who reached this step in order.
     pub users: i64,
+    /// The same before the average of the days, each user once a day: what
+    /// a share is made from (D-322).
+    #[serde(skip)]
+    pub user_days: i64,
     /// Share of the first step's users.
     pub conversion: f64,
     /// Median seconds from the previous step (0 for the first).
@@ -486,6 +489,7 @@ pub(crate) async fn funnels(
                 FunnelStep {
                     event: ev.clone(),
                     users: Span::days(30).mean(daily, users),
+                    user_days: users,
                     conversion: users as f64 / first as f64,
                     median_secs: r
                         .and_then(|r| r.get("med"))
