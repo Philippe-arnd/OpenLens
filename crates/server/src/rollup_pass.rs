@@ -102,6 +102,8 @@ async fn make(state: &AppState, project: &str, day: NaiveDate, name: &'static st
     let quiet = state.boards.exclusive().await;
     let before = rollup::erasures(&state.data_dir, project);
     let imported = imports::last(state, project, day);
+    // Before the query lists the events: one that comes later is late.
+    let started = Utc::now();
     // Not `load_map`: taken for "no map", a map that cannot be read would
     // leave a table that no reader uses until a pass makes it again.
     let map = match crate::read_map(state, project).await {
@@ -118,8 +120,11 @@ async fn make(state: &AppState, project: &str, day: NaiveDate, name: &'static st
         .rollup_day(project, &label, Some(&[name]), &features)
         .await;
     drop(quiet);
-    let batches = match computed {
-        Ok(b) => b,
+    let batches: Vec<_> = match computed {
+        Ok(b) => b
+            .into_iter()
+            .map(|(name, table)| (name, rollup::mark_start(table, started)))
+            .collect(),
         Err(err) => {
             tracing::warn!(project, %day, table = name, %err, "rollup failed");
             return Outcome::Failed;

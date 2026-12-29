@@ -181,12 +181,15 @@ pub(crate) fn has_parquet(dir: &Path) -> bool {
 }
 
 /// When the Parquet files of `dir` were last written; `None` without one.
+/// Their names say it ([`written_at`]), since a backup that is put back gives
+/// every file a new date. The date is for a file with any other name.
 pub(crate) fn last_written(dir: &Path) -> Option<std::time::SystemTime> {
+    let named = |e: &fs::DirEntry| written_at(e.file_name().to_str()?).map(Into::into);
     fs::read_dir(dir)
         .ok()?
         .filter_map(|e| e.ok())
         .filter(|e| e.path().extension().is_some_and(|x| x == "parquet"))
-        .filter_map(|e| e.metadata().ok()?.modified().ok())
+        .filter_map(|e| named(&e).or_else(|| e.metadata().ok()?.modified().ok()))
         .max()
 }
 

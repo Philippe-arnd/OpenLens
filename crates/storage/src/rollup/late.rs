@@ -16,7 +16,9 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
+use arrow::array::RecordBatch;
 use chrono::{DateTime, NaiveDate, Utc};
+use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
 use super::{day_dir, tables};
 use crate::segments::has_parquet;
@@ -27,16 +29,45 @@ use crate::{CLICK_DETAIL_DAYS, Result, project_dir, sync_dir};
 /// getting a few events would be rolled up at every pass.
 const IN_USE: Duration = Duration::from_secs(24 * 3600);
 
+/// The name of the mark of [`mark_start`], in the metadata of the file's
+/// schema. A table rewritten with the schema of its file keeps it.
+const START: &str = "openlens.computed_from";
+
+/// `table`, marked with the moment its computation `started`, before the
+/// events of its day were listed. The date of the file would not do: a backup
+/// that is put back gives a new one to every file (D-345).
+#[must_use]
+pub fn mark_start(mut table: RecordBatch, started: DateTime<Utc>) -> RecordBatch {
+    // In milliseconds, as the names of the files of events are.
+    let started = started.timestamp_millis().to_string();
+    table
+        .schema_metadata_mut()
+        .insert(START.to_owned(), started);
+    table
+}
+
+/// When the computation of the table `file` started. One without the mark was
+/// made before 0.21: the date of its file is all there is.
+fn started(file: &Path) -> Option<SystemTime> {
+    let opened = fs::File::open(file).ok()?;
+    let dated = opened.metadata().and_then(|f| f.modified()).ok();
+    let marked = ParquetRecordBatchReaderBuilder::try_new(opened)
+        .ok()
+        .and_then(|table| table.schema().metadata().get(START)?.parse::<i64>().ok())
+        .and_then(DateTime::from_timestamp_millis)
+        .map(SystemTime::from);
+    marked.or(dated)
+}
+
 /// Whether the table `file` is without events of its day, whose files were
 /// last written at `stored`, and has been in use long enough to be made
-/// again. The dates of the files say it, so a restart loses nothing.
+/// again. The files say it, so a restart loses nothing.
 ///
-/// An event stored while the table was computed can be older than the table
-/// and missing from it. The next compaction merges it into a new file, which
-/// is newer than the table.
+/// A file of events that was named just before the computation started, and
+/// was there just after, can be missing from the table. The next compaction
+/// merges it into a new file, which is newer than the table.
 pub(super) fn is_late(file: &Path, stored: SystemTime, now: DateTime<Utc>) -> bool {
-    let made = fs::metadata(file).and_then(|f| f.modified());
-    made.is_ok_and(|made| {
+    started(file).is_some_and(|made| {
         let used = SystemTime::from(now).duration_since(made);
         stored >= made && used.is_ok_and(|used| used >= IN_USE)
     })
@@ -203,5 +234,52 @@ mod tests {
         assert!(lacks(without_events).is_empty() && lacks(untouched).is_empty());
         // The next chunk finds nothing left to delete.
         forget_for_import(root, "p", &days, now()).unwrap();
+    }
+
+    /// A backup that is put back gives every file the date of that moment,
+    /// in no known order. The events that came late are still seen, and a
+    /// table that has them all is not made again.
+    #[test]
+    fn late_events_are_seen_after_a_backup_is_put_back() {
+        let hours_ago = |hours| now() - chrono::Duration::hours(hours);
+        for (what, stored, made, late) in [
+            ("late events", 30, 40, true),
+            ("late events, a table made today", 1, 23, false),
+            ("no event since", 40, 30, false),
+        ] {
+            // The date of the files of events, then that of the tables.
+            for (events_put_back, tables_put_back) in [(26, 25), (25, 26)] {
+                let dir = tempfile::tempdir().unwrap();
+                let root = dir.path();
+                rolled(root, ago(5), None, tables_put_back);
+                let tables: Vec<_> = empty()
+                    .into_iter()
+                    .map(|(name, table)| (name, mark_start(table, hours_ago(made))))
+                    .map(|(name, table)| (name, mark(table, None)))
+                    .collect();
+                assert!(write(root, "p", ago(5), erasures(root, "p"), &tables).unwrap());
+                let events = root.join(format!("events/project=p/date={}", ago(5)));
+                fs::create_dir_all(&events).unwrap();
+                let at = u64::try_from(hours_ago(stored).timestamp()).unwrap();
+                let at = uuid::Timestamp::from_unix(uuid::NoContext, at, 0);
+                let segment = events.join(format!("{}.parquet", uuid::Uuid::new_v7(at)));
+                fs::write(&segment, "").unwrap();
+                let mut put_back = vec![(segment, events_put_back)];
+                let dir = day_dir(root, "p", ago(5)).unwrap();
+                put_back.extend(
+                    names()
+                        .iter()
+                        .map(|name| (dir.join(format!("{name}.parquet")), tables_put_back)),
+                );
+                for (file, hours) in put_back {
+                    let file = fs::File::options().write(true).open(file).unwrap();
+                    file.set_modified(hours_ago(hours).into()).unwrap();
+                }
+                let listed = outdated(root, "p", now(), None).unwrap();
+                let expected = if late { names() } else { Vec::new() };
+                let listed: Vec<_> = listed.into_iter().map(|(_, name)| name).collect();
+                assert_eq!(listed, expected, "{what}");
+            }
+        }
     }
 }

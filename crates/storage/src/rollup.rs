@@ -33,7 +33,7 @@ mod made_with;
 mod paths;
 mod turns;
 pub use erasures::{Erasures, erased, erasures};
-pub use late::forget_for_import;
+pub use late::{forget_for_import, mark_start};
 pub use made_with::{mark, outdated};
 pub(crate) use paths::clean_paths;
 pub(crate) use turns::changing;
