@@ -180,7 +180,12 @@ pub(crate) fn story_parts(
         return html! { p.empty-line { "Their story could not be read: try again in a moment." } };
     };
     let left = s.standing == Some(Standing::Churned);
-    let frictions = s.latest.as_ref().map_or(0, |l| l.friction_count);
+    // Counted only when the recording was read: unknown is not none.
+    let frictions = s
+        .latest
+        .as_ref()
+        .filter(|l| l.frictions.is_some())
+        .map(|l| l.friction_count);
     html! {
         @if left {
             div.person-risk.tone-bad role="note" {
@@ -208,7 +213,7 @@ pub(crate) fn story_parts(
         }
         section.person-section aria-labelledby="p-latest" {
             div.person-head {
-                h2 #p-latest { "Latest session" @if s.latest.is_some() { " · " (frictions) @if frictions == 1 { " friction" } @else { " frictions" } } }
+                h2 #p-latest { "Latest session" @if let Some(n) = frictions { " · " (n) @if n == 1 { " friction" } @else { " frictions" } } }
                 @if recordings > 0 { a href={ "/p/" (pid) "/replays?u=" (url_enc(who)) } aria-label={ "All " (recordings) " recordings" } { "All " (recordings) } }
             }
             @match &s.latest {
@@ -364,6 +369,14 @@ mod tests {
         let html = render(Some(&s));
         assert!(!html.contains("person-risk"));
         assert!(html.contains("3 more in the replay"));
+        // A recording that could not be read: unknown, not "0 frictions".
+        s.latest = s.latest.map(|l| LatestSession {
+            frictions: None,
+            friction_count: 0,
+            ..l
+        });
+        let html = render(Some(&s));
+        assert!(html.contains("frictions unknown") && !html.contains("0 frictions"));
         s.latest = None;
         s.features.clear();
         s.first_touch = None;
