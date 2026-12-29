@@ -69,6 +69,8 @@ pub struct AskView<'a> {
     pub admin: bool,
     /// Person-level detail is allowed for the project now.
     pub person_level: bool,
+    /// The reader's time zone.
+    pub tz: &'a str,
 }
 
 /// Ask OpenLens (#244, #549): when no model is set up, one empty state;
@@ -92,7 +94,7 @@ pub fn ask(v: &AskView<'_>) -> Markup {
                         article.card.answer-card id=[(i + 1 == n).then_some("last")] {
                             div.q {
                                 h2 { (t.question) }
-                                span.muted.small { (t.at.get(..16).unwrap_or(&t.at).replace('T', " ")) }
+                                span.muted.small { (local_time(&t.at, v.tz, false)) }
                             }
                             div.answer {
                                 @for para in t.answer.split("\n\n") {

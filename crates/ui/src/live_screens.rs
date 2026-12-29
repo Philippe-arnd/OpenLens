@@ -302,6 +302,7 @@ mod tests {
                 budget: 1,
                 admin,
                 person_level: false,
+                tz: "UTC",
             }))
         };
         let (admin, viewer) = (page(true), page(false));
@@ -315,6 +316,38 @@ mod tests {
         }
         assert!(admin.contains("Set up AI"));
         assert!(!viewer.contains("Set up AI"));
+    }
+
+    /// Just before midnight UTC is the next day in Paris.
+    #[test]
+    fn a_question_has_the_time_of_the_reader() {
+        let turn: crate::AskTurn = serde_json::from_value(serde_json::json!({
+            "at": "2026-11-01T23:30:00.5+00:00",
+            "question": "How many users?",
+            "answer": "Five.",
+        }))
+        .unwrap();
+        let p = ProjectInfo {
+            id: "d",
+            name: "D",
+            key: "k",
+        };
+        let page = |tz: &str| {
+            render(crate::ask(&AskView {
+                p: &p,
+                on: Some("ollama · m1".into()),
+                turns: std::slice::from_ref(&turn),
+                from: None,
+                error: None,
+                used: 0,
+                budget: 1,
+                admin: false,
+                person_level: false,
+                tz,
+            }))
+        };
+        assert!(page("UTC").contains("2026-11-01 23:30"));
+        assert!(page("Europe/Paris").contains("2026-11-02 00:30"));
     }
 
     /// The box shows what is stored: unticked while it was on, a Save
@@ -337,6 +370,7 @@ mod tests {
                 budget: 1,
                 admin: true,
                 person_level,
+                tz: "UTC",
             }));
             let at = html.find("name=\"person_level\"").unwrap();
             html[at..].split('>').next().unwrap().to_owned()

@@ -61,6 +61,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The labels of a curve's axis on the board** (#1277) are the values of its lines. A share that goes up to 10% showed 0, 2, 5, 8 and 10% for lines at 0, 2.5, 5, 7.5 and 10%.
 - **A certificate that expires is no longer called a regression** (#1277) on the Uptime page and on the board. On the timeline, neither are an error budget, a job and the check of an environment.
 - **The date of a comment on a recording** (#1277) is in your time zone, with its time. It was the day in UTC.
+- **The times of your questions to Ask** (#1277) are in your time zone. They were in UTC, without a word.
 <!-- 0.21 end -->
 
 ### Added
