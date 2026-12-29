@@ -495,6 +495,24 @@ async fn the_visitors_of_a_channel_are_those_of_an_average_day() {
     assert!((row.signup_rate - 1.0 / 7.0).abs() < 1e-9, "{row:?}");
 }
 
+/// The Live page reads 30 minutes, which can hold midnight UTC: somebody in
+/// detail who was there before and after it is one visitor. The clock of the
+/// second event is a day ahead, so the test does not wait for midnight.
+#[tokio::test]
+async fn live_counts_once_who_stays_past_midnight() {
+    let anonymous = id(USER, 1);
+    let page = |who: &str| ev(who, "$pageview", &format!("s-{who}"), 1, "/", "{}");
+    let mut evs = vec![page(&anonymous), page("user-0"), page("user-0")];
+    evs[2].timestamp += Duration::days(1);
+    evs[2].uuid.push_str("-late");
+    let host = host(&evs).await;
+    let live = openlens_engine::live(&host.query, "p", None, &Filters::default())
+        .await
+        .unwrap();
+    assert_eq!((live.users_30m, live.all_visitors_30m), (2, 2));
+    assert_eq!((live.pages[0].1, live.pages[0].2), (2, 2));
+}
+
 /// A host of the project `shop`, which holds `evs` and has anonymous users
 /// when `mode` says so.
 async fn shop(evs: &[Event], mode: bool) -> (TestHost, openlens_meta::Project) {

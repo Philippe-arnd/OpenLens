@@ -63,6 +63,11 @@ pub(crate) fn visitors_over(day: &str, span: Span) -> String {
     )
 }
 
+/// The key of a person over minutes, which can hold midnight UTC: `on_day`
+/// for one same day, so somebody whose id lasts counts once. A visitor who
+/// signs in is still one person.
+pub(crate) const ONE_DAY: &str = "on_day(distinct_id, DATE '1970-01-01')";
+
 /// The average over the days of `span` of `n`, people counted once a day.
 pub(crate) fn per_day(n: &str, span: Span) -> String {
     format!("per_day({n}, {}, {})", span.start, span.end)
