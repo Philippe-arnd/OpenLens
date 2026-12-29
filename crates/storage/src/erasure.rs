@@ -155,8 +155,11 @@ fn without_people(b: &RecordBatch, people: &People) -> Result<(RecordBatch, usiz
     Ok((arrow::compute::filter_record_batch(b, &keep)?, gone))
 }
 
+/// How capture cleans an address.
+type Clean = fn(&str) -> String;
+
 /// The columns that hold the address of a page, and how capture cleans each.
-const ADDRESSES: [(&str, fn(&str) -> String); 2] = [
+const ADDRESSES: [(&str, Clean); 2] = [
     ("url", openlens_event::clean_url),
     ("path", openlens_event::clean_path),
 ];
@@ -225,7 +228,7 @@ fn clean_dir(date: &Path) -> Result<usize> {
 pub(crate) fn clean_column(
     b: &RecordBatch,
     name: &str,
-    clean: fn(&str) -> String,
+    clean: Clean,
 ) -> Result<(RecordBatch, usize)> {
     let column = b.schema().index_of(name).ok().and_then(|i| {
         let texts: &StringArray = b.column(i).as_any().downcast_ref()?;
