@@ -273,10 +273,11 @@ function touchSession(now: number): void {
 }
 
 /** Query parameters kept in a page URL: campaign tags only. Reset tokens,
- * magic links and e-mail addresses travel in query strings: never sent. */
+ * magic links and e-mail addresses travel in query strings: never sent. Of a
+ * click id, only that there was one when nothing is kept on the device. */
 function cleanUrl(href: string): string {
   const [base, query] = href.split("#")[0]!.split("?") as [string, string?];
-  const kept = (query || "").split("&").filter((kv) => /^(utm_|(ref|gclid)(=|$))/i.test(kv));
+  const kept = (query || "").split("&").filter((kv) => /^(utm_|(ref|gclid)(=|$))/i.test(kv)).map((kv) => (bare() ? kv.replace(/^gclid=.*/i, "gclid=1") : kv));
   return kept.length ? `${base}?${kept.join("&")}` : base;
 }
 
@@ -840,6 +841,7 @@ function utm(): Record<string, string> {
   new URLSearchParams(location.search).forEach((v, k) => {
     if (/^(utm_(source|medium|campaign|term|content)|gclid|fbclid|msclkid)$/.test(k)) out["$" + k] = v.slice(0, 100);
   });
+  if (bare() && out.$gclid) out.$gclid = "1";
   return out;
 }
 

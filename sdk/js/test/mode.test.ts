@@ -31,6 +31,19 @@ const from0191 = (ago = 1000) =>
     openlens_unsent: JSON.stringify([{ url: `${LENS}/r?key=pk_t`, body: '{"distinct_id":"user-1","events":["parked"]}', at: Date.now() }]),
   });
 
+test("an advert's click id is sent in the detailed mode only", async () => {
+  const landing = async (options: Record<string, unknown>) => {
+    const p = await open({ url: "https://app.example.com/?utm_term=sale&gclid=Cj0K-7" });
+    p.sdk.init({ ...CONFIG, autocapture: true, ...options });
+    const { $current_url, $gclid } = (await p.events())[0]!.properties;
+    return [$current_url, $gclid];
+  };
+  const one = ["https://app.example.com/?utm_term=sale&gclid=1", "1"];
+  assert.deepEqual(await landing({ mode: "anonymous" }), one);
+  assert.deepEqual(await landing({ cookieless: true }), one);
+  assert.deepEqual(await landing({}), ["https://app.example.com/?utm_term=sale&gclid=Cj0K-7", "Cj0K-7"]);
+});
+
 test("anonymous: somebody is signed in, and nothing says who", async () => {
   const p = await open({ answer: FLAGS });
   p.sdk.init(ANONYMOUS);
