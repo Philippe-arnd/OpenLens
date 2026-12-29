@@ -38,7 +38,7 @@ Framework recipes (Next.js, Nuxt, SvelteKit, Astro, Remix), strict CSP and ad-bl
 - **Page views**, including SPA route changes (History API and `#/` hash routes) and back/forward-cache restores. Prerendered pages count only once they are shown.
 - **Clicks** on interactive elements, including inside web components (open shadow roots). `$feature` comes from the nearest `data-feature` attribute, inside or around the component, and 3 quick clicks set a `$rage` flag.
 - **Form submits**, also inside web components, with the form's name and never its text. Input values are never captured, nor is the text of an element that holds a text area, a list or an editable part.
-- **Sessions:** a new one after 30 minutes of inactivity or a UTC day change. Tabs of the same app share the visitor and the session.
+- **Sessions:** a new one after 30 minutes of inactivity, a UTC day change, a `reset()`, or an `identify` that names another user than the one before. Tabs of the same app share the visitor and the session.
 - **Errors** (`$error`): uncaught errors and unhandled rejections, one per session and fingerprint (message and first stack frame). The same error again in the session is only counted: the count goes out with the next batch, or on page hide, as one more `$error` with `$repeat: true` and `$repeats` (#703).
 - **Web Vitals** (`$vital`): LCP, INP, CLS, FCP and TTFB, each rated good, needs-improvement or poor. Each also says where it comes from, without any text: the element (a short CSS selector, `$el`), LCP's element type, resource path and four parts (`$el_type`, `$res`, `$ttfb`, `$load_delay`, `$load_time`, `$render_delay`), INP's interaction type and three parts (`$input`, `$input_delay`, `$processing`, `$presentation`), and the device class (`$device`). Elements under `data-openlens-ignore` are not named; under `data-openlens-mask`, only their tag names are sent.
 - **Failed requests** (`$request_failed`): fetch/XHR 5xx and network errors, sent as path and status only, one per session, method, path and status, then a count as for errors.
@@ -66,7 +66,7 @@ Framework recipes (Next.js, Nuxt, SvelteKit, Astro, Remix), strict CSP and ad-bl
 | `search(query, { results })` | A search in your app and how many results it gave. The text is sent only when it found nothing, and removed after 90 days. Call it once per search, not at each key press. |
 | `import { aiOutcome }`: `aiOutcome(feature, outcome, { promptVersion?, model?, id? })` | What a person did with an answer of an AI feature: `shown`, `accepted`, `edited`, `rejected`, `retried` or `abandoned`. Labels only, never the prompt or the answer. From a script tag, `openlens.track("$ai_outcome", { feature, outcome, prompt_version, model, interaction })`. |
 | `isEnabled(flagKey)` | Feature flag. Synchronous: the last answer is cached, and false before the first one. |
-| `reset()` | Forget the user (logout) |
+| `reset()` | Forget the user (logout): the next events are those of a new visitor, in a new session. An `identify` with another user's id does the same first. |
 | `setConsent(granted)` | The visitor's answer, at any time, also before `init`. `true` starts the capture and sends what was held; `false` stops it and removes what the SDK kept in the browser. Before an answer, use `consent: "pending"`, not `setConsent(false)`. |
 | `flush()` | Send queued events now |
 

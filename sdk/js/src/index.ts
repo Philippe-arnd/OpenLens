@@ -212,7 +212,7 @@ function load(): void {
 
 /** The page's route. Hash routers (`#/notes`, `#!/notes`) count as paths. */
 function route(): string {
-  const hash = /^#!?(\/[^?]*)/.exec(location.hash);
+  const hash = /^#!?(\/[^?#]*)/.exec(location.hash);
   return hash ? location.pathname.replace(/\/$/, "") + hash[1] : location.pathname;
 }
 
@@ -483,16 +483,18 @@ function createdAt(v: string | Date | undefined): string | undefined {
  * otherwise (#702, D-107): apps call this on every page load. */
 export function identify(id: string, dims: Dimensions = {}): void {
   if (!cfg || !id) return;
-  who = [id, dims];
-  if (consent === "denied") return;
+  id = String(id);
   refresh();
   const anon = state.uid ? undefined : state.anon;
+  // Another user takes over nothing of the one before: the same as a logout.
+  if (state.uid && state.uid !== id) reset();
+  who = [id, dims];
+  if (consent === "denied") return;
   const { created_at, seats, ...traits } = dims;
-  // Another user takes over nothing of the one before.
-  state.dims = { ...(state.uid === String(id) ? state.dims : {}), ...writable(traits) };
-  state.uid = String(id);
+  state.uid = id;
+  state.dims = { ...state.dims, ...writable(traits) };
   const created = createdAt(created_at);
-  const h = fnv(state.uid + JSON.stringify(state.dims) + (created || "") + (seats ?? ""));
+  const h = fnv(id + JSON.stringify(state.dims) + (created || "") + (seats ?? ""));
   const day = new Date().toISOString().slice(0, 10);
   const same = !anon && h === state.ih && day === state.iday;
   state.ih = h;
@@ -533,15 +535,14 @@ export function setConsent(granted: boolean): void {
     queue = [];
     lastPath = "";
     repeats.clear();
-    // The recorder empties its buffer (#327).
-    window.__openlensReplay?.wake?.();
     forget();
-  }
-  else {
+  } else {
     if (before !== "granted") start();
     flush();
-    if (cfg?.replay !== false && !cfg?.cookieless) startReplay();
+    if (cfg.replay !== false && !cfg.cookieless) startReplay();
   }
+  // The recorder stops and empties its buffer (#327), or starts afresh.
+  window.__openlensReplay?.wake?.();
 }
 
 /** Send queued events now. */

@@ -104,6 +104,19 @@ test("a no after a yes empties the browser, and a later yes is a new visitor", a
   p.sdk.shutdown();
 });
 
+test("the recorder hears both answers", async () => {
+  const p = await open();
+  p.sdk.init({ ...CONFIG, replay: true });
+  const heard: boolean[] = [];
+  const bridge = p.window.__openlensReplay as { wake?: () => void; allowed(): boolean };
+  bridge.wake = () => heard.push(bridge.allowed());
+  p.sdk.setConsent(false);
+  assert.deepEqual(heard, [false]);
+  p.sdk.setConsent(true);
+  assert.equal(heard.at(-1), true);
+  p.sdk.shutdown();
+});
+
 test("a request that fails after the no is not sent again, now or on the next visit", async () => {
   let fail = () => {};
   const p = await open({

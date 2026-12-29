@@ -72,6 +72,9 @@ test("another user takes over nothing of the one before", async () => {
   assert.equal(customer?.properties.$internal, undefined);
   assert.equal(customer?.properties.$account, undefined);
   assert.equal(customer?.properties.$role, "owner");
+  // One session, so one recording, is one person's.
+  assert.equal((await p.events("$identify"))[1]?.session_id, staff?.session_id);
+  assert.notEqual(customer?.session_id, staff?.session_id);
   p.sdk.shutdown();
 });
 
