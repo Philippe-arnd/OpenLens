@@ -26,7 +26,7 @@ const FLOOR: u64 = 128 * MIB;
 /// known: with the rest of the process, measured at 1.2-1.4 GB under a
 /// 2 GiB cap at 4 M events (D-133), it keeps OpenLens between 1 and 2 GiB.
 /// A query that needs more spills to disk or answers
-/// *narrow the dates* (D-071, D-074) instead of growing with the machine.
+/// *narrow the dates* (D-071, D-267) instead of growing with the machine.
 const CEILING: u64 = 768 * MIB;
 
 /// The memory this process may use, in bytes: the cgroup limit (v2, then
@@ -98,8 +98,8 @@ pub(crate) fn query_threads() -> usize {
 /// Pool per hot query slot: a board query that runs beside others gets
 /// about this much of the pool before it spills (#748).
 const POOL_PER_SLOT: u64 = 128 * MIB;
-/// Fewest hot queries at once, whatever the pool: one board block must
-/// never wait for another to finish (#748).
+/// Fewest hot queries at once, whatever the pool: one long query does not
+/// hold back all the others (#748). A query that runs alone does (D-267).
 const MIN_SLOTS: usize = 2;
 
 /// Hot queries that run at once over a pool of `pool` bytes with `threads`

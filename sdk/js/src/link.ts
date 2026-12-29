@@ -25,7 +25,7 @@ const HOST = /^[a-z0-9.\-:[\]_]{1,253}$/;
 
 /** An anonymous id from a URL: the SDK's own uuid shape, nothing else. */
 export function validAnon(v: unknown): v is string {
-  return typeof v === "string" && v.length === 36 && UUID.test(v);
+  return typeof v === "string" && UUID.test(v);
 }
 
 /** The sister hosts from the `/flags` answer: lowercase host names, at
@@ -43,7 +43,7 @@ export function validSisters(raw: unknown): string[] {
  * current page): `href` with `_ol=<anon>` when it leads to a sister host
  * other than the page's own, else null (the link is left alone). */
 export function withAnon(href: string, base: string, anon: string, sisters: string[]): string | null {
-  if (!validAnon(anon) || sisters.length === 0) return null;
+  if (!validAnon(anon)) return null;
   let u: URL;
   let here: URL;
   try {
@@ -52,7 +52,7 @@ export function withAnon(href: string, base: string, anon: string, sisters: stri
   } catch {
     return null;
   }
-  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+  if (!/^https?:$/.test(u.protocol)) return null;
   const host = u.hostname.toLowerCase();
   if (host === here.hostname.toLowerCase() || !sisters.includes(host)) return null;
   u.searchParams.set(ANON_PARAM, anon);

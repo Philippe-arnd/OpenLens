@@ -2,10 +2,10 @@
 //! the app address (public addresses only, like every outbound request),
 //! then the certificate's `notAfter`, read with a few lines of DER.
 
-use std::io::Write;
-use std::net::{TcpStream, ToSocketAddrs};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Read one DER element at `pos`: `(tag, content start, content end)`.
 fn der(b: &[u8], pos: usize) -> Option<(u8, usize, usize)> {
@@ -93,6 +93,54 @@ pub(crate) fn expiry(origin: &str) -> Result<i64, String> {
         .map_err(|e| e.to_string())?
         .find(|a| crate::icon::public(a.ip()))
         .ok_or("no public address")?;
+    certificate_end(&addr, &host, HANDSHAKE_LIMIT)
+}
+
+/// The longest wait for one answer.
+const STEP_LIMIT: Duration = Duration::from_secs(8);
+/// The longest a whole handshake lasts: the certificates are checked one
+/// after the other, so a server that answers byte by byte must not hold
+/// the others up.
+const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);
+
+/// A connection that ends at `until`, whatever still arrives on it.
+struct Timed {
+    sock: TcpStream,
+    until: Instant,
+}
+
+impl Timed {
+    /// The time the next read or write may take.
+    fn left(&self) -> std::io::Result<Option<Duration>> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        Ok(Some(left.min(STEP_LIMIT)))
+    }
+}
+
+impl Read for Timed {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.sock.set_read_timeout(self.left()?)?;
+        self.sock.read(buf)
+    }
+}
+
+impl Write for Timed {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.sock.set_write_timeout(self.left()?)?;
+        self.sock.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.sock.flush()
+    }
+}
+
+/// The expiry of the certificate `addr` serves for `host`, its handshake
+/// done within `limit`.
+fn certificate_end(addr: &SocketAddr, host: &str, limit: Duration) -> Result<i64, String> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
@@ -102,15 +150,15 @@ pub(crate) fn expiry(origin: &str) -> Result<i64, String> {
     .map_err(|e| e.to_string())?
     .with_root_certificates(roots)
     .with_no_client_auth();
-    let name = rustls::pki_types::ServerName::try_from(host.clone()).map_err(|e| e.to_string())?;
+    let name =
+        rustls::pki_types::ServerName::try_from(host.to_owned()).map_err(|e| e.to_string())?;
     let mut conn =
         rustls::ClientConnection::new(Arc::new(config), name).map_err(|e| e.to_string())?;
-    let mut sock =
-        TcpStream::connect_timeout(&addr, Duration::from_secs(8)).map_err(|e| e.to_string())?;
-    sock.set_read_timeout(Some(Duration::from_secs(8)))
-        .map_err(|e| e.to_string())?;
-    sock.set_write_timeout(Some(Duration::from_secs(8)))
-        .map_err(|e| e.to_string())?;
+    let sock = TcpStream::connect_timeout(addr, STEP_LIMIT).map_err(|e| e.to_string())?;
+    let mut sock = Timed {
+        sock,
+        until: Instant::now() + limit,
+    };
     let mut tls = rustls::Stream::new(&mut conn, &mut sock);
     // Writing nothing still drives the handshake to completion.
     tls.flush().map_err(|e| e.to_string())?;
@@ -153,6 +201,32 @@ mod tests {
                 .map(|d| d.and_utc().timestamp())
         );
         assert_eq!(super::not_after(&[0x30, 0x05, 0x01]), None);
+    }
+
+    /// A server that sends its answer byte by byte does not hold the pass.
+    #[test]
+    fn a_handshake_that_never_ends_is_given_up() {
+        use std::io::Write as _;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+        static ALL_SENT: AtomicBool = AtomicBool::new(false);
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut c, _) = server.accept().unwrap();
+            // A TLS record of 16 KiB, a byte every 20 ms for 20 seconds.
+            let _ = c.write_all(&[0x16, 3, 3, 0x40, 0]);
+            for _ in 0..1000 {
+                if c.write_all(&[0]).is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            ALL_SENT.store(true, Ordering::SeqCst);
+        });
+        let r = super::certificate_end(&addr, "app.example", Duration::from_millis(300));
+        assert!(r.is_err(), "{r:?}");
+        assert!(!ALL_SENT.load(Ordering::SeqCst), "it waited for the server");
     }
 
     /// Needs the network: `cargo test -p openlens-server --lib tls -- --ignored`.

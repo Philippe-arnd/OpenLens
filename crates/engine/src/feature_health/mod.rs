@@ -138,7 +138,7 @@ pub struct SlowCause {
 /// One page of the feature.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct PageHealth {
-    /// Its path.
+    /// Its route: `/orders/:id` for every order.
     pub path: String,
     /// Events of the feature on it, last [`DAYS`] days.
     pub events: i64,
@@ -174,7 +174,8 @@ pub enum Unread {
     Adoption,
     /// The sessions with an error on its pages.
     Errors,
-    /// Its pages: errors and frictions then count what names it only.
+    /// Its pages: their errors and their speed are then not known either,
+    /// and frictions count what names it only.
     Pages,
     /// The speed of its pages.
     Speed,
@@ -192,8 +193,8 @@ impl Unread {
             Self::Adoption => "Used by: who used it could not be read right now.",
             Self::Errors => "Errors: the sessions with an error could not be read right now.",
             Self::Pages => {
-                "Its pages: they could not be read right now, so errors and frictions count \
-                 only what names the feature."
+                "Its pages: they could not be read right now, so their errors and their speed \
+                 are not known, and frictions count only what names the feature."
             }
             Self::Speed => "Speed: the speed of its pages could not be read right now.",
             Self::Roles => "Who uses it: its use per role could not be read right now.",
@@ -261,6 +262,15 @@ pub struct Measures {
     /// What becomes of its AI answers (#1101), last [`DAYS`] days; none
     /// without an `$ai_outcome`. It never weighs in the verdict.
     pub ai: Option<crate::ai_outcomes::AiFeature>,
+}
+
+impl Measures {
+    /// Whether `x` could not be read. The errors and the speed are those of
+    /// its pages: without the pages, a count of 0 is not known to be 0.
+    fn lost(&self, x: Unread) -> bool {
+        self.unread.contains(&x)
+            || matches!(x, Unread::Errors | Unread::Speed) && self.unread.contains(&Unread::Pages)
+    }
 }
 
 /// One of the signals, ready to print: a tile.
@@ -493,7 +503,7 @@ fn against_targets(checks: &[TargetCheck]) -> String {
 /// What was measured, in sentences: its success event, the errors on its
 /// pages, its first friction, its slowest page and its ratings.
 fn facts(m: &Measures) -> Vec<String> {
-    let lost = |x: Unread| m.unread.contains(&x);
+    let lost = |x: Unread| m.lost(x);
     let mut out = Vec::new();
     if let Some((now, before)) = m.use_.success.filter(|_| !lost(Unread::Adoption)) {
         out.push(format!(
@@ -554,7 +564,7 @@ fn facts(m: &Measures) -> Vec<String> {
 /// The answer for `name` (`key`) from `m`, read in `environment`.
 #[must_use]
 pub fn describe(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHealth {
-    let lost = |x: Unread| m.unread.contains(&x);
+    let lost = |x: Unread| m.lost(x);
     let checks = targets::checks(&m);
     let missed: Vec<String> = checks.iter().filter_map(targets::missed).collect();
 

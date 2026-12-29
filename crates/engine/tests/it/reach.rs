@@ -230,6 +230,34 @@ async fn requests_that_never_reached_the_server_do_not_fire_a_rule() {
     );
 }
 
+/// A developer who lost the network is not among the people the rule
+/// counts, so nobody is taken off their number for it.
+#[tokio::test]
+async fn the_team_s_own_network_does_not_silence_a_rule() {
+    use openlens_engine::rules::pass::Outcome;
+    let at = Utc::now() - Duration::hours(3);
+    let mut evs = events(at, Server::Received);
+    for (n, name, props) in [
+        (
+            "dev-id",
+            "$identify",
+            serde_json::json!({"$internal": true}),
+        ),
+        (
+            "dev-rf",
+            "$request_failed",
+            serde_json::json!({"$method": "PUT", "$path": "/api/tasks/99", "$status": 0, "$ms": 23000, "trace_id": trace(USERS)}),
+        ),
+    ] {
+        evs.push(event(n, "dev", Some("s-dev"), name, at, props));
+    }
+    // One less than the people whose request failed.
+    let rule =
+        serde_json::json!({"measure": "failed_requests", "value": USERS - 1, "window_minutes": 15});
+    let c = crate::alert_rules::check_of(evs, rule, at + Duration::minutes(14)).await;
+    assert_eq!(c.outcome, Outcome::Firing, "{}", c.text);
+}
+
 /// The replay leaves them out as the live rule does.
 #[tokio::test]
 async fn the_replay_leaves_out_who_never_reached_the_server() {
@@ -277,7 +305,7 @@ async fn requests_that_never_reached_the_server_are_no_regression() {
             .filter(|c| c.kind == "release_errors")
             .all(|c| c.difference.is_some_and(|d| d.abs() < f64::EPSILON)),
         "{:?}",
-        b.compared
+        b.detail.compared
     );
     assert!(b.sessions.error_rate.abs() < f64::EPSILON, "not errors");
 }

@@ -2,6 +2,45 @@
 
 use super::*;
 
+/// An id such as `tenant/42` is one segment of the address, encoded: its
+/// links open its page, its export and its deletion.
+#[tokio::test]
+async fn a_person_whose_id_has_a_slash_is_opened_exported_and_forgotten() {
+    let h = harness();
+    let body = serde_json::json!({
+        "key": h.key,
+        "batch": [
+            {"event": "$identify", "distinct_id": "tenant/42", "properties": {"$role": "admin"}},
+            {"event": "note_saved", "distinct_id": "tenant/42"}
+        ]
+    })
+    .to_string();
+    let (status, _) = post(&h, "/capture", body.into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let page = "/p/default/people/tenant%2F42";
+    let events = body_text(get(&h, "/p/default/events", Some(&owner), false).await).await;
+    assert!(events.contains(&format!("href=\"{page}\"")), "{events}");
+    let r = get(&h, page, Some(&owner), false).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let html = body_text(r).await;
+    let export = format!("{page}/export.json");
+    assert!(
+        html.contains("tenant/42") && html.contains(&format!("href=\"{export}\"")),
+        "{html}"
+    );
+    let export = body_text(get(&h, &export, Some(&owner), false).await).await;
+    assert!(export.contains("note_saved"), "{export}");
+    assert_eq!(
+        post_form(&h, &format!("{page}/forget"), &owner, "confirm=tenant%2F42").await,
+        StatusCode::OK
+    );
+    let left = "SELECT count(*) AS n FROM raw_events WHERE distinct_id = 'tenant/42'";
+    let left = h.state.query.sql("default", left).await.unwrap();
+    assert_eq!(left.rows[0]["n"].as_i64(), Some(0));
+}
+
 #[tokio::test]
 async fn a_forgotten_person_is_gone_everywhere_and_stays_gone() {
     let h = harness();
@@ -103,6 +142,32 @@ async fn a_forgotten_person_is_gone_everywhere_and_stays_gone() {
     );
     let api = body_text(get(&h, "/api/audit", None, true).await).await;
     assert!(api.contains("user.invite"));
+}
+
+/// D-266: a shared page is kept for some minutes, never past an erasure.
+#[tokio::test]
+async fn a_shared_page_counts_a_forgotten_person_no_more() {
+    let h = harness();
+    let body = serde_json::json!({"key": h.key, "batch": [
+        {"event": "$identify", "distinct_id": "ana"},
+        {"event": "note_saved", "distinct_id": "ana"},
+        {"event": "$identify", "distinct_id": "bo"},
+        {"event": "note_saved", "distinct_id": "bo"}
+    ]});
+    let (s, _) = post(&h, "/capture", body.to_string().into_bytes(), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let link = unread::board_link(&h).await;
+    let view = async || body_text(get(&h, &link, None, false).await).await;
+    let before = view().await;
+    assert!(before.contains("of 2 known"), "{before}");
+    let owner = login_cookie(&h).await;
+    assert_eq!(
+        post_form(&h, "/p/default/people/ana/forget", &owner, "confirm=ana").await,
+        StatusCode::OK
+    );
+    let after = view().await;
+    assert!(after.contains("of 1 known"), "{after}");
 }
 
 /// A share link expires after 30 days unless the form asks otherwise;
@@ -533,4 +598,90 @@ async fn files_of_deleted_projects_are_swept() {
     assert!(openlens_server::sweep_deleted_projects(&h.state) > 0);
     assert!(!ghost.exists() && !ghost_events.exists());
     assert!(live.exists());
+}
+
+/// Deleting a project through the API also removes its icon and the
+/// markers of its cold days.
+#[tokio::test]
+async fn a_deleted_project_leaves_no_icon_and_no_cold_marker() {
+    let h = harness();
+    let icon = h.state.data_dir.join("icons").join("default.img");
+    let cold = h.state.data_dir.join("cold").join("project=default");
+    std::fs::create_dir_all(icon.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&cold).unwrap();
+    std::fs::write(&icon, b"x").unwrap();
+    std::fs::write(cold.join("date=2026-01-01"), b"a.parquet\n").unwrap();
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::delete("/api/projects/default?confirm=default")
+                .header("authorization", "Bearer adm_test")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert!(!icon.exists() && !cold.exists());
+}
+
+/// The recording of the visit that led to a sign-up has the anonymous id
+/// it began with: it is shown with the person, and goes with them, also
+/// when a first erasure could not finish.
+#[tokio::test]
+async fn a_visit_recorded_before_the_sign_in_is_the_persons() {
+    let h = harness();
+    let body = serde_json::json!({
+        "key": h.key,
+        "batch": [
+            {"event": "$pageview", "distinct_id": "anon-1", "session_id": "visit-1", "properties": {"$pathname": "/"}},
+            {"event": "$identify", "distinct_id": "ana", "session_id": "visit-1", "properties": {"$anon_distinct_id": "anon-1"}},
+            {"event": "note_saved", "distinct_id": "ana", "session_id": "visit-1"}
+        ]
+    });
+    let (status, _) = post(&h, "/capture", body.to_string().into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    for (session, who) in [("visit-1", "anon-1"), ("visit-2", "bo")] {
+        let chunk = serde_json::json!({
+            "key": h.key, "session_id": session, "distinct_id": who, "seq": 0,
+            "events": [{"type": 2, "timestamp": 1}]
+        });
+        let (status, _) = post(&h, "/r", chunk.to_string().into_bytes(), false).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let owner = login_cookie(&h).await;
+    let page = body_text(get(&h, "/p/default/people/ana", Some(&owner), false).await).await;
+    assert!(page.contains("Recordings"), "{page}");
+    assert!(!page.contains("No recorded session."), "{page}");
+    let page = body_text(get(&h, "/p/default/replays?u=ana", Some(&owner), false).await).await;
+    assert!(page.contains("visit-1"), "{page}");
+    assert!(!page.contains("visit-2"), "{page}");
+    let api = "/api/projects/default/replays?distinct_id=ana";
+    let listed = body_text(get(&h, api, None, true).await).await;
+    assert!(listed.contains("visit-1") && !listed.contains("visit-2"));
+
+    // The erasure cannot tell whose this recording is: it does not say that
+    // the person is forgotten.
+    let recording = h.state.data_dir.join("replay/project=default/visit-1");
+    let info = std::fs::read(recording.join("info.json")).unwrap();
+    std::fs::write(recording.join("info.json"), b"{").unwrap();
+    let forget = "/p/default/people/ana/forget";
+    assert_eq!(
+        post_form(&h, forget, &owner, "confirm=ana").await,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert!(recording.exists());
+    // Tried again once it can, it still knows the anonymous id.
+    std::fs::write(recording.join("info.json"), info).unwrap();
+    assert_eq!(
+        post_form(&h, forget, &owner, "confirm=ana").await,
+        StatusCode::OK
+    );
+    assert!(!recording.exists());
+    assert!(
+        h.state
+            .data_dir
+            .join("replay/project=default/visit-2")
+            .exists()
+    );
 }

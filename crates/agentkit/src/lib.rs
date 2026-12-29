@@ -25,6 +25,7 @@ mod mcp_profile;
 mod mcp_reading;
 mod mcp_schema;
 mod mcp_status_page;
+mod mcp_steps;
 mod mcp_tokens;
 mod verify;
 
@@ -34,6 +35,8 @@ mod agent_kit_tests;
 mod mcp_declared;
 #[cfg(test)]
 mod mcp_parity;
+#[cfg(test)]
+mod mcp_typed;
 
 pub use agent_kit::keep_it_running;
 pub use lint::lint;
@@ -53,11 +56,11 @@ pub trait Api {
     /// The server could not be reached.
     fn call(&self, method: &str, path: &str, body: Option<Body>) -> Result<(u16, Value), String>;
 
-    /// Read-only SQL on a project: its rows.
+    /// Read-only SQL on a project.
     ///
     /// # Errors
     /// The call failed or the query was refused.
-    fn sql(&self, project: &str, query: &str) -> Result<Vec<Value>, String> {
+    fn sql(&self, project: &str, query: &str) -> Result<SqlRows, String> {
         let (status, v) = self.call(
             "POST",
             &format!("/api/projects/{project}/sql"),
@@ -66,12 +69,47 @@ pub trait Api {
         if status != 200 {
             return Err(format!("sql failed: {}", api_error(status, &v)));
         }
-        Ok(v["rows"].as_array().cloned().unwrap_or_default())
+        Ok(SqlRows {
+            rows: v["rows"].as_array().cloned().unwrap_or_default(),
+            truncated: v["truncated"] == true,
+        })
     }
 
     /// The MCP client that connected said who it is (#778), so the calls
     /// can name it to the server. Nothing by default.
     fn set_client(&self, _name: &str, _version: &str) {}
+}
+
+/// What a query returned.
+#[derive(Debug, Clone, Default)]
+pub struct SqlRows {
+    /// The rows, as JSON objects.
+    pub rows: Vec<Value>,
+    /// The server stopped at its most rows and the query has more.
+    pub truncated: bool,
+}
+
+impl SqlRows {
+    /// Why the rows are not all of them, when they are not.
+    #[must_use]
+    pub fn cut(&self) -> Option<String> {
+        self.truncated.then(|| {
+            format!(
+                "the server stopped at {} rows and the query has more: do not count the rows, count in the query (count(*), count(DISTINCT …)), or narrow it",
+                self.rows.len()
+            )
+        })
+    }
+
+    /// The rows as JSON (`rows`), with `truncated` and a `hint` when they
+    /// are not all of them.
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        match self.cut() {
+            Some(hint) => json!({ "truncated": true, "hint": hint, "rows": self.rows }),
+            None => json!({ "rows": self.rows }),
+        }
+    }
 }
 
 /// A request body.

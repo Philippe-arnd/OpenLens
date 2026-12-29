@@ -31,7 +31,7 @@ What one small server promises for **4 M events in 90 days**, with no setting, m
 | Capture p99 while boards are read | ≤ 50 ms |
 | Capacity | ≥ 20,000 events/s |
 
-Since D-072 the page's "cold" load is a cache hit (about 1 ms): what costs is computing the board, which the `scale` summary reports first (`board_compute_ms`). Measured on 2026-11-26 under 1 GiB ([run 45855092155](https://github.com/Philippe-arnd/OpenLens/actions/runs/45855092155)):
+Since D-072 the page's "cold" load is a cache hit (about 1 ms): what costs is computing the board, which the `scale` summary reports first (`board_compute_ms`). Since D-263 that is what the home page shows; the rest of the board is computed on demand, and the log times it apart (`board parts computed`). Measured on 2026-11-26 under 1 GiB ([run 45855092155](https://github.com/Philippe-arnd/OpenLens/actions/runs/45855092155)):
 
 | Events | Board computed | Role-filtered board | 4 filtered boards, max | Peak RSS |
 | --- | --- | --- | --- | --- |
@@ -39,7 +39,7 @@ Since D-072 the page's "cold" load is a cache hit (about 1 ms): what costs is co
 | 2 M | 1.4–4.2 s | 1.4 s | 3.6 s | 490–510 MB |
 | 4 M | 3.0–7.2 s | 3.0 s | 7.2 s | 650–790 MB |
 
-At 4 M the slowest queries are the success journeys (four 2-s queries a board) and the release adoption scan (a 90-day read of raw events): they are the next work.
+At 4 M the slowest queries were the success journeys (four 2-s queries a board) and the release adoption scan (a 90-day read of raw events). Since 0.19.1 the board leaves the journeys to their own page (D-263) and reads the releases from the daily rollups (D-267).
 
 ## Transfer sizes (#674, 2026-11-28)
 
@@ -185,7 +185,30 @@ Measured on 2026-11-29, `main` at `b8af3ae` (v0.9.0 code), [run 46270121945](htt
 - **Why the second request was no faster:** a failed board is not cached (D-071), so each request computed it again. This run says nothing about the cache.
 - **Read the times with care:** the server was also trying the default board again in the background during part of the run (D-072), and the four role boards ran together. The server used nearly all of the 4 vCPU while it computed.
 
-Making this size work is #748's. Under 1 GiB the persona size was not measured: 4 M events already exceed it (#748).
+Making this size work is #1193's (D-265). Under 1 GiB it was first measured in December 2026, below.
+
+### One small server, 17 M events (#1193, December 2026)
+
+The weekly test's smallest size: a quarter of the persona app, about 7,500 active users a day (18.7 M events written), on **1 vCPU and 1 GB**, with 15 minutes of traffic at the rate of the full app (9 events/s) and a board open. Before and after the work of 0.19.1 (D-261 to D-268, D-275, D-276):
+
+| 17 M events, 90 days, 1 vCPU / 1 GB | Target | Before | 0.19.1 |
+| --- | --- | --- | --- |
+| Events lost | 0 | 0 of 8,100 | 0 of 8,100 |
+| Peak memory | ≤ 900 MB | 777 MB | 470 MB |
+| Default board, opened | ≤ 1 s | failed after 32 s | 0.004 s |
+| Retention page | ≤ 8 s | failed after 109 s | 7.9 s |
+| Releases page | ≤ 8 s | 21.8 s | 1.4 s |
+| Board filtered on a role | ≤ 15 s | 64.0 s | 9.1 s |
+| Default board for a reader in Europe/Paris | ≤ 15 s | failed after 82.6 s | 7.8 s |
+| Board opened during the traffic (180 loads) | ≤ 1 s | 19 loads, all failed | p95 0.04 s, slowest 2.8 s |
+| Age of the live numbers | ≤ 60 s | no board to show | p50 28 s, p95 54 s, oldest 72 s |
+| Capture p99, board open | ≤ 50 ms | 14.7 ms | 4.8 ms |
+| Processor, board open | ≤ 50 % | 99.9 % | 25.5 % |
+| Daily tables on disk | | 146 MB | 157 MB |
+
+*Before* is v0.19.0 with its first fixes (`d0203c9b`, [run 52410378736](https://github.com/Philippe-arnd/OpenLens/actions/runs/52410378736)); *0.19.1* is `bd1b5278`, before its last fixes ([run 52482075253](https://github.com/Philippe-arnd/OpenLens/actions/runs/52482075253)). One run each, and the second runner was about 1.5 times slower (57 s against 37 s to build the same daily tables), so the gain is larger than it reads. On a runner as fast as the first, an earlier commit of 0.19.1 answered the filtered board in 6.9 s ([run 52421603490](https://github.com/Philippe-arnd/OpenLens/actions/runs/52421603490)).
+
+**The full size, 68 M events, is not held yet, or not known to be.** Before this work, with 4 vCPU ([run 52401975450](https://github.com/Philippe-arnd/OpenLens/actions/runs/52401975450)), the default board never completed under 1 GB, and three filtered boards took 64, 74 and 97 s; the data took 4,336 MB. 0.19.1 has not been measured at this size. The weekly test says which size is held.
 
 ## How to run
 

@@ -195,12 +195,12 @@ pub(crate) fn units(
         ));
     }
     if s.measure == Measure::TaskCompletion {
-        let (keys, task) = tasks(s, skip)?;
+        let (declared, task) = tasks(s, skip)?;
         return Ok(format!(
             "SELECT min(distinct_id) AS uid, min({day}) AS d, max({mark}) AS mark, \
              max(CASE WHEN {task} THEN 1 ELSE 0 END) AS k, 1 AS n \
              FROM {src} WHERE {w} AND session_id IS NOT NULL AND {not_server} \
-             AND feature IN ({keys}) GROUP BY session_id, feature {over}"
+             AND {declared} GROUP BY session_id, feature {over}"
         ));
     }
     Ok(format!(
@@ -212,7 +212,7 @@ pub(crate) fn units(
     ))
 }
 
-/// The features whose tasks count and the test of their success, as SQL
+/// The tests of a feature whose tasks count and of their success, as SQL
 /// ([`crate::board_sessions::success_features`]).
 fn tasks(s: &Scope<'_>, skip: Option<&str>) -> Result<(String, String)> {
     let none = EngineError::InvalidFilter("task_completion needs a success event in the map");
@@ -225,7 +225,7 @@ fn tasks(s: &Scope<'_>, skip: Option<&str>) -> Result<(String, String)> {
         .and_then(|x| x.success.as_deref())
         .ok_or(none)?;
     Ok((
-        crate::lit(key)?,
+        format!("feature = {}", crate::lit(key)?),
         format!("event = {}", crate::lit(success)?),
     ))
 }

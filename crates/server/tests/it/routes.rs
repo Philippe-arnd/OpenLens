@@ -411,3 +411,24 @@ async fn health_check_route_stats_are_not_stored_and_real_routes_are() {
         "a failing health check is still an error"
     );
 }
+
+#[tokio::test]
+async fn an_unknown_address_and_a_redirect_carry_the_security_headers() {
+    let h = harness();
+    for uri in ["/nothing", "/p/default", "/api/nothing"] {
+        let req = Request::get(uri).header("x-forwarded-proto", "https");
+        let r = router(h.state.clone())
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_ne!(r.status(), StatusCode::OK, "{uri}");
+        assert_eq!(r.headers()["x-content-type-options"], "nosniff", "{uri}");
+        assert!(
+            r.headers().contains_key("strict-transport-security"),
+            "{uri}"
+        );
+        if uri.starts_with("/api") {
+            assert_eq!(r.headers()["cache-control"], "no-store");
+        }
+    }
+}

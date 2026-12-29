@@ -52,7 +52,7 @@ pub(crate) async fn page(
     with_map_coverage(&state, &mut s).await;
     // `setup.activity` on the checklist already read (#805).
     let activity = project_activity(&state, &s, chrono::Utc::now()).await;
-    let instance = crate::setup::status(&state).await;
+    let instance = crate::setup::status(&state, &crate::setup::asked_by(&viewer)).await;
     let agent = instance
         .as_ref()
         .and_then(|i| i.steps.iter().find(|st| st.key == "agent" && st.done))

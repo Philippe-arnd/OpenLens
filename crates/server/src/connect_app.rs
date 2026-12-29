@@ -23,8 +23,8 @@ pub(crate) struct RowsQuery {
     rows: Option<usize>,
 }
 
-/// Who may connect an app: an admin, or an App maintainer, whose new
-/// project then joins their projects (#841, #844, D-134).
+/// Who may connect an app: an admin or an App maintainer. The new project
+/// joins their projects when they see only some (#841, #844, D-134).
 fn may_connect(viewer: &crate::auth::Viewer) -> Option<Response> {
     (!viewer.admin && !viewer.maintainer).then(|| {
         html_page(
@@ -145,13 +145,12 @@ pub(crate) async fn create(
         .map(|(o, _)| o.clone())
         .unwrap_or_default();
     let (meta, n, u) = (state.meta.clone(), s.name.clone(), app_url.clone());
-    let maintainer = viewer.maintainer.then(|| viewer.id.clone());
+    let creator = viewer.id.clone();
     let made = tokio::task::spawn_blocking(move || {
         let p = meta.create_project(&n, None)?;
         meta.set_project_setting(&p.id, "app_url", &u)?;
-        if let Some(m) = maintainer {
-            meta.grant_project_to_user(&m, &p.id)?;
-        }
+        // It joins the projects of whoever has a list, an admin's too.
+        meta.grant_project_to_user(&creator, &p.id)?;
         Ok::<_, openlens_meta::MetaError>(p.id)
     })
     .await;

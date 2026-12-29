@@ -121,6 +121,7 @@ pub mod uptime_history;
 pub use uptime_history::{IncidentRow, Probe, UptimeDay};
 mod users;
 pub use totp::Totp;
+pub use users::UserChange;
 
 const READERS: usize = 4;
 
@@ -551,7 +552,8 @@ const USER_SELECT: &str = "SELECT id, email, role, projects, created_at, name, t
 /// `viewer` can only look. `projects: None` means every project.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct User {
-    /// Stable id (derived from the email).
+    /// Stable id: random (D-273); derived from the first email for a user
+    /// invited before 0.19.1.
     pub id: String,
     /// Email, lowercased.
     pub email: String,

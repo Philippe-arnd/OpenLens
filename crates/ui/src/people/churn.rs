@@ -30,8 +30,9 @@ pub struct ChurnExtras {
     pub churn_event: Option<String>,
     /// Answers of surveys shown on it.
     pub exit: Vec<openlens_engine::SurveyResults>,
-    /// Flags made from the quiet users.
-    pub audiences: Vec<Audience>,
+    /// Flags made from the quiet users; none when they, or who was
+    /// active, could not be read.
+    pub audiences: Option<Vec<Audience>>,
 }
 
 /// The difference `d` of two shares in points, with its range.
@@ -139,10 +140,14 @@ pub fn churn(
             moved: None,
         }))
         (kpi_tile(Some(&detail_url(pid, "/retention", f)), "Median lifetime", Kpi {
-            value: html! { (c.median_days.map_or_else(|| "over 90 days".into(), |d| format!("{d} days"))) },
+            value: html! { (match c.median_days {
+                Some(d) => format!("{d} days"),
+                None if c.arrived == 0 => "not known".to_owned(),
+                None => "over 90 days".to_owned(),
+            }) },
             graded: None,
             more: None,
-            sub: "half the users are gone by then; the curve is on Retention".to_owned(),
+            sub: format!("half the users are gone by then, of the {} first seen in these 90 days; the curve is on Retention", compact(c.arrived)),
             moved: None,
         }))
     };
@@ -160,13 +165,13 @@ pub fn churn(
                 div.split {
                     (card("ch-week", "Churned per week", html! {}, html! {
                         @if c.by_week.is_empty() { p.muted.small { "Nobody has churned in the window." } }
-                        @else { (sparkline(&c.by_week)) p.muted.small { "Users whose last active day fell that week." } }
+                        @else { (sparkline(&c.by_week, "Users churned per week")) p.muted.small { "Users whose last active day fell that week." } }
                     }))
                     (card("ch-leave", "When they leave", html! {}, html! {
                         @if leave.is_empty() { p.muted.small { "Nobody has churned yet." } }
                         @else {
                             (share_rows(&leave, left))
-                            p.muted.small { "Week of life in which churned users were last active, as a share of them. A spike in week 1 is onboarding; at the end of a trial, the trial." }
+                            p.muted.small { "Week of life in which churned users were last active, as a share of those first seen in these 90 days. A spike in week 1 is onboarding; at the end of a trial, the trial." }
                         }
                     }))
                     (card("ch-friction", "Friction before leaving", html! {}, html! {
@@ -205,12 +210,14 @@ pub fn churn(
                     }
                 }
                 (quiet(pid, f, c, x))
-                @if !x.audiences.is_empty() {
-                    (TableCard {
+                @match x.audiences.as_deref() {
+                    None => p.muted { "The win-back flags cannot be read now." },
+                    Some([]) => {}
+                    Some(audiences) => (TableCard {
                         label: "Win-back flags",
                         head: html! { h2 { "Win-back flags" } },
                         cols: &[Col::Shown("Flag"), Col::Num("Nudged"), Col::Num("Active, last 7 days"), Col::Num("Held out"), Col::Num("Active, last 7 days")],
-                        body: html! { @for a in &x.audiences {
+                        body: html! { @for a in audiences {
                             tr {
                                 th scope="row" { a href={ "/p/" (pid) "/flags-edit?key=" (url_enc(&a.flag)) } { code { (a.flag) } } @if !a.enabled { " " span.tag { "off" } } }
                                 td.num { (a.treated) } td.num { strong { (pct(a.treated_active as f64 / a.treated.max(1) as f64)) } }
@@ -218,7 +225,7 @@ pub fn churn(
                             }
                         } },
                         foot: html! {},
-                    }.render())
+                    }.render()),
                 }
                 (secondary(c, x))
             }
@@ -333,7 +340,7 @@ fn secondary(c: &openlens_engine::ChurnReport, x: &ChurnExtras) -> Markup {
                         }
                     } }
                 } }
-                p.muted.small { "Only users first seen 14 days ago or more, so everyone had the same time to try each feature (a user who stays longer has more time to try anything)." }
+                p.muted.small { "Only users first seen in these 90 days and 14 days ago or more, so everyone had the same time to try each feature (a user who stays longer has more time to try anything)." }
             }))
         }
         @if !c.by_release.is_empty() {
@@ -342,6 +349,7 @@ fn secondary(c: &openlens_engine::ChurnReport, x: &ChurnExtras) -> Markup {
                     thead { tr { th scope="col" { "Release" } (th_num("Users")) (th_num("Churned")) } }
                     tbody { @for (r, n, s) in &c.by_release { tr { th scope="row" { code { (r) } } td.num { (compact(*n)) } td.num { (pct(*s)) } } } }
                 } }
+                p.muted.small { "Users first seen in these 90 days." }
             }))
         }
         @if !c.by_role.is_empty() {
@@ -350,6 +358,7 @@ fn secondary(c: &openlens_engine::ChurnReport, x: &ChurnExtras) -> Markup {
                     thead { tr { th scope="col" { "Role" } (th_num("Users")) (th_num("Still here at 30 days")) } }
                     tbody { @for (r, n, s) in &c.by_role { tr { th scope="row" { (r) } td.num { (compact(*n)) } td.num { (pct(*s)) } } } }
                 } }
+                p.muted.small { "Users first seen in these 90 days." }
             }))
         }
         (disclose("Who came back", &if c.winback.users == 0 { "nobody, last 30 days".to_owned() } else { format!("{} users, last 30 days", c.winback.users) }, html! {

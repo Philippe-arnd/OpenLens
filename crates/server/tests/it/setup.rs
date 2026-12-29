@@ -366,6 +366,63 @@ async fn api_setup(h: &Harness, token: &str) -> serde_json::Value {
     serde_json::from_str(&body_text(r).await).unwrap()
 }
 
+/// Any token reads `setup.status`: whose account and tokens the instance
+/// has is an admin of every project's to read.
+#[tokio::test]
+async fn a_token_does_not_read_whose_account_and_tokens_there_are() {
+    let h = harness();
+    let meta = &h.state.meta;
+    let email = format!("ada{}example.com", '\u{40}');
+    let ada = meta.upsert_user(&email, "admin", None).unwrap();
+    meta.set_password_hash(&ada.id, "argon2-hash", 1).unwrap();
+    let (_, write) = meta
+        .create_api_token("write", None, "ada-laptop", openlens_meta::OWNER)
+        .unwrap();
+    let only = ["default".to_owned()];
+    let (_, read) = meta
+        .create_api_token("read", Some(&only), "bob-reads", openlens_meta::OWNER)
+        .unwrap();
+    for (token, client) in [("adm_test", Some("Wombat/2.1")), (write.as_str(), None)] {
+        assert_eq!(call_with(&h, token, client).await, StatusCode::OK);
+    }
+    for token in [&write, &read] {
+        let v = api_setup(&h, token).await;
+        assert_eq!(v["steps"][0]["done"], true, "{v}");
+        let said = v.to_string();
+        for private in [email.as_str(), "ada-laptop", "bob-reads", "Wombat"] {
+            assert!(!said.contains(private), "{private}: {said}");
+        }
+    }
+    let v = api_setup(&h, "adm_test").await;
+    assert_eq!(v["steps"][0]["detail"], email.as_str(), "{v}");
+    assert!(v["admin_token_agent"].is_string(), "{v}");
+}
+
+/// The agent token an admin makes reaches the projects the admin does.
+#[tokio::test]
+async fn an_agent_s_token_reaches_the_projects_of_the_admin_who_makes_it() {
+    let h = harness();
+    let limited = invite(
+        &h,
+        serde_json::json!({"email": format!("lim{}example.com", '\u{40}'), "role": "admin", "projects": ["default"]}),
+    )
+    .await;
+    let owner = login_cookie(&h).await;
+    for (cookie, label) in [(&limited, "one"), (&owner, "all")] {
+        let form = format!("label={label}");
+        assert_eq!(
+            post_form(&h, "/setup/agent", cookie, &form).await,
+            StatusCode::OK
+        );
+    }
+    let reach = |label: &str| {
+        let all = h.state.meta.api_tokens().unwrap();
+        all.into_iter().find(|t| t.label == label).unwrap().projects
+    };
+    assert_eq!(reach("one"), Some(vec!["default".to_owned()]));
+    assert_eq!(reach("all"), None);
+}
+
 /// `onboarding` (#779): the same steps for the agent, the next one, and
 /// what to propose, for the projects the token may see.
 #[tokio::test]

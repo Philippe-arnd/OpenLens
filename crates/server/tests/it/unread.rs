@@ -27,7 +27,7 @@ async fn flags_that_cannot_be_read_are_an_error_not_an_empty_list() {
 }
 
 /// The address of a new link to the board.
-async fn board_link(h: &Harness) -> String {
+pub(super) async fn board_link(h: &Harness) -> String {
     let owner = login_cookie(h).await;
     let form = "scope=board&days=30";
     let (s, page) = post_form_body(h, "/p/default/settings/share", &owner, form).await;
@@ -59,6 +59,47 @@ async fn a_shared_board_says_what_it_could_not_read_and_is_not_kept() {
     assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
     let html = body_text(r).await;
     assert!(!html.contains("expired") && !html.contains("no such table"));
+}
+
+/// #1206: a block of the board that fails leaves the others. The page and
+/// the API name it; what decides from a board refuses.
+#[tokio::test]
+async fn a_board_shows_the_blocks_it_could_read_and_names_the_other() {
+    let mut h = harness();
+    let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let (owner, link) = (login_cookie(&h).await, board_link(&h).await);
+    let vitals = "approx_percentile_cont(v, 0.75) AS p75, count(*) AS samples";
+    h.state.query = h.state.query.failing_for_tests(&[vitals]);
+
+    let r = get(&h, "/api/projects/default/board", None, true).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let board: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    assert_eq!(
+        board["unread"],
+        serde_json::json!([{ "block": "vitals", "reason": "memory" }])
+    );
+    assert!(board.get("vitals").is_none(), "not an empty list: {board}");
+    assert_eq!(board["users"]["wau"], 1, "{board}");
+    let r = get(&h, "/api/projects/default/kpi-report", None, true).await;
+    assert_ne!(r.status(), StatusCode::OK);
+    assert!(body_text(r).await.contains("vitals"), "it says which");
+
+    let why = "more memory than the server gives";
+    let r = get(&h, "/p/default", Some(&owner), false).await;
+    let html = body_text(r).await;
+    assert!(html.contains("Could not be read now: Web Vitals"), "{html}");
+    assert!(html.contains(why) && html.contains("Active users"));
+    // Behind a link: the same, but why, and it is not kept.
+    for _ in 0..2 {
+        let r = get(&h, &link, None, false).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()["cache-control"], "no-store");
+        let html = body_text(r).await;
+        assert!(html.contains("Could not be read now: Web Vitals"), "{html}");
+        assert!(!html.contains(why), "never why");
+    }
 }
 
 #[tokio::test]

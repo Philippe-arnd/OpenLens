@@ -42,7 +42,7 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Task completion",
-        "Started tasks that were completed, over the board's period (the last 7 days by default): a session that uses a feature with a success event starts one task, completed when it reaches that event. A session counts 30 minutes after its last event. Against the same length before, or the previous release when one release is picked.",
+        "Started tasks that were completed, over the board's period (the last 7 days by default): a session that uses a feature with a success event starts one task, completed when it reaches that event. A session counts 30 minutes after its last event. Against the same length before.",
     ),
     (
         "Sessions with a completed task",
@@ -211,11 +211,11 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "Last before leaving",
-        "Sessions whose last interaction was this field: where people gave up.",
+        "Times the form was left unsent with this field as the last one touched: where people gave up.",
     ),
     (
         "Came back to it",
-        "Sessions that left this field and returned to it later: a sign of hesitation.",
+        "Times the form was filled by someone who returned to this field after another one: a sign of hesitation. One fill counts once.",
     ),
     (
         "Time spent",

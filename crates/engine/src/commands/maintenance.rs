@@ -52,7 +52,9 @@ pub struct MaintenanceWindow {
     pub length: String,
     /// Who scheduled it.
     pub created_by: String,
-    /// Whether it was announced on the alert channels.
+    /// Whether it was announced: an alert channel took the message, or it
+    /// waits for a retry or for the end of quiet hours. False when it was
+    /// asked for and nobody got it.
     pub announced: bool,
 }
 
@@ -315,9 +317,10 @@ impl Command for Schedule {
                 "{text}\nCovers: {}. Alerts for it are held during the window, and its time is not counted against availability.",
                 components.join(", ")
             );
-            super::alerts::notify(host, &p.id, &title, &body, "maintenance", false).await;
-            let _ = meta.maintenance_announced(&p.id, id, now);
-            w.announced_at = Some(now);
+            if super::alerts::notify(host, &p.id, &title, &body, "maintenance", false).await {
+                let _ = meta.maintenance_announced(&p.id, id, now);
+                w.announced_at = Some(now);
+            }
         }
         Ok(MaintenanceWindow::of(&w, now, &tz))
     }

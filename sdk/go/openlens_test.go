@@ -74,10 +74,15 @@ func TestAIOutcomeCarriesLabelsAndItsSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	ol.AIOutcome("u1", "summary", "edited", AIAnswer{PromptVersion: "v2", SessionID: "s-1"})
+	var ev struct {
+		Event      string
+		SessionID  string `json:"session_id"`
+		Properties map[string]any
+	}
 	ol.mu.Lock()
-	ev := ol.queue[0]
+	err = json.Unmarshal(ol.queue[0], &ev)
 	ol.mu.Unlock()
-	if ev.Event != "$ai_outcome" || ev.SessionID != "s-1" || ev.Properties["$outcome"] != "edited" || ev.Properties["$prompt_version"] != "v2" {
+	if err != nil || ev.Event != "$ai_outcome" || ev.SessionID != "s-1" || ev.Properties["$outcome"] != "edited" || ev.Properties["$prompt_version"] != "v2" {
 		t.Fatalf("event %v", ev)
 	}
 	if _, ok := ev.Properties["$model"]; ok {

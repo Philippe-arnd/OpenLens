@@ -28,6 +28,7 @@ use openlens_meta::User;
 use serde::Serialize;
 
 use crate::analysed::Noted;
+use crate::app_text::inert;
 use crate::commands::tickets::Ticket;
 use crate::commands::{Caller, Command, Host};
 use crate::feature_health::{FeatureHealth, TargetCheck, targets};
@@ -587,7 +588,9 @@ pub fn markdown(h: &Handbook) -> String {
                 let r: Vec<String> = e
                     .releases
                     .iter()
-                    .map(|(r, n)| format!("{r} ({n} file{})", if *n == 1 { "" } else { "s" }))
+                    .map(|(r, n)| {
+                        format!("{} ({n} file{})", inert(r), if *n == 1 { "" } else { "s" })
+                    })
                     .collect();
                 let _ = writeln!(s, "- **Releases that touched its code:** {}", r.join(", "));
             }
@@ -598,7 +601,7 @@ pub fn markdown(h: &Handbook) -> String {
                     .map(|t| {
                         format!(
                             "“{}” ({}{})",
-                            t.title,
+                            inert(&t.title),
                             t.state,
                             t.learned
                                 .as_deref()

@@ -134,7 +134,12 @@ impl Command for Digest {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         let loaded = openlens_replay::load(host.data_dir(), &p.id, session)
             .map_err(|e| Error::Unavailable(format!("the recording cannot be read: {e}")))?;
-        let Some((info, json)) = loaded else {
+        let Some(openlens_replay::Loaded {
+            info,
+            events: json,
+            cut,
+        }) = loaded
+        else {
             return Err(Error::Invalid(
                 "No recording of this session: it was not recorded, or it is older than the \
                  recordings kept."
@@ -212,6 +217,9 @@ impl Command for Digest {
                  fields carry no name.",
                 rec.unread, rec.unread_pages
             ));
+        }
+        if cut {
+            note.push_str(" The recording is too large to be read whole: only its beginning was.");
         }
         if !unread_extras.is_empty() {
             note.push_str(&format!(

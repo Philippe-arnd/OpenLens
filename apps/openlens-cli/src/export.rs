@@ -6,10 +6,11 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
+use chrono::NaiveDate;
 use openlens_agentkit::query_value;
 use serde_json::{Value, json};
 
-use crate::{Client, api_error, days_between, out};
+use crate::{Client, api_error, out};
 
 /// The largest day read, in bytes: the server stops at 500,000 events.
 const MAX_DAY: u64 = 64 << 30;
@@ -19,11 +20,64 @@ const TIMEOUT: Duration = Duration::from_secs(1_800);
 /// The longest refusal read, in bytes.
 const MAX_ERROR: u64 = 1 << 20;
 
-fn parse(d: &str) -> Result<(i32, u32, u32), String> {
-    let p: Vec<u32> = d.split('-').filter_map(|x| x.parse().ok()).collect();
-    match p.as_slice() {
-        [y, m, dd] if (1..=12).contains(m) && (1..=31).contains(dd) => Ok((*y as i32, *m, *dd)),
-        _ => Err(format!("{d} is not YYYY-MM-DD")),
+/// Days exported at once, at most.
+const MAX_DAYS: i64 = 366;
+
+/// Every day from `from` to `to`, both included, as YYYY-MM-DD.
+fn days(from: &str, to: &str) -> Result<Vec<String>, String> {
+    let day = |d: &str| {
+        NaiveDate::parse_from_str(d, "%Y-%m-%d")
+            .map_err(|_| format!("{d} is not a day (YYYY-MM-DD)"))
+    };
+    let (first, last) = (day(from)?, day(to)?);
+    if last < first {
+        return Err(format!("--from {from} is after --to {to}"));
+    }
+    if (last - first).num_days() >= MAX_DAYS {
+        return Err(format!("export at most {MAX_DAYS} days at a time"));
+    }
+    let days = first.iter_days().take_while(|d| *d <= last);
+    Ok(days.map(|d| d.to_string()).collect())
+}
+
+/// Create the file `path` with `write`, once all of it is written: until
+/// then it is `path.part`, and the file that was there stays.
+fn replace<T>(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> Result<T, String>,
+) -> Result<T, String> {
+    let create = |p: &Path| {
+        std::fs::File::create(p).map_err(|e| format!("cannot write {}: {e}", p.display()))
+    };
+    let old = std::fs::metadata(path).ok();
+    // `/dev/stdout`, a named pipe: nothing to keep.
+    if old.as_ref().is_some_and(|m| !m.is_file()) {
+        return write(&mut create(path)?);
+    }
+    // The file of a link, so that the link stays.
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut part = path.clone().into_os_string();
+    part.push(".part");
+    let part = Path::new(&part);
+    let written = create(part).and_then(|mut file| {
+        if let Some(m) = old {
+            file.set_permissions(m.permissions())
+                .map_err(|e| e.to_string())?;
+        }
+        write(&mut file)
+    });
+    match written {
+        Ok(done) => std::fs::rename(part, &path).map(|()| done).map_err(|e| {
+            format!(
+                "the export is complete, in {}: it cannot replace {}: {e}",
+                part.display(),
+                path.display()
+            )
+        }),
+        Err(e) => {
+            let _ = std::fs::remove_file(part);
+            Err(e)
+        }
     }
 }
 
@@ -35,16 +89,18 @@ pub(crate) fn run(
     to: &str,
     path: &Path,
 ) -> Result<bool, String> {
-    let days = days_between(parse(from)?, parse(to)?)?;
-    let mut file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    let (mut rows, mut truncated) = (0usize, Vec::new());
-    for day in days {
-        let (n, cut) = one_day(c, project, &day, &mut file)?;
-        rows += n;
-        if cut {
-            truncated.push(day);
+    let days = days(from, to)?;
+    let (rows, truncated) = replace(path, |file| {
+        let (mut rows, mut truncated) = (0usize, Vec::new());
+        for day in days {
+            let (n, cut) = one_day(c, project, &day, file)?;
+            rows += n;
+            if cut {
+                truncated.push(day);
+            }
         }
-    }
+        Ok((rows, truncated))
+    })?;
     out(&json!({ "rows": rows, "file": path.display().to_string(), "days_truncated": truncated }));
     Ok(true)
 }
@@ -101,6 +157,12 @@ fn one_day(
             line.push(b'\n');
         }
         if line.len() > 1 {
+            if !line.starts_with(b"{") {
+                return Err(format!(
+                    "export of {day} failed: the answer is not JSON lines: is there a login page \
+                     or a proxy in front of the server?"
+                ));
+            }
             rows += 1;
             to.write_all(&line).map_err(|e| e.to_string())?;
         }
@@ -145,6 +207,69 @@ mod tests {
             (20_000, true)
         );
         assert!(got == body.as_bytes());
+    }
+
+    #[test]
+    fn a_range_of_days_is_checked() {
+        assert_eq!(days("2026-12-01", "2026-12-01").unwrap(), ["2026-12-01"]);
+        assert_eq!(
+            days("2028-02-28", "2028-03-01").unwrap(),
+            ["2028-02-28", "2028-02-29", "2028-03-01"]
+        );
+        assert_eq!(days("2026-01-01", "2027-01-01").unwrap().len(), 366);
+        for (from, to, why) in [
+            ("2026-12-10", "2026-12-01", "is after"),
+            ("2026-12-01", "2026-12-32", "2026-12-32 is not a day"),
+            ("2026-02-01", "2026-02-30", "2026-02-30 is not a day"),
+            ("yesterday", "2026-12-01", "yesterday is not a day"),
+            ("2026-01-01", "2027-01-02", "at most 366 days"),
+        ] {
+            let e = days(from, to).unwrap_err();
+            assert!(e.contains(why), "{e}");
+        }
+    }
+
+    /// An export that fails, here with an expired token, leaves the one
+    /// before as it was.
+    #[test]
+    fn a_failed_export_keeps_the_file_that_was_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("events.jsonl");
+        std::fs::write(&file, "old").unwrap();
+        let day = "2026-12-01";
+        let c = once("401 Unauthorized", "", br#"{"error":"token"}"#.to_vec());
+        assert!(run(&c, "p", day, day, &file).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
+        let c = once("200 OK", "", b"<html>\nSign in\n</html>\n".to_vec());
+        let e = run(&c, "p", day, day, &file).unwrap_err();
+        assert!(e.contains("login page"), "{e}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
+
+        let c = once("200 OK", "", b"{\"event\":\"a\"}\n".to_vec());
+        assert!(run(&c, "p", day, day, &file).unwrap());
+        let new = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(new, "{\"event\":\"a\"}\n");
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            1,
+            "nothing is left next to it"
+        );
+    }
+
+    /// The rows are about people: a file that only its owner may read stays
+    /// so.
+    #[cfg(unix)]
+    #[test]
+    fn an_export_keeps_who_may_read_its_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("events.jsonl");
+        std::fs::write(&file, "old").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        replace(&file, |f| f.write_all(b"new").map_err(|e| e.to_string())).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]

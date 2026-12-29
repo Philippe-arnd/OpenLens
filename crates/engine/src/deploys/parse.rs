@@ -228,7 +228,10 @@ fn coolify(event: &str, b: &Value) -> Parsed {
 
 /// Flux (generic provider): `severity`, `reason`, the revision in
 /// `metadata` (`<branch>@sha1:<hash>` or `<branch>/<hash>`), and the
-/// `environment` and `release` an Alert's `eventMetadata` may add.
+/// `environment` and `release` an Alert's `eventMetadata` may add. A
+/// success counts for the reasons that put a version in place only: an
+/// upgrade is also followed by `TestSucceeded`, and a chart is pulled
+/// before it.
 fn flux(b: &Value) -> Parsed {
     let severity = str_at(b, &["severity"]).unwrap_or("info");
     let reason = str_at(b, &["reason"]).unwrap_or("");
@@ -236,7 +239,10 @@ fn flux(b: &Value) -> Parsed {
         Status::Failed
     } else if reason.contains("Rollback") {
         Status::RolledBack
-    } else if reason.ends_with("Succeeded") {
+    } else if matches!(
+        reason,
+        "InstallSucceeded" | "UpgradeSucceeded" | "ReconciliationSucceeded"
+    ) {
         Status::Succeeded
     } else if reason == "Progressing" {
         Status::Started
@@ -368,6 +374,26 @@ mod tests {
         assert_eq!(n.status, Status::RolledBack);
         assert_eq!(n.commit.as_deref(), Some("0123456789abcdef"));
         assert_eq!(n.environment.as_deref(), Some("staging"));
+    }
+
+    #[test]
+    fn a_flux_success_is_a_deploy_when_it_puts_a_version_in_place() {
+        let read = |reason: &str| {
+            parse(
+                Hints::default(),
+                &json!({"involvedObject": {"kind": "HelmRelease"}, "reportingController": "helm-controller",
+                        "severity": "info", "reason": reason}),
+            )
+        };
+        for reason in ["InstallSucceeded", "UpgradeSucceeded"] {
+            let Ok(Parsed::Deploy(n)) = read(reason) else {
+                panic!("{reason} is a deploy");
+            };
+            assert_eq!(n.status, Status::Succeeded, "{reason}");
+        }
+        for reason in ["TestSucceeded", "UninstallSucceeded", "ChartPullSucceeded"] {
+            assert!(matches!(read(reason), Ok(Parsed::Ignored(_))), "{reason}");
+        }
     }
 
     #[test]

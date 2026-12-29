@@ -219,3 +219,26 @@ fn the_banner_counts_the_apps_and_names_those_concerned() {
         assert_eq!((s.state, s.text.as_str()), (state, state_words(state)));
     }
 }
+
+/// Settings that cannot be read are not the defaults: an edit of the title
+/// would store the page as off, with no project.
+#[tokio::test]
+async fn an_edit_over_settings_that_cannot_be_read_changes_nothing() {
+    let (h, shop) = TestHost::new();
+    own_page(&h, &shop.id, "shop", true).await;
+    let rename = || SetInput {
+        title: Some("Our apps".into()),
+        ..SetInput::default()
+    };
+    let m = h.meta();
+    m.set_setting(isp::SETTING, "{\"enabled\":").unwrap();
+    let r = set(&h, rename()).await;
+    assert!(matches!(r, Err(Error::Storage(_))), "{r:?}");
+    assert!(matches!(public(&h).await, Err(Error::Storage(_))));
+    assert_eq!(
+        m.setting(isp::SETTING).unwrap().as_deref(),
+        Some("{\"enabled\":")
+    );
+    m.lose_table_for_tests("settings").unwrap();
+    assert!(set(&h, rename()).await.is_err());
+}

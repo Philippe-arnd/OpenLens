@@ -242,11 +242,13 @@ pub(super) enum Command {
         #[arg(long, default_value = "default")]
         project: String,
         /// JSONL file. Person lines: {"type":"person","id","role","account","plan","created_at","last_seen_at"}.
-        /// Event lines: {"event","distinct_id","timestamp","properties"}.
+        /// Event lines: {"event","distinct_id","timestamp","properties"}, or a file of `export`.
+        /// Times are RFC 3339: a line whose time cannot be read is refused.
         #[arg(long)]
         file: PathBuf,
         /// Another tool's per-event export: `csv` or `jsonl` with its own
-        /// column names (see --map). Without it, the file is OpenLens JSONL.
+        /// column names (see --map). Its times may be ISO 8601 (UTC without
+        /// an offset) or Unix. Without it, the file is OpenLens JSONL.
         #[arg(long)]
         format: Option<String>,
         /// Columns of the export: `event=…,distinct_id=…,timestamp=…`, and
@@ -266,7 +268,7 @@ pub(super) enum Command {
         /// Last day, YYYY-MM-DD (inclusive).
         #[arg(long)]
         to: String,
-        /// Output file (JSONL).
+        /// Output file (JSONL), written once the export is complete.
         #[arg(long)]
         out: PathBuf,
     },
@@ -663,14 +665,18 @@ pub(super) enum Command {
         /// Invite this person (else: an owner link, full access).
         #[arg(long)]
         email: Option<String>,
-        /// Their role: viewer (look) or admin (change flags, invite).
-        #[arg(long, default_value = "viewer")]
-        role: String,
-        /// Comma-separated project ids they may see (default: all).
-        #[arg(long)]
+        /// With `--email`: their role, viewer (look), maintainer (wire their
+        /// projects) or admin (change flags, invite). Default: viewer, or
+        /// the role they already have.
+        #[arg(long, requires = "email")]
+        role: Option<String>,
+        /// With `--email`: comma-separated project ids they may see.
+        /// Default: all, or those they already have.
+        #[arg(long, requires = "email")]
         projects: Option<String>,
     },
-    /// Run read-only SQL on a project's `events` table.
+    /// Run read-only SQL on a project's `events` table. The server stops
+    /// at 10,000 rows: `truncated` then says that there are more.
     Sql {
         /// Project id.
         #[arg(long, default_value = "default")]
@@ -705,32 +711,37 @@ pub(super) enum SurveysCmd {
         #[arg(long, default_value = "default")]
         project: String,
     },
-    /// Create or update a survey.
+    /// Create a survey, or change the given settings of an existing one:
+    /// those left out keep their value.
     Set {
         /// Survey key.
         key: String,
         /// Project id.
         #[arg(long, default_value = "default")]
         project: String,
-        /// The question (at most 200 characters).
+        /// The question (at most 200 characters). A new survey needs it.
         #[arg(long)]
-        question: String,
-        /// rating (1-5), yes_no, choice or text.
+        question: Option<String>,
+        /// rating (1-5), yes_no, choice or text. A new survey needs it.
         #[arg(long)]
-        kind: String,
+        kind: Option<String>,
         /// Options for kind=choice (comma-separated, 2-6).
         #[arg(long, value_delimiter = ',')]
-        choices: Vec<String>,
-        /// Event after which it is shown, e.g. entry_saved.
+        choices: Option<Vec<String>>,
+        /// Event after which it is shown, e.g. entry_saved. A new survey
+        /// needs it.
         #[arg(long)]
-        trigger: String,
-        /// Share of eligible users asked, 0-100.
-        #[arg(long, default_value_t = 10)]
-        sample: u8,
-        /// Only these canonical roles (comma-separated).
+        trigger: Option<String>,
+        /// Share of eligible users asked, 0-100 (new survey: 10).
+        #[arg(long)]
+        sample: Option<u8>,
+        /// Only these canonical roles (comma-separated; "" for every role).
         #[arg(long, value_delimiter = ',')]
-        roles: Vec<String>,
-        /// Create or leave it switched off.
+        roles: Option<Vec<String>>,
+        /// Switch it on (a new survey is on).
+        #[arg(long, conflicts_with = "off")]
+        on: bool,
+        /// Switch it off, or create it switched off.
         #[arg(long)]
         off: bool,
     },
@@ -752,30 +763,35 @@ pub(super) enum FlagsCmd {
         #[arg(long, default_value = "default")]
         project: String,
     },
-    /// Create or update a flag.
+    /// Create a flag, or change the given settings of an existing one:
+    /// those left out keep their value.
     Set {
         /// Flag key, as used in code: openlens.isEnabled("<key>").
         key: String,
         /// Project id.
         #[arg(long, default_value = "default")]
         project: String,
-        /// Share of eligible users, 0-100.
-        #[arg(long, default_value_t = 0)]
-        rollout: u8,
-        /// Create or leave it switched off.
+        /// Share of eligible users, 0-100 (new flag: 0).
+        #[arg(long)]
+        rollout: Option<u8>,
+        /// Switch it on (a new flag is on).
+        #[arg(long, conflicts_with = "off")]
+        on: bool,
+        /// Switch it off, or create it switched off.
         #[arg(long)]
         off: bool,
-        /// Only these canonical roles (comma-separated).
+        /// Only these canonical roles (comma-separated; "" for every role).
         #[arg(long, value_delimiter = ',')]
-        roles: Vec<String>,
-        /// Always on for these accounts (comma-separated).
+        roles: Option<Vec<String>>,
+        /// Always on for these accounts (comma-separated; "" for none).
         #[arg(long, value_delimiter = ',')]
-        accounts: Vec<String>,
+        accounts: Option<Vec<String>>,
         /// What the flag is for.
-        #[arg(long, default_value = "")]
-        description: String,
+        #[arg(long)]
+        description: Option<String>,
         /// A property rule, repeatable, all must match: `plan in pro,team`,
         /// `country not in FR`. A user who did not send the property is out.
+        /// The rules given replace those of the flag ("" for none).
         #[arg(long = "rule")]
         rules: Vec<String>,
     },

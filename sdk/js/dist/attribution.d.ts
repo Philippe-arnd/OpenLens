@@ -54,7 +54,7 @@ export declare function unnamed(el: Control, name: string): boolean;
 export declare function selector(el: El | null | undefined): string;
 /** A resource URL as path only: no query, no hash; the host only when it is
  * not the page's. Non-http URLs (`data:`, `blob:`) keep only their scheme. */
-export declare function resourcePath(url: string, page: string): string;
+export declare function resourcePath(url: string, page: string, max?: number): string;
 /**
  * LCP in four parts (web.dev): first byte, resource load delay, resource
  * load time, element render delay, in ms, summing to `lcp`. A text element

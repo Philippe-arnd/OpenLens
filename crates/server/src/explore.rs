@@ -6,7 +6,6 @@
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use openlens_engine::churn::Quiet;
 use openlens_engine::commands::explore::{self as cmd, FilteredInput};
 use openlens_engine::commands::{Caller, Command, Error, Host};
 use serde::Deserialize;
@@ -45,6 +44,13 @@ async fn filter_bar(
     let mut b = openlens_engine::filter_options(&state.query, project, f, map).await?;
     crate::environments::offer(state, project, &mut b, &f.environment).await;
     Ok(b)
+}
+
+/// The value of a page's `block`, none when it could not be read: the page
+/// says so in its place and shows the others (#1198). Why is in the log.
+fn block<T, E: std::fmt::Display>(project: &str, block: &str, r: Result<T, E>) -> Option<T> {
+    r.inspect_err(|err| tracing::warn!(project, block, %err, "page block not read"))
+        .ok()
 }
 
 /// The page shown when a report cannot be computed.
@@ -288,7 +294,7 @@ pub(crate) async fn sql_run(
     }
 }
 
-/// A result as CSV (RFC 4180 quoting; cells that a spreadsheet would run
+/// A result as CSV (RFC 4180 quoting; texts that a spreadsheet would run
 /// as a formula are prefixed with `'`).
 pub(crate) fn csv(res: &openlens_query::QueryResult) -> String {
     let cell = |s: &str| {
@@ -317,6 +323,8 @@ pub(crate) fn csv(res: &openlens_query::QueryResult) -> String {
             .map(|c| match row.get(c) {
                 None | Some(serde_json::Value::Null) => String::new(),
                 Some(serde_json::Value::String(s)) => cell(s),
+                // A number is never a formula: `-3` stays one.
+                Some(serde_json::Value::Number(n)) => n.to_string(),
                 Some(v) => cell(&v.to_string()),
             })
             .collect::<Vec<_>>()
@@ -506,10 +514,10 @@ pub(crate) async fn churn(
     }
 }
 
-/// `GET /p/{id}/retention` (#619): the weekly cohorts the board computed
-/// (`Board::retention`, the same numbers the board showed) and the
-/// survival curve of the churn report, the shape of use (#1105) and the
-/// app's rhythm (#1098).
+/// `GET /p/{id}/retention` (#619): the weekly cohorts, as the whole board
+/// gives them, the survival curve, as in the churn report, the shape of use
+/// (#1105) and the app's rhythm (#1098). One that cannot be read leaves the
+/// others on the page (#1198).
 pub(crate) async fn retention(
     _: crate::access::Session,
     State(state): State<AppState>,
@@ -528,10 +536,11 @@ pub(crate) async fn retention(
     // Streamed when slow (#686, D-073).
     crate::streamed::page(shell, async move {
         let map = crate::load_map(&state, &p.id).await;
-        let input = cmd::ChurnInput {
-            project: p.id.clone(),
-            filters: Some(f.clone()),
-            quiet: Quiet::default(),
+        // 90 days of people, on a page that already shows it is working: as
+        // patient as a board (D-267).
+        let state = AppState {
+            query: state.query.patient(),
+            ..state
         };
         let caller = Caller::default();
         let of = openlens_engine::commands::views::FilteredInput {
@@ -545,32 +554,35 @@ pub(crate) async fn retention(
             account: None,
             period: None,
         };
-        let (b, c, rhythm, shape) = tokio::join!(
-            crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
-            cmd::Churn::run(&state, &caller, input),
+        let m = map.as_ref().map(|(m, v)| (m, *v));
+        let (b, cohorts, stay, rhythm, shape) = tokio::join!(
+            filter_bar(&state, &p.id, &f, m.map(|(m, _)| m)),
+            openlens_engine::retention_cohorts(&state.query, &p.id, &f, m),
+            openlens_engine::churn::stay(&state.query, &p.id, m.map(|(m, _)| m), &f),
             openlens_engine::commands::usage::Rhythm::run(&state, &caller, of),
             openlens_engine::commands::usage::Shape::run(&state, &caller, shape)
         );
+        let b = match b {
+            Ok(b) => b,
+            Err(e) => return cant_show(&e.to_string()),
+        };
         let info = openlens_ui::ProjectInfo {
             id: &p.id,
             name: &p.name,
             key: &p.api_key,
         };
-        match (b, c) {
-            (Ok(b), Ok(c)) => html_page(
-                StatusCode::OK,
-                openlens_ui::retention(
-                    &info,
-                    &b,
-                    &f,
-                    &c,
-                    rhythm.as_ref().ok(),
-                    shape.as_ref().ok(),
-                ),
+        html_page(
+            StatusCode::OK,
+            openlens_ui::retention(
+                &info,
+                &b,
+                &f,
+                block(&p.id, "cohorts", cohorts).as_deref(),
+                block(&p.id, "survival", stay).as_ref(),
+                block(&p.id, "rhythm", rhythm).as_ref(),
+                block(&p.id, "shape", shape).as_ref(),
             ),
-            (Err(e), _) => cant_show(&e.to_string()),
-            (_, Err(e)) => cant_show(&e.to_string()),
-        }
+        )
     })
     .await
 }
@@ -613,15 +625,15 @@ async fn exit_answers(
 }
 
 /// Flags made from the quiet users (#269): how many of the treated and
-/// of the held-out users were active in the last 7 days.
-async fn audiences(state: &AppState, project: &str) -> Vec<openlens_ui::Audience> {
+/// of the held-out users were active in the last 7 days; none when that
+/// could not be read.
+async fn audiences(state: &AppState, project: &str) -> Option<Vec<openlens_ui::Audience>> {
     let input = cmd::FlagAudiencesInput {
         project: project.to_owned(),
         filters: None,
     };
-    cmd::FlagAudiences::run(state, &Caller::default(), input)
-        .await
-        .unwrap_or_default()
+    let read = cmd::FlagAudiences::run(state, &Caller::default(), input).await;
+    let shown = block(project, "win-back flags", read)?
         .into_iter()
         .map(|a| openlens_ui::Audience {
             flag: a.flag,
@@ -631,7 +643,8 @@ async fn audiences(state: &AppState, project: &str) -> Vec<openlens_ui::Audience
             held: a.held,
             held_active: a.held_active,
         })
-        .collect()
+        .collect();
+    Some(shown)
 }
 
 /// `GET /api/projects/{id}/vitals` (#408): every Web Vital explained, for
@@ -759,10 +772,21 @@ pub(crate) async fn flows(
     // Streamed when slow (#686, D-073).
     crate::streamed::page(shell, async move {
         let map = crate::load_map(&state, &p.id).await;
+        let m = map.as_ref().map(|(m, v)| (m, *v));
         let caller = Caller::default();
-        let (b, flow) = tokio::join!(
-            crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
-            cmd::Flows::run(&state, &caller, flows_input(&p, &f, &q))
+        // The paths of the *Paths to success* view, under its flow: one that
+        // cannot be read leaves the flow on the page (#1198).
+        let paths = async {
+            if !fq.to_success {
+                return None;
+            }
+            let paths = openlens_engine::paths_to_success(&state.query, &p.id, &f, m).await;
+            block(&p.id, "paths to success", paths)
+        };
+        let (b, flow, paths) = tokio::join!(
+            filter_bar(&state, &p.id, &f, m.map(|(m, _)| m)),
+            cmd::Flows::run(&state, &caller, flows_input(&p, &f, &q)),
+            paths
         );
         let features: Vec<(String, String)> = map
             .as_ref()
@@ -781,15 +805,7 @@ pub(crate) async fn flows(
         match (b, flow) {
             (Ok(b), Ok(flow)) => html_page(
                 StatusCode::OK,
-                openlens_ui::flows(
-                    &info,
-                    &b,
-                    &f,
-                    &flow,
-                    &features,
-                    fq.from.as_deref(),
-                    fq.to_success,
-                ),
+                openlens_ui::flows(&info, &b, &f, &flow, &features, &fq, paths.as_deref()),
             ),
             (Err(e), _) => cant_show(&e.to_string()),
             (_, Err(e)) => cant_show(&e.to_string()),

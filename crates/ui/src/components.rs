@@ -101,6 +101,43 @@ fn chip_pop(
     }
 }
 
+/// `known`, and the value in use when it is not among them: the board
+/// knows the roles of its period and its newest releases only. Without it
+/// a field would fall back on its first value, and Apply would drop the
+/// filter without a word.
+fn with_current<'a>(
+    known: impl Iterator<Item = &'a str>,
+    current: Option<&'a str>,
+) -> Vec<&'a str> {
+    let mut all: Vec<&str> = known.collect();
+    let missing = current.filter(|c| !all.contains(c));
+    all.extend(missing);
+    all
+}
+
+/// The options of a filter's `select`, the value in use selected.
+fn filter_options<'a>(known: impl Iterator<Item = &'a str>, current: Option<&'a str>) -> Markup {
+    html! {
+        @for v in with_current(known, current) {
+            option value=(v) selected[current == Some(v)] { (v) }
+        }
+    }
+}
+
+fn role_options(b: &Board, f: &Filters) -> Markup {
+    filter_options(
+        b.roles.iter().filter_map(|r| r.role.as_deref()),
+        f.role.as_deref(),
+    )
+}
+
+fn release_options(b: &Board, f: &Filters) -> Markup {
+    filter_options(
+        b.newest_releases.iter().map(|r| r.release.as_str()),
+        f.release.as_deref(),
+    )
+}
+
 /// The context bar (#542): one chip per filter (the period on the board,
 /// the environment, the role, the release) whose label is the current
 /// value and whose popover form applies it with the others kept, and the
@@ -134,6 +171,10 @@ pub(crate) fn context_bar_kept(
     let mut envs = b.environments.clone();
     if !envs.iter().any(|e| e == "production") {
         envs.insert(0, "production".into());
+    }
+    // The environment in use too, or Apply would leave it (`with_current`).
+    if !envs.contains(&f.environment) {
+        envs.push(f.environment.clone());
     }
     let to = format!("/p/{project}{path}");
     let mut team = kept_filters(f, Ctx::Team, page);
@@ -173,9 +214,7 @@ pub(crate) fn context_bar_kept(
                 label.field { "Role"
                     select name="role" {
                         option value="" { "All roles" }
-                        @for r in b.roles.iter().filter_map(|r| r.role.as_deref()) {
-                            option value=(r) selected[f.role.as_deref() == Some(r)] { (r) }
-                        }
+                        (role_options(b, f))
                     }
                 }
             }, &kept_filters(f, Ctx::Role, page), ""))
@@ -183,9 +222,7 @@ pub(crate) fn context_bar_kept(
                 label.field { "Release"
                     select name="release" {
                         option value="" { "All releases" }
-                        @for r in &b.releases {
-                            option value=(r.release) selected[f.release.as_deref() == Some(r.release.as_str())] { (r.release) }
-                        }
+                        (release_options(b, f))
                     }
                 }
             }, &kept_filters(f, Ctx::Release, page), ""))
@@ -244,15 +281,20 @@ fn period_fields(b: &Board, f: &Filters, hint: bool) -> Markup {
     use openlens_engine::Window;
     // The environment's releases (`releases.list`), or the board's latest
     // ones when the window was not resolved (a board filtered on a release).
-    let releases: Vec<&str> = match b.window.as_ref().filter(|w| !w.releases.is_empty()) {
+    let known: Vec<&str> = match b.window.as_ref().filter(|w| !w.releases.is_empty()) {
         Some(w) => w.releases.iter().map(String::as_str).collect(),
-        None => b.releases.iter().map(|r| r.release.as_str()).collect(),
+        None => b
+            .newest_releases
+            .iter()
+            .map(|r| r.release.as_str())
+            .collect(),
     };
     let (since, from, to_day) = match &f.window {
         Window::Since { release } => (Some(release.as_str()), None, None),
         Window::Range { from, to } => (None, Some(from.to_string()), Some(to.to_string())),
         Window::Fixed | Window::Rolling => (None, None, None),
     };
+    let releases = with_current(known.into_iter(), since);
     html! {
         fieldset.seg {
             legend.sr-only { "Period" }
@@ -335,17 +377,13 @@ fn filter_sheet(
                 label.field { "Role"
                     select name="role" {
                         option value="" { "All roles" }
-                        @for r in b.roles.iter().filter_map(|r| r.role.as_deref()) {
-                            option value=(r) selected[f.role.as_deref() == Some(r)] { (r) }
-                        }
+                        (role_options(b, f))
                     }
                 }
                 label.field { "Release"
                     select name="release" {
                         option value="" { "All releases" }
-                        @for r in &b.releases {
-                            option value=(r.release) selected[f.release.as_deref() == Some(r.release.as_str())] { (r.release) }
-                        }
+                        (release_options(b, f))
                     }
                 }
                 label.field { "Team"
@@ -570,7 +608,9 @@ pub struct Mark {
     pub author_id: Option<String>,
 }
 
-pub(crate) fn sparkline(series: &[(String, i64)]) -> Markup {
+/// A series of counts of users as bars; `label` says what it counts and
+/// over what time, for a reader who does not see it.
+pub(crate) fn sparkline(series: &[(String, i64)], label: &str) -> Markup {
     let max = series.iter().map(|(_, n)| *n).max().unwrap_or(0).max(1) as f64;
     let n = series.len().max(1) as f64;
     let w = 280.0;
@@ -578,7 +618,7 @@ pub(crate) fn sparkline(series: &[(String, i64)]) -> Markup {
     let gap = 2.0;
     let bw = (w - gap * (n - 1.0)) / n;
     html! {
-        svg.spark viewBox={ "0 0 " (w) " " (h) } role="img" aria-label="Daily active users, last 14 days" preserveAspectRatio="none" {
+        svg.spark viewBox={ "0 0 " (w) " " (h) } role="img" aria-label=(label) preserveAspectRatio="none" {
             @for (i, (date, v)) in series.iter().enumerate() {
                 @let bh = ((*v as f64) / max * (h - 4.0)).max(2.0);
                 @let last = i + 1 == series.len();
@@ -699,272 +739,5 @@ pub(crate) fn dialog_box(d: &ActionDialog<'_>, fields: Markup, more: Markup) -> 
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-
-    /// The rendered element with this `id`, from its start tag to the end
-    /// of the dialog holding it.
-    pub(crate) fn dialog_of(html: &str, id: &str) -> String {
-        let at = format!("<dialog class=\"action-dialog\" id=\"{id}\"");
-        html.find(&at)
-            .and_then(|s| {
-                html[s..]
-                    .find("</dialog>")
-                    .map(|e| html[s..s + e].to_owned())
-            })
-            .unwrap_or_default()
-    }
-
-    #[test]
-    fn the_button_opens_the_dialog_and_the_form_keeps_its_route() {
-        let d = ActionDialog {
-            id: "invite",
-            icon: "user-plus",
-            label: "Invite someone",
-            action: "/users",
-            submit: "Create the login link",
-            note: html! {},
-            open: false,
-        };
-        let html = action_dialog(&d, html! { input name="email"; }).into_string();
-        assert!(html.contains(r#"<button class="btn" type="button" popovertarget="invite">"#));
-        let dialog = dialog_of(&html, "invite");
-        assert!(
-            dialog.contains(" popover") && !dialog.contains(" open"),
-            "{dialog}"
-        );
-        assert!(dialog.contains(r#"<form method="post" action="/users">"#));
-        assert!(dialog.contains(r#"name="email""#));
-        assert!(dialog.contains(r#"popovertargetaction="hide""#));
-        // A failed post: open in the page, Cancel closes it without script.
-        let open = action_dialog(&ActionDialog { open: true, ..d }, html! {}).into_string();
-        let dialog = dialog_of(&open, "invite");
-        assert!(dialog.contains(" open"), "{dialog}");
-        assert!(dialog.contains(r#"formmethod="dialog""#));
-        assert!(dialog.contains(r#"<form method="post" action="/users">"#));
-    }
-
-    /// The popover form labelled `label` in a rendered context bar.
-    pub(crate) fn pop_form(html: &str, label: &str) -> String {
-        let at = format!(r#"aria-label="{label}""#);
-        html.split("<form ")
-            .skip(1)
-            .find(|s| s.contains(&at))
-            .and_then(|s| s.split("</form>").next())
-            .unwrap_or_default()
-            .to_owned()
-    }
-
-    fn filters() -> Filters {
-        let day = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
-        Filters {
-            environment: "staging".into(),
-            role: Some("admin".into()),
-            release: Some("v2".into()),
-            internal: true,
-            window: openlens_engine::Window::Range {
-                from: day("2026-10-01"),
-                to: day("2026-10-31"),
-            },
-            ..Filters::default()
-        }
-    }
-
-    #[test]
-    fn applying_one_chip_keeps_the_other_filters_in_the_url() {
-        let f = filters();
-        let html =
-            context_bar("p1", &Board::default(), &f, "/breakdown?by=role", true).into_string();
-        // Each chip's form: its own field(s), and every other active filter
-        // (and the page's own query) as hidden inputs.
-        let all = [
-            ("by", "role"),
-            ("env", "staging"),
-            ("role", "admin"),
-            ("release", "v2"),
-            ("internal", "1"),
-            ("from", "2026-10-01"),
-            ("to", "2026-10-31"),
-        ];
-        for (label, own) in [
-            ("Period", &["from", "to"][..]),
-            ("Environment", &["env"][..]),
-            ("Role", &["role"][..]),
-            ("Release", &["release"][..]),
-        ] {
-            let form = pop_form(&html, label);
-            assert!(
-                form.contains(r#"action="/p/p1/breakdown""#),
-                "{label}: {form}"
-            );
-            for (k, v) in all {
-                let hidden = format!(r#"type="hidden" name="{k}" value="{v}""#);
-                assert_eq!(
-                    form.contains(&hidden),
-                    !own.contains(&k),
-                    "{label} / {k}: {form}"
-                );
-            }
-        }
-        assert!(!html.contains("style="), "CSP: {html}");
-        assert!(!html.contains("<script"), "{html}");
-    }
-
-    #[test]
-    fn the_team_chip_toggles_the_team_and_keeps_the_others() {
-        let href = |html: &str| {
-            html.split("<a ")
-                .nth(1)
-                .and_then(|a| a.split(r#"href=""#).nth(1))
-                .and_then(|h| h.split('"').next())
-                .unwrap_or_default()
-                .replace("&amp;", "&")
-        };
-        let on = filters();
-        let off = Filters {
-            internal: false,
-            ..filters()
-        };
-        let b = Board::default();
-        let (on_html, off_html) = (
-            context_bar("p1", &b, &on, "/audience", false).into_string(),
-            context_bar("p1", &b, &off, "/audience", false).into_string(),
-        );
-        let (from_on, from_off) = (href(&on_html), href(&off_html));
-        assert!(!from_on.contains("internal="), "{from_on}");
-        assert!(from_off.contains("internal=1"), "{from_off}");
-        for link in [&from_on, &from_off] {
-            assert!(link.starts_with("/p/p1/audience?"), "{link}");
-            for kept in [
-                "env=staging",
-                "role=admin",
-                "release=v2",
-                "from=2026-10-01",
-                "to=2026-10-31",
-            ] {
-                assert!(link.contains(kept), "{kept}: {link}");
-            }
-        }
-        // Dashed when the team is left out.
-        assert!(off_html.contains(r#"class="chip is-off""#), "{off_html}");
-        assert!(!on_html.contains("is-off"), "{on_html}");
-        // Off the board there is no period chip, but the window rides along.
-        assert!(pop_form(&on_html, "Period").is_empty(), "{on_html}");
-        assert!(
-            pop_form(&on_html, "Role").contains(r#"name="from" value="2026-10-01""#),
-            "{on_html}"
-        );
-    }
-
-    #[test]
-    fn every_chip_is_anchored_to_its_popover_in_the_stylesheet() {
-        let html = context_bar("p1", &Board::default(), &filters(), "", true).into_string();
-        for id in ["period", "env", "role", "release"] {
-            assert!(
-                html.contains(&format!(r#"popovertarget="ctx-{id}""#)),
-                "{id}: {html}"
-            );
-            assert!(
-                html.contains(&format!(r#"id="ctx-{id}-btn""#)),
-                "{id}: {html}"
-            );
-            assert!(html.contains(&format!(r#"id="ctx-{id}""#)), "{id}: {html}");
-            assert!(
-                crate::CSS.contains(&format!("#ctx-{id}-btn {{ anchor-name: --ctx-{id}; }}")),
-                "{id}"
-            );
-            assert!(
-                crate::CSS.contains(&format!("#ctx-{id} {{ position-anchor: --ctx-{id}; }}")),
-                "{id}"
-            );
-        }
-        assert_eq!(
-            html.matches(r#"type="date""#).count(),
-            html.matches(r#"aria-describedby="period-date-format""#)
-                .count(),
-            "{html}"
-        );
-    }
-
-    /// The phone sheet (#801): every filter in one form with one Apply,
-    /// the environment among them and shown in the bar, the page's own
-    /// query kept, and the button counting what differs from the defaults.
-    #[test]
-    fn the_phone_sheet_sets_every_filter_at_once_and_counts_the_changed_ones() {
-        let b = Board {
-            environments: vec!["staging".into()],
-            ..Board::default()
-        };
-        let html = context_bar("p1", &b, &filters(), "/breakdown?by=role", false).into_string();
-        let sheet = pop_form(&html, "Filters");
-        assert!(sheet.contains(r#"action="/p/p1/breakdown""#), "{sheet}");
-        for field in ["env", "role", "release", "internal"] {
-            assert!(
-                sheet.contains(&format!(r#"<select name="{field}">"#)),
-                "{field}: {sheet}"
-            );
-        }
-        assert!(sheet.contains(r#"<option value="production">"#), "{sheet}");
-        assert!(
-            sheet.contains(r#"<option value="staging" selected>"#),
-            "{sheet}"
-        );
-        assert!(
-            sheet.contains(r#"type="hidden" name="by" value="role""#),
-            "{sheet}"
-        );
-        // Off the board the window rides along, unchanged.
-        assert!(
-            sheet.contains(r#"type="hidden" name="from" value="2026-10-01""#),
-            "{sheet}"
-        );
-        assert!(sheet.contains(r#"type="submit">Apply<"#), "{sheet}");
-        assert!(html.contains(r#"popovertarget="ctx-sheet""#), "{html}");
-        assert!(html.contains(r#"id="ctx-sheet" popover"#), "{html}");
-        assert!(
-            html.contains(r#"class="env-badge""#) && html.contains("</span>staging</span>"),
-            "{html}"
-        );
-        // Four filters differ from the defaults: env, role, release, team.
-        let count = |h: &str| {
-            h.split(r#"class="filters-btn""#)
-                .nth(1)
-                .and_then(|s| s.split("</button>").next())
-                .unwrap_or_default()
-                .to_owned()
-        };
-        assert!(count(&html).ends_with("Filters · 4"), "{html}");
-        let plain = context_bar("p1", &b, &Filters::default(), "", true).into_string();
-        assert!(count(&plain).ends_with("Filters"), "{plain}");
-        // On the board the period is in the sheet too, and counted.
-        let board = context_bar("p1", &b, &filters(), "", true).into_string();
-        assert!(count(&board).ends_with("Filters · 5"), "{board}");
-        let sheet = pop_form(&board, "Filters");
-        assert!(
-            sheet.contains(r#"type="date" name="from" value="2026-10-01""#),
-            "{sheet}"
-        );
-        assert_eq!(
-            board.matches(r#"id="period-date-format""#).count(),
-            1,
-            "{board}"
-        );
-    }
-
-    /// The zone picker after a failed form (#683, on *My profile*): the
-    /// select points at its message, and a zone typed that the list does
-    /// not know stays picked. Moved here from the project settings test
-    /// when projects lost their zone (D-137).
-    #[test]
-    fn a_failed_zone_ties_its_error_and_keeps_what_was_typed() {
-        let er = crate::FormErrors::field("me-tz", "bad zone").keep("me-tz", "Mars/Olympus");
-        let html = zone_field("timezone", "me-tz", "Mars/Olympus", None, &er).into_string();
-        let at = html.find("id=\"me-tz\"").unwrap();
-        let tz = &html[html[..at].rfind('<').unwrap()..];
-        let tz = &tz[..tz.find('>').unwrap()];
-        assert!(tz.starts_with("<select") && tz.contains("aria-invalid=\"true\""));
-        assert!(tz.contains("aria-describedby=\"me-tz-error\""));
-        assert!(html.contains("id=\"me-tz-error\""));
-        assert!(html.contains("value=\"Mars/Olympus\" selected"));
-    }
-}
+#[path = "components_tests.rs"]
+pub(crate) mod tests;

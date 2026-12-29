@@ -3,6 +3,7 @@
 //! wait for the finding on it when asked. Also `openlens-cli sourcemaps`, the
 //! upload on its own.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -35,8 +36,29 @@ pub(crate) fn sourcemaps(
     Ok(ok)
 }
 
+/// The text of the source maps `files`, which have the same name. The server
+/// keeps one per name: when they are not the same, a position read from one
+/// would be wrong for the errors of the others.
+fn one_map(files: &[&Path]) -> Result<String, String> {
+    let mut kept: Option<String> = None;
+    for p in files {
+        let text =
+            std::fs::read_to_string(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
+        if kept.as_ref().is_some_and(|k| *k != text) {
+            return Err(
+                "another file of this build has the same name and another source map, and only \
+                 one is kept per name: give the bundles names of their own, with a hash for example"
+                    .to_owned(),
+            );
+        }
+        kept = Some(text);
+    }
+    kept.ok_or_else(|| "no file".to_owned())
+}
+
 /// Upload every `*.map` file under `dir` for `release`: what was uploaded
-/// and what failed, and whether at least one was and none failed.
+/// and what failed, and whether at least one was and none failed. When the
+/// server cannot be reached, the maps after that are in `not_sent`.
 fn upload(c: &Client, project: &str, release: &str, dir: &Path) -> Result<(Value, bool), String> {
     let mut maps = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -62,33 +84,51 @@ fn upload(c: &Client, project: &str, release: &str, dir: &Path) -> Result<(Value
             }
         })
         .collect();
-    let (mut ok, mut failed) = (Vec::new(), Vec::new());
+    let (mut uploaded, mut failed, mut not_sent) = (Vec::new(), Vec::new(), Vec::new());
+    let mut by_name: BTreeMap<&str, Vec<&Path>> = BTreeMap::new();
     for p in &maps {
-        let Some(bundle) = p.file_stem().and_then(|s| s.to_str()) else {
+        match p.file_stem().and_then(|s| s.to_str()) {
+            Some(bundle) => by_name.entry(bundle).or_default().push(p),
+            None => failed.push(json!({
+                "file": p.display().to_string(), "error": "its name is not UTF-8",
+            })),
+        }
+    }
+    let mut reached = true;
+    for (bundle, files) in by_name {
+        if !reached {
+            not_sent.push(bundle.to_owned());
             continue;
+        }
+        let path = format!(
+            "/api/projects/{}/sourcemaps/{rel}/{}",
+            query_value(project),
+            query_value(bundle)
+        );
+        let sent = one_map(&files).map(|text| c.call("PUT", &path, Some(Body::Text(text))));
+        let error = match sent {
+            Ok(Ok((200, _))) => {
+                uploaded.push(bundle.to_owned());
+                continue;
+            }
+            Ok(Ok((_, v))) => v["error"].clone(),
+            // The next ones would wait as long, for nothing.
+            Ok(Err(e)) => {
+                reached = false;
+                json!(e)
+            }
+            Err(e) => json!(e),
         };
-        let text =
-            std::fs::read_to_string(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
-        let (status, v) = c.call(
-            "PUT",
-            &format!(
-                "/api/projects/{}/sourcemaps/{rel}/{}",
-                query_value(project),
-                query_value(bundle)
-            ),
-            Some(Body::Text(text)),
-        )?;
-        if status == 200 {
-            ok.push(bundle.to_owned());
-        } else {
-            failed.push(json!({ "file": p.display().to_string(), "error": v["error"] }));
+        for p in files {
+            failed.push(json!({ "file": p.display().to_string(), "error": error }));
         }
     }
     let good = failed.is_empty() && !maps.is_empty();
-    Ok((
-        json!({ "release": rel, "uploaded": ok, "failed": failed }),
-        good,
-    ))
+    let mut report = json!({ "release": rel, "uploaded": uploaded, "failed": failed });
+    if !not_sent.is_empty() {
+        report["not_sent"] = json!(not_sent);
+    }
+    Ok((report, good))
 }
 
 /// What `openlens-cli release` was given.
@@ -424,6 +464,58 @@ mod tests {
         assert!(!ok);
         assert!(report["sourcemaps"]["error"].is_string(), "{report}");
         assert_eq!(report["verdict"], "healthy");
+    }
+
+    /// A build with a map for each name and content.
+    fn build(maps: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in maps {
+            let p = dir.path().join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        dir
+    }
+
+    /// Two bundles of one name would share a map: neither is uploaded, and
+    /// it is said. The same map twice is sent once.
+    #[test]
+    fn source_maps_of_one_name_do_not_replace_each_other() {
+        let dir = build(&[
+            ("admin/index.js.map", "{1}"),
+            ("app/index.js.map", "{2}"),
+            ("admin/vendor.js.map", "{3}"),
+            ("app/vendor.js.map", "{3}"),
+            ("app/main.js.map", "{4}"),
+        ]);
+        let stored = || Some((200, "{}".to_owned()));
+        let (c, seen) = scripted(vec![stored(), stored()]);
+        let (v, ok) = upload(&c, "p", "web/1.4.2", dir.path()).unwrap();
+        assert!(!ok);
+        assert_eq!(v["uploaded"], json!(["main.js", "vendor.js"]));
+        let failed = v["failed"].as_array().unwrap();
+        assert_eq!(failed.len(), 2, "{v}");
+        for f in failed {
+            assert!(f["file"].as_str().unwrap().ends_with("index.js.map"));
+            assert!(f["error"].as_str().unwrap().contains("same name"));
+        }
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert!(seen[0].starts_with("PUT /api/projects/p/sourcemaps/web_1.4.2/main.js "));
+    }
+
+    /// The server goes away in the middle: what it has is still listed.
+    #[test]
+    fn an_upload_that_stops_says_what_was_sent() {
+        let dir = build(&[("a.js.map", "{}"), ("b.js.map", "{}"), ("c.js.map", "{}")]);
+        let (c, _) = scripted(vec![Some((200, "{}".to_owned())), None]);
+        let (v, ok) = upload(&c, "p", "v1", dir.path()).unwrap();
+        assert!(!ok);
+        assert_eq!(v["uploaded"], json!(["a.js"]));
+        let failed = v["failed"].as_array().unwrap();
+        assert_eq!(failed.len(), 1, "{v}");
+        assert!(failed[0]["file"].as_str().unwrap().ends_with("b.js.map"));
+        assert_eq!(v["not_sent"], json!(["c.js"]));
     }
 
     #[test]

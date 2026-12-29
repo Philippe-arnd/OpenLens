@@ -10,7 +10,8 @@ use serde::Serialize;
 
 use crate::inforce::MapAt;
 
-use crate::{ERROR_COUNT, Filters, NOT_SERVER, Result, USER, int, lit, source, text};
+use crate::keylist::among;
+use crate::{ERROR_COUNT, Filters, NOT_SERVER, Result, USER, int, source, text};
 
 /// One number, this week and last week.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -88,7 +89,8 @@ pub struct Digest {
     pub goals_unread: bool,
     /// The production releases first seen in the last 7 days, newest
     /// first: (release, the finding on it) (#522, D-067, D-210; set by
-    /// the server from `releases.list`).
+    /// the server from `releases.list`). The names are data from the app,
+    /// cleaned and shortened.
     pub releases: Vec<(String, String)>,
     /// The week's releases counted by finding, all of them (#1064; set by
     /// the server from `releases.list`): `releases` lists at most
@@ -304,7 +306,7 @@ pub fn release_lines(
                     )
                 },
             );
-            (x.release.clone(), line)
+            (crate::digest_week::clean(&x.release), line)
         })
         .collect()
 }
@@ -362,15 +364,11 @@ pub async fn digest(
     let tasks_sql = if successes.is_empty() {
         None
     } else {
-        let list = successes
-            .iter()
-            .map(|(_, e)| lit(e))
-            .collect::<Result<Vec<_>>>()?
-            .join(", ");
+        let success = among("event", successes.iter().map(|(_, e)| e.as_str()))?;
         Some(format!(
             "SELECT event, sum(CASE WHEN {now} THEN 1 ELSE 0 END) AS n1, \
                     sum(CASE WHEN NOT ({now}) THEN 1 ELSE 0 END) AS n0 \
-             FROM {src} WHERE {w} AND event IN ({list}) GROUP BY event"
+             FROM {src} WHERE {w} AND {success} GROUP BY event"
         ))
     };
     let p75s = |rows: &[serde_json::Map<String, serde_json::Value>]| -> Vec<crate::Vital> {
@@ -557,8 +555,10 @@ pub fn older_findings(n: usize) -> String {
     }
 }
 
-/// The digest as Markdown (email body, agents).
+/// The digest as Markdown (email body, agents). What the app sent or an
+/// author wrote is only text in it.
 pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> String {
+    let d = &d.for_markdown();
     let mut s = format!("# {project_name}: your week\n\n");
     // What waits for the reader first (#1091), then the week as a short
     // story (#1064).
@@ -625,11 +625,7 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
     if !d.below_target.is_empty() {
         s.push_str("\n## Below target\n\n");
         for b in &d.below_target {
-            s.push_str(&format!(
-                "- **{}:** {}\n",
-                crate::digest_week::clean(&b.name),
-                b.words()
-            ));
+            s.push_str(&format!("- **{}:** {}\n", b.name, b.words()));
         }
     }
     if !d.frictions.is_empty() {

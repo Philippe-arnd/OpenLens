@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, NaiveDate, Utc};
+use datafusion::arrow::record_batch::RecordBatch;
 use openlens_query::{DayFeatures, INTERACTION, QueryEngine};
 use openlens_storage::rollup;
 
@@ -242,6 +243,35 @@ async fn assert_matches_events(q: &QueryEngine) {
     }
 }
 
+/// Rewrite a `session_day` file as a release before #1207 wrote it.
+fn without_starts(file: &std::path::Path) {
+    rewrite(file, |b| {
+        let kept: Vec<usize> = (0..b.num_columns())
+            .filter(|&i| {
+                let name = b.schema().field(i).name().clone();
+                name != "first_id" && !name.starts_with("landing_")
+            })
+            .collect();
+        b.project(&kept).unwrap()
+    });
+}
+
+/// Rewrite a Parquet file with each of its batches changed.
+fn rewrite(file: &std::path::Path, change: impl Fn(RecordBatch) -> RecordBatch) {
+    use datafusion::parquet::arrow::{ArrowWriter, arrow_reader::ParquetRecordBatchReaderBuilder};
+    let read = ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(file).unwrap())
+        .unwrap()
+        .build()
+        .unwrap();
+    let new: Vec<_> = read.map(|b| change(b.unwrap())).collect();
+    let mut w =
+        ArrowWriter::try_new(std::fs::File::create(file).unwrap(), new[0].schema(), None).unwrap();
+    for b in &new {
+        w.write(b).unwrap();
+    }
+    w.close().unwrap();
+}
+
 #[tokio::test]
 async fn sessions_reassembled_from_their_days_match_the_events() {
     let dir = tempfile::tempdir().unwrap();
@@ -297,6 +327,14 @@ async fn sessions_reassembled_from_their_days_match_the_events() {
     );
     assert_eq!(rows(&q, all).await, before);
 
+    // So does a day rolled up before the table said how a session started
+    // (#1207), and its other tables stay as they are.
+    without_starts(&dir1.join("session_day.parquet"));
+    assert_eq!(rollup::lacking(root, "a", day(DAYS[1])), ["session_day"]);
+    assert!(rollup::has(root, "a", day(DAYS[1])).unwrap());
+    assert_eq!(roll_up(&q, root, &DAYS).await, ["session_day"]);
+    assert_eq!(rows(&q, all).await, before);
+
     // The first day is past retention: erasing bob trims its rows there;
     // the second day is dropped and rolled up again without him.
     std::fs::remove_dir_all(
@@ -317,4 +355,80 @@ async fn sessions_reassembled_from_their_days_match_the_events() {
         .collect::<Vec<_>>();
     assert!(others.len() < before.len());
     assert_eq!(rows(&q, all).await, others);
+}
+
+/// The counts of a day outlive its events (D-026). The page that opened
+/// each session, and the id it started with, do not (D-015).
+#[tokio::test]
+async fn how_a_session_started_leaves_with_the_events() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    seed(root);
+    let q = QueryEngine::new(root, openlens_query::Limits::default());
+    roll_up(&q, root, &DAYS).await;
+    let counts = "SELECT date, session_id, person, environment, release, role, first_ts, last_ts, \
+                  interactions, errors, tasks, map_version FROM session_day \
+                  ORDER BY date, session_id, person, release, role";
+    let before = rows(&q, counts).await;
+    let started = async |d: &str| {
+        let sql = format!(
+            "SELECT count(first_id) + count(landing_ts) + count(landing_path) \
+             + count(landing_channel) AS n FROM session_day WHERE date = '{d}'"
+        );
+        q.sql("a", &sql).await.unwrap().rows[0]["n"]
+            .as_i64()
+            .unwrap()
+    };
+    let (first, second) = (started(DAYS[0]).await, started(DAYS[1]).await);
+    assert!(first > 0 && second > 0);
+
+    // The first day is one too old, the second is the last one kept.
+    let now = day(DAYS[1]).and_hms_opt(12, 0, 0).unwrap().and_utc()
+        + chrono::Duration::days(openlens_storage::EVENT_RETENTION_DAYS);
+    assert_eq!(openlens_storage::prune(root, "a", now).unwrap(), 1);
+    assert_eq!(
+        (started(DAYS[0]).await, started(DAYS[1]).await),
+        (0, second)
+    );
+    assert_eq!(rows(&q, counts).await, before);
+    // Its events in the cold tier: a day has none here, and the same limit.
+    let events = openlens_storage::project_dir(root, "a").unwrap();
+    std::fs::remove_dir_all(events).unwrap();
+    openlens_storage::prune(root, "a", now + chrono::Duration::days(1)).unwrap();
+    assert_eq!(started(DAYS[1]).await, 0);
+    assert_eq!(rows(&q, counts).await, before);
+}
+
+/// Going back to the release before (D-148): a table that a later one gave
+/// more columns is read by name, and is not taken for one to compute again.
+#[tokio::test]
+async fn a_table_with_columns_of_a_later_release_is_read_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    seed(root);
+    let q = QueryEngine::new(root, openlens_query::Limits::default());
+    roll_up(&q, root, &DAYS).await;
+    let all = "SELECT * FROM session_day ORDER BY date, session_id, person, release, role";
+    let before = rows(&q, all).await;
+    let days = rollup::rollups_dir(root, "a").unwrap();
+    for d in DAYS {
+        // At the end, and in front of a column of the same type.
+        let file = days.join(format!("date={d}")).join("session_day.parquet");
+        rewrite(&file, |b| {
+            let schema = b.schema();
+            let mut columns: Vec<_> = schema
+                .fields()
+                .iter()
+                .map(|f| f.name().as_str())
+                .zip(b.columns().iter().cloned())
+                .collect();
+            let ids = b.column_by_name("session_id").unwrap().clone();
+            columns.insert(0, ("a_later_one", ids.clone()));
+            columns.push(("another", ids));
+            RecordBatch::try_from_iter_with_nullable(columns.into_iter().map(|(n, c)| (n, c, true)))
+                .unwrap()
+        });
+        assert!(rollup::lacking(root, "a", day(d)).is_empty());
+    }
+    assert_eq!(rows(&q, all).await, before);
 }

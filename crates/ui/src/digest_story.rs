@@ -53,7 +53,8 @@ pub(crate) fn findings(d: &Digest) -> Markup {
 
 /// The targets missed, the frictions, the Web Vitals, the accounts and the
 /// feedback; each only when it has something to say.
-/// A share link gets no link to the project's pages.
+/// A share link gets no link to the project's pages, and names no page of
+/// the app (D-281).
 pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
     let links = !shared();
     html! {
@@ -68,7 +69,7 @@ pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
                 html! { @for b in &d.below_target {
                     tr {
                         th scope="row" { @if links { a href={ "/p/" (pid) "/features/" (url_enc(&b.feature)) } { (b.name) } } @else { (b.name) } }
-                        td { (b.label) @if let Some(p) = &b.page { " " code { (p) } } }
+                        td { (b.label) @if let Some(p) = b.page.as_ref().filter(|_| links) { " " code { (p) } } }
                         td.num { strong { (openlens_engine::feature_health::targets::show_beside(b.measure, b.value, b.target)) } }
                         td.num.muted { (openlens_engine::feature_health::targets::show_target(b.measure, b.target)) }
                         td.num.muted { (b.sample) " " (b.unit) }
@@ -84,14 +85,14 @@ pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
                     h2 { (icon("alert")) "Frictions in the recorded sessions" }
                     @if links { a href={ "/p/" (pid) "/replays" } { "Watch the recordings" } }
                 },
-                html! { th scope="col" { "Friction" } th scope="col" { "Page" } (th_num("Sessions")) (th_num("Week before")) },
+                html! { th scope="col" { "Friction" } @if links { th scope="col" { "Page" } } (th_num("Sessions")) (th_num("Week before")) },
                 html! { @for f in &d.frictions {
                     tr {
                         th scope="row" {
                             (f.what)
                             @if let Some(e) = &f.element { br; span.small.muted { "on “" (e) "”" } }
                         }
-                        td { @if let Some(p) = &f.page { code { (p) } } @else { span.muted { "—" } } }
+                        @if links { td { @if let Some(p) = &f.page { code { (p) } } @else { span.muted { "—" } } } }
                         td.num { strong { (f.sessions) } " " span.muted.small { (pct(f.share)) } }
                         td.num.muted { (f.before) }
                     }
@@ -168,7 +169,7 @@ mod tests {
                 value: 0.6,
                 sample: 25,
                 unit: "sessions",
-                page: None,
+                page: Some("/checkout/pay".into()),
             }],
             accounts: Some(AccountsWeek {
                 listed: 3,
@@ -189,8 +190,15 @@ mod tests {
             page.contains("Checkout &lt;1&gt;") && page.contains("60%") && page.contains("80%")
         );
         assert!(!render(parts("p1", &Digest::default())).contains("Below target"));
+        assert!(page.contains("/checkout/pay") && page.contains(">Page<"));
         let shared = render(render_shared(|| parts("p1", &d)));
         assert!(!shared.contains("/p/p1/"), "{shared}");
+        // Nor a page of the app, nor an empty column for it (D-281).
+        assert!(shared.contains("Dead clicks"), "{shared}");
+        assert!(
+            !shared.contains("/checkout") && !shared.contains(">Page<"),
+            "{shared}"
+        );
     }
 
     #[test]

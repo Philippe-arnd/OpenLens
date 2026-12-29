@@ -1,0 +1,94 @@
+#!/bin/sh
+# openlens-swarm-update STACKFILE [STACK]: deploy the OpenLens stack again
+# when a new image is behind its channel tag, and record that image when
+# Swarm rolls it back. Guide: docs/deploy/swarm.md#updates. Run it from cron
+# on a manager node.
+#
+# - The channel is the tag in STACKFILE: `latest` or a minor such as `0.19`
+#   (patches only); never edge. STACK is the name of the stack (openlens).
+# - It asks GHCR for the digest behind the tag. The digest the service already
+#   runs is no change: nothing is deployed.
+# - With cosign installed, the image signature is checked first
+#   (docs/deploy/README.md#verify-what-you-run); without it, the script says
+#   so and goes on.
+# - Swarm stops the old task first, waits for the new one to be healthy (the
+#   first start of a new version copies the data before it answers) and goes
+#   back to the previous image on failure. A digest that failed is remembered
+#   next to STACKFILE (.openlens-failed-digests), so later runs wait for the
+#   next image.
+set -eu
+
+REPO=philippe-arnd/openlens
+IDENTITY='^https://github.com/Philippe-arnd/OpenLens/\.github/workflows/release\.yml@refs/(heads/main|tags/v.*)$'
+WAIT=2100
+
+log() { printf 'openlens-swarm-update: %s\n' "$*" >&2; }
+die() { log "$*"; exit 1; }
+
+[ $# -ge 1 ] || die "usage: openlens-swarm-update <stack file> [stack]"
+stackfile=$1
+stack=${2:-openlens}
+service="${stack}_openlens"
+[ -f "$stackfile" ] || die "no stack file $stackfile"
+channel=$(sed -nE "s#^ *image: *[\"']?ghcr\.io/$REPO:([^\"'@ ]+)[\"']? *\$#\1#p" "$stackfile")
+printf '%s\n' "$channel" | grep -Eqx 'latest|[0-9]+\.[0-9]+' \
+  || die "the image of $stackfile must follow latest or a minor such as 0.19 (never edge)"
+for tool in curl docker; do
+  command -v "$tool" > /dev/null 2>&1 || die "$tool is missing"
+done
+failed="$(dirname "$stackfile")/.openlens-failed-digests"
+
+running=$(docker service inspect -f '{{.Spec.TaskTemplate.ContainerSpec.Image}}' "$service") \
+  || die "no service $service here: deploy the stack first, and run this on a manager node"
+
+# The digest behind the channel tag, from GHCR's registry API (anonymous).
+token=$(curl -fsS --retry 3 "https://ghcr.io/token?scope=repository:$REPO:pull" \
+  | sed -nE 's/.*"token": *"([^"]+)".*/\1/p')
+[ -n "$token" ] || die "cannot reach ghcr.io"
+digest=$(curl -fsSI --retry 3 -H "Authorization: Bearer $token" \
+  -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+  "https://ghcr.io/v2/$REPO/manifests/$channel" \
+  | tr -d '\r' | awk -F': ' 'tolower($1) == "docker-content-digest" { print $2 }')
+case "$digest" in
+  sha256:*) ;;
+  *) die "no image for channel $channel" ;;
+esac
+
+if [ "${running##*@}" = "$digest" ]; then
+  log "$service is up to date ($channel is $digest)"
+  exit 0
+fi
+if grep -qxF "$digest" "$failed" 2> /dev/null; then
+  log "$digest failed here before; waiting for the next image (remove it from $failed to retry)"
+  exit 0
+fi
+
+if command -v cosign > /dev/null 2>&1; then
+  cosign verify "ghcr.io/$REPO@$digest" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-identity-regexp "$IDENTITY" > /dev/null \
+    || die "the signature of $digest does not verify; staying on the current image"
+else
+  log "cosign is not installed: the image signature is not checked"
+fi
+
+log "deploying $stack on $digest (channel $channel)"
+docker stack deploy -c "$stackfile" "$stack" > /dev/null
+
+# Swarm clears the state of the last update when it takes a new image.
+waited=0
+while :; do
+  state=$(docker service inspect -f '{{if .UpdateStatus}}{{.UpdateStatus.State}}{{end}}' "$service" || true)
+  case "$state" in
+    completed)
+      log "updated to $digest"
+      exit 0
+      ;;
+    rollback_completed | rollback_paused | paused)
+      echo "$digest" >> "$failed"
+      die "the update to $digest failed: $state (docker service ps --no-trunc $service)"
+      ;;
+  esac
+  waited=$((waited + 10))
+  [ "$waited" -lt "$WAIT" ] || die "the update to $digest is still ${state:-not there} after $WAIT s (docker service ps --no-trunc $service)"
+  sleep 10
+done

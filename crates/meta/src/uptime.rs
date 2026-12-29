@@ -56,6 +56,21 @@ impl Meta {
         })
     }
 
+    /// Whether the last incident of a rule is over: it lasted, then ended.
+    /// One closed as it opened only told something once (a new error).
+    pub fn incident_over(&self, project: &str, rule: &str) -> Result<bool> {
+        self.read(|c| {
+            Ok(c.query_row(
+                "SELECT ended_at IS NOT NULL AND ended_at > started_at FROM incidents \
+                 WHERE project = ?1 AND rule = ?2 ORDER BY id DESC LIMIT 1",
+                params![project, rule],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+        })
+    }
+
     /// When an incident was last announced (Unix seconds), if it was.
     pub fn incident_last_notified(&self, id: i64) -> Result<Option<i64>> {
         self.read(|c| {

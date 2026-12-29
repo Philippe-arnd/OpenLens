@@ -150,15 +150,21 @@ const LATEST_RANGES: &str = "SELECT d.environment, d.release, d.from_sha, d.sha,
 impl Meta {
     /// Up to `limit` recorded releases of `project` with a commit and the
     /// start of its range, newest first: their latest deploy naming a
-    /// commit.
-    pub fn release_ranges(&self, project: &str, limit: i64) -> Result<Vec<ReleaseRange>> {
+    /// commit. Those of `environment` only when it is given, so that the
+    /// limit is never spent on the releases of another one.
+    pub fn release_ranges(
+        &self,
+        project: &str,
+        environment: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<ReleaseRange>> {
         self.read(|c| {
             let sql = format!(
                 "SELECT r.environment, r.release, r.from_sha, r.sha FROM ({LATEST_RANGES}) r \
-                 ORDER BY r.at DESC LIMIT ?2"
+                 WHERE ?2 IS NULL OR r.environment = ?2 ORDER BY r.at DESC LIMIT ?3"
             );
             let mut st = c.prepare(&sql)?;
-            let rows = st.query_map(params![project, limit], range_of)?;
+            let rows = st.query_map(params![project, environment, limit], range_of)?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
     }

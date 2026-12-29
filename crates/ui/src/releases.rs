@@ -252,6 +252,7 @@ mod tests {
             url: None,
             metric: None,
             shipped_in: shipped_in.map(str::to_owned),
+            dropped: kind == "map",
             outcome: None,
             by: None,
             memory: None,
@@ -260,11 +261,14 @@ mod tests {
             row("retire", Some("v2 <b>")),
             row("route", None),
             row("later <kind>", None),
+            row("map", None),
         ];
         let html = crate::tickets(&p, &rows, &[], ("", false), false).into_string();
         assert!(html.contains(">A feature to retire<"), "{html}");
         assert!(html.contains(">A slow route<"), "{html}");
         assert!(html.contains(">later &lt;kind&gt;<"), "{html}");
+        // An issue closed without being done waits for no release (D-278).
+        assert!(html.contains("closed, not done"), "{html}");
         assert!(
             html.contains(
                 r##"<a href="/p/demo/releases#release-v2%20%3Cb%3E"><code>v2 &lt;b&gt;</code></a>"##
@@ -328,6 +332,7 @@ mod tests {
             armed: Vec::new(),
             latest: None,
             read_from: Some("2026-11-02".into()),
+            daily: Default::default(),
         };
         let hook = HookView {
             admin: true,
@@ -401,6 +406,7 @@ mod tests {
             armed: Vec::new(),
             latest: None,
             read_from: Some("2026-11-02".into()),
+            daily: Default::default(),
         };
         let hook = HookView {
             admin: false,
@@ -466,6 +472,7 @@ mod tests {
             runtime: None,
         };
         let rt = RuntimeShown {
+            restarts: 210,
             restarts_per_day: Some(70.0),
             previous_restarts_per_day: Some(0.5),
             rss_max_bytes: Some(300 << 20),
@@ -492,6 +499,7 @@ mod tests {
                 notes: Default::default(),
                 armed: Vec::new(),
                 read_from: None,
+                daily: Default::default(),
                 latest: Some(LatestCompared {
                     release: "v2".into(),
                     environment: "production".into(),

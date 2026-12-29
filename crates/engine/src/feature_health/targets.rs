@@ -186,7 +186,7 @@ fn speed(
 /// How the feature does against each of its targets, in the map's order.
 pub(super) fn checks(m: &Measures) -> Vec<TargetCheck> {
     let t = &m.targets;
-    let lost = |x: Unread| m.unread.contains(&x);
+    let lost = |x: Unread| m.lost(x);
     let mut out = Vec::new();
     if let Some(target) = t.completion {
         let kn = m
@@ -282,7 +282,7 @@ pub(super) fn missed(c: &TargetCheck) -> Option<String> {
 /// the feature has.
 pub(super) fn draft(m: &Measures) -> Targets {
     let t = &m.targets;
-    let lost = |x: Unread| m.unread.contains(&x);
+    let lost = |x: Unread| m.lost(x);
     let floor_share = |lo: f64| (lo * 100.0 + EPSILON).floor() / 100.0;
     let low = |k: i64, n: i64| crate::stats::wilson(k, n).map(|(lo, _)| floor_share(lo));
     let completion = m

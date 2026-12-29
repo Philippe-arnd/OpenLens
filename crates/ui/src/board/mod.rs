@@ -8,17 +8,19 @@
 //! D-212); `features`: what people use most and the most done tasks (#618,
 //! #1059); `friction`: the frictions of the recorded sessions (#1060);
 //! `seen`: the share of the pages served that a browser reported (#1099);
-//! `charts`: the daily curves, the Trends card and the retention line;
+//! `charts`: the daily curves and the Trends card;
 //! `in_flight`: what is in progress (#617); `lifecycle`: the stages from
 //! visitor to retained (#708); `visitors`: the anonymous traffic per
 //! entry page and channel (#709); `agent_visitors`: the sessions by
 //! agents (#1094). The other cards left for the pages that
 //! own them (#620): Web Vitals for Pages, the release table for Releases,
-//! paths to value for Feature flow, funnels and journeys for each
-//! feature's page, flag cohorts for Flags, role gaps and the roles ×
-//! features matrix for the Feature map, revenue for its tile's page.
+//! paths to value for Feature flow, funnels, journeys and task times
+//! (#1198) for each feature's page, the weekly cohorts for Retention, flag
+//! cohorts for Flags, role gaps and the roles × features matrix for the
+//! Feature map, revenue for its tile's page.
 
 use crate::*;
+use openlens_engine::BoardBlock;
 
 mod agent_visitors;
 mod charts;
@@ -49,8 +51,8 @@ pub fn board_shell(p: &ProjectInfo<'_>, wait: Option<u64>) -> Markup {
 /// The Focus board (#543, #588, #1059): the page head, the status strip
 /// (#614), the outcomes with their curves (#616), the findings (#1148),
 /// what people use most (#618), the frictions, the Trends card and in
-/// flight side by side, the lifecycle, the visitors and the retention line
-/// (#619); nothing else (#620).
+/// flight side by side, the lifecycle, the visitors and a link to the
+/// weekly cohorts (#619); nothing else (#620).
 pub fn board(
     p: &ProjectInfo<'_>,
     b: &Board,
@@ -59,6 +61,17 @@ pub fn board(
     revenue: Option<&openlens_engine::Revenue>,
     marks: &[Mark],
 ) -> Markup {
+    // A share link's reader has no app to connect, and no key to do it.
+    if b.total_events == 0 && shared() {
+        return layout(
+            "Focus board",
+            Some(p),
+            html! {
+                h1 { "Focus board" }
+                (empty_state("board", "No data yet: this app has not sent an event.", None))
+            },
+        );
+    }
     if b.total_events == 0 {
         return layout(
             "Focus board",
@@ -87,6 +100,12 @@ pub fn board(
                             (crate::cost::cost_line(e))
                         }
                         (crate::cost::unavailable_note(&b.unavailable_days))
+                        (unread_note(b))
+                        @if let Some(at) = b.computed_at { (computed_line(at, &f.tz)) }
+                        @let which = long_numbers(b, revenue.is_some());
+                        @if let Some(at) = b.long_computed_at.filter(|_| !which.is_empty()) {
+                            (long_line(at, &which, &f.tz))
+                        }
                     }
                     @if !shared() {
                         div.actions {
@@ -116,7 +135,9 @@ pub fn board(
                 (lifecycle::lifecycle(b))
                 (visitors::visitors(b))
                 (agent_visitors::agent_visitors(b))
-                (charts::retention_line(p.id, f, b))
+                @if !shared() {
+                    p.small { a href=(detail_url(p.id, "/retention", f)) { "Do they come back? The weekly cohorts →" } }
+                }
                 p.muted.small.center {
                     @match b.map_version {
                         Some(v) => { "Feature map v" (v) "." }
@@ -128,13 +149,128 @@ pub fn board(
     )
 }
 
+/// What is read beside the board and could not be (D-281). A share link's
+/// board shows neither, so it does not say it either.
+fn unread_beside(b: &Board) -> openlens_engine::UnreadBeside {
+    if shared() {
+        openlens_engine::UnreadBeside::default()
+    } else {
+        b.unread_beside
+    }
+}
+
+/// The blocks that could not be read (D-269), by the names the board gives
+/// them, and why: never to someone without an account.
+fn unread_note(b: &Board) -> Markup {
+    let mut named: Vec<String> = b
+        .unread
+        .iter()
+        .map(|u| {
+            let name = block_name(u.block);
+            if shared() {
+                name.to_owned()
+            } else {
+                format!("{name} ({})", u.reason.words())
+            }
+        })
+        .collect();
+    let beside = unread_beside(b);
+    for (name, unread) in [
+        ("active accounts", beside.accounts),
+        ("revenue", beside.revenue),
+    ] {
+        if unread {
+            let why = openlens_engine::UnreadReason::Error.words();
+            named.push(format!("{name} ({why})"));
+        }
+    }
+    html! {
+        @if !named.is_empty() {
+            p.notice role="status" {
+                (icon("alert")) " Could not be read now: " (named.join(", "))
+                ". The other numbers are not affected."
+            }
+        }
+    }
+}
+
+fn block_name(block: BoardBlock) -> &'static str {
+    match block {
+        BoardBlock::Vitals => "Web Vitals",
+        BoardBlock::Curves => "daily curves",
+        BoardBlock::Lifecycle => "lifecycle",
+        BoardBlock::Visitors => "visitors",
+        BoardBlock::Mood => "how people feel",
+        BoardBlock::Plans => "upgrades",
+        BoardBlock::Server => "key actions and server requests",
+        BoardBlock::CaptureCoverage => "share of the pages seen",
+        BoardBlock::Churn => "churn rate",
+        BoardBlock::FlagCohorts => "sessions with each flag",
+        BoardBlock::AgentVisitors => "sessions by agents",
+        BoardBlock::Detail => "what is computed on demand",
+    }
+}
+
+/// When the numbers were computed, in the reader's zone `tz`, for a board
+/// that is behind its data (D-264).
+pub(crate) fn computed_line(at: chrono::DateTime<chrono::Utc>, tz: &str) -> Markup {
+    html! {
+        p.muted.small { "Numbers from " (clock(at, tz)) ". Newer events are added in the background." }
+    }
+}
+
+/// When the long numbers of a page were counted, in the reader's zone `tz`,
+/// when that was before the others (D-266): those named in `which`, of which
+/// `at` is the oldest, or all the page shows.
+pub(crate) fn long_line(at: chrono::DateTime<chrono::Utc>, which: &[&str], tz: &str) -> Markup {
+    html! {
+        p.muted.small {
+            "Numbers from " (clock(at, tz))
+            @if !which.is_empty() { " or later for " (which.join(", ")) }
+            ". Newer events are added within the hour."
+        }
+    }
+}
+
+/// The hour of `at` in `tz`. A shared page says which zone that is: its
+/// reader did not choose it.
+fn clock(at: chrono::DateTime<chrono::Utc>, tz: &str) -> Markup {
+    let tz: chrono_tz::Tz = tz.parse().unwrap_or(chrono_tz::UTC);
+    html! {
+        time datetime=(at.to_rfc3339()) { (at.with_timezone(&tz).format("%H:%M")) }
+        @if shared() { " " (tz.name()) }
+    }
+}
+
+/// The long numbers this board shows, by the names it gives them. Its
+/// active users are one without a window: those of the last 30 days.
+fn long_numbers(b: &Board, revenue: bool) -> Vec<&'static str> {
+    [
+        ("active users", b.window.is_none()),
+        ("known users", b.users.known > 0),
+        ("visitors", b.visitors.is_some()),
+        ("active accounts", b.accounts.is_some()),
+        ("revenue", revenue),
+        ("releases", !b.newest_releases.is_empty()),
+    ]
+    .into_iter()
+    .filter_map(|(name, shown)| shown.then_some(name))
+    .collect()
+}
+
 /// What a period block covers, in a sentence: the window's label
 /// (D-161, D-060), or the block's fixed window `fixed` ("last 7 days").
 pub(crate) fn period(b: &Board, fixed: &str) -> String {
     let Some(w) = &b.window else {
         return fixed.to_owned();
     };
-    let mut c = w.label.chars();
+    inside(&w.label)
+}
+
+/// `words` as they read inside a sentence: the first letter in lower case,
+/// the rest (a release's name) as it is.
+fn inside(words: &str) -> String {
+    let mut c = words.chars();
     c.next()
         .map_or_else(String::new, |first| first.to_lowercase().chain(c).collect())
 }
@@ -200,3 +336,5 @@ mod moved_tests;
 mod outcomes_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unread_tests;

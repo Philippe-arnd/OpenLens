@@ -435,7 +435,9 @@ pub fn seats(rows: &[SubscriptionChange], now: DateTime<Utc>) -> BTreeMap<String
 
 /// Recurring revenue for goals (pure): now and at the end of each of the
 /// last 12 weeks, from the first with a subscription, in one currency.
-/// Several currencies the map does not convert are refused, as revenue is.
+/// Several currencies the map does not convert are refused, as revenue is;
+/// one that brought nothing at any of these moments (a trial, an old
+/// subscription) is not counted among them.
 #[must_use]
 pub fn weeks(
     rows: &[SubscriptionChange],
@@ -457,7 +459,12 @@ pub fn weeks(
         .collect();
     let points: Vec<i64> = weeks.iter().map(|w| w.1).collect();
     let all = levels(rows, settings, &points);
-    let currencies: BTreeSet<&str> = all.at.keys().map(|k| k.0.as_str()).collect();
+    let currencies: BTreeSet<&str> = all
+        .at
+        .iter()
+        .filter(|(_, at)| at.iter().any(|v| *v > SAME))
+        .map(|(k, _)| k.0.as_str())
+        .collect();
     if currencies.len() > 1 {
         out.refused = Some(format!(
             "subscriptions come in several currencies ({}) and the feature map's `revenue:` rates do not convert them into one",
@@ -465,7 +472,12 @@ pub fn weeks(
         ));
         return out;
     }
-    out.currency = currencies.into_iter().next().map(str::to_owned);
+    // Nothing paid at all: 0, in the currency of the subscriptions.
+    out.currency = currencies
+        .into_iter()
+        .next()
+        .or_else(|| all.at.keys().next().map(|k| k.0.as_str()))
+        .map(str::to_owned);
     out.series = weeks
         .iter()
         .enumerate()

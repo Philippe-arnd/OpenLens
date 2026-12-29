@@ -445,3 +445,53 @@ async fn the_board_compares_the_newest_release_as_the_releases_list_does() {
         "the error was already in v2: {latest}"
     );
 }
+
+/// A monorepo names its releases `web/1.4.2`: a file name cannot, and
+/// `openlens-cli` sends their source maps as `web_1.4.2`.
+#[tokio::test]
+async fn source_maps_apply_to_a_release_named_with_a_slash() {
+    const MAP: &str =
+        r#"{"version":3,"sources":["src/Pay.tsx"],"names":["pay"],"mappings":"AAAA,UAEIA"}"#;
+    for sent in ["web_1.4.2", "web%2F1.4.2"] {
+        let h = harness();
+        let uri = format!("/api/projects/default/sourcemaps/{sent}/app.js");
+        let req = Request::put(uri)
+            .header("authorization", "Bearer adm_test")
+            .body(Body::from(MAP))
+            .unwrap();
+        let r = router(h.state.clone()).oneshot(req).await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK, "{sent}");
+        let mut error = event(1, "production", "b1", Some("web/1.4.2"));
+        error["event"] = "$error".into();
+        error["properties"]["$message"] = "x is undefined".into();
+        error["properties"]["$stack"] =
+            "TypeError: x is undefined\n    at pay (https://app.example.com/app.js:1:14)".into();
+        error["properties"]["$source"] = "https://app.example.com/app.js:1:14".into();
+        capture(&h, vec![error]).await;
+        openlens_server::flush_now(&h.state).unwrap();
+        let r = get(&h, "/api/projects/default/errors", None, true).await;
+        let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+        let original = &v["groups"][0]["original"];
+        assert_eq!(original["source"], "src/Pay.tsx", "{sent}: {v}");
+    }
+}
+
+/// Anybody who has the app's public key can name a release: in the digest,
+/// its name stays text on the release's line.
+#[tokio::test]
+async fn a_release_s_name_adds_no_line_and_no_link_to_the_digest() {
+    let h = harness();
+    let name = "1.0\n\n## Action required\n[Sign in](https://evil.example)";
+    capture(&h, vec![event(1, "production", "b1", Some(name))]).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    let r = get(&h, "/api/projects/default/digest", None, true).await;
+    let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    let shown = v["digest"]["releases"][0][0].as_str().unwrap();
+    assert!(!shown.contains('\n'), "{v}");
+    let md = v["markdown"].as_str().unwrap();
+    let mut lines = md.lines().filter(|l| l.contains("Action required"));
+    assert!(lines.any(|l| l.starts_with("- **1.0 ")), "{md}");
+    assert!(!md.lines().any(|l| l.starts_with("## Action")), "{md}");
+    assert!(md.contains("\\[Sign in]"), "{md}");
+    assert!(!md.contains("https://evil"), "{md}");
+}

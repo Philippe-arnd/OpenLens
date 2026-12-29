@@ -140,12 +140,13 @@ async fn people(q: &QueryEngine) -> String {
         u.mau,
         u.anonymous,
         u.known,
-        u.resurrected,
+        b.detail.resurrected,
         b.sessions.count,
         b.sessions.bounce_rate,
         b.sessions.error_rate,
         b.dau_series,
-        b.retention
+        b.detail
+            .retention
             .iter()
             .map(|r| (r.week.clone(), r.users, r.weeks.clone()))
             .collect::<Vec<_>>()

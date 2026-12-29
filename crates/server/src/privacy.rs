@@ -2,7 +2,8 @@
 //! data (right of access), and the audit log of admin actions.
 
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::hash::Hash;
+use std::sync::{Mutex, MutexGuard};
 
 use axum::Json;
 use axum::extract::{Form, Path, State};
@@ -13,6 +14,7 @@ use serde_json::json;
 
 use crate::AppState;
 use crate::auth;
+use crate::cache::Bounded;
 use crate::web::html_page;
 
 /// Held while files are rewritten (compaction, erasure), so two rewrites
@@ -121,36 +123,158 @@ pub(crate) fn forget_blocking(
     let _guard = MAINTENANCE
         .lock()
         .map_err(|_| "maintenance lock poisoned")?;
-    crate::flush_now(state)?;
-    let events =
-        openlens_storage::erase(&state.data_dir, project, &ids).map_err(|e| e.to_string())?;
-    let mut replays = 0;
-    for id in &ids {
-        replays +=
-            openlens_replay::erase(&state.data_dir, project, id).map_err(|e| e.to_string())?;
-    }
-    state.boards.bump(project);
-    state.boards.closed().project_changed(project);
+    crate::flush_for(state, project)?;
+    let done = erase_files(state, project, &ids);
+    // Also when it stopped half-way: a part of their events is gone, and
+    // what was computed before still counts them.
+    erased(state, project);
     crate::feedback_themes::forgotten(state, project);
     // Out of every follow-up question's cohort at once (#1131).
     crate::cohorts::forgotten(state, project, &ids);
+    let (events, replays) = done?;
     Ok((ids.len(), events, replays))
 }
 
-/// The anonymous ids that were linked to a person by `$identify`.
-async fn linked_ids(state: &AppState, project: &str, who: &str) -> Vec<String> {
-    let mut ids = openlens_engine::reads::linked_anonymous_ids(&state.query, project, who).await;
-    // And those recorded at ingestion (#450), even if their `$identify`
-    // is no longer in the files.
+/// The events and the recordings of `ids` removed from the files: how many
+/// of each. The caller holds the maintenance lock.
+fn erase_files(
+    state: &AppState,
+    project: &str,
+    ids: &HashSet<String>,
+) -> Result<(usize, usize), String> {
+    // With everyone forgotten before: the links of their anonymous ids go
+    // with the first try, so when it stops half-way the next one only finds
+    // them here.
+    let mut all = ids.clone();
+    all.extend(
+        state
+            .meta
+            .forgotten_since(project, 0)
+            .map_err(|e| e.to_string())?,
+    );
+    let events =
+        openlens_storage::erase(&state.data_dir, project, &all).map_err(|e| e.to_string())?;
+    let replays =
+        openlens_replay::erase(&state.data_dir, project, &all).map_err(|e| e.to_string())?;
+    Ok((events, replays))
+}
+
+/// Events of `project` were erased, or moved to another environment: nothing
+/// computed before now is shown again (D-264, D-266).
+pub(crate) fn erased(state: &AppState, project: &str) {
+    // In this order: a board that starts once the project is marked finds no
+    // number from before, and nor does what is made of that board ([`keep`]).
+    state.boards.closed().project_changed(project);
+    state.query.kept().forget(project);
+    state.boards.forget(project);
+    let c = &state.caches;
+    c.board_jobs.forget(project);
+    c.ask_briefs.remove(&project.to_owned());
+    c.ask_last_sent.remove(&project.to_owned());
+    // Kept per link and per map: every project's go.
+    c.share_pages.clear();
+    c.handbook.clear();
+}
+
+/// Keep `value` in `cache`, unless events of `project` were erased since its
+/// data were at `generation`, before `value` was computed.
+pub(crate) fn keep<K: Eq + Hash + Clone, V>(
+    state: &AppState,
+    project: &str,
+    generation: u64,
+    cache: &Bounded<K, V>,
+    key: K,
+    value: V,
+) {
+    cache.insert(key.clone(), value);
+    // Looked at last: an erasure that comes later empties the cache itself.
+    if state.boards.erased_since(project, generation) {
+        cache.remove(&key);
+    }
+}
+
+/// The anonymous ids that were linked to a person by `$identify`. An error
+/// when they could not all be read: neither an erasure nor an export goes on
+/// without some of them.
+async fn linked_ids(state: &AppState, project: &str, who: &str) -> Result<Vec<String>, String> {
+    // Those recorded at ingestion (#450), even if their `$identify` is no
+    // longer in the files.
     let (meta, p, w) = (state.meta.clone(), project.to_owned(), who.to_owned());
-    if let Ok(Ok(kept)) = tokio::task::spawn_blocking(move || meta.aliases_of(&p, &w)).await {
-        for a in kept {
+    let mut ids = tokio::task::spawn_blocking(move || meta.aliases_of(&p, &w))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    // An id that no query can take was never read by one either: what
+    // ingestion recorded is all there is.
+    if openlens_sqlgen::checked(who).is_ok() {
+        let stored = openlens_engine::reads::linked_anonymous_ids(&state.query, project, who)
+            .await
+            .map_err(|e| e.to_string())?;
+        for a in stored {
             if !ids.contains(&a) {
                 ids.push(a);
             }
         }
     }
-    ids
+    Ok(ids)
+}
+
+/// When [`linked_ids`] failed before an erasure: what `who` sends from now on
+/// is dropped, and the text says what is left to do. Nothing is erased: the
+/// events of `who` may be all that says which anonymous ids are theirs, and
+/// the next try has to find them.
+fn not_erased_yet(
+    state: &AppState,
+    headers: &HeaderMap,
+    project: &str,
+    who: &str,
+    err: &str,
+) -> String {
+    tracing::warn!(%err, "erasure: the linked ids could not be read");
+    if let Err(err) = state.meta.mark_forgotten(project, who) {
+        tracing::warn!(%err, "erasure: the id could not be marked as forgotten");
+        return "the anonymous ids linked to this person could not be read, so nothing was erased; try again"
+            .to_owned();
+    }
+    audit(
+        state,
+        headers,
+        Some(project),
+        "person.forget",
+        "nothing erased yet, new events are dropped",
+    );
+    "the anonymous ids linked to this person could not be read, so nothing is erased yet; what this id sends from now on is dropped; run the erasure again to finish it"
+        .to_owned()
+}
+
+/// Forget `who`, for [`forget`] and [`api_forget`]: the ids forgotten, the
+/// events and the recordings removed, or the status and the text that say
+/// what was not done.
+async fn forget_person(
+    state: &AppState,
+    headers: &HeaderMap,
+    project: &str,
+    who: &str,
+) -> Result<(usize, usize, usize), (StatusCode, String)> {
+    let linked = linked_ids(state, project, who).await.map_err(|err| {
+        let text = not_erased_yet(state, headers, project, who, &err);
+        (StatusCode::SERVICE_UNAVAILABLE, text)
+    })?;
+    let (st, p, w) = (state.clone(), project.to_owned(), who.to_owned());
+    let (ids, events, replays) =
+        tokio::task::spawn_blocking(move || forget_blocking(&st, &p, &w, linked))
+            .await
+            .map_err(|_| "the erasure stopped before its end; run it again".to_owned())
+            .and_then(|done| done)
+            .map_err(|why| (StatusCode::INTERNAL_SERVER_ERROR, why))?;
+    audit(
+        state,
+        headers,
+        Some(project),
+        "person.forget",
+        &format!("{ids} ids, {events} events, {replays} recordings"),
+    );
+    Ok((ids, events, replays))
 }
 
 #[derive(Deserialize, Default)]
@@ -176,32 +300,17 @@ pub(crate) async fn forget(
             ),
         );
     }
-    let linked = linked_ids(&state, &project, &who).await;
-    let (st, p, w) = (state.clone(), project.clone(), who.clone());
-    match tokio::task::spawn_blocking(move || forget_blocking(&st, &p, &w, linked)).await {
-        Ok(Ok((ids, events, replays))) => {
-            audit(
-                &state,
-                &headers,
-                Some(&project),
-                "person.forget",
-                &format!("{} ids, {events} events, {replays} recordings", ids),
-            );
-            html_page(
-                StatusCode::OK,
-                openlens_ui::message(
-                    "Forgotten",
-                    &format!(
-                        "Removed {events} events and {replays} recordings ({ids} ids, the person and the anonymous ids linked to them). New events from them are dropped."
-                    ),
+    match forget_person(&state, &headers, &project, &who).await {
+        Ok((ids, events, replays)) => html_page(
+            StatusCode::OK,
+            openlens_ui::message(
+                "Forgotten",
+                &format!(
+                    "Removed {events} events and {replays} recordings ({ids} ids, the person and the anonymous ids linked to them). New events from them are dropped."
                 ),
-            )
-        }
-        Ok(Err(e)) => html_page(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            openlens_ui::message("Not done", &e),
+            ),
         ),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Err((status, why)) => html_page(status, openlens_ui::message("Not done", &why)),
     }
 }
 
@@ -214,26 +323,123 @@ pub(crate) async fn api_forget(
     if !auth::has_bearer(&state, &headers) {
         return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
-    let linked = linked_ids(&state, &project, &who).await;
-    let (st, p, w) = (state.clone(), project.clone(), who.clone());
-    match tokio::task::spawn_blocking(move || forget_blocking(&st, &p, &w, linked)).await {
-        Ok(Ok((ids, events, replays))) => {
-            audit(
-                &state,
-                &headers,
-                Some(&project),
-                "person.forget",
-                &format!("{ids} ids, {events} events, {replays} recordings"),
-            );
-            Json(json!({ "forgotten": ids, "events_removed": events, "recordings_removed": replays })).into_response()
-        }
-        Ok(Err(e)) => crate::apierr::json(StatusCode::INTERNAL_SERVER_ERROR, e),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    match forget_person(&state, &headers, &project, &who).await {
+        Ok((ids, events, replays)) => Json(
+            json!({ "forgotten": ids, "events_removed": events, "recordings_removed": replays }),
+        )
+        .into_response(),
+        Err((status, why)) => crate::apierr::json(status, why),
     }
 }
 
+/// Bring the cold days of `project` back to the disk for an export, which
+/// covers everything kept about the person (#326). They return to S3 at the
+/// next pass, which waits for the guard returned. Blocking.
+fn bring_back(
+    state: &AppState,
+    project: &str,
+) -> Result<Option<MutexGuard<'static, ()>>, &'static str> {
+    let root = &state.data_dir;
+    let Some((cfg, _)) = crate::s3::configured(&state.meta, root) else {
+        if crate::cold::cold_days(root)
+            .iter()
+            .any(|(p, _)| p == project)
+        {
+            return Err(
+                "older days are on S3 and the S3 destination is not set any more: set it again in Settings, Storage, then export",
+            );
+        }
+        return Ok(None);
+    };
+    let restore = || -> Result<MutexGuard<'static, ()>, String> {
+        // Room for the cold days twice over, or nothing is fetched
+        // (review of v0.3.0): an export must not fill the disk.
+        let need = crate::cold::project_bytes(&cfg, root, project)?;
+        if let Some((free, _)) = (state.disk_space)(root)
+            && free < need.saturating_mul(2)
+        {
+            return Err(format!("{need} bytes on S3 do not fit on this disk"));
+        }
+        let guard = MAINTENANCE
+            .lock()
+            .map_err(|_| "maintenance lock poisoned".to_owned())?;
+        crate::cold::restore_project(&cfg, root, &state.meta, project)?;
+        Ok(guard)
+    };
+    let back = restore();
+    // Cold days are back on the disk until the next pass (#516).
+    state.boards.closed().project_changed(project);
+    back.map(Some).map_err(|err| {
+        tracing::warn!(project, %err, "export: older days not read back from S3");
+        "older days are on S3 and could not be read back; try again"
+    })
+}
+
+/// The ids of a person and their events, or why they cannot all be given.
+async fn events_of(
+    state: &AppState,
+    project: &str,
+    who: &str,
+) -> Result<(Vec<String>, openlens_query::QueryResult), (StatusCode, String)> {
+    let mut ids = linked_ids(state, project, who).await.map_err(|err| {
+        tracing::warn!(project, %err, "export: the linked ids could not be read");
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the anonymous ids linked to this person could not be read; try again".to_owned(),
+        )
+    })?;
+    ids.push(who.to_owned());
+    let engine = openlens_query::QueryEngine::new(
+        &state.data_dir,
+        openlens_query::Limits {
+            max_rows: 200_000,
+            timeout: std::time::Duration::from_secs(120),
+            ..openlens_query::Limits::default()
+        },
+    );
+    match openlens_engine::reads::person_events(&engine, project, &ids).await {
+        // A right-of-access export is all or nothing (review of v0.3.0).
+        Ok(r) if r.truncated => Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "more than 200,000 events for this person: export them day by day with `openlens-cli export`".to_owned(),
+        )),
+        Ok(r) => Ok((ids, r)),
+        Err(e) => Err((StatusCode::BAD_REQUEST, e.to_string())),
+    }
+}
+
+/// What the metadata and the recordings folder hold about a person.
+struct Kept {
+    person: Option<openlens_meta::Person>,
+    roles: Vec<(String, String)>,
+    plans: Vec<(String, String)>,
+    /// An app whose account is one person (#1102).
+    subscriptions: Vec<openlens_meta::subscriptions::SubscriptionChange>,
+    recordings: Vec<openlens_replay::Summary>,
+}
+
+/// All of [`Kept`], or what could not be read (blocking).
+fn kept(state: &AppState, project: &str, who: &str, ids: &[String]) -> Result<Kept, &'static str> {
+    let m = &state.meta;
+    Ok(Kept {
+        person: m.person(project, who).map_err(|_| "profile")?,
+        roles: m.role_history(project, who).map_err(|_| "role history")?,
+        plans: m.plan_history(project, who).map_err(|_| "plan history")?,
+        subscriptions: m
+            .account_subscriptions(project, who)
+            .map_err(|_| "subscriptions")?,
+        // Every one of them, not the 200 of a page.
+        recordings: openlens_replay::list_all(&state.data_dir, project)
+            .map_err(|_| "recordings")?
+            .into_iter()
+            .filter(|r| ids.contains(&r.distinct_id))
+            .collect(),
+    })
+}
+
 /// `GET /p/{id}/people/{who}/export.json` (admins; also with the bearer):
-/// everything stored about a person (right of access).
+/// everything stored about a person (right of access), or an error: what
+/// cannot be read is never left out in silence.
 pub(crate) async fn export(
     _: crate::access::ProjectWrite,
     State(state): State<AppState>,
@@ -243,72 +449,40 @@ pub(crate) async fn export(
     if openlens_sqlgen::checked(&who).is_err() {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    // Days in the cold tier come back first: the export covers everything
-    // kept about the person (#326). They return to S3 at the next pass.
-    if let Some((cfg, _)) = crate::s3::configured(&state.meta, &state.data_dir) {
-        let root = state.data_dir.clone();
-        let p = project.clone();
-        let space = state.disk_space;
-        let back = tokio::task::spawn_blocking(move || {
-            // Room for the cold days twice over, or nothing is fetched
-            // (review of v0.3.0): an export must not fill the disk.
-            let need = crate::cold::project_bytes(&cfg, &root, &p)?;
-            if let Some((free, _)) = space(&root)
-                && free < need.saturating_mul(2)
-            {
-                return Err(format!("{need} bytes on S3 do not fit on this disk"));
-            }
-            let _guard = MAINTENANCE
-                .lock()
-                .map_err(|_| "maintenance lock poisoned".to_owned())?;
-            crate::cold::restore_project(&cfg, &root, &p)
-        })
-        .await;
-        // Cold days are back on the disk until the next pass (#516).
-        state.boards.closed().project_changed(&project);
-        if !matches!(back, Ok(Ok(_))) {
-            return crate::apierr::json(
+    let busy = |msg: &str| crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, msg);
+    let Some(_turn) = crate::api::export_turn(&state).await else {
+        return busy(crate::api::EXPORT_BUSY);
+    };
+    let (st, p, w) = (state.clone(), project.clone(), who.clone());
+    let runtime = tokio::runtime::Handle::current();
+    let read = tokio::task::spawn_blocking(move || {
+        // Held until the events are read: the hourly pass would move the
+        // days away again.
+        let _guard =
+            bring_back(&st, &p).map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e.to_owned()))?;
+        let (ids, events) = runtime.block_on(events_of(&st, &p, &w))?;
+        let rest = kept(&st, &p, &w, &ids).map_err(|what| {
+            (
                 StatusCode::SERVICE_UNAVAILABLE,
-                "older days are on S3 and could not be read back; try again",
-            );
-        }
-    }
-    let mut ids = linked_ids(&state, &project, &who).await;
-    ids.push(who.clone());
-    let engine = openlens_query::QueryEngine::new(
-        &state.data_dir,
-        openlens_query::Limits {
-            max_rows: 200_000,
-            timeout: std::time::Duration::from_secs(120),
-            ..openlens_query::Limits::default()
-        },
-    );
-    let events = match openlens_engine::reads::person_events(&engine, &project, &ids).await {
-        // A right-of-access export is all or nothing (review of v0.3.0).
-        Ok(r) if r.truncated => {
-            return crate::apierr::json(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "more than 200,000 events for this person: export them day by day with `openlens-cli export`",
-            );
-        }
-        Ok(r) => r.rows,
-        Err(e) => {
-            return crate::apierr::json(StatusCode::BAD_REQUEST, e.to_string());
-        }
+                format!("the {what} could not be read; try again"),
+            )
+        })?;
+        Ok::<_, (StatusCode, String)>((ids, events.rows, rest))
+    });
+    let (ids, events, rest) = match read.await {
+        Ok(Ok(read)) => read,
+        Ok(Err((status, why))) => return crate::apierr::json(status, why),
+        Err(_) => return busy("the export stopped; try again"),
     };
-    let person = state.meta.person(&project, &who).ok().flatten();
-    let roles = state.meta.role_history(&project, &who).unwrap_or_default();
-    let plans = state.meta.plan_history(&project, &who).unwrap_or_default();
-    // An app whose account is one person (#1102): all or nothing, too.
-    let Ok(subscriptions) = state.meta.account_subscriptions(&project, &who) else {
-        return crate::apierr::json(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "the subscriptions could not be read; try again",
-        );
-    };
-    let recordings: Vec<_> = ids
+    let Kept {
+        person,
+        roles,
+        plans,
+        subscriptions,
+        recordings,
+    } = rest;
+    let recordings: Vec<_> = recordings
         .iter()
-        .flat_map(|i| openlens_replay::list(&state.data_dir, &project, Some(i)).unwrap_or_default())
         .map(|r| json!({ "session_id": r.session_id, "started": r.started, "chunks": r.chunks }))
         .collect();
     audit(

@@ -48,10 +48,25 @@ pub fn expected_quiet(m: &openlens_featuremap::FeatureMap) -> Vec<(String, &'sta
 }
 
 impl Board {
+    /// What is said of a declared feature nobody used in the period,
+    /// visitors included; none for one in use. The map says itself of a
+    /// retiring or an occasional feature that it can be quiet (#1080,
+    /// D-172): nothing is said of these.
+    #[must_use]
+    pub fn not_used(&self, feature: &FeatureUse) -> Option<&'static str> {
+        let expected = self
+            .quiet
+            .iter()
+            .any(|(k, why)| *k == feature.key && matches!(*why, "retiring" | "occasional"));
+        (feature.declared && feature.uses == 0 && !expected).then_some(if self.window.is_some() {
+            "Not used in the window"
+        } else {
+            "Not used in 30 days"
+        })
+    }
+
     /// The tags on `feature`'s row: what the open finding on it concludes,
-    /// and "not used" for a declared feature nobody used in the period,
-    /// visitors included. The map says so itself of a retiring or an
-    /// occasional feature (#1080, D-172): neither has that tag.
+    /// and "not used" ([`Board::not_used`]).
     #[must_use]
     pub fn feature_signals(&self, feature: &FeatureUse) -> Vec<Signal> {
         let mut out: Vec<Signal> = self
@@ -63,21 +78,10 @@ impl Board {
             })
             .into_iter()
             .collect();
-        let expected = self
-            .quiet
-            .iter()
-            .any(|(k, why)| *k == feature.key && matches!(*why, "retiring" | "occasional"));
-        if feature.declared && feature.uses == 0 && !expected {
-            out.push(Signal {
-                label: if self.window.is_some() {
-                    "Not used in the window"
-                } else {
-                    "Not used in 30 days"
-                }
-                .to_owned(),
-                tone: "muted",
-            });
-        }
+        out.extend(self.not_used(feature).map(|label| Signal {
+            label: label.to_owned(),
+            tone: "muted",
+        }));
         out
     }
 

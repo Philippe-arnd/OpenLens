@@ -34,6 +34,7 @@ mod cohorts;
 mod cold;
 mod commands;
 mod comments;
+mod compaction;
 mod connect_app;
 mod cookieless;
 mod csrf;
@@ -52,6 +53,7 @@ mod handbook;
 mod hooks;
 mod icon;
 pub mod identity;
+mod imports;
 mod learnings;
 mod llm;
 mod llm_presets;
@@ -77,7 +79,9 @@ pub use purge::sweep_deleted_projects;
 mod instance_status_page;
 mod releases;
 mod replay;
+mod rollup_pass;
 mod rollup_write;
+mod rounds;
 mod routes_api;
 mod s3;
 mod scopes;
@@ -243,7 +247,6 @@ pub fn router(state: AppState) -> Router {
         .merge(capture)
         .merge(otlp::routes())
         .layer(axum::middleware::from_fn(csrf::layer))
-        .layer(axum::middleware::from_fn(trusted_headers_layer))
         // Unknown URLs get a page, or JSON under /api (#679).
         .fallback(errpages::not_found)
         // Pages, the API and Ask get two minutes, then an explained 504.
@@ -284,6 +287,10 @@ pub fn router(state: AppState) -> Router {
         .layer(tower_http::request_id::SetRequestIdLayer::x_request_id(
             tower_http::request_id::MakeRequestUuid,
         ))
+        // Added last, so it runs first: the other layers read only the
+        // forwarded headers it kept, and every answer passes through it,
+        // the fallback's and the other layers' refusals included.
+        .layer(axum::middleware::from_fn(trusted_headers_layer))
         .with_state(state);
     // `/api/v1/...` is the versioned prefix of the same routes (#312): the
     // request goes through the whole app again as `/api/...`.
@@ -349,7 +356,13 @@ type Job = fn(AppState) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()
 /// flush: events still reach Parquet every few seconds. Backups, the S3
 /// copy and compaction take turns on one lock, as they did in one loop.
 async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
+    use rounds::caught;
     use tokio::time::{MissedTickBehavior, interval_at};
+    // A board that a job asks for is nobody looking at it (D-264).
+    let state = AppState {
+        boards: state.boards.for_jobs(),
+        ..state
+    };
     tokio::spawn(update::update_check());
     let heavy = Arc::new(tokio::sync::Mutex::new(()));
     // Identity tables filled from the files once, after an upgrade (#450).
@@ -369,6 +382,8 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
     let flusher = tokio::spawn(async move {
         loop {
             t.tick().await;
+            // It holds no data: a flush that crashed must not stop the next.
+            st.flushing.clear_poison();
             let s = st.clone();
             match tokio::task::spawn_blocking(move || flush(&s)).await {
                 Ok(Ok(())) => {}
@@ -381,18 +396,21 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
     let (st, lock) = (state.clone(), heavy.clone());
     let mut t = every(Duration::ZERO, Duration::from_secs(600));
     tokio::spawn(async move {
+        let mut retries = rollup_pass::Retries::default();
         loop {
             t.tick().await;
             let _turn = lock.lock().await;
+            // It holds no data: a pass that crashed must not stop the next.
+            privacy::MAINTENANCE.clear_poison();
             let s = st.clone();
-            match tokio::task::spawn_blocking(move || compact(&s)).await {
+            match tokio::task::spawn_blocking(move || compaction::compact(&s)).await {
                 Ok(Ok(())) => {}
                 Ok(Err(err)) => tracing::error!(%err, "compaction failed"),
                 Err(err) => tracing::error!(%err, "compaction crashed"),
             }
             // The route-stats window, after a disk measurement (#628).
-            capacity::refresh_window(&st).await;
-            roll_up(&st, chrono::Utc::now()).await;
+            caught("route-stats window", capacity::refresh_window(&st)).await;
+            caught("rollups", roll_up(&st, chrono::Utc::now(), &mut retries)).await;
             started.send_replace(true);
         }
     });
@@ -405,7 +423,7 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
         let mut t = every(Duration::ZERO, Duration::from_secs(10));
         loop {
             t.tick().await;
-            boards::prewarm(&st).await;
+            caught("boards ahead", boards::prewarm(&st)).await;
         }
     });
     // S3 copy: 5 minutes after start, then hourly.
@@ -424,7 +442,8 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
             match tokio::task::spawn_blocking(move || {
                 let r = s3::sync(&cfg, &root, &meta, &today);
                 s3::record(&meta, &r);
-                if r.is_ok() && cold::run(&cfg, &root, &meta) {
+                // A day that fails to upload does not stop erasure and expiry.
+                if (r.is_ok() || s3::reachable(&cfg)) && cold::run(&cfg, &root, &meta) {
                     // Days moved, expired or erased (#516).
                     boards.closed().all_changed();
                 }
@@ -446,7 +465,7 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
         loop {
             t.tick().await;
             let _turn = lock.lock().await;
-            backups::tick(&st).await;
+            caught("backup", backups::tick(&st)).await;
         }
     });
     // OpenLens's own footprint (#990): a start counted now, then the
@@ -491,7 +510,7 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
     tokio::spawn(async move {
         loop {
             t.tick().await;
-            digest(st.clone()).await;
+            caught("digest", digest(st.clone())).await;
         }
     });
     // The flush task runs for the life of the process.
@@ -499,112 +518,96 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
 }
 
 fn flush(state: &AppState) -> Result<(), String> {
-    {
-        // Only the hand-over runs under the writer lock: captures keep
-        // appending while the segments are written (#293).
-        let _flushing = state.flushing.lock().map_err(|_| "flush lock poisoned")?;
-        let pending = {
-            let mut w = state.writer.lock().map_err(|_| "writer lock poisoned")?;
-            if w.should_flush() {
-                w.take().map_err(|e| e.to_string())?
-            } else {
-                None
-            }
-        };
-        if let Some(pending) = pending {
-            let started = std::time::Instant::now();
-            match pending.write() {
-                Ok(n) => {
-                    state.metrics.flushed(n, started.elapsed().as_millis());
-                    tracing::debug!(n, "flushed events to parquet");
-                    for project in pending.projects() {
-                        state.boards.bump(&project);
-                    }
-                    // Late events mark their closed days (#516).
-                    for (project, days) in pending.days() {
-                        state.boards.closed().days_changed(&project, days);
-                    }
-                }
-                Err(e) => {
-                    if let Ok(mut w) = state.writer.lock() {
-                        w.restore(pending);
-                    }
-                    return Err(e.to_string());
-                }
-            }
-        }
-    }
-    Ok(())
+    write_out(state, openlens_storage::Writer::should_flush, |_| true).map(|_| ())
 }
 
-/// Compaction, erasure re-apply and retention for every project.
-fn compact(state: &AppState) -> Result<(), String> {
-    let _guard = privacy::MAINTENANCE
-        .lock()
-        .map_err(|_| "maintenance lock poisoned")?;
-    // What the disk holds, for the recordings a day it allows (#606,
-    // D-088): measured at most hourly.
-    capacity::refresh(state);
-    for p in state.meta.projects().map_err(|e| e.to_string())? {
-        let now = chrono::Utc::now();
-        stored_urls::clean(state, &p.id);
-        // Compaction, erasure and retention below rewrite files.
-        state.boards.bump(&p.id);
-        match openlens_storage::compact_days(&state.data_dir, &p.id, now) {
-            Ok(days) => state.boards.closed().days_changed(&p.id, days),
-            Err(err) => tracing::warn!(project = %p.id, %err, "compaction failed"),
+/// Flush everything still buffered (used on shutdown).
+pub fn flush_now(state: &AppState) -> Result<usize, String> {
+    write_out(state, |_| true, |_| true)
+}
+
+/// Flush before the files of `project` change. The events of another one that
+/// cannot be written are no reason to stop (D-293).
+pub(crate) fn flush_for(state: &AppState, project: &str) -> Result<(), String> {
+    write_out(state, |_| true, |left| left.may_hold(project)).map(|_| ())
+}
+
+/// Write the buffered events to Parquet, if it is `due`: how many. An error
+/// when some cannot be, and what is left `matters`.
+fn write_out(
+    state: &AppState,
+    due: impl FnOnce(&openlens_storage::Writer) -> bool,
+    matters: impl FnOnce(&openlens_storage::Pending) -> bool,
+) -> Result<usize, String> {
+    // Only the hand-over runs under the writer lock: captures keep
+    // appending while the segments are written (#293).
+    let _flushing = state.flushing.lock().map_err(|_| "flush lock poisoned")?;
+    let taken = {
+        let mut w = state.writer.lock().map_err(|_| "writer lock poisoned")?;
+        if due(&w) {
+            w.take().map_err(|e| e.to_string())?
+        } else {
+            None
         }
-        // People forgotten lately: rewritten out again, in case a
-        // restore or a late flush brought rows back (#230).
-        let recent = state
-            .meta
-            .forgotten_since(&p.id, now.timestamp() - 2 * 86400)
-            .unwrap_or_default();
-        if !recent.is_empty() {
-            let ids: std::collections::HashSet<String> = recent.into_iter().collect();
-            match openlens_storage::erase(&state.data_dir, &p.id, &ids) {
-                Ok(0) => {}
-                Ok(_) => state.boards.closed().project_changed(&p.id),
-                Err(err) => tracing::warn!(project = %p.id, %err, "erasure re-apply failed"),
-            }
-        }
-        match openlens_storage::prune(&state.data_dir, &p.id, now) {
-            Ok(0) => {}
-            Ok(n) => {
-                state.boards.closed().project_changed(&p.id);
-                tracing::info!(project = %p.id, days = n, "expired old event days");
-            }
-            Err(err) => tracing::warn!(project = %p.id, %err, "event retention failed"),
-        }
-        // Click labels and positions go after 30 days, once rolled up (#324).
-        match openlens_storage::trim_clicks(&state.data_dir, &p.id, now) {
-            Ok(0) => {}
-            Ok(n) => {
-                state.boards.closed().project_changed(&p.id);
-                tracing::info!(project = %p.id, clicks = n, "trimmed old click detail");
-            }
-            Err(err) => tracing::warn!(project = %p.id, %err, "click trimming failed"),
-        }
-        feedback::trim(state, &p.id, now); // Texts go after 90 days (#718).
-        match openlens_replay::prune(&state.data_dir, &p.id, now) {
-            Ok(0) => {}
-            Ok(n) => tracing::info!(project = %p.id, recordings = n, "expired old recordings"),
-            Err(err) => tracing::warn!(project = %p.id, %err, "replay retention failed"),
-        }
+    };
+    let Some(mut pending) = taken else {
+        return Ok(0);
+    };
+    let started = std::time::Instant::now();
+    let (written, done) = pending.write();
+    let n = written.count();
+    if n > 0 {
+        state.metrics.flushed(n, started.elapsed().as_millis());
+        tracing::debug!(n, "flushed events to parquet");
+        landed(state, &written);
     }
-    // Files a late flush wrote for a project deleted meanwhile.
-    purge::sweep_deleted_projects(state);
-    Ok(())
+    let Err(err) = done else {
+        return Ok(n);
+    };
+    let stop = matters(&pending);
+    let mut w = state.writer.lock().map_err(|_| "writer lock poisoned")?;
+    w.restore(pending);
+    if stop { Err(err.to_string()) } else { Ok(n) }
+}
+
+/// The events of `written` are in Parquet now, also when others could not be
+/// written: what was computed without them is computed again.
+fn landed(state: &AppState, written: &openlens_storage::Written) {
+    capture::releases::note_landed(state, written.releases());
+    for project in written.projects() {
+        state.boards.bump(&project);
+    }
+    // Late events mark their closed days (#516).
+    for (project, days) in written.days() {
+        state.boards.closed().days_changed(&project, days);
+    }
 }
 
 /// Closed days rolled up per project and pass, so a first pass over a
-/// long history does not hold the heavy lock for long (#322).
+/// long history does not hold the heavy lock for long (#322). Counted in
+/// tables, whatever the days they belong to.
 const ROLLUPS_PER_PASS: usize = 7;
 
-/// Roll up the closed days lacking a rollup table (#322, #451), a few per
-/// pass, computing only the tables a day lacks. A day erased meanwhile is
-/// skipped and done on the next pass.
-async fn roll_up(state: &AppState, now: chrono::DateTime<chrono::Utc>) -> usize {
+/// How long a pass goes on starting tables of one project (#1196, D-261).
+/// A protection, not a setting (rule 17): a table may take two minutes and
+/// waits for the boards under way, so their number alone does not bound how
+/// long a pass holds the heavy lock. One table that never ends leaves time
+/// for others, and a project's pass is over before the next one is due.
+const PASS_LIMIT: Duration = Duration::from_secs(300);
+
+/// Roll up closed days, a few tables per pass, one by one (#1196, D-261):
+/// the tables a day lacks (#322, #451), then those made with another feature
+/// map than the one in force (#1212, D-271) or before some of their events
+/// came (#1215, D-272). A table that fails is left to a later pass (`retries`)
+/// and stops nothing else; one whose events were erased or imported meanwhile
+/// is done on the next pass. Returns the days that got their last table.
+async fn roll_up(
+    state: &AppState,
+    now: chrono::DateTime<chrono::Utc>,
+    retries: &mut rollup_pass::Retries,
+) -> usize {
+    use openlens_storage::rollup;
+    use rollup_write::Outcome;
     let projects = match state.meta.projects() {
         Ok(p) => p,
         Err(err) => {
@@ -612,61 +615,29 @@ async fn roll_up(state: &AppState, now: chrono::DateTime<chrono::Utc>) -> usize 
             return 0;
         }
     };
-    let mut written = 0;
+    retries.start_pass(&projects);
+    let most = ROLLUPS_PER_PASS * rollup::tables().len();
+    let mut complete = 0;
     for p in projects {
-        let days = match openlens_storage::rollup::missing(&state.data_dir, &p.id, now) {
-            Ok(d) => d,
-            Err(err) => {
-                tracing::warn!(project = %p.id, %err, "rollups: cannot list days");
-                continue;
-            }
-        };
-        if days.is_empty() {
+        let Some(tables) = rollup_pass::to_do(state, &p.id, now).await else {
             continue;
-        }
-        let map = load_map(state, &p.id).await;
-        let feat = openlens_engine::rollups::day_features(map.as_ref().map(|(m, v)| (m, *v)));
-        for day in days.into_iter().take(ROLLUPS_PER_PASS) {
-            let generation = openlens_storage::rollup::generation();
-            let label = day.format("%Y-%m-%d").to_string();
-            let w = openlens_storage::rollup::lacking(&state.data_dir, &p.id, day);
-            // One day at a time, never beside a board (#444).
-            let quiet = state.boards.exclusive().await;
-            let batches = match state.query.rollup_day(&p.id, &label, Some(&w), &feat).await {
-                Ok(b) => b,
-                Err(err) => {
-                    tracing::warn!(project = %p.id, day = %label, %err, "rollup failed");
-                    continue;
-                }
-            };
-            drop(quiet);
-            let write = rollup_write::day(state, &p.id, day, move |root, id| {
-                openlens_storage::rollup::write(root, id, day, generation, &batches)
-            });
-            match write.await {
-                Some(true) => written += 1,
-                Some(false) => {}
-                None => return written,
+        };
+        let whole = |day| rollup::lacking(&state.data_dir, &p.id, day).is_empty();
+        let started = std::time::Instant::now();
+        for (day, table) in retries.due(&p.id, tables).into_iter().take(most) {
+            if started.elapsed() >= PASS_LIMIT {
+                break;
+            }
+            let was_whole = whole(day);
+            match rollup_pass::table(state, &p.id, day, table).await {
+                Outcome::Written => complete += usize::from(!was_whole && whole(day)),
+                Outcome::Refused => {}
+                Outcome::Failed => retries.failed(&p.id, (day, table)),
+                Outcome::Stop => return complete,
             }
         }
     }
-    written
-}
-
-/// Flush everything still buffered (used on shutdown).
-pub fn flush_now(state: &AppState) -> Result<usize, String> {
-    let _flushing = state.flushing.lock().map_err(|_| "flush lock poisoned")?;
-    let mut w = state.writer.lock().map_err(|_| "writer lock poisoned")?;
-    let projects = w.buffered_projects();
-    let days = w.buffered_days();
-    let n = w.flush().map_err(|e| e.to_string())?;
-    for project in projects {
-        state.boards.bump(&project);
-    }
-    for (project, days) in days {
-        state.boards.closed().days_changed(&project, days);
-    }
-    Ok(n)
+    complete
 }
 
 /// Whether `given` is the admin token (hashes compared in constant time).
@@ -680,15 +651,31 @@ pub(crate) fn token_matches(given: &str, expected: &str) -> bool {
     given.len() == expected.len() && bool::from(given.as_bytes().ct_eq(expected.as_bytes()))
 }
 
+/// The environment variable `name`. An empty one counts as not set: a
+/// Compose file passes `X=${X}` empty when nobody set it.
+pub(crate) fn env_var(name: &str) -> Option<String> {
+    given(std::env::var(name).ok())
+}
+
+fn given(v: Option<String>) -> Option<String> {
+    v.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
+}
+
 /// The fixed public base URL of this server (`OPENLENS_PUBLIC_URL`, or
 /// `SERVICE_URL_OPENLENS`), without a trailing slash, when one is set:
 /// what background passes put in the links they write (#575).
-pub(crate) fn fixed_public_url() -> Option<String> {
-    let fixed =
-        std::env::var("OPENLENS_PUBLIC_URL").or_else(|_| std::env::var("SERVICE_URL_OPENLENS"));
-    let fixed = fixed.ok()?;
-    let fixed = fixed.trim().trim_end_matches('/');
-    (!fixed.is_empty()).then(|| fixed.to_owned())
+#[must_use]
+pub fn fixed_public_url() -> Option<String> {
+    first_url([
+        std::env::var("OPENLENS_PUBLIC_URL").ok(),
+        std::env::var("SERVICE_URL_OPENLENS").ok(),
+    ])
+}
+
+/// The first address given, without a trailing slash.
+fn first_url(from: [Option<String>; 2]) -> Option<String> {
+    let url = from.into_iter().find_map(given)?;
+    given(Some(url.trim_end_matches('/').to_owned()))
 }
 
 /// Public base URL of this server as the client sees it: the fixed
@@ -769,6 +756,16 @@ pub(crate) async fn trusted_headers_layer(
     res
 }
 
+/// The name under which a release's source maps are kept: what a file name
+/// cannot hold is `_`, as `openlens-cli sourcemaps` sends it (`web/1.4.2`).
+pub(crate) fn map_release(release: &str) -> String {
+    let kept = |c: char| c.is_ascii_alphanumeric() || "-_.@+".contains(c);
+    release
+        .chars()
+        .map(|c| if kept(c) { c } else { '_' })
+        .collect()
+}
+
 /// The original source position of each error group's latest stack, using
 /// the source maps uploaded for that occurrence's release.
 pub(crate) async fn resolve_frames(
@@ -780,21 +777,21 @@ pub(crate) async fn resolve_frames(
     let project = project.to_owned();
     let work: Vec<(Option<String>, Option<String>)> = groups
         .iter()
-        .map(|g| (g.stack.clone(), g.last_release.clone()))
+        .map(|g| (g.stack.clone(), g.last_release.as_deref().map(map_release)))
         .collect();
     tokio::task::spawn_blocking(move || {
-        work.into_iter()
-            .map(|(stack, release)| {
-                openlens_errors::resolve(&root, &project, release.as_deref()?, stack.as_deref()?)
-            })
-            .collect()
+        let stacks: Vec<Option<(&str, &str)>> = work
+            .iter()
+            .map(|(stack, release)| Some((release.as_deref()?, stack.as_deref()?)))
+            .collect();
+        openlens_errors::resolve(&root, &project, &stacks)
     })
     .await
     .unwrap_or_else(|_| vec![None; groups.len()])
 }
 
-/// The project's latest valid feature map, if it has one; or why it cannot
-/// be read.
+/// The project's latest feature map, if it has one; or why it cannot be
+/// read.
 pub(crate) async fn read_map(
     state: &AppState,
     project: &str,
@@ -805,8 +802,7 @@ pub(crate) async fn read_map(
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
-    Ok(stored
-        .and_then(|(version, yaml)| openlens_featuremap::parse(&yaml).map.map(|m| (m, version))))
+    Ok(stored.and_then(|(version, yaml)| openlens_featuremap::stored(&yaml).map(|m| (m, version))))
 }
 
 /// [`read_map`], for what has no way to say that it could not be read: no
@@ -858,6 +854,23 @@ pub(crate) async fn record_release_maps(
 #[doc(hidden)]
 pub async fn alert_tick(state: &AppState, minute: u64) {
     alerts::tick(state, minute).await;
+}
+
+/// Send the weekly digest to `to` through the mail server at `url`, as the
+/// background job does at `now` (tests).
+#[doc(hidden)]
+pub async fn digest_for_tests(
+    state: &AppState,
+    url: &str,
+    to: &[String],
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    let mail = digest::Mail {
+        url: url.to_owned(),
+        to: to.to_vec(),
+        from: to.first().cloned().unwrap_or_default(),
+    };
+    Box::pin(digest::send_week(state, &mail, now)).await;
 }
 
 /// Run the start-up step of #1143 now (tests): whether it is done.

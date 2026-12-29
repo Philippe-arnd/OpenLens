@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// The time of a person marked forgotten whose events are not erased yet:
+/// before every other.
+const NOT_ERASED: i64 = -1;
+
 impl Meta {
     /// Forget people (#230): their events are rewritten out of the files
     /// and new ones are dropped at capture. Also drops their person rows,
@@ -26,12 +30,34 @@ impl Meta {
             tx.commit()?;
             Ok(())
         })?;
+        self.forgotten_changed(project);
+        Ok(())
+    }
+
+    /// Drop what `id` sends from now on, and erase nothing yet: for an
+    /// erasure that has to run again to find their anonymous ids. What links
+    /// them stays, so the passes that erase the forgotten people again
+    /// ([`Self::forgotten_since`]) leave this one out until [`Self::forget`].
+    /// A person already forgotten stays so.
+    pub fn mark_forgotten(&self, project: &str, id: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT OR IGNORE INTO forgotten (project, distinct_id, at) VALUES (?1, ?2, ?3)",
+                params![project, id, NOT_ERASED],
+            )?;
+            Ok(())
+        })?;
+        self.forgotten_changed(project);
+        Ok(())
+    }
+
+    /// The stored list of `project` changed: the next lookup reads it.
+    pub(crate) fn forgotten_changed(&self, project: &str) {
         if let Ok(mut cache) = self.forgotten.lock() {
             self.forgotten_gen
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             cache.remove(project);
         }
-        Ok(())
     }
 
     /// Is this person forgotten?
@@ -58,15 +84,37 @@ impl Meta {
         Ok(found)
     }
 
-    /// People forgotten since `since` (Unix seconds).
+    /// People forgotten since `since` (Unix seconds), except those only marked
+    /// ([`Self::mark_forgotten`]).
     pub fn forgotten_since(&self, project: &str, since: i64) -> Result<Vec<String>> {
         self.read(|c| {
-            let mut st =
-                c.prepare("SELECT distinct_id FROM forgotten WHERE project = ?1 AND at >= ?2")?;
+            let mut st = c.prepare(
+                "SELECT distinct_id FROM forgotten WHERE project = ?1 AND at >= ?2 AND at != ?3",
+            )?;
             let rows = st
-                .query_map(params![project, since], |r| r.get(0))?
+                .query_map(params![project, since, NOT_ERASED], |r| r.get(0))?
                 .collect::<rusqlite::Result<Vec<String>>>()?;
             Ok(rows)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_person_marked_forgotten_keeps_their_links_until_they_are_erased() {
+        let m = Meta::in_memory().unwrap();
+        let ana = ("ana".to_owned(), Some("anon-1".to_owned()), 1, false);
+        m.record_identities("p", &[ana]).unwrap();
+        m.mark_forgotten("p", "ana").unwrap();
+        assert!(m.is_forgotten("p", "ana").unwrap());
+        assert_eq!(m.aliases_of("p", "ana").unwrap(), ["anon-1"]);
+        assert!(m.forgotten_since("p", 0).unwrap().is_empty());
+        m.forget("p", &["ana".to_owned()]).unwrap();
+        // Marked again, they are still among the people to erase.
+        m.mark_forgotten("p", "ana").unwrap();
+        assert_eq!(m.forgotten_since("p", 0).unwrap(), ["ana"]);
     }
 }

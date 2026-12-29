@@ -23,15 +23,10 @@ use crate::AppState;
 use crate::auth;
 use crate::web::html_page;
 
-/// The GitHub target: (API base, owner/repo, token), when configured.
-pub(crate) fn github(state: &AppState, project: &str) -> Option<(String, String, String)> {
-    let repo = state
-        .meta
-        .project_setting(project, "tickets_repo")
-        .ok()
-        .flatten()
-        .filter(|r| !r.is_empty() && cmd::repository(r).is_ok())?;
-    let token = std::env::var("OPENLENS_GITHUB_TOKEN")
+/// The GitHub token of the instance, one for every project: the
+/// environment's, else the one stored.
+fn token(state: &AppState) -> Option<String> {
+    std::env::var("OPENLENS_GITHUB_TOKEN")
         .ok()
         .filter(|t| !t.trim().is_empty())
         .or_else(|| {
@@ -41,7 +36,18 @@ pub(crate) fn github(state: &AppState, project: &str) -> Option<(String, String,
                 .ok()
                 .flatten()
                 .and_then(|s| crate::secrets::open(&state.data_dir, &s).ok())
-        })?;
+        })
+}
+
+/// The GitHub target: (API base, owner/repo, token), when configured.
+pub(crate) fn github(state: &AppState, project: &str) -> Option<(String, String, String)> {
+    let repo = state
+        .meta
+        .project_setting(project, "tickets_repo")
+        .ok()
+        .flatten()
+        .filter(|r| !r.is_empty() && cmd::repository(r).is_ok())?;
+    let token = token(state)?;
     let api = state
         .meta
         .setting("github_api")
@@ -149,6 +155,7 @@ pub(crate) async fn list(
             shipped_in: t
                 .shipped_in
                 .map(|s| s.split('|').next().unwrap_or("").to_owned()),
+            dropped: t.dropped.is_some(),
             outcome: t.outcome,
             by: t.concluded.map(|c| match &c.days {
                 Some(d) => format!("{}, over {d}", c.byline()),
@@ -162,7 +169,7 @@ pub(crate) async fn list(
             &info(&p),
             &rows,
             &calibration,
-            (&out.repo, out.github),
+            (&out.repo, token(&state).is_some()),
             v.admin && v.projects.is_none(),
         ),
     )
@@ -199,6 +206,10 @@ pub(crate) async fn target(
         Err(Error::Invalid(e)) => html_page(
             StatusCode::BAD_REQUEST,
             openlens_ui::message("Not a repository", &e),
+        ),
+        Err(Error::NotFound) => html_page(
+            StatusCode::NOT_FOUND,
+            openlens_ui::message("Not found", "No such project."),
         ),
         Err(e) => html_page(
             StatusCode::BAD_REQUEST,

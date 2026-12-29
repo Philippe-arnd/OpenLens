@@ -72,6 +72,15 @@ spec:
           securityContext:
             seccompProfile:
               type: RuntimeDefault
+          {{- with .Values.nodeSelector }}
+          nodeSelector: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.affinity }}
+          affinity: {{- toYaml . | nindent 12 }}
+          {{- end }}
           initContainers:
             - name: restart
               image: {{ include "openlens.kubectlImage" . | quote }}
@@ -85,7 +94,7 @@ spec:
                   mountPath: /tmp
           containers:
             # The first start of a new version copies the data before it
-            # listens (backups/upgrade/): give it time.
+            # answers (backups/upgrade/): give it time.
             - name: wait
               image: {{ include "openlens.kubectlImage" . | quote }}
               args: ["rollout", "status", "statefulset/{{ include "openlens.fullname" . }}", "--timeout=20m"]

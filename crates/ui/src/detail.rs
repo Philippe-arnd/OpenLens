@@ -324,6 +324,7 @@ mod tests {
         let rows: Vec<EventRow> = (0..crate::explore::LATEST + 40)
             .map(|i| EventRow {
                 timestamp: format!("2026-11-26 {:02}:{:02}:00", 23 - i / 60, 59 - i % 60),
+                uuid: format!("e{i}"),
                 event: format!("ev-{i}"),
                 distinct_id: "ana".into(),
                 role: None,
@@ -452,8 +453,8 @@ mod tests {
             users: vec![],
             holdout: 0,
         };
-        let plain = flag_edit(&P, Some(&flag), None, &[], None).into_string();
-        let open = flag_edit(&P, Some(&flag), None, &[], Some(Confirm::Delete)).into_string();
+        let plain = flag_edit(&P, Some(&flag), None, &[], None, true).into_string();
+        let open = flag_edit(&P, Some(&flag), None, &[], Some(Confirm::Delete), true).into_string();
         assert!(!plain.contains("<dialog"));
         assert!(plain.contains("href=\"/p/p1/flags-edit?key=new-editor&amp;confirm=delete\""));
         let form = forms_to(&open, "/p/p1/flags/new-editor/delete");
@@ -462,8 +463,18 @@ mod tests {
         let last = open.rfind("class=\"card").unwrap();
         assert!(open[last..].starts_with("class=\"card danger\""));
         // Another action's name does not open it.
-        let other = flag_edit(&P, Some(&flag), None, &[], Some(Confirm::Forget)).into_string();
+        let other =
+            flag_edit(&P, Some(&flag), None, &[], Some(Confirm::Forget), true).into_string();
         assert!(!other.contains("<dialog"));
+        // Someone who can only look gets neither the form nor its deletion.
+        let look =
+            flag_edit(&P, Some(&flag), None, &[], Some(Confirm::Delete), false).into_string();
+        assert!(
+            !look.contains("method=\"post\" action=\"/p/p1/flags")
+                && !look.contains("<dialog")
+                && look.contains("Admins and App maintainers"),
+            "{look}"
+        );
     }
 
     #[test]

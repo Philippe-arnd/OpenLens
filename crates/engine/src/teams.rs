@@ -17,7 +17,8 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use crate::accounts::{Accounts, DAYS};
-use crate::{Filters, Result, USER, before, int, lit, text};
+use crate::keylist::among;
+use crate::{Filters, Result, USER, before, int, text};
 
 /// Days read back to link an acceptance to its invitation, and to find
 /// the last `seats` an app sent.
@@ -217,23 +218,21 @@ pub async fn read(
     };
     out.seats.extend(paid);
     // The success events are read only for an app that sends team data.
-    let successes = map
+    let successes: Vec<&str> = map
         .map(|m| {
             m.features
                 .iter()
                 .filter_map(|x| x.success.as_deref())
-                .map(lit)
-                .collect::<Result<Vec<_>>>()
+                .collect()
         })
-        .transpose()?
         .unwrap_or_default();
     if !out.is_empty() && !successes.is_empty() {
         let reached = format!(
             "SELECT account, count(DISTINCT distinct_id) AS n FROM events \
              WHERE {w30} AND account IS NOT NULL AND account <> '' AND {USER} \
-             AND event IN ({list}) GROUP BY account",
+             AND {success} GROUP BY account",
             w30 = f.clause_at(DAYS, now)?,
-            list = successes.join(", "),
+            success = among("event", successes)?,
         );
         out.reached = Some(
             q.sql(project, &reached)

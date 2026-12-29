@@ -19,6 +19,8 @@ pub struct MaintenanceRow {
     pub components: String,
     /// What is done.
     pub text: String,
+    /// It went out on the alert channels.
+    pub announced: bool,
 }
 
 /// The card.
@@ -50,7 +52,7 @@ pub fn maintenance_card(project: &str, v: &MaintenanceView) -> Markup {
                             } }
                             td.small { (r.when) " · " (r.length) }
                             td.small { (r.components) }
-                            td.small { (r.text) }
+                            td.small { (r.text) @if r.announced { span.muted { " · announced" } } }
                             td { @if v.admin && r.state != "ended" {
                                 div.row-actions {
                                     form method="post" action={ (base) "/" (r.id) "/extend" } {

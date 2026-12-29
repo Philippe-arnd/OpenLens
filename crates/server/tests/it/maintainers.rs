@@ -50,7 +50,13 @@ async fn an_app_maintainer_connects_their_agent_then_creates_their_app() {
         .find(|t| t.label == "mia")
         .unwrap();
     assert_eq!(t.scope, "write");
-    assert!(t.owner.as_deref().is_some_and(|o| o.starts_with("mia")));
+    let hers = h
+        .state
+        .meta
+        .user_by_email(&format!("mia{}example.com", '\u{40}'))
+        .unwrap()
+        .unwrap();
+    assert_eq!(t.owner, Some(hers.id));
     assert_eq!(
         t.projects.as_deref(),
         Some(&[][..]),

@@ -35,7 +35,7 @@ export declare function drawEvents(prev: Draw | undefined, sid: string, rate: nu
  * Every other event is never sampled. */
 export declare function sample(event: string, props: Record<string, unknown>, d: Draw): Record<string, unknown> | null;
 /** A rate from the server: a number from 0 to 1, else unknown. */
-export declare function validRate(v: unknown): number | undefined;
+export declare function validRate(v: unknown, or?: number): number | undefined;
 /** A buffered recorder event and its size in characters. */
 export interface Item {
     e: unknown;

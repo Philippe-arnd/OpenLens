@@ -231,3 +231,64 @@ async fn deleting_an_announcement_needs_its_confirmation() {
     let (_, l) = call(&h, "GET", LIST, "adm_test", serde_json::Value::Null).await;
     assert!(!listed(&l), "the confirmed delete deletes it");
 }
+
+/// The start and the end of a deploy are typed in one's own time: `?tz=`
+/// gives the zone, for an announcement as for a maintenance window.
+#[tokio::test]
+async fn a_planned_time_is_read_in_the_zone_of_the_request() {
+    const WINDOWS: &str = "/api/projects/default/maintenance";
+    const AHEAD: i64 = 14 * 3600;
+    let h = harness();
+    let day = chrono::Utc::now() + chrono::Duration::days(3);
+    let at = |time: &str| day.format(&format!("%Y-%m-%d {time}")).to_string();
+    let utc = day
+        .date_naive()
+        .and_hms_opt(12, 0, 0)
+        .unwrap()
+        .and_utc()
+        .timestamp();
+    let window = serde_json::json!({"text": "Deploying",
+        "start": at("12:00"), "end": at("13:00")});
+    // A window has no title, and a field it does not know is refused.
+    let mut announced = window.clone();
+    announced["title"] = "Deploying".into();
+    let zone = "?tz=Pacific/Kiritimati";
+    for (uri, deploy, change, start, end) in [
+        (LIST, announced, "", "starts_at", "ends_at"),
+        (WINDOWS, window, "/extend", "start", "end"),
+    ] {
+        let (s, a) = call(&h, "POST", uri, "adm_test", deploy.clone()).await;
+        assert_eq!(s, StatusCode::CREATED, "{a}");
+        assert_eq!(a[start], utc, "without a zone: UTC");
+        let (s, a) = call(
+            &h,
+            "POST",
+            &format!("{uri}{zone}"),
+            "adm_test",
+            deploy.clone(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{a}");
+        assert_eq!(a[start], utc - AHEAD);
+        assert_eq!(a[end], utc + 3600 - AHEAD);
+        let one = format!("{uri}/{}{change}", a["id"]);
+        let later = serde_json::json!({"end": at("14:00")});
+        let method = if change.is_empty() { "PATCH" } else { "POST" };
+        let (s, a) = call(
+            &h,
+            method,
+            &format!("{one}{zone}"),
+            "adm_test",
+            later.clone(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{a}");
+        assert_eq!(a[end], utc + 2 * 3600 - AHEAD);
+        // Read in UTC, the time would be hours away from the one meant.
+        for (method, uri, body) in [("POST", uri, &deploy), (method, one.as_str(), &later)] {
+            let uri = format!("{uri}?tz=Paris");
+            let (s, a) = call(&h, method, &uri, "adm_test", body.clone()).await;
+            assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{a}");
+        }
+    }
+}

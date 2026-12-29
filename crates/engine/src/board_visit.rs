@@ -61,7 +61,7 @@ impl Item {
 /// [`MAX_KEYS`]: [`keys`] stores these and [`compare`] reads these, so an
 /// item past the cap is neither stored nor new.
 fn shown(b: &Board) -> Vec<Item> {
-    let releases = b.releases.iter().map(|r| Item {
+    let releases = b.newest_releases.iter().map(|r| Item {
         kind: 'r',
         key: format!("release:{}", r.release),
         label: r.release.clone(),
@@ -196,16 +196,16 @@ pub fn dismiss(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ReleaseRow;
+    use crate::ReleaseMarker;
     use crate::findings::tests::on_release;
 
     fn board(releases: &[&str]) -> Board {
         Board {
-            releases: releases
+            newest_releases: releases
                 .iter()
-                .map(|r| ReleaseRow {
+                .map(|r| ReleaseMarker {
                     release: (*r).into(),
-                    ..ReleaseRow::default()
+                    ..ReleaseMarker::default()
                 })
                 .collect(),
             ..Board::default()

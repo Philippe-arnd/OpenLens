@@ -12,7 +12,7 @@ use super::views::{as_value, board_of, insights};
 use super::{Access, Caller, Command, Error, Host};
 use crate::candidates::{Candidate, Compared, Pick, pick};
 use crate::insights::found::{KINDS, PEOPLE};
-use crate::{Board, Filters};
+use crate::{Filters, FullBoard};
 
 /// The comparisons of `kind` ([`KINDS`]) on `subject`, over the default
 /// windows of production, the least likely by chance first: `b` is its
@@ -20,7 +20,7 @@ use crate::{Board, Filters};
 pub(super) async fn on<H: Host>(
     host: &H,
     p: &Project,
-    b: &Board,
+    b: &FullBoard,
     (kind, subject): (&str, &str),
 ) -> Result<Vec<Candidate>, Error> {
     let f = Filters::default();
@@ -64,7 +64,7 @@ impl Command for Insights {
         input.pick.check(&KINDS).map_err(Error::Invalid)?;
         let (p, mut b) = board_of(host, &input.project, &input.filters).await?;
         let mut v = insights(&as_value(&b)?);
-        let board = std::mem::take(&mut b.compared);
+        let mut all = std::mem::take(&mut b.detail.compared);
         let f = &input.filters;
         // A recording and a route know no role, and a route's weeks span
         // the releases: read only when the filter would not lie.
@@ -92,16 +92,15 @@ impl Command for Insights {
         // Those three are extra: one that cannot be read is said, and
         // takes nothing down.
         let mut unavailable: Vec<String> = Vec::new();
-        let mut list: Vec<Candidate> = board.list;
         for (what, read) in [("frictions", frictions), ("routes", routes)] {
             match read {
-                Ok(more) => list.extend(more),
+                Ok(more) => all.add(more),
                 Err(e) => unavailable.push(format!("{what}: {e}")),
             }
         }
         let ready = match unhappy {
             Ok((more, ready)) => {
-                list.extend(more);
+                all.add(more);
                 Some(ready)
             }
             Err(e) => {
@@ -111,10 +110,8 @@ impl Command for Insights {
         };
         // One or two people are not two groups (#1002, D-160).
         if v["audience"] == "solo" {
-            list.retain(|c| !PEOPLE.contains(&c.kind));
+            all.leave_out(&PEOPLE);
         }
-        let mut all = Compared::of(list);
-        all.not_kept += board.not_kept;
         let listed = as_value(&pick(all, &input.pick))?;
         if let (Some(out), Some(listed)) = (v.as_object_mut(), listed.as_object()) {
             // `filters` are the limits applied, under their own name.

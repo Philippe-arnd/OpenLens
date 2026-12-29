@@ -558,6 +558,8 @@ pub(crate) struct Last {
     time: u64,
     count: u64,
     sum: f64,
+    min: f64,
+    max: f64,
     buckets: Vec<u64>,
     layout: u64,
 }
@@ -568,6 +570,8 @@ impl Last {
             time: s.time,
             count: s.count,
             sum: s.sum,
+            min: s.min,
+            max: s.max,
             buckets: s.buckets.clone(),
             layout: s.layout,
         }
@@ -611,18 +615,49 @@ fn step(old: Option<&Last>, s: &Sample, horizon: u64) -> Step {
 /// when nothing happened in between.
 fn since(s: &Sample, prev: &Last) -> Option<Sample> {
     let count = s.count.checked_sub(prev.count).filter(|c| *c > 0)?;
+    let sum = (s.sum - prev.sum).max(0.0);
+    let buckets: Vec<u64> = s
+        .buckets
+        .iter()
+        .zip(&prev.buckets)
+        .map(|(a, b)| a.saturating_sub(*b))
+        .collect();
+    let (min, max) = extremes(s, prev, &buckets, sum / count as f64);
     Some(Sample {
         start: prev.time,
         count,
-        sum: (s.sum - prev.sum).max(0.0),
-        buckets: s
-            .buckets
-            .iter()
-            .zip(&prev.buckets)
-            .map(|(a, b)| a.saturating_sub(*b))
-            .collect(),
+        sum,
+        min,
+        max,
+        buckets,
         ..s.clone()
     })
+}
+
+/// The shortest and longest duration of a difference. A cumulative point's
+/// own cover the whole series: one that moved since the last point was
+/// reached in between, otherwise it is estimated from the `buckets` that
+/// changed (never below their `mean`, never beyond the series').
+fn extremes(s: &Sample, prev: &Last, buckets: &[u64], mean: f64) -> (f64, f64) {
+    let max = if s.max > prev.max {
+        s.max
+    } else if buckets.is_empty() || s.bounds.is_empty() {
+        mean.min(s.max)
+    } else {
+        estimated_max(buckets, &s.bounds).max(mean).min(s.max)
+    };
+    let min = if s.min < prev.min {
+        s.min
+    } else {
+        // The lower bound of the first bucket that changed.
+        buckets
+            .iter()
+            .position(|n| *n > 0)
+            .and_then(|i| s.bounds.get(i.checked_sub(1)?).copied())
+            .unwrap_or(0.0)
+            .max(s.min)
+    };
+    (min.min(max), max)
 }
 
 /// How to put a series back as it was if the write fails.

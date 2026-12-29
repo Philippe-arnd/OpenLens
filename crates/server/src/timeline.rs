@@ -14,6 +14,16 @@ use crate::AppState;
 use crate::auth;
 use crate::web::html_page;
 
+/// The audit entries shown, each worded in [`collect`].
+const CHANGES: [&str; 6] = [
+    "flag.save",
+    "flag.delete",
+    "survey.save",
+    "survey.delete",
+    "feature_map.save",
+    "goal.set",
+];
+
 /// Everything that happened since `days` ago, newest first.
 pub(crate) fn collect(
     state: &AppState,
@@ -44,8 +54,10 @@ pub(crate) fn collect(
             });
         }
     }
-    for (at, actor, _, action, detail) in
-        state.meta.project_audit(project, since).unwrap_or_default()
+    for (at, actor, _, action, detail) in state
+        .meta
+        .project_audit_of(project, since, &CHANGES)
+        .unwrap_or_default()
     {
         let text = match action.as_str() {
             "flag.save" => format!("Flag {detail} changed"),
@@ -133,7 +145,7 @@ pub(crate) async fn page(
         crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
             .await
             .map(|b| {
-                b.releases
+                b.newest_releases
                     .iter()
                     .map(|r| (r.release.clone(), r.first_seen.clone()))
                     .collect()

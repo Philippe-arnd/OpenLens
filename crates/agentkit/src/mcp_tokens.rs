@@ -86,9 +86,18 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
             send(c, "GET", &path, None)
         }
         "create_token" => required(args, "scope").and_then(|scope| {
+            // No list means every project: a list that cannot be read is
+            // refused, never left out.
+            let projects = args.get("projects").filter(|p| !p.is_null());
+            if projects.is_some_and(|p| {
+                p.as_array()
+                    .is_none_or(|a| a.iter().any(|x| !x.is_string()))
+            }) {
+                return Err("projects must be an array of project ids. No token was made".into());
+            }
             let body = json!({
                 "scope": scope,
-                "projects": args.get("projects").filter(|p| p.is_array()),
+                "projects": projects,
                 "label": s(args, "label").unwrap_or_default(),
                 "owner": s(args, "owner"),
             });

@@ -1,8 +1,23 @@
-//! Feature maps, flags, surveys and role counts. Moved out of lib.rs as is (#307).
+//! Settings saved together, feature maps, flags, surveys and role counts. Moved out of lib.rs as is (#307).
 
 use super::*;
 
 impl Meta {
+    /// Store several settings, all of them or none.
+    pub fn set_settings(&self, values: &[(&str, &str)]) -> Result<()> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            for (key, value) in values {
+                tx.execute(
+                    "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![key, value],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
     /// Store a new version of a project's feature map; returns the version.
     /// An identical map is not stored again (same version returned).
     pub fn save_feature_map(&self, project: &str, yaml: &str) -> Result<i64> {
@@ -91,8 +106,19 @@ impl Meta {
         })
     }
 
-    /// Record an import chunk by content hash. Returns false when the same
-    /// chunk was already imported (so re-running a backfill is a no-op).
+    /// Whether an import chunk, by content hash, was already imported.
+    pub fn was_imported(&self, project: &str, sha: &str) -> Result<bool> {
+        self.read(|c| {
+            Ok(
+                c.prepare_cached("SELECT 1 FROM imports WHERE project = ?1 AND sha = ?2")?
+                    .exists(params![project, sha])?,
+            )
+        })
+    }
+
+    /// Record an import chunk by content hash, once its events are stored,
+    /// so that sending it again is refused as done. Returns false when it
+    /// was recorded before.
     pub fn record_import(&self, project: &str, sha: &str, rows: i64) -> Result<bool> {
         self.with(|c| {
             let n = c.execute(
@@ -100,18 +126,6 @@ impl Meta {
                 params![project, sha, rows, Utc::now().to_rfc3339()],
             )?;
             Ok(n == 1)
-        })
-    }
-
-    /// Take back an import chunk that could not be stored, so that sending
-    /// it again imports it instead of being refused as done.
-    pub fn forget_import(&self, project: &str, sha: &str) -> Result<()> {
-        self.with(|c| {
-            c.execute(
-                "DELETE FROM imports WHERE project = ?1 AND sha = ?2",
-                params![project, sha],
-            )?;
-            Ok(())
         })
     }
 

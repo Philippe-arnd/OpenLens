@@ -30,14 +30,14 @@ export interface Parked {
 const KEY = "openlens_unsent";
 /** Bytes a leaving page may still send, below the browsers' ~64 KB. */
 export const UNLOAD_BUDGET = 60_000;
-/** Most bytes kept for the next visit; the oldest go first. */
+/** Most bytes kept for the next visit. */
 export const PARK_CAP = 256_000;
 /** How long a parked request is worth sending. */
 export const PARK_TTL_MS = 24 * 3600 * 1000;
 
 /** Size in bytes on the wire (UTF-8), not in characters. */
 export function bytes(s: string): number {
-  return new TextEncoder().encode(s).length;
+  return new Blob([s]).size;
 }
 
 function read(store: Store, now: number): Parked[] {
@@ -46,25 +46,25 @@ function read(store: Store, now: number): Parked[] {
     if (!Array.isArray(list)) return [];
     return list.filter(
       (p: Parked) =>
-        p && typeof p.url === "string" && typeof p.body === "string" && typeof p.at === "number" && now - p.at < PARK_TTL_MS,
+        p && typeof p.url === "string" && typeof p.body === "string" && now - p.at < PARK_TTL_MS,
     );
   } catch {
     return [];
   }
 }
 
-/** Keep `item` for the next visit, within [`PARK_CAP`] bytes. */
+/** Keep `item` for the next visit, within [`PARK_CAP`] bytes: the chunks of
+ * a recording (`/r`) make room for the events, and the oldest go first. */
 export function park(store: Store, item: Parked): void {
+  if (bytes(item.body) > PARK_CAP) return;
   const list = read(store, item.at);
   list.push(item);
-  let total = list.reduce((n, p) => n + bytes(p.body), 0);
-  while (list.length && total > PARK_CAP) {
-    const old = list.shift();
-    if (old) total -= bytes(old.body);
+  while (bytes(list.map((p) => p.body).join("")) > PARK_CAP) {
+    const i = list.findIndex((p) => /\/r\?/.test(p.url));
+    list.splice(Math.max(i, 0), 1);
   }
   try {
-    if (list.length) store.setItem(KEY, JSON.stringify(list));
-    else store.removeItem(KEY);
+    store.setItem(KEY, JSON.stringify(list));
   } catch {
     // Storage full or blocked: nothing more can be done for this one.
   }
@@ -79,15 +79,6 @@ export function takeParked(store: Store, now: number): Parked[] {
     // ignore
   }
   return list;
-}
-
-/** Forget every parked request (consent withdrawn). */
-export function clearParked(store: Store): void {
-  try {
-    store.removeItem(KEY);
-  } catch {
-    // ignore
-  }
 }
 
 /** How a leaving page sends a request: with the budget it has left. */
@@ -114,16 +105,9 @@ export class UnloadBudget {
    * Returns how it went. */
   send(s: Sender, url: string, body: string): "sent" | "parked" | "dropped" {
     const n = bytes(body);
-    if (this.spent + n <= UNLOAD_BUDGET) {
-      if (s.beacon?.(url, body)) {
-        this.spent += n;
-        return "sent";
-      }
-      if (!s.beacon) {
-        this.spent += n;
-        s.keepalive(url, body);
-        return "sent";
-      }
+    if (this.spent + n <= UNLOAD_BUDGET && (s.beacon ? s.beacon(url, body) : (s.keepalive(url, body), true))) {
+      this.spent += n;
+      return "sent";
     }
     if (s.store) {
       park(s.store, { url, body, at: s.now() });

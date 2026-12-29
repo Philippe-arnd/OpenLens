@@ -453,7 +453,8 @@ pub struct CreateInput {
     #[serde(default)]
     pub incident: Option<i64>,
     /// When given, the first update's state (its text is the body, or
-    /// the title when the body is empty).
+    /// the title when the body is empty). *resolved* also resolves and
+    /// ends the announcement, as it does in `announcements.add_update`.
     #[serde(default)]
     pub state: Option<String>,
 }
@@ -488,6 +489,10 @@ pub fn new_fields(
             Some((check_state(s)?, text))
         }
         None => None,
+    };
+    let f = match &first {
+        Some((state, _)) => after_update(&f, state, now),
+        None => f,
     };
     Ok((f, first))
 }

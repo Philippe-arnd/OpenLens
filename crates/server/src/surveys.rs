@@ -121,7 +121,10 @@ async fn admin_put(
     let old = load(&state, &id).await.into_iter().find(|x| x.key == s.key);
     let s = s.held_off(old.as_ref());
     match save(&state, &id, &s).await {
-        Ok(()) => Json(json!({ "survey": s })).into_response(),
+        Ok(()) => {
+            crate::privacy::audit(&state, &headers, Some(&id), "survey.save", &s.key);
+            Json(json!({ "survey": s })).into_response()
+        }
         Err(e) => err(StatusCode::BAD_REQUEST, &e),
     }
 }
@@ -135,8 +138,12 @@ async fn admin_delete(
         return err(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
     let meta = state.meta.clone();
-    match tokio::task::spawn_blocking(move || meta.delete_survey(&id, &key)).await {
-        Ok(Ok(true)) => Json(json!({ "deleted": true })).into_response(),
+    let (p, k) = (id.clone(), key.clone());
+    match tokio::task::spawn_blocking(move || meta.delete_survey(&p, &k)).await {
+        Ok(Ok(true)) => {
+            crate::privacy::audit(&state, &headers, Some(&id), "survey.delete", &key);
+            Json(json!({ "deleted": true })).into_response()
+        }
         Ok(Ok(false)) => err(StatusCode::NOT_FOUND, "no such survey"),
         _ => err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -159,7 +166,9 @@ async fn page(
     };
     let (surveys, res) = (load(&state, &p.id).await, results(&state, &p.id).await);
     let sizes = crate::cohorts::sizes(&state, &p.id, &surveys).await;
-    let admin = auth::viewer(&state, &headers).is_some_and(|v| v.admin);
+    let viewer = auth::viewer(&state, &headers);
+    let admin = viewer.as_ref().is_some_and(|v| v.admin);
+    let may_change = viewer.is_some_and(|v| v.can_wire());
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
@@ -167,7 +176,7 @@ async fn page(
     };
     crate::web::html_page(
         StatusCode::OK,
-        openlens_ui::surveys(&info, &surveys, &res, &sizes, admin),
+        openlens_ui::surveys(&info, &surveys, &res, &sizes, admin, may_change),
     )
 }
 
@@ -204,6 +213,7 @@ async fn page_update(
     }
     match save(&state, &id, &s).await {
         Ok(()) => {
+            crate::privacy::audit(&state, &headers, Some(&id), "survey.save", &s.key);
             // Its cohort is read at once, not at the next pass.
             if s.target.is_some() {
                 crate::cohorts::refresh(&state, &id).await;

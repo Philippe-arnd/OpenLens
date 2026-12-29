@@ -7,10 +7,12 @@ use openlens_meta::Project;
 
 use super::super::Host;
 use super::Parts;
-use crate::Board;
+use crate::FullBoard;
+use crate::app_text::{code, inert, one_line};
 use crate::candidates::Candidate;
 use crate::insights::found::{KINDS, kind_of};
 use crate::outcomes::card_feature;
+use crate::release_git::segment;
 
 /// Numbers of one subject a ticket repeats at most (a feature is compared
 /// for each number of uses, an element for each kind of friction).
@@ -22,7 +24,7 @@ const LINES: usize = 6;
 pub(super) async fn draft<H: Host>(
     host: &H,
     p: &Project,
-    b: &Board,
+    b: &FullBoard,
     map: Option<&FeatureMap>,
     base: &str,
     subject: &str,
@@ -41,7 +43,7 @@ pub(super) async fn draft<H: Host>(
     let first = found.first().ok_or(
         "No comparison is made on this now. Read `insights` for those there are, or record a finding and draft it with kind `finding`.",
     )?;
-    let title = title(first);
+    let title = one_line(&title(first));
     let metric = metric(map, kind, about);
     let mut links = vec![
         format!("Focus board: {base}"),
@@ -57,14 +59,14 @@ pub(super) async fn draft<H: Host>(
     for id in found.iter().flat_map(|c| &c.sessions) {
         if !seen.contains(&id.as_str()) {
             seen.push(id);
-            links.push(format!("{what}: {base}/replays/{id}"));
+            links.push(format!("{what}: {base}/replays/{}", segment(id)));
         }
     }
     let mut evidence = vec![format!(
         "`insights` kind `{kind}`, subject {}",
-        serde_json::to_string(about).unwrap_or_default()
+        code(about, super::MAX_NAME)
     )];
-    evidence.extend(found.iter().take(LINES).map(Candidate::line));
+    evidence.extend(found.iter().take(LINES).map(|c| inert(&c.line())));
     let then = if metric.is_some() {
         "the metric below moves"
     } else {
@@ -73,7 +75,8 @@ pub(super) async fn draft<H: Host>(
     Ok((
         title.clone(),
         format!(
-            "{title}\n\nThese are two groups compared, not a cause: OpenLens concludes nothing from them."
+            "{}\n\nThese are two groups compared, not a cause: OpenLens concludes nothing from them.",
+            inert(&title)
         ),
         evidence,
         links,

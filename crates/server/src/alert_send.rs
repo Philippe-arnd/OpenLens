@@ -6,7 +6,8 @@
 //! A 5xx or no answer (a timeout, a refused connection) is tried again
 //! after 1 then 4 minutes (`RETRY_AFTER`), in the background; a 4xx is
 //! not. At most [`MAX_PENDING`] channels wait for a retry at once, and a
-//! restart drops the waiting retries (the log shows the last attempt).
+//! restart drops the waiting retries (the log shows the last attempt), as
+//! does the end of the incident for the message that announced it.
 //! No answer, error or log line carries a channel's target: only its
 //! masked form.
 
@@ -89,8 +90,36 @@ pub(crate) async fn send(c: AlertChannel, msg: Message) -> Attempt {
         })
 }
 
-/// Try again in the background, after each of `RETRY_AFTER`, while the
-/// failure is a 5xx or no answer and the channel still exists. Whether a
+/// Try again after each of `waits` (seconds), while the failure is a 5xx or
+/// no answer, the channel still exists and the message still holds: one
+/// that says a problem started is dropped once its incident is over, or it
+/// would arrive after the end and open it again.
+async fn try_again(state: &AppState, id: i64, msg: &Message, waits: [u64; 2]) {
+    let mut attempt = 1;
+    for wait in waits {
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        let over = !msg.resolved
+            && state
+                .meta
+                .incident_over(&msg.project, &msg.rule)
+                .unwrap_or(false);
+        if over {
+            break;
+        }
+        // Removed or changed meanwhile: its current target, or nothing.
+        let Some(now) = state.meta.alert_channel(id).ok().flatten() else {
+            break;
+        };
+        attempt += 1;
+        let got = send(now, msg.clone()).await;
+        ch::record(&state.meta, id, msg, attempt, &got);
+        if !got.transient() {
+            break;
+        }
+    }
+}
+
+/// [`try_again`] in the background, after each of `RETRY_AFTER`. Whether a
 /// retry was planned (not when [`MAX_PENDING`] already wait).
 fn retry(state: &AppState, c: &AlertChannel, msg: &Message) -> bool {
     if PENDING.fetch_add(1, Ordering::SeqCst) >= MAX_PENDING {
@@ -99,20 +128,7 @@ fn retry(state: &AppState, c: &AlertChannel, msg: &Message) -> bool {
     }
     let (state, id, msg) = (state.clone(), c.id, msg.clone());
     tokio::spawn(async move {
-        let mut attempt = 1;
-        for wait in RETRY_AFTER {
-            tokio::time::sleep(Duration::from_secs(wait)).await;
-            // Removed or changed meanwhile: its current target, or nothing.
-            let Some(now) = state.meta.alert_channel(id).ok().flatten() else {
-                break;
-            };
-            attempt += 1;
-            let got = send(now, msg.clone()).await;
-            ch::record(&state.meta, id, &msg, attempt, &got);
-            if !got.transient() {
-                break;
-            }
-        }
+        try_again(&state, id, &msg, RETRY_AFTER).await;
         PENDING.fetch_sub(1, Ordering::SeqCst);
     });
     true
@@ -139,4 +155,68 @@ pub(crate) async fn deliver(state: &AppState, msg: &Message) -> Vec<Delivery> {
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_retry_never_announces_an_incident_that_is_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let (writer, _) =
+            openlens_storage::Writer::open(dir.path(), openlens_storage::FlushPolicy::default())
+                .unwrap();
+        let state = AppState {
+            meta: Arc::new(openlens_meta::Meta::in_memory().unwrap()),
+            writer: Arc::new(Mutex::new(writer)),
+            query: openlens_query::QueryEngine::new(dir.path(), openlens_query::Limits::default()),
+            data_dir: dir.path().to_path_buf(),
+            admin_token_hash: "x".into(),
+            session_key: "k".into(),
+            boards: Default::default(),
+            flushing: Default::default(),
+            metrics: Default::default(),
+            disk_space: crate::disk_space,
+            session_gen: Default::default(),
+            caches: Default::default(),
+        };
+        let m = &state.meta;
+        let project = m.create_project("shop", None).unwrap().id;
+        // A private address: refused without a request, so always no answer.
+        let id = m
+            .add_alert_channel(&AlertChannel {
+                id: 0,
+                project: project.clone(),
+                kind: ch::WEBHOOK.into(),
+                target: "https://127.0.0.1/hook".into(),
+                label: String::new(),
+                created_at: 0,
+                config: String::new(),
+            })
+            .unwrap();
+        let msg = |rule: &str, resolved| Message {
+            project: project.clone(),
+            title: "shop".into(),
+            rule: rule.into(),
+            resolved,
+            ..Message::default()
+        };
+        let tries = || m.alert_deliveries(id).unwrap().len();
+        let down = m.start_incident(&project, "down", 100, "HTTP 503").unwrap();
+        try_again(&state, id, &msg("down", false), [0, 0]).await;
+        assert_eq!(tries(), 2, "still down: tried again");
+        m.end_incident(down, 200).unwrap();
+        try_again(&state, id, &msg("down", false), [0, 0]).await;
+        assert_eq!(tries(), 2, "over: not announced any more");
+        try_again(&state, id, &msg("down", true), [0, 0]).await;
+        assert_eq!(tries(), 4, "its end still is");
+        // A new error is announced and closed at once.
+        let new = m.start_incident(&project, "rule:a:b", 300, "boom").unwrap();
+        m.end_incident(new, 300).unwrap();
+        try_again(&state, id, &msg("rule:a:b", false), [0, 0]).await;
+        assert_eq!(tries(), 6);
+    }
 }

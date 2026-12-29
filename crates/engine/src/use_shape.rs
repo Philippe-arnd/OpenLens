@@ -187,7 +187,9 @@ pub async fn read(
                 release: None,
                 ..f.clone()
             };
-            let r = rhythm::read(q, project, map, &all, false).await?;
+            // With the features when the whole shape is asked for: the page
+            // that shows both then reads it once.
+            let r = rhythm::read(q, project, map, &all, ask.groups).await?;
             let from = if r.windows.learnt {
                 "rhythm"
             } else {
@@ -275,7 +277,7 @@ pub async fn read(
     // events are gone, whatever their rollups.
     let gone = if account.is_some() || (whole && ask.accounts) {
         let from = (now - chrono::Duration::days(back)).date_naive();
-        crate::unavailable::days(q, project, from, &[&[]], now).await?
+        crate::unavailable::days(q, project, from, &[], &[], now).await?
     } else {
         Vec::new()
     };
