@@ -417,7 +417,12 @@ pub(super) async fn welcome_create(
                     ..crate::setup::AgentView::default()
                 },
             };
-            let r = crate::setup::render(&state, &headers, &page).await;
+            // The account just made is the instance's first admin.
+            let caller = openlens_engine::commands::Caller {
+                admin: true,
+                ..openlens_engine::commands::Caller::default()
+            };
+            let r = crate::setup::render(&state, &headers, &caller, &page).await;
             crate::users::with_session(&state, &headers, &id, r)
         }
         Err(m) => failed("email", &m),

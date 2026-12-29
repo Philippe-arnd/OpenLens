@@ -223,7 +223,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/approvals",
         "write",
-        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`, `orders.set`, `tickets.target`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
+        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set` with a token for every project, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`, `orders.set`, `tickets.target`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
     ),
     (
         "POST",
@@ -770,7 +770,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/setup",
         "read",
-        "`setup.status` (#779), what the MCP tool `onboarding` returns: the Get started `steps` (`account`, `agent`, `first_app`, `wired`), each project's one checklist (`projects`, for the projects the token may see, #799: each step with `by` `agent` or `human`, `required`, `done`; `?project=` adds that project's `map_coverage`, a percentage, and `map_warnings`), `watch_url` (the *Setup progress* page to send the user to), `agent_active`, the `next` step (null once an app is wired) and `suggestions`, the features not on yet, each with `needs_operator` when it sends messages outside, makes something public or needs a secret, and `waiting_on_human`, the approval requests waiting for a person (`waiting_unread`: the projects whose requests could not be read now).",
+        "`setup.status` (#779), what the MCP tool `onboarding` returns: the Get started `steps` (`account`, `agent`, `first_app`, `wired`; whose account it is and which agent called are said to the admin token only), each project's one checklist (`projects`, for the projects the token may see, #799: each step with `by` `agent` or `human`, `required`, `done`; `?project=` adds that project's `map_coverage`, a percentage, and `map_warnings`), `watch_url` (the *Setup progress* page to send the user to), `agent_active`, the `next` step (null once an app is wired) and `suggestions`, the features not on yet, each with `needs_operator` when it sends messages outside, makes something public or needs a secret, and `waiting_on_human`, the approval requests waiting for a person (`waiting_unread`: the projects whose requests could not be read now).",
     ),
     (
         "GET",

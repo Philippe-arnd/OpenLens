@@ -44,21 +44,27 @@ pub(crate) fn shown_to(v: &Viewer) -> bool {
     v.admin && v.projects.is_none()
 }
 
-/// The setup's state; `None` when the store cannot be read (the card is
-/// then left out, never shown wrong).
-pub(crate) async fn status(state: &AppState) -> Option<Status> {
-    Get::run(state, &Caller::default(), StatusInput::default())
-        .await
-        .ok()
+/// The person as the caller of `setup.status`: what it says of the
+/// instance's account and tokens is an admin of every project's.
+pub(crate) fn asked_by(v: &Viewer) -> Caller {
+    Caller {
+        admin: shown_to(v),
+        projects: v.projects.clone(),
+        ..Caller::default()
+    }
+}
+
+/// The setup's state for `caller`; `None` when the store cannot be read
+/// (the card is then left out, never shown wrong).
+pub(crate) async fn status(state: &AppState, caller: &Caller) -> Option<Status> {
+    Get::run(state, caller, StatusInput::default()).await.ok()
 }
 
 /// The setup's state for `viewer`, while it is not done: what the compact
 /// line shows.
 pub(crate) async fn pending_for(state: &AppState, viewer: Option<&Viewer>) -> Option<Status> {
-    if !viewer.is_some_and(shown_to) {
-        return None;
-    }
-    status(state).await.filter(|s| !s.complete())
+    let caller = asked_by(viewer.filter(|v| shown_to(v))?);
+    status(state, &caller).await.filter(|s| !s.complete())
 }
 
 /// `GET /api/setup` (#779): any token; a token limited to some projects
@@ -187,7 +193,7 @@ async fn page(
     if viewer.maintainer || !viewer.admin {
         return crate::maintainers::page(&state, &viewer).await;
     }
-    match status(&state).await {
+    match status(&state, &asked_by(&viewer)).await {
         Some(s) => html_page(StatusCode::OK, openlens_ui::get_started_page(&s)),
         None => unavailable(),
     }
@@ -208,8 +214,13 @@ pub(crate) struct AgentView<'a> {
 /// (#799): the agent step's `done` decides the connected screen, and while
 /// a token waits for its first call the page refreshes itself (a
 /// `Refresh` header, as the board jobs do; no JavaScript, rule 12).
-pub(crate) async fn render(state: &AppState, headers: &HeaderMap, v: &AgentView<'_>) -> Response {
-    let Some(s) = status(state).await else {
+pub(crate) async fn render(
+    state: &AppState,
+    headers: &HeaderMap,
+    caller: &Caller,
+    v: &AgentView<'_>,
+) -> Response {
+    let Some(s) = status(state, caller).await else {
         return unavailable();
     };
     let agent = s.steps.iter().find(|st| st.key == "agent");
@@ -292,7 +303,7 @@ async fn agent_page(
     if !viewer.admin {
         return not_for_you();
     }
-    render(&state, &headers, &view).await
+    render(&state, &headers, &asked_by(&viewer), &view).await
 }
 
 #[derive(Deserialize)]
@@ -351,7 +362,8 @@ pub(crate) async fn create_agent_token(
 }
 
 /// `POST /setup/agent`: another agent token, shown once. An App
-/// maintainer's is theirs, limited to their projects (#841, #844).
+/// maintainer's is theirs, limited to their projects (#841, #844); an
+/// admin's reaches the projects the admin does.
 async fn agent_create(
     crate::access::Signed(viewer): crate::access::Signed,
     State(state): State<AppState>,
@@ -364,7 +376,7 @@ async fn agent_create(
             Some(viewer.projects.clone().unwrap_or_default()),
         )
     } else if viewer.admin {
-        (None, None)
+        (None, viewer.projects.clone())
     } else {
         return not_for_you();
     };
@@ -381,6 +393,6 @@ async fn agent_create(
     if viewer.maintainer {
         render_for(&state, &headers, &viewer, &view).await
     } else {
-        render(&state, &headers, &view).await
+        render(&state, &headers, &asked_by(&viewer), &view).await
     }
 }
