@@ -17,7 +17,7 @@
 //! it for active time and the session digest (#961), never its text. Ids are restricted to a safe alphabet, so they can be
 //! used as path components, and every size is bounded.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -534,18 +534,19 @@ fn cache_active(path: &Path, limit: u64) -> Result<(u64, u64)> {
     Ok((secs, read))
 }
 
-/// Delete every recording of one person (#230), `ids` being theirs and the
-/// anonymous ones linked to it. Returns how many.
+/// Delete the recordings of `people` (#230), each with the moment
+/// (microseconds since the Unix epoch, UTC) before which theirs go, by when
+/// a recording started: `i64::MAX` for all of them (D-301). Returns how many.
 ///
 /// # Errors
 /// When the recordings cannot be listed, or one of them cannot be looked at
 /// or deleted: some of the person's may be left, so they are not erased.
 /// The others are deleted all the same.
-pub fn erase(root: &Path, project: &str, ids: &HashSet<String>) -> Result<usize> {
+pub fn erase(root: &Path, project: &str, people: &HashMap<String, i64>) -> Result<usize> {
     let mut erased = 0;
     let mut failed = None;
     for (session, path) in sessions(&project_dir(root, project)?)? {
-        match erase_one(&session, &path, ids) {
+        match erase_one(&session, &path, people) {
             Ok(true) => erased += 1,
             Ok(false) => {}
             Err(e) if gone(&e) => {}
@@ -557,8 +558,9 @@ pub fn erase(root: &Path, project: &str, ids: &HashSet<String>) -> Result<usize>
     failed.map_or(Ok(erased), Err)
 }
 
-/// Delete the recording at `path` if its owner is among `ids`.
-fn erase_one(session: &str, path: &Path, ids: &HashSet<String>) -> Result<bool> {
+/// Delete the recording at `path` if its owner is among `people` and it
+/// started before their moment.
+fn erase_one(session: &str, path: &Path, people: &HashMap<String, i64>) -> Result<bool> {
     let raw = match fs::read(path.join("info.json")) {
         Ok(raw) => raw,
         Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -573,7 +575,9 @@ fn erase_one(session: &str, path: &Path, ids: &HashSet<String>) -> Result<bool> 
     };
     let info: Info =
         serde_json::from_slice(&raw).map_err(|_| Error::UnknownOwner(session.to_owned()))?;
-    let theirs = ids.contains(&info.distinct_id);
+    let theirs = people
+        .get(&info.distinct_id)
+        .is_some_and(|until| info.started.timestamp_micros() < *until);
     if theirs {
         fs::remove_dir_all(path)?;
     }
@@ -589,6 +593,21 @@ fn has_leftovers(dir: &Path) -> Result<bool> {
         }
     }
     Ok(false)
+}
+
+/// When the oldest event of a chunk happened (milliseconds since the Unix
+/// epoch), or `None` when none of them says.
+pub fn oldest(chunk: &str) -> Option<i64> {
+    let mut oldest: Option<i64> = None;
+    each_event(chunk.as_bytes(), |raw| {
+        if let Ok(Head {
+            timestamp: Some(t), ..
+        }) = serde_json::from_str::<Head>(raw)
+        {
+            oldest = Some(oldest.map_or(t, |o| o.min(t)));
+        }
+    });
+    oldest
 }
 
 /// Days a recording is kept after its last chunk. Fixed by design (D-015):

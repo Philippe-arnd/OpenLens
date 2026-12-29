@@ -122,7 +122,6 @@ pub fn outdated(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
     use std::sync::Arc;
 
     use arrow::array::{ArrayRef, Int64Array, StringArray, new_null_array};
@@ -285,7 +284,7 @@ mod tests {
         let tables = BY_MAP.map(|name| (name, mark(of_bob(name, Some(4)), Some(4))));
         assert!(write(root, "p", d, generation(), &tables).unwrap());
         assert_eq!(forget_starts(root, "p", day("2025-01-01")).unwrap(), 1);
-        let ids: HashSet<String> = ["bob".to_owned()].into();
+        let ids = crate::People::from([("bob".to_owned(), i64::MAX)]);
         assert_eq!(erase(root, "p", &ids).unwrap(), 1);
         // They had bob's rows only: nothing but the mark is left to say it.
         let tables = day_dir(root, "p", d).unwrap();

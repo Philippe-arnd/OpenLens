@@ -71,8 +71,16 @@ pub(crate) async fn ingest(
         Err(resp) => return *resp,
     };
     // Forgotten people stay forgotten: their recordings are dropped too
-    // (#230, review of v0.3.0).
-    match state.meta.is_forgotten(&project.id, &chunk.distinct_id) {
+    // (#230, review of v0.3.0). Someone who withdrew has theirs back once
+    // they accepted again: a chunk goes by its oldest event (D-301).
+    let from = openlens_replay::oldest(chunk.events.get()).map_or_else(
+        || chrono::Utc::now().timestamp_micros(),
+        |ms| ms.saturating_mul(1_000),
+    );
+    let forgotten = state
+        .meta
+        .is_forgotten_at(&project.id, &chunk.distinct_id, from);
+    match forgotten {
         Ok(false) => {}
         Ok(true) => return StatusCode::OK.into_response(),
         // Not known: refused, and sent again later, rather than stored.

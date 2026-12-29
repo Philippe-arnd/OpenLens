@@ -14,6 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
+use openlens_meta::Forgotten;
 
 use crate::s3::{self, Config, MARK, SENT};
 
@@ -399,12 +400,9 @@ fn offload_day(
     Ok(unchanged)
 }
 
-/// Everyone ever forgotten in `project`.
-fn forgotten(meta: &openlens_meta::Meta, project: &str) -> Result<HashSet<String>, String> {
-    let ids = meta
-        .forgotten_since(project, 0)
-        .map_err(|e| e.to_string())?;
-    Ok(ids.into_iter().collect())
+/// Everyone ever forgotten in `project`, each up to their moment (D-301).
+fn forgotten(meta: &openlens_meta::Meta, project: &str) -> Result<Forgotten, String> {
+    meta.forgotten_since(project, 0).map_err(|e| e.to_string())
 }
 
 fn remove_if_there(file: &Path) -> Result<(), String> {
@@ -490,7 +488,7 @@ pub(crate) fn run(cfg: &Config, root: &Path, meta: &openlens_meta::Meta) -> bool
         let ids = meta
             .forgotten_since(&p.id, since)
             .map_err(|e| e.to_string());
-        if !ids.as_ref().is_ok_and(Vec::is_empty) {
+        if !ids.as_ref().is_ok_and(Forgotten::is_empty) {
             hold.insert(p.id.clone());
         }
         match erase_forgotten(cfg, root, meta, &p.id, ids, now.timestamp()) {
@@ -540,7 +538,7 @@ fn erase_forgotten(
     root: &Path,
     meta: &openlens_meta::Meta,
     project: &str,
-    ids: Result<Vec<String>, String>,
+    ids: Result<Forgotten, String>,
     now: i64,
 ) -> Result<usize, String> {
     let n = if ids?.is_empty() {
@@ -692,15 +690,6 @@ fn agrees(
 fn bring_back(
     cfg: &Config,
     root: &Path,
-    project: &str,
-    day: NaiveDate,
-) -> Result<Vec<(String, u64)>, String> {
-    let there = s3::objects(cfg, &rel(project, day))?;
-    agrees(root, project, day, &there)?;
-    fetch(cfg, root, project, day, &there)?;
-    Ok(there)
-}
-
 /// Bring a cold day back to the disk, one row per event and without `ids`,
 /// everyone forgotten in the project. Its marker goes: the next copy sends
 /// what changed. Returns the events erased.
@@ -709,7 +698,7 @@ fn restore(
     root: &Path,
     project: &str,
     day: NaiveDate,
-    ids: &HashSet<String>,
+    ids: &Forgotten,
 ) -> Result<usize, String> {
     let there = bring_back(cfg, root, project, day)?;
     let n = openlens_storage::erase_day(root, project, day, ids).map_err(|e| e.to_string())?;
@@ -771,7 +760,7 @@ pub(crate) fn erase(
     cfg: &Config,
     root: &Path,
     project: &str,
-    ids: &HashSet<String>,
+    ids: &Forgotten,
 ) -> Result<usize, String> {
     let (mut removed, mut failed) = (0, None);
     for (p, day) in authoritative_cold_days(cfg, root)? {
@@ -801,7 +790,7 @@ fn rewrite(
     root: &Path,
     project: &str,
     day: NaiveDate,
-    ids: &HashSet<String>,
+    ids: &Forgotten,
 ) -> Result<usize, Failed> {
     let base = rel(project, day);
     let dir = root.join(&base);

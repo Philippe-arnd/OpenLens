@@ -253,6 +253,9 @@ pub struct Caches {
     /// Held while an export's rows are in memory, until they are sent: one
     /// export at a time ([`crate::api::export_turn`]).
     pub(crate) exports: std::sync::Arc<tokio::sync::Mutex<()>>,
+    /// Held by the erasure of a person that runs: one at a time, each reads
+    /// every day of its project ([`crate::privacy`]).
+    pub(crate) erasures: std::sync::Arc<tokio::sync::Mutex<()>>,
     /// The MCP messages being answered now, at most
     /// [`crate::mcp_http::MAX_CALLS`].
     pub(crate) mcp_calls: std::sync::Arc<tokio::sync::Semaphore>,
@@ -313,6 +316,7 @@ impl Default for Caches {
             handbook: Bounded::new(1_000, 60 * MIN),
             handbook_reading: Bounded::new(1_000, 30 * MIN),
             exports: std::sync::Arc::default(),
+            erasures: std::sync::Arc::default(),
             mcp_calls: std::sync::Arc::new(tokio::sync::Semaphore::new(crate::mcp_http::MAX_CALLS)),
             imported: Bounded::new(10_000, 60 * MIN),
         }

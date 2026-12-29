@@ -1,7 +1,6 @@
 //! The compaction pass: what rewrites the files of every project (the
 //! compaction itself, erasures done again, retention).
 
-use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use openlens_storage::rollup;
@@ -52,13 +51,12 @@ fn one(state: &AppState, id: &str) {
         .forgotten_since(id, now.timestamp() - 2 * 86400)
         .unwrap_or_default();
     if !recent.is_empty() {
-        let ids: HashSet<String> = recent.into_iter().collect();
         // It moves with all that is taken, also when that stops half-way.
         let before = rollup::generation();
-        if let Err(err) = openlens_storage::erase(&state.data_dir, id, &ids) {
+        if let Err(err) = openlens_storage::erase(&state.data_dir, id, &recent) {
             tracing::warn!(project = id, %err, "erasure re-apply failed");
         }
-        if let Err(err) = openlens_replay::erase(&state.data_dir, id, &ids) {
+        if let Err(err) = openlens_replay::erase(&state.data_dir, id, &recent) {
             tracing::warn!(project = id, %err, "erasure of recordings re-apply failed");
         }
         if rollup::generation() != before {
@@ -143,7 +141,7 @@ mod tests {
             .insert(project.clone(), (1, "1 user".into()));
         let (st, id) = (state.clone(), project.clone());
         let done = tokio::task::spawn_blocking(move || {
-            crate::privacy::forget_blocking(&st, &id, "u1", Vec::new())
+            crate::privacy::forget_blocking(&st, &id, "u1", Vec::new(), openlens_meta::FOR_EVER)
         });
         assert!(done.await.unwrap().is_err(), "it says so");
         assert!(state.caches.ask_briefs.get(&project).is_none());

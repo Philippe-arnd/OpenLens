@@ -13,7 +13,6 @@
 //! that person's rows in every per-person table ([`PERSON_TABLES`]); the
 //! other tables keep only counts, with no one in them.
 
-use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,7 +23,9 @@ use arrow::datatypes::{DataType, Field, Schema, SchemaRef, TimeUnit};
 use chrono::{DateTime, NaiveDate, Utc};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
-use crate::{EVENT_RETENTION_DAYS, Result, project_dir, sync_dir, valid_project, write_parquet_as};
+use crate::{
+    EVENT_RETENTION_DAYS, People, Result, project_dir, sync_dir, valid_project, write_parquet_as,
+};
 
 mod late;
 mod made_with;
@@ -468,22 +469,28 @@ pub(crate) fn forget_day(root: &Path, project: &str, day: NaiveDate) -> Result<(
     Ok(())
 }
 
-/// Remove `ids` from the project's rollups. A day that still has its
+/// Remove `people` from the project's rollups. A day that still has its
 /// events is deleted, to be rolled up again from them; an older day keeps
-/// its rollup without those people's rows in [`PERSON_TABLES`]. Returns
-/// the days changed. The caller holds the maintenance lock.
-pub(crate) fn erase(root: &Path, project: &str, ids: &HashSet<String>) -> Result<usize> {
+/// its rollup without those people's rows in [`PERSON_TABLES`]. Only the
+/// days that ended before someone's moment ([`People`]) are looked at: on a
+/// later one, a table is made again when an event leaves it
+/// ([`forget_day`]). Returns the days changed. The caller holds the
+/// maintenance lock.
+pub(crate) fn erase(root: &Path, project: &str, people: &People) -> Result<usize> {
     let dir = rollups_dir(root, project)?;
-    if ids.is_empty() || !dir.is_dir() {
+    if people.is_empty() || !dir.is_dir() {
         return Ok(0);
     }
     let events = project_dir(root, project)?;
     let mut changed = 0;
     for entry in fs::read_dir(&dir)? {
         let day = entry?.path();
+        let ended = crate::segments::day_of(&day)
+            .and_then(|d| d.succ_opt()?.and_hms_opt(0, 0, 0))
+            .map_or(i64::MIN, |t| t.and_utc().timestamp_micros());
         let mut trimmed = Vec::new();
         for name in PERSON_TABLES {
-            if let Some(t) = without(&day, name, ids)? {
+            if let Some(t) = without(&day, name, people, ended)? {
                 trimmed.push(t);
             }
         }
@@ -573,12 +580,14 @@ fn replace(day: &Path, name: &str, batch: &RecordBatch) -> Result<()> {
 /// someone else (D-268).
 const IDS: [&str; 2] = ["person", "first_id"];
 
-/// The table `name` of a day's directory without the rows of `ids`, or
-/// `None` when it holds none of them (or does not exist).
+/// The table `name` of a day's directory without the rows of the `people`
+/// whose moment is not before `ended`, the end of that day, or `None` when it
+/// holds none of them (or does not exist).
 fn without(
     day: &Path,
     name: &'static str,
-    ids: &HashSet<String>,
+    people: &People,
+    ended: i64,
 ) -> Result<Option<(&'static str, RecordBatch)>> {
     let file = day.join(format!("{name}.parquet"));
     if schema_of(name).is_none() || !file.is_file() {
@@ -601,7 +610,8 @@ fn without(
             .iter()
             .filter_map(|name| b.column_by_name(name)?.as_any().downcast_ref())
             .collect();
-        let gone_in = |i| of.iter().any(|c| c.is_valid(i) && ids.contains(c.value(i)));
+        let erased = |id: &str| people.get(id).is_some_and(|until| ended <= *until);
+        let gone_in = |i| of.iter().any(|c| c.is_valid(i) && erased(c.value(i)));
         let keep: BooleanArray = (0..b.num_rows()).map(|i| Some(!gone_in(i))).collect();
         gone += b.num_rows() - keep.true_count();
         kept.push(arrow::compute::filter_record_batch(&b, &keep)?);
@@ -715,7 +725,7 @@ mod tests {
             let tables = all(Some(batch(&["bob", "ann"])));
             assert!(write(root, "p", day(d), generation(), &tables).unwrap());
         }
-        let ids: HashSet<String> = ["bob".to_owned()].into();
+        let ids = People::from([("bob".to_owned(), i64::MAX)]);
         let before = generation();
         assert_eq!(erase(root, "p", &ids).unwrap(), 2);
         assert_ne!(generation(), before, "a query may have read the old table");
@@ -790,7 +800,7 @@ mod tests {
         for d in [bobs, anns] {
             assert!(write(root, "p", d, generation(), &counts).unwrap());
         }
-        let ids: HashSet<String> = ["bob".to_owned()].into();
+        let ids = People::from([("bob".to_owned(), i64::MAX)]);
         assert_eq!(crate::erase(root, "p", &ids).unwrap(), 2);
         let lacks_counts = |d| lacking(root, "p", d).contains(&"metric_q");
         assert!(lacks_counts(bobs), "they counted bob's event");
@@ -822,7 +832,7 @@ mod tests {
         let old = day("2026-01-01");
         let tables = [("session_day", sessions)];
         assert!(write(root, "p", old, generation(), &tables).unwrap());
-        let ids: HashSet<String> = ["zoe".to_owned(), "anon".to_owned()].into();
+        let ids = People::from(["zoe", "anon"].map(|id| (id.to_owned(), i64::MAX)));
         assert_eq!(erase(root, "p", &ids).unwrap(), 1);
         let file = day_dir(root, "p", old).unwrap().join("session_day.parquet");
         let left: Vec<String> =
@@ -885,7 +895,7 @@ mod tests {
         let now = "2026-01-10T12:00:00Z".parse().unwrap();
         assert_eq!(missing(root, "p", now).unwrap(), [day("2026-01-02")]);
         // The 1st is past retention: erasing bob trims its old file.
-        let ids: HashSet<String> = ["bob".to_owned()].into();
+        let ids = People::from([("bob".to_owned(), i64::MAX)]);
         assert_eq!(erase(root, "p", &ids).unwrap(), 2);
         let file = rollups_dir(root, "p")
             .unwrap()

@@ -80,9 +80,9 @@ fn the_list_sorts_and_filters_on_active_time() {
     };
     assert_eq!(ids(over_a_minute), ["busy"]);
 }
-/// The ids of one person, as [`erase`] takes them.
-fn ids(ids: &[&str]) -> HashSet<String> {
-    ids.iter().map(|id| (*id).to_owned()).collect()
+/// The ids of one person who left, as [`erase`] takes them.
+fn ids(ids: &[&str]) -> HashMap<String, i64> {
+    ids.iter().map(|id| ((*id).to_owned(), i64::MAX)).collect()
 }
 
 fn raw(s: &str) -> Box<RawValue> {
@@ -286,6 +286,27 @@ fn a_deletion_that_stopped_at_its_last_file_is_finished() {
     assert_eq!(erase(d.path(), "p", &ids(&["ann"])).unwrap(), 0);
     assert!(!dir.exists());
     assert!(new.exists());
+}
+
+#[test]
+fn a_withdrawal_deletes_the_recordings_started_before_it() {
+    let d = tempfile::tempdir().unwrap();
+    let now = Utc::now();
+    let later = now + chrono::Duration::seconds(5);
+    append(d.path(), "p", "before", "ann", 0, &raw("[]"), now).unwrap();
+    append(d.path(), "p", "after", "ann", 0, &raw("[]"), later).unwrap();
+    let people = HashMap::from([("ann".to_owned(), later.timestamp_micros())]);
+    assert_eq!(erase(d.path(), "p", &people).unwrap(), 1);
+    assert!(!exists(d.path(), "p", "before"));
+    assert!(exists(d.path(), "p", "after"));
+}
+
+#[test]
+fn the_oldest_event_of_a_chunk_is_found() {
+    let chunk = r#"[{"type":4,"timestamp":30},{"timestamp":7},{"t":1},3,{"timestamp":"x"}]"#;
+    assert_eq!(oldest(chunk), Some(7));
+    assert_eq!(oldest("[]"), None);
+    assert_eq!(oldest(r#"{"timestamp":1}"#), None);
 }
 
 /// The two first chunks of a recording come at the same instant: both are

@@ -230,19 +230,22 @@ pub(crate) fn client_ip(peer: &Peer, headers: &HeaderMap) -> Option<String> {
     }
 }
 
-/// Take the events of forgotten people out of `events` (#230). An error
-/// when `forgotten` cannot say: the batch is refused then, and sent again
-/// later, rather than stored.
+/// Take the events of forgotten people out of `events` (#230): `forgotten`
+/// says it of a project, a person and the time of an event (microseconds
+/// since the Unix epoch, UTC). An error when it cannot say: the batch is
+/// refused then, and sent again later, rather than stored.
 fn drop_forgotten(
     events: &mut Vec<openlens_event::Event>,
-    forgotten: impl Fn(&str, &str) -> Result<bool, openlens_meta::MetaError>,
+    forgotten: impl Fn(&str, &str, i64) -> Result<bool, openlens_meta::MetaError>,
 ) -> Result<(), String> {
     let mut failed = None;
-    events.retain(|e| match forgotten(&e.project, &e.distinct_id) {
-        Ok(yes) => !yes,
-        Err(err) => {
-            failed = Some(err.to_string());
-            false
+    events.retain(|e| {
+        match forgotten(&e.project, &e.distinct_id, e.timestamp.timestamp_micros()) {
+            Ok(yes) => !yes,
+            Err(err) => {
+                failed = Some(err.to_string());
+                false
+            }
         }
     });
     failed.map_or(Ok(()), Err)
@@ -507,7 +510,7 @@ pub(crate) async fn capture(
     let stored = tokio::task::spawn_blocking(move || -> Result<usize, String> {
         // Forgotten people stay forgotten (#230): a metadata read, so off
         // the async workers (#676).
-        drop_forgotten(&mut events, |p, id| st.meta.is_forgotten(p, id))?;
+        drop_forgotten(&mut events, |p, id, at| st.meta.is_forgotten_at(p, id, at))?;
         let accepted = events.len();
         Metrics::add(&m.events_accepted, accepted as u64);
         // Automatic release names from the build fingerprint (#495).
@@ -624,9 +627,9 @@ mod tests {
         let mut events = openlens_event::normalize_batch("p", batch, chrono::Utc::now())
             .unwrap()
             .events;
-        super::drop_forgotten(&mut events, |_, id| Ok(id == "ana")).unwrap();
+        super::drop_forgotten(&mut events, |_, id, _| Ok(id == "ana")).unwrap();
         assert_eq!(events.len(), 1);
-        let down = |_: &str, _: &str| Err(openlens_meta::MetaError::Invalid("down"));
+        let down = |_: &str, _: &str, _: i64| Err(openlens_meta::MetaError::Invalid("down"));
         assert!(super::drop_forgotten(&mut events, down).is_err());
     }
 

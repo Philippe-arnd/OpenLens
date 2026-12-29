@@ -2,12 +2,12 @@
 //! the same, whatever the size of the file and whatever stops the rewrite.
 
 use super::*;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
 use arrow::array::{Array, BooleanArray, RecordBatch, StringArray};
-use openlens_storage::erase;
+use openlens_storage::{People, erase};
 use parquet::arrow::ArrowWriter;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::file::properties::WriterProperties;
@@ -21,8 +21,8 @@ fn day(root: &Path) -> PathBuf {
 }
 
 /// Whom the tests erase.
-fn gone() -> HashSet<String> {
-    HashSet::from(["gone".to_owned()])
+fn gone() -> People {
+    People::from([("gone".to_owned(), i64::MAX)])
 }
 
 /// Everything in the day's directory, hidden files too.
@@ -158,6 +158,64 @@ fn a_rewrite_that_fails_leaves_the_day_as_it_was() {
     let before = contents(root);
     assert!(erase(root, "p", &gone()).is_err());
     assert!(contents(root) == before);
+}
+
+/// Someone who withdrew is erased up to that moment, by the clock of their
+/// device and by the server's; what they do after they accepted again stays
+/// (D-301).
+#[test]
+fn a_withdrawal_erases_what_came_before_it_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let moment = Utc.with_ymd_and_hms(2026, 11, 20, 9, 0, 0).unwrap();
+    let at = |sent: i64, received: i64| {
+        let mut e = ev("p", moment + Duration::seconds(sent));
+        e.received_at = moment + Duration::seconds(received);
+        e.distinct_id = "gone".into();
+        e
+    };
+    let mut other = at(-60, -60);
+    other.distinct_id = "stays".into();
+    let (mut w, _) = Writer::open(root, FlushPolicy::default()).unwrap();
+    w.append(&[
+        at(-60, -60),
+        // Sent before, received after: it waited on the device.
+        at(-1, 30),
+        // A clock ahead of the server's.
+        at(10, -5),
+        at(0, 0),
+        at(60, 61),
+        other,
+    ])
+    .unwrap();
+    w.flush().unwrap();
+    let people = People::from([("gone".to_owned(), moment.timestamp_micros())]);
+    assert_eq!(erase(root, "p", &people).unwrap(), 3);
+    assert_eq!(count_rows(root, "p").unwrap(), 3);
+    assert_eq!(erase(root, "p", &people).unwrap(), 0);
+}
+
+/// One day that cannot be read does not keep someone in the others.
+#[test]
+fn a_damaged_day_does_not_stop_the_erasure_of_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (mut w, _) = Writer::open(root, FlushPolicy::default()).unwrap();
+    let days: Vec<Event> = (1..=6)
+        .map(|d| {
+            let mut e = ev("p", Utc.with_ymd_and_hms(2026, 11, d, 9, 0, 0).unwrap());
+            e.distinct_id = "gone".into();
+            e
+        })
+        .collect();
+    w.append(&days).unwrap();
+    w.flush().unwrap();
+    let damaged = root.join("events/project=p/date=2026-11-03/damaged.parquet");
+    fs::write(&damaged, b"not a table").unwrap();
+    assert!(erase(root, "p", &gone()).is_err());
+    fs::remove_file(&damaged).unwrap();
+    // The file next to the damaged one may have been looked at first or not.
+    assert!(count_rows(root, "p").unwrap() <= 1);
 }
 
 /// What a crash cut short holds people's rows, and an erasure looks into

@@ -399,7 +399,7 @@ fn old_days_move_to_s3_only_when_verified_and_stay_erasable() {
     );
 
     // Erasing bob reaches the cold day, which goes back to S3 without him.
-    let ids: HashSet<String> = ["bob".to_owned()].into();
+    let ids = Forgotten::from([("bob".to_owned(), i64::MAX)]);
     assert_eq!(erase(&cfg, root, "p", &ids).unwrap(), 1);
     assert!(!old_dir.exists());
     restore_project(&cfg, root, &meta, "p").unwrap();
@@ -495,7 +495,7 @@ impl Tier {
         restore_project(&self.cfg, self.root(), &self.meta, "p")
     }
     fn erase(&self, who: &str) -> Result<usize, String> {
-        let ids: HashSet<String> = [who.to_owned()].into();
+        let ids = Forgotten::from([(who.to_owned(), i64::MAX)]);
         erase(&self.cfg, self.root(), "p", &ids)
     }
     /// The bucket refuses to delete, or does not any more.
@@ -586,7 +586,7 @@ fn a_file_replaced_on_the_disk_leaves_s3_and_nothing_else_does() {
 
     let now = t.today.and_hms_opt(12, 0, 0).unwrap().and_utc();
     openlens_storage::compact(t.root(), "p", now).unwrap();
-    let ids: HashSet<String> = ["bob".to_owned()].into();
+    let ids = Forgotten::from([("bob".to_owned(), i64::MAX)]);
     openlens_storage::erase(t.root(), "p", &ids).unwrap();
     t.sync().unwrap();
     let mut want = on_disk(t.root(), day);
@@ -692,7 +692,7 @@ fn two_versions(t: &Tier, day: NaiveDate) -> String {
     let key = format!("prod/{}/{}", rel("p", day), s3::name_of(&first));
     let body = fs::read(&first).unwrap();
     t.store.lock().unwrap().insert(key, body);
-    let ids: HashSet<String> = ["bob".to_owned()].into();
+    let ids = Forgotten::from([("bob".to_owned(), i64::MAX)]);
     openlens_storage::erase_day(t.root(), "p", day, &ids).unwrap();
     s3::name_of(&first)
 }
@@ -764,7 +764,7 @@ fn an_unreadable_list_of_forgotten_people_leaves_the_erasure_to_do() {
     let t = Tier::new();
     let done = || t.meta.project_setting("p", DONE).unwrap();
     let run = |ids, now| erase_forgotten(&t.cfg, t.root(), &t.meta, "p", ids, now);
-    run(Ok(Vec::new()), 10).unwrap();
+    run(Ok(Forgotten::new()), 10).unwrap();
     assert_eq!(done().as_deref(), Some("10"));
     assert!(run(Err("busy".into()), 20).is_err());
     assert_eq!(done().as_deref(), Some("10"));
