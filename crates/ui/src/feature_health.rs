@@ -262,7 +262,8 @@ pub(crate) fn people_and_changes(pid: &str, h: &FeatureHealth, ctx: &FeatureCont
             }
             div.card.mini {
                 h2 { "Changes" }
-                @if ctx.touched_by.is_empty() && ctx.flags.is_empty() {
+                @if let Some(x) = crate::feature_page::unread(ctx, "flags") { (x) }
+                @else if ctx.touched_by.is_empty() && ctx.flags.is_empty() {
                     p.empty-line { "No release known to have touched its code, and no flag on while it was used, in the last 30 days." }
                 } @else {
                     p.lbl {

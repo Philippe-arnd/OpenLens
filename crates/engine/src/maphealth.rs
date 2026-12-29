@@ -222,6 +222,9 @@ pub struct MapHealth {
     /// more sessions, or more addresses, than one read returns.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub partial: Vec<String>,
+    /// What could not be read, and why: its lists are empty for that reason.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<UnreadPart>,
     /// Days of the 60 read that count nobody (#489, D-070), oldest first.
     pub unavailable_days: Vec<String>,
     /// The events the map declares, with what arrived in 30 days (#1079,
@@ -295,6 +298,8 @@ pub struct Usage {
     pub areas: HashMap<String, i64>,
     /// What was read in part, in words (#1184).
     pub partial: Vec<String>,
+    /// What could not be read.
+    pub unread: Vec<UnreadPart>,
     /// What each session did with the features (#283).
     pub sessions: crate::mapsessions::Sessions,
     /// The relations' counts (#483); `None`: taken from `sessions`.
@@ -576,6 +581,7 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
     };
     (out.audience, out.audience_note) = (u.audience, u.audience.note());
     out.partial.clone_from(&u.partial);
+    out.unread.clone_from(&u.unread);
     crate::audience::hide(u.audience, &mut out.relations);
     // One or two people are not a way to cut a feature (#1002, D-160).
     if !u.audience.is_solo() {
@@ -941,14 +947,18 @@ async fn measure(
         days.unavailable(q, project),
         crate::audience::read(q, project, chrono::Utc::now())
     );
-    let (sessions, partial) = s?;
+    // Three parts of it, on every session or address of the app: without
+    // one of them, the others still answer.
+    let (sessions, partial) = unread::take(&mut u.unread, "candidates", s)?;
+    let drift = unread::take(&mut u.unread, "drift", d)?;
+    let relations = unread::take(&mut u.unread, "relations", rel)?;
     if partial {
         u.partial.push(format!(
             "`candidates` are measured on {} sessions of the last 30 days, not all of them: one read does not return more",
             sessions.len()
         ));
     }
-    (u.sessions, u.drift, u.relations, u.audience) = (sessions, d?, Some(rel?), who?);
+    (u.sessions, u.drift, u.relations, u.audience) = (sessions, drift, Some(relations), who?);
     if u.drift.paths.len() >= crate::drift::MAX_PATHS {
         u.partial.push(format!(
             "`drift` counts the {} addresses used most in the current release, not all of them",
@@ -963,7 +973,11 @@ async fn measure(
 }
 
 pub use crate::inforce::FeatureRelease;
-pub use context::{FeatureContext, FeatureError, FeatureFlag, FeatureSession, feature_context};
+pub use context::{
+    FeatureContext, FeatureError, FeatureFlag, FeatureSession, PARTS, feature_context,
+    feature_context_of,
+};
+pub use unread::UnreadPart;
 
 /// One feature's clicks that fell back to it from the route (#988): all of
 /// them, by author label, and those with no label.
@@ -979,3 +993,4 @@ mod context;
 mod shared;
 #[cfg(test)]
 mod tests;
+mod unread;

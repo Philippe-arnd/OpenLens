@@ -12,6 +12,9 @@
 //! - **Signed up**: visitors (anonymous ids) linked to a user whose signup
 //!   (#707) falls in the window. The rate, signed up ÷ visitors, is a
 //!   lower bound: a signup on another device leaves no link.
+//! - With anonymous users, the visitors are those of an average day (D-322),
+//!   as every number of people: a visitor counts on each day they start a
+//!   session. The rate is then made from the days, not from their average.
 //!
 //! A closed day comes from its `session_day` rows, which keep the stored id
 //! each session started with and its first page view (#1207, D-268). The other
@@ -33,12 +36,17 @@ pub struct VisitorRow {
     pub value: String,
     /// Anonymous sessions that started there.
     pub sessions: i64,
-    /// Distinct anonymous visitors among them.
+    /// Distinct anonymous visitors among them; with anonymous users, those of
+    /// an average day.
     pub visitors: i64,
     /// Sessions with at most one interaction.
     pub bounces: i64,
     /// Visitors linked to an account created in the window.
     pub signed_up: i64,
+    /// With anonymous users only: `signed_up` ÷ the visitors of all the days,
+    /// each counted once a day, before `visitors` is their average.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signup_rate: Option<f64>,
 }
 
 impl VisitorRow {
@@ -51,7 +59,8 @@ impl VisitorRow {
     /// Signed up ÷ visitors (a lower bound).
     #[must_use]
     pub fn signup_rate(&self) -> f64 {
-        self.signed_up as f64 / self.visitors.max(1) as f64
+        self.signup_rate
+            .unwrap_or_else(|| self.signed_up as f64 / self.visitors.max(1) as f64)
     }
 }
 
@@ -124,6 +133,14 @@ pub(crate) async fn visitors(
     } else {
         String::new()
     };
+    // With anonymous users, a visitor counts once a day: the one their session
+    // started on.
+    let daily = q.daily(project).await?.of_all();
+    let (began, visitor) = if daily.on() {
+        (", min(ts) AS began", "on_day(anon.distinct_id, anon.began)")
+    } else {
+        ("", "anon.distinct_id")
+    };
     // Sessions read on the stored ids (`raw_events`): a linked anonymous
     // id is still anonymous there. Landings read on the board's source,
     // for the typed landing facts; a session id is the same on both. A
@@ -160,14 +177,14 @@ pub(crate) async fn visitors(
         "WITH {closed}ses AS (SELECT session_id, \
                first_value(distinct_id ORDER BY ts, \
                  CASE WHEN {USER} THEN 1 ELSE 0 END, distinct_id) AS distinct_id, \
-               sum(n) AS n FROM ({started}) AS s GROUP BY session_id), \
+               sum(n) AS n{began} FROM ({started}) AS s GROUP BY session_id), \
          anon AS (SELECT * FROM ses WHERE NOT {USER}), \
          land AS (SELECT session_id, first_value(entry ORDER BY ts) AS entry, \
                first_value(ch ORDER BY ts) AS ch FROM ({landed}) AS l GROUP BY session_id), \
          acc AS (SELECT a.anon FROM person_aliases a JOIN persons p ON p.person = a.person \
                WHERE COALESCE(p.signed_up, p.first_seen) >= {start}{until}), \
          v AS (SELECT coalesce(land.entry, '(none)') AS entry, coalesce(land.ch, '(none)') AS ch, \
-               anon.distinct_id AS visitor, anon.n AS n, acc.anon AS signed_up \
+               {visitor} AS visitor, anon.n AS n, acc.anon AS signed_up \
                FROM anon JOIN land ON land.session_id = anon.session_id \
                LEFT JOIN acc ON acc.anon = anon.distinct_id) \
          SELECT entry, ch, count(*) AS sessions, count(DISTINCT visitor) AS visitors, \
@@ -182,12 +199,15 @@ pub(crate) async fn visitors(
     let read = |column: &str| -> Vec<VisitorRow> {
         rows.iter()
             .filter_map(|r| {
+                let (visitors, signed_up) = (int(r, "visitors"), int(r, "signed_up"));
+                let rate = || signed_up as f64 / visitors.max(1) as f64;
                 Some(VisitorRow {
                     value: text(r, column)?,
                     sessions: int(r, "sessions"),
-                    visitors: int(r, "visitors"),
+                    visitors: span.mean(daily, visitors),
                     bounces: int(r, "bounces"),
-                    signed_up: int(r, "signed_up"),
+                    signed_up,
+                    signup_rate: daily.on().then(rate),
                 })
             })
             .collect()

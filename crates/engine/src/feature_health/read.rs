@@ -1,12 +1,14 @@
-//! The measures of a feature's health (#1062, D-169), read from the
-//! events: its pages, who used it, its tasks, the errors on its pages,
-//! its use per role and the speed of its pages (main content shown with
-//! the cause of a slow one, and the response to a click). Every query
-//! runs over [`crate::source`] with the filters' parameters.
+//! The measures of a feature's health (#1062, D-169): its pages, who used
+//! it, its tasks, the errors on its pages, its use per role and the speed
+//! of its pages (main content shown with the cause of a slow one, and the
+//! response to a click). Its people and its sessions come from the daily
+//! tables for the closed days that have them ([`MapDays`]); everything
+//! else runs over [`crate::source`], with the filters' parameters.
 
 use std::collections::BTreeMap;
 
 use chrono::Utc;
+use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde_json::{Map, Value};
 
@@ -14,16 +16,12 @@ use super::{
     Completion, DAYS, Errors, MAX_PAGES, MAX_ROLES, PageHealth, RoleUse, SlowCause, Use, rate,
     slow_cause,
 };
+use crate::mapdays::MapDays;
 use crate::maphealth::ROUTE_SQL;
-use crate::population::{people_days, user_days};
+use crate::population::user_days;
 use crate::ttfb::{Sample, TtfbBreakdown};
 use crate::vital_parts::PHASES;
 use crate::{Filters, Result, Span, USER, float, int, text};
-
-/// The instant that splits the window from the one before.
-fn cut() -> String {
-    crate::before(Utc::now(), DAYS * 86_400)
-}
 
 /// `pages` as a SQL list of literals; none when empty.
 fn list(pages: &[String]) -> Result<Option<String>> {
@@ -73,63 +71,93 @@ pub(crate) async fn pages(
         .collect())
 }
 
+/// The only row of `sql`; nothing in it when there is none.
+async fn first(q: &QueryEngine, project: &str, sql: &str) -> Result<Map<String, Value>> {
+    let rows = q.sql(project, sql).await?.rows;
+    Ok(rows.into_iter().next().unwrap_or_default())
+}
+
 /// `n` out of `of`; none out of nobody.
 fn part_of(n: i64, of: i64) -> Option<f64> {
     (of > 0).then_some(n as f64 / of as f64)
 }
 
 /// Its users and those of the app, and who reached `success`, now and
-/// before ([`USER`], #1167); its uses, visitors' included.
+/// before ([`USER`], #1167); its uses, visitors' included. The people of a
+/// closed day come from its daily table (`days`), like those of the map's
+/// health.
 pub(crate) async fn usage(
     q: &QueryEngine,
     project: &str,
-    src: &str,
+    m: &FeatureMap,
+    days: &MapDays,
     f: &Filters,
     key: &str,
     success: Option<&str>,
 ) -> Result<Use> {
     let q = q.with_params(&f.params()?);
-    let (w, k, cut) = (f.clause(2 * DAYS)?, crate::lit(key)?, cut());
-    let ok = match success {
-        Some(s) => crate::lit(s)?,
-        None => "NULL".to_owned(),
+    let k = crate::lit(key)?;
+    // One group per person (or per person and day, D-322) and window, then
+    // sums: the groups can go to disk, where the people of a count that is
+    // distinct stay in memory.
+    let used = format!(
+        "SELECT sum(CASE WHEN cur THEN came ELSE 0 END) AS active, \
+         sum(CASE WHEN cur THEN 0 ELSE came END) AS prev_active, \
+         sum(CASE WHEN cur THEN used ELSE 0 END) AS users, \
+         sum(CASE WHEN cur THEN 0 ELSE used END) AS prev_users, \
+         sum(CASE WHEN cur THEN uses ELSE 0 END) AS uses FROM \
+         (SELECT cur, max(CASE WHEN {USER} THEN 1 ELSE 0 END) AS came, \
+          max(CASE WHEN {USER} AND feature = {k} THEN 1 ELSE 0 END) AS used, \
+          sum(CASE WHEN feature = {k} THEN events ELSE 0 END) AS uses \
+          FROM {people} GROUP BY who, cur) p",
+        people = days.people(m, f)?,
+    );
+    // The files are sorted by event: the few of one name are quick to find.
+    let reached = match success {
+        Some(s) => {
+            let cut = days.cut();
+            Some(format!(
+                "SELECT {now} AS success, {prev} AS prev_success FROM {src} \
+                 WHERE {w} AND event = {ok}",
+                now = user_days("timestamp", &format!("timestamp >= {cut}")),
+                prev = user_days("timestamp", &format!("timestamp < {cut}")),
+                src = crate::source(Some(m)),
+                w = days.clause(f)?,
+                ok = crate::lit(s)?,
+            ))
+        }
+        None => None,
     };
+    let reached = async {
+        match &reached {
+            Some(sql) => first(&q, project, sql).await,
+            None => Ok(Map::new()),
+        }
+    };
+    let (row, reached) = futures::try_join!(first(&q, project, &used), reached)?;
+    // With anonymous users, the numbers shown are the average of the days,
+    // and a share is made from the days themselves (D-322).
+    let daily = q.daily(project).await?;
     let before = Span {
         start: 2 * DAYS * 86_400,
         end: DAYS * 86_400,
     };
-    let now = |and: &str| user_days("timestamp", &format!("timestamp >= {cut}{and}"));
-    let prev = |and: &str| user_days("timestamp", &format!("timestamp < {cut}{and}"));
-    let (used, reached) = (format!(" AND feature = {k}"), format!(" AND event = {ok}"));
-    let sql = format!(
-        "SELECT {active} AS active, {prev_active} AS prev_active, \
-         {users} AS users, {prev_users} AS prev_users, \
-         {success} AS success, {prev_success} AS prev_success, \
-         sum(CASE WHEN timestamp >= {cut} AND feature = {k} THEN 1 ELSE 0 END) AS uses \
-         FROM {src} WHERE {w}",
-        active = now(""),
-        prev_active = prev(""),
-        users = now(&used),
-        prev_users = prev(&used),
-        success = now(&reached),
-        prev_success = prev(&reached),
-    );
-    let r = q.sql(project, &sql).await?;
-    let row = r.rows.first().cloned().unwrap_or_default();
-    // With anonymous users, the numbers shown are the average of the days,
-    // and a share is made from the days themselves (D-322).
-    let daily = q.daily(project).await?;
-    let now = |n: &str| Span::days(DAYS).mean(daily, int(&row, n));
-    let prev = |n: &str| before.mean(daily, int(&row, n));
+    let now = |n: i64| Span::days(DAYS).mean(daily, n);
+    let prev = |n: i64| before.mean(daily, n);
+    let (users, active) = (int(&row, "users"), int(&row, "active"));
+    let (prev_users, prev_active) = (int(&row, "prev_users"), int(&row, "prev_active"));
     Ok(Use {
-        users: now("users"),
-        prev_users: prev("prev_users"),
-        active: now("active"),
-        prev_active: prev("prev_active"),
-        share: part_of(int(&row, "users"), int(&row, "active")),
-        prev_share: part_of(int(&row, "prev_users"), int(&row, "prev_active")),
+        users: now(users),
+        prev_users: prev(prev_users),
+        active: now(active),
+        prev_active: prev(prev_active),
+        share: part_of(users, active),
+        prev_share: part_of(prev_users, prev_active),
         uses: int(&row, "uses"),
-        success: success.map(|_| (now("success"), prev("prev_success"))),
+        success: success.map(|_| {
+            let (n, before) = (int(&reached, "success"), int(&reached, "prev_success"));
+            (now(n), prev(before))
+        }),
     })
 }
 
@@ -137,35 +165,39 @@ pub(crate) async fn usage(
 /// reached its success event `success` (a success event counts for the
 /// feature it resolves to), now and before. A session crossing the cut
 /// counts in both windows, as with the errors. One still open counts in
-/// none: its task may be completed yet (D-252).
+/// none: its task may be completed yet (D-252). The sessions of a closed
+/// day come from its daily table (`days`). Its `successes` count the
+/// success event of any feature, so this one is read from the events.
 pub(crate) async fn completion(
     q: &QueryEngine,
     project: &str,
-    src: &str,
+    m: &FeatureMap,
+    days: &MapDays,
     f: &Filters,
     key: &str,
     success: &str,
 ) -> Result<Completion> {
     let q = q.with_params(&f.params()?);
-    let (w, k, ok, cut) = (
-        f.clause(2 * DAYS)?,
-        crate::lit(key)?,
-        crate::lit(success)?,
-        cut(),
-    );
     let sql = format!(
         "SELECT sum(cur) AS sessions, sum(cur_ok) AS completed, \
          sum(prev) AS prev_sessions, sum(prev_ok) AS prev_completed FROM \
-         (SELECT max(CASE WHEN timestamp >= {cut} THEN 1 ELSE 0 END) AS cur, \
-          max(CASE WHEN timestamp >= {cut} AND event = {ok} THEN 1 ELSE 0 END) AS cur_ok, \
-          max(CASE WHEN timestamp < {cut} THEN 1 ELSE 0 END) AS prev, \
-          max(CASE WHEN timestamp < {cut} AND event = {ok} THEN 1 ELSE 0 END) AS prev_ok \
-          FROM {src} WHERE {w} AND feature = {k} AND session_id IS NOT NULL \
+         (SELECT max(cur) AS cur, max(prev) AS prev, max(cur_ok) AS cur_ok, max(prev_ok) AS prev_ok \
+          FROM (SELECT session_id, last_ts, CASE WHEN cur THEN 1 ELSE 0 END AS cur, \
+                 CASE WHEN cur THEN 0 ELSE 1 END AS prev, 0 AS cur_ok, 0 AS prev_ok FROM {sessions} \
+                UNION ALL SELECT session_id, timestamp AS last_ts, 0 AS cur, 0 AS prev, \
+                 CASE WHEN timestamp >= {cut} THEN 1 ELSE 0 END AS cur_ok, \
+                 CASE WHEN timestamp < {cut} THEN 1 ELSE 0 END AS prev_ok \
+                 FROM {src} WHERE {w} AND event = {ok} AND feature = {k} AND session_id IS NOT NULL) r \
           GROUP BY session_id HAVING {still} = 0) s",
-        still = crate::session_over::still("timestamp", Utc::now())
+        sessions = days.sessions_of(m, f, key)?,
+        cut = days.cut(),
+        src = crate::source(Some(m)),
+        w = days.clause(f)?,
+        ok = crate::lit(success)?,
+        k = crate::lit(key)?,
+        still = crate::session_over::still("last_ts", Utc::now())
     );
-    let r = q.sql(project, &sql).await?;
-    let row = r.rows.first().cloned().unwrap_or_default();
+    let row = first(&q, project, &sql).await?;
     Ok(Completion {
         sessions: int(&row, "sessions"),
         completed: int(&row, "completed"),
@@ -176,33 +208,36 @@ pub(crate) async fn completion(
 
 /// The sessions that used it, and those with an error on `pages`, its
 /// routes (or an error naming it), now and before. An error elsewhere in
-/// the session does not count: it is not the feature's.
+/// the session does not count: it is not the feature's. The sessions of a
+/// closed day come from its daily table (`days`), the errors from the
+/// events, which are sorted by name.
 pub(crate) async fn errors(
     q: &QueryEngine,
     project: &str,
-    src: &str,
+    m: &FeatureMap,
+    days: &MapDays,
     f: &Filters,
     key: &str,
     pages: &[String],
 ) -> Result<Errors> {
     let q = q.with_params(&f.params()?);
-    let (w, k, cut) = (f.clause(2 * DAYS)?, crate::lit(key)?, cut());
+    let (w, k, cut) = (days.clause(f)?, crate::lit(key)?, days.cut());
     let on = match list(pages)? {
         Some(l) => format!("(feature = {k} OR {ROUTE_SQL} IN ({l}))"),
         None => format!("feature = {k}"),
     };
-    let split = format!(
-        "max(CASE WHEN timestamp >= {cut} THEN 1 ELSE 0 END) AS cur, \
-         max(CASE WHEN timestamp < {cut} THEN 1 ELSE 0 END) AS prev"
-    );
     let sql = format!(
-        "WITH used AS (SELECT session_id, {split} FROM {src} WHERE {w} AND feature = {k} \
-           AND session_id IS NOT NULL GROUP BY session_id), \
-         bad AS (SELECT session_id, {split} FROM {src} WHERE {w} AND event = '$error' AND {on} \
+        "WITH used AS (SELECT session_id, max(CASE WHEN cur THEN 1 ELSE 0 END) AS cur, \
+           max(CASE WHEN cur THEN 0 ELSE 1 END) AS prev FROM {sessions} GROUP BY session_id), \
+         bad AS (SELECT session_id, max(CASE WHEN timestamp >= {cut} THEN 1 ELSE 0 END) AS cur, \
+           max(CASE WHEN timestamp < {cut} THEN 1 ELSE 0 END) AS prev \
+           FROM {src} WHERE {w} AND event = '$error' AND {on} \
            AND session_id IN (SELECT session_id FROM used) GROUP BY session_id) \
          SELECT u.s AS sessions, u.p AS prev_sessions, b.s AS errors, b.p AS prev_errors \
          FROM (SELECT sum(cur) AS s, sum(prev) AS p FROM used) u \
-         CROSS JOIN (SELECT sum(cur) AS s, sum(prev) AS p FROM bad) b"
+         CROSS JOIN (SELECT sum(cur) AS s, sum(prev) AS p FROM bad) b",
+        sessions = days.sessions_of(m, f, key)?,
+        src = crate::source(Some(m)),
     );
     let r = q.sql(project, &sql).await?;
     let row = r.rows.first().cloned().unwrap_or_default();
@@ -214,22 +249,24 @@ pub(crate) async fn errors(
     })
 }
 
-/// Per role: its users and those of the app, most users first.
+/// Per role: its users and those of the app, most users first, from the
+/// rows of [`usage`].
 pub(crate) async fn roles(
     q: &QueryEngine,
     project: &str,
-    src: &str,
+    m: &FeatureMap,
+    days: &MapDays,
     f: &Filters,
     key: &str,
 ) -> Result<Vec<RoleUse>> {
     let q = q.with_params(&f.params()?);
-    let (w, k) = (f.clause(DAYS)?, crate::lit(key)?);
     let sql = format!(
-        "SELECT role, {active} AS active, {users} AS users \
-         FROM {src} WHERE {w} AND {USER} AND role IS NOT NULL GROUP BY role \
+        "SELECT role, count(DISTINCT who) AS active, \
+         count(DISTINCT CASE WHEN feature = {k} THEN who END) AS users \
+         FROM {people} WHERE cur AND {USER} AND role IS NOT NULL GROUP BY role \
          ORDER BY users DESC, active DESC, role LIMIT {MAX_ROLES}",
-        active = people_days("timestamp"),
-        users = user_days("timestamp", &format!("feature = {k}")),
+        k = crate::lit(key)?,
+        people = days.people(m, f)?,
     );
     let rows = q.sql(project, &sql).await?.rows;
     let daily = q.daily(project).await?;

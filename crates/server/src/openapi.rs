@@ -740,7 +740,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/audience",
         "read",
-        "Devices, browsers, countries and languages of all visitors with a page view in the last 30 days, logged in or not (`all_visitors`), and how many of them are users (`users`).",
+        "Devices, browsers, countries and languages of all visitors with a page view in the last 30 days, logged in or not (`all_visitors`), and how many of them are users (`users`). `days`, when the app measures some users anonymously: the same counts with each person once a day, before the average; make shares from these.",
     ),
     (
         "GET",

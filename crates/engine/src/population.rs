@@ -137,6 +137,25 @@ impl Span {
     pub(crate) fn mean(self, daily: Daily, n: i64) -> i64 {
         daily.mean(n, self.start, self.end)
     }
+
+    /// The same average before it is rounded to whole people. A change, a
+    /// difference and a sum are made from it, never from [`Self::mean`].
+    pub(crate) fn average(self, daily: Daily, n: i64) -> f64 {
+        n as f64 / daily.days(self.start, self.end) as f64
+    }
+}
+
+/// The relative change from `before` to `now`, each a span and its people
+/// counted once a day, made from the averages before they are rounded: 10
+/// people a week then 11 are 1.43 and 1.57 a day, 10% more and not 1 against
+/// 2. None with nobody before, and without anonymous users: those numbers are
+/// not rounded.
+pub(crate) fn change(daily: Daily, now: (Span, i64), before: (Span, i64)) -> Option<f64> {
+    if !daily.on() || before.1 <= 0 {
+        return None;
+    }
+    let was = before.0.average(daily, before.1);
+    Some((now.0.average(daily, now.1) - was) / was)
 }
 
 impl Filters {
@@ -163,6 +182,17 @@ impl Filters {
             (*from, *to) = ((*from).min(today), today);
         }
         "UTC".clone_into(&mut self.tz);
+    }
+}
+
+/// A sum of averages as a number of people to show: rounded once, and at
+/// least 1 when somebody came.
+#[must_use]
+pub fn whole(people: f64) -> i64 {
+    if people > 0.0 {
+        (people.round() as i64).max(1)
+    } else {
+        0
     }
 }
 
@@ -238,7 +268,8 @@ impl Population {
 
 /// What a number of people is, with anonymous users: how a note starts.
 const A_DAY: &str = "Some users are measured anonymously, with a new id every day. A number of \
-                     people over several days is the average of its days (UTC).";
+                     people over several days is the average of its days (UTC), rounded to whole \
+                     people; shares and changes are worked out before the rounding.";
 
 impl Board {
     /// What a share link leaves out when [`Population::few`]. The page then
@@ -258,6 +289,7 @@ impl Board {
         self.mood = None;
         for row in self.visitors.iter_mut().flat_map(|v| &mut v.channels) {
             row.signed_up = 0;
+            row.signup_rate = None;
         }
         let d = &mut self.in_flight;
         let all = d.goals.len();

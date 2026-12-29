@@ -626,12 +626,15 @@ pub(crate) async fn board_of(
         if let Some((now_users, before_users, before_sessions)) = compared? {
             let n = |r: Option<&Map<String, Value>>| r.map_or(0, |r| int(r, "n"));
             active_days = n(now_users.rows.first());
+            let before_days = n(before_users.rows.first());
+            let (now, before) = ((w.current, active_days), (w.previous, before_days));
+            window.users_change = population::change(daily, now, before);
             window.current = Period {
                 users: w.current.mean(daily, active_days),
                 sessions: b.sessions.clone(),
             };
             window.previous = Period {
-                users: w.previous.mean(daily, n(before_users.rows.first())),
+                users: w.previous.mean(daily, before_days),
                 sessions: before_sessions
                     .rows
                     .first()

@@ -13,7 +13,7 @@ fn params(path: &str) -> Vec<Value> {
 }
 
 /// What every answer with numbers of people may have (D-322): said once.
-const POPULATION: &str = "An answer with numbers of people has `population` when the app measures some users anonymously: `people` (how many shared detailed usage over the last 30 days), `share_of_daily_users` (their share of the users of a day) and `note`, which says what each number counts. A number of people over several days is then the average of its days, but in a comparison (`evidence/compare`, `evidence/budget`, the measure of a ticket), which takes these users as other people every day.";
+const POPULATION: &str = "An answer with numbers of people has `population` when the app measures some users anonymously: `people` (how many shared detailed usage over the last 30 days), `share_of_daily_users` (their share of the users of a day) and `note`, which says what each number counts. A number of people over several days is then the average of its days, rounded to whole people, but in a comparison (`evidence/compare`, `evidence/budget`, the measure of a ticket), which takes these users as other people every day. Shares and changes are made before the rounding: take the ones an answer gives (`share`, `change`, `users_change`), not one worked out from two rounded numbers.";
 
 /// The OpenAPI 3.1 document of [`ROUTES`], relative to `/api/v1`.
 pub(crate) fn document() -> Value {

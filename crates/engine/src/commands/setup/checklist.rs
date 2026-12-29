@@ -421,6 +421,10 @@ pub async fn with_map_coverage<H: Host>(host: &H, s: &mut ProjectSetup) {
     let Ok(h) = crate::map_health(host.query(), &s.id, &m, &crate::Filters::default()).await else {
         return;
     };
+    // Without one of its parts, the warnings are not all counted.
+    if !h.unread.is_empty() {
+        return;
+    }
     // Rounded down: 99.6% is not all of them.
     s.map_coverage = Some((h.coverage.clamp(0.0, 1.0) * 100.0).floor() as u8);
     s.map_warnings = Some(h.warnings);

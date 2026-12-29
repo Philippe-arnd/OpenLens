@@ -126,10 +126,20 @@ pub(crate) fn judge(rule: &Rule, got: &Got, base: Option<&Got>) -> Check {
     // Only a level is compared with the rule's value itself.
     let level = matches!(rule.condition, Condition::Above | Condition::Below);
     let show = |v: f64| rule.measure.read(v, rule.value.filter(|_| level), subject);
+    // With anonymous users, a number of people is an average (D-322). It is
+    // shown, and compared with a level, as whole people; a change is made
+    // before that. Without them it is whole already.
+    let whole = |v: f64| {
+        if read::of_people(rule.measure) {
+            crate::population::whole(v) as f64
+        } else {
+            v
+        }
+    };
     let min = i64::from(rule.min_sample);
     let mut c = Check {
-        value: got.value,
-        base: base.and_then(|b| b.value),
+        value: got.value.map(whole),
+        base: base.and_then(|b| b.value).map(whole),
         sample: got.sample,
         ..Check::default()
     };
@@ -154,7 +164,7 @@ pub(crate) fn judge(rule: &Rule, got: &Got, base: Option<&Got>) -> Check {
         c.text = format!("sample too small: {sample} {unit}, the rule asks for {min}");
         return c;
     }
-    let Some(v) = got.value else {
+    let Some(exact) = got.value else {
         c.outcome = Outcome::NoData;
         c.text = got
             .note
@@ -162,6 +172,7 @@ pub(crate) fn judge(rule: &Rule, got: &Got, base: Option<&Got>) -> Check {
             .unwrap_or_else(|| "nothing to measure in the window".into());
         return c;
     };
+    let v = whole(exact);
     let limit = rule.value.unwrap_or(f64::NAN);
     let of = got
         .note
@@ -197,11 +208,11 @@ pub(crate) fn judge(rule: &Rule, got: &Got, base: Option<&Got>) -> Check {
                 c.text = format!("{} now, nothing before to compare with", show(v));
                 return c;
             }
-            let change = (v - before) * 100.0 / before;
+            let change = (exact - before) * 100.0 / before;
             c.text = format!(
                 "{} now, {} before ({change:+.0}%){from}",
                 show(v),
-                show(before)
+                show(whole(before))
             );
             if rule.condition == Condition::Rises {
                 change > limit
@@ -254,8 +265,8 @@ pub(crate) async fn reached(q: &QueryEngine, project: &str, slot: Slot, got: &mu
     let daily = q.daily(project).await.unwrap_or_default();
     let Some(days) = slot.cut(daily) else {
         let n = away(q, project, slot).await;
-        let n = slot.ago(Utc::now()).mean(daily.of_all(), n);
-        got.value = got.value.map(|v| (v - n as f64).max(0.0));
+        let n = slot.ago(Utc::now()).average(daily.of_all(), n);
+        got.value = got.value.map(|v| (v - n).max(0.0));
         return;
     };
     let asks = days.map(|slot| Ask {

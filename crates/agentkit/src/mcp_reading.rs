@@ -23,6 +23,9 @@ const BEHIND: &str = "`computed_at`, when present: the numbers are over a minute
 /// The blocks missing from a board (D-269).
 const UNREAD: &str = "`unread`, when present, names the blocks the server could not read this time, with the reason. Such a block has no key: it is unknown, not empty (`detail` stands for retention, releases, readiness, task times, users per role and feature, journeys and funnels). Say so, and ask again in a few minutes.";
 
+/// The same for a feature and for the health of the map.
+const UNREAD_PARTS: &str = "`unread`, when present, names the parts the server could not read this time, with the reason: they are unknown, not empty (`map`: all that comes from the health of the map). Say so, and ask again in a few minutes.";
+
 /// Whom the numbers of people count (#1234, D-322), for the tools that serve
 /// them. The answer says it in its own words.
 const WHO: &str = "`population`, when present: some users of the app are measured anonymously. Its `note` says which numbers of people are the average of their days, and which count only the `people` who share detailed usage (`share_of_daily_users` of the users of a day). Repeat it when you give one of these numbers, and never take these people for all users: they chose to share.";
@@ -49,10 +52,14 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
             WHO,
         ],
     ),
+    ("feature_context", &[UNREAD_PARTS]),
+    ("map_health", &[UNREAD_PARTS]),
+    ("suggest_map_changes", &[UNREAD_PARTS]),
     (
         "map_overview",
         &[
             RANGES,
+            UNREAD_PARTS,
             "`success_rate`: users who reached the feature's success event over its users, null without a success event. In `ladder`, `reached_rate`: of the users of `from`, the share who went on to `to`.",
         ],
     ),

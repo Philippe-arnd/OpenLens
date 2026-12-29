@@ -41,6 +41,7 @@ mod erasure;
 mod event_pages;
 mod evidence;
 mod feature_health;
+mod feature_tabs;
 mod features;
 mod findings;
 mod followup;
