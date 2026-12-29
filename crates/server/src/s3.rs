@@ -20,8 +20,8 @@ use sha2::{Digest, Sha256};
 
 mod copy;
 pub(crate) use copy::{
-    MARK, SENT, day_files, holds, listing, mark, name_of, names_in, objects, sent_names, sync,
-    write_sent,
+    MARK, SENT, TO, day_files, destination, holds, listing, mark, name_of, names_in, objects,
+    sent_names, sync, write_sent,
 };
 
 /// Connection settings.

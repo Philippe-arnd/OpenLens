@@ -11,6 +11,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Events that came late still reach the daily numbers after a backup is put back** (#1277, D-345): each daily table now says when it was computed, where OpenLens looked at the dates of the files, which a restore renews. Tables made by an older version are read as before until they are made again.
 - **Erasing a person no longer loses the counts of a day that has just passed 400 days** (#1277, D-346), nor those of a day whose events are on S3 but for one that came late. The day keeps its daily numbers, without the rows of that person.
 - **A backup that does not fit on its volume is refused before it starts** (#1277), with the space it needs and the space that is left. It used to fill the volume first, and the server then refused events. This holds for `openlens backup`, the scheduled backups and the copy made before an upgrade.
+- **Deleting a project no longer deletes the files of another server in a bucket that is set later** (#1277, D-347). What is left to delete on S3 now names the destination that has the files. When that destination is not set any more, nothing is deleted and the log says where the files are.
 
 <!-- 0.21 end -->
 
