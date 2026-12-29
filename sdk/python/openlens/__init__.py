@@ -219,11 +219,15 @@ def _send_to_host(req: urllib.request.Request, timeout: float) -> Any:
     opener.addheaders = installed.addheaders
     opener.add_handler(_NoRedirect())
     for h in installed.handlers:
-        # Copies: a handler belongs to one opener, and may call it again.
-        if isinstance(h, urllib.request.ProxyHandler):
-            opener.add_handler(urllib.request.ProxyHandler(h.proxies))
-        elif not isinstance(h, urllib.request.HTTPRedirectHandler):
-            opener.add_handler(copy.copy(h))
+        if isinstance(h, urllib.request.HTTPRedirectHandler):
+            continue
+        # A copy: a handler belongs to one opener, and may call it again.
+        own = copy.copy(h)
+        if isinstance(h, urllib.request.ProxyHandler) and hasattr(h, "proxies"):
+            # It keeps its class, which may be the app's. Its `http_open` and
+            # the like still call the original: these are made again.
+            urllib.request.ProxyHandler.__init__(own, h.proxies)
+        opener.add_handler(own)
     return opener.open(req, timeout=timeout)
 
 
