@@ -159,25 +159,43 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # A channel never goes back to a lower version: a hotfix of an older
+      # minor moves that minor's tag only, not `latest` nor the major's.
+      - name: channels this tag moves
+        id: channel
+        run: |
+          latest=false major=false minor=false
+          if [[ "$GITHUB_REF" =~ ^refs/tags/v([0-9]+)\.([0-9]+)\.[0-9]+$ ]]; then
+            x="${BASH_REMATCH[1]}" y="${BASH_REMATCH[2]}"
+            refs=$(git ls-remote --refs --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" 'refs/tags/v*')
+            stable=$(sed 's#.*refs/tags/##' <<< "$refs" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V)
+            highest() { grep -E "^v$1" <<< "$stable" | tail -n 1; }
+            if [ "$(highest '')" = "$GITHUB_REF_NAME" ]; then latest=true; fi
+            if [ "$(highest "$x\.")" = "$GITHUB_REF_NAME" ]; then major=true; fi
+            if [ "$(highest "$x\.$y\.")" = "$GITHUB_REF_NAME" ]; then minor=true; fi
+          fi
+          echo "$GITHUB_REF_NAME moves: latest $latest, major $major, minor $minor"
+          { echo "latest=$latest"; echo "major=$major"; echo "minor=$minor"; } >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ghcr.io/philippe-arnd/openlens
-          # Channels (#198): `latest` = newest stable release (set by the
-          # semver tags, never by main or a pre-release), `0.6` = patches of
-          # a minor, `0` = every release of a major, `edge` = main. Installs
-          # that update themselves follow `latest`, a minor or a major
-          # channel, never `edge`. The action's README suggests skipping
-          # `{{major}}` while the major is 0; we publish `:0` on purpose
-          # (the same as `latest` until 1.0, then `:1` follows 1.x).
+          # Channels (#198): `latest` = highest stable release (never main or
+          # a pre-release), `0.6` = patches of a minor, `0` = highest release
+          # of a major, `edge` = main. Installs that update themselves follow
+          # `latest`, a minor or a major channel, never `edge`. The action's
+          # README suggests skipping `{{major}}` while the major is 0; we
+          # publish `:0` on purpose (the same as `latest` until 1.0, then
+          # `:1` follows 1.x).
           # Pre-releases only get their own version, never a channel.
+          flavor: latest=${{ steps.channel.outputs.latest }}
           tags: |
             type=raw,value=edge,enable={{is_default_branch}}
             type=sha,prefix=
             type=ref,event=tag
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.channel.outputs.minor }}
+            type=semver,pattern={{major}},enable=${{ steps.channel.outputs.major }}
       - name: one multi-platform image under every tag
         id: push
         working-directory: digests
@@ -241,10 +259,11 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
       # Automatic deploy of the maintainer's own instance after a stable
-      # release (#198). Skipped when the secrets are absent (forks, others).
+      # release that moved `latest` (#198). Skipped when the secrets are
+      # absent (forks, others).
       - name: deploy to Coolify (stable releases only)
         id: deploy
-        if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+        if: steps.channel.outputs.latest == 'true'
         env:
           URL: ${{ secrets.COOLIFY_DEPLOY_URL }}
           TOKEN: ${{ secrets.COOLIFY_TOKEN }}
@@ -261,6 +280,7 @@ jobs:
             ${{ steps.digests.outcome }} download the platform digests
             ${{ steps.buildx.outcome }} set up buildx
             ${{ steps.login.outcome }} log in to ghcr.io
+            ${{ steps.channel.outcome }} choose the channels
             ${{ steps.meta.outcome }} compute the tags
             ${{ steps.push.outcome }} one multi-platform image under every tag
             ${{ steps.cosign.outcome }} install cosign

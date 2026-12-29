@@ -33,11 +33,13 @@ The image `ghcr.io/philippe-arnd/openlens` is public, for `linux/amd64` and `lin
 
 | Tag | What it follows |
 | --- | --- |
-| `:latest` | the newest stable release |
+| `:latest` | the highest stable version |
 | `:0.6` | patches of one minor version: fixes, no behaviour change (recommended for hands-off updates) |
-| `:0` | every release of one major version. Before 1.0, the same as `:latest`; from 1.0 on, `:1` follows 1.x without breaking changes |
+| `:0` | the highest release of one major version. Before 1.0, the same as `:latest`; from 1.0 on, `:1` follows 1.x without breaking changes |
 | `:vX.Y.Z` | one release, never moves |
 | `:edge` | `main`, for testing only |
+
+A channel never goes back: when a fix is released for an older minor, `:0.6` takes it, and `:latest` and `:0` stay where they are.
 
 ### Verify what you run
 

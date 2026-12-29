@@ -99,10 +99,10 @@ Run it by hand from the Actions tab: `dry_run` (on by default) only reports what
 **Release summary** (`release-summary.yml`): an hour after tagging, the train starts a check of every part of the release (`scripts/release/summary.sh`): the GitHub release and its assets, the publish, image and chart runs, the image on GHCR, the site naming the version, and the reference instance's `GET /version` when the `OPENLENS_PROD_URL` repository variable is set. It is the run summary, and an issue when a part is missing. Run it by hand with any tag.
 
 **A release by hand (vX.Y.Z)**, for a hotfix or when the train is held:
-1. For a minor or major release, add `docs/releases/vX.Y.Z.md` (highlights, install, breaking changes, known limits, thanks) in a PR. For a hotfix of an older minor, branch `release/X.Y` from its last tag, cherry-pick the fix, and add a `## [X.Y.Z] - date` section to that branch's CHANGELOG (the notes use it).
+1. For a minor or major release, add `docs/releases/vX.Y.Z.md` (highlights, install, breaking changes, known limits, thanks) in a PR. For a hotfix of an older minor, branch `release/X.Y` from its last tag, cherry-pick the fix, and add a `## [X.Y.Z] - date` section to that branch's CHANGELOG (the notes use it). A tag runs the workflows of its own commit, so also take the current ones: `git checkout origin/main -- .github/workflows/release.yml .github/workflows/publish.yml .github/workflows/npm.yml`. The hotfix then moves only its minor's channel: `latest` (image, GitHub release, npm) and the major channel stay on the highest version, and npm gets it under the dist-tag `release-X.Y`.
 2. Tag the commit: `git tag -a vX.Y.Z -m "OpenLens vX.Y.Z" && git push origin vX.Y.Z`. No version to edit: the builds take it from the tag.
 3. A tag pushed by a person starts, with nothing more to do:
-   - `release.yml`: the image `ghcr.io/philippe-arnd/openlens:vX.Y.Z` (also `X.Y.Z` and `X.Y`), built and smoke-tested;
+   - `release.yml`: the image `ghcr.io/philippe-arnd/openlens:vX.Y.Z` (also `X.Y.Z`, and the channels it moves: `X.Y`, `X` and `latest`), built and smoke-tested;
    - `k8s.yml`: the chart, installed on kind, then pushed to `oci://ghcr.io/philippe-arnd/charts/openlens`;
    - `publish.yml`: the GitHub release, with the notes (plus a *Full changelog* link), the Linux binaries, the SDK bundles, the chart, the deploy files and `SHA256SUMS`;
    - `npm.yml`: `@openlens-obs/web` and `@openlens-obs/node` at the tag's version (public repository only).

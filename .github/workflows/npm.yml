@@ -80,4 +80,10 @@ jobs:
         if: github.ref_type == 'tag' && (github.event_name == 'push' || !inputs.dry_run)
         run: |
           npm install -g npm@^11.5.1
-          npm publish --provenance --access public
+          # npm's `latest` stays on the highest version: a hotfix of an older
+          # minor goes under its own dist-tag (`release-0.18`).
+          refs=$(git ls-remote --refs --tags origin 'refs/tags/v*')
+          highest=$(sed 's#.*refs/tags/##' <<< "$refs" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          tag=()
+          if [ "$highest" != "$GITHUB_REF_NAME" ]; then v="${GITHUB_REF_NAME#v}"; tag=(--tag "release-${v%.*}"); fi
+          npm publish --provenance --access public "${tag[@]}"

@@ -45,6 +45,7 @@ jobs:
       new: ${{ steps.t.outputs.new }}
       prev: ${{ steps.t.outputs.prev }}
       pre: ${{ steps.t.outputs.pre }}
+      latest: ${{ steps.t.outputs.latest }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -74,12 +75,18 @@ jobs:
           fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"; echo "new=$new" >> "$GITHUB_OUTPUT"
           case "$tag" in *-*) pre=true ;; *) pre=false ;; esac
+          latest=true
           if [ "$pre" = true ]; then
             prev=$(git tag --list 'v*' --sort=-creatordate | grep -vx "$tag" | head -1)
           else
-            prev=$(git tag --list 'v*' --sort=-v:refname | grep -v -- - | grep -vx "$tag" | head -1)
+            # The stable release just below this one, and whether this one is
+            # the highest: a hotfix of an older minor is not.
+            stable=$(git tag --list 'v*' --sort=v:refname | grep -v -- -)
+            prev=$(awk -v t="$tag" '$0 == t { print p; exit } { p = $0 }' <<< "$stable")
+            if [ "$(tail -n 1 <<< "$stable")" != "$tag" ]; then latest=false; fi
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"; echo "prev=$prev" >> "$GITHUB_OUTPUT"; echo "pre=$pre" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
           echo "tag $tag, previous ${prev:-none}, pre-release $pre"
 
   binaries:
@@ -221,6 +228,9 @@ jobs:
             gh workflow run k8s.yml --ref "$TAG"
           else
             pre=""; [ "${{ needs.prepare.outputs.pre }}" = true ] && pre="--prerelease"
+            # GitHub's "Latest" (the site, the update check and the
+            # releases/latest/download links read it) stays on the highest.
+            [ "${{ needs.prepare.outputs.latest }}" = false ] && pre="--latest=false"
             gh release create "$TAG" dist/* --title "OpenLens $TAG" --notes-file notes.md --verify-tag $pre
           fi
 
