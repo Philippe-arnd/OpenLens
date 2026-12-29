@@ -242,7 +242,8 @@ async fn closed_days_read_from_their_sessions_count_as_their_events() {
             tz: tz.into(),
             ..Filters::default()
         };
-        board(&q, "p", &f, None).await.unwrap().visitors.unwrap()
+        let b = board(&q, "p", &f, None).await.unwrap();
+        b.home.visitors.unwrap()
     };
     let all: Vec<Event> = closed_visits(first).into_iter().chain(today()).collect();
     let (_events, q) = store(&all);
