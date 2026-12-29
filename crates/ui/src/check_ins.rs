@@ -32,6 +32,9 @@ pub struct CheckInRow {
 /// The card.
 #[derive(Debug, Clone, Default)]
 pub struct CheckInsView {
+    /// Why the jobs could not be read: the card says it, and shows no
+    /// switch, whose state is not known then.
+    pub unread: Option<String>,
     /// The jobs, by slug.
     pub rows: Vec<CheckInRow>,
     /// The project counts its jobs in availability.
@@ -67,7 +70,9 @@ pub fn check_ins_card(p: &ProjectInfo<'_>, v: &CheckInsView) -> Markup {
     html! {
         section.card.table-card.wide id="jobs" {
             h2 { (icon("task")) "Jobs" }
-            @if v.rows.is_empty() {
+            @if let Some(e) = &v.unread {
+                p.alert role="alert" { "The jobs could not be read now: " (e) }
+            } @else if v.rows.is_empty() {
                 div.pad {
                     p.muted { "No job has checked in yet. A cron job, a queue worker or a nightly export that stops sends no request and raises no error, so nothing else here would notice. Make it check in at the end of each run: OpenLens alerts when a run says it failed, or when a job misses the schedule it declared (no check-in for one and a half times that gap). After four check-ins it also knows how often the job runs and how long it takes, and an alert rule can watch that." }
                     p.small { "From a shell script or a crontab line, after the job:" }
@@ -108,7 +113,7 @@ pub fn check_ins_card(p: &ProjectInfo<'_>, v: &CheckInsView) -> Markup {
                     "At most " (v.max) " jobs; a removed job starts learning again at its next check-in."
                 }
             }
-            @if v.admin {
+            @if v.admin && v.unread.is_none() {
                 form.inline.pad method="post" action={ (base) "/availability" } {
                     label.check {
                         input type="checkbox" name="on" checked[v.in_availability];

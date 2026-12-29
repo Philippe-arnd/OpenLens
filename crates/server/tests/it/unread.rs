@@ -318,3 +318,22 @@ async fn a_delete_that_fails_does_not_say_not_yours() {
         assert!(html.contains("could not be deleted now"), "{html}");
     }
 }
+
+/// Jobs that cannot be read are not a project where none checks in, and
+/// their switch is not shown as off: saving it would turn it off.
+#[tokio::test]
+async fn jobs_that_cannot_be_read_are_said_without_their_switch() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let html = async |h: &Harness| {
+        let r = get(h, "/p/default/uptime", Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        body_text(r).await
+    };
+    let switch = "/uptime/jobs/availability";
+    assert!(html(&h).await.contains(switch));
+    h.state.meta.lose_table_for_tests("jobs").unwrap();
+    let page = html(&h).await;
+    assert!(page.contains("The jobs could not be read now"), "{page}");
+    assert!(!page.contains("No job has checked in yet") && !page.contains(switch));
+}

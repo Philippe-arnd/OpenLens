@@ -66,6 +66,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A note or a replay comment that could not be deleted says so** (#1277), when the store failed. The page said that it was somebody else's.
 - **A goal is refused when its number of releases is not a whole number** (#1277). It was left out, and the goal took the date without a word.
 - **The *Live* page keeps the time zone of its address when it refreshes** (#1277): with `tz=`, the times moved back to the zone of the browser after 10 seconds.
+- **The *Jobs* card of the *Uptime* page says when the jobs cannot be read** (#1277). It said that no job had checked in, and showed the switch that counts them in availability as off, so that saving it turned it off.
 <!-- 0.21 end -->
 
 ### Added
