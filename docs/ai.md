@@ -17,7 +17,7 @@ Use **Settings → AI** (admins), or environment variables, which win over the p
 | API key | `OPENLENS_LLM_API_KEY` | Optional for local servers. On the page, the key is stored encrypted and is never shown again. It belongs to the address it was saved for: another provider or base URL needs its own key. |
 | Daily budget | `OPENLENS_LLM_DAILY_TOKENS` | Tokens per project per day. Default 400,000. Each person may also ask 30 questions an hour. When the count cannot be read, no question is sent. [Feedback themes](#feedback-themes) use half of it at most. |
 
-An answer has at most 8,000 tokens, thinking included (2,000 on a local or custom server). One that is cut there, or that the model refused, says so.
+An answer has at most 8,000 tokens, thinking included (2,000 on a local or custom server). One that is cut there, or that the model refused, says so. A question has 110 seconds, all its rounds together. Each round counts in the daily budget, also when the page was closed before the answer.
 
 *Test* on the page sends one small request and shows the answer, the model and the time.
 

@@ -325,6 +325,34 @@ fn budget(state: &AppState, req: &Request) -> Result<Option<String>, Box<Respons
     Ok(ip)
 }
 
+/// The live API token `plain`, or `None` when it is unknown or revoked, which
+/// counts against `ip` (D-141). When the store cannot say, the token may be a
+/// good one: it counts for nothing, and the error is the 503 to answer.
+pub(crate) async fn api_token(
+    state: &AppState,
+    ip: Option<&str>,
+    plain: String,
+    client: Option<String>,
+) -> Result<Option<openlens_meta::ApiToken>, Box<Response>> {
+    let meta = state.meta.clone();
+    let read = tokio::task::spawn_blocking(move || meta.api_token(&plain, client.as_deref())).await;
+    let err = match read {
+        Ok(Ok(found)) => {
+            if found.is_none() {
+                crate::password::address_failed(ip);
+            }
+            return Ok(found);
+        }
+        Ok(Err(e)) => e.to_string(),
+        Err(e) => e.to_string(),
+    };
+    tracing::warn!(%err, "an API token could not be checked");
+    Err(Box::new(crate::apierr::json(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "the token could not be checked now; try again",
+    )))
+}
+
 /// The middleware.
 pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
     req.headers_mut().remove(MARK);
@@ -358,15 +386,12 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
         }
         return next.run(req).await;
     };
-    let meta = state.meta.clone();
-    let found = tokio::task::spawn_blocking(move || meta.api_token(&given, client.as_deref()))
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .flatten();
+    let found = match api_token(&state, ip.as_deref(), given, client).await {
+        Ok(found) => found,
+        Err(r) => return *r,
+    };
     let Some(token) = found else {
         // Unknown or revoked: the handler answers 401.
-        crate::password::address_failed(ip.as_deref());
         return next.run(req).await;
     };
     let Some(has) = Scope::parse(&token.scope) else {

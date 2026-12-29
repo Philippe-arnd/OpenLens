@@ -158,7 +158,7 @@ async fn project(state: &AppState, cfg: Option<&llm::Config>, id: &str) {
             .themes_last_sent
             .insert(id.to_owned(), body.clone());
         let c = cfg.clone();
-        match tokio::task::spawn_blocking(move || llm::send(&c, &body)).await {
+        match tokio::task::spawn_blocking(move || llm::send(&c, &body, llm::BACKGROUND)).await {
             Ok(Ok(reply)) => {
                 usage::add_usage(state, id, reply.input_tokens + reply.output_tokens);
                 if let Some(s) = reply.stopped {

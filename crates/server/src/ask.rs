@@ -27,6 +27,7 @@ use openlens_engine::shares::words;
 
 use crate::AppState;
 use crate::auth;
+use crate::errpages::PAGE_DEADLINE;
 use crate::llm::{self, Call, Msg, Tool};
 use crate::web::html_page;
 
@@ -57,6 +58,9 @@ const CONTEXT_TURNS: usize = 6;
 const PER_HOUR: usize = 30;
 /// Tokens per project per day, unless `OPENLENS_LLM_DAILY_TOKENS` says.
 const DAILY_TOKENS: i64 = 400_000;
+/// How long the model calls of one page may take, all together: the time of
+/// a page, less a margin to write the answer. A protection (rule 17).
+const MODEL_TIME: Duration = PAGE_DEADLINE.saturating_sub(Duration::from_secs(10));
 
 const RULES: &str = "You are OpenLens's analyst, helping a product manager understand their app's usage. \
 Answer in the user's language, in short plain sentences, with the numbers behind each claim, and say when a sample is too small to conclude (under 20 users). \
@@ -466,6 +470,21 @@ async fn run_tool(
     }
 }
 
+/// What is left before `until`; `None` when nothing is.
+fn left(until: Instant) -> Option<Duration> {
+    until
+        .checked_duration_since(Instant::now())
+        .filter(|d| !d.is_zero())
+}
+
+/// Said when a question used up [`MODEL_TIME`].
+fn out_of_time() -> String {
+    format!(
+        "No answer within {} s, the time a question has. Ask for less at once, or try again.",
+        MODEL_TIME.as_secs()
+    )
+}
+
 /// Ask one question: the tool loop, then the turn to keep.
 pub(crate) async fn answer(
     state: &AppState,
@@ -476,6 +495,7 @@ pub(crate) async fn answer(
     page: Option<&str>,
     deep: bool,
 ) -> Result<Turn, String> {
+    let until = Instant::now() + MODEL_TIME;
     let cfg = llm::config(state).ok_or("Ask is off: set it up in Settings → AI.")?;
     if usage(state, &p.id)? >= budget() {
         return Err(
@@ -526,6 +546,7 @@ pub(crate) async fn answer(
     let mut stopped = None;
     let mut ran = 0usize;
     for step in 0..=MAX_STEPS {
+        let limit = left(until).ok_or_else(out_of_time)?;
         let last = step == MAX_STEPS;
         let mut body = llm::body(&cfg, &model, RULES, &brief, &msgs, &tools);
         if last {
@@ -533,17 +554,19 @@ pub(crate) async fn answer(
         }
         let (sent, kept) = (&state.caches.ask_last_sent, body.clone());
         crate::privacy::keep(state, &p.id, generation, sent, p.id.clone(), kept);
-        let c2 = cfg.clone();
-        let sent = tokio::task::spawn_blocking(move || llm::send(&c2, &body))
-            .await
-            .map_err(|e| e.to_string());
+        let (st, id, c2) = (state.clone(), p.id.clone(), cfg.clone());
+        let sent = tokio::task::spawn_blocking(move || {
+            let reply = llm::send(&c2, &body, limit)?;
+            // Counted here: this runs to its end, also when the page that
+            // asked is gone, and the tokens are spent.
+            add_usage(&st, &id, reply.input_tokens + reply.output_tokens);
+            Ok::<_, String>(reply)
+        })
+        .await
+        .map_err(|e| e.to_string());
         let reply = match sent {
             Ok(Ok(r)) => r,
-            Ok(Err(e)) | Err(e) => {
-                // The steps before this one were paid for.
-                add_usage(state, &p.id, tokens);
-                return Err(e);
-            }
+            Ok(Err(e)) | Err(e) => return Err(left(until).map_or_else(out_of_time, |_| e)),
         };
         tokens += reply.input_tokens + reply.output_tokens;
         cached += reply.cached_tokens;
@@ -578,7 +601,6 @@ pub(crate) async fn answer(
         });
         msgs.push(Msg::Results(results));
     }
-    add_usage(state, &p.id, tokens);
     let turn = Turn {
         at: chrono::Utc::now().to_rfc3339(),
         question: question.chars().take(2000).collect(),
@@ -925,6 +947,13 @@ fn value_cell(v: &openlens_engine::TaskValue) -> String {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn the_model_calls_of_a_question_end_before_its_page() {
+        let now = Instant::now();
+        assert!(left(now + MODEL_TIME).is_some_and(|d| d < PAGE_DEADLINE));
+        assert!(left(now).is_none(), "no call without time to answer");
+    }
 
     #[test]
     fn an_answer_that_is_not_whole_says_so() {

@@ -1,7 +1,6 @@
 //! Import and export of events. Moved out of api.rs as is (#307).
 
 use std::collections::HashMap;
-use std::convert::Infallible;
 
 use axum::body::{Body, Bytes};
 use chrono::{DateTime, NaiveDate, Utc};
@@ -392,6 +391,11 @@ const EXPORT_PART: usize = 64 * 1024;
 /// past it the client is told to come back, rather than left waiting.
 const EXPORT_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// How long the client of an export may take to accept its next part. A
+/// protection (rule 17): past it the answer is cut, so that a client that
+/// stopped reading does not keep the turn from every other export.
+const EXPORT_PART_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The turn of an export, held while its rows are in memory: a day may be
 /// hundreds of megabytes, so one at a time. `None` when the one before did
 /// not end in time.
@@ -472,11 +476,33 @@ pub(crate) async fn export_day(state: &AppState, project: &str, date: &str) -> R
         return r;
     }
     let truncated = if res.truncated { "true" } else { "false" };
-    // Written as it is sent, each row freed on the way; the turn ends with
-    // the last one, or when the client leaves.
-    let parts = futures::stream::unfold(
-        (res.rows.into_iter(), turn),
-        |(mut rows, turn)| async move {
+    (
+        [
+            ("content-type", "application/x-ndjson"),
+            ("x-openlens-truncated", truncated),
+        ],
+        in_parts(res.rows, turn, EXPORT_PART_WAIT),
+    )
+        .into_response()
+}
+
+/// `rows` as NDJSON, written as they are sent, each row freed on the way.
+///
+/// A task holds the rows and the turn, because a body that nobody reads runs
+/// nothing, not even a timer. They end with the last part, when the client
+/// leaves, or when it does not take a part within `wait`: its answer then
+/// ends with an error, never as a whole export.
+fn in_parts(
+    rows: Vec<Map<String, Value>>,
+    turn: tokio::sync::OwnedMutexGuard<()>,
+    wait: std::time::Duration,
+) -> Body {
+    // `None` says that every row was sent.
+    let (to_client, sent) = tokio::sync::mpsc::channel::<Option<Bytes>>(1);
+    tokio::spawn(async move {
+        let _turn = turn;
+        let mut rows = rows.into_iter();
+        loop {
             let mut part = String::new();
             while part.len() < EXPORT_PART
                 && let Some(row) = rows.next()
@@ -484,16 +510,81 @@ pub(crate) async fn export_day(state: &AppState, project: &str, date: &str) -> R
                 part.push_str(&Value::Object(row).to_string());
                 part.push('\n');
             }
-            let part = (!part.is_empty()).then(|| Ok::<_, Infallible>(Bytes::from(part)))?;
-            Some((part, (rows, turn)))
-        },
-    );
-    (
-        [
-            ("content-type", "application/x-ndjson"),
-            ("x-openlens-truncated", truncated),
-        ],
-        Body::from_stream(parts),
-    )
-        .into_response()
+            let last = part.is_empty();
+            let part = (!last).then(|| Bytes::from(part));
+            match tokio::time::timeout(wait, to_client.send(part)).await {
+                Ok(Ok(())) if !last => {}
+                // All sent, or the client left.
+                Ok(_) => return,
+                Err(_) => {
+                    tracing::warn!("export cut: its client stopped reading");
+                    return;
+                }
+            }
+        }
+    });
+    let parts = futures::stream::unfold(Some(sent), |sent| async move {
+        let mut sent = sent?;
+        match sent.recv().await {
+            Some(Some(part)) => Some((Ok(part), Some(sent))),
+            Some(None) => None,
+            // The task ended before it said that every row was sent.
+            None => {
+                let cut = std::io::Error::other("the export was not read in time");
+                Some((Err(cut), None))
+            }
+        }
+    });
+    Body::from_stream(parts)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use futures::StreamExt;
+
+    use super::*;
+
+    /// As many rows as `parts`, each one a part of its own.
+    fn rows(parts: usize) -> Vec<Map<String, Value>> {
+        let mut row = Map::new();
+        row.insert("event".into(), Value::String("x".repeat(EXPORT_PART)));
+        vec![row; parts]
+    }
+
+    #[tokio::test]
+    async fn an_export_that_nobody_reads_frees_the_turn_and_is_cut() {
+        let turns = Arc::new(tokio::sync::Mutex::new(()));
+        let turn = turns.clone().lock_owned().await;
+        let unread = in_parts(rows(5), turn, Duration::from_millis(50));
+        let next = tokio::time::timeout(Duration::from_secs(30), turns.lock()).await;
+        assert!(next.is_ok(), "the unread export keeps the turn");
+        // The client that reads again is not told that it has everything.
+        let read = axum::body::to_bytes(unread, usize::MAX).await;
+        assert!(read.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_export_read_slowly_but_steadily_is_complete() {
+        let turns = Arc::new(tokio::sync::Mutex::new(()));
+        let turn = turns.clone().lock_owned().await;
+        let rows = rows(10);
+        let mut whole = String::new();
+        for row in &rows {
+            whole.push_str(&Value::Object(row.clone()).to_string());
+            whole.push('\n');
+        }
+        // Read in more time than one part may take.
+        let mut parts = in_parts(rows, turn, Duration::from_secs(2)).into_data_stream();
+        let mut read = Vec::new();
+        while let Some(part) = parts.next().await {
+            read.extend_from_slice(&part.unwrap());
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        assert!(read == whole.as_bytes());
+        assert!(turns.try_lock().is_ok(), "the turn ends with the last part");
+    }
 }

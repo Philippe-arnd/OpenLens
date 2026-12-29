@@ -135,19 +135,13 @@ async fn serve(
         return rpc_error(Value::Null, -32600, "send one JSON-RPC message per request");
     }
     // The token must exist; `initialize` also records the client (#778).
-    let meta = state.meta.clone();
-    let (plain, client) = (token.clone(), client_of(&msg));
-    let known = tokio::task::spawn_blocking(move || meta.api_token(&plain, client.as_deref()))
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .flatten()
-        .is_some();
-    if !known {
-        // As on the API: `scopes::layer` refuses the address once its
-        // failure budget is used up (D-141).
-        crate::password::address_failed(ip.as_deref());
-        return refused(StatusCode::UNAUTHORIZED, "unknown or revoked token");
+    // As on the API: `scopes::layer` refuses the address once its failure
+    // budget is used up (D-141).
+    let client = client_of(&msg);
+    match crate::scopes::api_token(&state, ip.as_deref(), token.clone(), client).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return refused(StatusCode::UNAUTHORIZED, "unknown or revoked token"),
+        Err(r) => return *r,
     }
     let Ok(turn) = state.caches.mcp_calls.clone().acquire_owned().await else {
         return refused(StatusCode::SERVICE_UNAVAILABLE, "the server is stopping");

@@ -70,3 +70,16 @@ async fn paging_shows_every_event_once_even_those_of_the_same_second() {
         assert_eq!(paged, all, "{sort:?}");
     }
 }
+
+/// A person's page reads 90 days of events, without the ids it does not show.
+#[tokio::test]
+async fn the_events_of_a_person_are_read_without_their_ids() {
+    let (_dir, q) = same_second();
+    let q = q.failing_for_tests(&["uuid"]);
+    let rows = openlens_engine::person_events(&q, "p", None, "ana", 200)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 10);
+    assert!(rows.iter().all(|r| r.distinct_id == "ana"));
+    assert!(rows.windows(2).all(|w| w[0].timestamp >= w[1].timestamp));
+}

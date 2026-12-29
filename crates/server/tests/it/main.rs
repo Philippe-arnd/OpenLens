@@ -26,6 +26,7 @@ mod alert_rules;
 mod allowlist;
 mod announcements;
 mod approvals;
+mod ask;
 mod assets;
 mod auth;
 mod board_cache;
