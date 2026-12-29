@@ -222,6 +222,23 @@ test("the other open tabs follow, both ways", async () => {
   }
 });
 
+test("a tab that follows to the detailed mode keeps the page view it did not send yet", async () => {
+  const a = await open();
+  a.sdk.init(ANONYMOUS);
+  a.sdk.identify("user-1");
+  const b = await open({ kept: a.kept });
+  b.sdk.init(ANONYMOUS);
+  await settled();
+  a.sdk.setMode("detailed");
+  await settled();
+  // It was seen before the change, and nobody opens that page again.
+  assert.deepEqual((await b.events("$pageview")).map((e) => e.distinct_id), ["$cookieless"]);
+  b.sdk.track("used");
+  assert.equal((await b.events("used"))[0]?.distinct_id, "user-1");
+  a.sdk.shutdown();
+  b.sdk.shutdown();
+});
+
 test("a tab opened in the anonymous mode empties the browser: the others turn anonymous, they do not stop", async () => {
   const a = await open();
   a.sdk.init(DETAILED);

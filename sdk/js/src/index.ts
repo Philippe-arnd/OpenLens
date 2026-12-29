@@ -658,7 +658,7 @@ function turn(on: boolean, here?: boolean): void {
   } else {
     // The app reads the choice just after `init`: the page counts once, in
     // detail. What else was done stays anonymous.
-    if (lastPath) queue = queue.filter((e) => !/^\{"event":"\$(pageview|scroll|vital)"/.test(e));
+    if (here && lastPath) queue = queue.filter((e) => !/^\{"event":"\$(pageview|scroll|vital)"/.test(e));
     flush();
   }
   anonymous = on;
@@ -699,7 +699,7 @@ function listen(): void {
 
 /** Tell the other open tabs the mode, if it was set, and the visitor's
  * answer: a yes starts again those that the change has stopped. */
-function tell(on?: boolean, said = consent === "granted" ? consent : undefined): void {
+function tell(on?: boolean, said: Config["consent"] = consent === "granted" ? consent : undefined): void {
   if (tabs) tabs.postMessage([on, said, on === false && JSON.stringify(state)]);
 }
 
