@@ -349,7 +349,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "surveys",
                 effect: Effect::ReadOnly,
-                description: "The project's micro-surveys and their results (answers, mean rating, by role, latest text answers, dismissals), last 30 days.",
+                description: "The project's micro-surveys and their results (answers, mean rating, by role, latest text answers, dismissals), last 30 days. `results_unread`, in place of `results`: the answers could not be read this time, and why. They are unknown, not none: ask again in a few minutes.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
