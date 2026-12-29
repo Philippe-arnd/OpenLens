@@ -643,6 +643,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A recording keeps its age in a backup**, in the folder and in the `.tar.gz`, so it has the same 30 days once it is put back.
 - **A page address starts at its host**, also when a server or an imported file sends one with something before it: the rules of the environments read the host.
 - **`openlens-cli` waits for the answer of a long call**, two minutes at most, as the server does. After 30 seconds it said that it could not reach the server, which was still at work.
+- **A connection that sends no request within 10 seconds is closed**, as one that does not finish its headers. The time an answer takes has no part in it.
 
 ### Security
 - **Every server SDK reads the subscription token as it reads the erase token**: without the spaces or the line break around it, and a token that no HTTP header can carry is refused before anything is sent. The message says which option is wrong, never its value. In the Node and Go SDKs, the client object no longer holds the token where printing it shows it: `client.token` is gone from Node.
