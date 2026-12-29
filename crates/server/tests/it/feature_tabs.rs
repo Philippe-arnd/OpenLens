@@ -19,13 +19,15 @@ async fn seeded() -> Harness {
     h.state.meta.save_feature_map("default", MAP).unwrap();
     let mut events = Vec::new();
     for i in 0..4 {
+        // Each at their own time: the latest sessions are in one order.
+        let at = (chrono::Utc::now() - chrono::Duration::minutes(10 + i)).to_rfc3339();
         let mut add = |event: &str, more: serde_json::Value| {
             let mut props =
                 json!({"$pathname": "/docs/1", "$flags": "beta-x", "$release": "1.2.0"});
             for (k, v) in more.as_object().unwrap() {
                 props[k] = v.clone();
             }
-            events.push(json!({"event": event, "distinct_id": format!("u{i}"), "session_id": format!("s{i}"), "properties": props}));
+            events.push(json!({"event": event, "distinct_id": format!("u{i}"), "session_id": format!("s{i}"), "timestamp": at, "properties": props}));
         };
         add("$identify", json!({}));
         add("$pageview", json!({}));
@@ -53,12 +55,13 @@ async fn context(h: &Harness, parts: &[&str]) -> FeatureContext {
     ctx.unwrap().unwrap()
 }
 
-/// `tab` of the page, made of `ctx`.
+/// `tab` of the page, made of `ctx`, without the numbers of its tooltips:
+/// they go on from one page to the next.
 fn render(ctx: &FeatureContext, tab: &str) -> String {
     let map = openlens_featuremap::parse(MAP).map.unwrap();
     let sessions: Vec<_> = ctx.sessions.iter().collect();
     let health = describe("reading", "Reading", "production", Measures::default());
-    openlens_ui::feature_page(&FeaturePage {
+    let page = openlens_ui::feature_page(&FeaturePage {
         p: &ProjectInfo {
             id: "default",
             name: "Default",
@@ -78,7 +81,10 @@ fn render(ctx: &FeatureContext, tab: &str) -> String {
         health: Some(&health),
         searches: None,
     })
-    .into_string()
+    .into_string();
+    let digit = |c: char| c.is_ascii_digit();
+    let pieces = page.split("col-").map(|x| x.trim_start_matches(digit));
+    pieces.collect::<Vec<_>>().join("col-")
 }
 
 #[tokio::test]
