@@ -67,7 +67,7 @@ impl Audience {
         self.is_solo().then(|| {
             format!(
                 "Solo audience: {SOLO_MAX_USERS} identified users at most over the last {DAYS} \
-                 days. The numbers are one or two people's; per-person numbers \
+                 days (on an average day, when some are measured anonymously). The numbers are one or two people's; per-person numbers \
                  (lift, difference of success, readiness) are null: {NOT_ENOUGH_PEOPLE}."
             )
         })
@@ -87,18 +87,25 @@ pub fn hide(a: Audience, relations: &mut [Relation]) {
 
 /// The audience of `project` at `now`. One bounded read: the distinct
 /// users of the last [`DAYS`] days, stopped at one more than
-/// [`SOLO_MAX_USERS`].
+/// [`SOLO_MAX_USERS`]. With anonymous users, those of an average day
+/// (D-322).
 pub async fn read(q: &QueryEngine, project: &str, now: DateTime<Utc>) -> Result<Audience> {
     let secs = DAYS * 86_400;
     let since = (now - chrono::Duration::seconds(secs)).format("%Y-%m-%d");
+    // 1 when people are counted once over all the days.
+    let days = q.daily(project).await?.days(secs, 0);
     let sql = format!(
-        "SELECT DISTINCT distinct_id FROM events WHERE date >= '{since}' AND timestamp >= {} \
+        "SELECT DISTINCT on_day(distinct_id, date) AS who FROM events \
+         WHERE date >= '{since}' AND timestamp >= {} \
          AND NOT is_internal(distinct_id) AND {USER} LIMIT {}",
         before(now, secs),
-        SOLO_MAX_USERS + 1
+        SOLO_MAX_USERS * days + 1
     );
-    let users = q.sql(project, &sql).await?.rows.len();
-    Ok(Audience::of(i64::try_from(users).unwrap_or(i64::MAX)))
+    let users = i64::try_from(q.sql(project, &sql).await?.rows.len()).unwrap_or(i64::MAX);
+    // More than that many a day is more, whatever the division leaves.
+    Ok(Audience::of(
+        users.div_euclid(days) + i64::from(users % days > 0),
+    ))
 }
 
 #[cfg(test)]

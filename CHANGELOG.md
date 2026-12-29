@@ -10,6 +10,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - What a person did anonymously is never linked to them after they choose the detailed mode. When they leave it, what was not sent yet is dropped. The other open tabs of the app follow.
   - Do Not Track, Global Privacy Control and `setConsent` win over the mode. An app that gives no mode measures what it did before.
   - The server SDKs do not know the mode: they send a user's id each time they are given one. Give them none for a person who did not choose the detailed mode, starting with `express({ user })` (see `sdk/SERVER.md`, *People measured anonymously*).
+- **People measured anonymously count as users** (#1234, D-322). One person who chose the detailed mode no longer takes everybody else out of the active users, the use of the features, map health and the other numbers of users.
+  - In an app with such people, a number of people over several days (weekly and monthly users, reach, the users of a feature, of a release or of an error) is the average of its days. So it falls once, when the first anonymous user arrives.
+  - What follows people from one day to another (retention, churn, lifecycle, rhythm, accounts, stickiness, revenue per user) counts the people measured in detail.
+  - The pages, the API and the agent tools say so with the same words, in `population`: how many people share detailed usage, and their share of the users of a day.
+  - Nothing changes for an app without anonymous users.
 - **What OpenLens sees** (#1099, D-241): of the pages the server served, the share a browser reported, overall, per page and per day, with its range and its change. A blocked script no longer reads as a drop.
   - It is `capture_coverage` in `board`, `kpi_report` and `verify`, and a line under the board's tiles. It needs a server SDK; without one it is unknown and says why.
   - It also gives the share of page views from an old browser SDK, and the share of sessions that sent their vitals, scrolls and form fields.

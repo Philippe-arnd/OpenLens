@@ -26,6 +26,7 @@ use serde::Serialize;
 
 use crate::board_people::People;
 use crate::keylist::among;
+use crate::population::FOLLOWED;
 use crate::{Filters, NOT_SERVER, Result, Span, USER, before, int, lookups, source, text};
 
 /// What the lifecycle is split by.
@@ -395,7 +396,7 @@ pub(crate) async fn compute(
     };
     let accounts_sql = format!(
         "WITH x AS (SELECT distinct_id, max(last_ts) AS last_ts, sum(successes) AS successes{in_rows} \
-         FROM {rows} WHERE {USER} GROUP BY distinct_id){keyed}, \
+         FROM {rows} WHERE {FOLLOWED} GROUP BY distinct_id){keyed}, \
          s AS (SELECT person, COALESCE(signed_up, first_seen) AS signup FROM persons), \
          l AS (SELECT DISTINCT a.person FROM (SELECT DISTINCT distinct_id FROM raw_events \
                WHERE {w} AND distinct_id IN (SELECT anon FROM person_aliases)) r \
@@ -421,7 +422,7 @@ pub(crate) async fn compute(
     let existing_sql = (span.end == 0).then(|| {
         format!(
             "WITH x AS (SELECT distinct_id, max(last_ts) AS last_ts{in_rows} \
-             FROM {rows} WHERE {USER} GROUP BY distinct_id){keyed}, \
+             FROM {rows} WHERE {FOLLOWED} GROUP BY distinct_id){keyed}, \
              s AS (SELECT person, COALESCE(signed_up, first_seen) AS signup FROM persons) \
              SELECT {key} AS g, count(*) AS active, \
              sum(CASE WHEN x.last_ts >= {week} THEN 1 ELSE 0 END) AS retained, \

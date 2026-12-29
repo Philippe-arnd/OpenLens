@@ -14,6 +14,7 @@ use std::net::IpAddr;
 use axum::http::HeaderMap;
 use chrono::{DateTime, Utc};
 use openlens_event::Event;
+use openlens_event::daily_id::{self, HASH, USER, VISITOR};
 use openlens_meta::Meta;
 use rand::Rng;
 use sha2::{Digest, Sha256};
@@ -24,12 +25,6 @@ use crate::AppState;
 const PLACEHOLDER: &str = "$cookieless";
 /// What it sends for somebody signed in, in the anonymous mode.
 const SIGNED_IN: &str = "$cookieless_user";
-/// What the id of a visitor starts with, then the hash.
-const VISITOR: &str = "ck_";
-/// The same for somebody signed in.
-const USER: &str = "cku_";
-/// Characters of the hash, in hex.
-const HASH: usize = 20;
 const SESSION_GAP: i64 = 30 * 60;
 
 /// `n` random bytes in hex, from the generator every token here comes from
@@ -64,11 +59,7 @@ pub(crate) fn visitor(salt: &str, project: &str, ip: &str, ua: &str) -> String {
 /// client's own, so nobody passes for another visitor or lasts for longer
 /// than a day.
 fn kind(id: &str) -> Option<&'static str> {
-    let made = |prefix: &str| {
-        id.strip_prefix(prefix).is_some_and(|h| {
-            h.len() == HASH && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        })
-    };
+    let made = |prefix: &str| daily_id::hash(id, prefix).is_some();
     if id == PLACEHOLDER || made(VISITOR) {
         Some(VISITOR)
     } else if id == SIGNED_IN || made(USER) {
@@ -206,9 +197,19 @@ pub(crate) fn note_seen(state: &AppState, events: &[Event]) {
             continue;
         }
         let at = e.received_at.timestamp();
-        if let Err(err) = state.meta.note_anonymous_user(&e.project, at) {
-            tracing::warn!(project = %e.project, %err, "anonymous users: not noted");
-            continue;
+        match state.meta.note_anonymous_user(&e.project, at) {
+            // From now on, visitors are no users and numbers over several
+            // days are averages (D-322): none from before may be shown
+            // beside those.
+            Ok(true) => {
+                state.query.identity_changed(&e.project);
+                crate::privacy::erased(state, &e.project);
+            }
+            Ok(false) => {}
+            Err(err) => {
+                tracing::warn!(project = %e.project, %err, "anonymous users: not noted");
+                continue;
+            }
         }
         seen.insert(e.project.clone(), ());
     }

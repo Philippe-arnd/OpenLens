@@ -310,6 +310,9 @@ pub struct Usage {
     /// What arrived of the declared events (#1079): read only when the
     /// map declares some.
     pub tracking: crate::tracking::Observed,
+    /// How the users above are counted: with anonymous users, once a day
+    /// each, and shown as the average of the days (D-322).
+    pub daily: openlens_query::Daily,
 }
 
 /// A finding, from its kind and its level.
@@ -485,12 +488,13 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
         }
         if r.success_users == 0 {
             r.status = "issues";
+            let n = averages::of(u, r.users);
             findings.push(finding(
                 ("success_never", "warning"),
                 Some(&f.key),
                 format!("no user of `{}` reached its success event `{ev}` in 30 days", f.key),
-                format!("{} users used the feature, 0 reached `{ev}`", r.users),
-                Numbers::share(0, r.users),
+                format!("{n} users used the feature, 0 reached `{ev}`"),
+                Numbers::share(0, n),
                 Some(format!(
                     "# Track it where the user gets value: openlens.track(\"{ev}\")\n# or point success at an event the app sends:\n- key: {}\n  success: <event name>",
                     f.key
@@ -498,12 +502,13 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
                 r.users,
             ));
         } else if success_always(r.users, r.success_users) {
+            let (ok, n) = (averages::of(u, r.success_users), averages::of(u, r.users));
             findings.push(finding(
                 ("success_always", "info"),
                 Some(&f.key),
                 format!("every user of `{}` reached its success event `{ev}`", f.key),
-                format!("{} of {} users reached it in 30 days", r.success_users, r.users),
-                Numbers::share(r.success_users, r.users),
+                format!("{ok} of {n} users reached it in 30 days"),
+                Numbers::share(ok, n),
                 Some(format!(
                     "# If it fires when the feature opens, pick the event that means the job is done:\n- key: {}\n  success: <later event>",
                     f.key
@@ -731,6 +736,7 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
                 skipped,
             };
             if skipped > 0 {
+                let (skipped, to) = (averages::of(u, skipped), averages::of(u, to));
                 findings.push(finding(
                     ("requires", "info"),
                     Some(&f.key),
@@ -804,6 +810,7 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
     out.findings_left_out = not_listed;
     out.findings = findings;
     out.features = rows;
+    averages::show(&mut out, u);
     out
 }
 
@@ -907,8 +914,9 @@ async fn measure(
     // Raw plan values, for plan gaps (#712): only a map with plans has any.
     if !m.plans.is_empty() {
         let plans = format!(
-            "SELECT plan, count(DISTINCT distinct_id) AS n FROM events WHERE {w30} \
-             AND plan IS NOT NULL GROUP BY plan ORDER BY n DESC LIMIT 200"
+            "SELECT plan, {} AS n FROM events WHERE {w30} \
+             AND plan IS NOT NULL GROUP BY plan ORDER BY n DESC LIMIT 200",
+            crate::population::people_over("timestamp", crate::Span::days(30))
         );
         for r in &q.sql(project, &plans).await?.rows {
             if let Some(p) = text(r, "plan") {
@@ -956,6 +964,7 @@ struct Fallback<'a> {
     bare: i64,
 }
 
+mod averages;
 mod context;
 mod shared;
 #[cfg(test)]

@@ -9,6 +9,7 @@ use openlens_query::QueryEngine;
 use super::{RevenueWeeks, Weekly, fold_adoption, fold_revenue, fold_users, monday, users};
 use crate::board_blocks::only;
 use crate::keylist::among;
+use crate::population::FOLLOWED;
 use crate::whole::{self, ASK};
 use crate::{Filters, Result, float, int, source, text};
 
@@ -60,17 +61,23 @@ pub(crate) async fn weekly_of(
 ) -> Result<Weekly> {
     let wants = |part: WeeklyPart| parts.contains(&part);
     let q = &q.with_params(&f.params()?);
+    let daily = q.daily(project).await?;
     let src = source(map);
     let w = f.clause(112)?;
     let day = f.day()?;
+    // The days of people: those of UTC with anonymous users (D-322).
+    let on = f.on_days_of(daily).day()?;
     let user = crate::USER;
-    let today = chrono::Utc::now().date_naive();
-    let wk =
-        format!("substr(CAST(date_trunc('week', CAST({day} AS TIMESTAMP)) AS VARCHAR), 1, 10)");
-    let users = users::users_sql(
-        &format!("(SELECT distinct_id, {day} AS d FROM {src} WHERE {w} AND {user}) x"),
-        today,
-    );
+    let now = chrono::Utc::now();
+    let today = now.date_naive();
+    let wk = format!("substr(CAST(date_trunc('week', CAST({on} AS TIMESTAMP)) AS VARCHAR), 1, 10)");
+    let days = |id: &str, who: &str| {
+        format!("(SELECT {id} AS distinct_id, {on} AS d FROM {src} WHERE {w} AND {who}) x")
+    };
+    let users = users::users_sql(&days(&format!("on_day(distinct_id, {on})"), user), today);
+    // Stickiness follows people over four weeks.
+    let followed = (wants(WeeklyPart::Users) && daily.on())
+        .then(|| users::users_sql(&days("distinct_id", FOLLOWED), today));
     // The features of the map: an app may send any other name.
     let features: Vec<String> = map
         .map(|m| m.features.iter().map(|x| x.key.clone()).collect())
@@ -88,7 +95,7 @@ pub(crate) async fn weekly_of(
     let success = (wants(WeeklyPart::Success) && !successes.is_empty()).then(|| {
         format!(
             "SELECT wk, feature, count(*) AS users, sum(s) AS ok FROM \
-             (SELECT {wk} AS wk, feature, distinct_id, \
+             (SELECT {wk} AS wk, feature, on_day(distinct_id, {on}) AS distinct_id, \
               max(CASE WHEN {succeeds} THEN 1 ELSE 0 END) AS s \
               FROM {src} WHERE {w} AND {known} AND {user} GROUP BY 1, 2, 3) u \
              GROUP BY wk, feature ORDER BY wk DESC LIMIT {ASK}"
@@ -118,19 +125,19 @@ pub(crate) async fn weekly_of(
     } else {
         (
             Some(format!(
-                "SELECT {wk} AS wk, feature, count(DISTINCT distinct_id) AS users FROM {src} \
+                "SELECT {wk} AS wk, feature, count(DISTINCT on_day(distinct_id, {on})) AS users FROM {src} \
                  WHERE {w} AND {known} AND {user} GROUP BY 1, 2 \
                  ORDER BY wk DESC LIMIT {ASK}"
             )),
             Some(format!(
-                "SELECT feature, count(DISTINCT distinct_id) AS users FROM {src} \
+                "SELECT feature, count(DISTINCT on_day(distinct_id, {on})) AS users FROM {src} \
                  WHERE {w30} AND {known} AND {user} GROUP BY feature \
                  ORDER BY users DESC LIMIT {ASK}",
                 w30 = f.clause(30)?,
             )),
             Some(format!(
-                "SELECT count(DISTINCT distinct_id) AS n FROM {src} \
-                 WHERE {w32} AND {user} AND {day} >= '{since}' AND {day} <= '{today}'",
+                "SELECT count(DISTINCT on_day(distinct_id, {on})) AS n FROM {src} \
+                 WHERE {w32} AND {user} AND {on} >= '{since}' AND {on} <= '{today}'",
                 // A day may start up to 14 hours before its UTC day.
                 w32 = f.clause(32)?,
                 since = today - chrono::Duration::days(29),
@@ -143,8 +150,9 @@ pub(crate) async fn weekly_of(
             None => Ok(None),
         }
     };
-    let (u, v, rev, aw, a30, month, ng) = futures::join!(
+    let (u, own, v, rev, aw, a30, month, ng) = futures::join!(
         opt((wants(WeeklyPart::Users) || wants(WeeklyPart::Adoption)).then_some(users)),
+        opt(followed),
         opt(wants(WeeklyPart::Vitals).then_some(vitals)),
         opt(revenue),
         opt(adopt_weeks),
@@ -157,6 +165,15 @@ pub(crate) async fn weekly_of(
     );
     let per_week = users::week_users(&u?.map(|r| r.rows).unwrap_or_default());
     let mut out = fold_users(&per_week, today);
+    if let Some(own) = own? {
+        users::average(
+            &mut out,
+            &per_week,
+            &users::week_users(&own.rows),
+            daily,
+            now,
+        );
+    }
     out.not_great = ng?;
     if let Some(rows) = rev? {
         let cut = whole::cut(&rows);

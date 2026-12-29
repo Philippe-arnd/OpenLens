@@ -94,8 +94,13 @@ pub struct NewError {
 pub struct Side {
     /// Release name.
     pub release: String,
-    /// Distinct users (the team's own left out).
+    /// Distinct users (the team's own left out); with anonymous users, the
+    /// average of its days (D-322).
     pub users: i64,
+    /// The same, each counted once a day: what the sessions per user are
+    /// taken from. 0 when not known, and `users` stands for it.
+    #[serde(skip)]
+    pub user_days: i64,
     /// Sessions.
     pub sessions: i64,
     /// Sessions with one interaction at most.
@@ -543,8 +548,14 @@ fn kpis(c: &Side, p: Option<&Side>) -> Vec<Check> {
             }
         });
     }
-    let per_user =
-        |s: &Side| (s.users > 0).then(|| Value::number(share(s.sessions, s.users), Some(s.users)));
+    let per_user = |s: &Side| {
+        let n = if s.user_days > 0 {
+            s.user_days
+        } else {
+            s.users
+        };
+        (n > 0).then(|| Value::number(share(s.sessions, n), Some(n)))
+    };
     if let Some(now) = per_user(c) {
         out.push(Check::of(
             "kpi",

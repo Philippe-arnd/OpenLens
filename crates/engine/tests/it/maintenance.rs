@@ -68,6 +68,11 @@ impl TestHost {
         }
     }
 
+    /// Who is identified comes from `source` from now on.
+    pub(crate) fn set_identity(&mut self, source: openlens_query::IdentitySource) {
+        self.query = self.query.clone().with_identity(source);
+    }
+
     /// What the queries read is noted in `reads` from now on.
     pub(crate) fn note_reads(&mut self, reads: &openlens_query::Reads) {
         self.query = self.query.noting(reads);

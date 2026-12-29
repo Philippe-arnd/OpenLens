@@ -10,8 +10,9 @@ use openlens_query::QueryEngine;
 
 use super::*;
 use crate::errors::INTERRUPTED;
+use crate::population::FOLLOWED;
 use crate::whole::ASK;
-use crate::{Filters, Result, USER, int, source};
+use crate::{Filters, Result, int, source};
 
 /// Roles, releases and places listed at most, each the most users first.
 const ROLES: usize = 12;
@@ -104,7 +105,7 @@ impl Scope {
         format!(
             "SELECT distinct_id, role, substr(first, 1, 10) AS seen, substr(last, 1, 10) AS ld, \
              recent, before FROM ({}) u",
-            users_sql(&self.src, &self.w, USER, self.c)
+            users_sql(&self.src, &self.w, FOLLOWED, self.c)
         )
     }
 
@@ -150,7 +151,7 @@ impl Scope {
              (SELECT CAST(date AS DATE) - CAST(lag(date) OVER \
               (PARTITION BY distinct_id ORDER BY date) AS DATE) AS gap FROM \
               (SELECT distinct_id, date FROM {src} \
-               WHERE {w} AND {USER} AND {INTERACTION} GROUP BY distinct_id, date) d) g \
+               WHERE {w} AND {FOLLOWED} AND {INTERACTION} GROUP BY distinct_id, date) d) g \
              WHERE gap IS NOT NULL GROUP BY gap ORDER BY gap",
             src = self.src,
             w = self.w,
@@ -166,7 +167,7 @@ impl Scope {
             "WITH d AS (SELECT distinct_id, date, max(CASE WHEN {kept} THEN 1 ELSE 0 END) AS kept, \
                max(CASE WHEN {kept} THEN release END) AS rel, \
                min(CASE WHEN {kept} THEN feature END) AS feat FROM {src} \
-               WHERE {wherever} AND {USER} AND {INTERACTION} GROUP BY distinct_id, date), \
+               WHERE {wherever} AND {FOLLOWED} AND {INTERACTION} GROUP BY distinct_id, date), \
              g AS (SELECT d.*, lag(date) OVER (PARTITION BY distinct_id ORDER BY date) AS prev FROM d), \
              h AS (SELECT g.*, max(CASE WHEN kept = 1 AND date >= '{since}' \
                  AND (CAST(date AS DATE) - CAST(prev AS DATE) > {c} \
@@ -198,7 +199,7 @@ impl Scope {
         format!(
             "SELECT a.feature, count(*) AS adopters, sum(p.gone) AS gone FROM \
              (SELECT distinct_id, feature, substr(CAST(min(timestamp) AS VARCHAR), 1, 10) AS d \
-              FROM {src} WHERE {w} AND {USER} AND feature IS NOT NULL \
+              FROM {src} WHERE {w} AND {FOLLOWED} AND feature IS NOT NULL \
               GROUP BY distinct_id, feature) a \
              JOIN ({users}) p ON a.distinct_id = p.distinct_id \
              WHERE p.fd <= '{old}' AND CAST(a.d AS DATE) - CAST(p.fd AS DATE) < {EARLY_DAYS} \
@@ -218,7 +219,7 @@ impl Scope {
     fn friction(&self) -> String {
         let each = format!(
             "WITH l AS (SELECT distinct_id, max(date) AS ld FROM {src} \
-               WHERE {w} AND {USER} AND {INTERACTION} GROUP BY distinct_id) \
+               WHERE {w} AND {FOLLOWED} AND {INTERACTION} GROUP BY distinct_id) \
              SELECT e.distinct_id, max(l.ld) AS ld, \
                     max(CASE WHEN e.event = '$click' AND e.click_rage THEN 1 ELSE 0 END) AS rage, \
                     max(CASE WHEN e.event = '$request_failed' AND NOT e.intr THEN 1 ELSE 0 END) AS failed, \
@@ -247,7 +248,7 @@ impl Scope {
                FILTER (WHERE release IS NOT NULL) AS rel, \
              substr(CAST(min(timestamp) AS VARCHAR), 1, 10) AS seen, \
              max(CASE WHEN {INTERACTION} THEN date END) AS ld \
-             FROM {src} WHERE {w} AND {USER} GROUP BY distinct_id",
+             FROM {src} WHERE {w} AND {FOLLOWED} GROUP BY distinct_id",
             src = self.src,
             w = self.w,
         );
@@ -265,7 +266,7 @@ impl Scope {
     fn last_seen(&self) -> String {
         self.gone(&format!(
             "WITH l AS (SELECT distinct_id, max(timestamp) AS t FROM {src} \
-               WHERE {w} AND {USER} AND {INTERACTION} GROUP BY distinct_id) \
+               WHERE {w} AND {FOLLOWED} AND {INTERACTION} GROUP BY distinct_id) \
              SELECT e.distinct_id, max(l.t) AS last_ts, \
                     substr(CAST(max(l.t) AS VARCHAR), 1, 10) AS ld, \
                     coalesce(max(coalesce(e.feature, e.path)), '(none)') AS place, \
