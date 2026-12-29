@@ -20,14 +20,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use chrono::{DateTime, Duration, Utc};
 use openlens_featuremap::{Feature, FeatureMap};
 use openlens_query::QueryEngine;
-use openlens_sqlgen::Params;
 use serde::Serialize;
 
 use super::read::{Ask, Got, Grid, Slot, within};
 use super::{Condition, Measure};
 use crate::feature_health::{MAX_PAGES, targets};
+use crate::keylist::{among, recoded};
 use crate::session_over::SESSION_OVER_SECS;
-use crate::{EngineError, Result, before, bind, float, int, text};
+use crate::{EngineError, Result, before, float, int, text};
 
 /// Shares and ratings closer than this are equal.
 const EPSILON: f64 = 1e-9;
@@ -200,7 +200,6 @@ async fn rows(
         })
         .collect::<Vec<_>>()
         .join(" UNION ALL ");
-    let mut params = Params::new();
     // The rating's own feature may be a former key; the map's rules give
     // the current one for the rest.
     let mut keys: BTreeSet<&str> = features.iter().map(|f| f.key.as_str()).collect();
@@ -212,47 +211,40 @@ async fn rows(
                 .map(String::as_str),
         );
     }
-    let list = keys
-        .into_iter()
-        .map(|k| bind(&mut params, k))
-        .collect::<Result<Vec<_>>>()?
-        .join(", ");
+    let asked = among("feature", keys)?;
     // The most used pages of each feature, as feature health takes them.
     let pages = format!(
         "seen AS (SELECT part, feature, path, count(*) AS n FROM e \
-           WHERE feature IN ({list}) AND path IS NOT NULL GROUP BY part, feature, path), \
+           WHERE {asked} AND path IS NOT NULL GROUP BY part, feature, path), \
          pages AS (SELECT part, feature, path FROM (SELECT part, feature, path, \
            row_number() OVER (PARTITION BY part, feature ORDER BY n DESC, path) AS rk FROM seen) AS r \
            WHERE rk <= {MAX_PAGES})"
     );
     let sql = match m {
         Measure::Completion => {
-            let mut done = Vec::new();
-            for f in features {
-                if let Some(ok) = &f.success {
-                    let (k, ok) = (bind(&mut params, &f.key)?, bind(&mut params, ok)?);
-                    done.push(format!("(feature = {k} AND event = {ok})"));
-                }
-            }
+            let done: Vec<(&str, &str)> = features
+                .iter()
+                .filter_map(|f| Some((f.key.as_str(), f.success.as_deref()?)))
+                .collect();
             format!(
                 "WITH e AS ({e}), \
                  r AS (SELECT part, feature, session_id, min(timestamp) AS first_ts, \
-                   max(timestamp) AS last_ts, max(CASE WHEN {} THEN 1 ELSE 0 END) AS ok \
-                   FROM e WHERE feature IN ({list}) GROUP BY part, feature, session_id), \
+                   max(timestamp) AS last_ts, max(CASE WHEN event = {} THEN 1 ELSE 0 END) AS ok \
+                   FROM e WHERE {asked} GROUP BY part, feature, session_id), \
                  n AS (SELECT part, feature, ok, last_ts, lead(first_ts) \
                    OVER (PARTITION BY feature, session_id ORDER BY first_ts) AS next_ts FROM r) \
                  SELECT part, feature, count(*) AS s, sum(ok) AS v FROM n WHERE {} \
                  GROUP BY part, feature",
-                done.join(" OR "),
+                recoded("feature", &done)?,
                 parts.over
             )
         }
         Measure::ErrorFreeSessions => format!(
             "WITH e AS ({e}), {pages}, \
              used AS (SELECT DISTINCT part, feature, session_id FROM e \
-               WHERE feature IN ({list}) AND session_id IS NOT NULL), \
+               WHERE {asked} AND session_id IS NOT NULL), \
              bad AS (SELECT part, feature, session_id FROM e \
-                 WHERE event = '$error' AND feature IN ({list}) AND session_id IS NOT NULL \
+                 WHERE event = '$error' AND {asked} AND session_id IS NOT NULL \
                UNION SELECT e.part, p.feature, e.session_id FROM e \
                  JOIN pages AS p ON e.part = p.part AND e.path = p.path \
                  WHERE e.event = '$error' AND e.session_id IS NOT NULL) \
@@ -264,7 +256,7 @@ async fn rows(
         Measure::Rating => format!(
             "WITH e AS ({e}), r AS (SELECT part, coalesce({}, feature) AS feature, {} AS rating FROM e) \
              SELECT part, feature, CAST(sum(rating) AS DOUBLE) AS v, count(*) AS s FROM r \
-             WHERE rating IS NOT NULL AND feature IN ({list}) GROUP BY part, feature",
+             WHERE rating IS NOT NULL AND {asked} GROUP BY part, feature",
             crate::feedback::about_sql(),
             crate::feedback::rating_sql()
         ),
@@ -284,7 +276,7 @@ async fn rows(
             crate::vitals::waited()
         ),
     };
-    let r = q.with_params(&params).sql(project, &sql).await?;
+    let r = q.sql(project, &sql).await?;
     if r.truncated {
         return Err(EngineError::InvalidFilter(
             "too much to read at once: take a longer window",

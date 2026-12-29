@@ -25,7 +25,8 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use crate::board_people::People;
-use crate::{Filters, NOT_SERVER, Result, Span, USER, before, int, lit, lookups, source, text};
+use crate::keylist::among;
+use crate::{Filters, NOT_SERVER, Result, Span, USER, before, int, lookups, source, text};
 
 /// What the lifecycle is split by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -306,8 +307,8 @@ pub(crate) struct Reads<'a> {
     pub src: &'a str,
     /// The board's people rows.
     pub people: &'a People<'a>,
-    /// The declared success events, as SQL literals joined by commas
-    /// (empty without any).
+    /// The test of a declared success event, as SQL on `event` (empty
+    /// without any).
     pub success_list: &'a str,
     /// The churn window, in days.
     pub churn_days: i64,
@@ -385,8 +386,8 @@ pub(crate) async fn compute(
         "SELECT CAST(NULL AS VARCHAR) AS distinct_id WHERE false".to_owned()
     } else {
         format!(
-            "SELECT DISTINCT distinct_id FROM {src} WHERE {w} AND event IN ({list}) AND {amount} IS NOT NULL",
-            list = r.success_list,
+            "SELECT DISTINCT distinct_id FROM {src} WHERE {w} AND {success} AND {amount} IS NOT NULL",
+            success = r.success_list,
             amount = crate::revenue::AMOUNT,
         )
     };
@@ -582,15 +583,11 @@ pub async fn lifecycle(
                 .collect()
         })
         .unwrap_or_default();
-    let success_list = successes
-        .iter()
-        .map(|e| lit(e))
-        .collect::<Result<Vec<_>>>()?
-        .join(", ");
-    let task = if successes.is_empty() {
-        "feature IS NOT NULL".to_owned()
+    let (success_list, task) = if successes.is_empty() {
+        (String::new(), "feature IS NOT NULL".to_owned())
     } else {
-        format!("event IN ({success_list})")
+        let test = among("event", successes)?;
+        (test.clone(), test)
     };
     let people = People {
         src: &src,

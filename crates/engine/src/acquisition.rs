@@ -14,7 +14,8 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::{Filters, NOT_SERVER, Result, before, int, lit, source, text};
+use crate::keylist::among;
+use crate::{Filters, NOT_SERVER, Result, before, int, source, text};
 
 /// One row of the acquisition table.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -96,14 +97,7 @@ pub async fn acquisition(
     let ok = if successes.is_empty() {
         "feature IS NOT NULL".to_owned()
     } else {
-        format!(
-            "event IN ({})",
-            successes
-                .iter()
-                .map(|s| lit(s))
-                .collect::<Result<Vec<_>>>()?
-                .join(", ")
-        )
+        among("event", successes.iter().map(String::as_str))?
     };
     let churn = map.map_or(14, |m| i64::from(m.churn_days()));
     // Who is a user: the one rule (docs/kpis.md, D-191).

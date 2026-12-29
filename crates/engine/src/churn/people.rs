@@ -33,9 +33,32 @@ struct Scope {
     c: i64,
     /// Whether an event cancels, when the map has a `churn_event`.
     cancel: Option<String>,
+    /// What tells who came back ([`crate::tasks::resurrected`]): any role and
+    /// release over these days, and whether the filters keep a row.
+    away: i64,
+    wherever: String,
+    kept: &'static str,
 }
 
 impl Scope {
+    fn of(map: Option<&FeatureMap>, f: &Filters) -> Result<Self> {
+        let c = map.map_or(14, |m| i64::from(m.churn_days()));
+        let away = crate::tasks::days_for_returns(c);
+        Ok(Self {
+            src: source(map),
+            w: f.clause(90)?,
+            today: Utc::now().date_naive(),
+            c,
+            cancel: map
+                .and_then(|m| m.churn_event.as_deref())
+                .map(|ev| crate::lit(ev).map(|ev| format!("event = {ev}")))
+                .transpose()?,
+            away,
+            wherever: crate::tasks::wherever(f).clause(away)?,
+            kept: crate::tasks::kept_by(f),
+        })
+    }
+
     fn ago(&self, days: i64) -> NaiveDate {
         self.today - Duration::days(days)
     }
@@ -63,28 +86,49 @@ impl Scope {
         )
     }
 
-    /// One row per user: `role`, `fd` and `ld` (first and last active
-    /// days), `recent`, `before`, `cancelled` and `gone`.
-    fn users(&self) -> String {
-        self.gone(&format!(
-            "SELECT distinct_id, role, substr(first, 1, 10) AS fd, substr(last, 1, 10) AS ld, \
-             recent, before FROM ({}) u",
-            users_sql(&self.src, &self.w, USER, self.c)
-        ))
+    /// `rows` (one per user, with `distinct_id` and `seen`, their first day
+    /// in the window) with `fd`, the day of their first visit ever: NULL when
+    /// they were there before the window ([`WHOLE_DAYS`]).
+    fn dated(&self, rows: &str) -> String {
+        format!(
+            "SELECT s.*, CASE WHEN first_day >= '{from}' THEN first_day END AS fd FROM \
+             (SELECT w.*, least(w.seen, substr(CAST(p.first_seen AS VARCHAR), 1, 10)) AS first_day \
+              FROM persons p RIGHT JOIN ({rows}) w ON p.person = w.distinct_id) s",
+            from = self.ago(WHOLE_DAYS),
+        )
     }
 
-    /// The users per first and last active day (without `rk`: 91 days at
-    /// most, so 8,372 rows), then per role, the most users first, and
-    /// lifetime.
+    /// One row per user: `role`, `seen` and `ld` (first and last active
+    /// days in the window), `recent` and `before`.
+    fn active(&self) -> String {
+        format!(
+            "SELECT distinct_id, role, substr(first, 1, 10) AS seen, substr(last, 1, 10) AS ld, \
+             recent, before FROM ({}) u",
+            users_sql(&self.src, &self.w, USER, self.c)
+        )
+    }
+
+    /// [`Self::active`] with `fd`, `cancelled` and `gone`.
+    fn users(&self) -> String {
+        self.gone(&self.dated(&self.active()))
+    }
+
+    /// The users per day of their first visit and last active day (without
+    /// `rk`: 90 days at most, and none, so 8,372 rows), then per role, the
+    /// most users first, and lifetime. `at_start`: those of them active in
+    /// the window before the last one, who are counted at the start of it.
     fn lives(&self) -> String {
         format!(
             "SELECT *, sum(n) OVER (PARTITION BY rk) AS size FROM \
-             (SELECT rk, fd, ld, cancelled, life, gone, count(*) AS n FROM \
+             (SELECT rk, fd, ld, cancelled, life, gone, count(*) AS n, \
+              sum(CASE WHEN seen < '{start}' AND ld >= '{back}' THEN 1 ELSE 0 END) AS at_start FROM \
               (SELECT p.*, '=' || coalesce(role, '(none)') AS rk, \
                CAST(ld AS DATE) - CAST(fd AS DATE) AS life FROM ({users}) p) q \
               GROUP BY GROUPING SETS ((fd, ld, cancelled, life, gone), (rk, life, gone))) g \
              ORDER BY rk IS NOT NULL, size DESC, rk LIMIT {ASK}",
-            users = self.users()
+            users = self.users(),
+            start = self.ago(self.c),
+            back = self.ago(2 * self.c),
         )
     }
 
@@ -94,56 +138,62 @@ impl Scope {
         format!(
             "SELECT distinct_id, role, ld, recent, before, count(*) OVER () AS matched \
              FROM ({users}) p WHERE gone = 0{passes} ORDER BY ld, distinct_id LIMIT {MAX_QUIET}",
-            users = self.users(),
+            users = self.gone(&self.active()),
             passes = quiet.sql(self.today),
         )
     }
 
-    /// One row per user and active day: `gap`, the days since the one
-    /// before (none for the first), and the day's release and feature.
-    fn days(&self) -> String {
+    /// The days between two active days of a user, and how often.
+    fn gaps(&self) -> String {
         format!(
-            "SELECT d.*, CAST(date AS DATE) - CAST(lag(date) OVER \
-             (PARTITION BY distinct_id ORDER BY date) AS DATE) AS gap FROM \
-             (SELECT distinct_id, date, max(release) AS rel, min(feature) AS feat FROM {src} \
-              WHERE {w} AND {USER} AND {INTERACTION} GROUP BY distinct_id, date) d",
+            "SELECT gap, count(*) AS n FROM \
+             (SELECT CAST(date AS DATE) - CAST(lag(date) OVER \
+              (PARTITION BY distinct_id ORDER BY date) AS DATE) AS gap FROM \
+              (SELECT distinct_id, date FROM {src} \
+               WHERE {w} AND {USER} AND {INTERACTION} GROUP BY distinct_id, date) d) g \
+             WHERE gap IS NOT NULL GROUP BY gap ORDER BY gap",
             src = self.src,
             w = self.w,
         )
     }
 
-    fn gaps(&self) -> String {
-        format!(
-            "SELECT gap, count(*) AS n FROM ({days}) g WHERE gap IS NOT NULL \
-             GROUP BY gap ORDER BY gap",
-            days = self.days()
-        )
-    }
-
     /// The users whose last return after a gap longer than the churn
     /// window is in the last 30 days: per release of that day, per feature
-    /// of that day, and all of them, with their active days since.
+    /// of that day, and all of them, with their active days since. Who came
+    /// back is told as in [`crate::tasks::resurrected`].
     fn back(&self) -> String {
         format!(
-            "WITH b AS (SELECT distinct_id, count(*) AS days, \
+            "WITH d AS (SELECT distinct_id, date, max(CASE WHEN {kept} THEN 1 ELSE 0 END) AS kept, \
+               max(CASE WHEN {kept} THEN release END) AS rel, \
+               min(CASE WHEN {kept} THEN feature END) AS feat FROM {src} \
+               WHERE {wherever} AND {USER} AND {INTERACTION} GROUP BY distinct_id, date), \
+             g AS (SELECT d.*, lag(date) OVER (PARTITION BY distinct_id ORDER BY date) AS prev FROM d), \
+             h AS (SELECT g.*, max(CASE WHEN kept = 1 AND date >= '{since}' \
+                 AND (CAST(date AS DATE) - CAST(prev AS DATE) > {c} \
+                      OR (prev IS NULL AND p.first_seen < now() - INTERVAL '{away} days')) \
+                 THEN date END) OVER (PARTITION BY distinct_id) AS back \
+               FROM persons p RIGHT JOIN g ON p.person = g.distinct_id), \
+             b AS (SELECT distinct_id, count(*) AS days, \
                max(CASE WHEN date = back THEN coalesce(rel, '(none)') END) AS rel, \
-               max(CASE WHEN date = back THEN coalesce(feat, '(page)') END) AS feat FROM \
-               (SELECT g.*, max(CASE WHEN gap > {c} AND date >= '{since}' THEN date END) \
-                OVER (PARTITION BY distinct_id) AS back FROM ({days}) g) h \
-               WHERE date >= back GROUP BY distinct_id) \
+               max(CASE WHEN date = back THEN coalesce(feat, '(page)') END) AS feat FROM h \
+               WHERE kept = 1 AND date >= back GROUP BY distinct_id) \
              SELECT rel, feat, n, days FROM (SELECT s.*, row_number() OVER \
                (PARTITION BY rel IS NULL, feat IS NULL ORDER BY n DESC, rel, feat) AS rk FROM \
                (SELECT rel, feat, count(*) AS n, sum(days) AS days FROM b \
                 GROUP BY GROUPING SETS ((rel), (feat), ())) s) k \
              WHERE rk <= {BACK} ORDER BY n DESC, rel, feat",
+            kept = self.kept,
+            src = self.src,
+            wherever = self.wherever,
             c = self.c,
             since = self.ago(30),
-            days = self.days(),
+            away = self.away,
         )
     }
 
-    /// Per feature, the users seen for [`EARLY_DAYS`] or more who used it
-    /// in their first [`EARLY_DAYS`], and of them the churned.
+    /// Per feature, the users who arrived in the window [`EARLY_DAYS`] ago
+    /// or more and used it in their first [`EARLY_DAYS`], and of them the
+    /// churned.
     fn early(&self) -> String {
         format!(
             "SELECT a.feature, count(*) AS adopters, sum(p.gone) AS gone FROM \
@@ -186,12 +236,13 @@ impl Scope {
         )
     }
 
-    /// The users and the churned per release of arrival, with the totals
-    /// over every release.
+    /// The users who arrived in the window and the churned per release of
+    /// arrival, with the totals over every release.
     fn arrivals(&self) -> String {
         let each = format!(
             "SELECT distinct_id, first_value(release ORDER BY timestamp) \
                FILTER (WHERE release IS NOT NULL) AS rel, \
+             substr(CAST(min(timestamp) AS VARCHAR), 1, 10) AS seen, \
              max(CASE WHEN {INTERACTION} THEN date END) AS ld \
              FROM {src} WHERE {w} AND {USER} GROUP BY distinct_id",
             src = self.src,
@@ -200,32 +251,38 @@ impl Scope {
         format!(
             "SELECT rel, n, gone, sum(n) OVER () AS all_n, sum(gone) OVER () AS all_gone FROM \
              (SELECT rel, count(*) AS n, sum(gone) AS gone FROM ({}) r \
-              WHERE rel IS NOT NULL AND ld IS NOT NULL GROUP BY rel) s \
+              WHERE rel IS NOT NULL AND ld IS NOT NULL AND fd IS NOT NULL GROUP BY rel) s \
              ORDER BY n DESC, rel LIMIT {RELEASES}",
-            self.gone(&each)
+            self.gone(&self.dated(&each))
         )
+    }
+
+    /// One row per user: when their last interaction was (`last_ts`), where
+    /// (`place`) and in which session (`sid`), with `cancelled` and `gone`.
+    fn last_seen(&self) -> String {
+        self.gone(&format!(
+            "WITH l AS (SELECT distinct_id, max(timestamp) AS t FROM {src} \
+               WHERE {w} AND {USER} AND {INTERACTION} GROUP BY distinct_id) \
+             SELECT e.distinct_id, max(l.t) AS last_ts, \
+                    substr(CAST(max(l.t) AS VARCHAR), 1, 10) AS ld, \
+                    coalesce(max(coalesce(e.feature, e.path)), '(none)') AS place, \
+                    max(e.session_id) AS sid \
+             FROM (SELECT distinct_id, timestamp, feature, path, session_id FROM {src} WHERE {w}) e \
+             JOIN l ON e.distinct_id = l.distinct_id AND e.timestamp = l.t \
+             GROUP BY e.distinct_id",
+            src = self.src,
+            w = self.w,
+        ))
     }
 
     /// Per last place, those who left (`c`) and those who stayed (`k`),
     /// with the totals over every place.
     fn places(&self) -> String {
-        let each = format!(
-            "WITH l AS (SELECT distinct_id, max(timestamp) AS t FROM {src} \
-               WHERE {w} AND {USER} AND {INTERACTION} GROUP BY distinct_id) \
-             SELECT e.distinct_id, substr(CAST(max(l.t) AS VARCHAR), 1, 10) AS ld, \
-                    max(coalesce(e.feature, e.path)) AS place \
-             FROM (SELECT distinct_id, timestamp, feature, path FROM {src} WHERE {w}) e \
-             JOIN l ON e.distinct_id = l.distinct_id AND e.timestamp = l.t \
-             GROUP BY e.distinct_id",
-            src = self.src,
-            w = self.w,
-        );
         format!(
             "SELECT place, c, k, sum(c) OVER () AS all_c, sum(k) OVER () AS all_k FROM \
-             (SELECT coalesce(place, '(none)') AS place, sum(gone) AS c, sum(1 - gone) AS k \
-              FROM ({}) p GROUP BY 1) s \
+             (SELECT place, sum(gone) AS c, sum(1 - gone) AS k FROM ({}) p GROUP BY place) s \
              ORDER BY c DESC, place LIMIT {PLACES}",
-            self.gone(&each)
+            self.last_seen()
         )
     }
 }
@@ -233,6 +290,30 @@ impl Scope {
 /// `n` users who lived `life` days, for [`survival`].
 fn alike(life: i64, gone: bool, n: i64) -> impl Iterator<Item = (i64, bool)> {
     std::iter::repeat_n((life, gone), usize::try_from(n).unwrap_or(0))
+}
+
+/// The sessions in which the churned users of [`churn`] were last active at
+/// `place` (a feature or a page, as [`ChurnReport::last_place`] names it),
+/// newest first, with the time of their last interaction: what to watch to
+/// see why they left.
+pub async fn churned_sessions(
+    q: &QueryEngine,
+    project: &str,
+    map: Option<&FeatureMap>,
+    f: &Filters,
+    place: &str,
+) -> Result<Vec<(String, String)>> {
+    let mut params = f.params()?;
+    let place = crate::bind(&mut params, place)?;
+    let sql = format!(
+        "SELECT sid, CAST(last_ts AS VARCHAR) AS ts FROM ({}) p \
+         WHERE gone = 1 AND place = {place} AND sid IS NOT NULL \
+         ORDER BY last_ts DESC LIMIT 200",
+        Scope::of(map, f)?.last_seen()
+    );
+    let found = q.with_params(&params).sql(project, &sql).await?;
+    let session = |r: &Map<String, Value>| Some((text(r, "sid")?, text(r, "ts")?));
+    Ok(found.rows.iter().filter_map(session).collect())
 }
 
 /// The churn report of a project.
@@ -244,19 +325,9 @@ pub async fn churn(
     quiet: Quiet,
 ) -> Result<ChurnReport> {
     let q = &q.with_params(&f.params()?);
-    let c = map.map_or(14, |m| i64::from(m.churn_days()));
-    let today = Utc::now().date_naive();
-    let s = Scope {
-        src: source(map),
-        w: f.clause(90)?,
-        today,
-        c,
-        cancel: map
-            .and_then(|m| m.churn_event.as_deref())
-            .map(|ev| crate::lit(ev).map(|ev| format!("event = {ev}")))
-            .transpose()?,
-    };
-    let active_rows = crate::tasks::event_rows(&s.src, f)?;
+    let s = Scope::of(map, f)?;
+    let (c, today) = (s.c, s.today);
+    let active_rows = crate::tasks::event_rows(&s.src, f, c)?;
     let run = |sql: String| async move { q.sql(project, &sql).await };
     let (lives, listed, gaps, back, resurrected) = futures::join!(
         run(s.lives()),
@@ -382,11 +453,10 @@ pub async fn churn(
 }
 
 /// Fill the counts, the weeks, the survival and the roles from the rows of
-/// [`Scope::lives`]; returns the users first seen [`EARLY_DAYS`] ago or
-/// more, and of them the churned.
+/// [`Scope::lives`]; returns the users who arrived in the window
+/// [`EARLY_DAYS`] ago or more, and of them the churned.
 fn lifetimes(out: &mut ChurnReport, rows: &[Map<String, Value>], today: NaiveDate) -> (i64, i64) {
-    let c = out.window;
-    let start = today - Duration::days(c);
+    let start = today - Duration::days(out.window);
     let old = today - Duration::days(EARLY_DAYS);
     let mut eligible = (0, 0);
     let mut lives: Vec<(i64, bool)> = Vec::new();
@@ -394,18 +464,35 @@ fn lifetimes(out: &mut ChurnReport, rows: &[Map<String, Value>], today: NaiveDat
     let mut weeks: HashMap<String, i64> = HashMap::new();
     let mut leave: HashMap<i64, i64> = HashMap::new();
     for r in rows {
-        let (n, life, gone) = (int(r, "n"), int(r, "life"), int(r, "gone") > 0);
+        let (n, gone) = (int(r, "n"), int(r, "gone") > 0);
+        // None for those who were there before the window.
+        let life = r.get("life").and_then(Value::as_i64);
         if let Some(role) = text(r, "rk") {
             let role = role.strip_prefix('=').unwrap_or(&role).to_owned();
-            roles.entry(role).or_default().extend(alike(life, gone, n));
+            if let Some(life) = life {
+                roles.entry(role).or_default().extend(alike(life, gone, n));
+            }
             continue;
         }
         let date = |k: &str| text(r, k).as_deref().and_then(day);
-        let (Some(first), Some(last)) = (date("fd"), date("ld")) else {
+        let Some(last) = date("ld") else {
             continue;
         };
         out.users += n;
         out.cancelled += n * int(r, "cancelled");
+        let at_start = int(r, "at_start");
+        out.active_at_start += at_start;
+        if gone {
+            out.churned_recent += at_start;
+            let monday = last - Duration::days(i64::from(last.weekday().num_days_from_monday()));
+            *weeks
+                .entry(monday.format("%Y-%m-%d").to_string())
+                .or_default() += n;
+        }
+        let (Some(first), Some(life)) = (date("fd"), life) else {
+            continue;
+        };
+        out.arrived += n;
         lives.extend(alike(life, gone, n));
         if first >= start {
             out.new_recent += n;
@@ -414,17 +501,7 @@ fn lifetimes(out: &mut ChurnReport, rows: &[Map<String, Value>], today: NaiveDat
             eligible.0 += n;
             eligible.1 += if gone { n } else { 0 };
         }
-        if at_start(first, last, start, c) {
-            out.active_at_start += n;
-            if gone {
-                out.churned_recent += n;
-            }
-        }
         if gone {
-            let monday = last - Duration::days(i64::from(last.weekday().num_days_from_monday()));
-            *weeks
-                .entry(monday.format("%Y-%m-%d").to_string())
-                .or_default() += n;
             *leave.entry((life / 7).min(12)).or_default() += n;
         }
     }
@@ -512,9 +589,9 @@ mod tests {
         )
         .map
         .unwrap();
+        let f = Filters::default();
         let read = async |max_rows: usize| {
             let (_dir, q) = engine(&all, max_rows);
-            let f = Filters::default();
             churn(&q, "p", Some(&map), &f, Quiet::default())
                 .await
                 .unwrap()
@@ -526,6 +603,12 @@ mod tests {
         assert_eq!(r.by_release.iter().map(|x| x.1).sum::<i64>(), 30);
         assert_eq!(r.last_place[0].0, "/bye");
         assert_eq!(r.last_place[0].1, 10);
+        // Each of them has a session to watch, an error right after or not.
+        let (_dir, q) = engine(&all, 20);
+        for (place, left, ..) in &r.last_place {
+            let of = churned_sessions(&q, "p", Some(&map), &f, place);
+            assert_eq!(of.await.unwrap().len() as i64, *left, "{place}");
+        }
         assert!(r.errors_at_end.0 > 0.9 && r.errors_at_end.1 == 0.0, "{r:?}");
         let share = &r.lift[0];
         assert_eq!((share.adopters, share.non_adopters), (20, 10));

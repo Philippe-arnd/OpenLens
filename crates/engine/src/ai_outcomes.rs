@@ -22,7 +22,8 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::{Filters, Result, int, lit, text};
+use crate::keylist::{among, recoded};
+use crate::{Filters, Result, int, text};
 
 /// Longest period read, in days.
 pub const MAX_DAYS: i64 = 90;
@@ -334,46 +335,36 @@ fn feature(key: Option<String>, success_event: Option<String>, rows: &[Row]) -> 
     }
 }
 
-/// The success event of every feature of `map`, by each key it has or had,
-/// as SQL: a `CASE` over `f`, and the events' list.
-fn success_sql(map: Option<&FeatureMap>) -> (String, String) {
-    let (mut arms, mut events) = (String::new(), Vec::new());
+/// The success event of every feature of `map`, by each key it has or had
+/// in `f`, and the test of a success event, as SQL.
+fn success_sql(map: Option<&FeatureMap>) -> Result<(String, String)> {
+    let (mut of, mut events) = (Vec::new(), Vec::new());
     for x in map.iter().flat_map(|m| &m.features) {
-        let Some(Ok(event)) = x.success.as_deref().map(lit) else {
+        let Some(event) = x.success.as_deref() else {
             continue;
         };
-        for k in std::iter::once(&x.key).chain(&x.renamed_from) {
-            if let Ok(k) = lit(k) {
-                arms.push_str(&format!(" WHEN f = {k} THEN {event}"));
-            }
-        }
+        let keys = std::iter::once(&x.key).chain(&x.renamed_from);
+        of.extend(keys.map(|k| (k.as_str(), event)));
         events.push(event);
     }
-    if arms.is_empty() {
-        return ("CAST(NULL AS VARCHAR)".into(), "''".into());
-    }
-    (format!("CASE{arms} END"), events.join(", "))
+    Ok((recoded("f", &of)?, among("event", events)?))
 }
 
 /// The column `f` as the feature's current key: an answer shown under a
 /// former key and accepted under the new one is one answer.
-fn current_sql(map: Option<&FeatureMap>) -> String {
-    let Some(m) = map else {
-        return "f".into();
-    };
-    let mut arms = String::new();
-    for old in m.features.iter().flat_map(|x| &x.renamed_from) {
-        if let Some(now) = m.current_key(old)
-            && now != old
-            && let (Ok(old), Ok(now)) = (lit(old), lit(now))
-        {
-            arms.push_str(&format!(" WHEN f = {old} THEN {now}"));
-        }
+fn current_sql(map: Option<&FeatureMap>) -> Result<String> {
+    let renamed: Vec<(&str, &str)> = map
+        .into_iter()
+        .flat_map(|m| {
+            let former = m.features.iter().flat_map(|x| &x.renamed_from);
+            former.filter_map(move |old| Some((old.as_str(), m.current_key(old)?)))
+        })
+        .filter(|(old, now)| old != now)
+        .collect();
+    if renamed.is_empty() {
+        return Ok("f".into());
     }
-    if arms.is_empty() {
-        return "f".into();
-    }
-    format!("CASE{arms} ELSE f END")
+    Ok(format!("coalesce({}, f)", recoded("f", &renamed)?))
 }
 
 /// The AI features of `f`'s environment over the last `days` (1 to
@@ -388,7 +379,7 @@ pub(crate) async fn outcomes(
 ) -> Result<AiOutcomes> {
     let q = q.with_params(&f.params()?);
     let (src, w) = (crate::source(map), f.clause(days)?);
-    let (want, events) = success_sql(map);
+    let (want, done) = success_sql(map)?;
     // The stored values are labels without a quote ([`openlens_event::ai`]).
     let prop = |name: &str| format!("regexp_match(properties, '\"\\{name}\":\"([^\"]+)\"')[1]");
     let sql = format!(
@@ -402,7 +393,7 @@ pub(crate) async fn outcomes(
                 GROUP BY f, k), \
          d AS (SELECT f, outcome, prompt, model, sid, began, {want} AS want FROM i), \
          s AS (SELECT session_id, event, max(timestamp) AS done FROM {src} \
-                WHERE {w} AND session_id IS NOT NULL AND event IN ({events}) \
+                WHERE {w} AND session_id IS NOT NULL AND {done} \
                 GROUP BY session_id, event) \
          SELECT d.f AS f, d.prompt AS prompt, d.model AS model, d.outcome AS outcome, count(*) AS n, \
                 sum(CASE WHEN d.want IS NOT NULL AND d.sid IS NOT NULL THEN 1 ELSE 0 END) AS sessions, \
@@ -411,7 +402,7 @@ pub(crate) async fn outcomes(
          FROM d LEFT JOIN s ON s.session_id = d.sid AND s.event = d.want \
          GROUP BY d.f, d.prompt, d.model, d.outcome \
          ORDER BY since DESC LIMIT {limit}",
-        current = current_sql(map),
+        current = current_sql(map)?,
         about = prop(ABOUT),
         id = prop(INTERACTION),
         outcome = prop(OUTCOME),

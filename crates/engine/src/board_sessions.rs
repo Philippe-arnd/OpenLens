@@ -18,6 +18,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 
 use super::*;
+use crate::keylist::among;
 use crate::session_over::still;
 use crate::verdict_read::SESSION_USER;
 
@@ -45,7 +46,7 @@ pub(crate) struct SessionRows<'a> {
 /// the people blocks choose theirs, the events grouped the same way for
 /// the others.
 pub(crate) struct Completion {
-    /// The features with a success event, as SQL literals: `'a', 'b'`.
+    /// Whether `feature` has a success event, in SQL.
     pub features: String,
     /// Closed days whose `session_feature_day` rows were rolled with the
     /// map in force.
@@ -65,19 +66,19 @@ impl SessionRows<'_> {
         let mut rows = format!(
             "SELECT session_id, release, feature, sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS ok, \
              {still} AS still \
-             FROM {src} WHERE {w}{skip} AND session_id IS NOT NULL AND feature IN ({keys}) \
+             FROM {src} WHERE {w}{skip} AND session_id IS NOT NULL AND {declared} \
              GROUP BY session_id, release, feature, date",
             still = still("timestamp", self.now),
             task = self.task,
             src = self.src,
             w = f.clause_span(span, self.now)?,
-            keys = c.features,
+            declared = c.features,
         );
         if let Some(w) = rolled {
             rows.push_str(&format!(
                 " UNION ALL SELECT session_id, release, feature, successes AS ok, 0 AS still \
-                 FROM session_feature_day WHERE {w} AND feature IN ({keys})",
-                keys = c.features,
+                 FROM session_feature_day WHERE {w} AND {declared}",
+                declared = c.features,
             ));
         }
         Ok(Some(format!("({rows}) AS fr")))
@@ -310,8 +311,8 @@ impl SessionRows<'_> {
     }
 }
 
-/// The features with a success event as SQL literals (`'a', 'b'`) and the
-/// test of a success event (`event IN (…)`), for task completion (D-165);
+/// The tests, in SQL, of a feature with a success event (`feature IN (…)`)
+/// and of a success event (`event IN (…)`), for task completion (D-165);
 /// none when the map declares no success event. Feature `skip` is left
 /// out: the cohorts of a retirement flag leave the feature it hides out
 /// (#1082, D-176).
@@ -322,14 +323,16 @@ pub(crate) fn success_features(
     let Some(m) = map else {
         return Ok(None);
     };
-    let (mut keys, mut events) = (Vec::new(), Vec::new());
-    for x in m.features.iter().filter(|x| Some(x.key.as_str()) != skip) {
-        if let Some(ev) = &x.success {
-            keys.push(lit(&x.key)?);
-            events.push(lit(ev)?);
-        }
+    let (keys, events): (Vec<&str>, Vec<&str>) = m
+        .features
+        .iter()
+        .filter(|x| Some(x.key.as_str()) != skip)
+        .filter_map(|x| Some((x.key.as_str(), x.success.as_deref()?)))
+        .unzip();
+    if keys.is_empty() {
+        return Ok(None);
     }
-    Ok((!keys.is_empty()).then(|| (keys.join(", "), format!("event IN ({})", events.join(", ")))))
+    Ok(Some((among("feature", keys)?, among("event", events)?)))
 }
 
 /// A table of the first use of each feature in each session over the last

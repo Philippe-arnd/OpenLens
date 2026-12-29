@@ -7,8 +7,9 @@ use std::sync::Arc;
 use chrono::{DateTime, NaiveDate, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
+use serde_json::Value;
 
-use super::{ChurnLine, median_days};
+use super::{ChurnLine, WHOLE_DAYS, median_days};
 use crate::{EngineError, Filters, INTERACTION, Result, USER, int, text};
 
 /// Where the board's churn line reads its users (#937): the board's event
@@ -103,22 +104,37 @@ const LINE_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
 /// users of `rows` ([`user_rows`]): the users in it (`n`), and those of
 /// them active at the start of the last churn window `c` (`at_start`),
 /// with `today` in days since 1970. A row with no `rk` is every role
-/// together; the others carry `=` and the role.
+/// together; the others carry `=` and the role. Those who were there before
+/// the window have no lifetime ([`life_sql`]).
 fn lines_sql(rows: &str, today: i64, c: i64) -> String {
     let start = today - c;
     let back = start - c;
     format!(
         "WITH d AS ({rows}), \
-         u AS (SELECT rk, min(fd) AS fd, max(ld) AS ld, max(cancelled) AS cancelled \
+         u AS (SELECT distinct_id, rk, min(fd) AS fd, max(ld) AS ld, max(cancelled) AS cancelled \
            FROM (SELECT distinct_id, fd, ld, cancelled, \
                  CASE WHEN role IS NULL THEN '' ELSE '=' || role END AS rk FROM d) e \
            GROUP BY GROUPING SETS ((distinct_id), (distinct_id, rk))) \
-         SELECT rk, ld - fd AS life, \
-           CASE WHEN {today} - ld > {c} OR cancelled > 0 THEN 1 ELSE 0 END AS gone, \
-           sum(CASE WHEN fd < {start} AND ld >= {back} THEN 1 ELSE 0 END) AS at_start, \
+         SELECT u.rk AS rk, {life} AS life, \
+           CASE WHEN {today} - u.ld > {c} OR u.cancelled > 0 THEN 1 ELSE 0 END AS gone, \
+           sum(CASE WHEN u.fd < {start} AND u.ld >= {back} THEN 1 ELSE 0 END) AS at_start, \
            count(*) AS n \
-         FROM u WHERE fd IS NOT NULL AND ld IS NOT NULL AND (rk IS NULL OR rk <> '') \
-         GROUP BY 1, 2, 3 ORDER BY rk NULLS FIRST"
+         FROM persons p RIGHT JOIN u ON p.person = u.distinct_id \
+         WHERE u.fd IS NOT NULL AND u.ld IS NOT NULL AND (u.rk IS NULL OR u.rk <> '') \
+         GROUP BY 1, 2, 3 ORDER BY rk NULLS FIRST",
+        life = life_sql(today),
+    )
+}
+
+/// How many days a user stayed, in SQL, from their first visit ever to their
+/// last interaction. `u` is the user, with the days of their first and last
+/// interactions in the window (`fd`, `ld`), and `p` their row of `persons`.
+/// NULL when they were there before the window ([`WHOLE_DAYS`]).
+pub(super) fn life_sql(today: i64) -> String {
+    let first = format!("least(u.fd, {})", epoch_day("p.first_seen"));
+    format!(
+        "CASE WHEN {first} >= {from} THEN u.ld - {first} END",
+        from = today - WHOLE_DAYS
     )
 }
 
@@ -204,7 +220,7 @@ async fn lines_now(
     };
     for r in &res.rows {
         let role = text(r, "rk").map(|k| k.strip_prefix('=').unwrap_or(&k).to_owned());
-        let (life, gone, n) = (int(r, "life"), int(r, "gone") > 0, int(r, "n"));
+        let (gone, n) = (int(r, "gone") > 0, int(r, "n"));
         let at_start = int(r, "at_start");
         let l = out.by_role.entry(role.clone()).or_insert(ChurnLine {
             window: c,
@@ -214,10 +230,12 @@ async fn lines_now(
         if gone {
             l.churned_recent += at_start;
         }
-        lives.entry(role).or_default().extend(std::iter::repeat_n(
-            (life, gone),
-            usize::try_from(n).unwrap_or(0),
-        ));
+        if let Some(life) = r.get("life").and_then(Value::as_i64) {
+            lives.entry(role).or_default().extend(std::iter::repeat_n(
+                (life, gone),
+                usize::try_from(n).unwrap_or(0),
+            ));
+        }
     }
     for (role, l) in &mut out.by_role {
         l.median_days = lives.get(role).and_then(|v| median_days(v));

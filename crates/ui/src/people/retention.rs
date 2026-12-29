@@ -177,7 +177,7 @@ fn how_long(s: &openlens_engine::churn::Stay) -> Markup {
         html! {},
         html! {
             @if s.users == 0 || s.survival.is_empty() {
-                p.muted { "Nobody to follow yet: the curve counts logged-in users of the last 90 days from their first visit." }
+                p.muted { "Nobody to follow yet: the curve counts the logged-in users whose first visit is in the last 90 days." }
             } @else {
                 (survival_curve(&s.survival))
                 p {
@@ -188,7 +188,7 @@ fn how_long(s: &openlens_engine::churn::Stay) -> Markup {
                     @if !key.is_empty() { ". " }
                     "Half the users are gone " (s.median_days.map_or_else(|| "after more than 90 days".to_owned(), |d| format!("by day {d}"))) "."
                 }
-                p.muted.small { "Share still active N days after their first visit (Kaplan–Meier: users who joined recently count only for the days they could have stayed). A user has left after " (s.window) " days without using the app." }
+                p.muted.small { "Share still active N days after their first visit (Kaplan–Meier: users who joined recently count only for the days they could have stayed). A user has left after " (s.window) " days without using the app. Only users whose first visit is in the last 90 days are counted." }
             }
         },
     )
@@ -212,7 +212,7 @@ pub fn retention(
         context_bar(p.id, b, f, "/retention", false),
         html! {
             div.board.people {
-                (head("Retention", html! { "Whether new users come back, week after week, and how long they stay, in " strong { (f.environment) } ". The cohorts: users first seen in the last 8 weeks. The curve: logged-in users of the last 90 days." }))
+                (head("Retention", html! { "Whether new users come back, week after week, and how long they stay, in " strong { (f.environment) } ". The cohorts: users first seen in the last 8 weeks. The curve: logged-in users first seen in the last 90 days." }))
                 @match cohorts {
                     Some(rows) => (cohort_table(rows, &f.tz)),
                     None => p.muted { "The weekly cohorts cannot be read now." },
