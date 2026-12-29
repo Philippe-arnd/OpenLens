@@ -190,7 +190,7 @@ fn percent(share: f64) -> String {
 }
 
 /// Whom the numbers of `project` stand for in `environment`; none for a
-/// project that never received anybody anonymous, which reads nothing. It
+/// project that holds nobody anonymous (D-323), which reads nothing. It
 /// reads the daily tables, and the events of the days still open; when it
 /// cannot, the words come without the numbers.
 pub async fn of(q: &QueryEngine, project: &str, environment: &str) -> Option<Population> {
