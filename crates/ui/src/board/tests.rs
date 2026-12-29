@@ -275,7 +275,7 @@ fn the_board_reads_in_the_mockup_order() {
 }
 
 #[test]
-fn the_release_table_prints_first_seen_as_the_other_screens_do() {
+fn the_board_prints_no_first_seen_and_no_iso_time() {
     // #556: the table printed the engine's ISO string (`…T20:49`). Since
     // #620 the table is on the Releases page; the board prints no first
     // seen at all, and no ISO time anywhere.

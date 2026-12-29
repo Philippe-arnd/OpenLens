@@ -21,7 +21,7 @@ A PM opens OpenLens with a short list of questions. The board answers them top t
 | 3 | Is the product getting better or worse? | **Outcomes** (5 tiles) | Measure |
 | 4 | Did what we shipped work? | **Lead verdict** when the release regressed, **In flight** otherwise | Act → Compare |
 | 5 | Which features matter, and for whom? | **Features** table | Map |
-| 6 | Are users coming back? | **Retention** summary line | Focus |
+| 6 | Are users coming back? | **Retention** (a link on the board since D-263) | People › Retention |
 
 Rule: **the board shows exceptions and directions; pages show inventories.** If a block is the same every day, it does not belong on the board.
 
@@ -59,7 +59,7 @@ It replaces the signals line (alert pill and setup pill). When everything is fin
 | Quality | Sessions with errors, plus "0.7% of server requests answered 5xx" with #593 | Sessions with errors | Front and back in one tile. |
 | Speed | LCP p75 with its grade | The Web Vitals card | One number, graded. The other vitals stay on Pages. |
 
-Every tile says what it compares with ("vs 10 days before", "v1: 2.76", "good ≤ 2.5 s"). A tile with no comparison says so, and shows no delta arrow. **Average session** leaves the board: higher is not always better. It stays in the verdict as a neutral check.
+Every tile says what it compares with ("vs 10 days before", "good ≤ 2.5 s"). A tile with no comparison says so, and shows no delta arrow. **Average session** leaves the board: higher is not always better. It stays in the verdict as a neutral check.
 
 ### 2.4 Usage chart + In flight
 
@@ -84,9 +84,9 @@ Feature pulse, Who uses what, Never used and the feature-level insights merge in
 
 Hide a column whose value is the same on every row (completion is 100% everywhere in the demo), and show it on the Feature map. Task time "0s" means the success event fires on entry: show "—" with a link to the Map health finding instead.
 
-### 2.6 Retention: one line
+### 2.6 Retention: one line (on People › Retention since D-263)
 
-"Week 4: 63% of the 5 Oct cohort, 40% of the 19 Oct cohort", tagged *Falling* or *Rising*. The full cohort table moves to a new **People › Retention** tab.
+"Week 4: 63% of the 5 Oct cohort, 40% of the 19 Oct cohort", tagged *Falling* or *Rising*. The full cohort table is on the same tab, below it.
 
 ### 2.7 What leaves the board, and where it goes
 
