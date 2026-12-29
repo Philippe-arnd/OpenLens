@@ -65,10 +65,15 @@ fn allowed(state: &AppState, headers: &HeaderMap) -> Result<Caller, Box<Response
     Ok(caller)
 }
 
-/// Every hour: delete what was set aside and is past its time.
+/// Every hour: delete what was set aside and is past its time, and say in
+/// the log which alert rules nothing checks.
 pub(crate) fn hourly(state: &AppState, project: &str) {
     if let Err(err) = cmd::clean(&state.meta, project, chrono::Utc::now().timestamp()) {
         tracing::warn!(project, %err, "contents set aside not cleaned; will retry");
+    }
+    let rules = openlens_engine::commands::rules::unreadable(&state.meta, project);
+    for rule in rules.unwrap_or_default() {
+        tracing::error!(project, %rule, "alert rule not evaluated: what is stored cannot be read; remove it, then set it again");
     }
 }
 

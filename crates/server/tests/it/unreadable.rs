@@ -1,6 +1,7 @@
 //! What a project stores and cannot read any more (#1227, D-327): it says
 //! so, and an admin of every project starts it again from an empty one.
 
+use openlens_meta::alert_rules::NewChange;
 use serde_json::{Value, json};
 
 use super::alert_rules::call;
@@ -146,6 +147,7 @@ async fn a_page_that_fails_says_how_to_start_the_document_again() {
         ("goals", "goals"),
         ("objectives", "goals"),
         ("actions", "actions"),
+        ("tickets", "tickets"),
         ("alerts", "settings/alerts"),
     ] {
         let page = format!("/p/default/{page}");
@@ -171,4 +173,53 @@ async fn a_page_that_fails_says_how_to_start_the_document_again() {
     start_again(&h, "uptime_targets").await;
     let (_, html) = post_form_body(&h, to, &owner, "target=high").await;
     assert!(!html.contains(how), "{html}");
+}
+
+#[tokio::test]
+async fn a_rule_that_cannot_be_read_is_named_and_can_be_removed() {
+    const RULES: &str = "/api/projects/default/alert-rules";
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let rule = json!({ "measure": "events", "condition": "nothing",
+        "window_minutes": 120, "reason": "quiet app" });
+    let one = format!("{RULES}/silence");
+    let (s, v) = call(&h, "PUT", &one, "adm_test", rule.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, v) = call(&h, "GET", RULES, "adm_test", Value::Null).await;
+    assert!(v.get("unreadable").is_none(), "{v}");
+
+    let json = h.state.meta.alert_rules("default").unwrap()[0].json.clone();
+    let broken = NewChange {
+        at: 1,
+        author: "test",
+        action: "change",
+        reason: "test",
+        before: Some(&json),
+        after: Some("{\"measure\":\"gone\"}"),
+    };
+    let meta = &h.state.meta;
+    assert!(
+        meta.change_alert_rule("default", "silence", &broken)
+            .unwrap()
+    );
+    let (_, v) = call(&h, "GET", RULES, "adm_test", Value::Null).await;
+    assert_eq!(v["rules"], json!([]), "{v}");
+    assert_eq!(v["unreadable"], json!(["silence"]), "{v}");
+    let page = body_text(get(&h, "/p/default/rules", Some(&owner), false).await).await;
+    assert!(page.contains("Not watching: these rules cannot be read"));
+    assert!(page.contains("/p/default/rules/silence/remove"));
+    assert!(!page.contains("id=\"gone-h\""), "it was not removed");
+    let (_, v) = call(&h, "PUT", &one, "adm_test", rule.clone()).await;
+    assert!(
+        v.to_string().contains("remove it, then set it again"),
+        "{v}"
+    );
+
+    let gone = format!("{one}?reason=broken");
+    let (s, v) = call(&h, "DELETE", &gone, "adm_test", Value::Null).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, v) = call(&h, "GET", RULES, "adm_test", Value::Null).await;
+    assert!(v.get("unreadable").is_none(), "{v}");
+    let (s, v) = call(&h, "PUT", &one, "adm_test", rule).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
 }

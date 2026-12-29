@@ -32,7 +32,7 @@ pub(super) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/alert-rules",
         "read",
-        "Alert rules (#1139): `rules` with key, `state` (`draft`, `active`, `paused`, `dismissed`), the rule in `words` and its fields (`rule`), who changed it last (`by`), when and why (`reason`), its last `check` (`outcome`: `ok`, `firing`, `small_sample`, `no_data`, `outside_hours`, `not_read`, `not_heard`; `value`, `base`, `sample`, `text`), `last_fired` and whether it is `firing`; `max`, the most a project may have; `declined` (`at`, `by`, `reason`) when the project said that it wants none.",
+        "Alert rules (#1139): `rules` with key, `state` (`draft`, `active`, `paused`, `dismissed`), the rule in `words` and its fields (`rule`), who changed it last (`by`), when and why (`reason`), its last `check` (`outcome`: `ok`, `firing`, `small_sample`, `no_data`, `outside_hours`, `not_read`, `not_heard`; `value`, `base`, `sample`, `text`), `last_fired` and whether it is `firing`; `unreadable`, there when the stored fields of some rules cannot be read: their keys, and nothing checks them (remove each one, then set it again); `max`, the most a project may have; `declined` (`at`, `by`, `reason`) when the project said that it wants none.",
     ),
     (
         "PUT",
