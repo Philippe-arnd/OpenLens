@@ -16,7 +16,8 @@ use openlens_featuremap::{FeatureMap, RevenueSettings};
 use openlens_query::QueryEngine;
 use serde::{Deserialize, Serialize};
 
-use crate::whole::{self, ASK, MAX_KEYS};
+use crate::keylist::among;
+use crate::whole::{self, ASK};
 use crate::{Board, Filters, FullBoard, Result, float, int, source, text};
 
 mod users;
@@ -453,11 +454,7 @@ pub async fn weekly(
     let features: Vec<String> = map
         .map(|m| m.features.iter().map(|x| x.key.clone()).collect())
         .unwrap_or_default();
-    let keys = features
-        .iter()
-        .map(|k| crate::lit(k))
-        .collect::<Result<Vec<_>>>()?
-        .join(", ");
+    let known = among("feature", features.iter().map(String::as_str))?;
     let successes: Vec<String> = map
         .map(|m| {
             m.features
@@ -466,22 +463,12 @@ pub async fn weekly(
                 .collect()
         })
         .unwrap_or_default();
-    let succ_list = successes
-        .iter()
-        .map(|s| crate::lit(s))
-        .collect::<Result<Vec<_>>>()?
-        .join(", ");
-    // On a map too large for its keys to fit in a query, any name is read.
-    let known = if keys.len() + succ_list.len() > MAX_KEYS {
-        "feature IS NOT NULL".to_owned()
-    } else {
-        format!("feature IN ({keys})")
-    };
+    let succeeds = among("event", successes.iter().map(String::as_str))?;
     let success = (!successes.is_empty()).then(|| {
         format!(
             "SELECT wk, feature, count(*) AS users, sum(s) AS ok FROM \
              (SELECT {wk} AS wk, feature, distinct_id, \
-              max(CASE WHEN event IN ({succ_list}) THEN 1 ELSE 0 END) AS s \
+              max(CASE WHEN {succeeds} THEN 1 ELSE 0 END) AS s \
               FROM {src} WHERE {w} AND {known} AND {user} GROUP BY 1, 2, 3) u \
              GROUP BY wk, feature ORDER BY wk DESC LIMIT {ASK}"
         )
@@ -496,7 +483,7 @@ pub async fn weekly(
         .then(|| -> Result<String> {
             Ok(format!(
                 "SELECT {day} AS d, {cur} AS cur, sum({amount}) AS amt FROM {src} \
-                 WHERE {w142} AND event IN ({succ_list}) AND {amount} IS NOT NULL GROUP BY 1, 2 LIMIT {ASK}",
+                 WHERE {w142} AND {succeeds} AND {amount} IS NOT NULL GROUP BY 1, 2 LIMIT {ASK}",
                 cur = crate::revenue::CURRENCY,
                 amount = crate::revenue::AMOUNT,
                 w142 = f.clause(142)?,
