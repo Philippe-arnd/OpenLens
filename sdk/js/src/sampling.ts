@@ -65,8 +65,8 @@ export function sample(event: string, props: Record<string, unknown>, d: Draw): 
 }
 
 /** A rate from the server: a number from 0 to 1, else unknown. */
-export function validRate(v: unknown): number | undefined {
-  return typeof v === "number" && v >= 0 && v <= 1 ? v : undefined;
+export function validRate(v: unknown, or?: number): number | undefined {
+  return typeof v === "number" && v >= 0 && v <= 1 ? v : or;
 }
 
 /** A buffered recorder event and its size in characters. */

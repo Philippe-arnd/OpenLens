@@ -107,7 +107,8 @@ let state: State;
 let queue: string[] = [];
 /** What the visitor answered, or how `init` starts; unset before both. */
 let consent: Config["consent"];
-/** The last `identify`, for a visitor who accepts later: in memory only. */
+/** The last `identify` whose event has not left, for a visitor who accepts
+ * later: in memory only. */
 let who: [string, Dimensions] | undefined;
 let timer: ReturnType<typeof setInterval> | undefined;
 let lastPath = "";
@@ -172,24 +173,32 @@ function kept<T>(name: string): T | null {
  * blocked or full, in cookieless mode, and until the visitor accepts. */
 function keep(name: string, value: unknown): void {
   try {
-    deviceStore()?.setItem(storageKey() + name, JSON.stringify(value));
+    deviceStore()!.setItem(storageKey() + name, JSON.stringify(value));
   } catch {
-    // Storage blocked or full: keep going in memory.
+    // No storage, or a full one: keep going in memory.
   }
 }
 
-/** The visitor refused: nothing of the SDK stays in the browser (the state,
- * the flags, the surveys answered, what was parked for the next visit), and
- * a later yes starts as a new visitor. */
-function forget(): void {
-  state = fresh();
-  flagsAsked++;
+/** What a no took out of the browser: in the page's memory only. */
+const removed: Record<string, string> = {};
+
+/** Everything the SDK kept leaves the browser (the state, the flags, the
+ * surveys answered, the numbers of the replay chunks, what was parked for
+ * the next visit), or comes `back` when the same page hears a yes: some
+ * apps say no on every page until they have read the visitor's answer. */
+function move(back?: boolean): void {
   try {
-    for (const k of Object.keys(localStorage)) {
-      if (k.startsWith(storageKey()) || /^openlens_(unsent$|rseq_)/.test(k)) localStorage.removeItem(k);
+    const from: Record<string, string> = back ? removed : localStorage;
+    const to = back ? (deviceStore() as unknown as typeof removed) : removed;
+    for (const k of Object.keys(from)) {
+      if (k.startsWith(storageKey()) || /^openlens_(unsent$|rseq_)/.test(k)) {
+        // What another tab kept since then is newer.
+        to[k] = to[k] || from[k]!;
+        delete from[k];
+      }
     }
   } catch {
-    // Storage blocked: nothing was kept.
+    // Storage blocked or full.
   }
 }
 
@@ -209,7 +218,7 @@ function refresh(): void {
 
 function load(): void {
   const s = kept<State>("");
-  if (s?.dims && s.last >= state.last) state = s;
+  if (s && s.dims && s.last >= state.last) state = s;
 }
 
 /** The page's route. Hash routers (`#/notes`, `#!/notes`) count as paths. */
@@ -317,7 +326,7 @@ function enqueue(event: string, sid: string | undefined, props: Props): void {
       properties: { ...base(), ...writable(props) },
     }),
   );
-  if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
+  queue.splice(0, queue.length - MAX_QUEUE);
 }
 
 /** Record an event. */
@@ -463,8 +472,8 @@ function loadFlags(): void {
       startMood(j.mood);
       // A server without sampling (no `replay_rate`) records every session,
       // and without a budget (no `sample_rate`) every session sends all.
-      keep("_rate", (replayRate = validRate(j.replay_rate) ?? 1));
-      keep("_srate", (sampleRate = validRate(j.sample_rate) ?? 1));
+      keep("_rate", (replayRate = validRate(j.replay_rate, 1)));
+      keep("_srate", (sampleRate = validRate(j.sample_rate, 1)));
       wake();
       if (j.flags) {
         keep("_flags", (activeFlags = j.flags));
@@ -499,22 +508,25 @@ export function identify(id: string, dims: Dimensions = {}): void {
   if (!cfg || !id) return;
   id = String(id);
   refresh();
-  const anon = state.uid ? undefined : state.anon;
+  const anon = state.ih ? undefined : state.anon;
   // Another user takes over nothing of the one before: the same as a logout.
   if (state.uid && state.uid !== id) reset();
-  who = [id, dims];
-  if (consent === "denied") return;
+  if (consent === "denied") {
+    who = [id, dims];
+    return;
+  }
   const { created_at, seats, ...traits } = writable(dims as Props) as Dimensions;
   state.uid = id;
   state.dims = { ...state.dims, ...traits };
   const created = createdAt(created_at);
-  const h = fnv(id + JSON.stringify(state.dims) + (created || "") + (seats ?? ""));
+  const h = fnv(id + JSON.stringify(state.dims) + (created || "") + (seats || ""));
   const day = new Date().toISOString().slice(0, 10);
-  const same = !anon && h === state.ih && day === state.iday;
+  const same = h === state.ih && day === state.iday;
   state.ih = h;
   state.iday = day;
   save();
   if (same) return;
+  who = [id, dims];
   const props: Props = anon ? { $anon_distinct_id: anon } : {};
   if (created) props.$created_at = created;
   if (seats) props.$seats = seats;
@@ -549,11 +561,13 @@ export function setConsent(granted: boolean): void {
     queue = [];
     lastPath = "";
     repeats.clear();
-    forget();
+    flagsAsked++;
+    // Its `$identify` was in the queue: a yes sends it again.
+    if (who) state.ih = undefined;
+    move();
   } else {
     if (before !== "granted") start();
     flush();
-    if (cfg.replay !== false && !cfg.cookieless) startReplay();
   }
   // The recorder stops and empties its buffer (#327), or starts afresh.
   wake();
@@ -562,10 +576,11 @@ export function setConsent(granted: boolean): void {
 /** Send queued events now. */
 export function flush(beacon = false): void {
   if (!cfg || consent !== "granted") return;
+  who = undefined;
   // The repeats counted since the last flush (#703), one event per
   // fingerprint, in the session of the first.
   for (const r of repeats.take()) enqueue(r.event, r.sid, r.props);
-  if (queue.length === 0) return;
+  if (!queue.length) return;
   const batch = queue;
   const body = `{"sent_at":"${new Date().toISOString()}","batch":[${batch}]}`;
   queue = [];
@@ -662,7 +677,7 @@ function pageview(left?: number): void {
   const path = route();
   if (path === lastPath || consent === "denied") return;
   reportScroll(left);
-  const first = lastPath === "";
+  const first = !lastPath;
   lastPath = path;
   // The first view of a page load also says the language and screen width
   // (#225; the server adds country, device, browser and OS, never the IP).
@@ -754,8 +769,7 @@ function autocapture(): void {
       return r;
     };
   }
-  on("popstate", () => pageview());
-  on("hashchange", () => pageview());
+  for (const type of ["popstate", "hashchange"]) on(type, () => pageview());
   // Back/forward cache: the page is shown again without loading.
   addEventListener("pageshow", (e) => {
     if (e.persisted) {
@@ -767,7 +781,12 @@ function autocapture(): void {
   on("pointerdown", seen);
   on("keydown", seen);
   on("scroll", () => (maxScroll = Math.max(maxScroll, depth(0))));
-  on("visibilitychange", () => gone() && reportScroll());
+  let hides = 0;
+  on("visibilitychange", () => {
+    if (!gone()) return;
+    hides++;
+    reportScroll();
+  });
 
   on(
     "click",
@@ -867,8 +886,6 @@ function autocapture(): void {
   // skipped. How they failed (#958): time to failure, hidden page, aborted,
   // the network as the browser says it.
   const own = (u: string) => u.startsWith(cfg!.host);
-  let hides = 0;
-  on("visibilitychange", () => gone() && hides++);
   const at = (): At => ({ t: Date.now(), h: hides, hidden: gone() });
   const failed = (method: string, rawUrl: string, status: number, trace: string | undefined, start: At, err?: unknown) => {
     const { $ms, ...how } = failFacts(start, at(), err);
@@ -1037,16 +1054,19 @@ export function init(config: Config): void {
   activeVariants = kept("_variants") || {};
   replayRate = validRate(kept("_rate"));
   sampleRate = validRate(kept("_srate"));
-  if (refused) forget();
+  if (refused) move();
   arrive();
   if (consent === "denied") return;
   start();
-  if (config.replay !== false && !config.cookieless && consent === "granted") startReplay();
 }
 
 /** Capture: at `init`, or once a visitor who had refused accepts. What is
  * kept in the browser or asked of the server waits for a yes. */
 function start(): void {
+  // First: the page view below asks which surveys were answered.
+  refresh();
+  move(true);
+  save();
   const auto = cfg!.autocapture !== false;
   if (!timer) {
     on("click", linkOut);
@@ -1063,11 +1083,10 @@ function start(): void {
     addEventListener("pageshow", () => unloadBudget.reset());
   } else if (auto && sawPage) pageview();
   if (consent !== "granted") return;
-  refresh();
-  save();
   loadFlags();
   resendParked();
   if (who) identify(...who);
+  if (cfg!.replay !== false && !cfg!.cookieless) startReplay();
 }
 
 /** Load the replay recorder once the page is idle (it is a separate, larger bundle). */

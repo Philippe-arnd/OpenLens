@@ -78,7 +78,7 @@ Flags are fetched at init, after an `identify` that sends `$identify` and after 
 - Page URLs are sent without their query string and fragment, except `utm_*`, `ref` and `gclid`.
 - A click on a link says where it leads (`$href`) without query string and fragment, and only for a page: the target of a `mailto:` or `tel:` link is not sent. The first page view says which site the visitor comes from, never the page.
 - `consent: "pending"` holds events in the page until `setConsent(true)` is called: nothing is written to the browser, and the server is asked for nothing, not even the flags.
-- `setConsent(false)` removes what the SDK kept in the browser: the ids, the traits, the flags, the surveys answered and the unsent requests. If the visitor accepts later, it is as a new visitor.
+- `setConsent(false)` removes what the SDK kept in the browser: the ids, the traits, the flags, the surveys answered and the unsent requests. A yes in the same page puts it back; on a later page, it is a new visitor.
 - A link from one of the project's hosts to another (landing page to app, both in the host rules) carries the anonymous id as `_ol=<id>`, added at the click only, for an anonymous visitor with consent; the other host adopts it when it has no history of that visitor and removes it from the address bar. No cookie; never in cookieless mode.
 - `data-openlens-ignore`: nothing in that subtree is captured.
 - **Session replay** is on by default. Once the page is idle and consent is granted, the recorder (`/r.js`, rrweb under MIT) loads from your OpenLens server.

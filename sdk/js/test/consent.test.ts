@@ -81,7 +81,7 @@ test("a no given before init holds, and a yes too", async () => {
   yes.sdk.shutdown();
 });
 
-test("a no after a yes empties the browser, and a later yes is a new visitor", async () => {
+test("a no empties the browser, and a yes in the same page takes everything back", async () => {
   const p = await open({ answer: FLAGS, kept: storage({ theme: "dark", openlens_unsent: "[]", openlens_pk_t_survey_nps: "1" }) });
   p.sdk.init(AUTO);
   p.sdk.identify("user-1", { account: "acme" });
@@ -97,10 +97,82 @@ test("a no after a yes empties the browser, and a later yes is a new visitor", a
   assert.equal(p.requests.length, sent);
   p.sdk.setConsent(true);
   const again = (await p.events("$pageview"))[1];
-  assert.ok(again, "a new session has its page view");
-  assert.notEqual(again.distinct_id, view?.distinct_id);
-  assert.notEqual(again.session_id, view?.session_id);
+  assert.equal(again?.distinct_id, "user-1");
+  assert.equal(again?.session_id, view?.session_id);
+  assert.equal(p.kept.openlens_pk_t_survey_nps, "1");
+  assert.equal(JSON.parse(p.kept.openlens_pk_t!).uid, "user-1");
   assert.deepEqual(await p.events("refused"), []);
+
+  // Nothing is left for the next visit after a no.
+  p.sdk.setConsent(false);
+  p.fire("pagehide");
+  p.sdk.shutdown();
+  assert.deepEqual(Object.keys(p.kept), ["theme"]);
+  const next = await open({ kept: p.kept });
+  next.sdk.init(AUTO);
+  const [fresh] = await next.events("$pageview");
+  assert.ok(fresh?.distinct_id !== "user-1" && fresh?.distinct_id !== view?.distinct_id);
+  assert.notEqual(fresh?.session_id, view?.session_id);
+  next.sdk.shutdown();
+});
+
+test("an app that says no on every page until it has read the answer keeps its visitor", async () => {
+  for (const first of ["init", "no"]) {
+    const kept = storage();
+    const seen: { event: string; distinct_id: string; session_id?: string }[] = [];
+    for (let load = 0; load < 3; load++) {
+      const p = await open({ kept });
+      if (first === "init") p.sdk.init(AUTO);
+      p.sdk.setConsent(false);
+      if (first === "no") p.sdk.init(AUTO);
+      assert.deepEqual(Object.keys(kept), []);
+      p.sdk.setConsent(true);
+      if (load) p.sdk.identify("user-1");
+      seen.push(...(await p.events()));
+      p.sdk.shutdown();
+    }
+    assert.deepEqual(names(seen), ["$pageview", "$pageview", "$identify", "$pageview"], first);
+    assert.equal(seen[1]?.distinct_id, seen[0]?.distinct_id);
+    assert.equal(seen[3]?.distinct_id, "user-1");
+    assert.equal(new Set(seen.map((e) => e.session_id)).size, 1);
+  }
+});
+
+test("a login that a no kept from leaving is sent by the yes, unless the user logged out", async () => {
+  for (const consent of ["granted", "pending"] as const) {
+    const p = await open();
+    p.sdk.init({ ...CONFIG, consent });
+    p.sdk.identify("user-1", { role: "admin" });
+    p.sdk.setConsent(false);
+    p.sdk.setConsent(true);
+    const [login, ...more] = await p.events("$identify");
+    assert.equal(login?.distinct_id, "user-1", consent);
+    assert.equal(login?.properties.$anon_distinct_id, JSON.parse(p.kept.openlens_pk_t!).anon);
+    assert.deepEqual(more, []);
+
+    p.sdk.setConsent(false);
+    p.sdk.reset();
+    p.sdk.setConsent(true);
+    p.sdk.track("after");
+    const [after] = await p.events("after");
+    assert.notEqual(after?.distinct_id, "user-1");
+    assert.equal(after?.properties.$role, undefined);
+    p.sdk.shutdown();
+  }
+});
+
+test("a survey answered before a no is not asked again after the yes", async () => {
+  const p = await open({
+    kept: storage({ openlens_pk_t_survey_nps: "1" }),
+    answer: (url) => (url.includes("/flags?") ? new Response('{"surveys":[{"key":"nps","question":"?","kind":"rating","choices":[],"trigger":"$pageview"}]}') : undefined),
+  });
+  p.window.__openlensSurvey = undefined;
+  p.sdk.init(AUTO);
+  await settled();
+  p.sdk.setConsent(false);
+  p.sdk.setConsent(true);
+  await settled();
+  assert.equal(p.window.__openlensSurvey, undefined);
   p.sdk.shutdown();
 });
 
