@@ -13,10 +13,11 @@ use openlens_query::{QueryEngine, Row, STORED_PERSON_DAY};
 
 use crate::board_detail::role_of;
 use crate::person_days::PersonDays;
+use crate::population::FOLLOWED;
 use crate::rhythm::{self, CADENCES, Cadence, DAYS, Interval};
 use crate::use_shape::{Change, count_changes, days_read};
 use crate::weeks::{Cohorts, Mondays, micros};
-use crate::{EngineError, Filters, INTERACTION, Result, RetentionRow, USER, board_people, source};
+use crate::{EngineError, Filters, INTERACTION, Result, RetentionRow, board_people, source};
 
 /// Days that the scan of the people reads: those the growth of a weekly app
 /// needs ([`days_read`]). The period of an app is only known once its days
@@ -317,8 +318,8 @@ fn everyone(f: &Filters) -> Filters {
     }
 }
 
-/// Whether the grouped `distinct_id` counts for `f`, as 1 or 0: a column, not
-/// a condition. `DataFusion` tests a condition on the key of a group before
+/// Whether the grouped `distinct_id` counts for `f`, as 1 or 0: these numbers
+/// follow people from one day to the next (D-322). A column, not a condition. `DataFusion` tests a condition on the key of a group before
 /// it groups, so on each of its rows.
 fn counts(f: &Filters) -> String {
     let team = if f.internal {
@@ -326,7 +327,7 @@ fn counts(f: &Filters) -> String {
     } else {
         " AND NOT is_internal(distinct_id)"
     };
-    format!("CASE WHEN {USER}{team} THEN 1 ELSE 0 END")
+    format!("CASE WHEN {FOLLOWED}{team} THEN 1 ELSE 0 END")
 }
 
 /// The bit of [`ActiveDays`] of the time `t` (µs), `today` being a day since

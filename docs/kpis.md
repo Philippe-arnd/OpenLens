@@ -87,7 +87,7 @@ An app can measure everybody anonymously and in detail only the people who choos
 | --- | --- | --- |
 | **Of a day** | everybody who signed in, anonymous or in detail | active users today, live, a day of a trend |
 | **Over several days** | the same people, as the **average of the days** | WAU, MAU, reach, all visitors, the users of a feature, of a release or of an error, the digest |
-| **Following people** | the people measured **in detail** only | known, new and returning users, stickiness, retention, churn, rhythm, growth accounting, lifecycle after the visitor, cohorts, accounts, payers, revenue per user |
+| **Following people** | the people measured **in detail** only | known, new and returning users, stickiness, active days, retention, survival, churn, rhythm, growth accounting, lifecycle after the visitor, cohorts, accounts, payers, revenue per user |
 
 - **How the average is made:** each person counts once a day, and the sum is divided by the days of the period, less those before the first user. It is a whole number, at least 1 when somebody came. An error or a release is divided by the days from its first to its last event. Shares and rates are taken from the sums, before any rounding.
 - **What says it:** `population`, in every answer with numbers of people: `people` (how many shared detailed usage in the last 30 days), `share_of_daily_users` (their share of the users of a day) and `note`, the words shown on the pages too. These people chose to be measured, so they do not stand for the others. Without anybody anonymous there is no `population`.

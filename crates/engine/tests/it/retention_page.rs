@@ -1,7 +1,8 @@
 //! People › Retention counts from two shared scans what each of its blocks
 //! counted with a query of its own (D-328). The queries of v0.19.1 are kept
-//! here, over the events: the two must give the same numbers, whatever the
-//! filters and the time zone, and wherever a day is read from.
+//! here, over the events and for the people that these numbers follow
+//! (D-322): the two must give the same numbers, whatever the filters and the
+//! time zone, and wherever a day is read from.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -100,7 +101,7 @@ impl Before<'_> {
                       bit_or((1 << ({first})) | (1 << ({last}))) AS weeks FROM \
                     (SELECT distinct_id, min(timestamp) AS first_ts, max(timestamp) AS last_ts \
                      {events} GROUP BY distinct_id, date) AS people \
-                    WHERE is_user(distinct_id) GROUP BY distinct_id), \
+                    WHERE is_followed(distinct_id) GROUP BY distinct_id), \
              fs AS (SELECT {came} AS came, u.weeks AS weeks \
                     FROM u LEFT JOIN persons p ON u.distinct_id = p.person), \
              a AS (SELECT date_trunc('week', came) AS cw, weeks >> ({cohort}) AS since FROM fs \
@@ -141,7 +142,7 @@ impl Before<'_> {
               FROM persons p RIGHT JOIN \
               (SELECT distinct_id, {fd} AS fd, {ld} AS ld, \
                max(CASE WHEN {cancel} THEN 1 ELSE 0 END) AS cancelled \
-               {events} AND is_user(distinct_id) AND ({INTERACTION} OR {cancel}) \
+               {events} AND is_followed(distinct_id) AND ({INTERACTION} OR {cancel}) \
                GROUP BY distinct_id) AS u ON p.person = u.distinct_id) AS l \
              WHERE life IS NOT NULL GROUP BY life, gone",
             fd = epoch_day(&format!("min(CASE WHEN {INTERACTION} THEN timestamp END)")),
@@ -161,7 +162,7 @@ impl Before<'_> {
     fn days(&self, days: i64) -> String {
         format!(
             "SELECT distinct_id, role, feature, {day} AS day {events} \
-             AND is_user(distinct_id) AND {INTERACTION} \
+             AND is_followed(distinct_id) AND {INTERACTION} \
              GROUP BY distinct_id, role, feature, date",
             day = epoch_day("min(timestamp)"),
             events = self.events(days),
@@ -417,7 +418,8 @@ fn map() -> FeatureMap {
 
 /// People who come every day, week or month for half a year, and the events
 /// that identified them. One in four was a visitor at first; some are of the
-/// team; others never signed in. The same ones at each run.
+/// team; others never signed in, or did so anonymously. The same ones at each
+/// run.
 fn planted() -> (Vec<Event>, Vec<Event>) {
     let mut seed = 7_u64;
     let mut draw = move |n: i64| {
@@ -494,6 +496,24 @@ fn planted() -> (Vec<Event>, Vec<Event>) {
             }
             at -= every;
         }
+    }
+    // Signed in and measured anonymously: another id each day, that is a
+    // user's and that nothing follows (D-322).
+    for day in 0..100_i64 {
+        let who = format!("cku_{day:020x}");
+        let e = E {
+            user: &who,
+            role: "",
+            session: &who,
+            event: "$pageview",
+            mins_ago: day * 24 * 60 + 90,
+            feature: Some("f00"),
+            release: "v2",
+            props: "{}",
+        };
+        let mut e = mk(&e, events.len());
+        e.role = None;
+        events.push(e);
     }
     (events, sign_ins)
 }
