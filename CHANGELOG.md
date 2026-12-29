@@ -170,6 +170,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
+- **The S3 copy follows the disk** (D-270): files replaced here, and the days of a deleted project, are deleted there within the hour. The S3 key must be able to list and delete objects.
+- **The S3 destination cannot be removed or moved while days of events are on S3 only.** Bring them back first.
+- **`PATCH /api/users/{id}` stores the whole change or nothing.** On a user's page, `*` means every project, and a member with no project left keeps none until you name some.
+- **Exports run one at a time**: the next one waits up to a minute.
+- **An empty `OPENLENS_PUBLIC_URL`, `OPENLENS_TRUSTED_PROXIES` or `OPENLENS_ALERT_TO` counts as not set.** To trust the loopback address only, set `OPENLENS_TRUSTED_PROXIES=127.0.0.1`.
 - **An instance admin sets a project's GitHub repository** (D-254), because every project shares the GitHub token. `PUT /api/projects/{id}/tickets/target`, the MCP tool `set_ticket_target` and the form on the Tickets page now need an admin of every project. An agent asks for it instead: `request_approval` with `tickets.target`. A repository already set keeps working.
 - **A proposal made with a `read` token replaces nothing** (D-255). A `write` token may replace it, and only a `write` token can answer when a person asked for more about a next action.
 - **Many new errors at once send a few messages, not one each**: a rule on new errors tells the 5 that most people met one by one, then one message counts the others.
@@ -270,6 +275,30 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **The S3 copy and the cold days keep every event, once**: a day that comes back from S3 has no old version of its files, files of any size are read back and sent, listings of more than 1,000 objects are read whole, and events that arrive while a day moves are kept.
+  - A day that fails no longer stops the copy of the others, and a new destination gets every closed day again. When S3 does not list all of a day, reading it back fails and the day stays marked as on S3.
+- **Backups are whole or absent**: one that stops halfway is removed and never replaces an older one, a folder that cannot be read is an error, and archives take long file names and files over 8 GiB.
+  - A scheduled backup that failed, or whose hour the server was down, is tried again every hour, with one email. One made by hand no longer cancels the next scheduled one.
+- **An import can be sent again, also as a longer export of the same data** (D-274): a chunk counts as imported once its events are stored, and an event without a `uuid` gets one from its content.
+- **Older data no longer replaces a person's current role, account, plan and last visit.**
+- **A person's export is whole or refused**, and exporting a day that is on S3 only says so instead of giving an empty file.
+- **Ask works with OpenAI's current models**, and its preset no longer picks a model that cannot answer. If you chose the OpenAI preset before, save it again with the model fields empty.
+  - An answer that was cut or refused says so. *Test*, the feedback themes and the last step of a long question no longer fail with "the provider answered 400".
+  - It reads SQL results right: 1200.4 is no longer read as 12, and a column with no value in the first row is there. The daily token budget counts questions asked at the same time.
+- **Settings that cannot be read are an error**: environments and alerts no longer look empty or default, and are not saved over. Replacing the host rules through the API keeps the aliases, hidden environments, monitors and allowed hosts.
+- **A form whose write failed says so** instead of "Saved" or "Removed": storage, backups, AI, GitHub token, feedback themes, flags and surveys.
+- **The weekly digest is tried again when the mail server does not answer**, six times at most, and only for those who did not get it. A project whose week could not be computed is named.
+- **An incident ends when its check is switched off** or its address, target or goal is removed, without a message. A late retry no longer announces an incident that is over.
+- **Flag and survey changes made through the API, MCP or the list pages are in the audit log** and on the timeline, which keeps its newest changes on a busy project.
+- **The Events page reaches every event**, including those of the same second and past 2,000 rows.
+- **A crash in a background task no longer stops it until a restart**, and a board job that crashes is shown as failed.
+- **Deleting a project removes it from the lists of users and API tokens**, and a new project of the same name starts from nothing.
+- **Invitations**: one no longer demotes the last admin, an email that a member gave up can be invited again, and an admin limited to some projects can open the project they create.
+- **`/mcp` answers many calls at once**, and its links use the public address behind a proxy.
+- **Slow requests over OTLP**: with cumulative histograms, one slow request no longer sets the maximum of every later window.
+- **OIDC**: a provider whose sign-in address has its own query works.
+- **CSV export of a query**: negative numbers stay numbers.
+- **One slow server no longer holds up the certificate checks of the other projects.**
 - **No report is cut at 10,000 rows without a word** (#1184). Weekly active users, stickiness, adoption and success per feature, Churn, Revenue and Map health now count every person and payment. In an app large enough to pass 10,000 rows, they were computed on part of them, so these numbers can change after the upgrade.
   - Forms, Feature flow and the feature map's candidates leave out sessions read in part, and say when they are measured on part of the sessions (`partial`).
   - Releases and Delivery say from which day on they read when the oldest days are missing (`read_from`).
@@ -339,6 +368,14 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - Footer links are underlined, so the *Security update available* notice (red) stays distinguishable from the footer text in the dark theme (WCAG 2.2 AA, axe `link-in-text-block`) (#957).
 
 ### Security
+- **An erasure reaches every copy that OpenLens reads**: the days on S3, the linked anonymous ids, or nothing is erased and the page says so. An import refuses lines about an erased person.
+- **Deleting a project also deletes its S3 days and its icon** (D-270).
+- **Accounts** (D-273): a new account gets an id never used before, a password reset ends the sign-in links made earlier, and creating a member's link is written to the audit log.
+- **A session is refused while the server cannot confirm that it is still valid.**
+- **The limit on wrong tokens per address covers the pages and `/mcp`** as well as the API. Behind a proxy, the client address is the last one the proxy wrote.
+- **A stored AI key is used only with the address it was saved for**: another provider or base URL asks for its own key. If you changed provider before without giving a new key, replace the key of the first one.
+- **The secret and session key files are never replaced when they cannot be read**, and a backup archive is readable by the server's user only.
+- **Every answer carries the security headers**, error pages and redirects included.
 
 - **The PHP, Python and Go SDKs send the subscription token to no other address**: a redirect answered to `subscription()` is now an error, given to the error handler. Give the server's final address as the host. If your configured host answered with a redirect to another host, or to plain `http`, revoke that token and create a new one.
 - **A shared board shows less of what is private**, as a shared digest already did (D-212): not the text of clicked elements, nor the reason or the author of a finding on a ticket in flight, nor the name of an account (*Active accounts* only counts them).

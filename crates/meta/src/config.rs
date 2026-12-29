@@ -160,21 +160,6 @@ impl Meta {
         })
     }
 
-    /// Store several settings, all or none (insert or replace).
-    pub fn set_settings(&self, pairs: &[(&str, &str)]) -> Result<()> {
-        self.with(|c| {
-            let tx = c.unchecked_transaction()?;
-            for (key, value) in pairs {
-                tx.execute(
-                    "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    params![key, value],
-                )?;
-            }
-            tx.commit()?;
-            Ok(())
-        })
-    }
-
     /// Create or replace a survey definition (stored as JSON).
     pub fn save_survey(&self, project: &str, key: &str, json: &str) -> Result<()> {
         self.with(|c| {
