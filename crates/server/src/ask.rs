@@ -478,13 +478,12 @@ pub(crate) async fn answer(
     deep: bool,
 ) -> Result<Turn, String> {
     let cfg = llm::config(state).ok_or("Ask is off: set it up in Settings → AI.")?;
-    let mut stopped = None;
-    let (_, used) = usage(state, &p.id);
-    if used >= budget() {
+    if usage(state, &p.id)? >= budget() {
         return Err(
             "Today's token budget for this project is used up; it resets at midnight UTC.".into(),
         );
     }
+    let before = history(state, &p.id, user)?;
     if !rate_ok(state, user) {
         return Err(format!("At most {PER_HOUR} questions an hour."));
     }
@@ -508,12 +507,7 @@ pub(crate) async fn answer(
         cfg.fast_model.clone()
     };
     let mut msgs: Vec<Msg> = Vec::new();
-    for t in history(state, &p.id, user)
-        .iter()
-        .rev()
-        .take(CONTEXT_TURNS)
-        .rev()
-    {
+    for t in before.iter().rev().take(CONTEXT_TURNS).rev() {
         msgs.push(Msg::User(t.question.clone()));
         msgs.push(Msg::Assistant {
             text: t.answer.clone(),
@@ -529,6 +523,7 @@ pub(crate) async fn answer(
     let mut pending = None;
     let (mut tokens, mut cached) = (0i64, 0i64);
     let mut text = String::new();
+    let mut stopped = None;
     let mut ran = 0usize;
     for step in 0..=MAX_STEPS {
         let last = step == MAX_STEPS;
@@ -557,24 +552,6 @@ pub(crate) async fn answer(
         text = reply.text.clone();
         stopped = reply.stopped;
         if last || reply.calls.is_empty() {
-/// The answer as it is kept: one that is cut, refused or empty says so.
-fn whole_or_not(text: String, stopped: Option<llm::Stopped>) -> String {
-    match (text.trim().is_empty(), stopped) {
-        (false, None) => text,
-        (false, Some(s)) => format!("{text}\n\n(Incomplete: {}.)", s.said()),
-        (true, None) => "(no answer)".into(),
-        (true, Some(s)) => format!("(No answer: {}.)", s.said()),
-    }
-}
-
-/// The page of an action that the store refused.
-fn store_failed(title: &str, why: &str) -> Response {
-    html_page(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        openlens_ui::message(title, why),
-    )
-}
-
             break;
         }
         let mut results = Vec::new();
@@ -613,9 +590,6 @@ fn store_failed(title: &str, why: &str) -> Response {
         cached,
         pending,
     };
-    let mut all = history(state, &p.id, user);
-    all.push(turn.clone());
-    save_history(state, &p.id, user, &all);
     crate::privacy::audit_as(
         state,
         user,
@@ -623,7 +597,27 @@ fn store_failed(title: &str, why: &str) -> Response {
         "ask.question",
         &format!("{tokens} tokens"),
     );
+    change_history(state, &p.id, user, |all| all.push(turn.clone()))
+        .map_err(|e| format!("{e} The answer was: {}", turn.answer))?;
     Ok(turn)
+}
+
+/// The answer as it is kept: one that is cut, refused or empty says so.
+fn whole_or_not(text: String, stopped: Option<llm::Stopped>) -> String {
+    match (text.trim().is_empty(), stopped) {
+        (false, None) => text,
+        (false, Some(s)) => format!("{text}\n\n(Incomplete: {}.)", s.said()),
+        (true, None) => "(no answer)".into(),
+        (true, Some(s)) => format!("(No answer: {}.)", s.said()),
+    }
+}
+
+/// The page of an action that the store refused.
+fn store_failed(title: &str, why: &str) -> Response {
+    html_page(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        openlens_ui::message(title, why),
+    )
 }
 
 async fn project(state: &AppState, id: &str) -> Option<openlens_meta::Project> {
@@ -643,7 +637,10 @@ fn view(
     error: Option<String>,
 ) -> Response {
     let cfg = llm::config(state);
-    let (_, used) = usage(state, &p.id);
+    let (used, turns) = (usage(state, &p.id), history(state, &p.id, &v.id));
+    let error = error
+        .or_else(|| used.as_ref().err().cloned())
+        .or_else(|| turns.as_ref().err().cloned());
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
@@ -660,10 +657,10 @@ fn view(
             on: cfg
                 .as_ref()
                 .map(|c| format!("{} · {}", c.provider.name(), c.model)),
-            turns: &history(state, &p.id, &v.id),
+            turns: &turns.unwrap_or_default(),
             from: from.as_deref(),
             error: error.as_deref(),
-            used,
+            used: used.unwrap_or_default(),
             budget: budget(),
             admin: v.admin,
         }),
@@ -819,21 +816,26 @@ pub(crate) async fn confirm(
         );
     };
     let res = apply(&state, &p.id, &v.id, &f.token).await;
-    let mut turns = history(&state, &p.id, &v.id);
-    if let Some(t) = turns
-        .iter_mut()
-        .rev()
-        .find(|t| t.pending.as_ref().is_some_and(|x| x.0 == f.token))
-    {
+    let noted = change_history(&state, &p.id, &v.id, |turns| {
+        let t = turns
+            .iter_mut()
+            .rev()
+            .find(|t| t.pending.as_ref().is_some_and(|x| x.0 == f.token))?;
         let done = t.pending.take().map(|x| x.1).unwrap_or_default();
         match &res {
-            Ok(m) => {
-                t.answer.push_str(&format!("\n\n✓ Applied: {done}. {m}"));
-                crate::privacy::audit(&state, &headers, Some(&p.id), "ask.apply", &done);
-            }
+            Ok(m) => t.answer.push_str(&format!("\n\n✓ Applied: {done}. {m}")),
             Err(e) => t.answer.push_str(&format!("\n\n✗ Not applied: {e}")),
         }
-        save_history(&state, &p.id, &v.id, &turns);
+        Some(done)
+    })
+    .unwrap_or_else(|err| {
+        tracing::warn!(project = %p.id, %err, "a proposal's outcome is not in its conversation");
+        None
+    });
+    if let Ok(m) = &res {
+        // Applied, whether the conversation says it or not.
+        let done = noted.as_deref().unwrap_or(m);
+        crate::privacy::audit(&state, &headers, Some(&p.id), "ask.apply", done);
     }
     match res {
         Ok(_) => Redirect::to(&format!("/p/{}/ask#last", p.id)).into_response(),
@@ -847,8 +849,10 @@ pub(crate) async fn clear(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Response {
-    save_history(&state, &id, &v.id, &[]);
-    Redirect::to(&format!("/p/{id}/ask")).into_response()
+    match change_history(&state, &id, &v.id, Vec::clear) {
+        Ok(()) => Redirect::to(&format!("/p/{id}/ask")).into_response(),
+        Err(e) => store_failed("Not forgotten", &e),
+    }
 }
 
 /// `GET /p/{id}/ask/sent` (admins): the exact body of the last request
@@ -879,8 +883,12 @@ pub(crate) async fn export(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Response {
+    let turns = match history(&state, &id, &v.id) {
+        Ok(turns) => turns,
+        Err(e) => return store_failed("Not exported", &e),
+    };
     let mut md = String::from("# Ask OpenLens\n");
-    for t in history(&state, &id, &v.id) {
+    for t in turns {
         md.push_str(&format!(
             "\n## {}\n\n_{}_\n\n{}\n",
             t.question,

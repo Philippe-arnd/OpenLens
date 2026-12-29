@@ -123,11 +123,19 @@ async fn project(state: &AppState, cfg: Option<&llm::Config>, id: &str) {
             // These texts may be a person's who was erased since.
             break;
         }
-        if usage::usage(state, id).1 >= usage::budget() / 2 {
-            notes.push(
-                "Half of the day's AI budget is spent: the rest waits for the next pass.".into(),
-            );
-            break;
+        match usage::usage(state, id) {
+            Ok(used) if used < usage::budget() / 2 => {}
+            Ok(_) => {
+                notes.push(
+                    "Half of the day's AI budget is spent: the rest waits for the next pass."
+                        .into(),
+                );
+                break;
+            }
+            Err(err) => {
+                notes.push(format!("{err} The rest waits for the next pass."));
+                break;
+            }
         }
         let name = map
             .as_ref()

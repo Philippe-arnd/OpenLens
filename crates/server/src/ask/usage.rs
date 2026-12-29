@@ -6,26 +6,50 @@ pub(super) fn history_key(user: &str) -> String {
     format!("ask:{}", crate::short_hash(user))
 }
 
-pub(super) fn history(state: &AppState, project: &str, user: &str) -> Vec<Turn> {
+/// The turns of the last 30 days in a stored conversation.
+fn turns_of(stored: Option<&str>) -> Vec<Turn> {
     let cutoff = (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339();
-    let mut v: Vec<Turn> = state
-        .meta
-        .project_setting(project, &history_key(user))
-        .ok()
-        .flatten()
-        .and_then(|j| serde_json::from_str(&j).ok())
+    let mut v: Vec<Turn> = stored
+        .and_then(|j| serde_json::from_str(j).ok())
         .unwrap_or_default();
     v.retain(|t| t.at >= cutoff);
     v
 }
 
-pub(super) fn save_history(state: &AppState, project: &str, user: &str, turns: &[Turn]) {
-    let start = turns.len().saturating_sub(KEEP_TURNS);
-    if let Ok(j) = serde_json::to_string(&turns[start..]) {
-        let _ = state
-            .meta
-            .set_project_setting(project, &history_key(user), &j);
-    }
+pub(super) fn history(state: &AppState, project: &str, user: &str) -> Result<Vec<Turn>, String> {
+    let stored = state
+        .meta
+        .project_setting(project, &history_key(user))
+        .map_err(|err| {
+            tracing::error!(project, %err, "Ask conversation not read");
+            "The conversation could not be read now.".to_owned()
+        })?;
+    Ok(turns_of(stored.as_deref()))
+}
+
+/// Change a conversation as it is stored now, so that two answers at once
+/// are both kept. `change` must not call the store.
+pub(super) fn change_history<T>(
+    state: &AppState,
+    project: &str,
+    user: &str,
+    change: impl FnOnce(&mut Vec<Turn>) -> T,
+) -> Result<T, String> {
+    state
+        .meta
+        .edit_project_setting(project, &history_key(user), |now| {
+            let mut turns = turns_of(now.as_deref());
+            let out = change(&mut turns);
+            let start = turns.len().saturating_sub(KEEP_TURNS);
+            let j = serde_json::to_string(&turns[start..]).map_err(|e| e.to_string())?;
+            Ok::<_, String>((j, out))
+        })
+        .map_err(|e| e.to_string())
+        .and_then(|r| r)
+        .map_err(|err| {
+            tracing::error!(project, %err, "Ask conversation not stored");
+            "The conversation could not be stored now.".to_owned()
+        })
 }
 
 pub(crate) fn budget() -> i64 {
@@ -35,23 +59,46 @@ pub(crate) fn budget() -> i64 {
         .unwrap_or(DAILY_TOKENS)
 }
 
-/// (day, tokens used that day) for a project.
-pub(crate) fn usage(state: &AppState, project: &str) -> (String, i64) {
-    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-    let (d, n): (String, i64) = state
-        .meta
-        .project_setting(project, "ask_usage")
-        .ok()
-        .flatten()
-        .and_then(|j| serde_json::from_str(&j).ok())
-        .unwrap_or_default();
-    if d == today { (d, n) } else { (today, 0) }
+fn today() -> String {
+    chrono::Utc::now().format("%Y-%m-%d").to_string()
 }
 
+/// The tokens of `day` in the stored `(day, tokens)`.
+fn used_on(stored: Option<&str>, day: &str) -> i64 {
+    let (d, n): (String, i64) = stored
+        .and_then(|j| serde_json::from_str(j).ok())
+        .unwrap_or_default();
+    if d == day { n } else { 0 }
+}
+
+/// Tokens a project used today. A caller about to spend some must stop
+/// when they cannot be read.
+pub(crate) fn usage(state: &AppState, project: &str) -> Result<i64, String> {
+    let stored = state
+        .meta
+        .project_setting(project, "ask_usage")
+        .map_err(|err| {
+            tracing::error!(project, %err, "AI tokens not read");
+            "The AI tokens used today could not be read now.".to_owned()
+        })?;
+    Ok(used_on(stored.as_deref(), &today()))
+}
+
+/// Count `tokens` in the project's day, whoever else counts at the time.
 pub(crate) fn add_usage(state: &AppState, project: &str, tokens: i64) {
-    let (d, n) = usage(state, project);
-    if let Ok(j) = serde_json::to_string(&(d, n + tokens)) {
-        let _ = state.meta.set_project_setting(project, "ask_usage", &j);
+    let day = today();
+    let added = state
+        .meta
+        .edit_project_setting(project, "ask_usage", |now| {
+            let n = used_on(now.as_deref(), &day).saturating_add(tokens);
+            serde_json::to_string(&(&day, n))
+                .map(|j| (j, ()))
+                .map_err(|e| e.to_string())
+        })
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+    if let Err(err) = added {
+        tracing::error!(project, tokens, %err, "AI tokens not counted");
     }
 }
 
@@ -69,4 +116,78 @@ pub(super) fn rate_ok(state: &AppState, user: &str) -> bool {
             (Some(v), true)
         })
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    fn state(dir: &std::path::Path) -> AppState {
+        let meta = openlens_meta::Meta::in_memory().unwrap();
+        let (writer, _) =
+            openlens_storage::Writer::open(dir, openlens_storage::FlushPolicy::default()).unwrap();
+        AppState {
+            meta: Arc::new(meta),
+            writer: Arc::new(Mutex::new(writer)),
+            query: openlens_query::QueryEngine::new(dir, openlens_query::Limits::default()),
+            data_dir: dir.to_path_buf(),
+            admin_token_hash: "x".into(),
+            session_key: "k".into(),
+            boards: Default::default(),
+            flushing: Default::default(),
+            metrics: Default::default(),
+            disk_space: crate::disk_space,
+            session_gen: Default::default(),
+            caches: Default::default(),
+        }
+    }
+
+    fn turn(question: String) -> Turn {
+        Turn {
+            at: chrono::Utc::now().to_rfc3339(),
+            question,
+            answer: "a".into(),
+            evidence: Vec::new(),
+            tokens: 1,
+            cached: 0,
+            pending: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn questions_at_the_same_time_are_all_counted_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path());
+        std::thread::scope(|s| {
+            for t in 0..5 {
+                let state = &state;
+                s.spawn(move || {
+                    for i in 0..100 {
+                        add_usage(state, "p", 3);
+                        if i < 5 {
+                            change_history(state, "p", "u", |all| {
+                                all.push(turn(format!("{t}-{i}")));
+                            })
+                            .unwrap();
+                        }
+                    }
+                });
+            }
+        });
+        assert_eq!(usage(&state, "p"), Ok(1500));
+        assert_eq!(history(&state, "p", "u").unwrap().len(), 25);
+    }
+
+    #[tokio::test]
+    async fn a_budget_that_cannot_be_read_is_not_an_unused_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path());
+        assert_eq!(usage(&state, "p"), Ok(0));
+        state.meta.lose_table_for_tests("settings").unwrap();
+        assert!(usage(&state, "p").is_err());
+        assert!(history(&state, "p", "u").is_err());
+    }
 }
