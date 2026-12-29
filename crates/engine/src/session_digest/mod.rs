@@ -21,6 +21,7 @@ use openlens_query::QueryEngine;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::whole::{ASK, whole};
 use crate::{EngineError, Result};
 
 pub mod around;
@@ -452,6 +453,19 @@ pub(crate) fn moments(rec: &Recording, events: &[Tracked]) -> (Vec<Moment>, i64)
     let mut matched = vec![false; dead.len()];
     let mut clicks: Vec<Moment> = Vec::new();
     for e in events.iter().filter(|e| e.event == "$click") {
+        // The recording's click at the same time, when nothing answered it:
+        // used once, by a click merged into the one before too.
+        let hit = dead.iter().zip(matched.iter_mut()).find(|(i, used)| {
+            !**used
+                && rec
+                    .clicks
+                    .get(**i)
+                    .is_some_and(|c| (c.t - e.ms).abs() <= DEAD_MS)
+        });
+        let unanswered = hit.is_some();
+        if let Some((_, used)) = hit {
+            *used = true;
+        }
         let label = click_label(rec, e);
         let same = |m: &Moment| {
             m.label == label
@@ -463,34 +477,23 @@ pub(crate) fn moments(rec: &Recording, events: &[Tracked]) -> (Vec<Moment>, i64)
             prev.count = Some(prev.count.unwrap_or(1) + 1);
             if e.rage {
                 prev.kind = Kind::Rage;
+            } else if unanswered && prev.kind == Kind::Click {
+                prev.kind = Kind::DeadClick;
             }
             continue;
         }
-        let kind = match (e.rage, e.help) {
-            (true, _) => Kind::Rage,
+        let kind = match (e.rage, e.help, unanswered) {
+            (true, _, _) => Kind::Rage,
             // Never a dead click: help often opens in another tab (#1104).
-            (false, true) => Kind::Help,
-            (false, false) => Kind::Click,
+            (false, true, _) => Kind::Help,
+            (false, false, true) => Kind::DeadClick,
+            (false, false, false) => Kind::Click,
         };
         let mut m = moment(kind, e.ms);
         m.page.clone_from(&e.path);
         m.label = label;
         m.feature.clone_from(&e.feature);
         m.feature_from = e.page_feature.then_some("page");
-        // The recording's click at the same time, when nothing answered it.
-        let hit = dead.iter().zip(matched.iter_mut()).find(|(i, used)| {
-            !**used
-                && rec
-                    .clicks
-                    .get(**i)
-                    .is_some_and(|c| (c.t - e.ms).abs() <= DEAD_MS)
-        });
-        if let Some((_, used)) = hit {
-            *used = true;
-            if m.kind == Kind::Click {
-                m.kind = Kind::DeadClick;
-            }
-        }
         clicks.push(m);
     }
     for (i, used) in dead.iter().zip(&matched) {
@@ -619,10 +622,12 @@ pub(crate) async fn tracked(
     Ok(rows.iter().map(|r| row(r).1).collect())
 }
 
-/// [`tracked`] for several sessions in one query (#961, part 3): the
-/// events of each, oldest first, at most [`MAX_TRACKED`] each, read from
-/// `src` from the day before `since` to two days after `until`. Ids that
-/// are not valid recording ids are skipped.
+/// [`tracked`] for several sessions together (#961, part 3): the events
+/// of each, oldest first, at most [`MAX_TRACKED`] each, read from `src`
+/// from the day before `since` to two days after `until`. A read cut at
+/// the engine's rows goes on with the sessions it did not hold whole, so
+/// none is ever told from part of its events. Ids that are not valid
+/// recording ids are skipped.
 pub(crate) async fn tracked_many(
     q: &QueryEngine,
     project: &str,
@@ -634,28 +639,37 @@ pub(crate) async fn tracked_many(
 ) -> Result<BTreeMap<String, Vec<Tracked>>> {
     let mut out: BTreeMap<String, Vec<Tracked>> = BTreeMap::new();
     // Recording ids are `[A-Za-z0-9_-]{1,64}` (checked): safe as literals.
-    let ids: Vec<String> = sessions
+    let mut ids: Vec<&str> = sessions
         .iter()
+        .map(String::as_str)
         .filter(|s| openlens_replay::valid_id(s))
-        .map(|s| format!("'{s}'"))
         .collect();
-    if ids.is_empty() {
-        return Ok(out);
-    }
+    ids.sort_unstable();
     let from = (since - Duration::days(1)).format("%Y-%m-%d");
     let to = (until + Duration::days(2)).format("%Y-%m-%d");
-    let limit = MAX_TRACKED.saturating_mul(ids.len());
-    let sql = format!(
-        "SELECT {} FROM {src} WHERE date >= '{from}' AND date <= '{to}' \
-         AND session_id IN ({}) AND {EVENTS} ORDER BY timestamp LIMIT {limit}",
-        columns(src, help),
-        ids.join(", ")
-    );
-    for r in q.sql(project, &sql).await?.rows {
-        let (session, t) = row(&r);
-        let list = out.entry(session).or_default();
-        if list.len() < MAX_TRACKED {
-            list.push(t);
+    let columns = columns(src, help);
+    while !ids.is_empty() {
+        let list: Vec<String> = ids.iter().map(|s| format!("'{s}'")).collect();
+        let sql = format!(
+            "SELECT {columns} FROM {src} WHERE date >= '{from}' AND date <= '{to}' \
+             AND session_id IN ({}) AND {EVENTS} ORDER BY session_id, timestamp LIMIT {ASK}",
+            list.join(", ")
+        );
+        let (rows, cut) = whole(q.sql(project, &sql).await?, "session_id");
+        let mut last = None;
+        for r in &rows {
+            let (session, t) = row(r);
+            let list = out.entry(session.clone()).or_default();
+            if list.len() < MAX_TRACKED {
+                list.push(t);
+            }
+            last = Some(session);
+        }
+        // The rows are in the order of the ids: each read takes one session
+        // at least off the list, so this ends.
+        match last.filter(|_| cut) {
+            Some(last) => ids.retain(|s| *s > last.as_str()),
+            None => break,
         }
     }
     Ok(out)

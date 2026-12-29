@@ -5,7 +5,7 @@
 //! insights and the tickets read its groups as `friction` comparisons. The
 //! rules are in [`crate::frictions`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use chrono::{DateTime, Duration, Utc};
 use openlens_meta::Project;
@@ -326,6 +326,46 @@ pub(crate) async fn compute<H: Host>(
     compute_with(host, p, days, f, count_all, true).await
 }
 
+/// The sessions of `missing` derived again from their recordings and their
+/// events, [`BATCH`] at a time, so that the events of one batch only are in
+/// memory; also how many recordings could not be read. `src` is the event
+/// source, `help` the condition of a click on the app's help.
+pub(crate) async fn derive_missing<H: Host>(
+    host: &H,
+    project: &str,
+    (src, help): (&str, &str),
+    version: i64,
+    missing: &[openlens_replay::Summary],
+) -> Result<(Vec<Session>, usize), Error> {
+    let now = Utc::now();
+    let mut sessions = Vec::new();
+    let mut unread = 0;
+    for batch in missing.chunks(BATCH) {
+        let names: Vec<String> = batch.iter().map(|s| s.session_id.clone()).collect();
+        let (Some(lo), Some(hi)) = (
+            batch.iter().map(|s| s.started).min(),
+            batch.iter().map(|s| s.started).max(),
+        ) else {
+            continue;
+        };
+        let events =
+            crate::session_digest::tracked_many(host.query(), project, src, &names, lo, hi, help)
+                .await
+                .map_err(|e| Error::Unavailable(e.to_string()))?;
+        let (root, pid) = (host.data_dir().to_path_buf(), project.to_owned());
+        let batch = batch.to_vec();
+        let (more, bad) = joined(
+            tokio::task::spawn_blocking(move || {
+                derive::derive_all(&root, &pid, &batch, &events, version, now)
+            })
+            .await,
+        )?;
+        sessions.extend(more);
+        unread += bad;
+    }
+    Ok((sessions, unread))
+}
+
 /// [`compute`]; without `derive`, from the cached frictions alone: the
 /// recordings not derived yet are left out and counted in
 /// [`Frictions::underived`] (the board's path, #1060, never held back
@@ -367,7 +407,7 @@ async fn compute_with<H: Host>(
     let ids: BTreeSet<String> = current.iter().map(|s| s.session_id.clone()).collect();
     let (scanned, before_scanned) = (current.len(), previous.len());
     let list: Vec<_> = current.into_iter().chain(previous).collect();
-    let (r, pid) = (root.clone(), p.id.clone());
+    let (r, pid) = (root, p.id.clone());
     let (mut sessions, mut missing) =
         joined(tokio::task::spawn_blocking(move || derive::cached(&r, &pid, list, version)).await)?;
     let underived = if derive {
@@ -377,40 +417,8 @@ async fn compute_with<H: Host>(
     };
 
     // The others, derived again from their recordings and events.
-    let mut unread = 0;
-    if !missing.is_empty() {
-        let mut events = BTreeMap::new();
-        for batch in missing.chunks(BATCH) {
-            let names: Vec<String> = batch.iter().map(|s| s.session_id.clone()).collect();
-            let (Some(lo), Some(hi)) = (
-                batch.iter().map(|s| s.started).min(),
-                batch.iter().map(|s| s.started).max(),
-            ) else {
-                continue;
-            };
-            let got = crate::session_digest::tracked_many(
-                host.query(),
-                &p.id,
-                &src,
-                &names,
-                lo,
-                hi,
-                &help,
-            )
-            .await
-            .map_err(|e| Error::Unavailable(e.to_string()))?;
-            events.extend(got);
-        }
-        let (r, pid) = (root, p.id.clone());
-        let (more, bad) = joined(
-            tokio::task::spawn_blocking(move || {
-                derive::derive_all(&r, &pid, &missing, &events, version, now)
-            })
-            .await,
-        )?;
-        sessions.extend(more);
-        unread = bad;
-    }
+    let (more, unread) = derive_missing(host, &p.id, (&src, &help), version, &missing).await?;
+    sessions.extend(more);
     sessions.sort_by_key(|s| std::cmp::Reverse(s.started));
     // The sessions of the environment asked for, read once for both
     // windows.
