@@ -96,6 +96,23 @@ fn sql_and_verify_encode_the_project_id() {
     }
 }
 
+/// `login-link` alone is the owner's link: a role or projects with no
+/// email would end in one, open to everything.
+#[test]
+fn a_role_or_projects_need_the_email_they_are_for() {
+    let parses = |args: &[&str]| {
+        let line = ["openlens-cli", "login-link"].iter().chain(args);
+        <super::Cli as clap::Parser>::try_parse_from(line).is_ok()
+    };
+    assert!(!parses(&["--role", "viewer", "--projects", "acme"]));
+    assert!(!parses(&["--role", "viewer"]));
+    assert!(!parses(&["--projects", "acme"]));
+    assert!(parses(&[]), "the owner's link, asked for");
+    assert!(parses(&["--email", "ann"]));
+    assert!(parses(&["--email", "ann", "--projects", "acme"]));
+    assert!(parses(&["--email", "ann", "--role", "admin"]));
+}
+
 /// An answer the server cut is printed as such.
 #[test]
 fn sql_reads_whether_the_server_cut_the_answer() {

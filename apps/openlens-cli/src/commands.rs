@@ -663,11 +663,13 @@ pub(super) enum Command {
         /// Invite this person (else: an owner link, full access).
         #[arg(long)]
         email: Option<String>,
-        /// Their role: viewer (look) or admin (change flags, invite).
-        #[arg(long, default_value = "viewer")]
+        /// With `--email`: their role, viewer (look), maintainer (wire their
+        /// projects) or admin (change flags, invite).
+        #[arg(long, default_value = "viewer", requires = "email")]
         role: String,
-        /// Comma-separated project ids they may see (default: all).
-        #[arg(long)]
+        /// With `--email`: comma-separated project ids they may see
+        /// (default: all).
+        #[arg(long, requires = "email")]
         projects: Option<String>,
     },
     /// Run read-only SQL on a project's `events` table. The server stops

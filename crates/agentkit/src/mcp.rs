@@ -370,7 +370,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "create_login_link",
                 effect: Effect::Additive,
-                description: "A one-time login link. Without email: an owner link for the PM (valid 24 hours). With email (+ role viewer|maintainer|admin, optional projects; an App maintainer needs projects): invites that person with that access (valid 7 days); for someone who already has an account, a role or projects left out keep their current access.",
+                description: "A one-time login link. Without email: an owner link for the PM (valid 24 hours). With email (+ role viewer|maintainer|admin, optional projects; an App maintainer needs projects): invites that person with that access (valid 7 days); for someone who already has an account, a role or projects left out keep their current access. A role or projects without an email is refused.",
                 input_schema: json!({"type":"object","properties":{"email":{"description":"The person to invite (none: an owner link for the PM)","type":"string"},"role":{"description":"With email: their access (default: viewer)","type":"string","enum":["viewer","maintainer","admin"]},"projects":{"description":"With email: the project ids they may see (default: every project)","type":"array","items":{"type":"string"}}}}),
             },
         ];
@@ -899,9 +899,16 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 ok_or(st, v)
             }
             "create_login_link" => {
+                let given = |k: &str| args.get(k).is_some_and(|v| !v.is_null());
+                let email = s(args, "email").filter(|e| !e.trim().is_empty());
+                // A link without an email is the owner's: nothing that
+                // says it is for someone else may end there.
+                if email.is_none() && ["email", "role", "projects"].into_iter().any(given) {
+                    return Err("give the `email` of the person to invite with their role or projects. No link was made: without an email it opens the whole install as its owner".into());
+                }
                 // Role and projects only when given: a new link for an
                 // existing user keeps their access.
-                let body = s(args, "email").map(|e| {
+                let body = email.map(|e| {
                     let mut b = serde_json::Map::new();
                     b.insert("email".into(), json!(e));
                     if let Some(r) = s(args, "role") {

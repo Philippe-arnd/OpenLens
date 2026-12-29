@@ -173,6 +173,33 @@ fn a_token_is_never_made_wider_than_asked() {
     }
 }
 
+/// Without an email the link is the owner's, so a call that says whom it
+/// is for makes none.
+#[test]
+fn a_limited_invitation_never_becomes_an_owner_link() {
+    for args in [
+        json!({"role": "viewer"}),
+        json!({"projects": ["acme"]}),
+        json!({"role": "viewer", "projects": ["acme"], "email": null}),
+        json!({"role": "viewer", "email": " "}),
+        json!({"email": ""}),
+    ] {
+        let (asked, error) = call("create_login_link", &args);
+        assert!(error.is_some_and(|e| e.contains("`email`")), "{args}");
+        assert!(asked.is_empty(), "{args}: {asked:?}");
+    }
+    let (asked, error) = call("create_login_link", &json!({}));
+    assert_eq!(
+        (asked.len(), error),
+        (1, None),
+        "the owner's link, asked for"
+    );
+    let invite = json!({"email": "ann", "role": "viewer", "projects": ["acme"]});
+    let (asked, error) = call("create_login_link", &invite);
+    assert_eq!(error, None);
+    assert!(asked[0].contains(r#""projects":["acme"]"#), "{asked:?}");
+}
+
 /// Every argument is read before the first change: a corrected call sent
 /// again does not add the channel twice.
 #[test]

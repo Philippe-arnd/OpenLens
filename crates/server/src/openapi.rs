@@ -897,7 +897,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/login-links",
         "admin",
-        "A one-time login link or an invite.",
+        "A one-time login link: the owner's without a body, an invite with `{email, role?, projects?}`. `role` or `projects` without `email` is refused.",
     ),
     ("GET", "/api/users", "admin", "Dashboard users."),
     (
