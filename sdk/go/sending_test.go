@@ -535,3 +535,28 @@ func TestErrorsDoNotQuoteTheUser(t *testing.T) {
 		}
 	}
 }
+
+// An OnError that shuts down, told by the last send of Shutdown itself and then
+// by a Flush.
+func TestAnErrorHandlerMayShutDownWhateverReports(t *testing.T) {
+	for name, end := range map[string]func(*Client){"Shutdown": (*Client).Shutdown, "Flush": (*Client).Flush} {
+		srv := newFakeServer(t, func(int) int { return 400 })
+		var ol *Client
+		var log errorLog
+		ol = start(t, Config{Host: srv.URL, OnError: func(err error) {
+			log.add(err)
+			ol.Shutdown()
+		}})
+		ol.Capture("u1", "a", nil)
+		done := make(chan struct{})
+		go func() { end(ol); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: Shutdown in OnError waits for itself", name)
+		}
+		if n, errs := srv.count(), log.all(); n != 1 || len(errs) != 1 {
+			t.Fatalf("%s: %d requests, reports %q", name, n, errs)
+		}
+	}
+}

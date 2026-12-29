@@ -845,13 +845,14 @@ func (c *Client) Flush() {
 	if c.reporting.Load() > 0 {
 		return // OnError may be the caller: it would wait for itself
 	}
-	c.send()
+	c.report(c.send()...)
 }
 
 // send sends the events queued now, in as many requests as they need. When the
 // server is away (no answer, 429, 5xx) they are queued again, with the same
-// UUIDs, so none counts twice; what it refuses is dropped.
-func (c *Client) send() {
+// UUIDs, so none counts twice; what it refuses is dropped. It returns what to
+// tell OnError once nothing is held here: OnError may call Shutdown.
+func (c *Client) send() (told []error) {
 	c.sending.Lock()
 	defer c.sending.Unlock()
 	c.mu.Lock()
@@ -875,7 +876,7 @@ func (c *Client) send() {
 		}
 		c.mu.Unlock()
 		if err != nil {
-			c.report(err)
+			told = append(told, err)
 		}
 		if away {
 			break
@@ -886,8 +887,9 @@ func (c *Client) send() {
 	c.dropped = 0
 	c.mu.Unlock()
 	if dropped > 0 {
-		c.report(fmt.Errorf("openlens: %d events dropped, the oldest of a full queue", dropped))
+		told = append(told, fmt.Errorf("openlens: %d events dropped, the oldest of a full queue", dropped))
 	}
+	return told
 }
 
 // take removes from the queue the events of one request, most at most; none
@@ -946,36 +948,51 @@ func (c *Client) post(lines [][]byte) (away bool, err error) {
 	return false, nil
 }
 
-// report tells OnError about a request, or about an event that none will send.
-func (c *Client) report(err error) {
+// report tells OnError about requests, or about an event that none will send.
+func (c *Client) report(errs ...error) {
+	if len(errs) == 0 {
+		return
+	}
 	c.reporting.Add(1)
 	defer c.reporting.Add(-1)
-	c.cfg.OnError(err)
+	for _, err := range errs {
+		c.cfg.OnError(err)
+	}
 }
 
 // Shutdown sends what is left and stops the background goroutine: call it
 // before the program ends. It gives up after about two timeouts, and reports
 // the events it could not send. An event captured later waits for a Flush.
 func (c *Client) Shutdown() {
-	unsent := 0
+	var told []error
+	first := false
 	c.once.Do(func() {
+		first = true
 		c.mu.Lock()
 		c.deadline = time.Now().Add(c.cfg.Timeout)
 		c.mu.Unlock()
 		close(c.stop)
 		select {
 		case <-c.done:
-			c.send()
+			told = c.send()
 		case <-time.After(2 * c.cfg.Timeout):
 			// OnError does not return, or it is what called Shutdown.
 		}
 		c.mu.Lock()
 		c.deadline, c.ended = time.Time{}, true
-		if !c.failing {
-			unsent = len(c.queue)
-		}
 		c.mu.Unlock()
 	})
+	// After Do: OnError may call Shutdown, which would wait here for itself.
+	c.report(told...)
+	if !first {
+		return
+	}
+	c.mu.Lock()
+	unsent := 0
+	if !c.failing {
+		unsent = len(c.queue)
+	}
+	c.mu.Unlock()
 	if unsent > 0 {
 		c.report(fmt.Errorf("openlens: %d events not sent before the shutdown", unsent))
 	}
@@ -992,6 +1009,6 @@ func (c *Client) loop() {
 		case <-t.C:
 		case <-c.wake:
 		}
-		c.send()
+		c.report(c.send()...)
 	}
 }

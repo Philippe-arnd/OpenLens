@@ -374,6 +374,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Node SDK**: `capture()` works on Node 18, the types know `properties` and `route`, and requests the client gave up on are counted.
 - **PHP SDK**: an exception reported and then thrown again counts once.
 - **Python and Ruby SDKs**: an account's creation date without a time zone is read as UTC instead of being ignored.
+- **Go SDK**: an `OnError` that calls `Shutdown` no longer blocks for ever when the last request of `Shutdown`, or one of `Flush`, is what it is told about (#1227).
 - **Accepting after a refusal starts the whole capture at once**, not only the replay.
 - **A logout in one tab is a logout in the others.** The next user no longer gets the flags or traits of the one before, and a cookieless logout no longer makes a new visitor.
 - **A property that JSON cannot write** (a BigInt, an object that holds itself) no longer stops the capture of the browser SDK: it is left out.
