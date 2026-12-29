@@ -113,6 +113,8 @@ async fn the_visitors_never_linked_are_added_up_before_the_rounding() {
         e.distinct_id = id(VISITOR, n);
         e.properties = format!(r#"{{"$channel":"{}"}}"#, channels[n as usize % 3]);
     }
+    // Somebody signed in, so that a visitor is not a user without the mode.
+    evs.push(ev("user-0", "$identify", "s-user-0", 1, "/", "{}"));
     let in_the_mode = host(&evs).await;
     let (_dir, without) = super::lifecycle::store(&evs);
     for (q, each, all) in [(&in_the_mode.query, 1, 2), (&without, 5, 15)] {
