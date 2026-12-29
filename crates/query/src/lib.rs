@@ -327,7 +327,7 @@ pub struct QueryEngine {
     failing: failing::Failing,
     /// Results kept for longer than one board (#1199), shared by every copy
     /// of the engine.
-    kept: Arc<Kept>,
+    kept: Kept,
     /// Whether the numbers over a month are among them ([`Self::keeps_long`]).
     long: bool,
 }
@@ -372,7 +372,7 @@ impl QueryEngine {
             end: None,
             reads: None,
             failing: Arc::default(),
-            kept: Arc::default(),
+            kept: Kept::default(),
             long: false,
         }
     }

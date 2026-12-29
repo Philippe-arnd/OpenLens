@@ -45,15 +45,9 @@ impl QueryEngine {
     pub fn behind_pages(&self) -> Self {
         Self {
             background: true,
+            kept: self.kept.behind_pages(),
             ..self.clone()
         }
-    }
-
-    /// Whether this engine is one of [`Self::behind_pages`]. What it computes
-    /// can wait long for a turn: a page must not wait for the same result.
-    #[must_use]
-    pub fn is_behind_pages(&self) -> bool {
-        self.background
     }
 
     /// This engine, for the second attempt at a query that ran out of
