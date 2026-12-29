@@ -480,6 +480,7 @@ async fn the_visitors_of_a_channel_are_those_of_an_average_day() {
         }
         evs.extend(today);
     }
+    evs.push(ev("user-0", "$identify", "s-user-0", 1, "/", "{}"));
     let host = host(&evs).await;
     let f = Filters::default();
     let touch = openlens_engine::Touch::First;
@@ -505,6 +506,7 @@ async fn live_counts_once_who_stays_past_midnight() {
     let mut evs = vec![page(&anonymous), page("user-0"), page("user-0")];
     evs[2].timestamp += Duration::days(1);
     evs[2].uuid.push_str("-late");
+    evs.push(ev("user-0", "$identify", "s-user-0", 1, "/", "{}"));
     let host = host(&evs).await;
     let live = openlens_engine::live(&host.query, "p", None, &Filters::default())
         .await
