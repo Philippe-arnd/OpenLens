@@ -37,6 +37,7 @@ use crate::board_sessions::SessionRows;
 use crate::errors::{FINGERPRINT, SERVER_ERROR};
 use crate::goals::Goal;
 use crate::keylist;
+use crate::population::per_day_between;
 use crate::releases::Release;
 use crate::session_over::still;
 use crate::verdict::{self, BASELINE_DAYS, Baseline, FeatureUse, NewError, Report, Side, VitalP75};
@@ -76,7 +77,8 @@ fn tasks(map: Option<(&FeatureMap, i64)>) -> Result<(Vec<(String, String)>, Stri
 /// The user of a session, null when it has none (#950, D-150, D-191):
 /// [`crate::USER`] over the rows of one session, so a session that starts
 /// logged out, or that also holds server events, still counts its user.
-/// `count(DISTINCT s.uid)` is then the users of the sessions `s`.
+/// `count(DISTINCT s.uid)` is then the users of the sessions `s`; over
+/// several days, put it through `on_day` first (D-322).
 pub(crate) const SESSION_USER: &str = "min(CASE WHEN is_user(distinct_id) THEN distinct_id END)";
 
 /// The numbers of release `this` and of `others` in `environment` over the
@@ -120,17 +122,20 @@ async fn sides(
         completion: None,
     };
     let kpis_sql = format!(
-        "SELECT s.release AS release, count(DISTINCT s.uid) AS users, count(*) AS sessions, \
+        "SELECT s.release AS release, count(DISTINCT s.uid) AS user_days, {users} AS users, \
+         count(*) AS sessions, \
          sum(CASE WHEN n <= 1 THEN 1 ELSE 0 END) AS bounced, \
          sum(CASE WHEN errors > 0 THEN 1 ELSE 0 END) AS bad, \
          sum(CASE WHEN still = 0 THEN 1 ELSE 0 END) AS ended, \
          sum(CASE WHEN tasks > 0 AND still = 0 THEN 1 ELSE 0 END) AS with_task, sum(tasks) AS tasks, \
          avg(CASE WHEN n > 1 THEN secs END) AS avg_secs \
-         FROM (SELECT release, session_id, {SESSION_USER} AS uid, sum(n) AS n, \
+         FROM (SELECT release, session_id, on_day({SESSION_USER}, min(first_ts)) AS uid, \
+               min(first_ts) AS t0, sum(n) AS n, \
                date_part('epoch', max(last_ts)) - date_part('epoch', min(first_ts)) AS secs, \
                sum(errors) AS errors, sum(tasks) AS tasks, {still} AS still \
                FROM {rows} WHERE release IS NOT NULL GROUP BY release, session_id) s \
          GROUP BY s.release ORDER BY sessions DESC LIMIT {MAX_ROWS}",
+        users = per_day_between("count(DISTINCT s.uid)", now, "min(s.t0)", "max(s.t0)"),
         still = still("last_ts", now),
         rows = sessions.rows(&f, Span::days(days))?
     );
@@ -142,9 +147,15 @@ async fn sides(
          g AS (SELECT distinct_id, release, timestamp, msg, srv, occ, {FINGERPRINT} AS fp FROM e), \
          fr AS (SELECT fp, first_value(release ORDER BY timestamp) AS rel FROM g GROUP BY fp) \
          SELECT g.release AS release, g.fp AS fp, min(g.msg) AS sample, \
-         count(DISTINCT CASE WHEN is_user(g.distinct_id) THEN g.distinct_id END) AS users, sum(g.occ) AS n, max(g.srv) AS server \
+         {hit} AS users, sum(g.occ) AS n, max(g.srv) AS server \
          FROM g JOIN fr ON g.fp = fr.fp AND g.release = fr.rel WHERE {first_in} \
-         GROUP BY g.release, g.fp ORDER BY users DESC, n DESC LIMIT {MAX_ROWS}"
+         GROUP BY g.release, g.fp ORDER BY users DESC, n DESC LIMIT {MAX_ROWS}",
+        hit = per_day_between(
+            "count(DISTINCT CASE WHEN is_user(g.distinct_id) THEN on_day(g.distinct_id, g.timestamp) END)",
+            now,
+            "min(g.timestamp)",
+            "max(g.timestamp)"
+        ),
     );
     let vitals_sql = format!(
         "SELECT release, vital_name AS name, approx_percentile_cont(vital_value, 0.75) AS p75, \
@@ -297,6 +308,7 @@ fn kpis_side(r: &serde_json::Map<String, serde_json::Value>) -> Side {
     Side {
         release: text(r, "release").unwrap_or_default(),
         users: int(r, "users"),
+        user_days: int(r, "user_days"),
         sessions: int(r, "sessions"),
         bounced: int(r, "bounced"),
         error_sessions: int(r, "bad"),

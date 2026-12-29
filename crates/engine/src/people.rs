@@ -38,21 +38,24 @@ pub async fn audience(
     let src = source(map);
     let w = format!("{} AND {NOT_SERVER}", f.clause(30)?);
     let prop = |k: &str, re: &str| format!("regexp_match(properties, '\"\\${k}\":\"({re})\"')[1]");
+    // Everybody: the rows hold no server event.
+    let n = crate::population::people_over("timestamp", Span::days(30));
     let one = |expr: String| {
         format!(
-            "SELECT v, count(DISTINCT distinct_id) AS n FROM (SELECT {expr} AS v, distinct_id FROM {src} \
+            "SELECT v, {n} AS n FROM (SELECT {expr} AS v, distinct_id, timestamp FROM {src} \
              WHERE {w} AND event = '$pageview') WHERE v IS NOT NULL GROUP BY v ORDER BY n DESC LIMIT 60"
         )
     };
     let screen = "CASE WHEN w < 600 THEN 'phone (< 600 px)' WHEN w < 1024 THEN 'tablet (600–1023)' \
                   WHEN w < 1440 THEN 'laptop (1024–1439)' ELSE 'wide (≥ 1440)' END";
     let screens = format!(
-        "SELECT v, count(DISTINCT distinct_id) AS n FROM (SELECT {screen} AS v, distinct_id FROM \
-         (SELECT TRY_CAST(regexp_match(properties, '\"\\$sw\":([0-9]+)')[1] AS BIGINT) AS w, distinct_id \
+        "SELECT v, {n} AS n FROM (SELECT {screen} AS v, distinct_id, timestamp FROM \
+         (SELECT TRY_CAST(regexp_match(properties, '\"\\$sw\":([0-9]+)')[1] AS BIGINT) AS w, distinct_id, timestamp \
           FROM {src} WHERE {w} AND event = '$pageview') WHERE w IS NOT NULL) GROUP BY v ORDER BY n DESC"
     );
     let total = format!(
-        "SELECT count(DISTINCT distinct_id) AS n, {USERS} AS u FROM {src} WHERE {w} AND event = '$pageview'"
+        "SELECT {n} AS n, {users} AS u FROM {src} WHERE {w} AND event = '$pageview'",
+        users = crate::population::users_over("timestamp", Span::days(30)),
     );
     let langs = format!(
         "lower(substr({}, 1, 2))",

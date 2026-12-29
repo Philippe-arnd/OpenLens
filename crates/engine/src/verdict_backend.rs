@@ -314,7 +314,8 @@ async fn route_errors(
     let method = crate::routes::attr_sql("http\\.request\\.method", "\"([A-Z]{1,10})\"");
     let route = crate::routes::attr_sql("http\\.route", "\"((?:[^\"\\\\]|\\\\.){1,300})\"");
     let base = format!(
-        "WITH e AS (SELECT nullif(distinct_id, '{server}') AS uid, session_id, timestamp, \
+        "WITH e AS (SELECT nullif(distinct_id, '{server}') AS uid, \
+           on_day(nullif(distinct_id, '{server}'), timestamp) AS who, session_id, timestamp, \
            error_message AS msg, error_source AS source, {srv} AS srv, {trace} AS trace, \
            {method} AS m, {route} AS r, {occ} AS occ FROM events WHERE {w} AND event = '$error'), \
          g AS (SELECT *, {fp} AS efp, concat(m, ' ', r) AS fp FROM e \
@@ -326,8 +327,14 @@ async fn route_errors(
         occ = crate::OCCURRENCES,
     );
     let top_sql = format!(
-        "{base} SELECT fp, efp, min(msg) AS sample, sum(occ) AS n, count(DISTINCT uid) AS users \
-         FROM g GROUP BY fp, efp ORDER BY users DESC, n DESC LIMIT 500"
+        "{base} SELECT fp, efp, min(msg) AS sample, sum(occ) AS n, {users} AS users \
+         FROM g GROUP BY fp, efp ORDER BY users DESC, n DESC LIMIT 500",
+        users = crate::population::per_day_between(
+            "count(DISTINCT who)",
+            chrono::Utc::now(),
+            "min(timestamp)",
+            "max(timestamp)"
+        ),
     );
     let linked_sql = crate::errors::linked_sql(&base, "events", &browser);
     let qp = q.with_params(&params);

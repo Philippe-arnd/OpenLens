@@ -9,6 +9,7 @@ use serde::Serialize;
 use super::{FeatureHealth, Finding, Rung, measure};
 use crate::errors::SERVER_ID;
 use crate::inforce::FeatureRelease;
+use crate::population::{per_day, per_day_between};
 use crate::{Filters, OCCURRENCES, Result, USER, int, source, text};
 
 /// One feature in depth (#240): its definition, health, numbers by role,
@@ -137,10 +138,16 @@ pub async fn feature_context(
     let ok = succ.as_deref().unwrap_or("NULL");
     let errors = format!(
         "SELECT coalesce(error_message, '(no message)') AS msg, \
-         sum({OCCURRENCES}) AS n, count(DISTINCT nullif(distinct_id, '{SERVER_ID}')) AS u, last_value(session_id ORDER BY timestamp) AS last_session \
+         sum({OCCURRENCES}) AS n, {people} AS u, last_value(session_id ORDER BY timestamp) AS last_session \
          FROM {src} WHERE {w30} AND event = '$error' AND session_id IN \
          (SELECT DISTINCT session_id FROM {src} WHERE {w30} AND feature = {k}) \
-         GROUP BY 1 ORDER BY u DESC, n DESC LIMIT 10"
+         GROUP BY 1 ORDER BY u DESC, n DESC LIMIT 10",
+        people = per_day_between(
+            &format!("count(DISTINCT on_day(nullif(distinct_id, '{SERVER_ID}'), timestamp))"),
+            chrono::Utc::now(),
+            "min(timestamp)",
+            "max(timestamp)"
+        ),
     );
     let sessions = format!(
         "SELECT session_id, coalesce(min(nullif(distinct_id, '{SERVER_ID}')), min(distinct_id)) AS who, CAST(max(timestamp) AS VARCHAR) AS at, \
@@ -149,11 +156,16 @@ pub async fn feature_context(
          GROUP BY session_id ORDER BY at DESC LIMIT 50"
     );
     let flags = format!(
-        "WITH y AS (SELECT distinct_id, event, unnest(string_to_array(flags, ',')) AS flag \
+        "WITH y AS (SELECT on_day(distinct_id, timestamp) AS who, event, \
+           unnest(string_to_array(flags, ',')) AS flag \
            FROM {src} WHERE {w30} AND {USER} AND feature = {k} AND flags IS NOT NULL) \
-         SELECT flag, count(DISTINCT distinct_id) AS u, \
-         count(DISTINCT CASE WHEN event = {ok} THEN distinct_id END) AS s \
-         FROM y WHERE flag <> '' GROUP BY flag ORDER BY u DESC LIMIT 10"
+         SELECT flag, {u} AS u, {s} AS s \
+         FROM y WHERE flag <> '' GROUP BY flag ORDER BY u DESC LIMIT 10",
+        u = per_day("count(DISTINCT who)", crate::Span::days(30)),
+        s = per_day(
+            &format!("count(DISTINCT CASE WHEN event = {ok} THEN who END)"),
+            crate::Span::days(30)
+        ),
     );
     let (r, p, rel, err, ses, fl) = futures::join!(
         q.sql(project, &roles),

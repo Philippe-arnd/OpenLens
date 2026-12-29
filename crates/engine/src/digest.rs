@@ -52,6 +52,11 @@ pub struct Digest {
     /// None when there is none, or when they could not be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decisions: Option<crate::digest_week::DecisionsWeek>,
+    /// Whom its numbers of people stand for, when some users are measured
+    /// anonymously (D-322): `users` and `visitors` are then those of an
+    /// average day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub population: Option<crate::population::Population>,
     /// Active users: the people identified, as on the board (#950,
     /// D-150), unless the project never identified anyone.
     pub users: Delta,
@@ -338,20 +343,31 @@ pub async fn digest(
     let now = "timestamp >= now() - INTERVAL '7 days'";
     // Users are people (#950, D-150): the board's rule, in a query of
     // their own.
+    let week = |n: i64| crate::Span {
+        start: (n + 1) * 7 * 86_400,
+        end: n * 7 * 86_400,
+    };
+    // People of the week, or a day of it with anonymous users (D-322).
+    let people = |only: &str, n: i64| {
+        let days =
+            format!("count(DISTINCT CASE WHEN {only} THEN on_day(distinct_id, timestamp) END)");
+        crate::population::per_day(&days, week(n))
+    };
     let users_sql = format!(
-        "SELECT count(DISTINCT CASE WHEN {now} THEN distinct_id END) AS u1, \
-                count(DISTINCT CASE WHEN NOT ({now}) THEN distinct_id END) AS u0 \
-         FROM {src} WHERE {w} AND {USER}"
+        "SELECT {} AS u1, {} AS u0 FROM {src} WHERE {w} AND {USER}",
+        people(now, 0),
+        people(&format!("NOT ({now})"), 1),
     );
     let sql = format!(
-        "SELECT count(DISTINCT CASE WHEN {now} AND {NOT_SERVER} THEN distinct_id END) AS v1, \
-                count(DISTINCT CASE WHEN NOT ({now}) AND {NOT_SERVER} THEN distinct_id END) AS v0, \
+        "SELECT {v1} AS v1, {v0} AS v0, \
                 count(DISTINCT CASE WHEN {now} THEN session_id END) AS s1, \
                 count(DISTINCT CASE WHEN NOT ({now}) THEN session_id END) AS s0, \
                 sum(CASE WHEN {now} THEN {ERROR_COUNT} ELSE 0 END) AS e1, \
                 sum(CASE WHEN NOT ({now}) THEN {ERROR_COUNT} ELSE 0 END) AS e0, \
                 sum(CASE WHEN {now} AND event = '$request_failed' THEN 1 ELSE 0 END) AS f1 \
-         FROM {src} WHERE {w}"
+         FROM {src} WHERE {w}",
+        v1 = people(&format!("{now} AND {NOT_SERVER}"), 0),
+        v0 = people(&format!("NOT ({now}) AND {NOT_SERVER}"), 1),
     );
     let successes: Vec<(String, String)> = map
         .map(|(m, _)| {
@@ -408,6 +424,7 @@ pub async fn digest(
     );
     let (totals, users) = core?;
     let mut d = Digest {
+        population: crate::population::of(q, project, &f.environment).await,
         vitals: vitals.unwrap_or_default(),
         ..Digest::default()
     };
@@ -450,10 +467,6 @@ pub async fn digest(
     }
     // How people feel (#1118): the board's own read, over the last 7 days
     // and the 7 before, as every number of the digest.
-    let week = |n: i64| crate::Span {
-        start: (n + 1) * 7 * 86_400,
-        end: n * 7 * 86_400,
-    };
     let spans = (week(0), week(1));
     d.mood = crate::mood_score::read(q, project, &src, &f, spans, Utc::now()).await?;
     Ok(d)
@@ -580,13 +593,14 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
             c.on, c.to
         ));
     }
+    let a_day = if d.population.is_some() { " a day" } else { "" };
     s.push_str(&format!(
-        "- **Active users:** {} {}\n",
+        "- **Active users{a_day}:** {} {}\n",
         d.users.now,
         trend(&d.users)
     ));
     s.push_str(&format!(
-        "- **All visitors:** {} {}\n",
+        "- **All visitors{a_day}:** {} {}\n",
         d.visitors.now,
         trend(&d.visitors)
     ));
@@ -601,6 +615,9 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
         trend(&d.errors),
         failed_requests(d)
     ));
+    if let Some(b) = &d.population {
+        s.push_str(&format!("\n{}\n", b.note));
+    }
     if !d.tasks.is_empty() {
         s.push_str("\n## Completed tasks\n\n");
         for (k, t) in &d.tasks {

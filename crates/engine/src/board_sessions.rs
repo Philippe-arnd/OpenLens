@@ -128,7 +128,8 @@ impl SessionRows<'_> {
              sum(tasks) AS tasks, sum(CASE WHEN still = 0 THEN 1 ELSE 0 END) AS ended, \
              sum(CASE WHEN tasks > 0 AND still = 0 THEN 1 ELSE 0 END) AS with_task, \
              count(DISTINCT concat(uid, '|', day)) AS user_days \
-             FROM (SELECT session_id, min(distinct_id) AS uid, {day} AS day, sum(n) AS n, \
+             FROM (SELECT session_id, on_day(min(distinct_id), min(first_ts)) AS uid, \
+                   {day} AS day, sum(n) AS n, \
                    date_part('epoch', max(last_ts)) - date_part('epoch', min(first_ts)) AS secs, \
                    sum(errors) AS errors, sum(tasks) AS tasks, {still} AS still \
                    FROM {rows} GROUP BY session_id) s",
@@ -261,14 +262,16 @@ impl SessionRows<'_> {
             still = still("last_ts", self.now),
         );
         let people = format!(
-            "SELECT release, as_user, person, min(first) AS first, count(*) AS sessions, \
+            "SELECT release, as_user, person, min(first) AS first, max(first) AS last, \
+             count(*) AS sessions, \
              sum(CASE WHEN n > 1 THEN secs END) AS secs, \
              sum(CASE WHEN n > 1 THEN 1 ELSE 0 END) AS stayed, \
              sum(CASE WHEN n <= 1 THEN 1 ELSE 0 END) AS bounced, \
              sum(CASE WHEN errors > 0 THEN 1 ELSE 0 END) AS errored, sum(tasks) AS tasks, \
              sum(CASE WHEN still = 0 THEN 1 ELSE 0 END) AS ended, \
              sum(CASE WHEN tasks > 0 AND still = 0 THEN 1 ELSE 0 END) AS with_task FROM \
-             (SELECT release, as_user, CASE WHEN as_user = 1 THEN uid ELSE vid END AS person, \
+             (SELECT release, as_user, \
+              on_day(CASE WHEN as_user = 1 THEN uid ELSE vid END, first) AS person, \
               first, n, secs, errors, tasks, still FROM \
               (SELECT release, uid, vid, first, n, secs, errors, tasks, still, \
                unnest(make_array(0, 1)) AS as_user FROM ({sessions}) AS s) AS twice) AS p \
@@ -276,14 +279,19 @@ impl SessionRows<'_> {
         );
         let once = |x: &str| format!("sum(CASE WHEN as_user = 0 THEN {x} END)");
         let share = |x: &str| format!("CAST({} AS DOUBLE) / {}", once(x), once("sessions"));
+        // With anonymous users, the average of the days the release was in
+        // use (D-322).
+        let in_use =
+            |n: &str| crate::population::per_day_between(n, self.now, "min(first)", "max(last)");
         let releases = format!(
             "SELECT release, CAST(min(first) AS VARCHAR) AS first_seen, min(first) AS first_at, \
-             count(CASE WHEN as_user = 1 THEN person END) AS users, \
-             count(CASE WHEN as_user = 0 THEN person END) AS visitors, {sessions} AS sessions, \
+             {users} AS users, {visitors} AS visitors, {sessions} AS sessions, \
              {secs} / nullif({stayed}, 0) AS avg_secs, {bounced} AS bounce_rate, \
              {errored} AS error_rate, {tasks} AS tasks_per_session, {ended} AS ended, \
              {with_task} AS with_task FROM ({people}) AS p \
              GROUP BY release ORDER BY min(first) DESC, release",
+            users = in_use("count(CASE WHEN as_user = 1 THEN person END)"),
+            visitors = in_use("count(CASE WHEN as_user = 0 THEN person END)"),
             sessions = once("sessions"),
             secs = once("secs"),
             stayed = once("stayed"),

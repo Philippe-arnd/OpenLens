@@ -151,10 +151,12 @@ pub async fn role_matrix(
         now,
     };
     let rows = people.rows(&any_role, 30)?;
-    let roles_sql = crate::board::roles_sql(&format!("{rows} WHERE {USER}"));
+    let month = Span::days(30);
+    let roles_sql = crate::board::roles_sql(&format!("{rows} WHERE {USER}"), month);
     let cells_sql = format!(
-        "SELECT role, feature, count(DISTINCT distinct_id) AS users FROM {rows} \
-         WHERE role IS NOT NULL AND feature IS NOT NULL AND {USER} GROUP BY role, feature"
+        "SELECT role, feature, {users} AS users FROM {rows} \
+         WHERE role IS NOT NULL AND feature IS NOT NULL AND {USER} GROUP BY role, feature",
+        users = crate::population::people_over("day", month),
     );
     let (roles, cells) =
         futures::try_join!(q.sql(project, &roles_sql), q.sql(project, &cells_sql))?;

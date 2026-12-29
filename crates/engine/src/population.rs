@@ -1,0 +1,268 @@
+//! Whom a number of people counts, in a project whose users may be measured
+//! anonymously (#1234, D-322). Somebody anonymous has another id every UTC
+//! day, so there are three kinds of numbers:
+//!
+//! - of one day: everybody who signed in, in detail or anonymously
+//!   ([`crate::USER`]);
+//! - of several days: the average of the days, for the same people
+//!   ([`people_over`], [`users_over`]);
+//! - that follow people from one day to another: only those measured in
+//!   detail ([`FOLLOWED`]).
+//!
+//! What is read says so with [`Population`], in the same words on the pages,
+//! in the API and in the agent tools. A project that never received anybody
+//! anonymous keeps its queries and its numbers: each person counts once
+//! over the whole time, and there is no [`Population`].
+
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use openlens_event::daily_id;
+use openlens_query::{Daily, QueryEngine};
+use serde::Serialize;
+
+use crate::{Filters, NOT_SERVER, Result, Span, USER, board_people, int, source};
+
+/// Whether `distinct_id` is a user known from one day to the next: what the
+/// numbers that follow people count ([`crate::USER`] counts for a day).
+pub(crate) const FOLLOWED: &str = "is_followed(distinct_id)";
+
+/// How many people the rows hold, for a number over `span`: each one once,
+/// or, with anonymous users, the average of the days. `day` is the time or
+/// the UTC day of a row. The rows are filtered on [`USER`].
+pub(crate) fn people_over(day: &str, span: Span) -> String {
+    per_day(&people_days(day), span)
+}
+
+/// [`people_over`] before the average: with anonymous users, each person
+/// once a day. The share of two of them is the share of the averages, with
+/// nothing rounded.
+pub(crate) fn people_days(day: &str) -> String {
+    format!("count(DISTINCT on_day(distinct_id, {day}))")
+}
+
+/// [`people_over`], beside events, sessions or visitors that are counted on
+/// all traffic: the rows are not filtered.
+pub(crate) fn users_over(day: &str, span: Span) -> String {
+    per_day(&user_days(day, ""), span)
+}
+
+/// [`users_over`] before the average, of the rows that `only` keeps: a
+/// condition, or nothing for every row.
+pub(crate) fn user_days(day: &str, only: &str) -> String {
+    let and = if only.is_empty() { "" } else { " AND " };
+    format!("count(DISTINCT CASE WHEN {USER}{and}{only} THEN on_day(distinct_id, {day}) END)")
+}
+
+/// [`people_over`] for all visitors, users or not, in rows that also hold
+/// the server's events.
+pub(crate) fn visitors_over(day: &str, span: Span) -> String {
+    per_day(
+        &format!("count(DISTINCT CASE WHEN {NOT_SERVER} THEN on_day(distinct_id, {day}) END)"),
+        span,
+    )
+}
+
+/// The average over the days of `span` of `n`, people counted once a day.
+pub(crate) fn per_day(n: &str, span: Span) -> String {
+    format!("per_day({n}, {}, {})", span.start, span.end)
+}
+
+/// [`per_day`] over the days from the time `first` to the time `last`, both
+/// read by the query.
+pub(crate) fn per_day_between(n: &str, now: DateTime<Utc>, first: &str, last: &str) -> String {
+    let ago = |t: &str| {
+        format!(
+            "{} - CAST(date_part('epoch', {t}) AS BIGINT)",
+            now.timestamp()
+        )
+    };
+    format!("per_day({n}, {}, {})", ago(first), ago(last))
+}
+
+/// The users of a day, from rows with their UTC `day` and `distinct_id`: the
+/// fuller of today and yesterday. The last 24 hours hold parts of two days,
+/// and count somebody anonymous once in each.
+pub(crate) fn users_of_a_day(who: &str, now: DateTime<Utc>) -> String {
+    let on = |d: chrono::NaiveDate| {
+        format!("count(DISTINCT CASE WHEN {who} AND day = '{d}' THEN distinct_id END)")
+    };
+    let today = now.date_naive();
+    let yesterday = today.pred_opt().unwrap_or(today);
+    format!("greatest({}, {})", on(today), on(yesterday))
+}
+
+/// The condition, after an `AND`, that a `distinct_id` lasts for more than a
+/// day, for lists of people and visitors to find again: nothing unless the
+/// project has anonymous users.
+pub(crate) fn lasting(daily: Daily) -> String {
+    if !daily.on() {
+        return String::new();
+    }
+    format!(
+        " AND ({FOLLOWED} OR NOT (starts_with(distinct_id, '{}') OR starts_with(distinct_id, '{}')))",
+        daily_id::VISITOR,
+        daily_id::USER
+    )
+}
+
+impl Span {
+    /// `n` people counted once a day over this span, as a number of people.
+    pub(crate) fn mean(self, daily: Daily, n: i64) -> i64 {
+        daily.mean(n, self.start, self.end)
+    }
+}
+
+impl Filters {
+    /// These filters, with the days of UTC when somebody is measured
+    /// anonymously: their id changes at midnight UTC, and a day of another
+    /// zone would count them twice.
+    pub(crate) fn on_days_of(&self, daily: Daily) -> Self {
+        let mut f = self.clone();
+        if daily.on() {
+            "UTC".clone_into(&mut f.tz);
+        }
+        f
+    }
+}
+
+/// Days the share of [`Population`] is read over.
+const DAYS: i64 = 30;
+
+/// Whom the numbers of people of a project with anonymous users stand for:
+/// the `population` of an answer, and the note of a page.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Population {
+    /// People measured in detail over the last 30 days: whom the numbers
+    /// that follow people count. None when they could not be read.
+    pub people: Option<i64>,
+    /// Their share of the users of a day, over the same days (0 to 1); none
+    /// without a user.
+    pub share_of_daily_users: Option<f64>,
+    /// What to know before reading, in words.
+    pub note: String,
+}
+
+impl Population {
+    fn new(people: Option<i64>, days: i64, all_days: i64) -> Self {
+        let share = (all_days > 0).then(|| days as f64 / all_days as f64);
+        let who = match people {
+            None => "the people who share detailed usage".to_owned(),
+            Some(0) => "nobody yet: everyone is measured anonymously".to_owned(),
+            Some(n) => {
+                let of = share.map_or_else(String::new, |s| {
+                    format!(", {} of the users of a day", percent(s))
+                });
+                let who = if n == 1 {
+                    "the 1 person who shares detailed usage".to_owned()
+                } else {
+                    format!("the {n} people who share detailed usage")
+                };
+                format!("{who}{of}. They chose to, so they do not stand for everyone")
+            }
+        };
+        Self {
+            people,
+            share_of_daily_users: share,
+            note: format!(
+                "Some users are measured anonymously, with a new id every day. A number of \
+                 people over several days is the average of its days (UTC). Numbers that \
+                 follow people from one day to another (known, returning and new users, \
+                 stickiness, retention, churn, lifecycle, rhythm, accounts, cohorts, payers, \
+                 revenue per user) are based on {who}."
+            ),
+        }
+    }
+}
+
+/// A share in words: whole percents, and never 0 % for somebody.
+fn percent(share: f64) -> String {
+    if share > 0.0 && share < 0.01 {
+        "less than 1%".to_owned()
+    } else {
+        format!("{:.0}%", share * 100.0)
+    }
+}
+
+/// Whom the numbers of `project` stand for in `environment`; none for a
+/// project that never received anybody anonymous, which reads nothing. It
+/// reads the daily tables, and the events of the days still open; when it
+/// cannot, the words come without the numbers.
+pub async fn of(q: &QueryEngine, project: &str, environment: &str) -> Option<Population> {
+    if !q.daily(project).await.is_ok_and(Daily::on) {
+        return None;
+    }
+    let read = Box::pin(read(q, project, environment));
+    let got = if q.keeps_long() {
+        let keep = |took| crate::long::keep(took).max(SHARED);
+        let key = environment.to_owned();
+        let kept = q.kept().get(project, "population", key, keep, read).await;
+        kept.map(|k| k.value)
+    } else {
+        read.await
+    };
+    Some(got.unwrap_or_else(|_| Population::new(None, 0, 0)))
+}
+
+/// For how long it is given again at least: every page and answer shows it.
+const SHARED: Duration = Duration::from_secs(60);
+
+async fn read(q: &QueryEngine, project: &str, environment: &str) -> Result<Population> {
+    let f = Filters {
+        environment: environment.to_owned(),
+        ..Filters::default()
+    };
+    let q = &q.with_params(&f.params()?);
+    let now = Utc::now();
+    let src = source(None);
+    let people = board_people::People {
+        src: &src,
+        role: "role".to_owned(),
+        task: "FALSE",
+        rolled: crate::releases::rolled_days(q, project, now).await?,
+        now,
+    };
+    let sql = format!(
+        "SELECT count(DISTINCT CASE WHEN {FOLLOWED} THEN distinct_id END) AS people, \
+         count(DISTINCT CASE WHEN {FOLLOWED} THEN on_day(distinct_id, day) END) AS days, \
+         {all} AS all_days FROM {rows} WHERE {USER}",
+        all = people_days("day"),
+        rows = people.rows(&f, DAYS)?,
+    );
+    let r = q.sql(project, &sql).await?.rows;
+    let n = |col: &str| r.first().map_or(0, |r| int(r, col));
+    Ok(Population::new(Some(n("people")), n("days"), n("all_days")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_words_give_the_people_and_their_share() {
+        let some = Population::new(Some(5), 60, 500);
+        assert_eq!(some.share_of_daily_users, Some(0.12));
+        assert!(
+            some.note
+                .contains("the 5 people who share detailed usage, 12% of the users of a day"),
+            "{}",
+            some.note
+        );
+        let one = Population::new(Some(1), 1, 1_000);
+        assert!(one.note.contains("the 1 person who shares"), "{}", one.note);
+        assert!(one.note.contains("less than 1%"), "{}", one.note);
+        let unread = Population::new(None, 0, 0);
+        assert!(
+            unread
+                .note
+                .ends_with("based on the people who share detailed usage.")
+        );
+        let nobody = Population::new(Some(0), 0, 0);
+        assert_eq!(nobody.share_of_daily_users, None);
+        assert!(
+            nobody.note.contains("based on nobody yet"),
+            "{}",
+            nobody.note
+        );
+    }
+}

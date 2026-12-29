@@ -16,6 +16,9 @@
 
 use super::*;
 use crate::board_unread::Unread;
+use crate::population::{
+    FOLLOWED, people_days, people_over, user_days, users_of_a_day, users_over,
+};
 use crate::ranges::Range;
 use crate::unavailable::Table;
 
@@ -28,14 +31,16 @@ const FEATURES: usize = 2 * openlens_featuremap::MAX_FEATURES;
 /// as many raw values that match none. A guard, as [`FEATURES`].
 const ROLES: usize = 4 * openlens_featuremap::MAX_ROLES;
 
-/// The users of each role of `rows` (what follows `FROM`), the most first.
-/// The raw values that match no role (`unmatched:…`) come after the roles,
-/// so no number of them pushes one out.
-pub(crate) fn roles_sql(rows: &str) -> String {
+/// The users of each role of `rows` over `span` (what follows `FROM`, with
+/// the UTC `day` of each row), the most first. The raw values that match no
+/// role (`unmatched:…`) come after the roles, so no number of them pushes one
+/// out.
+pub(crate) fn roles_sql(rows: &str, span: Span) -> String {
     format!(
-        "SELECT role, {USERS} AS users, \
+        "SELECT role, {users} AS users, \
          CASE WHEN role LIKE 'unmatched:%' THEN 1 ELSE 0 END AS gap FROM {rows} \
-         GROUP BY role ORDER BY gap, users DESC LIMIT {ROLES}"
+         GROUP BY role ORDER BY gap, users DESC LIMIT {ROLES}",
+        users = users_over("day", span),
     )
 }
 
@@ -65,15 +70,16 @@ pub async fn filter_options(
     let (skip, from_rollup) =
         board_people::split_span(&rolled, now, Span::days(30), &any_role, &role);
     let mut people = format!(
-        "SELECT distinct_id, role FROM {src} WHERE {w}{skip}",
+        "SELECT distinct_id, role, date AS day FROM {src} WHERE {w}{skip}",
         w = any_role.clause_at(30, now)?
     );
     if let Some(w) = from_rollup {
         people.push_str(&format!(
-            " UNION ALL SELECT person AS distinct_id, {role} AS role FROM person_day WHERE {w}"
+            " UNION ALL SELECT person AS distinct_id, {role} AS role, date AS day \
+             FROM person_day WHERE {w}"
         ));
     }
-    let roles_sql = roles_sql(&format!("({people}) AS people"));
+    let roles_sql = roles_sql(&format!("({people}) AS people"), Span::days(30));
     let (roles, releases, stored) = futures::join!(
         q.sql(project, &roles_sql),
         newest_releases(q, project, f, &src, &role, &rolled, board_window::NEWEST),
@@ -183,6 +189,10 @@ pub async fn board_reusing(
     long: &Long<'_>,
 ) -> Result<Board> {
     let q = &q.with_params(&f.params()?);
+    // With anonymous users, a number of people over several days is the
+    // average of its days, which are those of UTC (D-322).
+    let daily = q.daily(project).await?;
+    let f = &f.on_days_of(daily);
     let reuse = kept.is_some();
     // Every query reads the events with roles and features resolved from
     // the map, cut to its own window of days (partition pruning on
@@ -287,25 +297,66 @@ pub async fn board_reusing(
     );
     let w7 = f.clause(7)?;
 
-    let users_sql = format!(
-        "SELECT count(DISTINCT CASE WHEN last_ts >= now() - INTERVAL '1 day' THEN distinct_id END) AS dau, \
-         count(DISTINCT distinct_id) AS wau FROM {p7} WHERE {USER}"
-    );
-    let mau_sql = format!("SELECT count(DISTINCT distinct_id) AS n FROM {p30} WHERE {USER}");
-    let known_sql = format!("SELECT count(DISTINCT distinct_id) AS n FROM {p90} WHERE {USER}");
+    let users_sql = if daily.on() {
+        format!(
+            "SELECT {} AS dau, {} AS followed, {} AS wau FROM {p7}",
+            users_of_a_day(USER, now),
+            users_of_a_day(FOLLOWED, now),
+            users_over("day", Span::days(7)),
+        )
+    } else {
+        format!(
+            "SELECT count(DISTINCT CASE WHEN last_ts >= now() - INTERVAL '1 day' THEN distinct_id END) AS dau, \
+             count(DISTINCT distinct_id) AS wau FROM {p7} WHERE {USER}"
+        )
+    };
+    let known_sql = format!("SELECT count(DISTINCT distinct_id) AS n FROM {p90} WHERE {FOLLOWED}");
     // Visitors who never logged in; the `$server` pseudo user is none
     // (#593 D).
-    let anonymous_sql = format!(
-        "SELECT count(DISTINCT distinct_id) AS n FROM {p30} WHERE NOT ({USER}) AND {NOT_SERVER}"
-    );
+    let (mau_sql, anonymous_sql) = if daily.on() {
+        // One read: somebody who came as a visitor and signed in the same
+        // day is a user, not a visitor as well.
+        (
+            format!("SELECT count(DISTINCT distinct_id) AS n FROM {p30} WHERE {FOLLOWED}"),
+            format!(
+                "SELECT {} AS users, {} AS n FROM {p30} WHERE {NOT_SERVER}",
+                user_days("day", ""),
+                people_days("day"),
+            ),
+        )
+    } else {
+        (
+            format!("SELECT count(DISTINCT distinct_id) AS n FROM {p30} WHERE {USER}"),
+            format!(
+                "SELECT count(DISTINCT distinct_id) AS n FROM {p30} WHERE NOT ({USER}) AND {NOT_SERVER}"
+            ),
+        )
+    };
     let month = long.read("users", async {
         let (mau, known, anonymous) = futures::join!(
             q.sql(project, &mau_sql),
             q.sql(project, &known_sql),
             q.sql(project, &anonymous_sql),
         );
-        let n = |r: openlens_query::QueryResult| r.rows.first().map_or(0, |r| int(r, "n"));
-        Ok::<_, EngineError>((n(mau?), n(known?), n(anonymous?)))
+        let n = |r: &openlens_query::QueryResult, col| r.rows.first().map_or(0, |r| int(r, col));
+        let (mau, known, visits) = (n(&mau?, "n"), n(&known?, "n"), anonymous?);
+        let mean = |n: i64| Span::days(30).mean(daily, n);
+        let (followed, users) = (mau, n(&visits, "users"));
+        Ok::<_, EngineError>(if daily.on() {
+            Month {
+                mau: mean(users),
+                known,
+                anonymous: mean(n(&visits, "n") - users),
+                followed,
+            }
+        } else {
+            Month {
+                mau,
+                known,
+                anonymous: n(&visits, "n"),
+                followed,
+            }
+        })
     });
     // Task completion (D-165) reads the features with a success event;
     // without them, the value is the share of sessions with a task.
@@ -355,20 +406,25 @@ pub async fn board_reusing(
         map.iter()
             .flat_map(|(m, _)| m.features.iter().map(|x| x.key.as_str())),
     )?;
+    let feature_users = if daily.on() { "days" } else { "1" };
     let features_sql = format!(
         "SELECT feature AS key, sum(uses) AS uses, \
-         sum(CASE WHEN {USER} THEN 1 ELSE 0 END) AS users, \
+         {users} AS users, \
          sum(CASE WHEN {USER} THEN days ELSE 0 END) AS user_days, \
          CASE WHEN {declared} THEN 1 ELSE 0 END AS declared FROM \
          (SELECT feature, distinct_id, sum(uses) AS uses, count(*) AS days FROM \
           (SELECT feature, distinct_id, day, sum(events) AS uses FROM {p_features} \
            WHERE feature IS NOT NULL GROUP BY feature, distinct_id, day) AS d \
           GROUP BY feature, distinct_id) AS p \
-         GROUP BY feature ORDER BY declared DESC, users DESC, uses DESC LIMIT {FEATURES}"
+         GROUP BY feature ORDER BY declared DESC, users DESC, uses DESC LIMIT {FEATURES}",
+        users = population::per_day(
+            &format!("sum(CASE WHEN {USER} THEN {feature_users} ELSE 0 END)"),
+            span(30)
+        ),
     );
     // A role only visitors carry keeps its row, with no user: the filter
     // bar offers it.
-    let roles_sql = roles_sql(&p_roles);
+    let roles_sql = roles_sql(&p_roles, span(30));
     // The latest releases, by name: the ones the window read, else a read of
     // their own.
     let newest = async {
@@ -425,7 +481,8 @@ pub async fn board_reusing(
     let success_sql = match &tasks {
         None => "SELECT CAST(NULL AS VARCHAR) AS event, 0 AS n, 0 AS users WHERE false".to_owned(),
         Some((_, event)) => format!(
-            "SELECT event, sum(events) AS n, {USERS} AS users FROM {} GROUP BY event",
+            "SELECT event, sum(events) AS n, {} AS users FROM {} GROUP BY event",
+            users_over("first_ts", span(30)),
             success_reads.rows_in(f, span(30), event)?
         ),
     };
@@ -435,7 +492,8 @@ pub async fn board_reusing(
         Some(w) if !reuse => {
             let users = |s: Span| -> Result<String> {
                 Ok(format!(
-                    "SELECT count(DISTINCT distinct_id) AS n FROM {} WHERE {USER}",
+                    "SELECT {} AS n FROM {} WHERE {USER}",
+                    people_over("day", s),
                     people.rows_in(f, s)?
                 ))
             };
@@ -525,26 +583,10 @@ pub async fn board_reusing(
         }),
         ..Board::default()
     };
-    let (mau, known, anonymous) = month?;
+    let month = month?;
+    b.population = population::of(q, project, &f.environment).await;
     if let Some(r) = users?.rows.first() {
-        let (dau, wau) = (int(r, "dau"), int(r, "wau"));
-        // The users of the week are among those of the month, and these
-        // among the known ones, which may have been counted earlier.
-        let mau = mau.max(wau);
-        b.users = Users {
-            dau,
-            wau,
-            mau,
-            stickiness: if mau > 0 {
-                dau as f64 / mau as f64
-            } else {
-                0.0
-            },
-            stickiness_range: Range::of(dau, mau),
-            resurrected: None,
-            anonymous,
-            known: known.max(mau),
-        };
+        b.users = month.users(int(r, "dau"), int(r, "wau"), int(r, "followed"), daily);
     }
     if let Some(r) = sessions?.rows.first() {
         b.sessions = sessions_of(r);
@@ -747,6 +789,48 @@ pub async fn board_reusing(
     b.unread = unread.blocks();
     b.total_events = i64::try_from(stored.rows).unwrap_or(i64::MAX);
     Ok(b)
+}
+
+/// The numbers of people that take long to count (D-266).
+#[derive(Clone)]
+struct Month {
+    mau: i64,
+    known: i64,
+    anonymous: i64,
+    /// Different people of the month: `mau` counts them, but for anonymous
+    /// users.
+    followed: i64,
+}
+
+impl Month {
+    /// The headline numbers, with those of the day and the week. With
+    /// anonymous users, `followed` are the people of the day measured in
+    /// detail: how often people come back is known of them only.
+    fn users(&self, dau: i64, wau: i64, followed: i64, daily: openlens_query::Daily) -> Users {
+        // The users of the week are among those of the month, and these
+        // among the known ones, which may have been counted earlier. Not so
+        // the averages of anonymous users.
+        let (mau, day, month) = if daily.on() {
+            (self.mau, followed, self.followed.max(followed))
+        } else {
+            let mau = self.mau.max(wau);
+            (mau, dau, mau)
+        };
+        Users {
+            dau,
+            wau,
+            mau,
+            stickiness: if month > 0 {
+                day as f64 / month as f64
+            } else {
+                0.0
+            },
+            stickiness_range: Range::of(day, month),
+            resurrected: None,
+            anonymous: self.anonymous,
+            known: self.known.max(month),
+        }
+    }
 }
 
 impl Board {

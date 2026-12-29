@@ -480,6 +480,15 @@ pub async fn traffic(
              WHERE date IN ({list}) AND {released} AND person <> '$server'{env}"
         ));
     }
+    // With anonymous users, a person counts once a day, by the id they had
+    // signed in when they had two that day (`cku_…` comes after `ck_…`), and
+    // a release has the average of the days it was in use (D-322).
+    let counted = q.daily(project).await?;
+    let (who, id) = if counted.on() {
+        ("on_day(distinct_id, day)", "max(distinct_id)")
+    } else {
+        ("distinct_id", "distinct_id")
+    };
     // A person is first put on one row per release (and day), then counted.
     // Grouping goes to disk when memory runs short; the people that a
     // `count(DISTINCT …)` holds for one release have to fit in it (D-267).
@@ -488,9 +497,9 @@ pub async fn traffic(
          sum(CASE WHEN {USER} AND {OUTSIDE} THEN 1 ELSE 0 END) AS users, \
          sum(CASE WHEN {OUTSIDE} THEN 1 ELSE 0 END) AS visitors, sum(events) AS events, \
          date_part('epoch', min(first_ts)) AS first, date_part('epoch', max(last_ts)) AS last \
-         FROM (SELECT environment, release, distinct_id, sum(events) AS events, \
+         FROM (SELECT environment, release, {id} AS distinct_id, sum(events) AS events, \
                min(first_ts) AS first_ts, max(last_ts) AS last_ts FROM ({rows}) AS r \
-               GROUP BY environment, release, distinct_id) AS p \
+               GROUP BY environment, release, {who}) AS p \
          GROUP BY environment, release"
     );
     let totals = format!(
@@ -509,8 +518,8 @@ pub async fn traffic(
         "SELECT environment, release, day, \
          sum(CASE WHEN {OUTSIDE} THEN 1 ELSE 0 END) AS visitors, count(*) AS everyone, \
          date_part('epoch', min(first_ts)) AS first \
-         FROM (SELECT environment, release, day, distinct_id, min(first_ts) AS first_ts \
-               FROM {days} GROUP BY environment, release, day, distinct_id) AS p \
+         FROM (SELECT environment, release, day, {id} AS distinct_id, min(first_ts) AS first_ts \
+               FROM {days} GROUP BY environment, release, day, {who}) AS p \
          GROUP BY environment, release, day"
     );
     let daily = format!(
@@ -541,14 +550,19 @@ pub async fn traffic(
     let totals = totals
         .rows
         .iter()
-        .map(|row| Total {
-            environment: text(row, "environment").unwrap_or_default(),
-            release: text(row, "release").unwrap_or_default(),
-            users: int(row, "users"),
-            all_visitors: int(row, "visitors"),
-            events: int(row, "events"),
-            first: float(row, "first"),
-            last: float(row, "last"),
+        .map(|row| {
+            let (first, last) = (float(row, "first"), float(row, "last"));
+            let ago = |t: f64| now.timestamp() - t as i64;
+            let people = |n: i64| counted.mean(n, ago(first), ago(last));
+            Total {
+                environment: text(row, "environment").unwrap_or_default(),
+                release: text(row, "release").unwrap_or_default(),
+                users: people(int(row, "users")),
+                all_visitors: people(int(row, "visitors")),
+                events: int(row, "events"),
+                first,
+                last,
+            }
         })
         .collect();
     Ok(Traffic {
