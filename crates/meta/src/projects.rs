@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The setting behind [`Meta::anonymous_users_since`].
+const ANONYMOUS_USERS: &str = "anonymous_users_since";
+
 impl Meta {
     /// Create a project. A fresh capture key is generated unless `key` is given.
     pub fn create_project(&self, name: &str, key: Option<&str>) -> Result<Project> {
@@ -154,6 +157,25 @@ impl Meta {
             tx.commit()?;
             Ok(Ok(out))
         })
+    }
+
+    /// Since when the server receives events of people who are signed in and
+    /// measured anonymously (#1233, D-295), in Unix seconds; none for a
+    /// project that never did. Their ids start with `cku_` and last a day.
+    /// This is what says that a project uses the anonymous mode: a number of
+    /// people over several days is then the average of its days, and its
+    /// visitors no longer stand for users.
+    pub fn anonymous_users_since(&self, project: &str) -> Result<Option<i64>> {
+        let since = self.project_setting(project, ANONYMOUS_USERS)?;
+        Ok(since.and_then(|at| at.parse().ok()))
+    }
+
+    /// Note that such an event was received at `at`. Only the first is kept.
+    pub fn note_anonymous_user(&self, project: &str, at: i64) -> Result<()> {
+        if self.anonymous_users_since(project)?.is_some() {
+            return Ok(());
+        }
+        self.set_project_setting(project, ANONYMOUS_USERS, &at.to_string())
     }
 
     /// The project with this id.
