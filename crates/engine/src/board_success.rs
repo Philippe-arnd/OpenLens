@@ -28,14 +28,14 @@ pub(crate) struct SuccessRows<'a> {
 
 impl SuccessRows<'_> {
     /// A table of success rows for the filters `f` over `span`, for the
-    /// events `events` (SQL string literals, comma-separated, at least
-    /// one): `distinct_id`, `event`, `events` (how many) and `first_ts`
-    /// (the first one), one row per person, event and UTC day.
-    pub(crate) fn rows_in(&self, f: &Filters, span: Span, events: &str) -> Result<String> {
+    /// events that pass `wanted` (SQL on `event`): `distinct_id`, `event`,
+    /// `events` (how many) and `first_ts` (the first one), one row per
+    /// person, event and UTC day.
+    pub(crate) fn rows_in(&self, f: &Filters, span: Span, wanted: &str) -> Result<String> {
         let (skip, rolled) = board_people::split_span(&self.rolled, self.now, span, f, &self.role);
         let from_events = format!(
             "SELECT distinct_id, event, count(*) AS events, min(timestamp) AS first_ts \
-             FROM {src} WHERE {w}{skip} AND event IN ({events}) \
+             FROM {src} WHERE {w}{skip} AND {wanted} \
              GROUP BY distinct_id, event, date",
             src = self.src,
             w = f.clause_span(span, self.now)?,
@@ -44,7 +44,7 @@ impl SuccessRows<'_> {
             None => format!("({from_events}) AS successes"),
             Some(w) => format!(
                 "({from_events} UNION ALL SELECT person AS distinct_id, event, events, first_ts \
-                 FROM success_day WHERE {w} AND event IN ({events})) AS successes"
+                 FROM success_day WHERE {w} AND {wanted}) AS successes"
             ),
         })
     }

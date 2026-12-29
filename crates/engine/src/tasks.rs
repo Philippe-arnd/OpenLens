@@ -7,6 +7,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde_json::Value;
 
+use crate::keylist::among;
 use crate::ranges::Range;
 use crate::{Filters, Result, Span, USER, int, lit, source_from, text};
 
@@ -36,6 +37,11 @@ const LONGEST: i64 = 30 * 60;
 /// (D-267).
 const DAYS_AT_ONCE: i64 = 5;
 
+/// Characters of features and success events one query of [`task_times`]
+/// writes out: a query is at most 20,000 characters, and the rest of this
+/// one takes a third of them.
+const NAMES_AT_ONCE: usize = 9_000;
+
 /// A task runs from the first use of a feature to its success event, at
 /// most [`LONGEST`] apart. The last 30 days, for every declared feature with
 /// a success event.
@@ -56,13 +62,18 @@ pub(crate) async fn task_times(
     let now = chrono::Utc::now();
     // Per feature, how many tasks took each number of seconds.
     let mut lasted: BTreeMap<String, BTreeMap<i64, i64>> = BTreeMap::new();
+    let mut reads = Vec::new();
+    for some in parts(successes) {
+        for end in (0..DAYS).step_by(DAYS_AT_ONCE as usize) {
+            let days = Span {
+                start: (end + DAYS_AT_ONCE).min(DAYS) * 86_400,
+                end: end * 86_400,
+            };
+            reads.push(tasks_sql(map, f, some, days, now)?);
+        }
+    }
     // One after the other: side by side, they would hold a month again.
-    for end in (0..DAYS).step_by(DAYS_AT_ONCE as usize) {
-        let days = Span {
-            start: (end + DAYS_AT_ONCE).min(DAYS) * 86_400,
-            end: end * 86_400,
-        };
-        let sql = tasks_sql(map, f, successes, days, now)?;
+    for sql in reads {
         for r in &q.sql(project, &sql).await?.rows {
             let Some(feature) = text(r, "feature") else {
                 continue;
@@ -83,6 +94,24 @@ pub(crate) async fn task_times(
             tasks: tasks.values().sum(),
         })
         .collect())
+}
+
+/// `successes` in parts whose names fit in one query: one part, but for a
+/// large map. A feature is in one part, so its tasks are counted once.
+fn parts(successes: &[(String, String)]) -> Vec<&[(String, String)]> {
+    let mut out = Vec::new();
+    let (mut from, mut size) = (0, 0);
+    for (i, (feature, event)) in successes.iter().enumerate() {
+        // `('feature', 'event'), `, a quote in the event written twice.
+        let row = feature.len() + event.len() + event.matches('\'').count() + 10;
+        if i > from && size + row > NAMES_AT_ONCE {
+            out.push(&successes[from..i]);
+            (from, size) = (i, 0);
+        }
+        size += row;
+    }
+    out.push(&successes[from..]);
+    out
 }
 
 /// `90:12`, 12 tasks of 90 seconds, as [`tasks_sql`] writes it.
@@ -117,11 +146,7 @@ fn tasks_sql(
         .map(|(k, s)| Ok(format!("({}, {})", lit(k)?, lit(s)?)))
         .collect::<Result<Vec<_>>>()?
         .join(", ");
-    let events = successes
-        .iter()
-        .map(|(_, s)| lit(s))
-        .collect::<Result<Vec<_>>>()?
-        .join(", ");
+    let success = among("event", successes.iter().map(|(_, s)| s.as_str()))?;
     // The uses before the first success of these days are read with them.
     let uses = Span {
         start: (days.start + LONGEST).min(DAYS * 86_400),
@@ -136,7 +161,7 @@ fn tasks_sql(
         |ts: &str| format!("CAST(floor(date_part('epoch', {ts}) / {LONGEST}) AS BIGINT)");
     Ok(format!(
         "WITH m AS (SELECT column1 AS feature, column2 AS success FROM (VALUES {pairs})), \
-         won AS (SELECT distinct_id, timestamp AS ts, event FROM {src} WHERE {won} AND event IN ({events})), \
+         won AS (SELECT distinct_id, timestamp AS ts, event FROM {src} WHERE {won} AND {success}), \
          s AS (SELECT won.distinct_id, won.ts, m.feature FROM m JOIN won ON won.event = m.success), \
          half AS (SELECT DISTINCT distinct_id, slot FROM \
                   (SELECT distinct_id, unnest(make_array(slot, slot - 1)) AS slot FROM \

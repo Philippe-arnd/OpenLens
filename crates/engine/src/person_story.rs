@@ -27,6 +27,7 @@ use serde::Serialize;
 use crate::accounts;
 use crate::commands::Host;
 use crate::frictions::{self, Spot, derive};
+use crate::keylist::among;
 use crate::session_digest::{self, Kind};
 use crate::{ERROR_COUNT, EngineError, Filters, INTERACTION, Result, int, lit, source, text};
 
@@ -239,21 +240,13 @@ pub async fn read(
     let src = source(map);
     let w = format!("{} AND distinct_id = {who_p}", f.clause(90)?);
     let c = map.map_or(14, |m| i64::from(m.churn_days()));
-    let successes: Vec<String> = map
-        .map(|m| {
-            m.features
-                .iter()
-                .filter_map(|x| x.success.as_deref())
-                .map(lit)
-                .collect::<Result<Vec<_>>>()
-        })
-        .transpose()?
-        .unwrap_or_default();
-    let ok = if successes.is_empty() {
-        "false".to_owned()
-    } else {
-        format!("event IN ({})", successes.join(", "))
-    };
+    // Never true without a success event.
+    let ok = among(
+        "event",
+        map.iter()
+            .flat_map(|m| &m.features)
+            .filter_map(|x| x.success.as_deref()),
+    )?;
     let cancel = match map.and_then(|m| m.churn_event.as_deref()) {
         Some(ev) => format!("event = {}", lit(ev)?),
         None => "false".to_owned(),

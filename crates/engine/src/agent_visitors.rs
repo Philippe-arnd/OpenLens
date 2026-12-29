@@ -113,10 +113,10 @@ pub(crate) async fn sessions(
     // a session still open counts for none (D-252).
     let still = crate::session_over::still("timestamp", now);
     let tasks = match &success {
-        Some((keys, done)) => format!(
+        Some((declared, done)) => format!(
             "(SELECT session_id, count(*) AS started, sum(CASE WHEN ok > 0 THEN 1 ELSE 0 END) AS completed \
               FROM (SELECT session_id, feature, sum(CASE WHEN {done} THEN 1 ELSE 0 END) AS ok FROM {src} \
-                    WHERE {w} AND session_id IS NOT NULL AND feature IN ({keys}) \
+                    WHERE {w} AND session_id IS NOT NULL AND {declared} \
                     GROUP BY session_id, feature HAVING {still} = 0) x GROUP BY session_id)"
         ),
         None => format!(

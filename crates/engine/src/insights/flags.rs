@@ -84,12 +84,12 @@ pub(super) async fn cohort_of(
     );
     // Task completion per side (D-165): one task per session and feature
     // with a success event, on the side of its session.
-    let completion_sql = value.map(|(keys, task)| {
+    let completion_sql = value.map(|(declared, task)| {
         format!(
             "WITH sh AS (SELECT session_id, {has} AS has FROM {src} \
                WHERE {w} AND session_id IS NOT NULL GROUP BY session_id), \
              t AS (SELECT session_id, feature, sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS ok \
-               FROM {src} WHERE {w} AND session_id IS NOT NULL AND feature IN ({keys}) \
+               FROM {src} WHERE {w} AND session_id IS NOT NULL AND {declared} \
                GROUP BY session_id, feature HAVING {still} = 0) \
              SELECT sh.has AS has, count(*) AS started, \
              sum(CASE WHEN t.ok > 0 THEN 1 ELSE 0 END) AS completed \

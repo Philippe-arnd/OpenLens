@@ -103,6 +103,7 @@ pub mod handbook;
 pub mod impact;
 pub mod inforce;
 mod insights;
+mod keylist;
 /// The lifecycle: visitor → account → activated → paid → retained (#708, D-111).
 pub mod lifecycle;
 mod long;

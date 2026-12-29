@@ -71,8 +71,11 @@ pub(crate) fn is_user_udf(users: Arc<Users>) -> ScalarUDF {
     id_test(IS_USER, move |id| users.contains(id))
 }
 
-/// A function `name(id)` answering `test` for each id.
-fn id_test(name: &str, test: impl Fn(&str) -> bool + Send + Sync + 'static) -> ScalarUDF {
+/// A function `name(id)` answering `test` for each id, NULL for a NULL one.
+pub(crate) fn id_test(
+    name: &str,
+    test: impl Fn(&str) -> bool + Send + Sync + 'static,
+) -> ScalarUDF {
     create_udf(
         name,
         vec![DataType::Utf8],

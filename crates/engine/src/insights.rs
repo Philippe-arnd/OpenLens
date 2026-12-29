@@ -278,7 +278,8 @@ async fn journeys_now(
         .map(|(_, e)| openlens_sqlgen::quote(e))
         .collect::<Vec<_>>()
         .join(", ");
-    let rows = firsts.rows_in(f, crate::Span::days(30), &events)?;
+    let wanted = format!("event IN ({events})");
+    let rows = firsts.rows_in(f, crate::Span::days(30), &wanted)?;
     let sql = format!(
         "WITH firsts AS (SELECT distinct_id, event, min(first_ts) AS t FROM {rows} WHERE {USER} GROUP BY distinct_id, event), \
          sf AS (SELECT session_id, distinct_id, feature, first_ts FROM {sf}), \

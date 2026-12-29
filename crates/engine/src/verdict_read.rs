@@ -36,10 +36,11 @@ use crate::board_people;
 use crate::board_sessions::SessionRows;
 use crate::errors::{FINGERPRINT, SERVER_ERROR};
 use crate::goals::Goal;
+use crate::keylist::among;
 use crate::releases::Release;
 use crate::session_over::still;
 use crate::verdict::{self, BASELINE_DAYS, Baseline, FeatureUse, NewError, Report, Side, VitalP75};
-use crate::{Filters, OCCURRENCES, Result, Span, float, int, lit, lookups, source, text};
+use crate::{Filters, OCCURRENCES, Result, Span, float, int, lookups, source, text};
 
 mod period;
 
@@ -66,12 +67,7 @@ fn tasks(map: Option<(&FeatureMap, i64)>) -> Result<(Vec<(String, String)>, Stri
     let task = if successes.is_empty() {
         "feature IS NOT NULL".to_owned()
     } else {
-        let list = successes
-            .iter()
-            .map(|(_, e)| lit(e))
-            .collect::<Result<Vec<_>>>()?
-            .join(", ");
-        format!("event IN ({list})")
+        among("event", successes.iter().map(|(_, e)| e.as_str()))?
     };
     Ok((successes, task))
 }

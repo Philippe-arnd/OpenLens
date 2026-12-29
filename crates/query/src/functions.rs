@@ -6,8 +6,11 @@
 //! name always means the same rules, and the SQL text that uses it can be
 //! built anywhere without a handle on the engine. Every query context
 //! registers the functions defined so far.
+//!
+//! A long list of a map's keys or events is a function too ([`define_set`]),
+//! since a query's text is bounded and a list of values is not.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use arrow::array::{Array, ArrayRef, StringArray, StringBuilder};
@@ -24,7 +27,12 @@ pub type TextFn = Arc<dyn Fn(&[Option<&str>], &mut String) -> bool + Send + Sync
 /// this, the oldest go (a plan that already holds one keeps it).
 const KEEP: usize = 64;
 
-static DEFINED: Mutex<VecDeque<(String, ScalarUDF)>> = Mutex::new(VecDeque::new());
+/// Functions by name, the oldest first.
+type Defined = Mutex<VecDeque<(String, ScalarUDF)>>;
+
+static DEFINED: Defined = Mutex::new(VecDeque::new());
+/// Those of [`define_set`], apart: many lists never push a map's rules out.
+static SETS: Defined = Mutex::new(VecDeque::new());
 
 /// Whether `name` is defined.
 pub fn is_defined(name: &str) -> bool {
@@ -33,10 +41,9 @@ pub fn is_defined(name: &str) -> bool {
         .is_ok_and(|d| d.iter().any(|(n, _)| n == name))
 }
 
-/// Define `name(arg1, …)` over `arity` text arguments, for every query
-/// context made from now on. Defining a name again keeps the first one.
-pub fn define(name: &str, arity: usize, f: TextFn) {
-    let Ok(mut d) = DEFINED.lock() else {
+/// Keep `make()` under `name` in `defined`, unless the name is there.
+fn add(defined: &Defined, name: &str, make: impl FnOnce() -> ScalarUDF) {
+    let Ok(mut d) = defined.lock() else {
         return;
     };
     if d.iter().any(|(n, _)| n == name) {
@@ -45,16 +52,34 @@ pub fn define(name: &str, arity: usize, f: TextFn) {
     if d.len() >= KEEP {
         d.pop_front();
     }
-    d.push_back((name.to_owned(), udf(name, arity, f)));
+    d.push_back((name.to_owned(), make()));
+}
+
+/// Define `name(arg1, …)` over `arity` text arguments, for every query
+/// context made from now on. Defining a name again keeps the first one.
+pub fn define(name: &str, arity: usize, f: TextFn) {
+    add(&DEFINED, name, || udf(name, arity, f));
+}
+
+/// Define `name(value)`, whether `value` is one of `values`: true, false,
+/// or NULL for a NULL value, as `value IN (…)` answers. For every query
+/// context made from now on; defining a name again keeps the first one.
+pub fn define_set<'a>(name: &str, values: impl IntoIterator<Item = &'a str>) {
+    add(&SETS, name, || {
+        let values: HashSet<String> = values.into_iter().map(str::to_owned).collect();
+        crate::internal::id_test(name, move |v| values.contains(v))
+    });
 }
 
 /// Add every defined function to `ctx`.
 pub(crate) fn register(ctx: &SessionContext) {
-    let Ok(d) = DEFINED.lock() else {
-        return;
-    };
-    for (_, f) in d.iter() {
-        ctx.register_udf(f.clone());
+    for defined in [&DEFINED, &SETS] {
+        let Ok(d) = defined.lock() else {
+            continue;
+        };
+        for (_, f) in d.iter() {
+            ctx.register_udf(f.clone());
+        }
     }
 }
 
