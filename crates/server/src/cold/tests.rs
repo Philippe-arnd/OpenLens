@@ -399,7 +399,7 @@ fn old_days_move_to_s3_only_when_verified_and_stay_erasable() {
     );
 
     // Erasing bob reaches the cold day, which goes back to S3 without him.
-    let ids: HashSet<String> = ["bob".to_owned()].into();
+    let ids = Forgotten::from([("bob".to_owned(), i64::MAX)]);
     assert_eq!(erase(&cfg, root, "p", &ids).unwrap(), 1);
     assert!(!old_dir.exists());
     restore_project(&cfg, root, &meta, "p").unwrap();
@@ -466,11 +466,13 @@ impl Tier {
     fn new() -> Self {
         let (url, store) = fake_store();
         let today = NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
+        let meta = openlens_meta::Meta::in_memory().unwrap();
+        crate::stored_urls::set_done(&meta, "p").unwrap();
         Self {
             dir: tempfile::tempdir().unwrap(),
             cfg: cfg(url),
             store,
-            meta: openlens_meta::Meta::in_memory().unwrap(),
+            meta,
             today,
             old: today - chrono::Duration::days(COLD_AFTER_DAYS + 5),
         }
@@ -495,7 +497,7 @@ impl Tier {
         restore_project(&self.cfg, self.root(), &self.meta, "p")
     }
     fn erase(&self, who: &str) -> Result<usize, String> {
-        let ids: HashSet<String> = [who.to_owned()].into();
+        let ids = Forgotten::from([(who.to_owned(), i64::MAX)]);
         erase(&self.cfg, self.root(), "p", &ids)
     }
     /// The bucket refuses to delete, or does not any more.
@@ -586,7 +588,7 @@ fn a_file_replaced_on_the_disk_leaves_s3_and_nothing_else_does() {
 
     let now = t.today.and_hms_opt(12, 0, 0).unwrap().and_utc();
     openlens_storage::compact(t.root(), "p", now).unwrap();
-    let ids: HashSet<String> = ["bob".to_owned()].into();
+    let ids = Forgotten::from([("bob".to_owned(), i64::MAX)]);
     openlens_storage::erase(t.root(), "p", &ids).unwrap();
     t.sync().unwrap();
     let mut want = on_disk(t.root(), day);
@@ -692,7 +694,7 @@ fn two_versions(t: &Tier, day: NaiveDate) -> String {
     let key = format!("prod/{}/{}", rel("p", day), s3::name_of(&first));
     let body = fs::read(&first).unwrap();
     t.store.lock().unwrap().insert(key, body);
-    let ids: HashSet<String> = ["bob".to_owned()].into();
+    let ids = Forgotten::from([("bob".to_owned(), i64::MAX)]);
     openlens_storage::erase_day(t.root(), "p", day, &ids).unwrap();
     s3::name_of(&first)
 }
@@ -742,6 +744,30 @@ fn a_cold_day_with_older_versions_is_put_in_order() {
     assert_eq!(t.rows(), 1, "ann once, bob gone");
 }
 
+/// A day that 0.19.1 moved holds the paths as clients sent them (D-302).
+#[test]
+fn a_cold_day_loses_the_query_strings_of_its_paths() {
+    let t = Tier::new();
+    let mut sent = event(t.old, "ann", 1);
+    sent.path = Some("/reset?token=abc".into());
+    put_events(t.root(), &[sent]);
+    put_rollup(t.root(), t.old);
+    t.sync().unwrap();
+    assert_eq!(t.offload(), 1);
+    let text = fs::read_to_string(t.marker()).unwrap();
+    fs::write(t.marker(), text.replace(SETTLED, "settled")).unwrap();
+    let before = on_s3(&t.store, t.old);
+
+    assert_eq!(put_in_order(&t.cfg, t.root(), &t.meta).unwrap(), 1);
+    assert_eq!(put_in_order(&t.cfg, t.root(), &t.meta).unwrap(), 0, "once");
+    let left = on_s3(&t.store, t.old);
+    assert!(left.len() == 1 && left.is_disjoint(&before), "{left:?}");
+    bring_back(&t.cfg, t.root(), "p", t.old).unwrap();
+    assert_eq!(t.rows(), 1);
+    let again = openlens_storage::clean_urls_of(t.root(), "p", t.old).unwrap();
+    assert_eq!(again, 0, "nothing left to clean");
+}
+
 #[test]
 fn a_cold_day_s3_does_not_list_keeps_its_marker() {
     let t = Tier::new();
@@ -764,7 +790,7 @@ fn an_unreadable_list_of_forgotten_people_leaves_the_erasure_to_do() {
     let t = Tier::new();
     let done = || t.meta.project_setting("p", DONE).unwrap();
     let run = |ids, now| erase_forgotten(&t.cfg, t.root(), &t.meta, "p", ids, now);
-    run(Ok(Vec::new()), 10).unwrap();
+    run(Ok(Forgotten::new()), 10).unwrap();
     assert_eq!(done().as_deref(), Some("10"));
     assert!(run(Err("busy".into()), 20).is_err());
     assert_eq!(done().as_deref(), Some("10"));

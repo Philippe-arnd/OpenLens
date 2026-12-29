@@ -139,6 +139,10 @@ async fn serve(
     // budget is used up (D-141).
     let client = client_of(&msg);
     match crate::scopes::api_token(&state, ip.as_deref(), token.clone(), client).await {
+        // Not even the list of tools (D-300).
+        Ok(Some(t)) if t.scope == openlens_meta::ERASE => {
+            return refused(StatusCode::FORBIDDEN, crate::scopes::ONLY_ERASES);
+        }
         Ok(Some(_)) => {}
         Ok(None) => return refused(StatusCode::UNAUTHORIZED, "unknown or revoked token"),
         Err(r) => return *r,

@@ -1,20 +1,30 @@
-//! The one-off cleaning of stored URLs (#290). Moved out of `lib.rs` as is
-//! (file length, #307).
+//! The one-off cleaning of stored page addresses (#290, D-302). Moved out of
+//! `lib.rs` (file length, #307).
 
 use crate::AppState;
 
-/// One-off rewrite of the URLs stored before capture cleaned them (#290),
-/// recorded per project so it runs once. The caller holds the maintenance
-/// lock.
+/// Project setting: how far the addresses on the disk are cleaned.
+const DONE: &str = "urls_cleaned";
+/// The URLs (before 0.20: `1`), then the paths too (D-302).
+const CLEAN: &str = "2";
+
+/// Whether every page address on the disk of `project` is as capture stores
+/// it now.
+pub(crate) fn done(meta: &openlens_meta::Meta, project: &str) -> bool {
+    matches!(meta.project_setting(project, DONE), Ok(Some(v)) if v == CLEAN)
+}
+
+/// Record that the addresses of `project` need no cleaning.
+pub(crate) fn set_done(meta: &openlens_meta::Meta, project: &str) -> openlens_meta::Result<()> {
+    meta.set_project_setting(project, DONE, CLEAN)
+}
+
+/// One-off rewrite of the page addresses stored before capture cleaned them
+/// (#290, D-302), recorded per project so it runs once. The days that are on
+/// S3 only have their own ([`crate::cold`]). The caller holds the
+/// maintenance lock.
 pub(crate) fn clean(state: &AppState, project: &str) {
-    const DONE: &str = "urls_cleaned";
-    if state
-        .meta
-        .project_setting(project, DONE)
-        .ok()
-        .flatten()
-        .is_some()
-    {
+    if done(&state.meta, project) {
         return;
     }
     let run = crate::flush_for(state, project).and_then(|()| {
@@ -23,11 +33,42 @@ pub(crate) fn clean(state: &AppState, project: &str) {
     match run {
         Ok(n) => {
             state.boards.closed().project_changed(project);
-            tracing::info!(project, n, "query strings removed from stored URLs");
-            if let Err(err) = state.meta.set_project_setting(project, DONE, "1") {
-                tracing::warn!(project, %err, "URL cleaning not recorded");
+            tracing::info!(
+                project,
+                n,
+                "query strings removed from stored page addresses"
+            );
+            if let Err(err) = set_done(&state.meta, project) {
+                tracing::warn!(project, %err, "address cleaning not recorded");
             }
         }
-        Err(err) => tracing::warn!(project, %err, "URL cleaning failed"),
+        Err(err) => tracing::warn!(project, %err, "address cleaning failed; retried"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    /// A version before 0.20 recorded that the URLs were clean, and left the
+    /// paths as they were.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_paths_are_cleaned_where_the_urls_already_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, project) = crate::jobs_tests::server_with(dir.path(), &[]).await;
+        let day = (chrono::Utc::now() - chrono::Duration::days(3)).date_naive();
+        let mut view = crate::jobs_tests::view(&project, day);
+        view.path = Some("/reset?token=abc".into());
+        let (st, id, root) = (state.clone(), project.clone(), dir.path().to_owned());
+        tokio::task::spawn_blocking(move || {
+            st.meta.set_project_setting(&id, super::DONE, "1").unwrap();
+            st.writer.lock().unwrap().append(&[view]).unwrap();
+            super::clean(&st, &id);
+            assert!(super::done(&st.meta, &id));
+            assert_eq!(openlens_storage::clean_urls(&root, &id).unwrap(), 0);
+            assert_eq!(openlens_storage::count_rows(&root, &id).unwrap(), 1);
+        })
+        .await
+        .unwrap();
     }
 }

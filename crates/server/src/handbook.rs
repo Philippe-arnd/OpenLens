@@ -37,7 +37,7 @@ pub(crate) fn health(state: &AppState, project: &str, env: &str, version: i64) -
             .update(key.clone(), |running| (Some(()), running.is_none()))
             == Some(true);
     if start {
-        let (state, project, env) = (state.clone(), project.to_owned(), env.to_owned());
+        let (state, project, env) = (state.behind_pages(), project.to_owned(), env.to_owned());
         tokio::spawn(async move {
             let generation = state.boards.generation(&project);
             let map = crate::load_map(&state, &project)

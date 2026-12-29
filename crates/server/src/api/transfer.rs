@@ -19,7 +19,8 @@ use super::*;
 /// `$identify` as `$created_at`. Any other line is an event (`event`, `distinct_id`,
 /// `timestamp`, `properties`, and its own `uuid` if it has one), e.g. a past
 /// success event; a row of an export is one too. Every imported event carries
-/// `$backfill: true`. A line about a forgotten person is refused. So is one
+/// `$backfill: true`. A line about a forgotten person is refused; about
+/// someone who withdrew, one that tells of a time before it (D-301). So is one
 /// whose time cannot be read, or an event without one (D-282): it would be
 /// stored as something that happened now.
 ///
@@ -124,13 +125,24 @@ fn exported(properties: &str, row: &Map<String, Value>) -> Map<String, Value> {
     props
 }
 
-/// Read the lines of an import into `project`. An error when `forgotten`
-/// cannot say who was forgotten.
+/// The earliest time an imported line tells about, among its `dates`; `now`
+/// when it has none that can be read.
+fn earliest(line: &Map<String, Value>, dates: &[&str], now: DateTime<Utc>) -> DateTime<Utc> {
+    dates
+        .iter()
+        .filter_map(|k| DateTime::parse_from_rfc3339(line.get(*k)?.as_str()?).ok())
+        .map(|t| t.with_timezone(&Utc))
+        .min()
+        .unwrap_or(now)
+}
+
+/// Read the lines of an import into `project`. `forgotten` says whether what
+/// someone did at a time is erased: an error when it cannot.
 fn read_lines(
     project: &str,
     body: &str,
     now: DateTime<Utc>,
-    forgotten: impl Fn(&str) -> Result<bool, String>,
+    forgotten: impl Fn(&str, DateTime<Utc>) -> Result<bool, String>,
 ) -> Result<Lines, String> {
     let mut out = Lines::default();
     // How many times each line without a uuid came: twice is two events.
@@ -152,8 +164,13 @@ fn read_lines(
         let who = text(&o, if person { "id" } else { "distinct_id" })
             .map(|id| id.trim().to_owned())
             .filter(|id| !id.is_empty());
+        let dates: &[&str] = if person {
+            &["created_at", "last_seen_at"]
+        } else {
+            &["timestamp"]
+        };
         if let Some(id) = &who
-            && forgotten(id)?
+            && forgotten(id, earliest(&o, dates, now))?
         {
             refuse("this person was erased: nothing about them is recorded");
             continue;
@@ -328,8 +345,10 @@ fn take(st: &AppState, project: &str, body: &str) -> Result<Option<Value>, Strin
         raws,
         persons,
         mut rejected,
-    } = read_lines(project, body, now, |id| {
-        st.meta.is_forgotten(project, id).map_err(|e| e.to_string())
+    } = read_lines(project, body, now, |id, at| {
+        st.meta
+            .is_forgotten_at(project, id, at.timestamp_micros())
+            .map_err(|e| e.to_string())
     })?;
     let mut events = Vec::with_capacity(raws.len());
     for chunk in raws.chunks(openlens_event::limits::MAX_BATCH_EVENTS) {

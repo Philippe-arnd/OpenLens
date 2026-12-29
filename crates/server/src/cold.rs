@@ -14,6 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
+use openlens_meta::Forgotten;
 
 use crate::s3::{self, Config, MARK, SENT};
 
@@ -95,19 +96,19 @@ pub(crate) fn offload_checked(
     offload(cfg, root, meta, today, hold)
 }
 
-/// Days with more than one version of their events on S3 (left by a version
-/// before 0.19.1) put in order per pass: each one is downloaded, and the
-/// pass holds the maintenance lock.
+/// Days left on S3 by an older version put in order per pass: each one is
+/// downloaded, and the pass holds the maintenance lock.
 const IN_ORDER_PER_PASS: usize = 20;
 
 /// Where files wait while they come back, inside the data directory.
 const STAGE: &str = ".s3-fetch";
 
 /// The first line of a marker whose objects are each a current part of the
-/// day. Without it (written before 0.19.1, or rebuilt from S3) an object can
-/// be an older version of another one: the day is put in order before it is
-/// trusted ([`put_in_order`]).
-const SETTLED: &str = "settled";
+/// day, with the page addresses that capture stores now (D-302). Without it
+/// (written before 0.20, or rebuilt from S3) an object can be an older
+/// version of another one, or hold query strings: the day is put in order
+/// before it is trusted ([`put_in_order`]).
+const SETTLED: &str = "settled, addresses cleaned";
 
 struct Marker {
     settled: bool,
@@ -254,7 +255,7 @@ pub(crate) fn authoritative_cold_days(
         if names.is_empty() {
             continue;
         }
-        write_marker(root, project, *day, &names, names.len() == 1)?;
+        write_marker(root, project, *day, &names, false)?;
         tracing::info!(%project, %day, "cold day marker rebuilt from S3");
     }
     let mut days = cold_days(root);
@@ -377,19 +378,22 @@ fn offload_day(
             *taken += 1;
             let ids = forgotten(meta, project)?;
             fetch(cfg, root, project, day, &extra)?;
-            openlens_storage::erase_day(root, project, day, &ids).map_err(|e| e.to_string())?;
+            tidy(root, project, day, &ids)?;
             sent_too(&dir, &extra)?;
             remove_if_there(&dir.join(MARK))?;
         }
         return Ok(false);
     }
+    let cleaned = crate::stored_urls::done(meta, project);
     // An import takes the same lock. It deletes the daily tables of a day
     // that is not cold, and nothing makes them again once it is (D-272).
     let unchanged = openlens_query::replacing(|| -> Result<bool, String> {
         let same = s3::day_files(&dir)? == local
             && openlens_storage::rollup::has(root, project, day).map_err(|e| e.to_string())?;
         if same {
-            write_marker(root, project, day, &names, true)?;
+            // A day whose addresses could not be cleaned on the disk is
+            // cleaned from S3 ([`put_in_order`]).
+            write_marker(root, project, day, &names, cleaned)?;
         }
         Ok(same)
     })?;
@@ -399,12 +403,9 @@ fn offload_day(
     Ok(unchanged)
 }
 
-/// Everyone ever forgotten in `project`.
-fn forgotten(meta: &openlens_meta::Meta, project: &str) -> Result<HashSet<String>, String> {
-    let ids = meta
-        .forgotten_since(project, 0)
-        .map_err(|e| e.to_string())?;
-    Ok(ids.into_iter().collect())
+/// Everyone ever forgotten in `project`, each up to their moment (D-301).
+fn forgotten(meta: &openlens_meta::Meta, project: &str) -> Result<Forgotten, String> {
+    meta.forgotten_since(project, 0).map_err(|e| e.to_string())
 }
 
 fn remove_if_there(file: &Path) -> Result<(), String> {
@@ -490,7 +491,7 @@ pub(crate) fn run(cfg: &Config, root: &Path, meta: &openlens_meta::Meta) -> bool
         let ids = meta
             .forgotten_since(&p.id, since)
             .map_err(|e| e.to_string());
-        if !ids.as_ref().is_ok_and(Vec::is_empty) {
+        if !ids.as_ref().is_ok_and(Forgotten::is_empty) {
             hold.insert(p.id.clone());
         }
         match erase_forgotten(cfg, root, meta, &p.id, ids, now.timestamp()) {
@@ -540,7 +541,7 @@ fn erase_forgotten(
     root: &Path,
     meta: &openlens_meta::Meta,
     project: &str,
-    ids: Result<Vec<String>, String>,
+    ids: Result<Forgotten, String>,
     now: i64,
 ) -> Result<usize, String> {
     let n = if ids?.is_empty() {
@@ -552,9 +553,9 @@ fn erase_forgotten(
     Ok(n)
 }
 
-/// Leave one version of each event, and no one forgotten, in the cold days
-/// whose marker is not [`SETTLED`], a few per pass. Returns the days
-/// rewritten.
+/// Leave one version of each event, no one forgotten and clean page addresses
+/// in the cold days whose marker is not [`SETTLED`], a few per pass. Returns
+/// the days rewritten.
 fn put_in_order(cfg: &Config, root: &Path, meta: &openlens_meta::Meta) -> Result<usize, String> {
     let (mut n, mut left) = (0, 0);
     for (p, day) in cold_days(root) {
@@ -604,19 +605,7 @@ fn order_day(
     project: &str,
     day: NaiveDate,
 ) -> Result<bool, Failed> {
-    let names = match read_marker(root, project, day)? {
-        Some(m) if !m.settled => m.names,
-        _ => return Ok(false),
-    };
-    let base = rel(project, day);
-    let there = s3::objects(cfg, &base)?;
-    // One object has no older version of itself next to it.
-    if let [(only, _)] = there.as_slice()
-        && names.len() == 1
-        && names.contains(only)
-        && !root.join(&base).is_dir()
-    {
-        write_marker(root, project, day, &names, true)?;
+    if read_marker(root, project, day)?.is_none_or(|m| m.settled) {
         return Ok(false);
     }
     rewrite(cfg, root, project, day, &forgotten(meta, project)?)?;
@@ -701,6 +690,15 @@ fn bring_back(
     Ok(there)
 }
 
+/// What a day that came back from S3 must not keep: the events of `ids`,
+/// everyone forgotten in the project, and what capture drops from the address
+/// of a page (D-302). Returns the events erased.
+fn tidy(root: &Path, project: &str, day: NaiveDate, ids: &Forgotten) -> Result<usize, String> {
+    let n = openlens_storage::erase_day(root, project, day, ids).map_err(|e| e.to_string())?;
+    openlens_storage::clean_urls_of(root, project, day).map_err(|e| e.to_string())?;
+    Ok(n)
+}
+
 /// Bring a cold day back to the disk, one row per event and without `ids`,
 /// everyone forgotten in the project. Its marker goes: the next copy sends
 /// what changed. Returns the events erased.
@@ -709,10 +707,10 @@ fn restore(
     root: &Path,
     project: &str,
     day: NaiveDate,
-    ids: &HashSet<String>,
+    ids: &Forgotten,
 ) -> Result<usize, String> {
     let there = bring_back(cfg, root, project, day)?;
-    let n = openlens_storage::erase_day(root, project, day, ids).map_err(|e| e.to_string())?;
+    let n = tidy(root, project, day, ids)?;
     let dir = root.join(rel(project, day));
     if dir.is_dir() {
         sent_too(&dir, &there)?;
@@ -771,7 +769,7 @@ pub(crate) fn erase(
     cfg: &Config,
     root: &Path,
     project: &str,
-    ids: &HashSet<String>,
+    ids: &Forgotten,
 ) -> Result<usize, String> {
     let (mut removed, mut failed) = (0, None);
     for (p, day) in authoritative_cold_days(cfg, root)? {
@@ -801,7 +799,7 @@ fn rewrite(
     root: &Path,
     project: &str,
     day: NaiveDate,
-    ids: &HashSet<String>,
+    ids: &Forgotten,
 ) -> Result<usize, Failed> {
     let base = rel(project, day);
     let dir = root.join(&base);
@@ -814,7 +812,7 @@ fn rewrite(
         return restore(cfg, root, project, day, ids).map_err(Failed::from);
     }
     let there = bring_back(cfg, root, project, day)?;
-    let n = openlens_storage::erase_day(root, project, day, ids).map_err(|e| e.to_string())?;
+    let n = tidy(root, project, day, ids)?;
     let local = if dir.is_dir() {
         s3::day_files(&dir)?
     } else {

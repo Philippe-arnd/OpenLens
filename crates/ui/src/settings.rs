@@ -392,7 +392,7 @@ pub struct TokenRow {
     pub id: String,
     /// What it is for.
     pub label: String,
-    /// `read`, `write` or `admin`.
+    /// `read`, `write`, `admin` or `erase`.
     pub scope: String,
     /// The projects it reaches (`None`: all).
     pub projects: Option<Vec<String>>,
@@ -451,7 +451,7 @@ pub fn tokens(v: &TokensView) -> Markup {
         html! {
             div.heading { div {
                 h1 { "API tokens" }
-                p.muted { "Tokens for the CLI, MCP and scripts. " code { "read" } " reads (enough for " code { "openlens-cli mcp" } "), " code { "write" } " also changes projects, " code { "admin" } " does everything the admin token does. A token never opens dashboard pages." }
+                p.muted { "Tokens for the CLI, MCP and scripts. " code { "read" } " reads (enough for " code { "openlens-cli mcp" } "), " code { "write" } " also changes projects, " code { "admin" } " does everything the admin token does. " code { "erase" } " only erases people, in one project: for an app that erases whoever leaves it. A token never opens dashboard pages." }
                 p.muted { "Every token belongs to a team member and never reaches further than they do: a disabled member's tokens stop working until they are enabled, a removed member's are revoked." }
             } }
             @if v.without_owner > 0 {
@@ -486,15 +486,16 @@ pub fn tokens(v: &TokensView) -> Markup {
                                     option value=(id) selected[v.me.as_deref() == Some(id.as_str())] { (name) }
                                 }
                             }
-                            small { "The token reaches no further than its owner. A viewer may hold a write token on their projects." }
+                            small { "The token reaches no further than its owner: a viewer holds read only, and only an admin holds admin or erase." }
                         }
                         label.field { "Scope"
                             select name="scope" {
                                 option value="read" { "read" }
                                 option value="write" { "write" }
                                 option value="admin" { "admin" }
+                                option value="erase" { "erase" }
                             }
-                            small { "read is enough for " code { "openlens-cli mcp" } "." }
+                            small { "read is enough for " code { "openlens-cli mcp" } ". erase is for exactly one project: tick it below." }
                         }
                         @if !v.projects.is_empty() {
                             fieldset.field.wide {
@@ -547,7 +548,7 @@ pub fn tokens(v: &TokensView) -> Markup {
                                 }
                             }
                             td.small {
-                                span class={ "tag tone-" (match t.scope.as_str() { "admin" => "bad", "write" => "warn", _ => "info" }) } { (t.scope) }
+                                span class={ "tag tone-" (match t.scope.as_str() { "admin" | "erase" => "bad", "write" => "warn", _ => "info" }) } { (t.scope) }
                                 " · "
                                 @match &t.projects { Some(p) => (p.join(", ")), None => span.muted { "all projects" } }
                                 @if t.reads_only { br; span.tag.tone-warn title="Its owner is a viewer: make them an App maintainer (Team) for it to write again, or revoke it." { "reads only: owner is a viewer" } }

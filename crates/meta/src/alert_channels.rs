@@ -105,10 +105,39 @@ fn channel_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AlertChannel> {
     })
 }
 
+/// The text of an audit entry that names a channel, `#id target (format)`,
+/// with the target cut after its host; `None` when it already is. Versions
+/// before 0.19.1 cut some addresses further on.
+fn host_only(detail: &str) -> Option<String> {
+    let (id, rest) = detail.split_once(' ')?;
+    let (target, format) = rest.split_at(rest.rfind(" (").unwrap_or(rest.len()));
+    let host = target.split('/').next().unwrap_or(target);
+    let end = host.find(['?', '#', '\\'])?;
+    Some(format!("{id} {}{format}", &host[..end]))
+}
+
+/// [`host_only`] for the audit entries stored so far.
+fn shorten_audit(c: &Connection) -> rusqlite::Result<()> {
+    let entries: Vec<(i64, String)> = c
+        .prepare("SELECT id, detail FROM audit WHERE action GLOB 'alert_channels.*'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, detail) in entries {
+        if let Some(short) = host_only(&detail) {
+            c.execute(
+                "UPDATE audit SET detail = ?2 WHERE id = ?1",
+                params![id, short],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Move each project's single webhook and ntfy topic into its channels,
 /// in *replace* mode, and drop them from the settings (idempotent: a
 /// settings value without them is left alone).
 pub(crate) fn migrate(c: &Connection) -> rusqlite::Result<()> {
+    shorten_audit(c)?;
     // #800 PR 2: a channel's format, headers and key.
     let has_config: bool = c
         .prepare("SELECT 1 FROM pragma_table_info('alert_channels') WHERE name = 'config'")?
