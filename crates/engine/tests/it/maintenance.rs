@@ -214,6 +214,40 @@ async fn ending_a_window_early_announces_from_then() {
     );
 }
 
+/// The certificate check run at `now`, for one that expires at `expires`.
+async fn certificate(h: &TestHost, p: &Project, expires: i64, now: i64) {
+    for (rule, failing, cause) in alerts::cert_checks(None, "https://shop.example", expires) {
+        let seen = Seen {
+            rule: &rule,
+            failing,
+            cause: &cause,
+            wait: 0,
+        };
+        track_at(h, &p.id, &p.name, &seen, now).await;
+    }
+}
+
+#[tokio::test]
+async fn a_certificate_that_runs_out_is_not_announced_as_back() {
+    let (h, p) = TestHost::new();
+    let now = chrono::Utc::now().timestamp();
+    let said = |words: &str| h.sent().iter().filter(|m| m.0.contains(words)).count();
+    for hour in 0..2 {
+        certificate(&h, &p, now + 5 * 86_400, now + hour * 3600).await;
+    }
+    assert_eq!(said("about to expire"), 1, "{:?}", h.sent());
+    for hour in 2..4 {
+        certificate(&h, &p, now - 3 * 3600, now + hour * 3600).await;
+    }
+    assert_eq!(said("expired certificate"), 1, "{:?}", h.sent());
+    assert_eq!(said("is back"), 0, "{:?}", h.sent());
+    certificate(&h, &p, now + 90 * 86_400, now + 4 * 3600).await;
+    assert!(said("is back") > 0, "renewed: {:?}", h.sent());
+    for rule in ["cert", "cert_expired"] {
+        assert!(h.meta.open_incident(&p.id, rule).unwrap().is_none());
+    }
+}
+
 /// The Uptime page's figures.
 async fn uptime(h: &TestHost, project: &str) -> alerts::Uptime {
     let input = alerts::ProjectInput {
