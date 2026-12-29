@@ -4,6 +4,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+<!-- 0.21 -->
+
+### Fixed
+- **The export of a person has the feature flags of each event** (#1277). They are stored with the event and were left out.
+
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.
   - In the anonymous mode the browser keeps nothing, no session is recorded, and `identify` sends no id and no trait: only that somebody is signed in. What an older version kept in the browser is removed.
