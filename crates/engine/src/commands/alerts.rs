@@ -19,7 +19,7 @@
 //! `env:<env>:down|cert|cert_expired`, announced only at the `notify`
 //! level; at `log` they are recorded on Uptime and never sent.
 
-use openlens_meta::{Check, Meta, Project};
+use openlens_meta::{Check, Meta, MetaError, Project};
 use serde::{Deserialize, Serialize};
 
 use super::maintenance::MaintenanceWindow;
@@ -29,7 +29,9 @@ use crate::maintenance::{PRODUCTION, counted, overlap_seconds, running_at};
 
 pub mod health;
 mod quiet;
+mod unwatched;
 pub use quiet::{flush_queue, notify};
+pub use unwatched::close_unwatched;
 
 /// One project's alert settings (`project:<id>:alerts`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -87,14 +89,21 @@ pub fn replaced(name: &str) -> Option<String> {
 }
 
 impl Settings {
-    /// The project's settings, or the defaults.
+    /// The project's settings, or the defaults when it set none.
+    ///
+    /// # Errors
+    /// They cannot be read: that is not a project that set none.
+    pub fn read(meta: &Meta, project: &str) -> Result<Self, MetaError> {
+        Ok(meta
+            .project_setting(project, "alerts")?
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default())
+    }
+
+    /// [`Self::read`] for the passes, which go on with the defaults.
     #[must_use]
     pub fn load(meta: &Meta, project: &str) -> Self {
-        meta.project_setting(project, "alerts")
-            .ok()
-            .flatten()
-            .and_then(|j| serde_json::from_str(&j).ok())
-            .unwrap_or_default()
+        Self::read(meta, project).unwrap_or_default()
     }
 
     /// Check the settings before they are stored.
@@ -409,7 +418,7 @@ impl Command for GetSettings {
     type Output = Settings;
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ProjectInput) -> Result<Settings, Error> {
-        Ok(Settings::load(host.meta(), &input.project))
+        Settings::read(host.meta(), &input.project).map_err(|e| Error::Storage(e.to_string()))
     }
 }
 

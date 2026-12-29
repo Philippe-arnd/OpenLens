@@ -1,6 +1,6 @@
 # Configuration reference
 
-OpenLens needs **no setting** to run (D-014). Every variable below is optional. How to use them, with examples and permissions, is in [deploy/README.md](deploy/README.md#optional-settings-d-016).
+OpenLens needs **no setting** to run (D-014). Every variable below is optional. An empty `OPENLENS_PUBLIC_URL`, `OPENLENS_TRUSTED_PROXIES` or `OPENLENS_ALERT_TO` counts as not set. How to use them, with examples and permissions, is in [deploy/README.md](deploy/README.md#optional-settings-d-016).
 
 The list is complete: `cargo xtask ci` fails when the server reads an `OPENLENS_*` variable that is not here. The command line tools document their own.
 

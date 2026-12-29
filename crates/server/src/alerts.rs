@@ -82,8 +82,8 @@ pub(crate) async fn deliver(state: &AppState, msg: &Message) -> Vec<cmd::Deliver
         && msg.pass != Pass::Quiet
         && let Some((url, from)) = crate::digest::login_mail()
     {
-        let mut to: Vec<String> = std::env::var("OPENLENS_ALERT_TO")
-            .or_else(|_| std::env::var("OPENLENS_DIGEST_TO"))
+        let mut to: Vec<String> = crate::env_var("OPENLENS_ALERT_TO")
+            .or_else(|| crate::env_var("OPENLENS_DIGEST_TO"))
             .unwrap_or_default()
             .split(',')
             .map(|x| x.trim().to_owned())
@@ -204,6 +204,12 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
     let Ok(projects) = state.meta.projects() else {
         return;
     };
+    let now = chrono::Utc::now().timestamp();
+    for p in &projects {
+        if let Err(err) = cmd::close_unwatched(&state.meta, &p.id, now) {
+            tracing::warn!(project = %p.id, %err, "incidents without a check not closed; will retry");
+        }
+    }
     Box::pin(crate::probes::round(state, &projects)).await;
     let Some((_running, minutes)) = state.caches.alert_passes.begin(minute) else {
         tracing::warn!("the previous alert pass still runs: its work is done by the next one");

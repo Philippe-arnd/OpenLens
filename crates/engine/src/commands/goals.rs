@@ -688,6 +688,22 @@ pub struct GuardCheck {
     pub text: String,
 }
 
+/// The incident rule of a goal's guardrail.
+fn guard_rule(goal: &str, kpi: &str) -> String {
+    format!("guardrail:{goal}:{kpi}")
+}
+
+/// The incident rules of every guardrail of the project's goals.
+///
+/// # Errors
+/// The goals cannot be read.
+pub(crate) fn guard_rules(meta: &Meta, project: &str) -> Result<Vec<String>, Error> {
+    Ok(stored(meta, project)?
+        .iter()
+        .flat_map(|g| g.guardrails.iter().map(|gr| guard_rule(&g.id, &gr.kpi)))
+        .collect())
+}
+
 /// Every guardrail with a value now, for incidents that open when it is
 /// breached and close when it recovers.
 #[must_use]
@@ -698,7 +714,7 @@ pub fn guard_checks(ev: &Evaluated) -> Vec<GuardCheck> {
             let Some(cur) = row.current else { continue };
             let (now, limit) = beside(cur, gr.limit, row.share);
             out.push(GuardCheck {
-                rule: format!("guardrail:{}:{}", r.goal.id, gr.kpi),
+                rule: guard_rule(&r.goal.id, &gr.kpi),
                 breached: row.breached,
                 text: format!(
                     "While pursuing \"{}\", {} is {now} (limit {limit})",

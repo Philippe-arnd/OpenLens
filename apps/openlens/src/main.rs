@@ -299,10 +299,8 @@ fn build_state() -> Result<openlens_server::AppState, String> {
                     Ok(link) => {
                         // Same fallback as email sign-in: Coolify sets
                         // SERVICE_URL_OPENLENS (review of v0.3.0).
-                        let base = std::env::var("OPENLENS_PUBLIC_URL")
-                            .or_else(|_| std::env::var("SERVICE_URL_OPENLENS"))
-                            .unwrap_or_default();
-                        let owner_link = format!("{}/l/{link}", base.trim_end_matches('/'));
+                        let base = openlens_server::fixed_public_url().unwrap_or_default();
+                        let owner_link = format!("{base}/l/{link}");
                         match openlens_server::secrets::write_owner_link(&data_dir, &owner_link) {
                             Ok(file) => {
                                 let file = file.display();

@@ -8,7 +8,8 @@
 //! once a week: one email when one project had users in the last two
 //! weeks, and one email with a section per project, in the portfolio's
 //! order, when several did (#717, D-118). A recipient who owns features
-//! gets their own copy, which opens with them (#1113, D-206).
+//! gets their own copy, which opens with them (#1113, D-206). An email
+//! that fails is tried again over the next hours, a few times at most.
 //!
 //! `GET /api/digest` is the digest of every project the caller may see:
 //! one project's digest when they see one, a section per project when
@@ -18,9 +19,11 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use chrono::{Datelike, Timelike, Utc};
+use chrono::{DateTime, Datelike, Timelike, Utc};
 use openlens_engine::commands::releases::{List, ListInput};
 use openlens_engine::commands::{Caller, Command};
+use openlens_meta::{Meta, MetaError};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{AppState, auth};
@@ -214,10 +217,10 @@ pub(crate) async fn api(
 }
 
 /// Email settings, read from the environment (all optional).
-struct Mail {
-    url: String,
-    to: Vec<String>,
-    from: String,
+pub(crate) struct Mail {
+    pub(crate) url: String,
+    pub(crate) to: Vec<String>,
+    pub(crate) from: String,
 }
 
 fn mail_settings() -> Option<Mail> {
@@ -244,93 +247,224 @@ pub(crate) fn recipients() -> Vec<String> {
 
 /// Called by the background loop: send this week's digests when it is time.
 pub(crate) async fn maybe_send(state: &AppState) {
-    let Some(mail) = mail_settings() else { return };
-    let now = Utc::now();
-    if now.weekday() != chrono::Weekday::Mon || now.hour() < 7 {
-        return;
+    if let Some(mail) = mail_settings() {
+        Box::pin(send_week(state, &mail, Utc::now())).await;
     }
-    let week = format!("{}-W{:02}", now.iso_week().year(), now.iso_week().week());
-    let meta = state.meta.clone();
-    let w = week.clone();
-    let already = tokio::task::spawn_blocking(move || {
-        meta.setting("digest_sent_week").ok().flatten() == Some(w)
-    })
-    .await
-    .unwrap_or(true);
-    if already {
-        return;
+}
+
+/// The setting naming the last week whose digest is done.
+const SENT: &str = "digest_sent_week";
+/// The setting holding the [`Turn`] of the week under way.
+const TURN: &str = "digest_turn";
+/// Times a week's digest is tried. With [`Turn::due`] the last one is about
+/// five hours after the first: a mail server that is down for the morning
+/// loses nothing, and one that takes an email and answers an error cannot
+/// make us send it all day.
+const TRIES: u32 = 6;
+
+/// The tries at one week's digest, stored before each one.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Turn {
+    week: String,
+    tries: u32,
+    /// When the last try started (Unix seconds).
+    at: i64,
+    /// Who got it already, as short hashes: a new try leaves them out.
+    got: Vec<String>,
+}
+
+impl Turn {
+    /// Whether a new try is due: 10 minutes after the first, then twice as
+    /// long each time (a minute less, since the job runs every 10 minutes).
+    fn due(&self, now: i64) -> bool {
+        self.tries == 0 || now - self.at >= (600_i64 << (self.tries - 1).min(TRIES)) - 60
     }
-    let meta = state.meta.clone();
-    let Ok(Ok(projects)) = tokio::task::spawn_blocking(move || meta.projects()).await else {
-        return;
-    };
-    let base = std::env::var("OPENLENS_PUBLIC_URL")
-        .or_else(|_| std::env::var("SERVICE_URL_OPENLENS"))
-        .unwrap_or_else(|_| "http://localhost:8686".into());
-    let base = base.trim_end_matches('/');
-    // The recipients are the install's (`OPENLENS_DIGEST_TO`), who got
-    // every project's digest before: the portfolio of every project.
-    let projects = ordered(state, &Caller::default()).await.unwrap_or(projects);
-    let mut active = Vec::new();
-    for p in projects {
-        let Ok((d, md)) = compute(state, &p, base).await else {
-            continue;
-        };
-        if d.users.now == 0 && d.users.before == 0 {
-            continue;
+
+    /// Start a try at `week`'s digest and store it; none when the week is
+    /// done, given up, or not due yet.
+    ///
+    /// # Errors
+    /// The store: then nothing may be sent, since what was sent could not
+    /// be known the next time.
+    fn begin(meta: &Meta, week: &str, now: i64) -> Result<Option<Self>, MetaError> {
+        if meta.setting(SENT)?.as_deref() == Some(week) {
+            return Ok(None);
         }
-        active.push((p, d, md));
+        let mut turn = meta
+            .setting(TURN)?
+            .and_then(|j| serde_json::from_str::<Self>(&j).ok())
+            .filter(|t| t.week == week)
+            .unwrap_or_else(|| Self {
+                week: week.to_owned(),
+                ..Self::default()
+            });
+        if turn.tries >= TRIES || !turn.due(now) {
+            return Ok(None);
+        }
+        turn.tries += 1;
+        turn.at = now;
+        meta.set_setting(TURN, &turn.json())?;
+        Ok(Some(turn))
     }
-    let message = match active.as_slice() {
+
+    fn json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+}
+
+/// Store a setting off the async threads; a failure is logged.
+async fn store(state: &AppState, key: &'static str, value: String) {
+    let meta = state.meta.clone();
+    match tokio::task::spawn_blocking(move || meta.set_setting(key, &value)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => tracing::warn!(key, %err, "weekly digest: progress not stored"),
+        Err(err) => tracing::warn!(key, %err, "weekly digest: progress not stored"),
+    }
+}
+
+/// A project of the email, with its digest and that digest's Markdown;
+/// none when it could not be computed.
+type Row = (
+    openlens_meta::Project,
+    Option<(openlens_engine::Digest, String)>,
+);
+
+/// The subject and body of the week's email; none without a project. A
+/// project whose digest could not be computed is named.
+fn letter(rows: &[Row], base: &str) -> Option<(String, String)> {
+    match rows {
         [] => None,
-        [(p, d, md)] => Some((
+        [(p, Some((d, md)))] => Some((
             format!("{}: your week ({} active users)", p.name, d.users.now),
             md.clone(),
+        )),
+        [(p, None)] => Some((
+            format!("{}: your week could not be computed", p.name),
+            format!(
+                "# {}: your week\n\nIt could not be computed.\n\nOpen the board: {base}/p/{}\n",
+                p.name, p.id
+            ),
         )),
         many => {
             // One email, a section per project, in the portfolio's order
             // (#717, D-118).
             let urls: Vec<String> = many
                 .iter()
-                .map(|(p, _, _)| format!("{base}/p/{}", p.id))
+                .map(|(p, _)| format!("{base}/p/{}", p.id))
                 .collect();
             let sections: Vec<openlens_engine::DigestSection<'_>> = many
                 .iter()
                 .zip(&urls)
-                .map(|((p, d, _), url)| openlens_engine::DigestSection {
+                .map(|((p, got), url)| openlens_engine::DigestSection {
                     name: &p.name,
                     board_url: url,
-                    digest: Ok(d),
+                    digest: got
+                        .as_ref()
+                        .map(|(d, _)| d)
+                        .ok_or_else(|| "its digest could not be computed".to_owned()),
                 })
                 .collect();
             let md = openlens_engine::digests_markdown(&format!("{base}/portfolio"), &sections);
-            let users: i64 = many.iter().map(|(_, d, _)| d.users.now).sum();
+            let users: i64 = many
+                .iter()
+                .filter_map(|(_, got)| got.as_ref())
+                .map(|(d, _)| d.users.now)
+                .sum();
             let subject = format!(
                 "Your week across {} projects ({users} active users)",
                 many.len()
             );
             Some((subject, md))
         }
-    };
-    let mut sent = 0;
-    if let Some((subject, md)) = message {
-        // The features each recipient owns come first in their copy.
-        let mut news = Vec::new();
-        for (p, d, _) in &active {
-            let yours = openlens_engine::owners::news(state, &p.id, &mail.to, d, base);
-            news.push((p.name.clone(), Box::pin(yours).await));
+    }
+}
+
+/// Send the digest of `now`'s week when it is due. What fails is tried
+/// again by a later pass, [`TRIES`] times at most, for the recipients who
+/// did not get it.
+pub(crate) async fn send_week(state: &AppState, mail: &Mail, now: DateTime<Utc>) {
+    if now.weekday() != chrono::Weekday::Mon || now.hour() < 7 {
+        return;
+    }
+    let week = format!("{}-W{:02}", now.iso_week().year(), now.iso_week().week());
+    let (meta, w) = (state.meta.clone(), week.clone());
+    let begun = tokio::task::spawn_blocking(move || Turn::begin(&meta, &w, now.timestamp())).await;
+    let mut turn = match begun {
+        Ok(Ok(Some(turn))) => turn,
+        Ok(Ok(None)) => return,
+        Ok(Err(err)) => {
+            tracing::warn!(%err, "weekly digest not sent: the store does not answer; will retry");
+            return;
         }
-        for (to, body) in openlens_engine::owners::copies(&mail.to, &md, &news) {
-            if let Err(err) = send_mail(&mail.url, &mail.from, &to, &subject, &body).await {
-                tracing::warn!(%err, "digest email failed");
-            } else {
-                sent += 1;
+        Err(err) => {
+            tracing::warn!(%err, "weekly digest not sent; will retry");
+            return;
+        }
+    };
+    let last = turn.tries >= TRIES;
+    let meta = state.meta.clone();
+    let Ok(Ok(projects)) = tokio::task::spawn_blocking(move || meta.projects()).await else {
+        tracing::warn!(last, "weekly digest not sent: the projects cannot be read");
+        return;
+    };
+    let base = crate::fixed_public_url().unwrap_or_else(|| "http://localhost:8686".into());
+    // The recipients are the install's (`OPENLENS_DIGEST_TO`), who got
+    // every project's digest before: the portfolio of every project.
+    let projects = ordered(state, &Caller::default()).await.unwrap_or(projects);
+    let mut rows: Vec<Row> = Vec::new();
+    for p in projects {
+        match compute(state, &p, &base).await {
+            Ok((d, _)) if d.users.now == 0 && d.users.before == 0 => {}
+            Ok(got) => rows.push((p, Some(got))),
+            Err(err) => {
+                tracing::warn!(project = %p.id, %err, "weekly digest: a project not computed");
+                rows.push((p, None));
             }
         }
     }
-    let meta = state.meta.clone();
-    let _ = tokio::task::spawn_blocking(move || meta.set_setting("digest_sent_week", &week)).await;
-    tracing::info!(sent, "weekly digests sent");
+    if !last && !rows.is_empty() && rows.iter().all(|(_, got)| got.is_none()) {
+        tracing::warn!("weekly digest not sent: no project could be computed; will retry");
+        return;
+    }
+    let (mut sent, mut failed) = (0, 0);
+    if let Some((subject, md)) = letter(&rows, &base) {
+        let to: Vec<String> = mail
+            .to
+            .iter()
+            .filter(|t| !turn.got.contains(&crate::short_hash(t)))
+            .cloned()
+            .collect();
+        // The features each recipient owns come first in their copy.
+        let mut news = Vec::new();
+        for (p, got) in &rows {
+            let Some((d, _)) = got else { continue };
+            let yours = openlens_engine::owners::news(state, &p.id, &to, d, &base);
+            news.push((p.name.clone(), Box::pin(yours).await));
+        }
+        for (to, body) in openlens_engine::owners::copies(&to, &md, &news) {
+            if let Err(err) = send_mail(&mail.url, &mail.from, &to, &subject, &body).await {
+                tracing::warn!(%err, "digest email failed");
+                failed += 1;
+            } else {
+                sent += 1;
+                turn.got.extend(to.iter().map(|t| crate::short_hash(t)));
+                store(state, TURN, turn.json()).await;
+            }
+        }
+    }
+    if failed == 0 {
+        store(state, SENT, week).await;
+        tracing::info!(sent, "weekly digests sent");
+    } else if last {
+        tracing::error!(sent, failed, "weekly digest given up for this week");
+    } else {
+        tracing::warn!(
+            sent,
+            failed,
+            "weekly digest not sent to everyone; will retry"
+        );
+    }
 }
 
 /// SMTP URL and sender for sign-in emails, when email is configured: the
@@ -382,4 +516,44 @@ pub(crate) async fn send_mail(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(name: &str) -> openlens_meta::Project {
+        openlens_meta::Project {
+            id: name.to_lowercase(),
+            name: name.to_owned(),
+            api_key: "pk".into(),
+        }
+    }
+
+    #[test]
+    fn a_project_whose_digest_failed_is_named_in_the_email() {
+        let got = Some((openlens_engine::Digest::default(), "# Shop".to_owned()));
+        let rows = [(project("Shop"), got), (project("Blog"), None)];
+        let (_, md) = letter(&rows, "https://x").unwrap();
+        assert!(md.contains("## Blog") && md.contains("could not be computed"));
+        let (subject, _) = letter(&rows[1..], "https://x").unwrap();
+        assert!(subject.contains("Blog"));
+        assert!(letter(&[], "https://x").is_none());
+    }
+
+    #[test]
+    fn a_week_is_tried_a_few_times_and_never_without_its_mark() {
+        let meta = Meta::in_memory().unwrap();
+        let start = 1_800_000_000;
+        // Every 10 minutes from 7:00 to midnight.
+        let tries = (0..102)
+            .filter(|k| Turn::begin(&meta, "w1", start + k * 600).unwrap().is_some())
+            .count();
+        assert_eq!(tries, TRIES as usize);
+        assert!(Turn::begin(&meta, "w2", start).unwrap().is_some());
+        meta.set_setting(SENT, "w3").unwrap();
+        assert!(Turn::begin(&meta, "w3", start).unwrap().is_none());
+        meta.lose_table_for_tests("settings").unwrap();
+        assert!(Turn::begin(&meta, "w4", start).is_err());
+    }
 }

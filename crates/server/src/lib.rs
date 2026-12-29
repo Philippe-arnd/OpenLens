@@ -684,15 +684,31 @@ pub(crate) fn token_matches(given: &str, expected: &str) -> bool {
     given.len() == expected.len() && bool::from(given.as_bytes().ct_eq(expected.as_bytes()))
 }
 
+/// The environment variable `name`. An empty one counts as not set: a
+/// Compose file passes `X=${X}` empty when nobody set it.
+pub(crate) fn env_var(name: &str) -> Option<String> {
+    given(std::env::var(name).ok())
+}
+
+fn given(v: Option<String>) -> Option<String> {
+    v.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
+}
+
 /// The fixed public base URL of this server (`OPENLENS_PUBLIC_URL`, or
 /// `SERVICE_URL_OPENLENS`), without a trailing slash, when one is set:
 /// what background passes put in the links they write (#575).
-pub(crate) fn fixed_public_url() -> Option<String> {
-    let fixed =
-        std::env::var("OPENLENS_PUBLIC_URL").or_else(|_| std::env::var("SERVICE_URL_OPENLENS"));
-    let fixed = fixed.ok()?;
-    let fixed = fixed.trim().trim_end_matches('/');
-    (!fixed.is_empty()).then(|| fixed.to_owned())
+#[must_use]
+pub fn fixed_public_url() -> Option<String> {
+    first_url([
+        std::env::var("OPENLENS_PUBLIC_URL").ok(),
+        std::env::var("SERVICE_URL_OPENLENS").ok(),
+    ])
+}
+
+/// The first address given, without a trailing slash.
+fn first_url(from: [Option<String>; 2]) -> Option<String> {
+    let url = from.into_iter().find_map(given)?;
+    given(Some(url.trim_end_matches('/').to_owned()))
 }
 
 /// Public base URL of this server as the client sees it: the fixed
@@ -862,6 +878,23 @@ pub(crate) async fn record_release_maps(
 #[doc(hidden)]
 pub async fn alert_tick(state: &AppState, minute: u64) {
     alerts::tick(state, minute).await;
+}
+
+/// Send the weekly digest to `to` through the mail server at `url`, as the
+/// background job does at `now` (tests).
+#[doc(hidden)]
+pub async fn digest_for_tests(
+    state: &AppState,
+    url: &str,
+    to: &[String],
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    let mail = digest::Mail {
+        url: url.to_owned(),
+        to: to.to_vec(),
+        from: to.first().cloned().unwrap_or_default(),
+    };
+    Box::pin(digest::send_week(state, &mail, now)).await;
 }
 
 /// Run the start-up step of #1143 now (tests): whether it is done.
