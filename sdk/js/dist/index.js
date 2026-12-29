@@ -400,16 +400,16 @@ function read(store, now) {
   }
 }
 function park(store, item) {
+  if (bytes(item.body) > PARK_CAP) return;
   const list = read(store, item.at);
   list.push(item);
   let total = list.reduce((n, p) => n + bytes(p.body), 0);
-  while (list.length && total > PARK_CAP) {
-    const old = list.shift();
-    if (old) total -= bytes(old.body);
+  while (total > PARK_CAP) {
+    const i = list.findIndex((p) => /\/r\?/.test(p.url));
+    total -= bytes(list.splice(i < 0 ? 0 : i, 1)[0].body);
   }
   try {
-    if (list.length) store.setItem(KEY, JSON.stringify(list));
-    else store.removeItem(KEY);
+    store.setItem(KEY, JSON.stringify(list));
   } catch {
   }
 }

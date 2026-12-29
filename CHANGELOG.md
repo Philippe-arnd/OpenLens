@@ -335,6 +335,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **Recordings no longer push out the events kept for the next visit** when a page closes with more to send than the browser allows, and a recording that lost a part during a long outage goes on with a new picture.
 - **Server events survive a restart of OpenLens** (D-290): the Node, Python, Go, Ruby and PHP SDKs keep the events of a batch that got no answer, a 429 or a 5xx, and send them again without counting them twice. Up to 5,000 are kept (1,000 in PHP).
 - **One bad value no longer loses a whole batch** of a server SDK: a property that JSON cannot hold (a `BigInt`, a `Decimal`, NaN, a value that contains itself) is converted, or left out and reported, and the other events are sent.
 - **The server SDKs no longer hold a request**: in Python, Ruby and Go a full queue is sent from the background. Forked workers (gunicorn `--preload`, Celery, Puma) send their own events on time.
@@ -512,6 +513,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - Footer links are underlined, so the *Security update available* notice (red) stays distinguishable from the footer text in the dark theme (WCAG 2.2 AA, axe `link-in-text-block`) (#957).
 
 ### Security
+- **Replays mask every attribute they do not know** (D-289): any attribute that is not in the list of the decision is masked unless it holds one short word. Text written directly in a web component's shadow root is masked when it changes too, and a part marked `data-openlens-block` or `data-openlens-mask` stays so inside its shadow roots.
 - **Error texts of the server SDKs no longer name the user**: they give the path and the status, never the query.
 - **Consent holds from the first moment** (D-288): with `consent: "pending"`, the browser SDK writes nothing to the device and asks the server for nothing until the visitor accepts. After a no, `identify` keeps and sends nothing. A no given before `init` counts, and Do Not Track, Global Privacy Control and robots win over a yes.
 - **A no leaves nothing behind**: `setConsent(false)` removes the ids, traits, flags and unsent requests that the SDK kept in the browser. A yes after the page was left starts a new visitor.
