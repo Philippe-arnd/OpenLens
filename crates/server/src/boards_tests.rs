@@ -215,7 +215,11 @@ async fn a_board_that_a_job_asks_for_is_not_watched() {
     crate::goals::hourly(&jobs, &p).await;
     assert!(state.boards.computed() > 0, "it asked for a board");
     assert!(!watched(), "a job is not a reader");
-    crate::goals::hourly(&state, &p).await;
+    // The hourly job reads once a day when there is no goal: ask as the
+    // page does.
+    openlens_engine::commands::goals::evaluate(&state, &p, "UTC")
+        .await
+        .unwrap();
     assert!(watched(), "the same read, for a page");
 }
 
