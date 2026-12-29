@@ -209,8 +209,10 @@ pub(crate) fn assert_whole(board: &serde_json::Value) {
 async fn the_api_gives_the_parts_that_the_board_page_leaves_out() {
     let h = harness();
     let owner = login_cookie(&h).await;
+    // With a session: the releases table counts sessions.
     let batch = serde_json::json!({"key": h.key, "batch": [
-        {"event": "$pageview", "distinct_id": "u1", "properties": {"$pathname": "/", "$release": "1.4.2"}}
+        {"event": "$pageview", "distinct_id": "u1", "session_id": "s1",
+         "properties": {"$pathname": "/", "$release": "1.4.2"}}
     ]});
     let (status, _) = post(&h, "/capture", batch.to_string().into_bytes(), false).await;
     assert_eq!(status, StatusCode::OK);
@@ -276,7 +278,11 @@ async fn a_report_page_computes_no_board_for_its_filter_bar() {
     ] {
         let html = open(page).await;
         assert!(!html.contains("t show that"), "{page} was computed");
-        assert!(html.contains(r#"<option value="1.4.2""#), "{page}: {html}");
+        // A page that is not ready at once shows its content alone, without
+        // the bar (D-073): how fast this machine is decides it.
+        let bar = !html.contains("board-waiting");
+        let offered = html.contains(r#"<option value="1.4.2""#);
+        assert!(offered || !bar, "{page}: {html}");
         assert!(!html.contains(qa), "{page} offers a hidden environment");
         assert_eq!(
             h.state.boards.computed(),
