@@ -30,7 +30,7 @@ export interface Parked {
 const KEY = "openlens_unsent";
 /** Bytes a leaving page may still send, below the browsers' ~64 KB. */
 export const UNLOAD_BUDGET = 60_000;
-/** Most bytes kept for the next visit; the oldest go first. */
+/** Most bytes kept for the next visit. */
 export const PARK_CAP = 256_000;
 /** How long a parked request is worth sending. */
 export const PARK_TTL_MS = 24 * 3600 * 1000;
@@ -53,18 +53,19 @@ function read(store: Store, now: number): Parked[] {
   }
 }
 
-/** Keep `item` for the next visit, within [`PARK_CAP`] bytes. */
+/** Keep `item` for the next visit, within [`PARK_CAP`] bytes: the chunks of
+ * a recording (`/r`) make room for the events, and the oldest go first. */
 export function park(store: Store, item: Parked): void {
+  if (bytes(item.body) > PARK_CAP) return;
   const list = read(store, item.at);
   list.push(item);
   let total = list.reduce((n, p) => n + bytes(p.body), 0);
-  while (list.length && total > PARK_CAP) {
-    const old = list.shift();
-    if (old) total -= bytes(old.body);
+  while (total > PARK_CAP) {
+    const i = list.findIndex((p) => /\/r\?/.test(p.url));
+    total -= bytes(list.splice(i < 0 ? 0 : i, 1)[0]!.body);
   }
   try {
-    if (list.length) store.setItem(KEY, JSON.stringify(list));
-    else store.removeItem(KEY);
+    store.setItem(KEY, JSON.stringify(list));
   } catch {
     // Storage full or blocked: nothing more can be done for this one.
   }

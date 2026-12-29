@@ -80,7 +80,7 @@ function page(opts: { sampled?: () => boolean } = {}) {
     loc,
     recording: () => emit !== undefined,
     /** Something happens on the page. */
-    happens: (n = 1) => emit?.({ type: 3, timestamp: now, data: { source: 3, n } }),
+    happens: (n = 1, chars = 0) => emit?.({ type: 3, timestamp: now, data: { source: 3, n, more: "x".repeat(chars) } }),
     fire: (t: string) => on[t]?.forEach((f) => f()),
     /** The recorder's 10-second tick. */
     async tick() {
@@ -217,6 +217,24 @@ test("a page that goes away hands over the chunks that wait", async () => {
   await p.tick();
   p.fire("pagehide");
   assert.deepEqual(p.left.map((c) => c.seq), [p.sent[0]!.seq]);
+});
+
+test("the chunks handed over leave room for the events, and the others wait", async () => {
+  const p = page();
+  p.server.status = "down";
+  await p.tick();
+  for (let i = 0; i < 8; i++) p.happens(i, 31_000);
+  p.happens(8, 200_000);
+  await p.tick();
+  p.fire("pagehide");
+  const size = p.left.reduce((n, c) => n + JSON.stringify(c).length, 0);
+  assert.ok(size > 90_000 && size <= 128_000, `${size}`);
+  // The page comes back, and the server too: the rest is sent, once.
+  p.server.status = 200;
+  const before = p.sent.length;
+  for (let i = 0; i < 3; i++) await p.tick();
+  const all = [...p.left, ...p.sent.slice(before)].flatMap((c) => c.events).filter((e) => e.type === 3);
+  assert.deepEqual(all.map((e) => (e.data as { n: number }).n).sort(), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
 test("without consent nothing is recorded or sent; given again, it starts from a fresh picture", async () => {

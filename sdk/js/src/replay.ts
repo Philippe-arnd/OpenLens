@@ -83,6 +83,9 @@ const BUFFER_CHARS = 1_000_000;
 const RETRIES = 6;
 /** Most characters of chunks waiting to be sent again. */
 const UNSENT_CHARS = 1_000_000;
+/** Most of them handed over as the page goes away: half of what the core
+ * SDK keeps for the next visit, so its events keep their place there. */
+const LEAVING_CHARS = 128_000;
 /** What counts as input. */
 const INPUTS = ["mousemove", "mousedown", "pointerdown", "keydown", "wheel", "scroll", "touchstart"];
 
@@ -123,7 +126,7 @@ export function start(b: Bridge, rr: Recorder = record): void {
     }
   };
 
-  // Chunks to send again, oldest first, with the tries each has left.
+  // Chunks to send again, with the tries each has left.
   let unsent: { body: string; left: number }[] = [];
   const hold = (body: string, left: number) => {
     if (!left || !b.allowed()) return;
@@ -330,9 +333,15 @@ export function start(b: Bridge, rr: Recorder = record): void {
     flush(true);
     // The last chance of the chunks that wait: what does not fit the
     // budget is parked for the next visit.
-    if (!b.unload || !b.allowed()) return;
-    for (const u of unsent) b.unload(url, u.body);
-    unsent = [];
+    const { unload } = b;
+    if (!unload || !b.allowed()) return;
+    let room = LEAVING_CHARS;
+    unsent = unsent.filter(({ body }) => {
+      if (body.length > room) return true;
+      room -= body.length;
+      unload(url, body);
+      return false;
+    });
   });
 }
 
