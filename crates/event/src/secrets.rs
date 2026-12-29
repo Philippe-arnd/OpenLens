@@ -123,7 +123,7 @@ pub fn mask(text: &str) -> Cow<'_, str> {
         let (found, next) = if is_word(b[i]) {
             let end = run(b, i, is_word);
             (in_word(b, i, end), end)
-        } else if b[i] == b':' {
+        } else if b[i] == b'/' {
             (address_password(b, i), i + 1)
         } else {
             (None, i + 1)
@@ -428,12 +428,13 @@ fn before_position(b: &[u8], start: usize, stop: usize) -> usize {
     number(stop).and_then(number).unwrap_or(stop)
 }
 
-/// The password of `scheme://user:password@host`, from the colon of `://`.
-fn address_password(b: &[u8], colon: usize) -> Span {
-    if b.get(colon..colon + 3)? != b"://" {
+/// The password of `scheme://user:password@host`, or without the scheme, from
+/// the second slash. An encoder may write each slash `\/`.
+fn address_password(b: &[u8], slash: usize) -> Span {
+    if b[..slash].iter().rfind(|c| **c != b'\\') != Some(&b'/') {
         return None;
     }
-    let from = colon + 3;
+    let from = slash + 1;
     let stop = run(b, from, |c| {
         !c.is_ascii_whitespace() && !matches!(c, b'/' | b'?' | b'#' | b'"' | b'\'' | b'<' | b'>')
     });

@@ -4,6 +4,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+<!-- 0.21 -->
+
+### Changed
+- **Addresses are kept down to their host and their path** (D-365). In a recording, an address keeps after `#` only one short word, such as the name of an icon, or the time of a video. In an error, this now covers any address with a scheme (`wss://`, `webpack://`) and a path that goes on with a named value (`/users?mail=…`). Errors stored before stay in the same group as the new ones. A ticket made on an error whose message holds such an address may have to be made again.
+
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.
   - In the anonymous mode the browser keeps nothing, no session is recorded, and `identify` sends no id and no trait: only that somebody is signed in. What an older version kept in the browser is removed.

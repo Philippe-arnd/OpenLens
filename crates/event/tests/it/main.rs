@@ -603,7 +603,7 @@ fn secrets_in_an_error_are_masked() {
     let body = "a1B2c3D4e5F6g7H8i9J0k1L2";
     let jwt = format!("eyJ{body}.eyJ{body}.{body}");
     let pem = |label: &str| format!("-----{label} RSA PRIVATE KEY-----");
-    let cases: [(&str, String, &str); 17] = [
+    let cases: [(&str, String, &str); 19] = [
         ("401 for Bearer ", body.into(), " on /me"),
         ("sent Basic ", "YTpi".into(), ""),
         ("bad session ", jwt, "."),
@@ -614,6 +614,12 @@ fn secrets_in_an_error_are_masked() {
             "cannot reach postgres://app:",
             "p@ss:w0rd".into(),
             "@db:5432/app",
+        ),
+        ("cannot load //app:", "p@ss:w0rd".into(), "@db.test/app"),
+        (
+            "{\"url\":\"https:\\/\\/app:",
+            "w0rd".into(),
+            "@db.test\\/app\"}",
         ),
         ("login password=", "hunter2".into(), "&next=/home"),
         ("DB_PASSWORD: ", "Hunter2!".into(), ", retrying"),
@@ -693,6 +699,19 @@ fn the_addresses_of_an_error_lose_their_query() {
             "(see http://a.example/). né ?",
         ),
         ("https://a.example/n?id=é", "https://a.example/n"),
+        (
+            "wss://a.example/live?id=marie: closed",
+            "wss://a.example/live: closed",
+        ),
+        (
+            "at setup (webpack:///./src/App.vue?3f2e:12:5)",
+            "at setup (webpack:///./src/App.vue:12:5)",
+        ),
+        (
+            "GET /api/users?mail=marie&n=1 failed, see (../b?c[]=d#e).",
+            "GET /api/users failed, see (../b).",
+        ),
+        ("/reset#code=marie:3:4", "/reset:3:4"),
         // Too many digits for a column.
         ("https://a.example/n?at=1:0612345678", "https://a.example/n"),
     ];
@@ -707,7 +726,21 @@ fn the_addresses_of_an_error_lose_their_query() {
             std::borrow::Cow::Borrowed(_)
         ));
     }
+    // A sentence, a condition and the name of a method are no address.
+    for text in [
+        "and/or? yes",
+        "a/b?c==d:e",
+        "a/b?c=>d",
+        "app/user.rb#name= failed",
+        "why?x=1",
+        "1://a?b",
+    ] {
+        assert_eq!(openlens_event::address::without_queries(text), text);
+    }
     for cut in [
+        "?",
+        "/?a=",
+        "é/?é=é",
         "http://",
         "https://?",
         "http://?:1",
