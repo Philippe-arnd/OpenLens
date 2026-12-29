@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use arrow::array::RecordBatch;
 use arrow::datatypes::SchemaRef;
-use datafusion::execution::FunctionRegistry;
 use datafusion::prelude::SessionContext;
 
 use crate::{QueryEngine, QueryError, offload};
@@ -151,13 +150,11 @@ pub const SAMPLE_WEIGHT: &str = "CASE WHEN strpos(properties, '\"$sample\":') > 
 /// merged one, for [`session_day_sql`] only.
 const STORED: &str = "events_with_stored_id";
 
-/// Register [`STORED`] on `ctx`, whose `events` merges people when
-/// `person_of` is there.
+/// Register [`STORED`] on `ctx`.
 async fn register_stored(ctx: &SessionContext) -> Result<(), QueryError> {
     let storage = |e: datafusion::error::DataFusionError| QueryError::Storage(e.to_string());
-    let merge = ctx.udf("person_of").is_ok();
     let view = ctx
-        .sql(&crate::view_sql(merge, Some("r.distinct_id AS stored_id")))
+        .sql(&crate::view_sql(true, Some("r.distinct_id AS stored_id")))
         .await
         .map_err(storage)?
         .into_view();
