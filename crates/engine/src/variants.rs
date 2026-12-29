@@ -11,13 +11,13 @@ pub struct VariantRow {
     /// visitors (#1170, D-195).
     pub all_visitors: i64,
     /// Share of them reaching a success event (any feature use without
-    /// success events).
+    /// success events) since they got it.
     pub value_rate: f64,
-    /// Share of their sessions with an error.
+    /// Share of their sessions with an error, since they got it.
     pub error_rate: f64,
     /// Visitors who reached value.
     pub reached: i64,
-    /// Their sessions.
+    /// Their sessions since they got it.
     pub sessions: i64,
     /// The arm the others are compared with (#279): `control` when there
     /// is one, else the flag's first variant.
@@ -90,7 +90,9 @@ pub fn compare_variants(rows: &mut [VariantRow], order: &[String]) {
     }
 }
 
-/// The arms of a flag with variants, last 30 days, from `$variants`.
+/// The arms of a flag with variants, last 30 days, from `$variants`. A
+/// person counts from their first event with the variant: what they did
+/// before owes nothing to it (D-280).
 pub async fn variant_readout(
     q: &QueryEngine,
     project: &str,
@@ -130,15 +132,16 @@ pub async fn variant_readout(
         )
     };
     let sql = format!(
-        "WITH v AS (SELECT distinct_id, min(variant) AS variant FROM \
-           (SELECT distinct_id, regexp_match(properties, '\"\\$variants\":\"(?:[^\"]*,)?{flag}=([a-z0-9_-]+)')[1] AS variant FROM {src} WHERE {w} AND {NOT_SERVER}) \
+        "WITH v AS (SELECT distinct_id, min(variant) AS variant, min(timestamp) AS since FROM \
+           (SELECT distinct_id, timestamp, regexp_match(properties, '\"\\$variants\":\"(?:[^\"]*,)?{flag}=([a-z0-9_-]+)')[1] AS variant FROM {src} WHERE {w} AND {NOT_SERVER}) \
            WHERE variant IS NOT NULL GROUP BY distinct_id), \
-         e AS (SELECT distinct_id, session_id, event, feature FROM {src} WHERE {w}) \
+         e AS (SELECT distinct_id, session_id, event, feature, timestamp FROM {src} WHERE {w}) \
          SELECT v.variant, count(DISTINCT v.distinct_id) AS visitors, \
                 count(DISTINCT CASE WHEN {ok} THEN e.distinct_id END) AS reached, \
                 count(DISTINCT e.session_id) AS sessions, \
                 count(DISTINCT CASE WHEN e.event = '$error' THEN e.session_id END) AS err \
-         FROM v JOIN e ON v.distinct_id = e.distinct_id GROUP BY v.variant ORDER BY v.variant"
+         FROM v JOIN e ON v.distinct_id = e.distinct_id AND e.timestamp >= v.since \
+         GROUP BY v.variant ORDER BY v.variant"
     );
     let mut rows: Vec<VariantRow> = q
         .sql(project, &sql)

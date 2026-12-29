@@ -157,7 +157,7 @@ pub fn flag_edit(
                             }
                         } }
                     } }
-                    p.muted.small { "An arm counts everyone who got it, logged in or not. Reached value: a success event of the feature map (any feature use when none is declared). Each arm is compared with the baseline (" code { "control" } ", else the first variant) with a two-proportion test: the difference in points, its 95% interval and its p. Each p is for one arm alone: with several arms, one low p comes more easily by chance." }
+                    p.muted.small { "An arm counts everyone who got it, logged in or not, from their first event with it. Reached value: a success event of the feature map (any feature use when none is declared). Each arm is compared with the baseline (" code { "control" } ", else the first variant) with a two-proportion test: the difference in points, its 95% interval and its p. Each p is for one arm alone: with several arms, one low p comes more easily by chance." }
                 }
             }
             @if !new {

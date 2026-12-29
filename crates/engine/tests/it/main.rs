@@ -71,6 +71,7 @@ mod uptime_one_definition;
 mod uptime_views;
 mod use_shape;
 mod users_rule;
+mod variants;
 mod visitors;
 mod vitals;
 
