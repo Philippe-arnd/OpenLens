@@ -330,15 +330,27 @@ type Row = (
     Option<(openlens_engine::Digest, String)>,
 );
 
+/// The active users of `digests`, for a subject: of the week, or of a day of
+/// it with anonymous users (D-322). Nothing when some projects count one and
+/// some the other: their sum is neither.
+fn active(digests: &[&openlens_engine::Digest]) -> String {
+    let users: i64 = digests.iter().map(|d| d.users.now).sum();
+    let daily = digests.iter().filter(|d| d.population.is_some()).count();
+    match daily {
+        0 => format!(" ({users} active users)"),
+        n if n == digests.len() => format!(" ({users} active users a day)"),
+        _ => String::new(),
+    }
+}
+
 /// The subject and body of the week's email; none without a project. A
 /// project whose digest could not be computed is named.
 fn letter(rows: &[Row], base: &str) -> Option<(String, String)> {
     match rows {
         [] => None,
-        [(p, Some((d, md)))] => Some((
-            format!("{}: your week ({} active users)", p.name, d.users.now),
-            md.clone(),
-        )),
+        [(p, Some((d, md)))] => {
+            Some((format!("{}: your week{}", p.name, active(&[d])), md.clone()))
+        }
         [(p, None)] => Some((
             format!("{}: your week could not be computed", p.name),
             format!(
@@ -366,15 +378,11 @@ fn letter(rows: &[Row], base: &str) -> Option<(String, String)> {
                 })
                 .collect();
             let md = openlens_engine::digests_markdown(&format!("{base}/portfolio"), &sections);
-            let users: i64 = many
+            let read: Vec<&openlens_engine::Digest> = many
                 .iter()
-                .filter_map(|(_, got)| got.as_ref())
-                .map(|(d, _)| d.users.now)
-                .sum();
-            let subject = format!(
-                "Your week across {} projects ({users} active users)",
-                many.len()
-            );
+                .filter_map(|(_, got)| got.as_ref().map(|(d, _)| d))
+                .collect();
+            let subject = format!("Your week across {} projects{}", many.len(), active(&read));
             Some((subject, md))
         }
     }
@@ -539,6 +547,37 @@ mod tests {
         let (subject, _) = letter(&rows[1..], "https://x").unwrap();
         assert!(subject.contains("Blog"));
         assert!(letter(&[], "https://x").is_none());
+    }
+
+    /// With anonymous users, the number of the week is one of a day (D-322):
+    /// the subject says it, as the text does.
+    #[test]
+    fn the_subject_says_whether_its_users_are_those_of_a_day() {
+        let shop = |daily: bool| {
+            let mut d = openlens_engine::Digest::default();
+            d.users.now = 7;
+            d.population = daily.then(|| openlens_engine::population::Population {
+                people: Some(0),
+                share_of_daily_users: None,
+                note: String::new(),
+            });
+            (project("Shop"), Some((d, String::new())))
+        };
+        let subject = |rows: &[Row]| letter(rows, "https://x").unwrap().0;
+        assert_eq!(subject(&[shop(false)]), "Shop: your week (7 active users)");
+        assert_eq!(
+            subject(&[shop(true)]),
+            "Shop: your week (7 active users a day)"
+        );
+        assert_eq!(
+            subject(&[shop(true), shop(true)]),
+            "Your week across 2 projects (14 active users a day)"
+        );
+        assert_eq!(
+            subject(&[shop(true), shop(false)]),
+            "Your week across 2 projects",
+            "no sum of a day and a week"
+        );
     }
 
     #[test]
