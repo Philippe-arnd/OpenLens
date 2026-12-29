@@ -565,3 +565,41 @@ fn an_old_search_loses_its_text_and_keeps_its_count() {
     let kept = props.iter().filter(|p| p.contains("export to pdf")).count();
     assert_eq!(kept, 1, "{props:?}");
 }
+
+/// A day that cannot be read is said, and the other days are trimmed all the
+/// same, whichever comes first in the folder.
+#[test]
+fn a_damaged_day_does_not_keep_the_others_from_being_trimmed() {
+    use openlens_storage::rollup;
+    for damaged in 0..3 {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let now = Utc::now();
+        let days = [100, 101, 102].map(|n| now - Duration::days(n));
+        let (mut w, _) = Writer::open(root, FlushPolicy::default()).unwrap();
+        for t in days {
+            for name in ["$click", "$feedback"] {
+                let mut e = ev("p", t);
+                e.event = name.into();
+                e.properties = r#"{"$text":"typed"}"#.into();
+                w.append(&[e]).unwrap();
+            }
+        }
+        w.flush().unwrap();
+        let tables = rollup::tables()
+            .map(|(name, schema)| (name, arrow::array::RecordBatch::new_empty(schema)));
+        for t in days {
+            let before = rollup::erasures(root, "p");
+            assert!(rollup::write(root, "p", t.date_naive(), before, &tables).unwrap());
+        }
+        let day = days[damaged].format("date=%Y-%m-%d").to_string();
+        let day = openlens_storage::project_dir(root, "p").unwrap().join(day);
+        for f in std::fs::read_dir(&day).unwrap() {
+            std::fs::write(f.unwrap().path(), "no table").unwrap();
+        }
+        assert!(openlens_storage::trim_clicks(root, "p", now).is_err());
+        assert!(openlens_storage::trim_feedback(root, "p", now).is_err());
+        std::fs::remove_dir_all(&day).unwrap();
+        assert_eq!(all_properties(root), ["{}"; 4], "day {damaged} is damaged");
+    }
+}

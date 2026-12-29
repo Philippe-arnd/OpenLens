@@ -641,15 +641,15 @@ const TRIMMED: &str = ".clicks-trimmed";
 
 /// Drop the label and position of `$click` events older than
 /// [`CLICK_DETAIL_DAYS`], once the day has its rollups. Returns the clicks
-/// trimmed. A day is read again only when its files changed. Same
-/// preconditions as [`erase`].
+/// trimmed. A day is read again only when its files changed, and one that
+/// fails does not keep the others from it. Same preconditions as [`erase`].
 pub fn trim_clicks(root: &Path, project: &str, now: DateTime<Utc>) -> Result<usize> {
     let pdir = project_dir(root, project)?;
     if !pdir.is_dir() {
         return Ok(0);
     }
     let cutoff = (now - chrono::Duration::days(CLICK_DETAIL_DAYS)).date_naive();
-    let mut total = 0;
+    let (mut total, mut failed) = (0, None);
     for entry in fs::read_dir(&pdir)? {
         let date = entry?.path();
         let Some(day) = date
@@ -672,13 +672,20 @@ pub fn trim_clicks(root: &Path, project: &str, now: DateTime<Utc>) -> Result<usi
             names.sort();
             Ok(names.join("\n"))
         };
-        if fs::read_to_string(date.join(TRIMMED)).ok() == Some(listing()?) {
-            continue;
+        let trim = || -> Result<usize> {
+            if fs::read_to_string(date.join(TRIMMED)).ok() == Some(listing()?) {
+                return Ok(0);
+            }
+            let trimmed = rewrite_day(&date, &mut trim_batch)?;
+            fs::write(date.join(TRIMMED), listing()?)?;
+            Ok(trimmed)
+        };
+        match trim() {
+            Ok(n) => total += n,
+            Err(err) => failed = failed.or(Some(err)),
         }
-        total += rewrite_day(&date, &mut trim_batch)?;
-        fs::write(date.join(TRIMMED), listing()?)?;
     }
-    Ok(total)
+    failed.map_or(Ok(total), Err)
 }
 
 /// `batch` with the click detail removed from `$click` properties.
