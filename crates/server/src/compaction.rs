@@ -39,12 +39,14 @@ fn one(state: &AppState, id: &str) {
     stored_urls::clean(state, id);
     // Compaction, erasure and retention below rewrite files.
     state.boards.bump(id);
-    match openlens_storage::compact_days(&state.data_dir, id, now) {
-        Ok(days) => state.boards.closed().days_changed(id, days),
-        Err(err) => tracing::warn!(project = id, %err, "compaction failed"),
+    let (days, done) = openlens_storage::compact_days(&state.data_dir, id, now);
+    state.boards.closed().days_changed(id, days);
+    if let Err(err) = done {
+        tracing::warn!(project = id, %err, "compaction failed");
     }
     // People forgotten lately: rewritten out again, in case a restore or a
-    // late flush brought rows back (#230).
+    // late flush brought rows back (#230), or the first time stopped before
+    // their recordings.
     let recent = state
         .meta
         .forgotten_since(id, now.timestamp() - 2 * 86400)
@@ -55,6 +57,9 @@ fn one(state: &AppState, id: &str) {
         let before = rollup::generation();
         if let Err(err) = openlens_storage::erase(&state.data_dir, id, &ids) {
             tracing::warn!(project = id, %err, "erasure re-apply failed");
+        }
+        if let Err(err) = openlens_replay::erase(&state.data_dir, id, &ids) {
+            tracing::warn!(project = id, %err, "erasure of recordings re-apply failed");
         }
         if rollup::generation() != before {
             privacy::erased(state, id);
@@ -98,6 +103,27 @@ mod tests {
             done.borrow_mut().push(id.to_owned());
         });
         assert_eq!(done.into_inner(), ["a", "c"]);
+    }
+
+    /// An erasure that stopped before the recordings has erased the events:
+    /// the page of the person is gone, so nobody can ask for it again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_recordings_of_a_forgotten_person_go_with_the_next_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let day = "2026-03-17".parse().unwrap();
+        let (state, project) = crate::jobs_tests::server_with(dir.path(), &[day]).await;
+        let now = chrono::Utc::now();
+        let chunk = serde_json::value::RawValue::from_string("[]".into()).unwrap();
+        for who in ["ann", "bob"] {
+            openlens_replay::append(dir.path(), &project, who, who, 0, &chunk, now).unwrap();
+        }
+        state.meta.forget(&project, &["ann".to_owned()]).unwrap();
+        let (st, id) = (state.clone(), project.clone());
+        tokio::task::spawn_blocking(move || super::one(&st, &id))
+            .await
+            .unwrap();
+        assert!(!openlens_replay::exists(dir.path(), &project, "ann"));
+        assert!(openlens_replay::exists(dir.path(), &project, "bob"));
     }
 
     /// A day that cannot be read stops an erasure half-way: what was counted

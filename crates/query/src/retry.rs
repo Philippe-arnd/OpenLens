@@ -10,9 +10,10 @@
 //! A daily table made again keeps its name. A query that listed it before
 //! reads the new file with the size and the footer of the old one, and
 //! fails with an error that does not say so. Any error counts then, once a
-//! table was written since the query started ([`replacing`]). No table is
-//! written while the query runs again: after a change of the feature map,
-//! hundreds are made one after the other, and it could lose another one.
+//! table was written since the query started ([`replacing`]), or rewritten
+//! without someone. No table is written while the query runs again: after a
+//! change of the feature map, hundreds are made one after the other, and it
+//! could lose another one.
 //!
 //! A board runs some forty queries, several at a time, in one memory pool
 //! (D-033, D-051). A step of a query gets an equal share of the pool, which
@@ -119,6 +120,25 @@ impl Second {
     }
 }
 
+/// How often a daily table was replaced so far: by a pass or an import, and
+/// by an erasure or the retention, which take rows out of old ones.
+fn replaced_so_far() -> (usize, u64) {
+    let erased = openlens_storage::rollup::generation();
+    (WRITTEN.load(Ordering::SeqCst), erased)
+}
+
+/// Whether `e` is about the text of the query, which DataFusion refuses
+/// before it opens a file.
+fn of_the_text(e: &QueryError) -> bool {
+    const ABOUT: [&str; 4] = [
+        "SQL error: ",
+        "Error during planning: ",
+        "Schema error: ",
+        "This feature is not implemented: ",
+    ];
+    matches!(e, QueryError::Rejected(m) if ABOUT.iter().any(|a| m.starts_with(a)))
+}
+
 /// Whether `e` says a listed Parquet file was gone when it was opened.
 pub(crate) fn segment_gone(e: &QueryError) -> bool {
     match e {
@@ -138,11 +158,14 @@ where
     F: FnMut(bool) -> Fut,
     Fut: Future<Output = Result<T, QueryError>>,
 {
-    let written = WRITTEN.load(Ordering::SeqCst);
+    let before = replaced_so_far();
     let (mut replaced, mut starved, mut alone) = (false, false, false);
     // Held until the end: by a query that lost a file, so that no daily
-    // table is written, and by a free-form one that ran out of memory.
-    let (mut _no_table, mut _turn) = (None, None);
+    // table is written, and by a free-form one that ran out of memory. The
+    // turn is always taken first. In the other order, one could wait for the
+    // turn of another that waits for a table to be written, which waits for
+    // the first one.
+    let (mut no_table, mut _turn) = (None, None);
     loop {
         let (r, crowded) = {
             let _running = Running::start();
@@ -152,13 +175,18 @@ where
         };
         match r {
             Err(e @ (QueryError::Rejected(_) | QueryError::Storage(_))) if !replaced => {
+                // An import can write for minutes: whoever mistyped a query
+                // does not wait for it.
+                if of_the_text(&e) && replaced_so_far() == before {
+                    return Err(e);
+                }
                 // Taken once the table being written, if any, is there.
-                let no_table = TABLES.read().await;
-                if !segment_gone(&e) && WRITTEN.load(Ordering::SeqCst) == written {
+                let held = TABLES.read().await;
+                if !segment_gone(&e) && replaced_so_far() == before {
                     return Err(e);
                 }
                 tracing::debug!(%e, "a file was replaced during the query; running it again");
-                _no_table = Some(no_table);
+                no_table = Some(held);
                 replaced = true;
             }
             Err(QueryError::TooBig) if !starved && second.gets_more(crowded) => {
@@ -167,8 +195,12 @@ where
                     tracing::info!(
                         "a query ran out of memory beside others; running it again after them"
                     );
+                    let held = no_table.take().is_some();
                     _turn = RETRY.acquire().await.ok();
                     calm().await;
+                    if held {
+                        no_table = Some(TABLES.read().await);
+                    }
                 } else {
                     tracing::info!("a query ran out of memory; running it again alone");
                     alone = true;
@@ -246,6 +278,109 @@ mod tests {
         .await;
         assert_eq!(r.unwrap(), 7);
         assert_eq!(calls, 2);
+
+        // Or an erasure, which rewrites old tables: this one stops at once,
+        // and counts all the same.
+        let mut calls = 0;
+        let r = once_more(Second::AfterOthers, |_| {
+            calls += 1;
+            let first = calls == 1;
+            async move {
+                if first {
+                    let (root, ids) = (std::path::Path::new(""), ["bob".to_owned()].into());
+                    assert!(openlens_storage::erase(root, "not a project", &ids).is_err());
+                    Err(QueryError::Rejected("Corrupt footer".into()))
+                } else {
+                    Ok(7)
+                }
+            }
+        })
+        .await;
+        assert_eq!(r.unwrap(), 7);
+        assert_eq!(calls, 2);
+    }
+
+    /// A mistake in the query is told at once, also while a table is being
+    /// written or an import stores its events. Any other error waits: the
+    /// table may be the reason.
+    #[tokio::test]
+    async fn a_mistake_in_the_query_does_not_wait_for_a_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let q = crate::QueryEngine::new(dir.path(), crate::Limits::default());
+        let writing = TABLES.write().await;
+        for sql in [
+            "SELCT 1",
+            "SELECT count(*) FROM nowhere",
+            "SELECT sesion_id FROM events",
+        ] {
+            let told = tokio::time::timeout(CALM, q.sql("p", sql)).await;
+            assert!(matches!(told, Ok(Err(QueryError::Rejected(_)))), "{sql}");
+        }
+        let footer = || {
+            once_more(Second::AfterOthers, |_| async {
+                Err::<i32, _>(QueryError::Rejected("Corrupt footer".into()))
+            })
+        };
+        let soon = Duration::from_millis(200);
+        assert!(tokio::time::timeout(soon, footer()).await.is_err());
+        drop(writing);
+        assert!(footer().await.is_err());
+    }
+
+    /// Two free-form queries that each lose a file and run out of memory, in
+    /// opposite orders, with a table waiting to be written: none of the three
+    /// waits for the others for ever.
+    #[tokio::test]
+    async fn queries_that_run_again_for_both_reasons_do_not_block_each_other() {
+        // Another query beside them, so that more memory can be had.
+        let other = Running::start();
+        let (go, wait) = tokio::sync::oneshot::channel::<()>();
+        fn gone() -> Result<i32, QueryError> {
+            Err(QueryError::Storage(GONE.into()))
+        }
+        let mut wait = Some(wait);
+        let mut runs = 0;
+        // Loses a file, then runs out of memory once told to.
+        let file_first = tokio::spawn(once_more(Second::AfterOthers, move |_| {
+            runs += 1;
+            let (run, wait) = (runs, (runs == 2).then(|| wait.take()).flatten());
+            async move {
+                if let Some(wait) = wait {
+                    let _ = wait.await;
+                }
+                match run {
+                    1 => gone(),
+                    2 => Err(QueryError::TooBig),
+                    _ => Ok(run),
+                }
+            }
+        }));
+        let mut runs = 0;
+        // Runs out of memory, then loses a file.
+        let memory_first = tokio::spawn(once_more(Second::AfterOthers, move |_| {
+            runs += 1;
+            let run = runs;
+            async move {
+                match run {
+                    1 => Err(QueryError::TooBig),
+                    2 => gone(),
+                    _ => Ok(run),
+                }
+            }
+        }));
+        let pause = || tokio::time::sleep(Duration::from_millis(100));
+        pause().await;
+        let table = tokio::task::spawn_blocking(|| replacing(|| ()));
+        pause().await;
+        go.send(()).unwrap();
+        pause().await;
+        drop(other);
+        let all = async {
+            assert_eq!(file_first.await.unwrap().unwrap(), 3);
+            assert_eq!(memory_first.await.unwrap().unwrap(), 3);
+            table.await.unwrap();
+        };
+        tokio::time::timeout(CALM * 3, all).await.unwrap();
     }
 
     /// D-071: out of memory while another query ran, the query runs again

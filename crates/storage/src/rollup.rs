@@ -43,7 +43,8 @@ pub const BUCKET_MINUTES: i64 = 15;
 pub const GRACE_DAYS: i64 = 1;
 
 /// Changes each time stored events are erased, so a rollup computed
-/// before an erasure is not written after it.
+/// before an erasure is not written after it, and each time a table is
+/// replaced without someone's rows ([`replace`]).
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// The current erasure generation (see [`write`]).
@@ -401,11 +402,19 @@ const LAST_CALL_DAYS: i64 = 7;
 /// columns), in the order to do them: the newest first, since the board
 /// shows those (D-271). The days about to lose their events go before them,
 /// oldest first: after that, nothing can roll them up any more (D-026).
+///
+/// A day past the retention keeps the tables it has, as in [`outdated`]. Its
+/// `session_day` lacks columns ([`forget_starts`]), and an event that comes
+/// that late brings its directory back: made again, the table would count
+/// that event alone.
 pub fn missing(root: &Path, project: &str, now: DateTime<Utc>) -> Result<Vec<NaiveDate>> {
+    let first = |days| (now - chrono::Duration::days(days)).date_naive();
+    let (oldest, safe) = (
+        first(EVENT_RETENTION_DAYS),
+        first(EVENT_RETENTION_DAYS - LAST_CALL_DAYS),
+    );
     let mut days = closed_days(root, project, now)?;
-    days.retain(|day| !lacking(root, project, *day).is_empty());
-    let kept = chrono::Duration::days(EVENT_RETENTION_DAYS - LAST_CALL_DAYS);
-    let safe = (now - kept).date_naive();
+    days.retain(|day| *day >= oldest && !lacking(root, project, *day).is_empty());
     let about_to_go = days.partition_point(|day| *day < safe);
     days[about_to_go..].reverse();
     Ok(days)
@@ -488,7 +497,7 @@ pub(crate) fn erase(root: &Path, project: &str, ids: &HashSet<String>) -> Result
             sync_dir(&dir)?;
         } else {
             for (name, batch) in trimmed {
-                write_parquet_as(&day, name, &batch)?;
+                replace(&day, name, &batch)?;
             }
         }
     }
@@ -544,8 +553,19 @@ fn without_starts(day: &Path) -> Result<bool> {
     }
     let schema = Arc::new(schema.project(&kept)?);
     let batch = arrow::compute::concat_batches(&schema, &batches)?;
-    write_parquet_as(day, "session_day", &batch)?;
+    replace(day, "session_day", &batch)?;
     Ok(true)
+}
+
+/// Write the table `name` of a day's directory over the one that queries may
+/// be reading. One of them then reads the new file with the size of the old
+/// one, and fails. The generation moves before and after, so that a query
+/// that started with the old table knows why, and runs again.
+fn replace(day: &Path, name: &str, batch: &RecordBatch) -> Result<()> {
+    bump();
+    let done = write_parquet_as(day, name, batch);
+    bump();
+    done.map(|_| ())
 }
 
 /// The columns that hold someone's id: whom a row counts for and, in
@@ -648,6 +668,22 @@ mod tests {
         assert_eq!(missing(dir.path(), "p", now).unwrap(), order);
     }
 
+    /// The counts of a day stay when its events go, without how its sessions
+    /// started. One event that comes years late must not have them made again
+    /// from itself alone.
+    #[test]
+    fn a_day_past_the_retention_keeps_the_counts_it_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let now: DateTime<Utc> = "2026-03-20T12:00:00Z".parse().unwrap();
+        let old = now.date_naive() - chrono::Duration::days(EVENT_RETENTION_DAYS + 10);
+        assert!(write(root, "p", old, generation(), &all(None)).unwrap());
+        assert_eq!(forget_starts(root, "p", now.date_naive()).unwrap(), 1);
+        assert_eq!(lacking(root, "p", old), ["session_day"]);
+        fs::create_dir_all(root.join(format!("events/project=p/date={old}"))).unwrap();
+        assert!(missing(root, "p", now).unwrap().is_empty());
+    }
+
     #[test]
     fn erasing_rebuilds_stored_days_and_trims_older_ones() {
         use arrow::array::{Int64Array, TimestampMicrosecondArray};
@@ -680,7 +716,9 @@ mod tests {
             assert!(write(root, "p", day(d), generation(), &tables).unwrap());
         }
         let ids: HashSet<String> = ["bob".to_owned()].into();
+        let before = generation();
         assert_eq!(erase(root, "p", &ids).unwrap(), 2);
+        assert_ne!(generation(), before, "a query may have read the old table");
         assert!(!has(root, "p", day("2026-01-02")).unwrap());
         let old = rollups_dir(root, "p")
             .unwrap()

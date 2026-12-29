@@ -112,3 +112,41 @@ fn only_the_hosts_events_in_the_window_move_and_the_rollup_is_redone() {
     let again = openlens_storage::relabel::relabel(root, "p", from, to, &target, false).unwrap();
     assert!(again.is_empty(), "{again:?}");
 }
+
+/// A file that cannot be read stops the move. The daily tables go before the
+/// events of their day move: once these say the new environment, the next
+/// try finds nothing to move in them, and would keep the tables.
+#[test]
+fn a_move_that_stops_leaves_no_table_with_the_old_environment() {
+    use openlens_storage::rollup;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let now = Utc::now();
+    let (day, at) = (
+        (now - Duration::days(3)).date_naive(),
+        now - Duration::days(3),
+    );
+    let (mut w, _) = Writer::open(root, FlushPolicy::default()).unwrap();
+    // The files are read in no known order: some of them come before the one
+    // that cannot be read, unless it is the first.
+    for _ in 0..8 {
+        w.append(&[ev("p", at)]).unwrap();
+        w.flush().unwrap();
+    }
+    let events = openlens_storage::project_dir(root, "p").unwrap();
+    let bad = events.join(format!("date={day}/bad.parquet"));
+    std::fs::write(&bad, "not a table").unwrap();
+    let made = rollup::write(root, "p", day, rollup::generation(), &rollup::empty());
+    assert!(made.unwrap());
+    let to_staging = |_: Option<&str>, _: &str| Some("staging".to_owned());
+    let relabel = || openlens_storage::relabel::relabel(root, "p", day, day, &to_staging, false);
+    let before = rollup::generation();
+    assert!(relabel().is_err());
+    std::fs::remove_file(&bad).unwrap();
+    let moved = stored(root).iter().any(|(_, _, env)| env == "staging");
+    assert_eq!(rollup::has(root, "p", day).unwrap(), !moved);
+    assert_eq!(rollup::generation() != before, moved);
+    relabel().unwrap();
+    assert!(stored(root).iter().all(|(_, _, env)| env == "staging"));
+    assert!(!rollup::has(root, "p", day).unwrap());
+}

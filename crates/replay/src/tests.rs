@@ -129,6 +129,36 @@ fn prune_keeps_recent_recordings_only() {
     assert_eq!(prune(d.path(), "nobody", later).unwrap(), 0);
 }
 
+/// Several folders of each kind: their order is the filesystem's.
+#[cfg(unix)]
+#[test]
+fn a_recording_that_cannot_be_read_does_not_keep_the_others() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("replay/project=p");
+    let locked = |mode: u32| {
+        for n in 0..5 {
+            let mode = fs::Permissions::from_mode(mode);
+            fs::set_permissions(dir.join(format!("locked-{n}")), mode).unwrap();
+        }
+    };
+    for n in 0..5 {
+        for session in [format!("locked-{n}"), format!("old-{n}")] {
+            append(d.path(), "p", &session, "u", 0, &raw("[]"), Utc::now()).unwrap();
+        }
+    }
+    locked(0o000);
+    // The root user reads them all the same.
+    let unreadable = fs::read_dir(dir.join("locked-0")).is_err();
+    let later = Utc::now() + chrono::Duration::days(RETENTION_DAYS + 1);
+    let pruned = prune(d.path(), "p", later);
+    assert_eq!(pruned.is_err(), unreadable);
+    assert!((0..5).all(|n| !dir.join(format!("old-{n}")).exists()));
+    if unreadable {
+        locked(0o700);
+    }
+}
+
 #[test]
 fn a_derived_file_goes_with_its_recording() {
     let d = tempfile::tempdir().unwrap();

@@ -124,6 +124,43 @@ async fn a_query_alone_runs_with_no_other_hot_query() {
     assert_eq!(next.await.unwrap().unwrap().rows[0]["n"], 2);
 }
 
+/// A query that needs memory: the values of a group are held until its count
+/// is known.
+const NEEDS_MEMORY: &str = "SELECT value % 3 AS k, count(DISTINCT value) AS a, \
+    count(DISTINCT -value) AS b FROM generate_series(1, 60000) GROUP BY value % 3";
+
+/// D-267: the threads of a query that ran out of memory stop after it has
+/// returned. What they still hold is missing to its second attempt, so that
+/// one waits for it. It does not wait for ever for what a free-form query
+/// holds.
+#[tokio::test]
+async fn a_query_alone_waits_for_the_memory_of_the_one_before_it() {
+    use datafusion::execution::memory_pool::MemoryConsumer;
+    let dir = tempfile::tempdir().unwrap();
+    let limits = Limits::default();
+    let q = QueryEngine::new(dir.path(), limits);
+    assert!(!q.pool_in_use());
+    let hold = |bytes| {
+        let pool = &q.runtime.as_ref().unwrap().memory_pool;
+        let held = MemoryConsumer::new("before").register(pool);
+        held.try_grow(bytes).unwrap();
+        held
+    };
+    let held = hold(limits.memory);
+    assert!(q.pool_in_use());
+    let beside = q.sql_here("a", NEEDS_MEMORY).await;
+    assert!(matches!(beside, Err(QueryError::TooBig)), "{beside:?}");
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        drop(held);
+    });
+    let rows = q.alone().sql_here("a", NEEDS_MEMORY).await.unwrap().rows;
+    assert_eq!(rows.len(), 3);
+    let _held = hold(1);
+    let rows = q.alone().sql_here("a", "SELECT 1 AS n").await.unwrap().rows;
+    assert_eq!(rows[0]["n"], 1);
+}
+
 /// D-267: the pool is shared out between the steps of the queries, and a
 /// query has each step once per thread. So a query fits a smaller pool on
 /// one thread than on several, and one that ran out of memory gets there by
@@ -133,9 +170,7 @@ async fn a_query_too_big_on_several_threads_is_answered_alone() {
     if host::query_threads() == 1 {
         return; // nothing to compare
     }
-    // The values of a group are held until its count is known.
-    const SQL: &str = "SELECT value % 3 AS k, count(DISTINCT value) AS a, \
-        count(DISTINCT -value) AS b FROM generate_series(1, 60000) GROUP BY value % 3";
+    const SQL: &str = NEEDS_MEMORY;
     let dir = tempfile::tempdir().unwrap();
     let engine = |memory| {
         let limits = Limits {

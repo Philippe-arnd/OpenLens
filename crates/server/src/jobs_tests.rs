@@ -672,3 +672,29 @@ fn an_empty_variable_counts_as_not_set() {
     );
     assert_eq!(super::first_url([v(""), None]), None);
 }
+
+/// A project whose folder cannot be written stops what changes its own files,
+/// and nothing of another one (D-293).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_project_that_cannot_be_written_stops_no_other_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let day = last_closed_days(chrono::Utc::now(), 1)[0];
+    let (state, project) = server_with(dir.path(), &[day]).await;
+    // A file where the project's directory should be.
+    std::fs::write(dir.path().join("events/project=blocked"), "").unwrap();
+    let changes = move || {
+        let import = |project: &str| {
+            let event = openlens_event::Event {
+                uuid: format!("late-{project}"),
+                ..view(project, day)
+            };
+            crate::imports::store(&state, project, &[event]).unwrap()
+        };
+        assert!(import("blocked").is_err(), "its events wait in the log");
+        import(&project).unwrap();
+        let forgotten = crate::privacy::forget_blocking(&state, &project, "u1", vec![]);
+        assert_eq!(forgotten.unwrap().1, 2);
+        assert!(crate::flush_now(&state).is_err());
+    };
+    tokio::task::spawn_blocking(changes).await.unwrap();
+}

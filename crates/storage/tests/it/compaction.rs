@@ -247,3 +247,26 @@ fn a_segment_without_typed_columns_merges_and_gets_them() {
     // Every row now says it carries the facts of #482, the old ones too.
     assert_eq!(b.column_by_name("facts_version").unwrap().null_count(), 0);
 }
+
+/// A file that cannot be read stops its day only, at every pass. The days
+/// merged are named all the same: what was kept for them is dropped.
+#[test]
+fn a_day_that_cannot_be_read_does_not_stop_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let at = |d| Utc.with_ymd_and_hms(2026, 11, d, 9, 0, 0).unwrap();
+    for _ in 0..2 {
+        w.append(&[ev("p", at(18)), ev("p", at(19)), ev("p", at(20))])
+            .unwrap();
+        w.flush().unwrap();
+    }
+    let days = openlens_storage::project_dir(dir.path(), "p").unwrap();
+    // One on each side, whatever the order they are read in.
+    for bad in ["date=2026-11-18", "date=2026-11-20"] {
+        std::fs::write(days.join(bad).join("bad.parquet"), "not a table").unwrap();
+    }
+    let (compacted, done) = openlens_storage::compact_days(dir.path(), "p", at(25));
+    assert!(done.is_err());
+    assert_eq!(compacted, [at(19).date_naive()]);
+    assert_eq!(read_day(&days.join("date=2026-11-19")).len(), 1);
+}

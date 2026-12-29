@@ -518,43 +518,69 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
 }
 
 fn flush(state: &AppState) -> Result<(), String> {
-    {
-        // Only the hand-over runs under the writer lock: captures keep
-        // appending while the segments are written (#293).
-        let _flushing = state.flushing.lock().map_err(|_| "flush lock poisoned")?;
-        let pending = {
-            let mut w = state.writer.lock().map_err(|_| "writer lock poisoned")?;
-            if w.should_flush() {
-                w.take().map_err(|e| e.to_string())?
-            } else {
-                None
-            }
-        };
-        if let Some(pending) = pending {
-            let started = std::time::Instant::now();
-            match pending.write() {
-                Ok(n) => {
-                    state.metrics.flushed(n, started.elapsed().as_millis());
-                    tracing::debug!(n, "flushed events to parquet");
-                    capture::releases::note_landed(state, pending.releases());
-                    for project in pending.projects() {
-                        state.boards.bump(&project);
-                    }
-                    // Late events mark their closed days (#516).
-                    for (project, days) in pending.days() {
-                        state.boards.closed().days_changed(&project, days);
-                    }
-                }
-                Err(e) => {
-                    if let Ok(mut w) = state.writer.lock() {
-                        w.restore(pending);
-                    }
-                    return Err(e.to_string());
-                }
-            }
+    write_out(state, openlens_storage::Writer::should_flush, |_| true).map(|_| ())
+}
+
+/// Flush everything still buffered (used on shutdown).
+pub fn flush_now(state: &AppState) -> Result<usize, String> {
+    write_out(state, |_| true, |_| true)
+}
+
+/// Flush before the files of `project` change. The events of another one that
+/// cannot be written are no reason to stop (D-293).
+pub(crate) fn flush_for(state: &AppState, project: &str) -> Result<(), String> {
+    write_out(state, |_| true, |left| left.may_hold(project)).map(|_| ())
+}
+
+/// Write the buffered events to Parquet, if it is `due`: how many. An error
+/// when some cannot be, and what is left `matters`.
+fn write_out(
+    state: &AppState,
+    due: impl FnOnce(&openlens_storage::Writer) -> bool,
+    matters: impl FnOnce(&openlens_storage::Pending) -> bool,
+) -> Result<usize, String> {
+    // Only the hand-over runs under the writer lock: captures keep
+    // appending while the segments are written (#293).
+    let _flushing = state.flushing.lock().map_err(|_| "flush lock poisoned")?;
+    let taken = {
+        let mut w = state.writer.lock().map_err(|_| "writer lock poisoned")?;
+        if due(&w) {
+            w.take().map_err(|e| e.to_string())?
+        } else {
+            None
         }
+    };
+    let Some(mut pending) = taken else {
+        return Ok(0);
+    };
+    let started = std::time::Instant::now();
+    let (written, done) = pending.write();
+    let n = written.count();
+    if n > 0 {
+        state.metrics.flushed(n, started.elapsed().as_millis());
+        tracing::debug!(n, "flushed events to parquet");
+        landed(state, &written);
     }
-    Ok(())
+    let Err(err) = done else {
+        return Ok(n);
+    };
+    let stop = matters(&pending);
+    let mut w = state.writer.lock().map_err(|_| "writer lock poisoned")?;
+    w.restore(pending);
+    if stop { Err(err.to_string()) } else { Ok(n) }
+}
+
+/// The events of `written` are in Parquet now, also when others could not be
+/// written: what was computed without them is computed again.
+fn landed(state: &AppState, written: &openlens_storage::Written) {
+    capture::releases::note_landed(state, written.releases());
+    for project in written.projects() {
+        state.boards.bump(&project);
+    }
+    // Late events mark their closed days (#516).
+    for (project, days) in written.days() {
+        state.boards.closed().days_changed(&project, days);
+    }
 }
 
 /// Closed days rolled up per project and pass, so a first pass over a
@@ -612,24 +638,6 @@ async fn roll_up(
         }
     }
     complete
-}
-
-/// Flush everything still buffered (used on shutdown).
-pub fn flush_now(state: &AppState) -> Result<usize, String> {
-    let _flushing = state.flushing.lock().map_err(|_| "flush lock poisoned")?;
-    let mut w = state.writer.lock().map_err(|_| "writer lock poisoned")?;
-    let projects = w.buffered_projects();
-    let days = w.buffered_days();
-    let releases = w.buffered_releases();
-    let n = w.flush().map_err(|e| e.to_string())?;
-    capture::releases::note_landed(state, releases);
-    for project in projects {
-        state.boards.bump(&project);
-    }
-    for (project, days) in days {
-        state.boards.closed().days_changed(&project, days);
-    }
-    Ok(n)
 }
 
 /// Whether `given` is the admin token (hashes compared in constant time).

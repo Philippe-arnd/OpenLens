@@ -7,6 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::segments::listed;
 use crate::{Result, events_dir, rollup};
 
 /// Delete them from the days of every project. Called before anything is
@@ -31,8 +32,28 @@ pub(crate) fn sweep(root: &Path) -> Result<usize> {
 
 /// What the directory `dir` holds; nothing when it is not one.
 fn inside(dir: &Path) -> Result<Vec<PathBuf>> {
-    if !dir.is_dir() {
-        return Ok(Vec::new());
+    if dir.is_dir() {
+        listed(dir)
+    } else {
+        Ok(Vec::new())
     }
-    fs::read_dir(dir)?.map(|e| Ok(e?.path())).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use arrow::array::RecordBatch;
+
+    use super::*;
+
+    /// A write that fails is tried again every few seconds. It must leave
+    /// nothing, or a full disk would never have room again.
+    #[test]
+    fn a_table_that_could_not_be_written_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        // A directory where the file goes: only the last step fails.
+        fs::create_dir_all(dir.path().join("t.parquet/x")).unwrap();
+        let table = RecordBatch::new_empty(crate::event_schema());
+        assert!(crate::write_parquet_as(dir.path(), "t", &table).is_err());
+        assert_eq!(listed(dir.path()).unwrap().len(), 1);
+    }
 }

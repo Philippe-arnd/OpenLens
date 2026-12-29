@@ -6,7 +6,8 @@
 //!   written once and then only deleted, so they are copied as they are.
 //!   A flush (WAL segment to Parquet) or a compaction during the copy could
 //!   leave an event in both copies, or in neither, so the file lists are
-//!   compared before and after, and the copy starts over if they changed.
+//!   compared before and after. If they changed, what changed is copied too,
+//!   until they are the same.
 //!
 //! - `sourcemaps` (original-source frames of older releases) and `cold`
 //!   (markers of the days whose only copy is on S3, D-031) are copied too,
@@ -26,7 +27,7 @@
 //! folder with a time for a name is a full copy; `meta.db`, copied last,
 //! tells the ones an older version left halfway.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -117,41 +118,76 @@ pub fn run(src: &Path, dest: &Path) -> Result<usize, String> {
     if TREES.iter().any(|t| dest.starts_with(src.join(t))) || dest == src {
         return Err("the backup cannot go inside the data trees".into());
     }
+    let mut copied = BTreeMap::new();
     for attempt in 1..=10 {
-        let before = files(&src)?;
-        let mut copied = 0;
-        for rel in &before {
-            let to = dest.join(rel);
-            if let Some(parent) = to.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            match fs::copy(src.join(rel), &to) {
-                Ok(_) => copied += 1,
-                // Deleted by a flush or compaction meanwhile: the list check below retries.
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(format!("{}: {e}", rel.display())),
-            }
-        }
-        if files(&src)? == before {
+        if catch_up(&src, &dest, &mut copied)? {
             write_cold_manifest(&dest)?;
             let meta =
                 openlens_meta::Meta::open(&src.join("meta.db")).map_err(|e| e.to_string())?;
             meta.backup_to(&dest.join("meta.db"))
                 .map_err(|e| format!("meta.db: {e}"))?;
-            return Ok(copied + 2);
+            return Ok(copied.len() + 2);
         }
-        tracing::info!(
-            attempt,
-            "data changed during the backup copy, starting over"
-        );
-        for t in TREES {
-            let d = dest.join(t);
-            if d.exists() {
-                fs::remove_dir_all(&d).map_err(|e| e.to_string())?;
-            }
-        }
+        tracing::info!(attempt, "data changed during the backup copy, going on");
     }
     Err("the data kept changing during the copy; try again when ingestion is quieter".into())
+}
+
+/// The length and the time of a file: another one that takes its name has
+/// others.
+type Stamp = (u64, std::time::SystemTime);
+
+/// Give `dest` the files that `src` has now, knowing those `copied` before:
+/// only what changed since then is copied, or a large data dir would never
+/// be, as a flush changes it every ten seconds. Returns whether no file came
+/// or went meanwhile: the copy is then of one moment.
+fn catch_up(
+    src: &Path,
+    dest: &Path,
+    copied: &mut BTreeMap<PathBuf, Stamp>,
+) -> Result<bool, String> {
+    let now = files(src)?;
+    let gone: Vec<PathBuf> = copied
+        .keys()
+        .filter(|rel| !now.contains(*rel))
+        .cloned()
+        .collect();
+    for rel in gone {
+        fs::remove_file(dest.join(&rel)).map_err(|e| format!("{}: {e}", rel.display()))?;
+        // Its folders too, once empty: the one of a day says that it has files.
+        for dir in rel.ancestors().skip(1) {
+            if dir.as_os_str().is_empty() || fs::remove_dir(dest.join(dir)).is_err() {
+                break;
+            }
+        }
+        copied.remove(&rel);
+    }
+    for rel in &now {
+        let (from, to) = (src.join(rel), dest.join(rel));
+        // Read before the copy: a file replaced meanwhile is copied again.
+        let copy = || -> std::io::Result<Option<Stamp>> {
+            let meta = fs::metadata(&from)?;
+            let stamp = (meta.len(), meta.modified()?);
+            if copied.get(rel) == Some(&stamp) {
+                return Ok(None);
+            }
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::copy(&from, &to)?;
+            Ok(Some(stamp))
+        };
+        match copy() {
+            Ok(None) => {}
+            Ok(Some(stamp)) => {
+                copied.insert(rel.clone(), stamp);
+            }
+            // Deleted by a flush or compaction meanwhile: the list says so.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{}: {e}", rel.display())),
+        }
+    }
+    Ok(files(src)? == now)
 }
 
 /// Name of a rotated backup: the UTC time, sortable, safe in paths.
@@ -361,6 +397,41 @@ mod tests {
             "inside the data"
         );
         assert!(run(&data, &data.join("cold/x")).is_err(), "inside cold");
+    }
+
+    /// A flush changes the files every ten seconds under constant traffic. The
+    /// next pass copies what changed and nothing else, so it can end before
+    /// the next change, however large the data dir is.
+    #[test]
+    fn a_copy_goes_on_with_what_changed_meanwhile() {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dest) = (d.path().join("data"), d.path().join("copy"));
+        let segment = |name: &str| format!("events/project=p/date=2026-01-01/{name}.parquet");
+        let write = |file: &str, text: &str| {
+            let path = src.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write("wal/1.jsonl", "one");
+        write(&segment("a"), "a");
+        write(&segment("b"), "b");
+        let left = "events/project=p/date=2026-01-02";
+        write(&format!("{left}/d.parquet"), "d");
+        let mut copied = BTreeMap::new();
+        assert!(catch_up(&src, &dest, &mut copied).unwrap());
+        // It would be "a" again if it was copied again.
+        fs::write(dest.join(segment("a")), "not copied again").unwrap();
+        write("wal/1.jsonl", "one, two");
+        write(&segment("c"), "c");
+        fs::remove_file(src.join(segment("b"))).unwrap();
+        fs::remove_dir_all(src.join(left)).unwrap();
+        assert!(catch_up(&src, &dest, &mut copied).unwrap());
+        let read = |file: &str| fs::read_to_string(dest.join(file)).unwrap();
+        assert_eq!(read("wal/1.jsonl"), "one, two");
+        assert_eq!(read(&segment("a")), "not copied again");
+        assert_eq!(read(&segment("c")), "c");
+        assert_eq!(files(&dest).unwrap(), files(&src).unwrap());
+        assert!(!dest.join(left).exists(), "nor its folder");
     }
 
     #[test]

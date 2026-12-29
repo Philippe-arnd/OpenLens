@@ -12,6 +12,7 @@
 //!   the older ones, which is what it may have to go back to (D-284).
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Data format written by this binary. Bump it when a change cannot be read
@@ -69,6 +70,7 @@ pub fn prepare(data: &Path, version: &str) -> Result<Outcome, String> {
         Some(from) => {
             let into = data.join("backups").join("upgrade");
             fs::create_dir_all(&into).map_err(|e| e.to_string())?;
+            remove_unfinished(&into);
             let backup = copy(data, &into, &from)?;
             if is_upgrade(&from, version) {
                 remove_other_copies(&into, &backup);
@@ -84,10 +86,36 @@ pub fn prepare(data: &Path, version: &str) -> Result<Outcome, String> {
         format: FORMAT,
     };
     let tmp = data.join(format!(".{FILE}.tmp"));
-    fs::write(&tmp, serde_json::to_vec(&stamp).map_err(|e| e.to_string())?)
+    let text = serde_json::to_vec(&stamp).map_err(|e| e.to_string())?;
+    // On the disk before it takes the name: an empty file after a power cut
+    // would stop every start.
+    fs::File::create(&tmp)
+        .and_then(|mut f| {
+            f.write_all(&text)?;
+            f.sync_all()
+        })
         .map_err(|e| e.to_string())?;
     fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
     Ok(outcome)
+}
+
+/// Remove the copies in `into` that a kill cut short, before another one is
+/// made: each is up to as large as the data, and a server that is killed
+/// again and again while it copies would fill the disk with them. Nothing
+/// else writes there, and one server has this data directory (D-284).
+fn remove_unfinished(into: &Path) {
+    let Ok(entries) = fs::read_dir(into) else {
+        return;
+    };
+    for p in entries.flatten().map(|e| e.path()) {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if name.starts_with('.')
+            && name.ends_with(".partial")
+            && let Err(err) = fs::remove_dir_all(&p)
+        {
+            tracing::warn!(path = %p.display(), %err, "unfinished upgrade backup not removed");
+        }
+    }
 }
 
 /// Between the time and the version in a copy's name. Releases up to 0.19.0
@@ -238,6 +266,29 @@ mod tests {
         assert_eq!(copies(), 2);
         assert!(Path::new(&backup).join("meta.db").exists());
         assert!(data.join("backups/upgrade/mine").exists());
+    }
+
+    /// A server killed while it copies leaves a part of the copy.
+    #[test]
+    fn a_copy_cut_short_goes_at_the_next_start() {
+        let d = tempfile::tempdir().unwrap();
+        let data = d.path();
+        openlens_meta::Meta::open(&data.join("meta.db")).unwrap();
+        let into = data.join("backups/upgrade");
+        for cut in [
+            ".2026-12-29T03-17-00Z.partial",
+            ".2026-12-29T03-19-00Z.partial",
+        ] {
+            fs::create_dir_all(into.join(cut).join("events")).unwrap();
+        }
+        let Outcome::Upgraded { backup, .. } = prepare(data, "0.19.1").unwrap() else {
+            panic!("expected an upgrade");
+        };
+        let left: Vec<PathBuf> = fs::read_dir(&into)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(left, [PathBuf::from(backup)]);
     }
 
     #[test]

@@ -38,6 +38,8 @@ mod internal;
 mod json;
 mod kept;
 pub use kept::{Dated, Kept, ran_for};
+mod offload;
+use offload::offload;
 mod reads;
 pub use reads::{QueryReads, Reads};
 mod retry;
@@ -60,6 +62,10 @@ const PATIENT: Duration = Duration::from_secs(120);
 /// their waits included (D-267): a board whose queries fail one after the
 /// other would keep the other pages waiting for tens of minutes.
 const TOGETHER: Duration = Duration::from_secs(300);
+/// Longest a query that runs alone waits for the memory of those before it
+/// (D-267). They give it back within milliseconds, but a free-form one may
+/// hold some for as long as it runs.
+const MEMORY_BACK: Duration = Duration::from_secs(2);
 
 /// `openlens_event::names::REQUEST_STATS` (#593), not user activity.
 const REQUEST_STATS: &str = "$request_stats";
@@ -408,6 +414,24 @@ impl QueryEngine {
         Self {
             alone: true,
             ..self.clone()
+        }
+    }
+
+    /// Whether a step of a query still counts in the shares of the pool. Each
+    /// of them keeps a handle on it, also before it takes any memory.
+    fn pool_in_use(&self) -> bool {
+        let pool = self.runtime.as_ref().map(|r| &r.memory_pool);
+        pool.is_some_and(|pool| Arc::strong_count(pool) > 1)
+    }
+
+    /// Wait until the pool is whole again, for [`MEMORY_BACK`] at most. A
+    /// query that ran out of memory returns before all its threads have
+    /// stopped. Its second attempt has no other hot query beside it, but
+    /// would still share the pool with the first one, and fail as well.
+    async fn memory_back(&self) {
+        let until = Instant::now() + MEMORY_BACK;
+        while self.pool_in_use() && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
 
@@ -811,6 +835,9 @@ impl QueryEngine {
             let wanted = if self.alone { self.hot_slots } else { 1 };
             self.slots.acquire_many(wanted).await.ok()
         };
+        if self.alone {
+            self.memory_back().await;
+        }
         let limit = self.time_left();
         if limit.is_zero() {
             return Err(self.timed_out(TOGETHER));
@@ -842,58 +869,6 @@ impl QueryEngine {
     }
 }
 
-/// The runtime DataFusion work runs on, apart from the one that serves
-/// HTTP and ingestion (#295): a board computation keeps its threads busy
-/// for seconds, and `/capture` must not wait behind it. One per process,
-/// never dropped; if it cannot be made, queries run where they are called.
-fn query_runtime() -> Option<&'static tokio::runtime::Runtime> {
-    static RT: std::sync::OnceLock<Option<tokio::runtime::Runtime>> = std::sync::OnceLock::new();
-    RT.get_or_init(|| {
-        let threads = host::query_threads();
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(threads)
-            .thread_name("openlens-query")
-            .enable_all()
-            .build()
-            .ok()
-    })
-    .as_ref()
-}
-
-/// A query task that stops when nobody waits for it any more (#515): a
-/// cancelled board job, a request that timed out or a client gone.
-struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
-
-impl<T> Drop for AbortOnDrop<T> {
-    fn drop(&mut self) {
-        // A no-op once the task is done.
-        self.0.abort();
-    }
-}
-
-/// Run a query future on [`query_runtime`] and wait for it here. Dropping
-/// the returned future stops the query.
-///
-/// The type of `fut` stops here: in the type of every future that waits for
-/// a query, DataFusion's own would make it too deep for the compiler.
-fn offload<T: Send + 'static>(
-    fut: impl std::future::Future<Output = Result<T, QueryError>> + Send + 'static,
-) -> impl std::future::Future<Output = Result<T, QueryError>> + Send {
-    let fut: futures::future::BoxFuture<'static, _> = Box::pin(kept::counted(fut));
-    async move {
-        match query_runtime() {
-            Some(rt) => {
-                let mut task = AbortOnDrop(rt.spawn(fut));
-                (&mut task.0)
-                    .await
-                    .map_err(|e| QueryError::Storage(format!("query task: {e}")))?
-            }
-            None => fut.await,
-        }
-    }
-}
-
-/// Plan read-only SQL: no DDL, DML or statements.
 /// DataFusion's out-of-memory error, said plainly (#326).
 fn friendly(e: QueryError) -> QueryError {
     match &e {
@@ -925,6 +900,7 @@ fn bind(
         .map_err(|e| QueryError::Rejected(e.to_string()))
 }
 
+/// Plan read-only SQL: no DDL, DML or statements.
 async fn plan(
     ctx: &SessionContext,
     sql: &str,

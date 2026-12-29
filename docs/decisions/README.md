@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-292). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-293). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -269,3 +269,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-290](D-290.md) | 2026-12-29 | The server SDKs keep, up to a bound, the events that a server that is away did not take and send them again with the same ids; the caller never waits, one bad value costs its property, and mounted routers are named by their template; amends D-120 | accepted |
 | [D-291](D-291.md) | 2026-12-29 | Recipes taken from `main` follow `:latest`; the Nix package reads its version from the tag of its archive; no updater tries a failed image twice, and a rollback deletes nothing before its replacement is complete | accepted |
 | [D-292](D-292.md) | 2026-12-29 | Ask's aggregate-only SQL counts the keys and gives numbers or times: no key in any other expression, no text or list from a function, no subquery, and a `FILTER` that keeps 1 to 4 people leaves the row out; amends D-021 | accepted |
+| [D-293](D-293.md) | 2026-12-29 | A write-ahead log that the disk refused to write or sync is replaced by one with the same events, and nothing is acknowledged before; a flush writes every day it can and tries the others again alone; only their project's erasures and imports stop; the server starts all the same | accepted |

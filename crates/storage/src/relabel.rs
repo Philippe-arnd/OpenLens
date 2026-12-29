@@ -35,39 +35,48 @@ pub fn relabel(
     target: Target<'_>,
     dry_run: bool,
 ) -> Result<Moves> {
-    let pdir = project_dir(root, project)?;
     let mut moves = Moves::new();
-    if !pdir.is_dir() {
-        return Ok(moves);
-    }
-    let mut rewritten = false;
-    for day in from.iter_days().take_while(|d| *d <= to) {
-        let dir = pdir.join(format!("date={}", day.format("%Y-%m-%d")));
-        if !dir.is_dir() {
-            continue;
-        }
-        if dry_run {
-            for file in parquet_files(&dir)? {
-                let reader =
-                    ParquetRecordBatchReaderBuilder::try_new(fs::File::open(&file)?)?.build()?;
-                for b in reader {
-                    moved(&b?, target, &mut moves)?;
-                }
+    let mut touched = false;
+    let mut move_days = || -> Result<()> {
+        let pdir = project_dir(root, project)?;
+        for day in from.iter_days().take_while(|d| *d <= to) {
+            let dir = pdir.join(format!("date={}", day.format("%Y-%m-%d")));
+            if !dir.is_dir() {
+                continue;
             }
-            continue;
+            if dry_run {
+                for file in parquet_files(&dir)? {
+                    let reader = ParquetRecordBatchReaderBuilder::try_new(fs::File::open(&file)?)?
+                        .build()?;
+                    for b in reader {
+                        moved(&b?, target, &mut moves)?;
+                    }
+                }
+                continue;
+            }
+            rewrite_day(&dir, &mut |b: &RecordBatch| {
+                let (new, n) = moved(b, target, &mut moves)?;
+                // A closed day's rollup holds the old environment: computed
+                // again from the events by the next pass, as after an
+                // erasure. Before the events: when this stops in between,
+                // the next try finds nothing to move in what is done, and
+                // would leave the rollup as it is.
+                if n > 0 {
+                    touched = true;
+                    rollup::forget_day(root, project, day)?;
+                }
+                Ok((new, n))
+            })?;
         }
-        let n = rewrite_day(&dir, &mut |b: &RecordBatch| moved(b, target, &mut moves))?;
-        if n > 0 {
-            // A closed day's rollup holds the old environment: computed
-            // again from the events by the next pass, as after an erasure.
-            rollup::forget_day(root, project, day)?;
-            rewritten = true;
-        }
-    }
-    if rewritten {
+        Ok(())
+    };
+    let done = move_days();
+    // Also when it stopped half-way: a table computed before must not be
+    // written.
+    if touched {
         rollup::bump();
     }
-    Ok(moves)
+    done.map(|()| moves)
 }
 
 fn parquet_files(dir: &Path) -> Result<Vec<PathBuf>> {

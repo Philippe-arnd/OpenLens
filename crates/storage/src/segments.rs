@@ -1,6 +1,7 @@
 //! Facts read from segment files: file lists, row counts, environments (#447), moved out of lib.rs (#307).
 
 use std::fs::{self, File};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
@@ -10,14 +11,9 @@ use crate::{Result, project_dir};
 /// Every segment file of a project.
 pub fn segment_files(root: &Path, project: &str) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
-    let pdir = project_dir(root, project)?;
-    if !pdir.is_dir() {
-        return Ok(files);
-    }
-    let mut stack = vec![pdir];
+    let mut stack = vec![project_dir(root, project)?];
     while let Some(dir) = stack.pop() {
-        for entry in fs::read_dir(dir)? {
-            let p = entry?.path();
+        for p in listed(&dir)? {
             if p.is_dir() {
                 stack.push(p);
             } else if p.extension().is_some_and(|x| x == "parquet") {
@@ -26,6 +22,30 @@ pub fn segment_files(root: &Path, project: &str) -> Result<Vec<PathBuf>> {
         }
     }
     Ok(files)
+}
+
+/// What the directory `dir` holds; nothing when it is not there, or not any
+/// more: the retention and the copy to S3 take days away while others read.
+pub(crate) fn listed(dir: &Path) -> Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(dir) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    entries.map(|e| Ok(e?.path())).collect()
+}
+
+/// The directory of the [`cold_marker`]s of every project.
+pub fn cold_markers(root: &Path) -> PathBuf {
+    root.join("cold")
+}
+
+/// The file that is there while the events of `day` are on S3 (D-031). The
+/// server writes it. The day can still have files here: events that came
+/// late, or that an import brought.
+pub fn cold_marker(root: &Path, project: &str, day: chrono::NaiveDate) -> PathBuf {
+    cold_markers(root)
+        .join(format!("project={project}"))
+        .join(format!("date={}", day.format("%Y-%m-%d")))
 }
 
 /// What one segment holds that the board shows: its row count (from the
@@ -103,19 +123,9 @@ pub fn day_sizes(
     from: chrono::NaiveDate,
     to: chrono::NaiveDate,
 ) -> Result<Vec<DaySize>> {
-    let pdir = project_dir(root, project)?;
-    if !pdir.is_dir() {
-        return Ok(Vec::new());
-    }
     let mut out = Vec::new();
-    for entry in fs::read_dir(&pdir)? {
-        let dir = entry?.path();
-        let Some(day) = dir
-            .file_name()
-            .and_then(|s| s.to_str())
-            .and_then(|n| n.strip_prefix("date="))
-            .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
-        else {
+    for dir in listed(&project_dir(root, project)?)? {
+        let Some(day) = day_of(&dir) else {
             continue;
         };
         if day < from || day > to || !dir.is_dir() {
@@ -127,8 +137,7 @@ pub fn day_sizes(
             bytes: 0,
             rows: 0,
         };
-        for file in fs::read_dir(&dir)? {
-            let path = file?.path();
+        for path in listed(&dir)? {
             if path.extension().is_none_or(|x| x != "parquet") {
                 continue;
             }
@@ -179,34 +188,73 @@ pub(crate) fn last_written(dir: &Path) -> Option<std::time::SystemTime> {
 }
 
 /// The UTC days of `project` from `from` to `to` (both included) that have
-/// a rollup but no events on disk, oldest first (#489): their events went
-/// to the cold tier (D-031) or past the retention (D-015), and rollups are
-/// written only from events, so a day without either never had any. Only
-/// directories are listed; no file is opened.
+/// a rollup but not their events on disk, oldest first (#489): they went to
+/// the cold tier (D-031), also when a few came since, or past the retention
+/// (D-015). Rollups are written only from events, so a day without either
+/// never had any. Only directories are listed; no file is opened.
 pub fn days_without_events(
     root: &Path,
     project: &str,
     from: chrono::NaiveDate,
     to: chrono::NaiveDate,
 ) -> Result<Vec<chrono::NaiveDate>> {
-    let rdir = crate::rollup::rollups_dir(root, project)?;
     let pdir = project_dir(root, project)?;
-    if !rdir.is_dir() {
-        return Ok(Vec::new());
-    }
     let mut out = Vec::new();
-    for entry in fs::read_dir(&rdir)? {
-        let dir = entry?.path();
+    for dir in listed(&crate::rollup::rollups_dir(root, project)?)? {
         let Some(day) = day_of(&dir) else {
             continue;
         };
         if day < from || day > to || !has_parquet(&dir) {
             continue;
         }
-        if !has_parquet(&pdir.join(format!("date={}", day.format("%Y-%m-%d")))) {
+        if cold_marker(root, project, day).is_file()
+            || !has_parquet(&pdir.join(format!("date={}", day.format("%Y-%m-%d"))))
+        {
             out.push(day);
         }
     }
     out.sort_unstable();
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A day is listed, then read. Its directory can go in between.
+    #[test]
+    fn a_directory_that_is_gone_holds_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            listed(&dir.path().join("date=2026-01-02"))
+                .unwrap()
+                .is_empty()
+        );
+        std::fs::write(dir.path().join("file"), "").unwrap();
+        assert_eq!(listed(dir.path()).unwrap().len(), 1);
+        assert!(listed(&dir.path().join("file")).is_err(), "another error");
+    }
+
+    /// The events of a day on S3 are not here, whatever came since: it is
+    /// not counted from those few.
+    #[test]
+    fn a_day_on_s3_is_without_its_events_also_when_some_came_since() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 1, d).unwrap();
+        let file = |at: PathBuf| {
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, "").unwrap();
+        };
+        for d in [1, 2, 3] {
+            let date = format!("date={}/x.parquet", day(d));
+            file(crate::rollup::rollups_dir(root, "p").unwrap().join(&date));
+            if d > 1 {
+                file(project_dir(root, "p").unwrap().join(&date));
+            }
+        }
+        file(cold_marker(root, "p", day(2)));
+        let without = days_without_events(root, "p", day(1), day(3)).unwrap();
+        assert_eq!(without, [day(1), day(2)]);
+    }
 }

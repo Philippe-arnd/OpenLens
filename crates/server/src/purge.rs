@@ -107,7 +107,7 @@ pub(crate) fn purge_project(st: &AppState, project: &str) -> Result<bool, String
         let _guard = crate::privacy::MAINTENANCE
             .lock()
             .map_err(|_| "maintenance lock poisoned")?;
-        crate::flush_now(st)?;
+        crate::flush_for(st, project)?;
         remove_dirs(&project_dirs(st, project))?;
         crate::privacy::erased(st, project);
         st.boards.closed().project_changed(project);
