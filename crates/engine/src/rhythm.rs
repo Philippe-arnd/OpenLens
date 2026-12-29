@@ -11,20 +11,13 @@
 //! rhythm is the nearest of a day, a week and a month. It is learnt only
 //! when both ends of the range give the same one.
 
-use std::collections::BTreeMap;
-use std::time::Duration;
-
 use chrono::Utc;
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
-use serde_json::{Map, Value};
 
 use crate::person_days::PersonDays;
-use crate::{Filters, Result, float, int, text};
-
-/// A row of a query's answer.
-type Row = Map<String, Value>;
+use crate::{Filters, Result, spans};
 
 /// The days read.
 pub const DAYS: i64 = 90;
@@ -38,7 +31,7 @@ pub const MIN_PEOPLE: i64 = 6;
 const MAX_FEATURES: usize = 100;
 
 /// How often something is used.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Cadence {
     /// About every day (working days included).
@@ -48,6 +41,9 @@ pub enum Cadence {
     /// About every month, or less often.
     Monthly,
 }
+
+/// Every rhythm, the shortest first.
+pub(crate) const CADENCES: [Cadence; 3] = [Cadence::Daily, Cadence::Weekly, Cadence::Monthly];
 
 impl Cadence {
     /// The nearest rhythm to an interval of `days`, by ratio: the limits
@@ -108,6 +104,30 @@ pub struct Interval {
 }
 
 impl Interval {
+    /// Of `used_by` people. `gaps` holds the mean days between two active
+    /// days of the sample, each with how many people have it, in any order.
+    ///
+    /// The range goes from the rank `lo` to the rank `n + 1 - lo`, which
+    /// hold the median 95% of the time. `lo` is rounded down, so the range is
+    /// never too narrow.
+    pub(crate) fn of(used_by: i64, mut gaps: Vec<(f64, i64)>) -> Self {
+        gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let n: i64 = gaps.iter().map(|(_, people)| people).sum();
+        // The gap of the person at this rank, from 1.
+        let at = |rank: i64| {
+            let mut upto = 0_i64;
+            let found = gaps.iter().find(|(_, people)| {
+                upto += people;
+                rank <= upto
+            });
+            found.map_or(0.0, |(gap, _)| *gap)
+        };
+        let half = n as f64 / 2.0 - 0.98 * (n as f64).sqrt();
+        let lo = (half.floor() as i64).max(1);
+        let median = f64::midpoint(at((n + 1) / 2), at(n / 2 + 1));
+        Self::new(used_by, n, median, at(lo), at(n + 1 - lo))
+    }
+
     /// From the people who used it, the sample, and the median with its
     /// range.
     #[must_use]
@@ -219,7 +239,8 @@ pub struct Rhythm {
     pub churn_in_force: ChurnInForce,
     /// The same per feature, the most used first (100 at most).
     pub features: Vec<FeatureRhythm>,
-    /// Closed days that could not be counted (D-070).
+    /// Closed days that could not be counted per feature: their events are
+    /// gone, and they were rolled up with another feature map (D-070, D-328).
     pub unavailable_days: Vec<String>,
     /// The result in a sentence.
     pub note: String,
@@ -228,7 +249,8 @@ pub struct Rhythm {
 /// The rhythm of `project` with the filters `f`, and of each feature when
 /// `features` is set. `map` is the map in force with its version.
 ///
-/// On the server, it is given again for [`SHARED`].
+/// Both come from the scans that the other blocks of People › Retention
+/// share for a minute (D-328).
 ///
 /// # Errors
 /// A filter is refused, or the days cannot be read.
@@ -239,42 +261,24 @@ pub async fn read(
     f: &Filters,
     features: bool,
 ) -> Result<Rhythm> {
-    if !q.keeps_long() {
-        return read_now(q, project, map, f, features).await;
-    }
-    // The first person identified changes who is a user (D-191).
-    let anyone = crate::any_person(q, project).await?;
-    let key = format!("{f:?} {:?} {features} {anyone}", map.map(|(_, v)| v));
-    let now = Box::pin(read_now(q, project, map, f, features));
-    let kept = q.kept().get(project, "rhythm", key, |_| SHARED, now);
-    Ok(kept.await?.value)
-}
-
-/// For how long a rhythm is given again: the Retention page shows it, and
-/// the shape of use beside it takes its period from it. A number less than a
-/// minute old needs no date (D-266).
-const SHARED: Duration = Duration::from_secs(60);
-
-/// [`read`], from the stored days.
-async fn read_now(
-    q: &QueryEngine,
-    project: &str,
-    map: Option<(&FeatureMap, i64)>,
-    f: &Filters,
-    features: bool,
-) -> Result<Rhythm> {
-    let q = &q.with_params(&f.params()?);
-    let days = PersonDays::open(q, project, map, Utc::now(), DAYS).await?;
-    let sql = intervals_sql(&days.rows(f, DAYS)?, features);
-    let mut found = intervals(&q.sql(project, &sql).await?.rows);
-    let app = match found.iter().position(|(k, _)| k.is_none()) {
-        Some(i) => found.swap_remove(i).1,
-        None => Interval::new(0, 0, 0.0, 0.0, 0.0),
+    let (app, windows) = of_app(q, project, map.map(|(m, _)| m), f).await?;
+    let mut note = note(&app, &windows);
+    let mut rows = Vec::new();
+    let unavailable_days = if features {
+        let used = spans::features(q, project, map, f).await?;
+        rows.extend(
+            used.of
+                .iter()
+                .map(|(k, of)| feature(k.clone(), of.interval(), map.map(|(m, _)| m))),
+        );
+        if used.of.too_many {
+            note.push_str(&too_many("features"));
+        }
+        used.unavailable.clone()
+    } else {
+        let days = PersonDays::open(q, project, map, Utc::now(), DAYS).await?;
+        days.unavailable
     };
-    let mut rows: Vec<FeatureRhythm> = found
-        .into_iter()
-        .filter_map(|(k, interval)| Some(feature(k?, interval, map.map(|(m, _)| m))))
-        .collect();
     rows.sort_by(|a, b| {
         b.interval
             .used_by
@@ -282,9 +286,6 @@ async fn read_now(
             .then_with(|| a.key.cmp(&b.key))
     });
     rows.truncate(MAX_FEATURES);
-    let set = map.and_then(|(m, _)| m.churn_after_days);
-    let windows = Windows::of(&app, set);
-    let note = note(&app, &windows);
     Ok(Rhythm {
         environment: f.environment.clone(),
         days: DAYS,
@@ -295,12 +296,33 @@ async fn read_now(
                 i64::from(openlens_featuremap::DEFAULT_CHURN_DAYS),
                 |(m, _)| i64::from(m.churn_days()),
             ),
-            set: set.is_some(),
+            set: map.is_some_and(|(m, _)| m.churn_after_days.is_some()),
         },
         features: rows,
-        unavailable_days: days.unavailable,
+        unavailable_days,
         note,
     })
+}
+
+/// How often people come back to the app, and the windows that fit.
+pub(crate) async fn of_app(
+    q: &QueryEngine,
+    project: &str,
+    map: Option<&FeatureMap>,
+    f: &Filters,
+) -> Result<(Interval, Windows)> {
+    let people = spans::people(q, project, map, f, spans::BACK).await?;
+    let app = people.all.interval();
+    let windows = Windows::of(&app, map.and_then(|m| m.churn_after_days));
+    Ok((app, windows))
+}
+
+/// Why no `things` are listed, after another sentence.
+pub(crate) fn too_many(things: &str) -> String {
+    format!(
+        " The {things} are not listed: the app sends more than {} of them.",
+        spans::MOST
+    )
 }
 
 /// One feature's rhythm beside what the map declares.
@@ -337,73 +359,6 @@ fn note(app: &Interval, w: &Windows) -> String {
             w.period_days
         ),
     }
-}
-
-/// One to five rows per thing used: the app (`k` empty) and, with
-/// `features`, each feature (`k` is `=` and its key), over the `rows` of
-/// [`PersonDays::rows`]. `used_by` people used it; `n` have an interval, in
-/// order from the shortest. A row is an interval `gap` with the ranks that
-/// share it, after `below` and up to `upto`: those of the middle and the
-/// ranks `lo` and `n + 1 - lo`, which hold the median 95% of the time. One
-/// row with no `gap` stands for the people without an interval. `lo` is
-/// rounded down, so the range is never too narrow.
-///
-/// Each step reads the one before once: `DataFusion` computes a `WITH` table
-/// again wherever it is named, and these are 90 days of people.
-fn intervals_sql(rows: &str, features: bool) -> String {
-    let things = if features {
-        "unnest(make_array(CAST('' AS VARCHAR), CAST('=' || feature AS VARCHAR)))"
-    } else {
-        "''"
-    };
-    format!(
-        "WITH x AS (SELECT {things} AS k, distinct_id, day FROM ({rows}) d), \
-         u AS (SELECT k, distinct_id, count(DISTINCT day) AS days, min(day) AS a, max(day) AS b \
-               FROM x WHERE k IS NOT NULL GROUP BY k, distinct_id), \
-         g AS (SELECT k, CASE WHEN days >= {MIN_ACTIVE_DAYS} \
-                 THEN CAST(b - a AS DOUBLE) / CAST(days - 1 AS DOUBLE) END AS gap FROM u), \
-         h AS (SELECT k, gap, count(*) AS people, count(gap) AS timed FROM g GROUP BY k, gap), \
-         r AS (SELECT k, gap, timed, \
-                 CAST(sum(people) OVER (PARTITION BY k) AS BIGINT) AS used_by, \
-                 CAST(sum(timed) OVER (PARTITION BY k) AS BIGINT) AS n, \
-                 CAST(sum(timed) OVER (PARTITION BY k ORDER BY gap NULLS FIRST \
-                   ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS BIGINT) AS upto FROM h), \
-         c AS (SELECT k, gap, used_by, n, upto - timed AS below, upto, \
-                 greatest(CAST(floor(CAST(n AS DOUBLE) / 2.0 - 0.98 * sqrt(CAST(n AS DOUBLE))) AS BIGINT), 1) AS lo, \
-                 dense_rank() OVER (ORDER BY used_by DESC, k) AS place FROM r) \
-         SELECT k, used_by, gap, below, upto, n, lo FROM c \
-         WHERE place <= {kept} AND (gap IS NULL OR (below < lo AND lo <= upto) \
-            OR (below < n + 1 - lo AND n + 1 - lo <= upto) \
-            OR (below < (n + 1) / 2 AND (n + 1) / 2 <= upto) \
-            OR (below < n / 2 + 1 AND n / 2 + 1 <= upto))",
-        // The app itself, which no feature has more people than.
-        kept = MAX_FEATURES + 1,
-    )
-}
-
-/// The rows of [`intervals_sql`], one interval per thing used: the app's
-/// has no key.
-fn intervals(rows: &[Row]) -> Vec<(Option<String>, Interval)> {
-    let mut by: BTreeMap<String, Vec<&Row>> = BTreeMap::new();
-    for r in rows {
-        if let Some(k) = text(r, "k") {
-            by.entry(k).or_default().push(r);
-        }
-    }
-    by.into_iter()
-        .filter_map(|(k, rs)| {
-            let head = rs.first()?;
-            let (n, lo) = (int(head, "n"), int(head, "lo"));
-            let at = |rank: i64| {
-                rs.iter()
-                    .find(|r| int(r, "below") < rank && rank <= int(r, "upto"))
-                    .map_or(0.0, |r| float(r, "gap"))
-            };
-            let median = f64::midpoint(at((n + 1) / 2), at(n / 2 + 1));
-            let i = Interval::new(int(head, "used_by"), n, median, at(lo), at(n + 1 - lo));
-            Some((k.strip_prefix('=').map(str::to_owned), i))
-        })
-        .collect()
 }
 
 #[cfg(test)]

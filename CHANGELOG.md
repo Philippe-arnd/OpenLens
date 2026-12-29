@@ -190,6 +190,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A label on the route stats** (#1239, D-321): `ol.express({ label: (req, res) => "token" })` in the Node SDK splits each route by who calls or by what is called, such as every tool of an MCP server behind one address. *Quality › Routes*, the API and the MCP tool `routes` give the requests, the 5xx share and the p95 of each label. A label is a word of the app, never a person: anything else counts as `(other)`. Without one nothing changes.
 
 ### Changed
+- **People › Retention opens faster on a very large app** (#1193, D-328). Its cohorts, survival curve, rhythm, growth and active days each grouped 90 days of people again. They now share two reads of the daily tables. No new table, no setting.
+- **After a change of the feature map, the rhythm, the growth and the active days count all your days** (#1193, D-328). They left out the old days that were counted with an earlier map and whose events are gone, while the cohorts and the survival curve of the same page counted them. The four now count the same people, so these numbers can go up once. The numbers per feature still leave these days out, and the page says how many.
 - **The flags of a browser that keeps no id hold for the day** (#1233, D-296). With `cookieless`, a flag at 10 % was on for all visitors or for nobody. It is now decided by the visitor's daily id, so it is on for a tenth of them and stays the same until midnight UTC. Behind no proxy, everybody still gets one answer.
 - **A session recording keeps no query string in any address it holds** (D-298): those of stylesheets, images and media, and those written in a style, are cut like the page's own. The replay looks the same. An app with an older SDK gets this with the server.
 - **The browser script may take 11 KiB gzipped, up from 10 KiB** (#1233, D-297), for the two modes. It is at 10.5 KiB now.
@@ -372,6 +374,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Fixed
 - **`verify` no longer takes its own test person for a user** (#1236): in an app that never calls `identify`, the second run said that users were identified.
+- **A page no longer waits for a number that the server is counting in the background** (#1193, D-310). That count could wait minutes behind other work, and the page with it. The page now counts the number itself.
+- **People › Retention no longer misses the oldest of its 90 days** (#1193, D-328). When the events of that day were gone, it was left out of the rhythm, and the page said that one older day could not be counted. The daily tables have it.
 - **A page no longer waits for the server's own work** (#1227, D-310). On a small server, a board computed again, the alerts or a daily table could take both of the places that queries have. One is now always left to the pages.
 - **The live numbers of a large app stay recent on a small server** (#1193, D-316). When a board was computed at the same moment as another one, it took much longer, and then rested in proportion: nothing new showed for several minutes. One slow computation no longer counts.
 - **Goals cost much less to follow** (#1227, D-311). Every hour, a project with a goal had its whole board computed. The server now reads only the numbers that its goals and guardrails need, with the same values.
