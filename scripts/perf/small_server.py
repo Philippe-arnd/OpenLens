@@ -11,10 +11,10 @@ asks of it, in this order:
 1. **start-up**: the work a server does first, until its default board is
    computed, or has failed, and the processor is quiet;
 2. **pages**: the default board, Retention, Releases, a board filtered on a
-   role, then the default board of a reader in Europe/Paris, each asked for
-   once;
-3. **traffic**: events at the rate of the reference app (#1193), with that
-   last board open and loaded again every 5 s.
+   role, the default board of a reader in Europe/Paris, then the page of a
+   feature, each asked for once;
+3. **traffic**: events at the rate of the reference app (#1193), with the
+   board of that reader open and loaded again every 5 s.
 
 Only the server is in the cgroup: the load generator and the reader run
 beside it, on the machine's other processors.
@@ -262,6 +262,8 @@ PAGES = [
     ("releases", "/p/default/releases", None),
     ("filtered board", "/p/default?role=admin", None),
     ("board in another zone", "/p/default", ZONE),
+    # Last, so that the pages above are measured as before it was added.
+    ("page of a feature", "/p/default/features/feat1", None),
 ]
 
 

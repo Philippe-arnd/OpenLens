@@ -23,7 +23,7 @@ pub(super) fn in_flight(pid: &str, b: &Board) -> Markup {
                 span.muted.small { "Act, then compare" }
             }
             div.loop {
-                @if !d.unread() && d.goals.is_empty() && d.suggestion.is_none() && d.tickets.is_empty() && d.flags.is_empty() {
+                @if !d.unread() && d.goals.is_empty() && d.more_goals == 0 && d.suggestion.is_none() && d.tickets.is_empty() && d.flags.is_empty() {
                     (nothing_yet(pid))
                 } @else {
                     (goals(pid, d))
@@ -121,8 +121,8 @@ fn goals(pid: &str, d: &InFlight) -> Markup {
     if d.goals_unread {
         return unread("flag", "Goals", "goals", href);
     }
-    if !d.goals.is_empty() {
-        let n = d.goals.len() + d.more_goals;
+    let n = d.goals.len() + d.more_goals;
+    if n > 0 {
         let title = format!("{n} {}", if n == 1 { "goal" } else { "goals" });
         let body = html! {
             ul.plain-list { @for g in &d.goals { (goal(g)) } }

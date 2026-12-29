@@ -29,14 +29,14 @@ fn view(id: &str) -> serde_json::Value {
     serde_json::json!({"event": "$pageview", "distinct_id": id, "session_id": "$cookieless", "properties": {"$pathname": "/"}})
 }
 
-/// The different values of `column` in the stored events.
+/// The different values of `column` in the stored events that have one.
 async fn stored(h: &Harness, column: &str) -> BTreeSet<String> {
     openlens_server::flush_now(&h.state).unwrap();
     let sql = format!("SELECT DISTINCT {column} AS v FROM raw_events");
     let r = h.state.query.sql("default", &sql).await.unwrap();
     r.rows
         .iter()
-        .filter_map(|x| x["v"].as_str().map(str::to_owned))
+        .filter_map(|x| x.get("v")?.as_str().map(str::to_owned))
         .collect()
 }
 
@@ -128,6 +128,60 @@ async fn a_daily_id_never_becomes_a_person_nor_leads_to_one() {
             .any(|p| p.contains("cookieless") || p.contains("cku_")),
         "{kept:?}"
     );
+}
+
+/// The click id of an advert is one click's, for months: beside an id of one
+/// day, only that there was one is kept, which is what the channel needs.
+#[tokio::test]
+async fn a_daily_id_has_no_click_id_beside_it() {
+    let h = harness();
+    let landing = |id: &str, click: &str| {
+        let mut e = view(id);
+        e["properties"]["$current_url"] =
+            format!("https://app.example.com/?gclid={click}&utm_term=sale").into();
+        e["properties"]["$gclid"] = click.into();
+        e["properties"]["$lang"] = "en".into();
+        e
+    };
+    let batch = [
+        landing("$cookieless", "click-1"),
+        landing("$cookieless_user", "click-2"),
+        landing("ana", "click-3"),
+    ];
+    send(&h, "198.51.100.23", serde_json::json!(batch)).await;
+    let url = |click: &str| format!("https://app.example.com/?gclid={click}&utm_term=sale");
+    assert_eq!(
+        stored(&h, "url").await,
+        BTreeSet::from([url("1"), url("click-3")])
+    );
+    let kept = stored(&h, "properties").await;
+    assert!(kept.iter().all(|p| p.contains("\"$channel\":\"paid\"")));
+    for (click, times) in [("click-1", 0), ("click-2", 0), ("click-3", 1)] {
+        let with = kept.iter().filter(|p| p.contains(click)).count();
+        assert_eq!(with, times, "{click}: {kept:?}");
+    }
+}
+
+/// The browser sends no role, account or plan in the anonymous mode (D-295).
+/// None is kept either when the app's own server gives one.
+#[tokio::test]
+async fn a_daily_id_has_no_role_account_or_plan_beside_it() {
+    let h = harness();
+    let made_up = format!("cku_{}", "0".repeat(20));
+    let event = |id: &str| {
+        let mut e = view(id);
+        for name in ["$role", "$account", "$plan"] {
+            e["properties"][name] = format!("{name} of {id}").into();
+        }
+        e
+    };
+    let ids = ["$cookieless", "$cookieless_user", made_up.as_str(), "ana"];
+    send(&h, "198.51.100.23", serde_json::json!(ids.map(event))).await;
+    assert_eq!(stored(&h, "distinct_id").await.len(), 3);
+    for column in ["role", "account", "plan"] {
+        let of_ana = BTreeSet::from([format!("${column} of ana")]);
+        assert_eq!(stored(&h, column).await, of_ana, "{column}");
+    }
 }
 
 /// Is the flag `half` on for `id`, asked from the address `ip`?

@@ -515,8 +515,11 @@ impl Digest {
     /// What a share link shows (#229): no decision, no account names, no clicked
     /// element, no page of the app (D-281), no feedback (as the shared
     /// board), and of a finding only what it concludes and when. How people
-    /// feel stays: counts only, no answer's text (#1118).
+    /// feel stays: counts only, no answer's text (#1118). When fewer than 3
+    /// people are measured in detail, nothing that comes from them alone
+    /// either ([`crate::population`]).
     pub fn for_share(&mut self) {
+        self.share_people();
         self.decisions = None;
         let mut said = Analysed {
             last_analysis: self.last_analysis.take(),
