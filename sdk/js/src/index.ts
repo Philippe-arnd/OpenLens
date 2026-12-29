@@ -735,7 +735,7 @@ function describe(el: Element, path?: EventTarget[]): Props {
   const id = el.getAttribute("id");
   if (id) p.$id = id;
   // What people write or choose may be in there: never read as a label.
-  const typed = el.matches(`input,form,${TYPED}`) || el.querySelector(TYPED);
+  const typed = up.some((x) => x.matches(TYPED)) || el.matches("input,form") || el.querySelector(TYPED);
   // Text under data-openlens-mask is private (e.g. decrypted user content): never sent.
   const masked = marked(up, "mask");
   const text = (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
@@ -749,7 +749,7 @@ function describe(el: Element, path?: EventTarget[]): Props {
   // No accessible name: where it is, never what it holds (D-233).
   if (!typed && unnamed(el, text + label)) p.$unnamed = selector(el);
   // Where a link leads in the web: a mail or phone link names a person.
-  const href = (!masked && el.getAttribute("href")) || "";
+  const href = (!typed && !masked && el.getAttribute("href")) || "";
   const to = href.split(/[?#]/)[0]!.slice(0, 200);
   if (to && resourcePath(href, "http://a").includes("/")) p.$href = to;
   return p;
@@ -853,7 +853,7 @@ function autocapture(): void {
       if (!f || !start) return;
       fields.delete(f.el);
       const [label] = f.el.labels || [];
-      const name = (f.el.getAttribute("name") || f.el.id || f.el.getAttribute("aria-label") || (label && label.textContent!.trim()) || f.el.type).slice(0, 60);
+      const name = (f.el.getAttribute("name") || f.el.id || f.el.getAttribute("aria-label") || (label && !label.querySelector(TYPED) && label.textContent!.trim()) || f.el.type).slice(0, 60);
       track("$field", {
         $form: formName(f.form),
         $field: name,
