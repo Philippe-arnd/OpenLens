@@ -101,6 +101,50 @@ fn sql_and_verify_encode_the_project_id() {
     }
 }
 
+/// `login-link` alone is the owner's link: a role or projects with no
+/// email would end in one, open to everything.
+#[test]
+fn a_role_or_projects_need_the_email_they_are_for() {
+    let parses = |args: &[&str]| {
+        let line = ["openlens-cli", "login-link"].iter().chain(args);
+        <super::Cli as clap::Parser>::try_parse_from(line).is_ok()
+    };
+    assert!(!parses(&["--role", "viewer", "--projects", "acme"]));
+    assert!(!parses(&["--role", "viewer"]));
+    assert!(!parses(&["--projects", "acme"]));
+    assert!(parses(&[]), "the owner's link, asked for");
+    assert!(parses(&["--email", "ann"]));
+    assert!(parses(&["--email", "ann", "--projects", "acme"]));
+    assert!(parses(&["--email", "ann", "--role", "admin"]));
+}
+
+/// A new link for an admin with no `--role` must not say `viewer`: the
+/// server would change the access they have.
+#[test]
+fn a_role_left_out_is_not_sent_as_viewer() {
+    let line = ["openlens-cli", "login-link", "--email", "ann"];
+    let cli = <super::Cli as clap::Parser>::try_parse_from(line).unwrap();
+    let super::Command::LoginLink { role, projects, .. } = cli.command else {
+        panic!("another command");
+    };
+    assert_eq!((role, projects), (None, None));
+}
+
+/// An answer the server cut is printed as such.
+#[test]
+fn sql_reads_whether_the_server_cut_the_answer() {
+    let answer = |cut: bool| {
+        let body = serde_json::json!({"columns": ["n"], "rows": [{"n": 1}], "truncated": cut});
+        Some((200, body.to_string()))
+    };
+    let (c, _) = scripted(vec![answer(true), answer(false)]);
+    let cut = c.sql("a", "SELECT 1").unwrap().to_json();
+    assert_eq!(cut["truncated"], true, "{cut}");
+    assert_eq!(cut["rows"][0]["n"], 1);
+    let whole = c.sql("a", "SELECT 1").unwrap().to_json();
+    assert_eq!(whole, serde_json::json!({"rows": [{"n": 1}]}));
+}
+
 /// Every API path the CLI and its MCP tools call is in the server's
 /// OpenAPI document (#312), so a renamed route fails here, not in use.
 #[test]

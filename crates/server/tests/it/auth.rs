@@ -477,6 +477,37 @@ async fn wrong_current_passwords_are_slowed_down_and_audited() {
     assert!(n >= 4, "{n} failures audited");
 }
 
+/// Without an email the link is the owner's: a role or a project list
+/// with none is refused, not left out.
+#[tokio::test]
+async fn a_login_link_for_nobody_takes_no_role_and_no_projects() {
+    let h = harness();
+    for (body, status) in [
+        (
+            r#"{"role":"viewer","projects":["default"]}"#,
+            StatusCode::BAD_REQUEST,
+        ),
+        (r#"{"role":"viewer"}"#, StatusCode::BAD_REQUEST),
+        (
+            r#"{"email":null,"projects":["default"]}"#,
+            StatusCode::BAD_REQUEST,
+        ),
+        ("{}", StatusCode::OK),
+    ] {
+        let resp = router(h.state.clone())
+            .oneshot(
+                Request::post("/api/login-links")
+                    .header("authorization", "Bearer adm_test")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), status, "{body}");
+    }
+}
+
 /// A new link for someone who already has an account keeps their access:
 /// a role or project list left out is not reset to the defaults.
 #[tokio::test]

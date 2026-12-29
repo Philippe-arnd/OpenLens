@@ -431,7 +431,8 @@ struct LinkRequest {
 
 /// `POST /api/login-links`: a one-time link. Without a body it logs in as the
 /// owner; with `{email, role?, projects?}` it invites that user (a viewer
-/// of every project unless told otherwise) and logs in as them (D-016).
+/// of every project unless told otherwise) and logs in as them (D-016). A
+/// role or a project list without an email is refused.
 /// For a user who already exists, a role or project list left out keeps
 /// the stored one: a new link never changes anyone's access by default.
 async fn login_link(
@@ -455,6 +456,12 @@ async fn login_link(
             }
         }
     };
+    if req.email.is_none() && (req.role.is_some() || req.projects.is_some()) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "role and projects are for the user with this email: give it, or send no body for the owner's link",
+        );
+    }
     let meta = state.meta.clone();
     let host = crate::public_url(&headers);
     let res = tokio::task::spawn_blocking(move || {

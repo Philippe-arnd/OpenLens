@@ -25,8 +25,9 @@ const MAX_FILES: usize = 20_000;
 const CLICKS: &str = "this lint reads the code, not usage: clicked buttons with no data-feature, counted for their page's feature, are listed with their author labels (aria-label, title) by map_health (finding `fallback`, `openlens-cli features lint --live`)";
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Collect the text of the app's source files (bounded).
-fn scan(root: &Path) -> String {
+/// Collect the text of the app's source files, `max` of them at most.
+/// Also whether there were more.
+fn scan(root: &Path, max: usize) -> (String, bool) {
     let mut out = String::new();
     let mut stack = vec![root.to_path_buf()];
     let mut files = 0;
@@ -52,8 +53,8 @@ fn scan(root: &Path) -> String {
                 && e.metadata().is_ok_and(|m| m.len() <= MAX_FILE_BYTES)
             {
                 files += 1;
-                if files > MAX_FILES {
-                    return out;
+                if files > max {
+                    return (out, true);
                 }
                 if let Ok(t) = std::fs::read_to_string(&p) {
                     out.push_str(&t);
@@ -62,7 +63,7 @@ fn scan(root: &Path) -> String {
             }
         }
     }
-    out
+    (out, false)
 }
 
 /// Whether `code` holds `name` as a quoted string: `"name"`, `'name'` or
@@ -91,12 +92,22 @@ pub(crate) fn lint_map(map_text: &str) -> Value {
         "note": "only the map was checked: this MCP server reads no file. Check it against the code with `openlens-cli features lint --src .` in the app's CI" })
 }
 
-/// Lint report as JSON.
+/// Lint report as JSON. When the code has more files than are read, what
+/// was not found may be in the others: it is listed under `not_found`,
+/// with no warning.
 pub fn lint(map_text: &str, src: &Path) -> Value {
+    lint_first(map_text, src, MAX_FILES)
+}
+
+/// [`lint`], on the first `max` source files.
+fn lint_first(map_text: &str, src: &Path, max: usize) -> Value {
     let parsed = openlens_featuremap::parse(map_text);
     let mut issues: Vec<Value> = parsed.issues.iter().map(|i| json!(i)).collect();
+    let mut missing: Vec<Value> = Vec::new();
+    let mut cut = false;
     if let Some(m) = &parsed.map {
-        let code = scan(src);
+        let (code, more) = scan(src, max);
+        cut = more;
         for (i, f) in m.features.iter().enumerate() {
             let has_attr = code.contains(&format!("data-feature=\"{}\"", f.key))
                 || code.contains(&format!("data-feature='{}'", f.key))
@@ -112,14 +123,14 @@ pub fn lint(map_text: &str, src: &Path) -> Value {
                 !stem.is_empty() && code.contains(stem)
             });
             if !has_attr && !route_found {
-                issues.push(json!({ "level": "warning", "path": format!("features[{i}]"),
+                missing.push(json!({ "level": "warning", "path": format!("features[{i}]"),
                     "message": format!("nothing in the code points to `{}`: add data-feature=\"{}\" to its main control or check its routes", f.key, f.key) }));
             }
             if let Some(s) = &f.success
                 && !s.starts_with('$')
                 && !code.contains(s.as_str())
             {
-                issues.push(json!({ "level": "warning", "path": format!("features[{i}].success"),
+                missing.push(json!({ "level": "warning", "path": format!("features[{i}].success"),
                     "message": format!("`{s}` is never sent by the code: add openlens.track(\"{s}\") where the user gets value") }));
             }
             // Declared events (#1079): the name itself, quoted, so a
@@ -127,14 +138,25 @@ pub fn lint(map_text: &str, src: &Path) -> Value {
             // longer name that contains it. Properties are checked live.
             for (j, e) in f.events.iter().enumerate() {
                 if !sent(&code, &e.name) {
-                    issues.push(json!({ "level": "warning", "path": format!("features[{i}].events[{j}].name"),
+                    missing.push(json!({ "level": "warning", "path": format!("features[{i}].events[{j}].name"),
                         "message": format!("`{}` is declared but no quoted `{}` is in the code: send it with openlens.track(\"{}\"), or drop it from the map if the app no longer sends it", e.name, e.name, e.name) }));
                 }
             }
         }
     }
+    if !cut {
+        issues.append(&mut missing);
+    }
     let (errors, warnings, info) = counts(&issues);
-    json!({ "valid": parsed.map.is_some(), "errors": errors, "warnings": warnings, "info": info, "issues": issues, "clicks": CLICKS })
+    let mut report = json!({ "valid": parsed.map.is_some(), "errors": errors, "warnings": warnings, "info": info, "issues": issues, "clicks": CLICKS });
+    if cut {
+        report["code_cut"] = json!(true);
+        report["not_found"] = missing.iter().map(|i| i["path"].clone()).collect();
+        report["note"] = json!(format!(
+            "only the first {max} source files were read and there are more: `not_found` lists what is not in those, with no warning since it may be in the others. Give the app's own folder as `src` to check all of it"
+        ));
+    }
+    report
 }
 
 #[cfg(test)]
@@ -178,6 +200,34 @@ mod tests {
             "node_modules is not the app's code"
         );
         assert!(paths.contains(&"features[1].success".to_owned()));
+    }
+
+    /// What is in a file that was not read is not said to be missing.
+    #[test]
+    fn a_scan_that_stops_early_says_so_and_warns_about_nothing_unread() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..4 {
+            std::fs::write(dir.path().join(format!("{i}.ts")), "// nothing here").unwrap();
+        }
+        let map = "features:\n  - key: export\n    name: Export\n    success: exported\n    entry: { selectors: ['[data-feature=\"export\"]'] }\n";
+        let about = |r: &Value| {
+            let issues = r["issues"].as_array().unwrap();
+            let paths = issues.iter().filter_map(|i| i["path"].as_str());
+            paths.filter(|p| p.starts_with("features[0]")).count()
+        };
+        let whole = lint_first(map, dir.path(), 4);
+        assert!(whole.get("code_cut").is_none(), "{whole}");
+        let warned = whole["warnings"].as_u64().unwrap();
+        assert!(about(&whole) >= 2 && warned >= 2, "{whole}");
+
+        let cut = lint_first(map, dir.path(), 3);
+        assert_eq!(cut["code_cut"], true, "{cut}");
+        assert_eq!(cut["warnings"].as_u64().unwrap(), warned - 2, "{cut}");
+        assert_eq!(
+            cut["not_found"],
+            json!(["features[0]", "features[0].success"])
+        );
+        assert!(cut["note"].as_str().unwrap().contains("first 3"), "{cut}");
     }
 
     #[test]

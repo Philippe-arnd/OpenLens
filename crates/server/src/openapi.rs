@@ -67,7 +67,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/sql",
         "read",
-        "Run read-only SQL on `events`.",
+        "Run read-only SQL on `events`. At most 10,000 rows: `truncated` is true when the query has more.",
     ),
     (
         "GET",
@@ -897,7 +897,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/login-links",
         "admin",
-        "A one-time login link or an invite.",
+        "A one-time login link: the owner's without a body, an invite with `{email, role?, projects?}`. `role` or `projects` without `email` is refused.",
     ),
     ("GET", "/api/users", "admin", "Dashboard users."),
     (

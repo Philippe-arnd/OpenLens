@@ -4,7 +4,7 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
-use openlens_agentkit::{Api, Body, query_value};
+use openlens_agentkit::{Api, Body, SqlRows, query_value};
 use serde_json::Value;
 
 /// How long a call may take, its answer included.
@@ -233,7 +233,7 @@ impl Client {
         }
     }
 
-    pub(crate) fn sql(&self, project: &str, query: &str) -> Result<Vec<Value>, String> {
+    pub(crate) fn sql(&self, project: &str, query: &str) -> Result<SqlRows, String> {
         Api::sql(self, &query_value(project), query)
     }
 }

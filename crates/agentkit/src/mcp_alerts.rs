@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::Api;
 use crate::mcp_commands::{at, get, send};
+use crate::mcp_steps::Steps;
 
 /// The alert settings an agent may change, as `PUT /alerts` takes them.
 const ALERT_FIELDS: &[&str] = &[
@@ -42,8 +43,14 @@ pub(crate) fn alerts(c: &dyn Api, args: &Value) -> Result<Value, String> {
 }
 
 /// The alert channel changes of `set_alerts` (#800), in a fixed order:
-/// add, update, remove, test, then inheritance.
-fn channel_changes(c: &dyn Api, args: &Value, instance: bool) -> Result<Value, String> {
+/// add, update, remove, test, then inheritance. Every argument is read
+/// before the first change, and `steps` keeps the changes made.
+fn channel_changes(
+    c: &dyn Api,
+    args: &Value,
+    instance: bool,
+    steps: &mut Steps,
+) -> Result<Value, String> {
     let base = if instance {
         "/api/alert-channels".to_owned()
     } else {
@@ -69,35 +76,49 @@ fn channel_changes(c: &dyn Api, args: &Value, instance: bool) -> Result<Value, S
             ));
         }
     }
+    let update = given("update_channel")
+        .map(|u| {
+            let id = u
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or("update_channel.id is required")?;
+            let mut body = u.clone();
+            if let Some(o) = body.as_object_mut() {
+                o.remove("id");
+            }
+            Ok::<_, String>((id, body))
+        })
+        .transpose()?;
+    let remove = id_of("remove_channel")?;
+    let test = id_of("test_channel")?;
+    let inherit = given("inherit")
+        .map(|on| on.as_bool().ok_or("inherit: true or false"))
+        .transpose()?;
     let mut out = serde_json::Map::new();
+    let mut change = |name: &str, key: &str, answer: Result<Value, String>| {
+        out.insert(key.to_owned(), steps.change(name, answer)?);
+        Ok::<_, String>(())
+    };
     if let Some(a) = given("add_channel") {
-        out.insert("added".into(), send(c, "POST", &base, Some(a.clone()))?);
+        let added = send(c, "POST", &base, Some(a.clone()));
+        change("add_channel", "added", added)?;
     }
-    if let Some(u) = given("update_channel") {
-        let id = u
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or("update_channel.id is required")?;
-        let mut body = u.clone();
-        if let Some(o) = body.as_object_mut() {
-            o.remove("id");
-        }
-        let path = format!("{base}/{id}");
-        out.insert("updated".into(), send(c, "PATCH", &path, Some(body))?);
+    if let Some((id, body)) = update {
+        let updated = send(c, "PATCH", &format!("{base}/{id}"), Some(body));
+        change("update_channel", "updated", updated)?;
     }
-    if let Some(id) = id_of("remove_channel")? {
-        let path = format!("{base}/{id}");
-        out.insert("removed".into(), send(c, "DELETE", &path, None)?);
+    if let Some(id) = remove {
+        let removed = send(c, "DELETE", &format!("{base}/{id}"), None);
+        change("remove_channel", "removed", removed)?;
     }
-    if let Some(id) = id_of("test_channel")? {
-        let path = format!("{base}/{id}/test");
-        out.insert("tested".into(), send(c, "POST", &path, None)?);
+    if let Some(id) = test {
+        let tested = send(c, "POST", &format!("{base}/{id}/test"), None);
+        change("test_channel", "tested", tested)?;
     }
-    if let Some(on) = given("inherit") {
-        let on = on.as_bool().ok_or("inherit: true or false")?;
+    if let Some(on) = inherit {
         let path = at(args, "/alert-channels/inherit");
-        let body = json!({ "inherit": on });
-        out.insert("inherit".into(), send(c, "PUT", &path, Some(body))?);
+        let set = send(c, "PUT", &path, Some(json!({ "inherit": on })));
+        change("inherit", "inherit", set)?;
     }
     Ok(Value::Object(out))
 }
@@ -136,18 +157,20 @@ pub(crate) fn set_alerts(c: &dyn Api, args: &Value) -> Result<Value, String> {
     if instance && (!change.is_empty() || test || args.get("inherit").is_some()) {
         return Err("instance: true changes only the instance's channels (add_channel, update_channel, remove_channel, test_channel)".into());
     }
+    let mut steps = Steps::default();
     let channel_result = if channels {
-        channel_changes(c, args, instance)?
+        channel_changes(c, args, instance, &mut steps)?
     } else {
         Value::Null
     };
     let changed = if change.is_empty() {
         Value::Null
     } else {
-        send(c, "PUT", &at(args, "/alerts"), Some(Value::Object(change)))?
+        let body = Some(Value::Object(change));
+        steps.change("the settings", send(c, "PUT", &at(args, "/alerts"), body))?
     };
     let tested = if test {
-        send(c, "POST", &at(args, "/alerts/test"), None)?
+        steps.read(send(c, "POST", &at(args, "/alerts/test"), None))?
     } else {
         Value::Null
     };

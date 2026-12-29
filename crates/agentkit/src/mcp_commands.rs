@@ -124,7 +124,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "propose_action",
-            effect: Effect::ReadOnly,
+            effect: Effect::Additive,
             description: "Propose to work on a next action (its id from next_actions), with what a person needs to decide: a note on what you plan, the options and their costs, your recommendation, the files it would touch, your prediction. It also answers an action in `needs_evidence`, with a `write` token. Its ticket is drafted and kept with the action; nothing is posted to GitHub. A person approves it on the Next actions page; until then it stays `proposed`. OpenLens files nothing: once it is approved, file the issue with your own tools (the drafted Markdown is in `next_actions`, or `ticket_draft`) and record it with `record_ticket`. Proposing again, or an action already further, changes nothing, except that a `write` token replaces the proposal of a `read` one. A dismissed action cannot be proposed until its dismissal ends.",
             input_schema: json!({"type":"object","properties":with(json!({"id":{"description":"The action's id, from next_actions","type":"string"},"note":{"description":"What you plan to do, kept with the action (at most 500 characters)","type":"string","maxLength":500},"options":{"description":"The ways to act worth choosing between: ship it, a cheaper test, wait for more evidence","type":"array","maxItems":4,"items":{"type":"object","properties":{"what":{"description":"What would be done","type":"string","maxLength":500},"cost":{"description":"What it costs: your estimate, in work or risk","type":"string","maxLength":500}},"required":["what"],"additionalProperties":false}},"recommendation":{"description":"Which option you advise, and why","type":"string","maxLength":500},"paths":{"description":"The files the change would touch, from the repository root: OpenLens adds the features and people that is","type":"array","items":{"type":"string"}},"prediction":crate::mcp_learnings::prediction()})),"required":["id"]}),
         },
@@ -572,22 +572,20 @@ fn set_jobs(c: &dyn Api, args: &Value) -> Result<Value, String> {
     if on.is_none() && remove.is_none() {
         return Err("give in_availability, remove or both".into());
     }
+    let mut steps = crate::mcp_steps::Steps::default();
     let availability = match on {
-        Some(on) => send(
-            c,
-            "PUT",
-            &at(args, "/jobs/availability"),
-            Some(json!({ "on": on })),
-        )?,
+        Some(on) => {
+            let path = at(args, "/jobs/availability");
+            let set = send(c, "PUT", &path, Some(json!({ "on": on })));
+            steps.change("in_availability", set)?
+        }
         None => Value::Null,
     };
     let removed = match remove {
-        Some(slug) => send(
-            c,
-            "DELETE",
-            &at(args, &format!("/jobs/{}", enc(&slug))),
-            None,
-        )?,
+        Some(slug) => {
+            let path = at(args, &format!("/jobs/{}", enc(&slug)));
+            steps.change("remove", send(c, "DELETE", &path, None))?
+        }
         None => Value::Null,
     };
     Ok(json!({ "availability": availability, "removed": removed }))
@@ -880,7 +878,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
 /// which says the same again: the client then cuts at a feature, not at
 /// an area or at the whole answer.
 fn handbook_that_fits(mut v: Value) -> Value {
-    if v.to_string().len() <= openlens_mcp::MAX_RESULT_BYTES {
+    if openlens_mcp::sent_bytes(&v) <= openlens_mcp::MAX_RESULT_BYTES {
         return v;
     }
     let Some(book) = v.as_object_mut() else {

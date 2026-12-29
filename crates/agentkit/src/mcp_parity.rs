@@ -444,9 +444,14 @@ fn every_tool_says_what_it_changes_and_describes_every_parameter() {
     }
 }
 
+/// Commands open to a `read` token that store something all the same: an
+/// agent that only reads may propose, and its proposal is kept (#715).
+const STORES: &[&str] = &["actions.propose"];
+
 /// A tool that runs a command needing write access is not read-only, and
-/// one whose commands all only read (or are public) is read-only. Admin
-/// commands (instance-wide reads and writes alike) prove nothing.
+/// one whose commands all only read (or are public) is read-only, unless
+/// one of them [`STORES`]. Admin commands (instance-wide reads and writes
+/// alike) prove nothing.
 #[test]
 fn a_tool_is_read_only_exactly_when_the_commands_it_runs_only_read() {
     use openlens_engine::commands::Access;
@@ -461,21 +466,39 @@ fn a_tool_is_read_only_exactly_when_the_commands_it_runs_only_read() {
             continue;
         }
         let read_only = t["annotations"]["readOnlyHint"] == true;
-        if access.contains(&Access::Write) {
+        let stores = TOOL_OF
+            .iter()
+            .any(|(c, tool)| *tool == name && STORES.contains(c));
+        if stores || access.contains(&Access::Write) {
             assert!(
                 !read_only,
                 "tool `{name}` runs a write command: it is not read-only"
             );
         }
-        if access
-            .iter()
-            .all(|a| matches!(a, Access::Read | Access::Public))
+        if !stores
+            && access
+                .iter()
+                .all(|a| matches!(a, Access::Read | Access::Public))
         {
             assert!(
                 read_only,
                 "tool `{name}` only runs reads: mark it read-only"
             );
         }
+    }
+}
+
+/// A client may run a read-only tool without asking its user. These two
+/// store something: test events, a proposal.
+#[test]
+fn a_tool_that_stores_something_is_not_announced_as_read_only() {
+    let tools = listed_tools();
+    for name in ["verify", "propose_action"] {
+        let t = tools.iter().find(|t| t["name"] == name).unwrap();
+        assert_eq!(t["annotations"]["readOnlyHint"], false, "{name}");
+        assert_eq!(t["annotations"]["destructiveHint"], false, "{name}");
+        let text = t["description"].as_str().unwrap();
+        assert!(text.contains("only when your user asks"), "{name}: {text}");
     }
 }
 

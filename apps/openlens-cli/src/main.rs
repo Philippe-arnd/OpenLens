@@ -653,8 +653,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             Ok(status == 200)
         }
         Command::Sql { project, query } => {
-            let rows = client()?.sql(project, query)?;
-            out(&json!({ "rows": rows }));
+            out(&client()?.sql(project, query)?.to_json());
             Ok(true)
         }
         Command::Guide => {
