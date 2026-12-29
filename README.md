@@ -102,7 +102,7 @@ Every KPI has a [fixed definition](docs/kpis.md).
 
 ```sh
 docker run -d --name openlens -p 8686:8686 -v openlens-data:/data ghcr.io/philippe-arnd/openlens:latest
-docker exec openlens openlens owner-link   # a sign-in link, valid one hour
+docker exec openlens openlens owner-link   # a sign-in path, valid one hour: open it after the server's address
 ```
 
 Or from source, with 300 synthetic users:

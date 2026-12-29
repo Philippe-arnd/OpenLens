@@ -399,6 +399,40 @@ fn the_capacity_card_prints_the_engines_reasons_or_why_the_floors_apply() {
     assert!(storage(&v).into_string().contains("no disk here"));
 }
 
+/// 1 person in 40 of a day is shown as 1 of 4 people: the page writes the
+/// engine's share, never one made from the people it shows (D-322).
+#[test]
+fn a_page_shows_the_share_that_the_engine_made() {
+    let h = openlens_engine::MapHealth {
+        ladder: vec![openlens_engine::maphealth::Rung {
+            from: "search".into(),
+            to: "export".into(),
+            from_users: 4,
+            reached: 1,
+            reached_rate: Some(0.025),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let ladder = map_health("d", &h).into_string();
+    assert!(ladder.contains("<strong>2.5%</strong>"), "{ladder}");
+    assert!(!ladder.contains("25%"), "{ladder}");
+
+    let measures = openlens_engine::feature_health::Measures::default();
+    let h = openlens_engine::feature_health::describe("search", "Search", "production", measures);
+    let ctx = openlens_engine::FeatureContext {
+        flags: vec![openlens_engine::maphealth::FeatureFlag {
+            flag: "beta".into(),
+            users: 1,
+            share: Some(0.025),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let flag = crate::feature_health::people_and_changes("d", &h, &ctx).into_string();
+    assert!(flag.contains(" on for 2.5% of its users"), "{flag}");
+}
+
 #[test]
 fn a_message_page_is_one_empty_state_card() {
     let html = message("Not available", "Ask is turned off.").into_string();
@@ -425,6 +459,11 @@ fn the_feature_map_holds_who_uses_what_as_a_table() {
             ("member".into(), "reports".into(), 90),
             ("admin".into(), "reports".into(), 1),
         ],
+        // The engine's: the page makes none from the rounded numbers.
+        shares: vec![
+            ("member".into(), "reports".into(), 0.9),
+            ("admin".into(), "reports".into(), 0.025),
+        ],
         gaps: vec![("Admin ".into(), 3)],
     };
     let html = crate::features::role_matrix("d", &m, &x).into_string();
@@ -448,7 +487,7 @@ fn the_feature_map_holds_who_uses_what_as_a_table() {
         let p = &cls[cls.rfind("hc p").unwrap() + 4..];
         p[..p.find('"').unwrap()].parse().unwrap()
     };
-    assert!(shade("90%") > shade("10%"), "{reports}");
+    assert!(shade("90%") > shade("2.5%"), "{reports}");
     let export = &table[row("export")..];
     assert_eq!(export.matches(">—<").count(), 2, "{export}");
     assert!(html.contains("<code>Admin </code> 3 users"), "{html}");

@@ -4,7 +4,7 @@ OpenLens is **one binary and one data directory**. It needs **no environment var
 
 ```sh
 docker run -d --name openlens --restart unless-stopped -p 127.0.0.1:8686:8686 -v openlens-data:/data ghcr.io/philippe-arnd/openlens:latest
-docker exec openlens openlens owner-link   # first start: a sign-in link, valid one hour
+docker exec openlens openlens owner-link   # first start: a sign-in path, valid one hour: open it after the server's address
 ```
 
 | Where | Install | Guide |

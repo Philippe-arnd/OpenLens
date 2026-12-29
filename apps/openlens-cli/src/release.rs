@@ -269,12 +269,11 @@ fn release(c: &Client, a: &Args<'_>, polling: &Polling) -> Result<(Value, bool),
         match wait_for_finding(c, a.project, name, env, polling) {
             Ok(Some(f)) => {
                 ok &= !regressed(&f);
-                report["verdict"] = conclusion(&f).clone();
                 report["finding"] = f;
             }
             Ok(None) => {
                 ok = false;
-                report["verdict"] = Value::Null;
+                report["finding"] = Value::Null;
                 report["note"] = json!(format!(
                     "no finding on it after {} minutes: OpenLens gives no verdict, a person or an \
                      agent records it (MCP `release_report`, then `record_finding`). {later}",
@@ -283,7 +282,7 @@ fn release(c: &Client, a: &Args<'_>, polling: &Polling) -> Result<(Value, bool),
             }
             Err(e) => {
                 ok = false;
-                report["verdict"] = Value::Null;
+                report["finding"] = Value::Null;
                 report["note"] = json!(format!(
                     "the release is recorded, but whether it has a finding could not be read: \
                      {e}. {later}"
@@ -437,13 +436,16 @@ mod tests {
         let polls = vec![None, down, healthy()];
         let (report, ok) = waited(Duration::from_secs(20), polls, None);
         assert!(ok, "{report}");
-        assert_eq!(report["verdict"], "healthy");
+        assert_eq!(report["finding"]["conclusion"], "healthy");
+        assert!(report.get("verdict").is_none(), "{report}");
     }
 
     #[test]
     fn a_wait_that_gives_up_still_reports_the_release() {
         let (report, ok) = waited(Duration::ZERO, vec![None], None);
         assert!(!ok);
+        assert_eq!(report.get("finding"), Some(&Value::Null), "{report}");
+        assert!(report.get("verdict").is_none(), "{report}");
         let note = report["note"].as_str().unwrap();
         assert!(note.contains("the release is recorded"), "{note}");
 
@@ -463,7 +465,7 @@ mod tests {
         let (report, ok) = waited(Duration::ZERO, vec![healthy()], Some(&gone));
         assert!(!ok);
         assert!(report["sourcemaps"]["error"].is_string(), "{report}");
-        assert_eq!(report["verdict"], "healthy");
+        assert_eq!(report["finding"]["conclusion"], "healthy");
     }
 
     /// A build with a map for each name and content.
