@@ -22,6 +22,7 @@ use openlens_event::Event;
 use openlens_event::daily_id::{self, HASH, USER, VISITOR};
 use openlens_meta::Meta;
 use rand::Rng;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::AppState;
@@ -30,6 +31,8 @@ use crate::AppState;
 const PLACEHOLDER: &str = "$cookieless";
 /// What it sends for somebody signed in, in the anonymous mode.
 const SIGNED_IN: &str = "$cookieless_user";
+/// The click id of a page's address, as the SDK sends it.
+const CLICK_ID: &str = "$gclid";
 const SESSION_GAP: i64 = 30 * 60;
 /// How long before `identify` a page may have started and still be the page
 /// of the person named: the browser sends what waits every 5 seconds.
@@ -133,6 +136,29 @@ fn links(e: &Event) -> bool {
     linked_kind(e).is_some()
 }
 
+/// Change the properties of `e`; those that are no object stay.
+fn edit(e: &mut Event, change: impl FnOnce(&mut serde_json::Map<String, Value>)) {
+    if let Ok(Value::Object(mut p)) = serde_json::from_str(&e.properties) {
+        change(&mut p);
+        e.properties = Value::Object(p).to_string();
+    }
+}
+
+/// An advert's click id lasts for longer than a day, and its seller knows
+/// whose click it was. Beside a daily id, only that there was one is kept.
+fn forget_click(e: &mut Event) {
+    if let Some(url) = e.url.as_mut().filter(|u| u.contains('?')) {
+        *url = openlens_event::without_click_id(url);
+    }
+    if e.properties.contains(CLICK_ID) {
+        edit(e, |p| {
+            if let Some(id) = p.get_mut(CLICK_ID) {
+                *id = "1".into();
+            }
+        });
+    }
+}
+
 /// Give to the person that `$identify` names what the page did just before,
 /// in the same request. An app says who is signed in on every page it loads,
 /// after the first page view: without this, each page of a signed-in person
@@ -214,16 +240,13 @@ pub(crate) fn resolve(
     for e in events.iter_mut() {
         if let Some(kind) = kind(&e.distinct_id) {
             e.distinct_id = format!("{kind}{hash}");
+            forget_click(e);
         }
         // The daily id must never become a durable link to a login.
-        if links(e)
-            && let Ok(serde_json::Value::Object(mut p)) =
-                serde_json::from_str::<serde_json::Value>(&e.properties)
-        {
-            p.remove("$anon_distinct_id");
-            if let Ok(s) = serde_json::to_string(&serde_json::Value::Object(p)) {
-                e.properties = s;
-            }
+        if links(e) {
+            edit(e, |p| {
+                p.remove("$anon_distinct_id");
+            });
         }
     }
     give_sessions(&state.caches.cookieless, events, &id, now.timestamp());

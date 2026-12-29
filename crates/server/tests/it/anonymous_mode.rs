@@ -130,6 +130,38 @@ async fn a_daily_id_never_becomes_a_person_nor_leads_to_one() {
     );
 }
 
+/// The click id of an advert is one click's, for months: beside an id of one
+/// day, only that there was one is kept, which is what the channel needs.
+#[tokio::test]
+async fn a_daily_id_has_no_click_id_beside_it() {
+    let h = harness();
+    let landing = |id: &str, click: &str| {
+        let mut e = view(id);
+        e["properties"]["$current_url"] =
+            format!("https://app.example.com/?gclid={click}&utm_term=sale").into();
+        e["properties"]["$gclid"] = click.into();
+        e["properties"]["$lang"] = "en".into();
+        e
+    };
+    let batch = [
+        landing("$cookieless", "click-1"),
+        landing("$cookieless_user", "click-2"),
+        landing("ana", "click-3"),
+    ];
+    send(&h, "198.51.100.23", serde_json::json!(batch)).await;
+    let url = |click: &str| format!("https://app.example.com/?gclid={click}&utm_term=sale");
+    assert_eq!(
+        stored(&h, "url").await,
+        BTreeSet::from([url("1"), url("click-3")])
+    );
+    let kept = stored(&h, "properties").await;
+    assert!(kept.iter().all(|p| p.contains("\"$channel\":\"paid\"")));
+    for (click, times) in [("click-1", 0), ("click-2", 0), ("click-3", 1)] {
+        let with = kept.iter().filter(|p| p.contains(click)).count();
+        assert_eq!(with, times, "{click}: {kept:?}");
+    }
+}
+
 /// Is the flag `half` on for `id`, asked from the address `ip`?
 async fn half_is_on(h: &Harness, ip: Option<&str>, id: &str) -> bool {
     let mut req =
