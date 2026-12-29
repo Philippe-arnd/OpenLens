@@ -18,8 +18,9 @@
 #    the wait is long (15 minutes); a crash or a restart loop fails at once.
 # 5. On failure: points `current` back to the previous release and restarts.
 #    If that one does not come up either (the new release wrote a data format
-#    the old one refuses), restores the upgrade backup the new release made
-#    and starts again.
+#    the old one refuses), puts back the copy of the data the new release made
+#    before it touched it, and starts again. That copy is renamed into place:
+#    it needs no room, and nothing is deleted before all of it is there.
 set -euo pipefail
 
 REPO=Philippe-arnd/OpenLens
@@ -58,6 +59,13 @@ flock -n 9 || die "another openlens-update is running"
 # One value of the unit's Environment= (not of its EnvironmentFile).
 unit_env() {
   systemctl show -p Environment --value "$UNIT" | tr ' ' '\n' | sed -n "s/^$1=//p" | tail -n 1
+}
+
+# The data directory of the service.
+data_dir() {
+  local data
+  data=$(unit_env OPENLENS_DATA_DIR)
+  printf '%s\n' "${data:-/var/lib/openlens}"
 }
 
 # GET $1 of the repository on GitHub's API. Returns 2 when it has no such
@@ -124,24 +132,86 @@ wait_healthy() {
   return 1
 }
 
-# Put the upgrade backup made after $1 (a `date +%s`) back in the data dir:
-# the first one since, which the new release made before it touched the data.
-# The older release may have made another one when it started again.
-# The trees and meta.db are the ones `openlens backup` copies; the rest of
-# the data dir (keys, icons, backups) stays. The version stamp is removed so
-# the older release reads the data as its own and starts.
-restore_upgrade_backup() {
-  local since=$1 data backup t
-  data=$(unit_env OPENLENS_DATA_DIR); data=${data:-/var/lib/openlens}
-  backup=$(find "$data/backups/upgrade" -mindepth 1 -maxdepth 1 -type d -name '2*' -newermt "@$since" 2> /dev/null | sort | head -n 1)
-  [ -n "$backup" ] && [ -f "$backup/meta.db" ] || return 1
-  log "restoring the data from $backup"
-  for t in wal events replay rollups sourcemaps cold; do
-    rm -rf "${data:?}/$t"
-    if [ -d "$backup/$t" ]; then cp -a "$backup/$t" "$data/$t"; fi
+# The copy of the data the new release made since $1 (a `date +%s`), before
+# it touched it: the first whole one, by its name, which starts with the
+# time. Prints nothing when there is none.
+upgrade_copy() {
+  local list copy
+  list=$(find "$(data_dir)/backups/upgrade" -mindepth 1 -maxdepth 1 -type d -name '2*' -newermt "@$1" 2> /dev/null | sort) || true
+  while read -r copy; do
+    if [ -n "$copy" ] && [ -f "$copy/meta.db" ]; then
+      printf '%s\n' "$copy"
+      return 0
+    fi
+  done <<< "$list"
+}
+
+# Keep the copy $1 of the data of release $2 through the start of that
+# release, and print where it is. A release up to 0.19.0 that starts on data
+# another version ran on makes a copy of it, and keeps only the newest whose
+# name is a time and nothing else: it would delete this one. With the version
+# in its name, as the server writes it since (D-284), the copy stays.
+keep_copy() {
+  local named=$1
+  case "${1##*/}" in
+    *-from-*) ;;
+    *) if mv -T "$1" "$1-from-${2#v}"; then named=$1-from-${2#v}; fi ;;
+  esac
+  printf '%s\n' "$named"
+}
+
+# Rename $1 to $2, noted so that undo_renames can go back.
+renames=()
+rename() {
+  mv -T "$1" "$2" || return 1
+  renames=("$2" "$1" "${renames[@]}")
+}
+undo_renames() {
+  set -- "${renames[@]}"
+  while [ $# -gt 0 ]; do
+    mv -T "$1" "$2" || log "put it back by hand: $1 was $2"
+    shift 2
   done
-  rm -f "$data/meta.db" "$data/meta.db-wal" "$data/meta.db-shm" "$data/openlens-version.json"
-  cp -a "$backup/meta.db" "$data/meta.db"
+}
+
+# Put the copy $1 in the place of the data. The trees and meta.db are the ones
+# `openlens backup` copies; the rest of the data dir (keys, icons, backups)
+# stays. The version stamp goes too, so the older release takes the data for
+# its own; it makes a copy of it first. Every step checks its own result:
+# `set -e` is off in a function whose result the caller tests. On a failure
+# the data is as it was before.
+restore_upgrade_backup() {
+  local copy=$1 data old t
+  data=$(data_dir)
+  old=$data/.replaced
+  [ -f "$copy/meta.db" ] || return 1
+  if [ "$(stat -c %d "$copy")" != "$(stat -c %d "$data")" ]; then
+    # backups/ is on another disk: bring all of the copy over first.
+    copy=$data/.restoring
+    rm -rf "$copy" || return 1
+    if ! cp -a "$1" "$copy"; then
+      rm -rf "$copy"
+      return 1
+    fi
+  fi
+  if [ -e "$old" ]; then
+    log "$old holds the data of a rollback that was interrupted: look at it first"
+    return 1
+  fi
+  mkdir -m 700 "$old" || return 1
+  log "restoring the data from $1"
+  renames=()
+  for t in wal events replay rollups sourcemaps cold meta.db meta.db-wal meta.db-shm openlens-version.json; do
+    if { [ ! -e "$data/$t" ] || rename "$data/$t" "$old/$t"; } \
+      && { [ ! -e "$copy/$t" ] || rename "$copy/$t" "$data/$t"; }; then
+      continue
+    fi
+    undo_renames
+    rmdir "$old"
+    [ "$copy" = "$1" ] || rm -rf "$copy"
+    return 1
+  done
+  rm -rf "$old" "$copy" || log "not needed any more, delete them: $old $copy"
 }
 
 # Download release $1, check its checksum and build provenance, unpack it
@@ -183,7 +253,7 @@ WORK=""
 trap '[ -z "$WORK" ] || rm -rf "$WORK"' EXIT
 
 main() {
-  local tag current previous started
+  local tag current previous started copy
   tag=$(resolve_tag "$CHANNEL") || die "cannot read the releases from GitHub"
   [ -n "$tag" ] || die "no stable release in channel $CHANNEL"
   current=$(current_tag)
@@ -211,8 +281,7 @@ main() {
   point_to "$tag"
   ln -sfn "$previous" "$ROOT/previous"
   log "restarting on $tag (was $previous)"
-  systemctl restart "$UNIT"
-  if wait_healthy; then
+  if systemctl restart "$UNIT" && wait_healthy; then
     log "updated to $tag"
     # Keep the newest $KEEP releases, and always the one in use and the previous one.
     find "$ROOT" -mindepth 1 -maxdepth 1 -type d -name 'v*' -printf '%f\n' | sort -V | head -n "-$KEEP" \
@@ -224,19 +293,23 @@ main() {
 
   log "$tag did not come up healthy, rolling back to $previous"
   echo "$tag" >> "$ROOT/failed"
+  systemctl stop "$UNIT" || true
+  copy=$(upgrade_copy "$started")
+  if [ -n "$copy" ]; then copy=$(keep_copy "$copy" "$previous"); fi
   point_to "$previous"
-  systemctl restart "$UNIT"
-  if wait_healthy; then
+  systemctl reset-failed "$UNIT" || true
+  if systemctl restart "$UNIT" && wait_healthy; then
     die "rolled back to $previous; $tag failed its health check (journalctl -u $UNIT)"
   fi
-  systemctl stop "$UNIT"
-  restore_upgrade_backup "$started" || die "$previous does not start and there is no upgrade backup to restore: see docs/deploy/systemd.md#roll-back"
+  systemctl stop "$UNIT" || true
+  [ -n "$copy" ] || die "$previous does not start and there is no upgrade backup to restore: see docs/deploy/systemd.md#roll-back"
+  restore_upgrade_backup "$copy" \
+    || die "$previous does not start, and the data from before $tag could not be put back: it is in $copy, and nothing was deleted. See docs/deploy/systemd.md#roll-back"
   systemctl reset-failed "$UNIT" || true
-  systemctl start "$UNIT"
-  if wait_healthy; then
+  if systemctl start "$UNIT" && wait_healthy; then
     die "rolled back to $previous with the data from before $tag; $tag failed its health check"
   fi
-  die "$previous does not start after the rollback either: see docs/deploy/systemd.md#roll-back"
+  die "$previous does not start on the data from before $tag either, which is back in place: journalctl -u $UNIT"
 }
 
 main
