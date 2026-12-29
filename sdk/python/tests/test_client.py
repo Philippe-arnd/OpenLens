@@ -136,18 +136,19 @@ class MovedHandler(BaseHTTPRequestHandler):
 
 
 class RedirectTest(unittest.TestCase):
-    def test_the_token_follows_no_redirect(self):
+    def test_what_is_sent_follows_no_redirect(self):
         srv = HTTPServer(("127.0.0.1", 0), MovedHandler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         errors = []
         host = f"http://127.0.0.1:{srv.server_port}"
         ol = OpenLens(host=host, key="pk_t", flush_interval=60, on_error=errors.append, token="olt_t", project="shop")
         self.assertFalse(ol.subscription(account="acme", amount=1, currency="EUR", status="active"))
+        self.assertFalse(ol.check_in("nightly-export"))
         ol.shutdown()
         srv.shutdown()
         srv.server_close()
-        self.assertEqual(MOVED, ["/api/projects/shop/subscriptions"])
-        self.assertEqual(len(errors), 1)
+        self.assertEqual(MOVED, ["/api/projects/shop/subscriptions", "/check-in/nightly-export"])
+        self.assertEqual(len(errors), 2)
 
 
 CHECK_INS = []

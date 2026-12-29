@@ -17,6 +17,7 @@ pub mod facts;
 pub mod feedback;
 pub mod invite;
 pub mod mood;
+pub mod route_label;
 pub mod search;
 pub mod secrets;
 pub mod vital;
@@ -484,6 +485,10 @@ fn normalize_event(
     // An invitation never keeps the invitee's address (#1103, D-250).
     if invite::is_invite(name) {
         invite::clean(&mut props);
+    }
+    // The label of a request is a word of the app, not a person (#1239).
+    if name == names::REQUEST_STATS {
+        route_label::clean(&mut props);
     }
     let url = take_cleaned(&mut props, "$current_url", clean_url)?;
     let path = take_cleaned(&mut props, "$pathname", clean_path)?;

@@ -13,7 +13,7 @@ async function collector() {
     req.on("data", (c) => (body += c));
     req.on("end", () => {
       if (req.url.startsWith("/capture")) got.push(...JSON.parse(body).batch);
-      res.end("{}");
+      res.end('{"accepted":1}');
     });
   });
   await new Promise((r) => s.listen(0, "127.0.0.1", r));

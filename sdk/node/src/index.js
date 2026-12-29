@@ -1,6 +1,7 @@
 // OpenLens server SDK for Node (>= 18): a thin client over the HTTP API.
 // Events are queued and sent in batches (every `flushInterval` ms or
-// `flushAt` events). Errors never throw into the app: they go to `onError`.
+// `flushAt` events). Errors never throw into the app: they go to `onError`,
+// except those of `forget()`.
 
 // Node 18 has no global `crypto` in modules.
 import { randomUUID } from "node:crypto";
@@ -8,6 +9,7 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import diagnostics from "node:diagnostics_channel";
 import { AsyncLocalStorage, AsyncResource } from "node:async_hooks";
 import { MAX_BATCH, MAX_BODY, encodeEvent } from "./batch.js";
+import { Labels, isLabel } from "./labels.js";
 import { contentType, followRouters, routeOf, safeCall } from "./routes.js";
 import { TraceFilters } from "./seen.js";
 
@@ -79,6 +81,10 @@ const MAX_AWAY = 5000;
 /** Events and bytes that may wait at all, in a burst: a bound on memory. */
 const MAX_QUEUE = 50_000;
 const MAX_QUEUE_BYTES = 32_000_000;
+/** How long `forget()` sends the same call again, and how long it waits for
+ * one answer: OpenLens answers within 2 minutes. */
+const FORGET_MS = 300_000;
+const FORGET_ANSWER_MS = 130_000;
 /** Same error message sent at most this many times per minute. */
 const MAX_SAME_ERROR = 5;
 /** The clients that may have something to send when the process has nothing
@@ -141,12 +147,29 @@ export function detectRelease(env) {
   return version ? version.slice(0, 200) : undefined;
 }
 
+/**
+ * What `forget()` throws: OpenLens did not say that the person is erased.
+ * `status` is its answer, 0 without one; `retryable`: the same call may work
+ * later. Its text has neither the person's id nor the token.
+ */
+export class ForgetError extends Error {
+  constructor(message, status = 0, retryable = false) {
+    super(`OpenLens: forget() ${message}`);
+    this.name = "ForgetError";
+    this.status = status;
+    this.retryable = retryable;
+  }
+}
+
 export class OpenLens {
+  /** For `forget()` only. Private: not in what `console.log` shows. */
+  #eraseToken;
+
   /**
    * @param {{ host: string, key: string, release?: string, environment?: string,
    *   flushAt?: number, flushInterval?: number, timeout?: number, onError?: (e: unknown) => void,
    *   fetch?: typeof fetch, statsWindowSeconds?: number,
-   *   token?: string, project?: string }} opts
+   *   token?: string, eraseToken?: string, project?: string }} opts
    */
   constructor(opts) {
     if (!opts || !opts.host || !opts.key) throw new Error("OpenLens: host and key are required");
@@ -155,6 +178,7 @@ export class OpenLens {
     // An API token with the `write` scope on this project, for
     // `subscription()` only (#1102): a secret, unlike the key.
     this.token = opts.token;
+    this.#eraseToken = String(opts.eraseToken ?? "").trim();
     this.project = opts.project ?? "default";
     // An explicit release wins; else what the host exposes (#495).
     this.release = opts.release || detectRelease(process.env);
@@ -162,13 +186,16 @@ export class OpenLens {
     this.flushAt = opts.flushAt ?? 50;
     // Nothing the app's handler does stops the SDK: an error of its own, or
     // a call to flush() (`reporting`), which would fail and report again.
-    const onError = opts.onError ?? (() => {});
+    // Without a handler an error is silent, unless it is `loud`: no event
+    // arrives until the settings change, and nobody would know (D-319).
+    const { onError } = opts;
     this.reporting = false;
-    this.onError = (e) => {
+    this.onError = (e, loud = false) => {
       const before = this.reporting;
       this.reporting = true;
       try {
-        onError(e);
+        if (onError) onError(e);
+        else if (loud) console.warn(e.message);
       } catch {
         // the app's own handler failed
       } finally {
@@ -177,9 +204,12 @@ export class OpenLens {
     };
     // Every call gives up after `timeout` ms: a server that does not answer
     // must not hold what the app awaits.
+    // A redirect is followed for a question only: of a POST, it makes a GET
+    // without the events, which any page answers.
     const send = opts.fetch ?? globalThis.fetch;
     this.timeout = opts.timeout ?? 5000;
-    this.fetch = (url, init) => send(url, { ...init, signal: AbortSignal.timeout(this.timeout) });
+    this.fetch = (url, init, timeout = this.timeout) =>
+      send(url, { ...init, redirect: init?.method ? "manual" : "follow", signal: AbortSignal.timeout(timeout) });
     // The stats window (#628, D-091): an explicit `statsWindowSeconds`
     // (60, 300 or 600) wins; else the one the server advertises; else 10 minutes.
     this.statsWindowOverride = windowMs(opts.statsWindowSeconds);
@@ -194,10 +224,19 @@ export class OpenLens {
     // The last request failed and its events are queued again: the timer
     // tries again, a full queue does not.
     this.failing = false;
+    // What `onError` was told of an answer that is not OpenLens's: a mistake
+    // of the settings is said once, until OpenLens answers.
+    this.misled = undefined;
     // When `shutdown()` stops starting requests (ms).
     this.deadline = Infinity;
     /** @type {Map<string, any>} */
     this.stats = new Map();
+    // The points of requests with a label (#1239), apart: when they are too
+    // many, a request counts without its label, never not at all.
+    /** @type {Map<string, any>} */
+    this.labelled = new Map();
+    this.labels = new Labels();
+    this.badLabel = false;
     /** @type {Map<string, any>} */
     this.clientStats = new Map();
     // The trace ids received per 10-minute window (#959, D-157).
@@ -345,8 +384,10 @@ export class OpenLens {
    * keeps the session, never the user (D-089). `userAgent`, when given,
    * only says whether the request is a monitor's probe
    * ({@link MONITOR_AGENTS}), which is not counted; it is never kept.
+   * `label` splits the route's numbers (`"token"`, `"mcp:list_tasks"`, see
+   * `express({ label })`).
    * @param {{ method: string, route: string, status: number, ms: number,
-   *   traceId?: string, sessionId?: string, userAgent?: string }} r
+   *   traceId?: string, sessionId?: string, userAgent?: string, label?: string }} r
    */
   recordRequest(r) {
     this.countRequest(r, true);
@@ -371,13 +412,20 @@ export class OpenLens {
       const route = String(r.route).slice(0, 300);
       const raw = Math.trunc(Number(r.status) || 0);
       const status = raw >= 100 && raw < 600 ? raw : 0;
-      const key = `${start} ${len} ${method} ${route} ${status}`;
-      let s = this.stats.get(key);
+      let key = `${start} ${len} ${method} ${route} ${status}`;
+      let stats = this.stats;
+      let label = this.labelOf(r.label, `${start} ${len}`);
+      if (label !== undefined) {
+        const own = `${key} ${label}`;
+        if (this.labelled.has(own) || this.labelled.size < MAX_STATS_KEYS) [stats, key] = [this.labelled, own];
+        else label = undefined;
+      }
+      let s = stats.get(key);
       const secs = Math.max(0, Number(r.ms) || 0) / 1000;
       if (!s) {
-        if (this.stats.size >= MAX_STATS_KEYS) return;
-        s = { start, len, method, route, status, count: 0, sum: 0, min: secs, max: 0, buckets: new Array(BOUNDS_S.length + 1).fill(0) };
-        this.stats.set(key, s);
+        if (stats.size >= MAX_STATS_KEYS) return;
+        s = { start, len, method, route, status, label, count: 0, sum: 0, min: secs, max: 0, buckets: new Array(BOUNDS_S.length + 1).fill(0) };
+        stats.set(key, s);
       }
       s.count += 1;
       s.sum += secs;
@@ -424,6 +472,11 @@ export class OpenLens {
    * proxy gave up on counts too, with the time it had taken and, when
    * nothing was answered yet, the status 0; only an event stream
    * (`text/event-stream`), which always ends that way, does not.
+   * `opts.label(req, res)` splits the numbers of each route (#1239), by who
+   * calls or by what is called behind one address: `"token"`, `"web"`,
+   * `"mcp:list_tasks"`. It is read when the response ends. Never a user's id
+   * nor free text: past 50 labels a window, or when it is not 1 to 64 letters,
+   * digits and `-_.:/`, it is `(other)`.
    */
   express(opts = {}) {
     // Runtime health comes with the middleware (#610).
@@ -469,6 +522,7 @@ export class OpenLens {
             traceId: ctx.traceId,
             sessionId: ctx.sessionId,
             userAgent: (req.headers || {})["user-agent"],
+            label: typeof opts.label === "function" ? safeCall(opts.label, req, res) : undefined,
             stores,
           }, false);
         } catch (e) {
@@ -484,6 +538,18 @@ export class OpenLens {
       });
       this.requests.run(stores, next);
     };
+  }
+
+  /** @private The label of a request as it counts in `window`, if it has one.
+   * `onError` is told once of one that cannot be kept, never what it is. */
+  labelOf(label, window) {
+    if (label === undefined || label === null || label === "") return undefined;
+    const text = String(label);
+    if (!this.badLabel && !isLabel(text)) {
+      this.badLabel = true;
+      this.onError(new Error("OpenLens: a request's label counts as (other): it must be 1 to 64 letters, digits and -_.:/ without an id"));
+    }
+    return this.labels.in(window, text);
   }
 
   /**
@@ -920,32 +986,35 @@ export class OpenLens {
   /** @private Turn the stats of closed windows (all of them when `all`) into events. */
   drainStats(all) {
     const now = Date.now();
-    for (const [key, s] of this.stats) {
-      if (!all && !this.closed(s, now)) continue;
-      this.stats.delete(key);
-      // One data point of OpenTelemetry's `http.server.request.duration`
-      // histogram, with its semantic-convention attributes (#601).
-      this.push(
-        "$request_stats",
-        SERVER_ID,
-        {
-          $metric: "http.server.request.duration",
-          $unit: "s",
-          "http.request.method": s.method,
-          "http.route": s.route,
-          "http.response.status_code": s.status,
-          count: s.count,
-          sum: round6(s.sum),
-          min: round6(s.min),
-          max: round6(s.max),
-          bucket_counts: s.buckets,
-          $window_s: s.len / 1000,
-          ...storesProp(s.stores),
-          ...exemplarsProp(s),
-        },
-        undefined,
-        new Date(s.start),
-      );
+    for (const stats of [this.stats, this.labelled]) {
+      for (const [key, s] of stats) {
+        if (!all && !this.closed(s, now)) continue;
+        stats.delete(key);
+        // One data point of OpenTelemetry's `http.server.request.duration`
+        // histogram, with its semantic-convention attributes (#601).
+        this.push(
+          "$request_stats",
+          SERVER_ID,
+          {
+            $metric: "http.server.request.duration",
+            $unit: "s",
+            "http.request.method": s.method,
+            "http.route": s.route,
+            "http.response.status_code": s.status,
+            ...(s.label && { $request_label: s.label }),
+            count: s.count,
+            sum: round6(s.sum),
+            min: round6(s.min),
+            max: round6(s.max),
+            bucket_counts: s.buckets,
+            $window_s: s.len / 1000,
+            ...storesProp(s.stores),
+            ...exemplarsProp(s),
+          },
+          undefined,
+          new Date(s.start),
+        );
+      }
     }
     // The trace filters of closed windows (#959, D-157), with the stats.
     for (const f of this.traceFilters.drain(now, all)) {
@@ -1009,6 +1078,61 @@ export class OpenLens {
     }
   }
 
+  /**
+   * Erase a person: everything OpenLens holds about them (D-300, D-301).
+   * `"leave"`: they close their account, and nothing about this id is ever
+   * kept again. `"withdraw"`: they take back the detailed measurement, and may
+   * accept again later; change the mode in the browser first.
+   *
+   * The one call that throws: it resolves only once OpenLens says that it is
+   * done, and rejects with a {@link ForgetError} otherwise. It sends the same
+   * call again for up to 5 minutes, so call it from a job that can run again,
+   * not from a request.
+   * @param {string} who the id given to `capture` and `identify`
+   * @param {"leave" | "withdraw"} [reason]
+   */
+  async forget(who, reason = "leave") {
+    const id = String(who ?? "").trim(); // as the id of an event is
+    if (!id) throw new ForgetError("needs the id of a person");
+    if (reason !== "leave" && reason !== "withdraw") throw new ForgetError('takes the reason "leave" or "withdraw"');
+    if (!/^[!-~]+$/.test(this.#eraseToken)) throw new ForgetError("needs the `eraseToken` option: an API token with the `erase` scope");
+    const path = `/api/projects/${segment(this.project)}/people/${segment(id)}/forget`;
+    const end = performance.now() + FORGET_MS;
+    for (let pause = 1000; ; pause = Math.min(2 * pause, 60_000)) {
+      const left = Math.max(1, Math.ceil(end - performance.now()));
+      const [error, after] = await this.tryForget(path, reason, Math.min(left, FORGET_ANSWER_MS));
+      if (!error) return;
+      const wait = Math.max(pause, after);
+      if (!error.retryable || performance.now() + wait >= end) throw error;
+      await new Promise((go) => setTimeout(go, wait));
+    }
+  }
+
+  /** @private One call of `forget()`: why it is not done, and how long the
+   * server asks to wait (ms). What `fetch` throws is never shown: its text may
+   * hold the address or the token. */
+  async tryForget(path, reason, timeout) {
+    const url = `${this.host}${path}?reason=${reason}`;
+    let r, said;
+    try {
+      r = await this.fetch(url, { method: "DELETE", headers: { authorization: `Bearer ${this.#eraseToken}` } }, timeout);
+      said = await r.text();
+    } catch (e) {
+      return [new ForgetError(`got no answer: ${errorType(e)}`, 0, true), 0];
+    }
+    if (isRedirect(r)) {
+      return [new ForgetError(`answered HTTP ${r.status}, a redirect${leadsTo(r, url, path)}: \`host\` must be the final address of OpenLens`, r.status), 0];
+    }
+    if (r.status !== 200) {
+      const after = /^\d{1,6}$/.exec(r.headers.get("retry-after") ?? "");
+      return [new ForgetError(`answered HTTP ${r.status}`, r.status, r.status === 429 || r.status >= 500), after ? 1000 * Number(after[0]) : 0];
+    }
+    if (!isDone(said)) {
+      return [new ForgetError("answered HTTP 200, but not as OpenLens does: check `host` and the proxy in front of it", 200), 0];
+    }
+    return [undefined, 0];
+  }
+
   /** @private Queue the stats of closed windows (of the open ones too when `all`). */
   collect(all) {
     this.sampleRuntime();
@@ -1037,8 +1161,9 @@ export class OpenLens {
   }
 
   /** @private The events queued now, in as many requests as they need. When
-   * the server is away (no answer, 429, 5xx), they are queued again, with
-   * the same uuids, so none counts twice; what it refuses is dropped.
+   * the server is away (no answer, 429, 5xx, or something else answers in its
+   * place), they are queued again, with the same uuids, so none counts twice;
+   * what it refuses is dropped.
    * True when the server took all of the last request. */
   async sendQueue() {
     let taken = false;
@@ -1046,21 +1171,29 @@ export class OpenLens {
       const { lines, size } = this.take(Math.min(left, MAX_BATCH));
       left -= lines.length;
       try {
-        const r = await this.fetch(`${this.host}/capture`, {
+        const url = `${this.host}/capture`;
+        const r = await this.fetch(url, {
           method: "POST",
           headers: { "content-type": "application/json", "x-openlens-key": this.key },
           body: `{"sent_at":${JSON.stringify(new Date())},"batch":[${lines.join(",")}]}`,
         });
-        this.failing = r.status === 429 || r.status >= 500;
-        taken = r.ok;
-        if (r.ok) {
-          this.followWindow(r);
-          const refused = await refusedBy(r);
-          if (refused > 0) {
-            taken = false;
-            this.onError(new Error(`OpenLens: ${refused} events refused by the server`));
-          }
-        } else this.onError(new Error(`OpenLens capture failed: HTTP ${r.status}`));
+        const refused = r.ok ? refusedBy(await r.text()) : 0;
+        taken = r.ok && refused === 0;
+        const misled = isRedirect(r)
+          ? `answered HTTP ${r.status}, a redirect${leadsTo(r, url, "/capture")}: \`host\` must be the final address of OpenLens`
+          : refused === undefined
+            ? `answered HTTP ${r.status}, but not as OpenLens does: check \`host\` and the proxy in front of it`
+            : undefined;
+        this.failing = misled !== undefined || r.status === 429 || r.status >= 500;
+        if (misled !== undefined) {
+          if (misled !== this.misled) this.onError(new Error(`OpenLens: /capture ${misled}`), true);
+          this.misled = misled;
+        } else {
+          if (!this.failing) this.misled = undefined;
+          if (r.ok) this.followWindow(r);
+          if (!r.ok) this.onError(new Error(`OpenLens capture failed: HTTP ${r.status}`));
+          else if (refused > 0) this.onError(new Error(`OpenLens: ${refused} events refused by the server`));
+        }
       } catch (e) {
         this.failing = true;
         taken = false;
@@ -1116,18 +1249,53 @@ export class OpenLens {
     this.deadline = Date.now() + this.timeout;
     await this.flush();
     this.deadline = Infinity;
-    if (this.queue.length > 0 && !this.failing) this.onError(new Error(`OpenLens: ${this.queue.length} events not sent before the shutdown`));
+    // A server that is away was reported by this last try.
+    if (this.queue.length > 0 && (!this.failing || this.misled)) this.onError(new Error(`OpenLens: ${this.queue.length} events not sent before the shutdown`));
   }
 }
 
 /** How many events of a batch the server took but could not store: a name or
- * an id too long. 0 when its answer does not say. */
-async function refusedBy(response) {
+ * an id too long. `undefined` when the answer is not the one of `/capture`: a
+ * page that something in front of it gave. */
+function refusedBy(answer) {
   try {
-    const { rejected } = await response.json();
+    const { accepted, rejected } = JSON.parse(answer);
+    if (typeof accepted !== "number") return undefined;
     return Array.isArray(rejected) ? rejected.length : 0;
   } catch {
-    return 0;
+    return undefined;
+  }
+}
+
+/** Does this answer to `forget()` say that the person is erased? */
+function isDone(answer) {
+  try {
+    return JSON.parse(answer).done === true;
+  } catch {
+    return false;
+  }
+}
+
+/** One segment of a path, with every reserved character encoded. */
+function segment(text) {
+  return encodeURIComponent(text).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+/** Is it a redirect, not followed? Some runtimes hide its status. */
+function isRedirect(response) {
+  return (response.status >= 300 && response.status < 400) || response.type === "opaqueredirect";
+}
+
+/** " to <address>" for a redirect of `url`: the one to give as `host` when it
+ * leads to the same `path`, else the site alone. Never its query, nor another
+ * path: they may name someone. */
+function leadsTo(response, url, path) {
+  try {
+    const to = new URL(response.headers.get("location"), url);
+    const base = to.pathname.endsWith(path) ? to.pathname.slice(0, -path.length) : "";
+    return ` to ${to.protocol}//${to.host}${base}`;
+  } catch {
+    return "";
   }
 }
 

@@ -3,7 +3,7 @@
 //! ten-day p95 line. Without route stats, how to get them.
 
 use openlens_engine::commands::routes::{Route, Routes};
-use openlens_engine::routes::{Exemplar, StoreStat};
+use openlens_engine::routes::{Exemplar, RouteStat, StoreStat};
 
 use super::*;
 use crate::tables::Col;
@@ -122,6 +122,27 @@ pub(crate) fn exemplar(pid: &str, e: &Exemplar, tz: &str) -> Markup {
     }
 }
 
+/// A route's requests by the label its app gives them (#1239), folded: the
+/// route's own numbers hold them all.
+fn labels(s: &RouteStat) -> Markup {
+    let named: i64 = s.labels.iter().map(|l| l.requests).sum();
+    let rest = s.requests.saturating_sub(named);
+    html! {
+        details.why {
+            summary { "By label" }
+            ul {
+                @for l in &s.labels {
+                    li {
+                        code { (l.label) } " " (compact(l.requests)) " requests, "
+                        (pct(l.error_rate)) " 5xx, p95 " (ms(l.p95_ms))
+                    }
+                }
+                @if rest > 0 { li.muted { (compact(rest)) " requests without a label" } }
+            }
+        }
+    }
+}
+
 fn row(
     pid: &str,
     tz: &str,
@@ -139,6 +160,7 @@ fn row(
                 @if let Some(k) = s.key_names() {
                     " " span.tag.tone-accent title={ "Key action of " (k) } { "Key action" }
                 }
+                @if !s.labels.is_empty() { (labels(s)) }
             }
             td.num { (compact(s.requests)) }
             @if s.requests == 0 {
@@ -276,7 +298,7 @@ pub fn routes_page(p: &ProjectInfo<'_>, b: &Board, f: &Filters, r: &Routes) -> M
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openlens_engine::routes::{BUCKETS, Exemplar, RouteStat};
+    use openlens_engine::routes::{BUCKETS, LabelStat};
 
     fn info() -> ProjectInfo<'static> {
         ProjectInfo {
@@ -396,6 +418,25 @@ mod tests {
         assert!(!html.contains("is not measured"));
         let bare = page(vec![route("/api/other", 0, None, None)]);
         assert!(!bare.contains("Data stores") && bare.contains("instrumentPg"));
+    }
+
+    /// #1239: a route opens on its labels, and on what has none.
+    #[test]
+    fn a_route_shows_its_requests_by_label_only_when_the_app_gives_one() {
+        let mut mcp = route("/mcp", 0, None, None);
+        let label = |label: &str, requests: i64| LabelStat {
+            label: label.into(),
+            requests,
+            p95_ms: 250.0,
+            ..LabelStat::default()
+        };
+        mcp.stat.labels = vec![label("mcp:list_tasks", 25), label("mcp:<b>", 5)];
+        let html = page(vec![mcp, route("/api/other", 0, None, None)]);
+        let row = row_of(&html, "/mcp");
+        assert!(row.contains("<code>mcp:list_tasks</code>"), "{row}");
+        assert!(row.contains("10 requests without a label"), "{row}");
+        assert!(!row.contains("mcp:<b>"), "escaped: {row}");
+        assert!(!row_of(&html, "/api/other").contains("By label"));
     }
 
     /// The `<tr>` of the route `path`.
