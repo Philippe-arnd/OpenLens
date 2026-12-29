@@ -80,6 +80,11 @@ pub struct FeatureCurve {
     pub now: i64,
     /// Distinct users over the `days` days before them ([`Curves::previous`]).
     pub before: i64,
+    /// The relative change between the two, with anonymous users only: both
+    /// are then averages rounded to whole people, and it is made before that
+    /// (D-322).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<f64>,
 }
 
 /// The board's daily curves.
@@ -289,7 +294,7 @@ pub(crate) async fn features(
         Ok(format!(
             "SELECT feature AS key, {} AS n FROM {} \
              WHERE feature IN ({list}) AND {USER} GROUP BY 1",
-            crate::population::people_over("day", span),
+            population::people_days("day"),
             r.people.rows_in(f, span)?
         ))
     };
@@ -304,9 +309,12 @@ pub(crate) async fn features(
             .find(|row| text(row, "key").as_deref() == Some(k))
             .map_or(0, |row| int(row, "n"))
     };
+    // With anonymous users, each person of these counts once a day.
+    let counted = q.daily(project).await?;
     Ok(keys
         .iter()
         .map(|k| {
+            let (now, before) = (of(&now.rows, k), of(&before.rows, k));
             let mine: Vec<Map<String, Value>> = daily
                 .rows
                 .iter()
@@ -320,8 +328,9 @@ pub(crate) async fn features(
                     .iter()
                     .map(|row| row.map_or(0, |row| int(row, "n")))
                     .collect(),
-                now: of(&now.rows, k),
-                before: of(&before.rows, k),
+                now: plan.current.mean(counted, now),
+                before: plan.previous.mean(counted, before),
+                change: population::change(counted, (plan.current, now), (plan.previous, before)),
             }
         })
         .collect())

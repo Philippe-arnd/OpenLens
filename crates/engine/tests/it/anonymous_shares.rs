@@ -29,10 +29,14 @@ fn came(days: &[usize]) -> Vec<Event> {
 
 /// 10 users a week then 11 are 1 and 2 of an average day, once rounded: 10%
 /// more, and not twice as many. The same in the digest, in its text and on
-/// the board. Without the mode, they are 10 and 11.
+/// the board, for the app and for a feature. Without the mode, they are 10 and
+/// 11.
 #[tokio::test]
 async fn a_change_is_made_before_the_averages_are_rounded() {
-    let evs = came(&[2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1]);
+    let mut evs = came(&[2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1]);
+    for e in &mut evs {
+        e.path = Some("/search".into());
+    }
     let in_the_mode = host(&evs).await;
     let (_dir, without) = super::lifecycle::store(&evs);
     let on_a_window = Filters {
@@ -55,11 +59,16 @@ async fn a_change_is_made_before_the_averages_are_rounded() {
         let first = digest_week::story(&d).remove(0);
         assert!(first.ends_with(", 10% more than last week."), "{first}");
 
-        let b = board(q, "p", &on_a_window, None).await.unwrap();
+        let m = map();
+        let b = board(q, "p", &on_a_window, Some((&m, 1))).await.unwrap();
         let w = b.window.as_ref().unwrap();
         assert_eq!((w.current.users, w.previous.users), (now, before));
         assert_eq!(w.users_change.is_some(), daily);
         assert!(w.users_change.is_none_or(|c| (c - 0.1).abs() < 1e-9));
+        let search = &b.curves.as_ref().unwrap().features[0];
+        assert_eq!((search.now, search.before), (now, before), "{search:?}");
+        assert_eq!(search.change.is_some(), daily, "{search:?}");
+        assert!(search.change.is_none_or(|c| (c - 0.1).abs() < 1e-9));
     }
 }
 
