@@ -31,17 +31,15 @@ pub(crate) fn store(
     let (root, now) = (&state.data_dir, Utc::now());
     let oldest = (now - Duration::days(EVENT_RETENTION_DAYS)).date_naive();
     let mut days: BTreeSet<NaiveDate> = events.iter().map(|e| e.timestamp.date_naive()).collect();
-    // The others keep the tables they have: nothing could make them again.
-    days.retain(|day| *day >= oldest && !crate::cold::is_cold(root, project, *day));
-    let write = || -> Result<Result<(), String>, String> {
-        rollup::forget_for_import(root, project, &days, now).map_err(|e| e.to_string())?;
+    let write = |days: &BTreeSet<NaiveDate>| -> Result<Result<(), String>, String> {
+        rollup::forget_for_import(root, project, days, now).map_err(|e| e.to_string())?;
         let mut writer = state.writer.lock().map_err(|_| "writer lock poisoned")?;
         writer.append(events).map_err(|e| e.to_string())?;
         drop(writer);
         // Imported rows land in old partitions: write them now.
         let written = crate::flush_now(state).map(|_| ());
         // Last, so a table computed from here on has these events.
-        for day in &days {
+        for day in days {
             let key = (project.to_owned(), *day);
             state.caches.imported.insert(key, Utc::now());
         }
@@ -49,7 +47,10 @@ pub(crate) fn store(
     };
     // No table is written meanwhile.
     openlens_query::replacing(|| {
-        let stored = write();
+        // The others keep the tables they have: nothing could make them
+        // again. Read here, since a day leaves for S3 under the same lock.
+        days.retain(|day| *day >= oldest && !crate::cold::is_cold(root, project, *day));
+        let stored = write(&days);
         // Also when it failed: some tables may be gone. A board that had read
         // which days have theirs counts nobody on the others. It is computed
         // again, and none of its numbers is kept for longer.
@@ -114,5 +115,37 @@ mod tests {
         assert!(waits());
         crate::flush_now(&state).unwrap();
         assert!(!waits());
+    }
+
+    /// A day can leave for S3 while an import waits for its turn. Its tables
+    /// stay, since nothing could make them again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_import_keeps_the_tables_of_a_day_that_turned_cold_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let day = (Utc::now() - Duration::days(200)).date_naive();
+        let (state, project) = crate::jobs_tests::server_with(dir.path(), &[day]).await;
+        let table = rollup::rollups_dir(dir.path(), &project)
+            .unwrap()
+            .join(format!("date={day}/person_day.parquet"));
+        std::fs::create_dir_all(table.parent().unwrap()).unwrap();
+        std::fs::write(&table, "rolled up").unwrap();
+        let cold = dir.path().join(format!("cold/project={project}"));
+        let late = Event {
+            uuid: "late".into(),
+            ..crate::jobs_tests::view(&project, day)
+        };
+        let leaving = tokio::task::spawn_blocking(move || {
+            openlens_query::replacing(|| {
+                let import = tokio::task::spawn_blocking(move || store(&state, &project, &[late]));
+                // Long enough for it to come to the lock.
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                std::fs::create_dir_all(&cold).unwrap();
+                std::fs::write(cold.join(format!("date={day}")), "").unwrap();
+                import
+            })
+        });
+        let import = leaving.await.unwrap();
+        import.await.unwrap().unwrap().unwrap();
+        assert!(table.is_file());
     }
 }
