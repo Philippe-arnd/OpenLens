@@ -468,6 +468,7 @@ mod tests {
             runtime: None,
         };
         let rt = RuntimeShown {
+            restarts: 210,
             restarts_per_day: Some(70.0),
             previous_restarts_per_day: Some(0.5),
             rss_max_bytes: Some(300 << 20),

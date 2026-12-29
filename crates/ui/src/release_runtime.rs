@@ -1,8 +1,9 @@
 //! A release's **Runtime** line (#631, the UI of #610): its largest RSS
 //! and growth, its typical event-loop delay p99 and its restarts per day,
 //! each next to the release before. Every number comes from the comparison
-//! (`RuntimeShown`); restarts are also in the Backend group. Without runtime stats there
-//! is no line, and on the Release page one line says how to get them.
+//! (`RuntimeShown`); restarts are also in the Backend group, once there is
+//! a rate. Without runtime stats there is no line, and on the Release page
+//! one line says how to get them.
 
 use super::*;
 use crate::routes_page::ms;
@@ -43,7 +44,7 @@ pub(crate) fn line(rt: &RuntimeShown, previous: Option<&str>) -> Markup {
         None => mem(b),
     });
     let restarts = rt.restarts_per_day.map_or_else(
-        || "not counted yet: under an hour since the rollout".to_owned(),
+        || format!("{} since the rollout, too recent for a rate", rt.restarts),
         per_day,
     );
     html! {
@@ -98,5 +99,21 @@ pub(crate) fn compact_line(rt: Option<&RuntimeShown>) -> Markup {
         @if !parts.is_empty() {
             div.muted.small title="Runtime" { "Runtime: " (parts.join(" · ")) }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restarts_show_before_there_is_a_rate() {
+        let rt = RuntimeShown {
+            restarts: 30,
+            ..RuntimeShown::default()
+        };
+        let html = line(&rt, Some("v1")).into_string();
+        assert!(html.contains("30 since the rollout"), "{html}");
+        assert!(!html.contains("a day"), "{html}");
     }
 }
