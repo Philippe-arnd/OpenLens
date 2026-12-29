@@ -3,6 +3,8 @@
 #![allow(clippy::unwrap_used)]
 use std::sync::{Arc, Mutex};
 
+use openlens_engine::UnreadReason;
+
 use super::{BoardCache, End};
 
 /// A state over `dir` with the projects of `meta`.
@@ -98,7 +100,10 @@ async fn a_default_board_that_failed_rests_until_a_page_computes_it() {
     let broken = without_queries(&state);
     let failures = || {
         let attempts = state.boards.inner.attempts.lock().unwrap();
-        attempts.values().filter(|a| a.end == End::Failed).count()
+        attempts
+            .values()
+            .filter(|a| matches!(a.end, End::Failed(_)))
+            .count()
     };
     super::prewarm(&broken).await;
     assert_eq!((state.boards.computed(), failures()), (0, 1));
@@ -144,6 +149,51 @@ async fn what_is_known_of_a_board_outlives_it() {
     assert!(!r.hit && r.estimate.is_some(), "{r:?}");
 }
 
+/// D-313: a board kept from before a failed attempt says why it is not
+/// newer, on the page and in the API, until an attempt gives a board. The
+/// portfolio says it too, also when no board is kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_board_says_why_it_could_not_be_computed_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Stuck", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let f = crate::board_query::BoardQuery::default()
+        .filters("UTC")
+        .unwrap();
+    let page = async || super::board(&state, &p.id, &f, None).await.unwrap();
+    let whole = async || super::full(&state, &p.id, &f, None).await.unwrap();
+    let row = async || super::kept_default(&state, &p, None).await;
+    assert!(page().await.refresh_failed.is_none());
+    assert!(row().await.failed.is_none());
+
+    // New data came, and the board fails on the memory it needs.
+    set_took(&state, std::time::Duration::from_secs(20));
+    state.boards.bump(&p.id);
+    let failing = crate::AppState {
+        query: state.query.failing_for_tests(&["END) AS dau, "]),
+        ..state.clone()
+    };
+    let (generation, key) = (
+        state.boards.generation(&p.id),
+        super::key_of(&p.id, &f, None),
+    );
+    super::compute(&failing, &p.id, &f, None, generation, key)
+        .await
+        .unwrap_err();
+    let why = Some(UnreadReason::Memory);
+    assert_eq!(page().await.refresh_failed, why);
+    assert_eq!(whole().await.refresh_failed, why);
+    let kept = row().await;
+    assert_eq!((kept.board.is_some(), kept.failed), (true, why));
+
+    state.boards.forget(&p.id);
+    let none = row().await;
+    assert_eq!((none.board.is_none(), none.failed), (true, why));
+    assert!(page().await.refresh_failed.is_none(), "computed since");
+    assert!(row().await.failed.is_none());
+}
+
 /// D-072: the longer the failed attempt ran, the longer the wait; one
 /// that failed at once waits too, and the memory of failures is bounded.
 #[test]
@@ -153,7 +203,7 @@ fn a_failed_board_rests_in_proportion_to_its_attempt() {
     let failed = |ran| super::Attempt {
         at,
         ran,
-        end: End::Failed,
+        end: End::Failed(UnreadReason::Memory),
         took: None,
     };
     let slow = Duration::from_secs(100);
@@ -166,7 +216,7 @@ fn a_failed_board_rests_in_proportion_to_its_attempt() {
     let key = |i: usize| (format!("p{i}"), String::new(), 0);
     let many = super::CAPACITY * 5;
     for i in 0..many {
-        c.attempted(key(i), slow, End::Failed);
+        c.attempted(key(i), slow, End::Failed(UnreadReason::Memory));
     }
     assert!(c.inner.attempts.lock().unwrap().len() < many);
     assert!(c.rests(&key(many - 1)), "the newest is kept");
@@ -400,7 +450,7 @@ async fn a_board_dates_its_long_numbers_after_a_minute() {
             board: Arc::new(board),
             ..e.clone()
         };
-        let b = super::served(&state, &p.id, &f, &e).await;
+        let b = super::served(&state, &p.id, &f, None, &e).await;
         b.long_computed_at == Some(at)
     };
     assert!(!said(20).await);

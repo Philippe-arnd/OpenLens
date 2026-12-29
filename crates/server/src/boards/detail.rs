@@ -51,7 +51,7 @@ pub(crate) async fn full(
     let e = cached(state, project, f, map).await?;
     match with_parts(state, project, f, map, &e).await {
         Err(err) if !matches!(err, EngineError::InvalidFilter(_)) => {
-            let home = served(state, project, f, &e).await;
+            let home = served(state, project, f, map, &e).await;
             Ok(FullBoard::without_parts(home, &err))
         }
         whole => whole,
@@ -82,7 +82,10 @@ async fn with_parts(
     e: &Entry,
 ) -> openlens_engine::Result<FullBoard> {
     let detail = e.parts.of(state, project, f, map, &e.board).await?.clone();
-    Ok(FullBoard::of(served(state, project, f, e).await, detail))
+    Ok(FullBoard::of(
+        served(state, project, f, map, e).await,
+        detail,
+    ))
 }
 
 /// [`super::with_revenue`] for a board job (#515), with the parts of the
@@ -99,7 +102,7 @@ pub(crate) async fn for_job(
     if whole {
         e.parts.of(state, project, f, map, &e.board).await?;
     }
-    let board = served(state, project, f, &e).await;
+    let board = served(state, project, f, map, &e).await;
     Ok((board, (*e.revenue).clone(), e.parts))
 }
 

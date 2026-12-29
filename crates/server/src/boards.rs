@@ -31,6 +31,8 @@
 //!   alone before the board fails (D-267);
 //! - a board that lacks a block (D-269) is served while it rests, and is
 //!   never fresh: it is computed again as one that failed ([`Attempt`]);
+//! - a board served while the last attempt at it failed says why
+//!   ([`BoardCache::refresh_failed`], D-313);
 //! - the default board page of each project (production, the last 7 days,
 //!   no role or release) is computed ahead in the background
 //!   ([`prewarm`], D-072): after startup, and after new data while its
@@ -172,10 +174,11 @@ pub(crate) fn ready(
 }
 
 /// The default board of `p` (as `GET /p/{id}` asks for it) when the
-/// cache keeps it, whatever its age, with that age and the last compute
-/// time (#717, D-118): read in the reader's zone first (the board page's
-/// key), else in UTC (the board computed ahead after startup, D-137). Never computes,
-/// and does not count as asking for the board ([`BoardCache::look_at`]): the
+/// cache keeps it, whatever its age, with that age and how the last attempt
+/// at it went (#717, D-118, D-313): read in the reader's zone first (the
+/// board page's key), else in UTC (the board computed ahead after startup,
+/// D-137). Never computes, and does not count as asking for the board
+/// ([`BoardCache::look_at`]): the
 /// portfolio reads boards, it does not keep them warm. One that lacks a
 /// block counts as not computed yet, as one that failed (D-269).
 pub(crate) async fn kept_default(
@@ -189,22 +192,29 @@ pub(crate) async fn kept_default(
         .filter(|t| *t != "UTC" && t.parse::<chrono_tz::Tz>().is_ok())
         .into_iter()
         .chain(["UTC"]);
-    let mut took = None;
+    let (mut took, mut failed) = (None, None);
     for zone in zones {
         let Ok(f) = crate::board_query::BoardQuery::default().filters(zone) else {
             continue;
         };
         let key = key_of(&p.id, &f, m);
+        let last = state.boards.attempt(&key);
+        let last = (last.and_then(|a| a.took), last.and_then(|a| a.end.why()));
         let kept = state.boards.get(&key);
         if let Some(e) = kept.filter(|e| e.board.unread.is_empty()) {
             return openlens_engine::commands::portfolio::CachedBoard {
                 board: Some((e.board.clone(), e.at.elapsed())),
-                took: state.boards.took(&key),
+                took: last.0,
+                failed: last.1,
             };
         }
-        took = took.or_else(|| state.boards.took(&key));
+        (took, failed) = (took.or(last.0), failed.or(last.1));
     }
-    openlens_engine::commands::portfolio::CachedBoard { board: None, took }
+    openlens_engine::commands::portfolio::CachedBoard {
+        board: None,
+        took,
+        failed,
+    }
 }
 
 /// Whether the board for these filters can be served from the cache now,
@@ -242,15 +252,23 @@ pub(crate) async fn with_revenue(
     map: Option<(&FeatureMap, i64)>,
 ) -> openlens_engine::Result<(Board, RevenueResult)> {
     let e = cached(state, project, f, map).await?;
-    let b = served(state, project, f, &e).await;
+    let b = served(state, project, f, map, &e).await;
     Ok((b, (*e.revenue).clone()))
 }
 
 /// The kept board `e` as it is served now: when it was computed if that
-/// matters, the environments the project offers and the findings.
-async fn served(state: &AppState, project: &str, f: &Filters, e: &Entry) -> Board {
+/// matters, why not since if the server tried (D-313), the environments the
+/// project offers and the findings.
+async fn served(
+    state: &AppState,
+    project: &str,
+    f: &Filters,
+    map: Option<(&FeatureMap, i64)>,
+    e: &Entry,
+) -> Board {
     let mut b = (*e.board).clone();
     b.computed_at = e.behind_since(state.boards.generation(project));
+    b.refresh_failed = state.boards.refresh_failed(&key_of(project, f, map));
     let old = |at: &chrono::DateTime<chrono::Utc>| {
         let age = chrono::Utc::now().signed_duration_since(*at);
         age.to_std().is_ok_and(|age| age >= LIVE)
@@ -405,7 +423,8 @@ async fn compute(
     // Said in the log, since the page alone shows it (D-071).
     let mut board = board.inspect_err(|err| {
         tracing::warn!(project, %err, "board not computed; not cached");
-        cache.attempted(key.clone(), started.elapsed(), End::Failed);
+        let end = End::Failed(openlens_engine::UnreadReason::of(err));
+        cache.attempted(key.clone(), started.elapsed(), end);
     })?;
     if let openlens_engine::board_verdict::LatestRelease::Unavailable { reason } = &latest {
         tracing::warn!(project, %reason, "latest release not compared");
@@ -441,9 +460,7 @@ async fn compute(
     for u in &entry.board.unread {
         tracing::warn!(project, block = u.block.key(), err = %u.error, "board block not read");
     }
-    let whole = entry.board.unread.is_empty();
-    let end = if whole { End::Whole } else { End::Lacks };
-    cache.attempted(key.clone(), took, end);
+    cache.attempted(key.clone(), took, End::with(&entry.board));
     // How long a board took, computed for a page or ahead (D-072): the
     // `scale` job reads it, since the page may be served from the cache.
     tracing::info!(

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use openlens_engine::{Board, Revenue};
+use openlens_engine::{Board, Revenue, UnreadReason};
 
 use super::{Parts, Work};
 
@@ -95,10 +95,26 @@ pub(super) fn served_for(took: Duration) -> Duration {
 pub(super) enum End {
     /// With every block.
     Whole,
-    /// With a board that lacks a block (D-269).
-    Lacks,
-    /// Without a board.
-    Failed,
+    /// With a board that lacks a block, and why (D-269).
+    Lacks(UnreadReason),
+    /// Without a board, and why.
+    Failed(UnreadReason),
+}
+
+impl End {
+    /// The end of the attempt that gave `board`.
+    pub(super) fn with(board: &Board) -> Self {
+        let first = board.unread.first();
+        first.map_or(Self::Whole, |u| Self::Lacks(u.reason))
+    }
+
+    /// Why it did not give a whole board, when it did not.
+    pub(super) fn why(self) -> Option<UnreadReason> {
+        match self {
+            Self::Whole => None,
+            Self::Lacks(why) | Self::Failed(why) => Some(why),
+        }
+    }
 }
 
 /// The last attempt at a board, remembered past the board itself.
@@ -333,8 +349,17 @@ impl BoardCache {
         map.insert(key, entry);
     }
 
-    fn attempt(&self, key: &Key) -> Option<Attempt> {
+    pub(super) fn attempt(&self, key: &Key) -> Option<Attempt> {
         self.inner.attempts.lock().ok()?.get(key).copied()
+    }
+
+    /// Why the last attempt at the board of `key` gave none, when it did
+    /// not: a board still kept is from before it (D-313).
+    pub(super) fn refresh_failed(&self, key: &Key) -> Option<UnreadReason> {
+        match self.attempt(key)?.end {
+            End::Failed(why) => Some(why),
+            End::Whole | End::Lacks(_) => None,
+        }
     }
 
     /// How long the board of `key` took to compute last time, if it was.
@@ -355,8 +380,8 @@ impl BoardCache {
             return;
         };
         let took = match end {
-            End::Whole | End::Lacks => Some(ran),
-            End::Failed => m.get(&key).and_then(|a| a.took),
+            End::Whole | End::Lacks(_) => Some(ran),
+            End::Failed(_) => m.get(&key).and_then(|a| a.took),
         };
         if m.len() >= CAPACITY * 4
             && !m.contains_key(&key)
