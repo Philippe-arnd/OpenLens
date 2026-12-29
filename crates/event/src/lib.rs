@@ -605,7 +605,7 @@ pub fn clean_url(url: &str) -> String {
 
 /// A page's path as stored: no query string and no fragment, like
 /// [`clean_url`].
-fn clean_path(path: &str) -> String {
+pub fn clean_path(path: &str) -> String {
     path.split(['?', '#']).next().unwrap_or_default().to_owned()
 }
 

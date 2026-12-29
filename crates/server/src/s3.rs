@@ -438,7 +438,7 @@ const MAX_PARTS: u64 = 10_000;
 /// v0.3.0). Above [`ONE_PUT`] it goes in parts.
 pub(crate) fn put_file(cfg: &Config, key: &str, path: &std::path::Path) -> Result<(), String> {
     use sha2::Digest;
-    use std::io::Read;
+    use std::io::{Read, Seek};
     let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
     let size = f.metadata().map_err(|e| e.to_string())?.len();
     if size > ONE_PUT {
@@ -455,13 +455,15 @@ pub(crate) fn put_file(cfg: &Config, key: &str, path: &std::path::Path) -> Resul
     }
     let hash = hex::encode(h.finalize());
     let (url, now, auth) = prepare(cfg, "PUT", key, &[], &hash);
-    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    // The same open file: a daily table can be replaced under its name since
+    // it was hashed.
+    f.rewind().map_err(|e| e.to_string())?;
     let mut r = agent(size)
         .put(&url)
         .header("x-amz-date", &now)
         .header("x-amz-content-sha256", &hash)
         .header("authorization", &auth)
-        .send(file)
+        .send(f)
         .map_err(|e| e.to_string())?;
     let status = r.status().as_u16();
     let body = r
@@ -525,6 +527,14 @@ fn send_parts(cfg: &Config, key: &str, id: &str, path: &Path, part: u64) -> Resu
 /// Read one small object into memory.
 pub(crate) fn get(cfg: &Config, key: &str) -> Result<Vec<u8>, String> {
     ok(request(cfg, "GET", key, &[], &[])?, "read")
+}
+
+/// [`get`], or `None` when there is no such object.
+pub(crate) fn get_if_there(cfg: &Config, key: &str) -> Result<Option<Vec<u8>>, String> {
+    match request(cfg, "GET", key, &[], &[])? {
+        (404, _) => Ok(None),
+        r => ok(r, "read").map(Some),
+    }
 }
 
 /// Read one object of `size` bytes into the file `to`, whatever its size,
@@ -614,17 +624,35 @@ pub(crate) fn list(cfg: &Config, prefix: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// `(key, size)` of the objects under `prefix` (below the configured
-/// prefix) (#326).
-pub(crate) fn list_sized(cfg: &Config, prefix: &str) -> Result<Vec<(String, u64)>, String> {
+/// One object of a listing.
+pub(crate) struct Object {
+    /// Its key, below the configured prefix.
+    pub key: String,
+    /// Its bytes.
+    pub size: u64,
+    /// When it was last sent, if S3 says so.
+    pub modified: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// The objects under `prefix` (below the configured prefix).
+pub(crate) fn list_objects(cfg: &Config, prefix: &str) -> Result<Vec<Object>, String> {
     let mut out = Vec::new();
     pages(cfg, prefix, false, |text| {
         out.extend(text.split("<Contents>").skip(1).filter_map(|c| {
-            let size = tag(c, "Size")?.parse().ok()?;
-            Some((below(cfg, &tag(c, "Key")?), size))
+            Some(Object {
+                key: below(cfg, &tag(c, "Key")?),
+                size: tag(c, "Size")?.parse().ok()?,
+                modified: tag(c, "LastModified").and_then(|at| at.parse().ok()),
+            })
         }));
     })?;
     Ok(out)
+}
+
+/// `(key, size)` of [`list_objects`] (#326).
+pub(crate) fn list_sized(cfg: &Config, prefix: &str) -> Result<Vec<(String, u64)>, String> {
+    let all = list_objects(cfg, prefix)?.into_iter();
+    Ok(all.map(|o| (o.key, o.size)).collect())
 }
 
 /// The immediate "sub-directories" under `prefix` (a `/`-delimited

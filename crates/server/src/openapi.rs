@@ -24,7 +24,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     (
         "POST",
         "/api/projects",
-        "admin",
+        "write",
         "Create a project; returns its key and snippet.",
     ),
     (
@@ -73,7 +73,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/board",
         "read",
-        "The Focus board as JSON: its period blocks over the last 7 days, against the 7 days before, with `window.releases_in_window` the releases that went out in them, each rate's 95% range in `<rate>_range`, and `capture_coverage` the share of the pages served that a browser reported (unknown, with `why`, without a server SDK), and `analysed` the open findings of the environment and when it was last analysed (`window=fixed`: the fixed 7-, 14- and 30-day windows). A date range or past release (`from`/`to`, `since`) reading more than 30 days of events answers 409 with its `estimate` until asked with `confirm=1`. `computed_at` is there only when these numbers are over a minute old and newer events are not in them yet: it is when they were computed. `long_computed_at` is there when `users.mau`, `users.known`, `users.anonymous`, `visitors`, `accounts` and `window.releases_in_window`, which take long to count on a large app, are over a minute old: it is when the oldest was counted, at most an hour before the rest. `unread` is there when a block could not be read: each `block` it names has no key in the answer (`vitals_why` goes with `vitals`; `detail` stands for all of `retention`, `retention_trend`, `task_times`, `role_features`, `releases`, `readiness`, `journeys`, `funnels`, `vitals_why` and `users.resurrected`), and its `reason` is `time_limit`, `memory` or `error`. Its other numbers are not affected; ask again in a few minutes.",
+        "The Focus board as JSON: its period blocks over the last 7 days, against the 7 days before, with `window.releases_in_window` the releases that went out in them, each rate's 95% range in `<rate>_range`, and `capture_coverage` the share of the pages served that a browser reported (unknown, with `why`, without a server SDK), and `analysed` the open findings of the environment and when it was last analysed (`window=fixed`: the fixed 7-, 14- and 30-day windows). A date range or past release (`from`/`to`, `since`) reading more than 30 days of events answers 409 with its `estimate` until asked with `confirm=1`. `computed_at` is there only when these numbers are over a minute old and newer events are not in them yet: it is when they were computed. `long_computed_at` is there when `users.mau`, `users.known`, `users.anonymous`, `visitors`, `accounts` and `window.releases_in_window`, which take long to count on a large app, are over a minute old: it is when the oldest was counted, at most an hour before the rest. `refresh_failed` is there when the last attempt to compute these numbers again gave none, with the reason (`time_limit`, `memory` or `error`): they are from before it, and it is tried again later. `unread` is there when a block could not be read: each `block` it names has no key in the answer (`vitals_why` goes with `vitals`; `detail` stands for all of `retention`, `retention_trend`, `task_times`, `role_features`, `releases`, `readiness`, `journeys`, `funnels`, `vitals_why` and `users.resurrected`), and its `reason` is `time_limit`, `memory` or `error`. Its other numbers are not affected; ask again in a few minutes.",
     ),
     (
         "GET",
@@ -133,7 +133,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "DELETE",
         "/api/projects/{project}/people/{who}/forget",
         "admin",
-        "Erase a person everywhere.",
+        "Erase a person and the anonymous ids linked to them (events, recordings, profile, Ask conversations that name them), or finish an erasure that stopped. `reason`: `leave` (default: what the id sends later is dropped for ever) or `withdraw` (from detailed measurement: what the person does after this call is kept, D-301). Also open to an `erase` token of this project (D-300), which is only told `done`; an admin gets the counts too. 200: done, also for someone unknown or erased before. 429, 5xx or no answer: not known to be finished, send the same call again, after `Retry-After` when there is one. Another 4xx: the call is wrong.",
     ),
     (
         "GET",
@@ -229,7 +229,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/import",
         "write",
-        "Import past events (JSON lines; a row of an export is one). `timestamp` is RFC 3339: an event without one that can be read is refused. Sending a line again is safe: an event without a `uuid` gets one from its content, so it is stored once. The same line twice in a request is two events; `repeat` (a number) says how many times the requests before had it. Lines about an erased person are refused.",
+        "Import past events (JSON lines; a row of an export is one). `timestamp` is RFC 3339: an event without one that can be read, or more than an hour in the future, is refused. Sending a line again is safe: an event without a `uuid` gets one from its content, so it is stored once. The same line twice in a request is two events; `repeat` (a number) says how many times the requests before had it. Lines about an erased person are refused.",
     ),
     (
         "GET",
@@ -788,7 +788,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/portfolio",
         "read",
-        "`portfolio.get` (#717): one row per project the token may see, by the highest priority the author of an open finding gave, then by activity, with the board's Outcomes over the last 7 days (rolling, the default board's window too; `value` and `quality` null without a session, `not_enough_data` says why), the latest production release and the finding on it, missed goals (`goals_unavailable` says why they could not be read), open incidents, `finding` (the first open one), `open_findings` and `last_analysis`. Read from each board as last computed: a project whose board is not kept yet has `computing: true` and no numbers.",
+        "`portfolio.get` (#717): one row per project the token may see, by the highest priority the author of an open finding gave, then by activity, with the board's Outcomes over the last 7 days (rolling, the default board's window too; `value` and `quality` null without a session, `not_enough_data` says why), the latest production release and the finding on it, missed goals (`goals_unavailable` says why they could not be read), open incidents, `finding` (the first open one), `open_findings` and `last_analysis`. Read from each board as last computed: a project whose board is not kept yet has `computing: true` and no numbers. `board_failed` is there when the last attempt at its board did not give a whole one, with the reason (`time_limit`, `memory` or `error`): the numbers, if any, are from before it.",
     ),
     (
         "GET",
@@ -905,6 +905,24 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "/api/capacity",
         "admin",
         "What the disk budget gives (D-088): recordings kept per project a day, with its floor (300), ceiling and reason; replay and event retention, fixed whatever the disk (D-015); the budget (80 % of the data volume minus other files, or `OPENLENS_DISK_BUDGET`), the volume, what OpenLens uses, and each project's bytes a day and share. `derived` is false when the floor applies because the volume or the disk could not be measured. OpenLens's own footprint (#990): `memory` (the process's resident memory `rss_bytes` and its peak `peak_bytes` from /proc/self/status, not the container's cgroup figure, and `started_at`; null where the system does not report it) and `history`, one row per UTC day for 90 days (`samples`, `rss_min_bytes`, `rss_mean_bytes`, `rss_max_bytes`, `data_bytes`, `restarts`).",
+    ),
+    (
+        "GET",
+        "/api/storage",
+        "admin",
+        "What the S3 destination holds, read from the bucket now (#1227): `cold_tier`, `cold_days` (days of events that are on S3 only), `leftovers` (per project id, the files that no project here reads: `objects`, `bytes`, `days`, `first_day`, `last_day`, and `reused` when a newer project here has the id), `running` (the action under way) and `error` (why the last one stopped before its end). 422 without a destination.",
+    ),
+    (
+        "DELETE",
+        "/api/storage/leftovers/{project}",
+        "admin",
+        "Delete what S3 holds under this project id that no project here reads, as listed by `GET /api/storage`. There is no undo. 202: it runs in the background.",
+    ),
+    (
+        "POST",
+        "/api/storage/bring-back",
+        "admin",
+        "Bring the days of events that are on S3 only back to the disk. 202 with `days` and `bytes`: it runs in the background. 422 while the cold tier is on, or without twice their size free on the disk.",
     ),
     (
         "PATCH",

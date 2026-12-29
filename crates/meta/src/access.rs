@@ -10,8 +10,8 @@ impl Meta {
     }
 
     /// Create an API token for `owner` (a user id, or [`OWNER`]; #807,
-    /// D-127): `scope` is `read`, `write` or `admin`; `projects` limits it
-    /// (`None`: every project). It must stay within its owner's rights
+    /// D-127): `scope` is `read`, `write`, `admin` or [`ERASE`]; `projects`
+    /// limits it (`None`: every project). It must stay within its owner's rights
     /// ([`within`]). Only its hash is stored; the token is returned once.
     pub fn create_api_token(
         &self,
@@ -20,8 +20,10 @@ impl Meta {
         label: &str,
         owner: &str,
     ) -> Result<(ApiToken, String)> {
-        if !matches!(scope, "read" | "write" | "admin") {
-            return Err(MetaError::Invalid("scope must be read, write or admin"));
+        if !matches!(scope, "read" | "write" | "admin" | ERASE) {
+            return Err(MetaError::Invalid(
+                "scope must be read, write, admin or erase",
+            ));
         }
         // An empty list: an App maintainer who has no project yet (#841);
         // their token may only create one (checked in `within`).
@@ -221,13 +223,15 @@ impl Meta {
                 .is_some_and(|at| (now - at.with_timezone(&Utc)).num_seconds() < 60);
             let same = client.is_none() || client == t.last_client.as_deref();
             if !(recent && same) {
-                self.with(|c| {
+                // The token is good even when this cannot be written: a full
+                // disk must not stop whoever holds it from reading.
+                let _ = self.with(|c| {
                     c.execute(
                         "UPDATE api_tokens SET last_used = ?2, last_client = COALESCE(?3, last_client) WHERE hash = ?1",
                         params![hash, now.to_rfc3339(), client],
                     )?;
                     Ok(())
-                })?;
+                });
             }
         }
         Ok(found)
@@ -307,6 +311,10 @@ impl Meta {
     }
 }
 
+/// The scope of a token that only erases people, in one project (D-300). It
+/// has no place among `read`, `write` and `admin`: it reads nothing.
+pub const ERASE: &str = "erase";
+
 /// What a token's owner may hold (#807, D-127).
 struct Rights {
     admin: bool,
@@ -368,19 +376,21 @@ fn token_projects(p: &[String]) -> Result<Vec<String>> {
         }
     }
     if out.is_empty() {
-        return Err(MetaError::Invalid(
-            "name at least one project, or none for every project",
-        ));
+        return Err(MetaError::Invalid(NO_PROJECT));
     }
     Ok(out)
 }
+
+/// An empty list is refused, never read as every project.
+const NO_PROJECT: &str = "name at least one project, or leave `projects` out for every project";
 
 /// May a token of `scope` on `projects` (`None`: every project) belong to
 /// an owner with `rights`? The token's projects must be among the owner's
 /// (a token for every project needs an owner who sees every project), and
 /// only an admin holds an `admin` token. Only an admin or an App
 /// maintainer holds a `write` token; a viewer, `read` at most (#844,
-/// replacing #807's write token for viewers).
+/// replacing #807's write token for viewers). Only an admin holds an
+/// [`ERASE`] token, of one project (D-300).
 fn within(scope: &str, projects: Option<&[String]>, rights: &Rights) -> Result<()> {
     if rights.disabled {
         return Err(MetaError::Invalid(
@@ -390,10 +400,18 @@ fn within(scope: &str, projects: Option<&[String]>, rights: &Rights) -> Result<(
     if scope == "admin" && !rights.admin {
         return Err(MetaError::Invalid("only an admin may own an admin token"));
     }
+    if scope == ERASE {
+        if projects.is_none_or(|p| p.len() != 1) {
+            return Err(MetaError::Invalid(
+                "an erase token is for exactly one project: name it",
+            ));
+        }
+        if !rights.admin {
+            return Err(MetaError::Invalid("only an admin may own an erase token"));
+        }
+    }
     if projects.is_some_and(<[String]>::is_empty) && (rights.admin || rights.viewer) {
-        return Err(MetaError::Invalid(
-            "name at least one project, or none for every project",
-        ));
+        return Err(MetaError::Invalid(NO_PROJECT));
     }
     if scope == "write" && rights.viewer {
         return Err(MetaError::Invalid(
@@ -438,6 +456,10 @@ fn bounded(
     if t.scope == "write" && role == Some("viewer") {
         t.scope = "read".to_owned();
     }
+    // Nor does one that erases people, once its owner is no admin (D-300).
+    if t.scope == ERASE && role != Some("admin") {
+        t.projects = Some(Vec::new());
+    }
     if let Some(own) = projects.as_deref().map(split_projects) {
         t.projects = Some(match t.projects.take() {
             None => own,
@@ -450,6 +472,47 @@ fn bounded(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A token that only erases people (D-300): one project, an admin's.
+    #[test]
+    fn an_erase_token_names_one_project_and_belongs_to_an_admin() {
+        let m = Meta::in_memory().unwrap();
+        let ids = |p: &[&str]| p.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let made = |projects: Option<&[String]>, owner: &str| {
+            m.create_api_token(ERASE, projects, "leavers", owner)
+        };
+        assert!(made(None, OWNER).is_err());
+        assert!(made(Some(&[]), OWNER).is_err());
+        assert!(made(Some(&ids(&["a", "b"])), OWNER).is_err());
+        let who = |name: &str| format!("{name}{}example.org", '@');
+        let viewer = m.upsert_user(&who("v"), "viewer", None).unwrap();
+        let maintainer = m
+            .upsert_user(&who("m"), "maintainer", Some(&ids(&["a"])))
+            .unwrap();
+        let admin = m.upsert_user(&who("a"), "admin", None).unwrap();
+        m.upsert_user(&who("b"), "admin", None).unwrap();
+        for owner in [&viewer.id, &maintainer.id] {
+            assert!(made(Some(&ids(&["a"])), owner).is_err());
+        }
+        let (t, plain) = made(Some(&ids(&["a"])), &admin.id).unwrap();
+        let now = || m.api_token(&plain, None).unwrap().unwrap().projects;
+        assert_eq!(now(), Some(ids(&["a"])));
+        assert!(m.assign_api_token(&t.id, &maintainer.id).is_err());
+        // Its owner is no admin any more: it reaches nothing.
+        m.upsert_user(&who("a"), "maintainer", Some(&ids(&["a"])))
+            .unwrap();
+        assert_eq!(now(), Some(Vec::new()));
+    }
+
+    /// The disk is full: a token still says who holds it.
+    #[test]
+    fn a_token_whose_last_use_cannot_be_written_works() {
+        let m = Meta::in_memory().unwrap();
+        let (_, plain) = m.create_api_token("read", None, "x", OWNER).unwrap();
+        m.with(|c| Ok(c.execute_batch("PRAGMA query_only = 1")?))
+            .unwrap();
+        assert!(m.api_token(&plain, None).unwrap().is_some());
+    }
 
     /// A token made before owners existed (#807): it keeps working as
     /// stored, and an admin may assign it within the owner's bounds.

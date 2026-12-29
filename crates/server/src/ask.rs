@@ -509,11 +509,11 @@ pub(crate) async fn answer(
             "Today's token budget for this project is used up; it resets at midnight UTC.".into(),
         );
     }
+    let generation = state.boards.generation(&p.id);
     let before = history(state, &p.id, user)?;
     if !rate_ok(state, user) {
         return Err(format!("At most {PER_HOUR} questions an hour."));
     }
-    let generation = state.boards.generation(&p.id);
     let brief = brief(state, p).await;
     let tools = tools();
     let lower = question.to_lowercase();
@@ -626,6 +626,7 @@ pub(crate) async fn answer(
     );
     change_history(state, &p.id, user, |all| all.push(turn.clone()))
         .map_err(|e| format!("{e} The answer was: {}", turn.answer))?;
+    forget_lately(state, &p.id, generation)?;
     Ok(turn)
 }
 

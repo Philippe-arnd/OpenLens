@@ -11,7 +11,7 @@
 //! Layer: L2 (see `docs/architecture.md`).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -29,11 +29,12 @@ use futures::StreamExt;
 
 mod aggregate;
 mod daily;
-pub use daily::Daily;
+mod day_files;
 mod failing;
 pub mod functions;
 mod host;
 mod identity;
+pub use daily::Daily;
 use identity::{AliasCache, person_of_udf};
 pub use identity::{IdentityFn, IdentityRows, IdentitySource, PersonRow};
 mod internal;
@@ -45,8 +46,9 @@ use offload::offload;
 mod reads;
 pub use reads::{QueryReads, Reads};
 mod retry;
-pub use retry::replacing;
+pub use openlens_storage::rollup::replacing;
 mod rollup;
+mod slots;
 pub use openlens_storage::DaySize;
 pub use openlens_storage::rollup::last_closed;
 pub use rollup::{DayFeatures, ERROR_COUNT, INTERACTION, OCCURRENCES, SAMPLE_WEIGHT};
@@ -64,10 +66,12 @@ const PATIENT: Duration = Duration::from_secs(120);
 /// their waits included (D-267): a board whose queries fail one after the
 /// other would keep the other pages waiting for tens of minutes.
 const TOGETHER: Duration = Duration::from_secs(300);
-/// Longest a query that runs alone waits for the memory of those before it
-/// (D-267). They give it back within milliseconds, but a free-form one may
-/// hold some for as long as it runs.
-const MEMORY_BACK: Duration = Duration::from_secs(2);
+
+/// Where queries too big for their memory put the rest, in the data directory.
+const SPILLED: &str = "query-tmp";
+/// The most they put there, all together. A protection (rule 17): the events
+/// are written on the same disk.
+const SPILLED_AT_MOST: u64 = 8 * 1024 * 1024 * 1024;
 
 /// `openlens_event::names::REQUEST_STATS` (#593), not user activity.
 const REQUEST_STATS: &str = "$request_stats";
@@ -158,10 +162,15 @@ fn merged(
 /// (new events, compacted days), until a restart: the listing cache is off.
 /// Parquet footers stay cached: a segment file never changes once written,
 /// and a daily table made again (D-271) has another date, which is checked.
-fn runtime_builder(memory: usize) -> RuntimeEnvBuilder {
+///
+/// A query too big for `memory` continues in files under the data directory
+/// `root`, where [`QueryEngine::new`] finds what a crash left of them.
+fn runtime_builder(root: &Path, memory: usize) -> RuntimeEnvBuilder {
     RuntimeEnvBuilder::new()
         .with_memory_pool(Arc::new(FairSpillPool::new(memory)))
         .with_object_list_cache_limit(0)
+        .with_temp_file_path(root.join(SPILLED))
+        .with_max_temp_directory_size(SPILLED_AT_MOST)
 }
 
 /// Query errors. Messages are safe to show to the caller.
@@ -285,6 +294,9 @@ pub struct QueryEngine {
     slots: Arc<tokio::sync::Semaphore>,
     /// How many `slots` there are: [`QueryEngine::alone`] takes them all.
     hot_slots: u32,
+    /// The turns of the background queries (D-310), one less than the slots.
+    /// Shared by every copy of the engine, as the slots are.
+    turns: Arc<tokio::sync::Semaphore>,
     /// Queries stopped at the time limit, shared by every copy (#346).
     timeouts: Arc<std::sync::atomic::AtomicU64>,
     /// Values for the `$name` placeholders of this copy's queries (#310).
@@ -295,6 +307,8 @@ pub struct QueryEngine {
     /// Queries of this copy run on one thread, with no other hot query
     /// beside them ([`QueryEngine::alone`]).
     alone: bool,
+    /// No page waits for the queries of this copy ([`Self::behind_pages`]).
+    background: bool,
     /// When the queries of this copy stop, whatever their own limit leaves
     /// them ([`QueryEngine::patient`]).
     end: Option<Instant>,
@@ -312,13 +326,22 @@ pub struct QueryEngine {
 impl QueryEngine {
     /// Engine over the data root written by `openlens-storage`.
     pub fn new(root: impl Into<PathBuf>, limits: Limits) -> Self {
-        let runtime = runtime_builder(limits.memory).build_arc().ok();
+        let root = root.into();
+        // They hold people's rows, and an erasure does not look there.
+        if let Err(err) = std::fs::remove_dir_all(root.join(SPILLED))
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(%err, "temporary files of queries could not be deleted");
+        }
+        let runtime = day_files::runtime(&root, limits.memory).ok();
         let hot_slots = host::query_slots(
             u64::try_from(limits.memory).unwrap_or(u64::MAX),
             host::query_threads(),
         );
+        let hot_slots = u32::try_from(hot_slots).unwrap_or(u32::MAX);
+        let permits = |n: u32| tokio::sync::Semaphore::new(usize::try_from(n).unwrap_or(1));
         Self {
-            root: root.into(),
+            root,
             limits,
             runtime,
             facts: FactsCache::default(),
@@ -328,12 +351,14 @@ impl QueryEngine {
             identity_scans: Arc::default(),
             identity_gen: Arc::default(),
             cold_turn: Arc::new(tokio::sync::Semaphore::new(COLD_TURNS)),
-            slots: Arc::new(tokio::sync::Semaphore::new(hot_slots)),
-            hot_slots: u32::try_from(hot_slots).unwrap_or(u32::MAX),
+            slots: Arc::new(permits(hot_slots)),
+            hot_slots,
+            turns: Arc::new(permits(slots::background_turns(hot_slots))),
             timeouts: Arc::default(),
             params: Arc::default(),
             cold: false,
             alone: false,
+            background: false,
             end: None,
             reads: None,
             failing: Arc::default(),
@@ -401,40 +426,6 @@ impl QueryEngine {
         self.end.map_or(limit, |end| {
             limit.min(end.saturating_duration_since(Instant::now()))
         })
-    }
-
-    /// This engine, for the second attempt at a query that ran out of
-    /// memory (D-267): on one thread, once the other hot queries are done
-    /// and before any new one starts.
-    ///
-    /// The pool gives the same share to every step that can go to disk, and
-    /// a query has each of its steps once per thread. On four threads, with
-    /// two more queries beside it, a step of a board's query gets a few
-    /// megabytes, whatever the pool. Alone on one thread, it gets more than
-    /// ten times as much.
-    fn alone(&self) -> Self {
-        Self {
-            alone: true,
-            ..self.clone()
-        }
-    }
-
-    /// Whether a step of a query still counts in the shares of the pool. Each
-    /// of them keeps a handle on it, also before it takes any memory.
-    fn pool_in_use(&self) -> bool {
-        let pool = self.runtime.as_ref().map(|r| &r.memory_pool);
-        pool.is_some_and(|pool| Arc::strong_count(pool) > 1)
-    }
-
-    /// Wait until the pool is whole again, for [`MEMORY_BACK`] at most. A
-    /// query that ran out of memory returns before all its threads have
-    /// stopped. Its second attempt has no other hot query beside it, but
-    /// would still share the pool with the first one, and fail as well.
-    async fn memory_back(&self) {
-        let until = Instant::now() + MEMORY_BACK;
-        while self.pool_in_use() && Instant::now() < until {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
     }
 
     /// Run `query` on this engine, and again when a second attempt can
@@ -798,8 +789,7 @@ impl QueryEngine {
     fn session(&self) -> Result<SessionContext, QueryError> {
         let runtime = match &self.runtime {
             Some(r) => r.clone(),
-            None => runtime_builder(self.limits.memory)
-                .build_arc()
+            None => day_files::runtime(&self.root, self.limits.memory)
                 .map_err(|e| QueryError::Storage(e.to_string()))?,
         };
         let threads = if self.alone { 1 } else { host::query_threads() };
@@ -830,19 +820,7 @@ impl QueryEngine {
         } else {
             None
         };
-        // A hot query waits for a slot before its time limit starts, and one
-        // that runs alone for all of them. Each attempt takes its own, so one
-        // that runs again holds none while it waits. The slots are given in
-        // the order they are asked for: the queries before it end first.
-        let _slot = if self.cold {
-            None
-        } else {
-            let wanted = if self.alone { self.hot_slots } else { 1 };
-            self.slots.acquire_many(wanted).await.ok()
-        };
-        if self.alone {
-            self.memory_back().await;
-        }
+        let _slot = self.slot().await;
         let limit = self.time_left();
         if limit.is_zero() {
             return Err(self.timed_out(TOGETHER));

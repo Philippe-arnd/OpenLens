@@ -3,7 +3,9 @@
 #![allow(clippy::unwrap_used)]
 use std::sync::{Arc, Mutex};
 
-use super::BoardCache;
+use openlens_engine::UnreadReason;
+
+use super::{BoardCache, End};
 
 /// A state over `dir` with the projects of `meta`.
 fn state_in(dir: &std::path::Path, meta: openlens_meta::Meta) -> crate::AppState {
@@ -39,7 +41,7 @@ fn without_queries(state: &crate::AppState) -> crate::AppState {
 /// however slow the machine that runs the test.
 fn set_took(state: &crate::AppState, d: std::time::Duration) {
     for e in state.boards.inner.entries.lock().unwrap().values_mut() {
-        e.took = d;
+        (e.took, e.cost) = (d, d);
     }
 }
 
@@ -75,13 +77,7 @@ async fn the_default_board_is_computed_ahead_once_never_beside_a_rollup_pass() {
     // Asked for lately (as `cached` marks it): computed ahead of the
     // new data, in the zone of the reader who asked.
     let f = zoned("Pacific/Kiritimati");
-    state
-        .boards
-        .inner
-        .viewed
-        .lock()
-        .unwrap()
-        .insert(p.id.clone(), (std::time::Instant::now(), f.tz.clone()));
+    state.boards.look_at(&p.id, &f.tz);
     super::prewarm(&state).await;
     assert_eq!(state.boards.computed(), 2);
     assert!(super::warm(&state, &p.id, &f, None));
@@ -100,11 +96,15 @@ async fn a_default_board_that_failed_rests_until_a_page_computes_it() {
     let p = meta.create_project("Heavy", None).unwrap();
     let state = state_in(dir.path(), meta);
     // Somebody watches its boards: due at every call.
-    let watched = (std::time::Instant::now(), "UTC".to_owned());
-    let viewed = &state.boards.inner.viewed;
-    viewed.lock().unwrap().insert(p.id.clone(), watched);
+    state.boards.look_at(&p.id, "UTC");
     let broken = without_queries(&state);
-    let failures = || state.boards.inner.failed.lock().unwrap().len();
+    let failures = || {
+        let attempts = state.boards.inner.attempts.lock().unwrap();
+        attempts
+            .values()
+            .filter(|a| matches!(a.end, End::Failed(_)))
+            .count()
+    };
     super::prewarm(&broken).await;
     assert_eq!((state.boards.computed(), failures()), (0, 1));
 
@@ -126,13 +126,85 @@ async fn a_default_board_that_failed_rests_until_a_page_computes_it() {
     assert_eq!(state.boards.computed(), 2);
 }
 
+/// D-072: a default board is computed ahead once after startup. When an
+/// erasure empties it and nobody looks, it waits for a reader. D-073: how
+/// long it took outlives it, and a failure that follows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_is_known_of_a_board_outlives_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Known", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    super::prewarm(&state).await;
+    state.boards.forget(&p.id);
+    super::prewarm(&state).await;
+    assert_eq!(state.boards.computed(), 1, "nobody asked for it");
+
+    let f = crate::board_query::BoardQuery::default()
+        .filters("UTC")
+        .unwrap();
+    let broken = without_queries(&state);
+    super::board(&broken, &p.id, &f, None).await.unwrap_err();
+    let r = super::ready(&state, &p.id, &f, None);
+    assert!(!r.hit && r.estimate.is_some(), "{r:?}");
+}
+
+/// D-313: a board kept from before a failed attempt says why it is not
+/// newer, on the page and in the API, until an attempt gives a board. The
+/// portfolio says it too, also when no board is kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_board_says_why_it_could_not_be_computed_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Stuck", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let f = crate::board_query::BoardQuery::default()
+        .filters("UTC")
+        .unwrap();
+    let page = async || super::board(&state, &p.id, &f, None).await.unwrap();
+    let whole = async || super::full(&state, &p.id, &f, None).await.unwrap();
+    let row = async || super::kept_default(&state, &p, None).await;
+    assert!(page().await.refresh_failed.is_none());
+    assert!(row().await.failed.is_none());
+
+    // New data came, and the board fails on the memory it needs.
+    set_took(&state, std::time::Duration::from_secs(20));
+    state.boards.bump(&p.id);
+    let failing = crate::AppState {
+        query: state.query.failing_for_tests(&["END) AS dau, "]),
+        ..state.clone()
+    };
+    let (generation, key) = (
+        state.boards.generation(&p.id),
+        super::key_of(&p.id, &f, None),
+    );
+    let failed = super::compute(&failing, &p.id, &f, None, generation, key).await;
+    assert!(failed.is_err());
+    let why = Some(UnreadReason::Memory);
+    assert_eq!(page().await.refresh_failed, why);
+    assert_eq!(whole().await.refresh_failed, why);
+    let kept = row().await;
+    assert_eq!((kept.board.is_some(), kept.failed), (true, why));
+
+    state.boards.forget(&p.id);
+    let none = row().await;
+    assert_eq!((none.board.is_none(), none.failed), (true, why));
+    assert!(page().await.refresh_failed.is_none(), "computed since");
+    assert!(row().await.failed.is_none());
+}
+
 /// D-072: the longer the failed attempt ran, the longer the wait; one
 /// that failed at once waits too, and the memory of failures is bounded.
 #[test]
 fn a_failed_board_rests_in_proportion_to_its_attempt() {
     use std::time::{Duration, Instant};
     let at = Instant::now();
-    let failed = |ran| super::Failure { at, ran };
+    let failed = |ran| super::Attempt {
+        at,
+        ran,
+        end: End::Failed(UnreadReason::Memory),
+        took: None,
+    };
     let slow = Duration::from_secs(100);
     assert!(failed(slow).rests(at + slow * 3));
     assert!(!failed(slow).rests(at + slow * 5));
@@ -143,9 +215,9 @@ fn a_failed_board_rests_in_proportion_to_its_attempt() {
     let key = |i: usize| (format!("p{i}"), String::new(), 0);
     let many = super::CAPACITY * 5;
     for i in 0..many {
-        c.set_failed(key(i), slow);
+        c.attempted(key(i), slow, End::Failed(UnreadReason::Memory));
     }
-    assert!(c.inner.failed.lock().unwrap().len() < many);
+    assert!(c.inner.attempts.lock().unwrap().len() < many);
     assert!(c.rests(&key(many - 1)), "the newest is kept");
 }
 
@@ -168,6 +240,36 @@ fn a_board_rests_in_proportion_to_its_compute_time() {
     assert!(super::served_for(endless) <= super::MAX_AGE);
 }
 
+/// D-316: one computation that the work beside it slowed down does not have
+/// the board rest for longer. A board that became heavy does, from its
+/// second one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_board_rests_for_the_shorter_of_its_last_two_computations() {
+    use std::time::Duration;
+    let secs = Duration::from_secs;
+    assert_eq!(super::cost_of(None, secs(33)), secs(33), "the first one");
+    assert_eq!(super::cost_of(Some(secs(6)), secs(33)), secs(6));
+    assert_eq!(super::cost_of(Some(secs(33)), secs(33)), secs(33));
+    assert_eq!(super::cost_of(Some(secs(33)), secs(6)), secs(6));
+
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Slowed", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let f = crate::board_query::BoardQuery::default()
+        .filters("UTC")
+        .unwrap();
+    let key = super::key_of(&p.id, &f, None);
+    // The time before this one, as short as can be.
+    let end = End::Whole;
+    state.boards.attempted(key.clone(), Duration::ZERO, end);
+    super::board(&state, &p.id, &f, None).await.unwrap();
+    let e = state.boards.get(&key).unwrap();
+    assert!(e.took > Duration::ZERO, "what it really took is still said");
+    assert_eq!(e.cost, Duration::ZERO);
+    assert_eq!(state.boards.took(&key), Some(e.took));
+}
+
 /// D-264: neither the server nor a page has a heavy board computed
 /// again as soon as new data lands; the kept one is served.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -187,8 +289,9 @@ async fn a_heavy_board_is_served_while_it_rests() {
     super::board(&state, &p.id, &f, None).await.unwrap();
     assert_eq!(state.boards.computed(), 1, "it rests");
     // The page asked for the next one, which waits for its turn.
-    let waiting = state.boards.inner.refreshing.lock().unwrap().len();
-    assert_eq!(waiting, 1);
+    let waiting = state.boards.inner.busy.lock().unwrap().clone();
+    let key = super::key_of(&p.id, &f, None);
+    assert!(waiting.contains(&super::Work::Refresh(key)));
 
     // The same board, had it been light.
     set_took(&state, Duration::ZERO);
@@ -196,8 +299,9 @@ async fn a_heavy_board_is_served_while_it_rests() {
     assert_eq!(state.boards.computed(), 2);
 }
 
-/// D-264: the goals read every hour ask for a board, and nobody looks
-/// at it: it is not computed ahead of new data for that.
+/// D-264: nobody looks at a board that a job asks for: it is not computed
+/// ahead of new data for that. D-311: the hourly pass over the goals asks
+/// for none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_board_that_a_job_asks_for_is_not_watched() {
     let dir = tempfile::tempdir().unwrap();
@@ -209,14 +313,16 @@ async fn a_board_that_a_job_asks_for_is_not_watched() {
         ..state.clone()
     };
     let watched = || {
-        let viewed = state.boards.inner.viewed.lock().unwrap();
-        viewed.contains_key(&p.id)
+        let projects = state.boards.inner.projects.lock().unwrap();
+        projects.get(&p.id).is_some_and(|p| p.viewed.is_some())
     };
     crate::goals::hourly(&jobs, &p).await;
+    assert_eq!(state.boards.computed(), 0, "it reads its few numbers");
+    openlens_engine::commands::goals::evaluate(&jobs, &p, "UTC")
+        .await
+        .unwrap();
     assert!(state.boards.computed() > 0, "it asked for a board");
     assert!(!watched(), "a job is not a reader");
-    // The hourly job reads once a day when there is no goal: ask as the
-    // page does.
     openlens_engine::commands::goals::evaluate(&state, &p, "UTC")
         .await
         .unwrap();
@@ -373,7 +479,7 @@ async fn a_board_dates_its_long_numbers_after_a_minute() {
             board: Arc::new(board),
             ..e.clone()
         };
-        let b = super::served(&state, &p.id, &f, &e).await;
+        let b = super::served(&state, &p.id, &f, None, &e).await;
         b.long_computed_at == Some(at)
     };
     assert!(!said(20).await);
@@ -570,7 +676,8 @@ async fn a_board_that_lacks_a_block_is_never_kept_as_a_whole_one() {
 
     // It has rested, and no new data came: a whole one takes its place.
     assert!(state.boards.rests(&key), "as a board that failed");
-    state.boards.clear_failed(&key);
+    let whole = std::time::Duration::ZERO;
+    state.boards.attempted(key.clone(), whole, End::Whole);
     set_took(&state, std::time::Duration::ZERO);
     super::prewarm(&state).await;
     assert_eq!(state.boards.computed(), 2);

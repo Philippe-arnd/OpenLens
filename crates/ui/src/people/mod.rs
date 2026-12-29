@@ -342,7 +342,7 @@ pub fn revenue(
     // The amounts may be older than the rest of the page (D-266): a first
     // payment may have come since.
     let counted = html! {
-        @if let Some(at) = b.computed_at { (crate::board::computed_line(at, &f.tz)) }
+        (crate::board::behind_lines(b, &f.tz))
         @if let Some(at) = b.long_computed_at { (crate::board::long_line(at, &[], &f.tz)) }
     };
     layout_in(

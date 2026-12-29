@@ -154,6 +154,23 @@ impl Host for AppState {
         }
     }
 
+    async fn s3_holdings(&self) -> Result<openlens_engine::commands::storage::Holdings, Error> {
+        crate::s3_asked::holdings(self).await
+    }
+
+    async fn delete_s3_leftovers(
+        &self,
+        project: &str,
+    ) -> Result<openlens_engine::commands::storage::Leftover, Error> {
+        crate::s3_asked::delete_leftovers(self, project).await
+    }
+
+    async fn bring_cold_days_back(
+        &self,
+    ) -> Result<openlens_engine::commands::storage::ColdDays, Error> {
+        crate::s3_asked::bring_back(self).await
+    }
+
     fn digest_to(&self) -> Vec<String> {
         crate::digest::recipients()
     }

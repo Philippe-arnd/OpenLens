@@ -40,6 +40,7 @@ mod event_pages;
 mod evidence;
 mod explore;
 mod followup_cohorts;
+mod goals_hourly;
 mod instance_status_page;
 mod jobs;
 mod journeys;

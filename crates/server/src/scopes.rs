@@ -2,6 +2,9 @@
 //! some projects, so the agent that wires an app does not hold the keys of
 //! the whole install. The admin token keeps every right.
 //!
+//! An `erase` token (D-300) is apart from that order: it erases people, in
+//! one project, and is refused everything else.
+//!
 //! The scope is checked here, once, for every `/api/…` request. A request
 //! that passes gets an internal header that [`crate::auth::has_bearer`]
 //! accepts, so the handlers' own bearer check stays as it is. The header
@@ -34,6 +37,34 @@ pub(crate) const TOKEN: &str = "x-openlens-scope-token";
 /// `owner`), set only next to [`MARK`] and only for a token that has one
 /// (#807).
 pub(crate) const OWNER: &str = "x-openlens-scope-owner";
+
+/// The internal header set only next to [`MARK`], for a token that only
+/// erases people (D-300).
+pub(crate) const ERASES: &str = "x-openlens-scope-erases";
+
+/// Whether [`layer`] let this request through for a token that only erases
+/// people: what it is told must not say whether the person was known.
+pub(crate) fn only_erases(state: &AppState, headers: &axum::http::HeaderMap) -> bool {
+    marked(state, headers, ERASES).is_some()
+}
+
+/// What a token that only erases people is told everywhere else.
+pub(crate) const ONLY_ERASES: &str = "this token only erases people, in its one project: DELETE /api/projects/{project}/people/{id}/forget";
+
+/// The project whose person a request erases, if that is all it does.
+fn erases<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
+    let mut parts = path.strip_prefix("/api/projects/")?.split('/');
+    let project = parts.next()?;
+    let named = parts.next() == Some("people") && parts.next().is_some_and(|who| !who.is_empty());
+    let whole = parts.next() == Some("forget") && parts.next().is_none();
+    (*method == Method::DELETE && named && whole).then_some(project)
+}
+
+/// May `token`, made to erase people, make this request?
+fn may_erase(token: &openlens_meta::ApiToken, method: &Method, path: &str) -> bool {
+    // Exactly one project, even if the store says otherwise.
+    matches!(token.projects.as_deref(), Some([its]) if erases(method, path) == Some(its.as_str()))
+}
 
 /// The value of the internal header `name`, when [`layer`] set it for
 /// this request (it carries the valid marker); `None` otherwise.
@@ -123,6 +154,8 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
         "/api/users",
         "/api/tokens",
         "/api/capacity",
+        // What the S3 destination holds (#1227).
+        "/api/storage",
         // The instance status page's settings (#803).
         "/api/status-page",
     ]
@@ -170,6 +203,9 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
         || approvals
         || mood
         || repository
+        // It cannot be undone: an admin's, or that of a token made for it
+        // (D-300).
+        || erases(method, path).is_some()
     {
         return Scope::Admin;
     }
@@ -359,6 +395,7 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
     req.headers_mut().remove(PROJECTS);
     req.headers_mut().remove(TOKEN);
     req.headers_mut().remove(OWNER);
+    req.headers_mut().remove(ERASES);
     let path = req.uri().path().to_owned();
     let mcp = path == "/mcp";
     if !path.starts_with("/api/") && path != "/metrics" && !mcp {
@@ -394,6 +431,14 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
         // Unknown or revoked: the handler answers 401.
         return next.run(req).await;
     };
+    if token.scope == openlens_meta::ERASE {
+        if !may_erase(&token, req.method(), &path) {
+            return denied(ONLY_ERASES);
+        }
+        let yes = HeaderValue::from_static("1");
+        req.headers_mut().insert(ERASES, yes);
+        return checked(&state, &token, req, next).await;
+    }
     let Some(has) = Scope::parse(&token.scope) else {
         return denied("this token has no valid scope");
     };
@@ -427,6 +472,19 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
             }
             _ => {}
         }
+    }
+    checked(&state, &token, req, next).await
+}
+
+/// Answer a request that `token` may make, with what the handlers and the
+/// audit log read of it.
+async fn checked(
+    state: &AppState,
+    token: &openlens_meta::ApiToken,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    if let Some(list) = &token.projects {
         // Fail closed: without this header the handlers would read the
         // token as one for every project.
         let Ok(v) = HeaderValue::from_str(&list.join(",")) else {
@@ -446,7 +504,7 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
     {
         req.headers_mut().insert(OWNER, v);
     }
-    if let Ok(v) = HeaderValue::from_str(&mark(&state)) {
+    if let Ok(v) = HeaderValue::from_str(&mark(state)) {
         req.headers_mut().insert(MARK, v);
     }
     next.run(req).await
@@ -454,8 +512,66 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
 
 #[cfg(test)]
 mod tests {
-    use super::{Scope, open_to_limited, required};
+    #![allow(clippy::unwrap_used)]
+    use super::{Scope, may_erase, open_to_limited, required};
     use axum::http::Method;
+
+    /// What the OpenAPI document says a route needs is what it needs.
+    #[test]
+    fn the_documented_scope_of_every_route_is_the_enforced_one() {
+        let doc = crate::openapi::document();
+        let mut n = 0;
+        for (path, methods) in doc["paths"].as_object().unwrap() {
+            for (method, op) in methods.as_object().unwrap() {
+                let method = Method::from_bytes(method.to_uppercase().as_bytes()).unwrap();
+                let needs = format!("{:?}", required(&method, &format!("/api{path}")));
+                let said = op["x-scope"].as_str().unwrap();
+                // Public: a token is not asked for.
+                assert!(
+                    said == "none" || needs.to_lowercase() == said,
+                    "{method} {path}: {said} in the document, {needs} enforced"
+                );
+                n += 1;
+            }
+        }
+        assert!(n > 150, "{n} routes read");
+    }
+
+    #[test]
+    fn an_erase_token_makes_one_call_in_one_project() {
+        let token = |projects: Option<&[&str]>| openlens_meta::ApiToken {
+            id: "tok_a".into(),
+            scope: openlens_meta::ERASE.into(),
+            projects: projects.map(|p| p.iter().map(|s| (*s).to_owned()).collect()),
+            label: String::new(),
+            created_at: String::new(),
+            last_used: None,
+            last_client: None,
+            owner: None,
+        };
+        let its = token(Some(&["a"]));
+        let ask = |method: Method, path: &str| may_erase(&its, &method, path);
+        assert!(ask(Method::DELETE, "/api/projects/a/people/ana%2Fb/forget"));
+        for path in [
+            "/api/projects/b/people/ana/forget",
+            "/api/projects/a/people/ana",
+            "/api/projects/a/people//forget",
+            "/api/projects/a/people/ana/forget/",
+            "/api/projects/a/people/ana/b/forget",
+            "/api/projects/a/flags/ana/forget",
+            "/api/projects/a",
+        ] {
+            assert!(!ask(Method::DELETE, path), "{path}");
+        }
+        for method in [Method::GET, Method::POST, Method::HEAD, Method::OPTIONS] {
+            assert!(!ask(method, "/api/projects/a/people/ana/forget"));
+        }
+        // Never more than one project, whatever the store says.
+        for projects in [None, Some(&[][..]), Some(&["a", "b"][..])] {
+            let path = "/api/projects/a/people/ana/forget";
+            assert!(!may_erase(&token(projects), &Method::DELETE, path));
+        }
+    }
 
     #[test]
     fn writes_need_write_and_the_install_needs_admin() {
@@ -470,6 +586,10 @@ mod tests {
             Scope::Write
         );
         assert_eq!(required(&Method::DELETE, "/api/projects/a"), Scope::Admin);
+        assert_eq!(
+            required(&Method::DELETE, "/api/projects/a/people/ana/forget"),
+            Scope::Admin
+        );
         assert_eq!(required(&Method::POST, "/api/projects"), Scope::Write);
         assert_eq!(required(&Method::PATCH, "/api/projects/a"), Scope::Admin);
         assert!(!open_to_limited(&Method::POST, "/api/projects"));

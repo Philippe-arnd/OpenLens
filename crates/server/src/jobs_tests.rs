@@ -307,8 +307,8 @@ async fn a_pass_does_what_days_lack_then_what_another_map_made() {
     // and these have no row either.
     let (oldest, rolled) = days.split_last().unwrap();
     for day in rolled {
-        let generation = rollup::generation();
-        let written = rollup::write(dir.path(), &project, *day, generation, &rollup::empty());
+        let before = rollup::erasures(dir.path(), &project);
+        let written = rollup::write(dir.path(), &project, *day, before, &rollup::empty());
         assert!(written.unwrap());
     }
     // No event fits this map: days without a feature nor a success.
@@ -587,8 +587,8 @@ async fn an_import_leaves_the_tables_that_no_pass_could_make_again() {
     std::fs::create_dir_all(&cold).unwrap();
     std::fs::write(cold.join(format!("date={on_s3}")), "").unwrap();
     for day in [on_s3, expired] {
-        let generation = rollup::generation();
-        let written = rollup::write(dir.path(), &project, day, generation, &rollup::empty());
+        let before = rollup::erasures(dir.path(), &project);
+        let written = rollup::write(dir.path(), &project, day, before, &rollup::empty());
         assert!(written.unwrap());
         import(&state, &project, &found("u2", day)).await;
         assert!(rollup::has(dir.path(), &project, day).unwrap(), "{day}");
@@ -692,7 +692,13 @@ async fn a_project_that_cannot_be_written_stops_no_other_one() {
         };
         assert!(import("blocked").is_err(), "its events wait in the log");
         import(&project).unwrap();
-        let forgotten = crate::privacy::forget_blocking(&state, &project, "u1", vec![]);
+        let forgotten = crate::privacy::forget_blocking(
+            &state,
+            &project,
+            "u1",
+            vec![],
+            openlens_meta::FOR_EVER,
+        );
         assert_eq!(forgotten.unwrap().1, 2);
         assert!(crate::flush_now(&state).is_err());
     };

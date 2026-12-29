@@ -15,6 +15,7 @@
 //! [`board_window`]), or a date range or past release (#513, D-060).
 
 use super::*;
+use crate::board_blocks::{Block, Blocks, only};
 use crate::board_unread::Unread;
 use crate::population::{
     FOLLOWED, people_days, people_over, user_days, users_of_a_day, users_over,
@@ -188,12 +189,27 @@ pub async fn board_reusing(
     kept: Option<&board_kept::PeriodBlocks>,
     long: &Long<'_>,
 ) -> Result<Board> {
+    board_of(q, project, f, map, kept, long, Blocks::Every).await
+}
+
+/// [`board_reusing`] with some of its `blocks` only: the others are left as
+/// on a board without data, so the caller must know which ones it asked for.
+pub(crate) async fn board_of(
+    q: &QueryEngine,
+    project: &str,
+    f: &Filters,
+    map: Option<(&FeatureMap, i64)>,
+    kept: Option<&board_kept::PeriodBlocks>,
+    long: &Long<'_>,
+    blocks: Blocks<'_>,
+) -> Result<Board> {
     let q = &q.with_params(&f.params()?);
     // With anonymous users, a number of people over several days is the
     // average of its days, which are those of UTC (D-322).
     let daily = q.daily(project).await?;
     let f = &f.on_days_of(daily);
     let reuse = kept.is_some();
+    let every = blocks.every();
     // Every query reads the events with roles and features resolved from
     // the map, cut to its own window of days (partition pruning on
     // `date`), and only the columns it names: no 90-day copy is held in
@@ -237,15 +253,9 @@ pub async fn board_reusing(
         tables.push(Table::session_features(&rolled_features));
         tables.push(Table::successes(&rolled_successes));
     }
-    let unavailable = crate::unavailable::days(
-        q,
-        project,
-        (now - Duration::days(back - 1)).date_naive(),
-        &rolled_people,
-        &tables,
-        now,
-    )
-    .await?;
+    let first_day = (now - Duration::days(back - 1)).date_naive();
+    let unavailable = crate::unavailable::days(q, project, first_day, &rolled_people, &tables, now);
+    let unavailable = only(every, unavailable).await?;
     // A date range or a past release says what it read (D-061).
     let costed = match &win {
         Some(w) if !reuse && matches!(f.window, Window::Range { .. } | Window::Since { .. }) => {
@@ -266,9 +276,7 @@ pub async fn board_reusing(
     // A period block's span: its fixed days, or the board's window.
     let span = |days: i64| win.as_ref().map_or(Span::days(days), |w| w.current);
     let role = map.map_or_else(|| "role".to_owned(), |(m, _)| lookups(m).0);
-    let task = tasks
-        .as_ref()
-        .map_or("feature IS NOT NULL", |(_, event)| event.as_str());
+    let task = board_sessions::task_of(tasks.as_ref());
     let people = board_people::People {
         src: &src,
         role: role.clone(),
@@ -358,22 +366,13 @@ pub async fn board_reusing(
             }
         })
     });
-    // Task completion (D-165) reads the features with a success event;
-    // without them, the value is the share of sessions with a task.
-    let completion = tasks
-        .as_ref()
-        .map(|(features, _)| board_sessions::Completion {
-            features: features.clone(),
-            rolled: rolled_features,
-        });
-    let sessions = board_sessions::SessionRows {
-        src: &src,
+    let sessions = board_sessions::SessionRows::of(
+        &src,
         role,
-        task,
-        rolled: rolled_sessions,
+        tasks.as_ref(),
+        (rolled_sessions, rolled_features),
         now,
-        completion,
-    };
+    );
     let sessions_sql = sessions.sessions_sql(f, span(7))?;
     // The last 7 days whatever the window, for the portfolio (#953,
     // D-149): only when the window is not those 7 days already (the
@@ -454,15 +453,11 @@ pub async fn board_reusing(
         churn_days: map.map_or(14, |(m, _)| i64::from(m.churn_days())),
         plan_paid: map.and_then(|(m, _)| m.plan_paying_sql()),
     };
-    let life = crate::lifecycle::compute(
-        q,
-        project,
-        f,
-        span(30),
-        now,
-        &life_reads,
-        crate::lifecycle::By::None,
-    );
+    let life = async {
+        let by = crate::lifecycle::By::None;
+        let read = crate::lifecycle::compute(q, project, f, span(30), now, &life_reads, by);
+        read.await.map(Some)
+    };
     let anonymous_traffic = async {
         if anyone {
             let read = crate::visitors::visitors(q, project, f, span(30), now, &src);
@@ -529,6 +524,8 @@ pub async fn board_reusing(
     // How people feel (#1118, D-178): the server line's spans, the window
     // and the one before (else the last 7 days and the 7 before).
     let mood = crate::mood_score::read(q, project, &src, f, server_spans, now);
+    // A period block that is kept, or that nobody asked for.
+    let skip = |block| reuse || !blocks.has(block);
     let (
         users,
         sessions,
@@ -547,22 +544,22 @@ pub async fn board_reusing(
         curves,
         mood,
     ) = futures::join!(
-        q.sql(project, &users_sql),
-        board_kept::unless_kept(q, project, &sessions_sql, reuse),
-        board_kept::unless_kept(q, project, &dau_sql, reuse),
-        q.sql(project, &vitals_sql),
-        board_kept::unless_kept(q, project, &features_sql, reuse),
-        board_kept::unless_kept(q, project, &roles_sql, reuse),
-        newest,
-        q.raw_summary(project),
-        board_kept::unless_kept(q, project, &success_sql, reuse),
-        month,
+        board_kept::unless_kept(q, project, &users_sql, !blocks.has(Block::Users)),
+        board_kept::unless_kept(q, project, &sessions_sql, skip(Block::Sessions)),
+        board_kept::unless_kept(q, project, &dau_sql, reuse || !every),
+        board_kept::unless_kept(q, project, &vitals_sql, !blocks.has(Block::Vitals)),
+        board_kept::unless_kept(q, project, &features_sql, skip(Block::Features)),
+        board_kept::unless_kept(q, project, &roles_sql, reuse || !every),
+        only(every, newest),
+        only(every, q.raw_summary(project)),
+        board_kept::unless_kept(q, project, &success_sql, skip(Block::Features)),
+        only(blocks.has(Block::Users), month),
         compared,
-        life,
-        anonymous_traffic,
+        only(blocks.has(Block::Lifecycle), life),
+        only(every, anonymous_traffic),
         week,
-        curves,
-        mood,
+        only(every, curves),
+        only(every, mood),
     );
 
     let mut unread = Unread::default();
@@ -571,6 +568,7 @@ pub async fn board_reusing(
         unavailable_days: unavailable,
         lifecycle: unread
             .take(BoardBlock::Lifecycle, life)?
+            .flatten()
             .filter(|l| !l.is_empty()),
         visitors: unread
             .take(BoardBlock::Visitors, anonymous_traffic)?
@@ -584,7 +582,9 @@ pub async fn board_reusing(
         ..Board::default()
     };
     let month = month?;
-    b.population = population::of(q, project, &f.environment).await;
+    if every {
+        b.population = population::of(q, project, &f.environment).await;
+    }
     if let Some(r) = users?.rows.first() {
         b.users = month.users(int(r, "dau"), int(r, "wau"), int(r, "followed"), daily);
     }
@@ -700,6 +700,17 @@ pub async fn board_reusing(
             }
         }
     }
+    // Plans (#712, #713, D-113): nothing without `plans:` in the map.
+    let plan_moves = only(
+        blocks.has(Block::Plans),
+        crate::plans::read(q, project, f, map.map(|(m, _)| m), &p90),
+    );
+    if !every {
+        // No KPI is read from what follows.
+        b.plans = unread.take(BoardBlock::Plans, plan_moves.await)?.flatten();
+        b.unread = unread.blocks();
+        return Ok(b);
+    }
     b.set_roles(&roles?.rows);
     if let Some(k) = kept {
         k.put_into(&mut b);
@@ -741,8 +752,7 @@ pub async fn board_reusing(
         crate::churn::line(q, project, map.map(|(m, _)| m), f, &churn_reads),
         crate::board_backend::read(q, project, f, server_spans, map.map(|(m, _)| m), now),
         crate::capture_coverage::read(q, project, f, server_spans, now),
-        // Plans (#712, #713, D-113): nothing without `plans:` in the map.
-        crate::plans::read(q, project, f, map.map(|(m, _)| m), &p90),
+        plan_moves,
         crate::audience::read(q, project, now),
         board_curves::features(
             q,
@@ -792,7 +802,7 @@ pub async fn board_reusing(
 }
 
 /// The numbers of people that take long to count (D-266).
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Month {
     mau: i64,
     known: i64,

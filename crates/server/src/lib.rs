@@ -85,6 +85,7 @@ mod rollup_write;
 mod rounds;
 mod routes_api;
 mod s3;
+mod s3_asked;
 mod scopes;
 mod sdk_bundles;
 pub mod secrets;
@@ -156,6 +157,17 @@ pub struct AppState {
     pub session_gen: Arc<std::sync::atomic::AtomicU64>,
     /// In-memory caches and limiters, each with a size limit (#309).
     pub caches: Arc<cache::Caches>,
+}
+
+impl AppState {
+    /// This state, for work that no page waits for: its queries always leave
+    /// a slot to the pages (D-310).
+    pub(crate) fn behind_pages(&self) -> Self {
+        Self {
+            query: self.query.behind_pages(),
+            ..self.clone()
+        }
+    }
 }
 
 /// How the server reads the free space of its data volume.
@@ -231,6 +243,7 @@ pub fn router(state: AppState) -> Router {
         .merge(alert_rules_page::routes())
         .merge(learnings::routes())
         .merge(capacity::routes())
+        .merge(s3_asked::routes())
         .merge(portfolio::routes())
         .merge(setup::routes())
         .merge(approvals::routes())
@@ -361,18 +374,22 @@ type Job = fn(AppState) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()
 
 /// One task per periodic job (#311), each on its own interval, so a slow
 /// one (an SMTP server that hangs, a long backup) never holds up the
-/// flush: events still reach Parquet every few seconds. Backups, the S3
-/// copy and compaction take turns on one lock, as they did in one loop.
+/// flush: events still reach Parquet every few seconds. Backups and
+/// compaction take turns on one lock. So do backups and the S3 copy, on
+/// another: a transfer can last hours, and compaction does not wait for it
+/// (D-306).
 async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
     use rounds::caught;
     use tokio::time::{MissedTickBehavior, interval_at};
-    // A board that a job asks for is nobody looking at it (D-264).
+    // A board that a job asks for is nobody looking at it (D-264), and no
+    // page waits for the queries of a job (D-310).
     let state = AppState {
         boards: state.boards.for_jobs(),
-        ..state
+        ..state.behind_pages()
     };
     tokio::spawn(update::update_check());
     let heavy = Arc::new(tokio::sync::Mutex::new(()));
+    let copies = Arc::new(tokio::sync::Mutex::new(()));
     // Identity tables filled from the files once, after an upgrade (#450).
     let backfill = tokio::spawn(identity::backfill_all(state.clone()));
     // Set once the first compaction and rollup pass are done: the default
@@ -435,7 +452,7 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
         }
     });
     // S3 copy: 5 minutes after start, then hourly.
-    let (st, lock) = (state.clone(), heavy.clone());
+    let (st, lock) = (state.clone(), copies.clone());
     let mut t = every(Duration::from_secs(300), Duration::from_secs(3600));
     tokio::spawn(async move {
         loop {
@@ -467,12 +484,13 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
         }
     });
     // Backups: checked every minute against the plan.
-    let (st, lock) = (state.clone(), heavy);
+    let st = state.clone();
     let mut t = every(Duration::from_secs(60), Duration::from_secs(60));
     tokio::spawn(async move {
         loop {
             t.tick().await;
-            let _turn = lock.lock().await;
+            // In this order: compaction does not wait for the S3 copy.
+            let (_no_copy, _turn) = (copies.lock().await, heavy.lock().await);
             caught("backup", backups::tick(&st)).await;
         }
     });

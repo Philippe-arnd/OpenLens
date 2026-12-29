@@ -2627,6 +2627,8 @@ name = "openlens-query"
 version = "0.12.0"
 dependencies = [
  "arrow",
+ "async-trait",
+ "bytes",
  "chrono",
  "datafusion",
  "futures",
@@ -2723,6 +2725,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror",
+ "tokio",
  "tracing",
  "uuid",
 ]

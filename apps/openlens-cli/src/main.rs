@@ -38,6 +38,7 @@ mod recurring;
 mod release;
 mod session_digest;
 mod status_page;
+mod storage;
 mod subtraction;
 mod usage;
 mod verify;
@@ -378,6 +379,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Maintenance { action } => maintenance::run(&client()?, action),
         Command::Announce { action } => announce::run(&client()?, action),
         Command::StatusPage { action } => status_page::run(&client()?, action),
+        Command::Storage { action } => storage::run(&client()?, action),
         Command::Feedback {
             project,
             feature,
@@ -609,23 +611,25 @@ fn run(cli: Cli) -> Result<bool, String> {
                     scope,
                     projects,
                     label,
-                } => c.call(
-                    "POST",
-                    "/api/tokens",
-                    Some(Body::Json(
-                        json!({ "scope": scope, "projects": projects, "label": label, "owner": owner }),
-                    )),
-                )?,
+                } => {
+                    // Left out for every project: an empty list is refused.
+                    let projects = (!projects.is_empty()).then_some(projects);
+                    c.call(
+                        "POST",
+                        "/api/tokens",
+                        Some(Body::Json(
+                            json!({ "scope": scope, "projects": projects, "label": label, "owner": owner }),
+                        )),
+                    )?
+                }
                 TokensCmd::Assign { id, owner } => c.call(
                     "PUT",
                     &format!("/api/tokens/{}/owner", query_value(id)),
                     Some(Body::Json(json!({ "owner": owner }))),
                 )?,
-                TokensCmd::Revoke { id } => c.call(
-                    "DELETE",
-                    &format!("/api/tokens/{}", query_value(id)),
-                    None,
-                )?,
+                TokensCmd::Revoke { id } => {
+                    c.call("DELETE", &format!("/api/tokens/{}", query_value(id)), None)?
+                }
             };
             out(&v);
             Ok(status == 200)
