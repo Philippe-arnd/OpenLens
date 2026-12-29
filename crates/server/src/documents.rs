@@ -1,7 +1,7 @@
 //! What a project stores and cannot read any more (#1227, D-327): the two
-//! routes that list such documents and start one again from an empty one.
-//! The logic is the engine's `documents.*` commands. Both are for an admin
-//! of every project.
+//! routes that list such documents and start one again from an empty one,
+//! and what the page of a failed read says. The logic is the engine's
+//! `documents.*` commands. Both are for an admin of every project.
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -15,6 +15,10 @@ use serde::Deserialize;
 
 use crate::AppState;
 use crate::alert_rules::answer;
+use crate::web::html_page;
+
+/// The two calls, explained.
+const HOW: &str = "https://github.com/Philippe-arnd/OpenLens/blob/main/docs/deploy/README.md#when-a-list-or-a-setting-cannot-be-read";
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -23,6 +27,26 @@ pub(crate) fn routes() -> Router<AppState> {
             "/api/projects/{project}/unreadable/{document}/reset",
             post(api_reset),
         )
+}
+
+/// The page of a read that failed in `project`. When a document of the
+/// project cannot be read, it says who can start it again, and how.
+pub(crate) fn failed_page(
+    state: &AppState,
+    project: &str,
+    (status, title): (StatusCode, &str),
+    e: &Error,
+) -> Response {
+    let stuck = matches!(e, Error::Storage(_))
+        && cmd::unreadable(&state.meta, project).is_ok_and(|all| !all.is_empty());
+    if !stuck {
+        return html_page(status, openlens_ui::message(title, &e.to_string()));
+    }
+    let body = maud::html! {
+        (e.to_string()) ". It stays so until an admin of every project starts it again from an empty one. The old content is set aside. "
+        a href=(HOW) { "How to do it" }
+    };
+    html_page(status, openlens_ui::message_html(title, body))
 }
 
 /// The caller, unless they may not: a content is given as it is stored, so

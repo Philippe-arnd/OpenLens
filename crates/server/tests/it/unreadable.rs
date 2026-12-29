@@ -134,3 +134,41 @@ async fn an_erasure_deletes_what_was_set_aside_in_the_project() {
         assert_eq!(v["set_aside"].as_array().unwrap().len(), left, "{project}");
     }
 }
+
+#[tokio::test]
+async fn a_page_that_fails_says_how_to_start_the_document_again() {
+    let docs = include_str!("../../../../docs/deploy/README.md");
+    assert!(docs.contains("\n## When a list or a setting cannot be read\n"));
+    let how = "docs/deploy/README.md#when-a-list-or-a-setting-cannot-be-read";
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    for (document, page) in [
+        ("goals", "goals"),
+        ("objectives", "goals"),
+        ("actions", "actions"),
+        ("alerts", "settings/alerts"),
+    ] {
+        let page = format!("/p/default/{page}");
+        store(&h, document, CUT);
+        let r = get(&h, &page, Some(&owner), false).await;
+        assert!(!r.status().is_success(), "{document}");
+        let html = body_text(r).await;
+        assert!(
+            html.contains("cannot be read") && html.contains(how),
+            "{html}"
+        );
+        start_again(&h, document).await;
+        let r = get(&h, &page, Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::OK, "{document}");
+    }
+    store(&h, "uptime_targets", CUT);
+    let form = "target=99.9";
+    let to = "/p/default/uptime/target";
+    let (s, html) = post_form_body(&h, to, &owner, form).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(html.contains(how), "{html}");
+    // Another failure does not point there.
+    start_again(&h, "uptime_targets").await;
+    let (_, html) = post_form_body(&h, to, &owner, "target=high").await;
+    assert!(!html.contains(how), "{html}");
+}
