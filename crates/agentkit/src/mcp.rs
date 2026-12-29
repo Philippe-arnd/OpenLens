@@ -153,7 +153,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "lint_feature_map",
                 effect: Effect::ReadOnly,
-                description: "Validate an openlens.features.yaml (`file`, relative to the read root, or its text as `content`) and check it against the app code under `src` (default: the read root). The HTTP endpoint (`/mcp`) reads no file: pass `content`; it checks the map only and says so (`code_checked: false`). Clicked buttons with no data-feature show only in usage: map_health lists them (finding `fallback`).",
+                description: "Validate an openlens.features.yaml (`file`, relative to the read root, or its text as `content`) and check it against the app code under `src` (default: the read root). The HTTP endpoint (`/mcp`) reads no file: pass `content`; it checks the map only and says so (`code_checked: false`). With `code_cut: true`, only the first 20,000 source files were read, and `not_found` lists what is not in them. Clicked buttons with no data-feature show only in usage: map_health lists them (finding `fallback`).",
                 input_schema: json!({"type":"object","properties":{"file":{"description":"Path of openlens.features.yaml, relative to the read root","type":"string"},"content":{"description":"The text of openlens.features.yaml, instead of file","type":"string"},"src":{"description":"Directory of the app code to check against, relative to the read root (default: the read root)","type":"string"}}}),
             },
             ToolSpec {
