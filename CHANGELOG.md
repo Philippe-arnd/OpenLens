@@ -72,6 +72,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **An availability no longer reads 100% when there was down time** (#1277, D-372): it reads 99.99% instead, and never 0% when there was some up time. This goes for the Uptime page, the public status page and its badge, and the *budget spent* alert
 - **The letter keys of the replay player work only when the focus is in it** (#1277): J, K, L, Z, + and − no longer act when they are typed or spoken elsewhere on the page. Click in the player first; the help line says so. Space and the arrows work as before
 - **The times beside a recording are those of its player** (#1277): *What happened* and the comments now leave out idle time, as the seek bar does. Links to a moment, old ones too, still open at the same place
+- **Past objectives write their shares in percent** (#1277): `25% (target 50%)`, no longer `0.250 (target 0.500)`
 <!-- 0.21 end -->
 
 ### Added
