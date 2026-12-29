@@ -42,7 +42,7 @@ where
         let Ok(_guard) = privacy::MAINTENANCE.lock() else {
             return Outcome::Stop;
         };
-        match write(&st.data_dir, &id) {
+        match openlens_query::replacing(|| write(&st.data_dir, &id)) {
             Ok(true) => {
                 st.boards.closed().days_changed(&id, [day]);
                 Outcome::Written

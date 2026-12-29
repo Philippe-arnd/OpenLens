@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-268). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-271). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -54,7 +54,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-037](D-037.md) | 2026-11-26 | Web Vitals facts are stored as typed columns; old files are read through the text | accepted |
 | [D-038](D-038.md) | 2026-11-26 | A daily per-person rollup, keyed by the person's id as text, features resolved when the day closes | amended by [D-148](D-148.md) |
 | [D-039](D-039.md) | 2026-11-26 | Error, acquisition and friction facts are typed columns too, with a version on every row | accepted |
-| [D-040](D-040.md) | 2026-11-27 | The board's people blocks combine `person_day` for closed days with the events for the rest | amended by [D-262](D-262.md) |
+| [D-040](D-040.md) | 2026-11-27 | The board's people blocks combine `person_day` for closed days with the events for the rest | amended by [D-262](D-262.md) and [D-271](D-271.md) |
 | [D-041](D-041.md) | 2026-11-26 | A daily per-session rollup, re-assembled across midnight on reading | amended by [D-268](D-268.md) |
 | [D-042](D-042.md) | 2026-11-26 | Commands live in the engine, with a registry and an access level each | accepted |
 | [D-043](D-043.md) | 2026-11-26 | A host allow-list that cannot lock out ingestion | accepted |
@@ -149,7 +149,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-145](D-145.md) | 2026-12-04 | The Uptime page shows one availability: time up over time measured, from half the window | accepted |
 | [D-146](D-146.md) | 2026-12-04 | The Python and Ruby SDKs are published as openlens-obs, like the npm packages | accepted |
 | [D-147](D-147.md) | 2026-12-04 | The instance status page shows each app's icon, and links a section to its app only when the admin chooses to | amended by [D-197](D-197.md) |
-| [D-148](D-148.md) | 2026-12-04 | `person_day` gains interaction columns; a table that gains columns is rolled up again, and the board's churn line reads it | accepted |
+| [D-148](D-148.md) | 2026-12-04 | `person_day` gains interaction columns; a table that gains columns is rolled up again, and the board's churn line reads it | amended by [D-271](D-271.md) |
 | [D-149](D-149.md) | 2026-12-11 | The portfolio's Outcomes cover the last 7 days, and say "not enough data" under 5 sessions | accepted |
 | [D-150](D-150.md) | 2026-12-11 | Users are identified people everywhere; visitors are counted beside them; robots are told by a fixed list of user-agent markers | amended by [D-191](D-191.md) and [D-233](D-233.md) |
 | [D-151](D-151.md) | 2026-12-11 | Small releases get a low-confidence verdict, not their own thresholds | amended by [D-200](D-200.md) and [D-210](D-210.md) |
@@ -245,3 +245,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-264](D-264.md) | 2026-12-29 | A board that is heavy to compute rests for 4 times as long as it took, is served meanwhile and gives the time of its numbers; background work no longer keeps a board warm; an erasure empties what is kept at once; amends D-072 | accepted |
 | [D-265](D-265.md) | 2026-12-28 | OpenLens aims to hold an app of 30,000 daily active users (68 M events in 90 days) on 1 vCPU and 1 GB, with exact numbers; a weekly test measures it, and the promise at 4 M events stays until it holds; amends D-097 | accepted |
 | [D-268](D-268.md) | 2026-12-29 | `session_day` says how a session started (the stored id of its first event, its first page view), and the board's anonymous traffic reads it for closed days; each kept day is rolled up once more for that table; amends D-041, D-111 | accepted |
+| [D-271](D-271.md) | 2026-12-29 | After a change of the feature map, the four daily tables that depend on it are made again in the background for every closed day that has its events, the newest days first; a mark in the file says which map made it; amends D-040, D-148 | accepted |

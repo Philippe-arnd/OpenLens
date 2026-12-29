@@ -24,7 +24,10 @@ use arrow::datatypes::{DataType, Field, Schema, SchemaRef, TimeUnit};
 use chrono::{DateTime, NaiveDate, Utc};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
-use crate::{Result, project_dir, sync_dir, valid_project, write_parquet_as};
+use crate::{EVENT_RETENTION_DAYS, Result, project_dir, sync_dir, valid_project, write_parquet_as};
+
+mod made_with;
+pub use made_with::{mark, outdated};
 
 /// The rollup tree's version (see the module docs before changing it).
 pub const ROLLUP_VERSION: u32 = 1;
@@ -365,10 +368,8 @@ pub fn last_closed(now: DateTime<Utc>) -> NaiveDate {
     now.date_naive() - chrono::Duration::days(GRACE_DAYS + 1)
 }
 
-/// Closed days that still have their events and lack a rollup table
-/// (never rolled up, or rolled up before a table was added or gained
-/// columns), oldest first.
-pub fn missing(root: &Path, project: &str, now: DateTime<Utc>) -> Result<Vec<NaiveDate>> {
+/// The closed days of `project` with an events directory, oldest first.
+fn closed_days(root: &Path, project: &str, now: DateTime<Utc>) -> Result<Vec<NaiveDate>> {
     let pdir = project_dir(root, project)?;
     if !pdir.is_dir() {
         return Ok(Vec::new());
@@ -377,19 +378,34 @@ pub fn missing(root: &Path, project: &str, now: DateTime<Utc>) -> Result<Vec<Nai
     let mut days = Vec::new();
     for entry in fs::read_dir(&pdir)? {
         let path = entry?.path();
-        let Some(day) = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .and_then(|n| n.strip_prefix("date="))
-            .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
-        else {
-            continue;
-        };
-        if path.is_dir() && day <= last_closed && !lacking(root, project, day).is_empty() {
+        if let Some(day) = crate::segments::day_of(&path)
+            && day <= last_closed
+            && path.is_dir()
+        {
             days.push(day);
         }
     }
-    days.sort();
+    days.sort_unstable();
+    Ok(days)
+}
+
+/// How many days before its events are deleted a day that lacks a table
+/// goes before all the others ([`missing`], D-271). A protection: one pass
+/// at most is spent on them before the days that the board shows.
+const LAST_CALL_DAYS: i64 = 7;
+
+/// Closed days that still have their events and lack a rollup table
+/// (never rolled up, or rolled up before a table was added or gained
+/// columns), in the order to do them: the newest first, since the board
+/// shows those (D-271). The days about to lose their events go before them,
+/// oldest first: after that, nothing can roll them up any more (D-026).
+pub fn missing(root: &Path, project: &str, now: DateTime<Utc>) -> Result<Vec<NaiveDate>> {
+    let mut days = closed_days(root, project, now)?;
+    days.retain(|day| !lacking(root, project, *day).is_empty());
+    let kept = chrono::Duration::days(EVENT_RETENTION_DAYS - LAST_CALL_DAYS);
+    let safe = (now - kept).date_naive();
+    let about_to_go = days.partition_point(|day| *day < safe);
+    days[about_to_go..].reverse();
     Ok(days)
 }
 
@@ -611,7 +627,7 @@ mod tests {
         // The 9th ended at midnight but its grace day is not over yet.
         assert_eq!(
             missing(dir.path(), "p", now).unwrap(),
-            [day("2026-03-01"), day("2026-03-08")]
+            [day("2026-03-08"), day("2026-03-01")]
         );
         let g = generation();
         assert!(write(dir.path(), "p", day("2026-03-01"), g, &all(None)).unwrap());
@@ -620,6 +636,21 @@ mod tests {
         bump();
         assert!(!write(dir.path(), "p", day("2026-03-08"), g, &all(None)).unwrap());
         assert!(!has(dir.path(), "p", day("2026-03-08")).unwrap());
+    }
+
+    /// The board shows the newest days, so they go first. The days about to
+    /// lose their events go before them: nothing can roll them up later.
+    #[test]
+    fn the_newest_days_are_rolled_up_first_but_for_those_about_to_expire() {
+        let dir = tempfile::tempdir().unwrap();
+        let now: DateTime<Utc> = "2026-03-20T12:00:00Z".parse().unwrap();
+        let ago = |days| now.date_naive() - chrono::Duration::days(days);
+        let safe = EVENT_RETENTION_DAYS - LAST_CALL_DAYS;
+        let order = [EVENT_RETENTION_DAYS, safe + 1, 2, 30, safe].map(ago);
+        for d in order {
+            fs::create_dir_all(dir.path().join(format!("events/project=p/date={d}"))).unwrap();
+        }
+        assert_eq!(missing(dir.path(), "p", now).unwrap(), order);
     }
 
     #[test]

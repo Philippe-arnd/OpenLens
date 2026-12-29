@@ -149,11 +149,13 @@ fn seed() -> tempfile::TempDir {
 }
 
 /// Roll up every closed day with the map `version`, as the server does.
+/// Returns them, oldest first.
 async fn roll_up(root: &std::path::Path, version: i64) -> Vec<chrono::NaiveDate> {
     let q = QueryEngine::new(root, Limits::default());
     let m = map(version);
     let features = day_features(Some((&m, version)));
-    let days = rollup::missing(root, "p", Utc::now()).unwrap();
+    let mut days = rollup::missing(root, "p", Utc::now()).unwrap();
+    days.sort();
     assert!(days.len() >= 10, "most of the data is on closed days");
     for d in &days {
         let label = d.format("%Y-%m-%d").to_string();
