@@ -323,11 +323,13 @@ pub fn release_week(
     r: &crate::releases::Releases,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<crate::digest_week::ReleasesWeek> {
-    crate::digest_week::releases_week(
-        week_releases(r, now)
-            .into_iter()
-            .map(|x| (x.release.as_str(), x.verdict.as_deref())),
-    )
+    crate::digest_week::releases_week(week_releases(r, now).into_iter().map(|x| {
+        let found = x.finding.as_ref();
+        (
+            x.release.as_str(),
+            found.map(|f| f.latest.said.conclusion.as_str()),
+        )
+    }))
 }
 
 /// Compute the digest (production environment, all roles).

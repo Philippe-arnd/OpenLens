@@ -22,11 +22,14 @@ pub struct AskInput {
     pub id: String,
     /// What is missing to decide (required).
     pub note: String,
+    /// The [`Action::mark`] they read, as in [`ApproveInput::seen`].
+    #[serde(default)]
+    pub seen: Option<String>,
 }
 
 /// `actions.ask_more`: a person asks the agent for more before deciding.
-/// No note, or an action that no longer waits for a decision, is
-/// [`Error::Invalid`].
+/// No note, an action that no longer waits for a decision, or one that
+/// changed since the person read it (D-325), is [`Error::Invalid`].
 pub struct AskMore;
 
 impl Command for AskMore {
@@ -53,9 +56,12 @@ impl Command for AskMore {
             )))
         };
         undecided(a.state)?;
+        let read = input.seen.as_deref();
+        seen::same(read, &a.mark)?;
         let (was, t) = change(host, &p.id, &a, |t| {
             // Someone may have decided while the findings were read.
             undecided(state_of(Some(&*t), None, today()))?;
+            seen::same(read, &seen::mark(&a.finding, t.proposed.as_ref()))?;
             t.finding = a.finding.clone();
             t.asked = Some(Asked {
                 day: ymd(today()),

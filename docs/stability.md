@@ -18,9 +18,7 @@ A minor release (0.x.0) may change behaviour, and each change is listed under **
 
 ## Deprecated
 
-| Since | What | Use instead | Removed in |
-|---|---|---|---|
-| 0.19.0 | `verdict` and `reasons` of a release (`releases`, `release_report`, the board's `latest_release`, whose `state` is still named `judged`): they repeat the finding on it | `finding` (#1144, D-210) | 0.20.0 |
+Nothing now. What was removed is in the [CHANGELOG](../CHANGELOG.md), with what to use instead.
 
 ## Upgrade path
 

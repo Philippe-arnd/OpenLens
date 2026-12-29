@@ -384,12 +384,6 @@ pub struct Report {
     /// What it is compared with, in words (`the 7 days before`, a
     /// release); none when nothing was there.
     pub previous_release: Option<String>,
-    /// **Deprecated** (#1145, removed in 0.20): the conclusion of
-    /// [`Report::finding`], none without one.
-    pub verdict: Option<String>,
-    /// **Deprecated** (#1145, removed in 0.20): the finding's reason, or
-    /// that the release is not analysed yet.
-    pub reasons: Vec<String>,
     /// What the owner or their agent concluded (#1144): none while nobody
     /// did.
     pub finding: Option<Finding>,
@@ -432,28 +426,6 @@ pub struct Report {
     /// each with those features. Filled by `releases.report`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub app_outcomes: Vec<crate::outcomes::Served>,
-}
-
-impl Report {
-    /// Put the finding on the release in the report, or none: the
-    /// deprecated `verdict` and `reasons` follow it.
-    pub fn set_finding(&mut self, f: Option<Finding>) {
-        (self.verdict, self.reasons) = concluded(f.as_ref());
-        self.finding = f;
-    }
-}
-
-/// The deprecated `verdict` and `reasons` of a release, from its finding
-/// (#1145): kept for one minor release (`docs/stability.md`).
-#[must_use]
-pub fn concluded(f: Option<&Finding>) -> (Option<String>, Vec<String>) {
-    match f {
-        Some(f) => (
-            Some(f.latest.said.conclusion.clone()),
-            vec![format!("{} ({})", f.latest.said.reason, f.byline())],
-        ),
-        None => (None, vec![NOT_ANALYSED.to_owned()]),
-    }
 }
 
 /// The check key of a value number (D-165): `task_completion`, else
@@ -511,7 +483,7 @@ pub fn compare(
         ),
         ..Check::default()
     }));
-    let mut r = Report {
+    Report {
         audience,
         release: c.release.clone(),
         environment: environment.to_owned(),
@@ -529,9 +501,7 @@ pub fn compare(
             .map(|p| crate::dependencies::compared(&c.dependencies, &p.dependencies))
             .unwrap_or_default(),
         ..Report::default()
-    };
-    r.set_finding(None);
-    r
+    }
 }
 
 /// The KPIs and the answers to the mood check.
