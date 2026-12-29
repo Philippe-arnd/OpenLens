@@ -124,7 +124,7 @@ async fn a_changed_feature_nobody_uses_comes_first_and_only_a_finding_judges_it(
         .meta
         .set_project_setting("default", "tickets_repo", "acme/app")
         .unwrap();
-    openlens_engine::commands::Host::set_github_token(&h.state, "ghp_test_1").unwrap();
+    openlens_engine::commands::Host::set_github_token(&*h.state, "ghp_test_1").unwrap();
     release(&h, "v1", 20, version, &[("export", 6)]);
     release(&h, "v2", 5, version, &[("editor", 1), ("export", 3)]);
     let (_, linked) = review(&h).await;
