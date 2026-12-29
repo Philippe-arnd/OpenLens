@@ -36,7 +36,7 @@ import { record } from "rrweb";
 import { IDLE_MS } from "./gaps";
 import { pageAddress } from "./route";
 import { type Item, chunks, size, trim } from "./sampling";
-import { type El, type RecEvent, mask, scrub } from "./scrub";
+import { BLOCKED, type El, type RecEvent, mask, scrub } from "./scrub";
 
 export interface Bridge {
   host: string;
@@ -270,7 +270,7 @@ export function start(b: Bridge, rr: Recorder = record): void {
       // data-openlens-unmask (data-openlens-mask inside it still wins).
       maskTextSelector: "*",
       maskTextFn: mask,
-      blockSelector: "[data-openlens-block],[data-openlens-ignore]",
+      blockSelector: BLOCKED,
       slimDOMOptions: "all",
       recordCanvas: false,
       collectFonts: false,

@@ -9,21 +9,25 @@ import { type El, mask, scrub } from "../src/scrub";
 type Attrs = Record<string, unknown>;
 
 /** A fake element: its tag and attributes, inside `within` ("mask",
- * "unmask" or both). */
-function el(tagName: string, attrs: Attrs = {}, within = ""): El {
+ * "unmask", "block" or several), in the shadow root of `host` if given. */
+function el(tagName: string, attrs: Attrs = {}, within = "", host?: El): El {
+  const marks = within.split(" ").map((m) => `[data-openlens-${m}]`);
   return {
     tagName: tagName.toUpperCase(),
-    closest: (s) => (within.split(" ").includes(s.replace(/^\[data-openlens-|\]$/g, "")) ? {} : null),
+    closest: (s) => (s.split(",").some((x) => marks.includes(x)) ? {} : null),
     getAttribute: (n) => (attrs[n] as string | undefined) ?? null,
+    getRootNode: () => ({ host }),
   };
 }
+/** A fake text node in `parent`, or directly under the shadow root of `host`. */
+const textIn = (parent: El | null, host?: El) => ({ parentElement: parent, getRootNode: () => ({ host }) }) as unknown as El;
 
 const PAGE = "https://app.test/reset?token=s3cret";
 
 /** The attributes of an element as recorded, in a full snapshot. */
-function recorded(tagName: string, attributes: Attrs, within = ""): Attrs {
+function recorded(tagName: string, attributes: Attrs, within = "", isSVG?: true): Attrs {
   const of = el(tagName, { ...attributes }, within);
-  const node = { type: 2, id: 2, tagName, attributes, childNodes: [] };
+  const node = { type: 2, id: 2, tagName, attributes, isSVG, childNodes: [] };
   const e = { type: 2, timestamp: 1, data: { node: { type: 0, id: 1, childNodes: [node] }, initialOffset: {} } };
   scrub(e, (id) => (id === 2 ? of : null), PAGE);
   return node.attributes;
@@ -54,7 +58,7 @@ test("a recorded address gives the page the events name", () => {
 });
 
 test("attributes a person reads are masked, except where the app shows its text", () => {
-  for (const name of ["title", "alt", "placeholder", "aria-label", "aria-valuetext", "label", "content"]) {
+  for (const name of ["title", "alt", "placeholder", "aria-label", "aria-valuetext", "label", "content", "xlink:title", "datetime"]) {
     assert.equal(recorded("div", { [name]: "Jane Doe" })[name], "**** ***", name);
     assert.equal(recorded("div", { [name]: "Save" }, "unmask")[name], "Save", name);
     assert.equal(recorded("div", { [name]: "Jane" }, "unmask mask")[name], "****", name);
@@ -68,6 +72,12 @@ test("a link says that it is one, not where it goes", () => {
   assert.equal(recorded("link", { rel: "canonical", href: PAGE }).href, "#");
   assert.equal(recorded("iframe", { rr_src: "https://pay.test/card?session=abc" }).rr_src, "https://pay.test/card");
   assert.ok(!("srcdoc" in recorded("iframe", { srcdoc: "<p>Dear Jane</p>" })));
+  // Nor a document shown in the page, or where a custom element points.
+  assert.deepEqual(recorded("object", { data: "https://app.test/invoices/jane.pdf", type: "application/pdf" }), { type: "application/pdf" });
+  assert.deepEqual(recorded("embed", { src: "https://app.test/invoices/jane.pdf" }), {});
+  assert.equal(recorded("app-link", { href: "https://app.test/customers/jane-doe" }).href, "#");
+  assert.equal(recorded("a", { href: "https://app.test/customers/jane-doe" }, "", true).href, "#", "in a drawing too");
+  assert.equal(recorded("base", { href: "https://app.test/app/?token=s3cret" }).href, "https://app.test/app/");
 });
 
 test("what draws the page stays", () => {
@@ -76,14 +86,63 @@ test("what draws the page stays", () => {
     ["link", { rel: "preload", as: "style", href: "https://cdn.test/a.css" }],
     ["img", { src: "https://cdn.test/a.png?w=20", srcset: "https://cdn.test/a.png 2x", width: "20" }],
     ["div", { class: "card open", style: "color: red", id: "main", role: "dialog", "data-state": "open", "data-feature": "Save a note" }],
-    ["use", { href: "https://app.test/icons.svg#save" }],
-    ["progress", { value: "0.7" }],
+    ["progress", { value: "0.7", max: "12500000" }],
     ["style", { _cssText: ".a { color: red }" }],
-    ["div", { rr_scrollTop: 120, rr_width: "10px" }],
+    ["div", { rr_scrollTop: 120, rr_width: "33.3333333px" }],
+    ["input", { type: "text", name: "user[address][street]", id: "field 2026122901", "aria-invalid": "true", "aria-expanded": "false" }],
+    ["source", { srcset: "https://cdn.test/a.webp 2x", media: "(min-width: 600px)", sizes: "(max-width: 600px) 50vw, 100vw" }],
+    ["font", { color: "#ff0000", face: "Arial, sans-serif", size: "+1" }],
+    ["iframe", { sandbox: "allow-scripts allow-same-origin" }],
+    ["user-card", { class: "card open", part: "a b", slot: "main", open: "", variant: "outlined" }],
   ];
   for (const [tag, attrs] of kept) assert.deepEqual(recorded(tag, { ...attrs }), attrs, tag);
+  const drawn: [string, Attrs][] = [
+    ["svg", { viewBox: "0 0 24 24", xmlns: "http://www.w3.org/2000/svg", preserveAspectRatio: "xMidYMid meet" }],
+    ["path", { d: "M12.3456789 2L3,4z", fill: "url(#g1)", stroke: "#0e9f6e80", "stroke-dasharray": "4 2", transform: "rotate(45 12 12)" }],
+    ["circle", { cx: "12.3456789", cy: "7", r: "3.5" }],
+    ["animate", { values: "0;1;0", keyTimes: "0; 0.5; 1", dur: "1.5s" }],
+    ["use", { href: "https://app.test/icons.svg#save" }],
+    ["use", { "xlink:href": "#save" }],
+  ];
+  for (const [tag, attrs] of drawn) assert.deepEqual(recorded(tag, { ...attrs }, "", true), attrs, tag);
   // A gradient's `#id`, which rrweb completes with the page's address.
-  assert.equal(recorded("linearGradient", { href: `${PAGE}#g1` }).href, "#g1");
+  assert.equal(recorded("linearGradient", { href: `${PAGE}#g1` }, "", true).href, "#g1");
+  assert.equal(recorded("path", { fill: `url(${PAGE}#g1)` }, "", true).fill, "url(#g1)");
+});
+
+test("an attribute nobody named holds no text", () => {
+  const held: [string, Attrs][] = [
+    ["button", { onclick: "openUser('Jane')" }],
+    ["div", { "hx-vals": '{"name":"Jane"}', "hx-get": "/customers?name=jane", ":class": "{ jane: true }", "@click": "open('Jane')" }],
+    ["astro-island", { props: '{"name":[0,"Jane"]}' }],
+    // A custom element gives the usual names its own meaning.
+    ["user-card", { email: "jane@x", name: "Jane Doe", src: "/customers/jane", values: "Jane, Jim" }],
+    // The names of a drawing, elsewhere.
+    ["div", { to: "/customers/jane", from: "Jane Doe", fill: "Jane Doe" }],
+    // A date of birth, a phone number.
+    ["user-card", { born: "1990-04-12", phone: "06.12.34.56.78" }],
+  ];
+  for (const [tag, attrs] of held) {
+    for (const [name, v] of Object.entries(recorded(tag, { ...attrs }))) assert.match(String(v), /^[*\s]+$/, `${tag} ${name}`);
+  }
+  assert.equal(recorded("user-card", { heading: "Your team" }, "unmask").heading, "Your team");
+});
+
+test("a style keeps nothing of the page's query string", () => {
+  const href = "https://app.test/app/list?name=jane&next=/home/";
+  // As rrweb completes `url(img.png)` and `url(../img.png)`.
+  const css = (at: string) => `.a { background: url("https://app.test/app/${at}img.png") }`;
+  const full = { type: 2, id: 2, tagName: "style", attributes: { _cssText: css("list?name=jane&next=/home/") }, childNodes: [{ type: 3, id: 3, textContent: css("list?name=jane&next=/") }] };
+  scrub({ type: 2, timestamp: 1, data: { node: full } }, () => null, href);
+  assert.equal(full.attributes._cssText, css(""));
+  assert.equal(full.childNodes[0]?.textContent, css(""));
+  const e = { type: 3, timestamp: 1, data: { source: 0, attributes: [{ id: 5, attributes: { style: css("list?name=jane&next=/home/") } }] } };
+  scrub(e, () => el("div"), href);
+  assert.equal(e.data.attributes[0]?.attributes.style, css(""));
+  // A gradient of the same page, whose address ends with the query's `/`.
+  const use = { type: 2, id: 2, tagName: "path", isSVG: true, attributes: { fill: `url(${href}#g1)`, mask: `url(${href})` }, childNodes: [] };
+  scrub({ type: 2, timestamp: 1, data: { node: use } }, () => null, href);
+  assert.deepEqual(use.attributes, { fill: "url(#g1)", mask: "url(https://app.test/app/)" });
 });
 
 test("values rrweb leaves alone, and the app's own attributes, hold no text", () => {
@@ -128,6 +187,69 @@ test("changes are masked like the first picture", () => {
   const choice = { type: 3, timestamp: 1, data: { source: 5, id: 8, text: "diabetes", isChecked: true } };
   scrub(choice, () => null, PAGE);
   assert.deepEqual(choice.data, { source: 5, id: 8, text: "********", isChecked: true });
+});
+
+test("a text directly under a shadow root is masked when it changes and when it is added", () => {
+  const host = el("user-card");
+  const els: Record<number, El> = {
+    5: textIn(null, host),
+    6: textIn(null, host),
+    7: textIn(el("style", {}, "", host), host),
+    8: textIn(el("p"), host),
+  };
+  const e = {
+    type: 3,
+    timestamp: 1,
+    data: {
+      source: 0,
+      // Under an element, rrweb has masked or shown the text already.
+      texts: [{ id: 5, value: "Jane Doe" }, { id: 8, value: "Menu" }, { id: 9, value: "Gone" }, { id: 6, value: null }],
+      adds: [
+        { parentId: 1, nextId: null, node: { type: 3, id: 6, textContent: "Jane" } },
+        { parentId: 2, nextId: null, node: { type: 3, id: 7, textContent: ".a { color: red }" } },
+      ],
+      attributes: [],
+      removes: [],
+    },
+  };
+  scrub(e, (id) => els[id], PAGE);
+  assert.deepEqual(e.data.texts.map((x) => x.value), ["**** ***", "Menu", "****", null]);
+  assert.deepEqual(e.data.adds.map((x) => x.node.textContent), ["****", ".a { color: red }"]);
+});
+
+test("nothing changes in a blocked part, even in the shadow roots it holds", () => {
+  const blocked = el("user-card", {}, "block");
+  const inner = el("user-name", {}, "", blocked);
+  const els: Record<number, El> = { 5: textIn(null, blocked), 6: el("p", {}, "", inner), 7: el("p", {}, "", el("user-card")), 8: blocked };
+  const e = {
+    type: 3,
+    timestamp: 1,
+    data: {
+      source: 0,
+      texts: [{ id: 5, value: "Jane" }],
+      adds: [6, 7, 8].map((id) => ({ parentId: 1, nextId: null, node: { type: 2, id, tagName: "p", attributes: {}, childNodes: [] } })),
+      attributes: [6, 7].map((id) => ({ id, attributes: { class: "open" } })),
+      removes: [],
+    },
+  };
+  scrub(e, (id) => els[id], PAGE);
+  assert.deepEqual(e.data.texts, []);
+  // The blocked part itself is an empty box, which rrweb adds.
+  assert.deepEqual(e.data.adds.map((x) => x.node.id), [7, 8]);
+  assert.deepEqual(e.data.attributes.map((x) => x.id), [7]);
+});
+
+test("a masked part masks the shadow roots it holds, whatever they show", () => {
+  assert.equal(mask("Jane", el("b", {}, "unmask", el("user-card", {}, "mask"))), "****");
+  assert.equal(mask("Menu", el("b", {}, "unmask", el("app-menu"))), "Menu");
+});
+
+test("a change in a drawing keeps what draws it", () => {
+  const els: Record<number, El> = { 5: el("svg"), 6: { ...el("path"), ownerSVGElement: {} }, 7: el("div") };
+  const set = () => ({ viewBox: "0 0 24 24", d: "M1 2L3 4", to: "Jane Doe", href: "https://app.test/jane" });
+  const e = { type: 3, timestamp: 1, data: { source: 0, attributes: [5, 6, 7].map((id) => ({ id, attributes: set() })) } };
+  scrub(e, (id) => els[id], PAGE);
+  assert.deepEqual(e.data.attributes.map((x) => x.attributes), [set(), set(), { viewBox: "* * ** **", d: "** *** *", to: "**** ***", href: "#" }]);
 });
 
 test("masking keeps the shape of a text", () => {
