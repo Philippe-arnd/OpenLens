@@ -19,9 +19,11 @@ use super::*;
 /// `$identify` as `$created_at`. Any other line is an event (`event`, `distinct_id`,
 /// `timestamp`, `properties`, and its own `uuid` if it has one), e.g. a past
 /// success event; a row of an export is one too. Every imported event carries
-/// `$backfill: true`. A line about a forgotten person is refused. So is one
-/// whose time cannot be read, or an event without one (D-282): it would be
-/// stored as something that happened now.
+/// `$backfill: true`. A line about a forgotten person is refused; about
+/// someone who withdrew, one that tells of a time before it (D-301). So is one
+/// whose time cannot be read or is in the future, or an event without one
+/// (D-282, D-309): it would be stored as something that happened now. So is a
+/// user whose id is of one day (D-322): nobody is kept under it.
 ///
 /// Sending a line again is safe (D-274): an event without a `uuid` gets one
 /// made from its content, so it is stored once however the file was cut.
@@ -45,6 +47,9 @@ pub(super) async fn import(
         Ok(p) => p,
         Err(r) => return *r,
     };
+    if let Some(r) = crate::capture::disk_full(&state) {
+        return r;
+    }
     if given(&body).count() > IMPORT_MAX_LINES {
         return err(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -100,6 +105,13 @@ fn readable(time: &str) -> bool {
     DateTime::parse_from_rfc3339(time).is_ok()
 }
 
+/// Whether an imported line's time is in the future, by more than a clock
+/// may be wrong: such an event would be stored at the time of the import.
+fn ahead(time: &str, now: DateTime<Utc>) -> bool {
+    let latest = now + chrono::Duration::seconds(openlens_event::limits::MAX_FUTURE_SKEW_SECS);
+    DateTime::parse_from_rfc3339(time).is_ok_and(|t| t > latest)
+}
+
 /// The properties of a row of an export: JSON text there, and those that
 /// have a column of their own left out of it.
 fn exported(properties: &str, row: &Map<String, Value>) -> Map<String, Value> {
@@ -124,13 +136,24 @@ fn exported(properties: &str, row: &Map<String, Value>) -> Map<String, Value> {
     props
 }
 
-/// Read the lines of an import into `project`. An error when `forgotten`
-/// cannot say who was forgotten.
+/// The earliest time an imported line tells about, among its `dates`; `now`
+/// when it has none that can be read.
+fn earliest(line: &Map<String, Value>, dates: &[&str], now: DateTime<Utc>) -> DateTime<Utc> {
+    dates
+        .iter()
+        .filter_map(|k| DateTime::parse_from_rfc3339(line.get(*k)?.as_str()?).ok())
+        .map(|t| t.with_timezone(&Utc))
+        .min()
+        .unwrap_or(now)
+}
+
+/// Read the lines of an import into `project`. `forgotten` says whether what
+/// someone did at a time is erased: an error when it cannot.
 fn read_lines(
     project: &str,
     body: &str,
     now: DateTime<Utc>,
-    forgotten: impl Fn(&str) -> Result<bool, String>,
+    forgotten: impl Fn(&str, DateTime<Utc>) -> Result<bool, String>,
 ) -> Result<Lines, String> {
     let mut out = Lines::default();
     // How many times each line without a uuid came: twice is two events.
@@ -152,8 +175,13 @@ fn read_lines(
         let who = text(&o, if person { "id" } else { "distinct_id" })
             .map(|id| id.trim().to_owned())
             .filter(|id| !id.is_empty());
+        let dates: &[&str] = if person {
+            &["created_at", "last_seen_at"]
+        } else {
+            &["timestamp"]
+        };
         if let Some(id) = &who
-            && forgotten(id)?
+            && forgotten(id, earliest(&o, dates, now))?
         {
             refuse("this person was erased: nothing about them is recorded");
             continue;
@@ -163,6 +191,10 @@ fn read_lines(
                 refuse("person needs an id");
                 continue;
             };
+            if openlens_event::daily_id::is_daily(&id) {
+                refuse("this id is of one day, for someone measured anonymously: it is no person");
+                continue;
+            }
             let date = |k: &str| text(&o, k).filter(|d| !d.trim().is_empty());
             let (created, last_seen) = (date("created_at"), date("last_seen_at"));
             if [&created, &last_seen]
@@ -173,6 +205,14 @@ fn read_lines(
                 refuse(
                     "created_at and last_seen_at are RFC 3339, such as 2026-10-02T09:00:00Z, or left out",
                 );
+                continue;
+            }
+            if [&created, &last_seen]
+                .into_iter()
+                .flatten()
+                .any(|d| ahead(d, now))
+            {
+                refuse("created_at or last_seen_at is in the future");
                 continue;
             }
             let mut props = Map::new();
@@ -228,6 +268,10 @@ fn read_lines(
                 );
                 continue;
             };
+            if ahead(&timestamp, now) {
+                refuse("timestamp is in the future");
+                continue;
+            }
             let before = o.remove("repeat").and_then(|n| n.as_u64()).unwrap_or(0);
             let own = text(&o, "uuid").filter(|u| openlens_event::is_uuid(u.trim()));
             let uuid = own.unwrap_or_else(|| {
@@ -328,8 +372,10 @@ fn take(st: &AppState, project: &str, body: &str) -> Result<Option<Value>, Strin
         raws,
         persons,
         mut rejected,
-    } = read_lines(project, body, now, |id| {
-        st.meta.is_forgotten(project, id).map_err(|e| e.to_string())
+    } = read_lines(project, body, now, |id, at| {
+        st.meta
+            .is_forgotten_at(project, id, at.timestamp_micros())
+            .map_err(|e| e.to_string())
     })?;
     let mut events = Vec::with_capacity(raws.len());
     for chunk in raws.chunks(openlens_event::limits::MAX_BATCH_EVENTS) {
@@ -344,6 +390,7 @@ fn take(st: &AppState, project: &str, body: &str) -> Result<Option<Value>, Strin
             events.extend(n.events);
         }
     }
+    crate::cookieless::clean_imported(&mut events);
     let report = json!({
         "accepted_events": events.len(), "persons": persons.len(), "rejected": rejected,
     });

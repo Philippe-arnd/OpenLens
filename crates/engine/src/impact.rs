@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::feature_health::{FeatureHealth, targets};
 use crate::handbook::one_line;
+use crate::population::{people_over, per_day};
 use crate::{Filters, Result, USER, int, text};
 
 /// Days read. The app's own rhythm (#1098) replaces it once it exists.
@@ -134,6 +135,10 @@ pub struct Reach {
     pub users: i64,
     /// People who used the app.
     pub active: i64,
+    /// Some users are measured anonymously: `users` and `active` are of an
+    /// average day (D-322).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub daily_average: bool,
     /// Accounts that used at least one of them.
     pub accounts: i64,
     /// Revenue of their success events, `(currency, total)`, from
@@ -304,17 +309,23 @@ pub async fn reach(
     }
     let bound = q.with_params(&f.params()?);
     let (src, w) = (crate::source(Some(map)), f.clause(DAYS)?);
+    let span = crate::Span::days(DAYS);
     let touched = crate::keylist::among("feature", keys.iter().map(String::as_str))?;
     let all = format!(
-        "SELECT count(DISTINCT distinct_id) AS active, \
-         count(DISTINCT CASE WHEN {touched} THEN distinct_id END) AS users, \
+        "SELECT {active} AS active, {users} AS users, \
          count(DISTINCT CASE WHEN {touched} THEN nullif(account, '') END) AS accounts \
-         FROM {src} WHERE {w} AND {USER}"
+         FROM {src} WHERE {w} AND {USER}",
+        active = people_over("timestamp", span),
+        users = per_day(
+            &format!("count(DISTINCT CASE WHEN {touched} THEN on_day(distinct_id, timestamp) END)"),
+            span
+        ),
     );
     let each = format!(
-        "SELECT feature, count(DISTINCT distinct_id) AS users, \
+        "SELECT feature, {users} AS users, \
          count(DISTINCT nullif(account, '')) AS accounts \
-         FROM {src} WHERE {w} AND {USER} AND {touched} GROUP BY feature"
+         FROM {src} WHERE {w} AND {USER} AND {touched} GROUP BY feature",
+        users = people_over("timestamp", span),
     );
     // Only the success events of the features touched.
     let mut paid = map.clone();
@@ -330,6 +341,7 @@ pub async fn reach(
         users: int(&row, "users"),
         active: int(&row, "active"),
         accounts: int(&row, "accounts"),
+        daily_average: q.daily(project).await?.on(),
         revenue: revenue?
             .map(|r| {
                 r.totals
@@ -357,10 +369,15 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 pub fn summary(state: State, features: usize, files: usize, reach: &Reach) -> String {
     match state {
         State::Touched => format!(
-            "This change touches {}, used by {} of the {} people active over {DAYS} days.",
+            "This change touches {}, used by {} of the {} people active {}.",
             plural(features, "feature", "features"),
             reach.users,
-            reach.active
+            reach.active,
+            if reach.daily_average {
+                format!("on an average day of the last {DAYS}")
+            } else {
+                format!("over {DAYS} days")
+            }
         ),
         State::NoFeature => format!(
             "This change touches no feature: none of its {} is in a feature's `paths`.",
@@ -389,10 +406,11 @@ pub fn markdown(i: &Impact) -> String {
     if i.state == State::Touched {
         let r = &i.reach;
         out.push_str(&format!(
-            "\nOver {} days in {}: {} people, {} accounts",
+            "\nOver {} days in {}: {} people{}, {} accounts",
             i.days,
             code(&i.environment),
             r.users,
+            if r.daily_average { " a day" } else { "" },
             r.accounts
         ));
         for (cur, total) in &r.revenue {

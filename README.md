@@ -102,7 +102,7 @@ Every KPI has a [fixed definition](docs/kpis.md).
 
 ```sh
 docker run -d --name openlens -p 8686:8686 -v openlens-data:/data ghcr.io/philippe-arnd/openlens:latest
-docker exec openlens openlens owner-link   # a sign-in link, valid one hour
+docker exec openlens openlens owner-link   # a sign-in path, valid one hour: open it after the server's address
 ```
 
 Or from source, with 300 synthetic users:
@@ -140,7 +140,7 @@ Measured on 2026-11-22 on one core of a 4-vCPU VPS ([benchmarks](docs/benchmarks
 - **Storage:** about 11 bytes per event.
 - **Board:** computed in about 0.8 s on 368k events and 3.7 s on 2.2 M, then served from memory until new data lands.
 
-The browser SDK is about 10 kB gzipped. The replay recorder loads apart, once the page is idle.
+The browser SDK is about 11 kB gzipped. The replay recorder loads apart, once the page is idle.
 
 ## 🚧 Known limits
 

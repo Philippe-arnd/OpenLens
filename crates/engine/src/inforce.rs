@@ -18,7 +18,8 @@ use openlens_meta::release_maps::ReleaseMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::{Filters, Result, USER, USERS, int, source, text};
+use crate::population::{per_day_between, user_days};
+use crate::{Filters, Result, int, source, text};
 
 /// Releases shown at most (the newest).
 const MAX_RELEASES: usize = 10;
@@ -170,6 +171,9 @@ pub struct FeatureRelease {
     pub uses: i64,
     /// Users who reached the success event.
     pub success_users: i64,
+    /// Their share, 0 to 1, made from the days when people are counted by
+    /// the day; none without a use or without a success event.
+    pub success_rate: Option<f64>,
     /// The map version the numbers are counted with (None without stored
     /// versions: then the current map).
     pub map_version: Option<i64>,
@@ -181,6 +185,14 @@ pub struct FeatureRelease {
     /// The version is the one recorded when the release was first counted
     /// (D-070); otherwise it was derived now.
     pub recorded: bool,
+}
+
+/// The success rate of a row: of the people who `used` the feature, those
+/// who reached its success (`ok`). Neither is an average rounded to whole
+/// people (D-322).
+pub(crate) fn rate(r: &serde_json::Map<String, serde_json::Value>) -> Option<f64> {
+    let used = int(r, "used");
+    (used > 0).then_some(int(r, "ok") as f64 / used as f64)
 }
 
 /// The version in force at `t` (seconds since the epoch): the latest saved
@@ -233,6 +245,8 @@ pub(crate) async fn releases(
          GROUP BY 1 ORDER BY t DESC LIMIT {MAX_RELEASES}"
     );
     let def = current.features.iter().find(|x| x.key == key);
+    // With anonymous users, the average of the days the release used it.
+    let in_use = |n: &str| per_day_between(n, "min(timestamp)", "max(timestamp)");
     let mut out = Vec::new();
     // Version (or None for the current map) → the releases it counts.
     let mut by_version: BTreeMap<Option<i64>, Vec<usize>> = BTreeMap::new();
@@ -296,12 +310,18 @@ pub(crate) async fn releases(
             .as_deref()
             .and_then(|s| crate::lit(s).ok())
             .unwrap_or_else(|| "NULL".to_owned());
+        let (used, succeeded) = (
+            user_days("timestamp", ""),
+            user_days("timestamp", &format!("event = {ok}")),
+        );
         let sql = format!(
-            "SELECT coalesce(release, 'untagged') AS release, {USERS} AS u, \
-             count(*) AS n, count(DISTINCT CASE WHEN {USER} AND event = {ok} THEN distinct_id END) AS s \
+            "SELECT coalesce(release, 'untagged') AS release, {u} AS u, count(*) AS n, {s} AS s, \
+             {used} AS used, {succeeded} AS ok \
              FROM {src} WHERE {w90} AND feature = {k} \
              AND coalesce(release, 'untagged') IN ({}) GROUP BY 1",
-            names.join(", ")
+            names.join(", "),
+            u = in_use(&used),
+            s = in_use(&succeeded),
         );
         for r in &q.sql(project, &sql).await?.rows {
             let Some(name) = text(r, "release") else {
@@ -312,6 +332,7 @@ pub(crate) async fn releases(
                     out[*i].users = int(r, "u");
                     out[*i].uses = int(r, "n");
                     out[*i].success_users = int(r, "s");
+                    out[*i].success_rate = feat.success.as_ref().and_then(|_| rate(r));
                 }
             }
         }

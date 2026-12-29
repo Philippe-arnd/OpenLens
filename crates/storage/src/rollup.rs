@@ -13,7 +13,6 @@
 //! that person's rows in every per-person table ([`PERSON_TABLES`]); the
 //! other tables keep only counts, with no one in them.
 
-use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,12 +23,21 @@ use arrow::datatypes::{DataType, Field, Schema, SchemaRef, TimeUnit};
 use chrono::{DateTime, NaiveDate, Utc};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
-use crate::{EVENT_RETENTION_DAYS, Result, project_dir, sync_dir, valid_project, write_parquet_as};
+use crate::{
+    EVENT_RETENTION_DAYS, People, Result, project_dir, sync_dir, valid_project, write_parquet_as,
+};
 
+mod erasures;
 mod late;
 mod made_with;
+mod paths;
+mod turns;
+pub use erasures::{Erasures, erased, erasures};
 pub use late::forget_for_import;
 pub use made_with::{mark, outdated};
+pub(crate) use paths::clean_paths;
+pub(crate) use turns::changing;
+pub use turns::{changes, replacing, unchanged};
 
 /// The rollup tree's version (see the module docs before changing it).
 pub const ROLLUP_VERSION: u32 = 1;
@@ -42,12 +50,12 @@ pub const BUCKET_MINUTES: i64 = 15;
 /// the SDKs land before it is rolled up.
 pub const GRACE_DAYS: i64 = 1;
 
-/// Changes each time stored events are erased, so a rollup computed
-/// before an erasure is not written after it, and each time a table is
-/// replaced without someone's rows ([`replace`]).
+/// Changes each time stored events are erased, in any project, and each time
+/// a table is replaced without someone's rows ([`replace`]).
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// The current erasure generation (see [`write`]).
+/// Whether anything was erased since: it is another number then. What keeps
+/// a table computed before an erasure out is [`Erasures`].
 pub fn generation() -> u64 {
     GENERATION.load(Ordering::SeqCst)
 }
@@ -420,19 +428,19 @@ pub fn missing(root: &Path, project: &str, now: DateTime<Utc>) -> Result<Vec<Nai
     Ok(days)
 }
 
-/// Write one day's rollup tables, unless events were erased since
-/// `generation` was read (the caller computed the batches before that,
-/// and the day will be rolled up again on the next pass). Each table is
+/// Write one day's rollup tables, unless events of the project were erased
+/// since `before` was read ([`erasures`]; the caller computed the batches
+/// after that, and the next pass rolls the day up again). Each table is
 /// replaced atomically. Returns whether the files were written. The caller
 /// holds the maintenance lock.
 pub fn write(
     root: &Path,
     project: &str,
     day: NaiveDate,
-    generation: u64,
+    before: Erasures,
     batches: &[(&str, RecordBatch)],
 ) -> Result<bool> {
-    if generation != self::generation() {
+    if before != erasures(root, project) {
         return Ok(false);
     }
     let dir = day_dir(root, project, day)?;
@@ -460,7 +468,7 @@ pub fn drop_project(root: &Path, project: &str) -> Result<()> {
 pub(crate) fn forget_day(root: &Path, project: &str, day: NaiveDate) -> Result<()> {
     let dir = day_dir(root, project, day)?;
     if dir.is_dir() {
-        fs::remove_dir_all(&dir)?;
+        changing(|| fs::remove_dir_all(&dir))?;
         if let Some(parent) = dir.parent() {
             sync_dir(parent)?;
         }
@@ -468,40 +476,53 @@ pub(crate) fn forget_day(root: &Path, project: &str, day: NaiveDate) -> Result<(
     Ok(())
 }
 
-/// Remove `ids` from the project's rollups. A day that still has its
+/// Remove `people` from the project's rollups. A day that still has its
 /// events is deleted, to be rolled up again from them; an older day keeps
-/// its rollup without those people's rows in [`PERSON_TABLES`]. Returns
-/// the days changed. The caller holds the maintenance lock.
-pub(crate) fn erase(root: &Path, project: &str, ids: &HashSet<String>) -> Result<usize> {
+/// its rollup without those people's rows in [`PERSON_TABLES`]. Only the
+/// days that ended before someone's moment ([`People`]) are looked at: on a
+/// later one, a table is made again when an event leaves it
+/// ([`forget_day`]). A table that fails does not keep the others from it.
+/// Returns the days changed. The caller holds the maintenance lock.
+pub(crate) fn erase(root: &Path, project: &str, people: &People) -> Result<usize> {
     let dir = rollups_dir(root, project)?;
-    if ids.is_empty() || !dir.is_dir() {
+    if people.is_empty() || !dir.is_dir() {
         return Ok(0);
     }
     let events = project_dir(root, project)?;
-    let mut changed = 0;
+    let (mut changed, mut failed) = (0, None);
     for entry in fs::read_dir(&dir)? {
         let day = entry?.path();
+        let ended = crate::segments::day_of(&day)
+            .and_then(|d| d.succ_opt()?.and_hms_opt(0, 0, 0))
+            .map_or(i64::MIN, |t| t.and_utc().timestamp_micros());
         let mut trimmed = Vec::new();
         for name in PERSON_TABLES {
-            if let Some(t) = without(&day, name, ids)? {
-                trimmed.push(t);
+            match without(&day, name, people, ended) {
+                Ok(t) => trimmed.extend(t),
+                Err(err) => failed = failed.or(Some(err)),
             }
         }
         if trimmed.is_empty() {
             continue;
         }
-        changed += 1;
         let name = day.file_name().unwrap_or_default();
-        if events.join(name).is_dir() {
-            fs::remove_dir_all(&day)?;
-            sync_dir(&dir)?;
+        let done = if events.join(name).is_dir() {
+            changing(|| fs::remove_dir_all(&day))
+                .map_err(Into::into)
+                .and_then(|()| sync_dir(&dir))
         } else {
+            let mut done = Ok(());
             for (name, batch) in trimmed {
-                replace(&day, name, &batch)?;
+                done = done.and(replace(&day, name, &batch));
             }
+            done
+        };
+        match done {
+            Ok(()) => changed += 1,
+            Err(err) => failed = failed.or(Some(err)),
         }
     }
-    Ok(changed)
+    failed.map_or(Ok(changed), Err)
 }
 
 /// The columns of `session_day` that say how a session started (#1207).
@@ -559,13 +580,10 @@ fn without_starts(day: &Path) -> Result<bool> {
 
 /// Write the table `name` of a day's directory over the one that queries may
 /// be reading. One of them then reads the new file with the size of the old
-/// one, and fails. The generation moves before and after, so that a query
-/// that started with the old table knows why, and runs again.
+/// one, and fails: it runs again ([`changing`]).
 fn replace(day: &Path, name: &str, batch: &RecordBatch) -> Result<()> {
     bump();
-    let done = write_parquet_as(day, name, batch);
-    bump();
-    done.map(|_| ())
+    changing(|| write_parquet_as(day, name, batch)).map(|_| ())
 }
 
 /// The columns that hold someone's id: whom a row counts for and, in
@@ -573,12 +591,14 @@ fn replace(day: &Path, name: &str, batch: &RecordBatch) -> Result<()> {
 /// someone else (D-268).
 const IDS: [&str; 2] = ["person", "first_id"];
 
-/// The table `name` of a day's directory without the rows of `ids`, or
-/// `None` when it holds none of them (or does not exist).
+/// The table `name` of a day's directory without the rows of the `people`
+/// whose moment is not before `ended`, the end of that day, or `None` when it
+/// holds none of them (or does not exist).
 fn without(
     day: &Path,
     name: &'static str,
-    ids: &HashSet<String>,
+    people: &People,
+    ended: i64,
 ) -> Result<Option<(&'static str, RecordBatch)>> {
     let file = day.join(format!("{name}.parquet"));
     if schema_of(name).is_none() || !file.is_file() {
@@ -601,7 +621,8 @@ fn without(
             .iter()
             .filter_map(|name| b.column_by_name(name)?.as_any().downcast_ref())
             .collect();
-        let gone_in = |i| of.iter().any(|c| c.is_valid(i) && ids.contains(c.value(i)));
+        let erased = |id: &str| people.get(id).is_some_and(|until| ended <= *until);
+        let gone_in = |i| of.iter().any(|c| c.is_valid(i) && erased(c.value(i)));
         let keep: BooleanArray = (0..b.num_rows()).map(|i| Some(!gone_in(i))).collect();
         gone += b.num_rows() - keep.true_count();
         kept.push(arrow::compute::filter_record_batch(&b, &keep)?);
@@ -644,11 +665,16 @@ mod tests {
             missing(dir.path(), "p", now).unwrap(),
             [day("2026-03-08"), day("2026-03-01")]
         );
-        let g = generation();
+        let g = erasures(dir.path(), "p");
         assert!(write(dir.path(), "p", day("2026-03-01"), g, &all(None)).unwrap());
         assert_eq!(missing(dir.path(), "p", now).unwrap(), [day("2026-03-08")]);
+        // An erasure in another project, or in another server of the same
+        // process, says nothing of this one.
+        erased(dir.path(), "q");
+        erased(&dir.path().join("other"), "p");
+        assert_eq!(erasures(dir.path(), "p"), g);
         // An erasure in between: the stale rollup is not written.
-        bump();
+        erased(dir.path(), "p");
         assert!(!write(dir.path(), "p", day("2026-03-08"), g, &all(None)).unwrap());
         assert!(!has(dir.path(), "p", day("2026-03-08")).unwrap());
     }
@@ -677,7 +703,7 @@ mod tests {
         let root = dir.path();
         let now: DateTime<Utc> = "2026-03-20T12:00:00Z".parse().unwrap();
         let old = now.date_naive() - chrono::Duration::days(EVENT_RETENTION_DAYS + 10);
-        assert!(write(root, "p", old, generation(), &all(None)).unwrap());
+        assert!(write(root, "p", old, erasures(root, "p"), &all(None)).unwrap());
         assert_eq!(forget_starts(root, "p", now.date_naive()).unwrap(), 1);
         assert_eq!(lacking(root, "p", old), ["session_day"]);
         fs::create_dir_all(root.join(format!("events/project=p/date={old}"))).unwrap();
@@ -713,9 +739,9 @@ mod tests {
         fs::create_dir_all(root.join("events/project=p/date=2026-01-02")).unwrap();
         for d in ["2026-01-01", "2026-01-02"] {
             let tables = all(Some(batch(&["bob", "ann"])));
-            assert!(write(root, "p", day(d), generation(), &tables).unwrap());
+            assert!(write(root, "p", day(d), erasures(root, "p"), &tables).unwrap());
         }
-        let ids: HashSet<String> = ["bob".to_owned()].into();
+        let ids = People::from([("bob".to_owned(), i64::MAX)]);
         let before = generation();
         assert_eq!(erase(root, "p", &ids).unwrap(), 2);
         assert_ne!(generation(), before, "a query may have read the old table");
@@ -746,6 +772,30 @@ mod tests {
         assert_eq!(erase(root, "p", &ids).unwrap(), 0);
         drop_project(root, "p").unwrap();
         assert!(!rollups_dir(root, "p").unwrap().exists());
+    }
+
+    /// A table that cannot be read is said, and keeps nothing else from the
+    /// erasure: neither the day's other tables nor the other days.
+    #[test]
+    fn a_damaged_table_does_not_stop_an_erasure() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let who: arrow::array::ArrayRef = Arc::new(StringArray::from(vec!["bob", "ann"]));
+        let batch = RecordBatch::try_from_iter([("person", who)]).unwrap();
+        let days = ["2026-01-01", "2026-01-02"].map(day);
+        for d in days {
+            let tables = [("person_day", batch.clone())];
+            assert!(write(root, "p", d, erasures(root, "p"), &tables).unwrap());
+            let damaged = day_dir(root, "p", d).unwrap().join("person_q.parquet");
+            fs::write(damaged, "no table").unwrap();
+        }
+        let ids = People::from([("bob".to_owned(), i64::MAX)]);
+        assert!(erase(root, "p", &ids).is_err());
+        for d in days {
+            let dir = day_dir(root, "p", d).unwrap();
+            let left = without(&dir, "person_day", &ids, i64::MIN).unwrap();
+            assert!(left.is_none(), "{d}: bob is still there");
+        }
     }
 
     /// Nothing in a count says whom it includes, nor in the rows of the
@@ -785,12 +835,12 @@ mod tests {
         w.append(&[view("bob", whole)]).unwrap();
         w.flush().unwrap();
         // Every table of that day, and no row under bob's id.
-        assert!(write(root, "p", whole, generation(), &all(None)).unwrap());
+        assert!(write(root, "p", whole, erasures(root, "p"), &all(None)).unwrap());
         let counts = [("metric_q", RecordBatch::new_empty(metric_schema()))];
         for d in [bobs, anns] {
-            assert!(write(root, "p", d, generation(), &counts).unwrap());
+            assert!(write(root, "p", d, erasures(root, "p"), &counts).unwrap());
         }
-        let ids: HashSet<String> = ["bob".to_owned()].into();
+        let ids = People::from([("bob".to_owned(), i64::MAX)]);
         assert_eq!(crate::erase(root, "p", &ids).unwrap(), 2);
         let lacks_counts = |d| lacking(root, "p", d).contains(&"metric_q");
         assert!(lacks_counts(bobs), "they counted bob's event");
@@ -821,8 +871,8 @@ mod tests {
         let sessions = RecordBatch::try_new(schema.clone(), columns.collect()).unwrap();
         let old = day("2026-01-01");
         let tables = [("session_day", sessions)];
-        assert!(write(root, "p", old, generation(), &tables).unwrap());
-        let ids: HashSet<String> = ["zoe".to_owned(), "anon".to_owned()].into();
+        assert!(write(root, "p", old, erasures(root, "p"), &tables).unwrap());
+        let ids = People::from(["zoe", "anon"].map(|id| (id.to_owned(), i64::MAX)));
         assert_eq!(erase(root, "p", &ids).unwrap(), 1);
         let file = day_dir(root, "p", old).unwrap().join("session_day.parquet");
         let left: Vec<String> =
@@ -877,7 +927,7 @@ mod tests {
                     t.1 = narrow_day.clone();
                 }
             }
-            assert!(write(root, "p", day(d), generation(), &tables).unwrap());
+            assert!(write(root, "p", day(d), erasures(root, "p"), &tables).unwrap());
         }
         // Every table is there, but the stored day lacks the new columns.
         assert!(has(root, "p", day("2026-01-02")).unwrap());
@@ -885,7 +935,7 @@ mod tests {
         let now = "2026-01-10T12:00:00Z".parse().unwrap();
         assert_eq!(missing(root, "p", now).unwrap(), [day("2026-01-02")]);
         // The 1st is past retention: erasing bob trims its old file.
-        let ids: HashSet<String> = ["bob".to_owned()].into();
+        let ids = People::from([("bob".to_owned(), i64::MAX)]);
         assert_eq!(erase(root, "p", &ids).unwrap(), 2);
         let file = rollups_dir(root, "p")
             .unwrap()
@@ -899,7 +949,7 @@ mod tests {
         assert_eq!(rows, 1);
         // Rolled with the new columns, the day lacks nothing.
         let tables = all(None);
-        assert!(write(root, "p", day("2026-01-02"), generation(), &tables).unwrap());
+        assert!(write(root, "p", day("2026-01-02"), erasures(root, "p"), &tables).unwrap());
         assert!(lacking(root, "p", day("2026-01-02")).is_empty());
         assert!(missing(root, "p", now).unwrap().is_empty());
     }

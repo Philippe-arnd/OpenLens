@@ -3,7 +3,7 @@
 Standard library only. Events are queued and sent in batches from a
 background thread, started by the first event of each process, and what is
 left goes when the process ends; errors never raise into the app (they go to
-`on_error`).
+`on_error`), except those of `forget`.
 
     from openlens import OpenLens
     ol = OpenLens(host="https://lens.example.com", key="pk_...", release="v1.4.2")
@@ -20,6 +20,8 @@ Server errors: `ol.capture_exception(err)` in an `except` block, or
 from __future__ import annotations
 
 import atexit
+import copy
+import http.client
 import json
 import math
 import os
@@ -38,13 +40,15 @@ import weakref
 from datetime import date, datetime, time as clock_time, timezone
 from typing import Any, Callable, Dict, Mapping, Optional, Union
 
-__all__ = ["OpenLens", "detect_release", "request_context", "SERVER_ID", "SESSION_HEADER"]
+__all__ = ["ForgetError", "OpenLens", "detect_release", "request_context", "SERVER_ID", "SESSION_HEADER"]
 __version__ = "0.1.0"
 
 #: The distinct id of events that belong to no user (server errors).
 SERVER_ID = "$server"
 #: The header the browser SDK adds to its own requests: the session id.
 SESSION_HEADER = "x-openlens-session"
+#: What it says when the browser SDK measures the person anonymously (D-331).
+_ANONYMOUS = "$anonymous"
 #: Variables hosts set to the deployed commit, in order of preference (#495).
 COMMIT_VARS = (
     "SOURCE_COMMIT",
@@ -64,6 +68,10 @@ MAX_QUEUE_BYTES = 32_000_000
 #: Most events and bytes in one request: the server takes 1,000 and 1 MiB.
 MAX_BATCH = 500
 MAX_BODY = 900_000
+#: How long `forget` sends the same call again, and how long it waits for one
+#: answer: OpenLens answers within 2 minutes.
+FORGET_SECONDS = 300.0
+FORGET_ANSWER_SECONDS = 130.0
 #: Deepest value the server stores: 1 for a text or a number, and 1 more for
 #: each list or mapping around it.
 MAX_DEPTH = 10
@@ -95,18 +103,21 @@ def detect_release(env: Mapping[str, str]) -> Optional[str]:
     return None
 
 
-def request_context(headers: Mapping[str, str]) -> Dict[str, str]:
+def request_context(headers: Mapping[str, str]) -> Dict[str, Any]:
     """`trace_id` of the incoming W3C `traceparent` (read, never written)
     and `session_id` from the browser SDK's `x-openlens-session` header,
-    for `capture_exception`. Header names are matched case-insensitively."""
+    or `anonymous` when that header says so, for `capture_exception`. Header
+    names are matched case-insensitively."""
     h = {str(k).lower(): v for k, v in headers.items()}
-    ctx: Dict[str, str] = {}
+    ctx: Dict[str, Any] = {}
     m = _TRACEPARENT.match(str(h.get("traceparent") or "").strip())
     if m and m.group(1) != "ff" and m.group(2).strip("0") and m.group(3).strip("0"):
         ctx["trace_id"] = m.group(2)
     sid = str(h.get(SESSION_HEADER) or "").strip()
     if _SESSION_ID.match(sid):
         ctx["session_id"] = sid
+    if sid == _ANONYMOUS:
+        ctx["anonymous"] = True
     return ctx
 
 
@@ -174,11 +185,93 @@ def _fits(event: str, line: bytes, props: dict[str, Any]) -> bool:
     return len(_encode({k: v for k, v in props.items() if k not in apart})) <= MAX_PROPERTIES
 
 
+# What a token is made of: anything else in a header is an error.
+_TOKEN = re.compile(r"[!-~]+")
+
+
+class ForgetError(Exception):
+    """What `forget` raises: OpenLens did not say that the person is erased.
+    `status` is its answer, 0 without one; `retryable`: the same call may work
+    later. Its text has neither the person's id nor the token."""
+
+    def __init__(self, message: str, status: int = 0, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.status = status
+        self.retryable = retryable
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """urllib sends every header to where a redirect leads: the token goes to
-    the host it was given for, nowhere else. A redirect is then an error."""
+    """What is sent goes to the host given, nowhere else: urllib makes a
+    redirected POST a GET without the events, which any page answers, and gives
+    the token to where it leads. A redirect is then an error."""
 
     def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def _send_to_host(req: urllib.request.Request, timeout: float) -> Any:
+    """As `urlopen` does, without following a redirect: through the opener that
+    the app installed (its proxy, its certificates), if it did."""
+    installed = getattr(urllib.request, "_opener", None)
+    if not isinstance(installed, urllib.request.OpenerDirector):
+        return urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout)
+    opener = urllib.request.OpenerDirector()
+    opener.addheaders = installed.addheaders
+    opener.add_handler(_NoRedirect())
+    for h in installed.handlers:
+        # Copies: a handler belongs to one opener, and may call it again.
+        if isinstance(h, urllib.request.ProxyHandler):
+            opener.add_handler(urllib.request.ProxyHandler(h.proxies))
+        elif not isinstance(h, urllib.request.HTTPRedirectHandler):
+            opener.add_handler(copy.copy(h))
+    return opener.open(req, timeout=timeout)
+
+
+def _leads_to(location: Optional[str], url: str, path: str) -> str:
+    """" to <address>" for a redirect of `url`: the one to give as `host` when
+    it leads to the same `path`, else the site alone. Never its query, nor
+    another path: they may name someone."""
+    try:
+        to = urllib.parse.urlsplit(urllib.parse.urljoin(url, location or ""))
+        if not location or not to.hostname:
+            return ""
+        base = to.path[: -len(path)] if to.path.endswith(path) else ""
+        return f" to {to.scheme}://{to.netloc.rpartition('@')[2]}{base}"
+    except ValueError:
+        return ""
+
+
+# What the server takes away around an id: `strip()` also takes U+001C to
+# U+001F, which would name another person.
+_AROUND = "\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+
+
+def _segment(text: str) -> str:
+    """One segment of a path, with every reserved character encoded. Half of a
+    character is replaced, as in the events."""
+    return urllib.parse.quote(text, safe="", errors="replace")
+
+
+def _is_done(answer: bytes) -> bool:
+    """Does this answer to `forget` say that the person is erased?"""
+    try:
+        return json.loads(answer).get("done") is True
+    except Exception:  # noqa: BLE001 - not JSON, or another one
+        return False
+
+
+def _silent(e: Exception) -> None:
+    """The `on_error` of an app that gives none."""
+
+
+def _refused_by(answer: bytes) -> Optional[int]:
+    """How many events the server took but could not store: a name or an id too
+    long. None when the answer is not the one of `/capture`: a page that
+    something in front of it gave."""
+    try:
+        said = json.loads(answer)
+        return len(said.get("rejected") or []) if isinstance(said["accepted"], int) else None
+    except Exception:  # noqa: BLE001 - not JSON, or another one
         return None
 
 
@@ -206,6 +299,19 @@ def _at_exit() -> None:
 
 # A script that ends without shutdown(): a daemon thread ends with it.
 atexit.register(_at_exit)
+_worker = 0  # the process that `_at_worker_exit` was last called in
+
+
+def _at_worker_exit() -> None:
+    """A worker of multiprocessing leaves without `atexit`, unless it was
+    spawned. It runs the finalizers of multiprocessing instead, those that it
+    set itself."""
+    global _worker
+    util = sys.modules.get("multiprocessing.util")
+    process = sys.modules.get("multiprocessing.process")
+    if util and process and process.parent_process() and _worker != os.getpid():
+        _worker = os.getpid()
+        util.Finalize(None, _at_exit, exitpriority=-100)  # after those of the app
 
 
 class OpenLens:
@@ -221,6 +327,7 @@ class OpenLens:
         on_error: Optional[Callable[[Exception], None]] = None,
         token: Optional[str] = None,
         project: str = "default",
+        erase_token: Optional[str] = None,
     ) -> None:
         if not host or not key:
             raise ValueError("OpenLens: host and key are required")
@@ -229,13 +336,15 @@ class OpenLens:
         # An API token with the `write` scope on this project, for
         # `subscription()` only (#1102): a secret, unlike the key.
         self.token = token
+        # Another one, with the `erase` scope, for `forget()` only.
+        self._erase_token = (erase_token or "").strip()
         self.project = project
         # An explicit release wins; else what the host exposes (#495).
         self.release = release or detect_release(os.environ)
         self.environment = environment or os.environ.get("OPENLENS_ENVIRONMENT", "production")
         self.flush_at = flush_at
         self.timeout = 5.0 if timeout is None else timeout
-        self.on_error = on_error or (lambda e: None)
+        self.on_error = on_error or _silent
         self._interval = flush_interval
         self._seen_minute = -1
         self._seen_errors: dict[str, int] = {}
@@ -258,6 +367,9 @@ class OpenLens:
         # The last request failed and its events are queued again: the
         # thread tries again at its interval, a full queue does not wake it.
         self._failing = False
+        # What `on_error` was told of an answer that is not OpenLens's: a
+        # mistake of the settings is said once, until OpenLens answers.
+        self._misled: Optional[str] = None
         self._send_lock = threading.Lock()  # one request at a time
         self._sender: Optional[int] = None  # the thread that holds it
         self._deadline = math.inf  # when shutdown() stops starting requests
@@ -336,6 +448,7 @@ class OpenLens:
         self._thread = threading.Thread(target=self._loop, args=(self._wake,), name="openlens", daemon=True)
         try:
             self._thread.start()
+            _at_worker_exit()
             return None
         except Exception as e:  # noqa: BLE001 - no thread left, or the interpreter is stopping
             self._wake = self._thread = None
@@ -441,7 +554,7 @@ class OpenLens:
             if q:
                 url += f"?{urllib.parse.urlencode(q)}"
             req = urllib.request.Request(url, data=b"", method="POST", headers={"x-openlens-key": self.key})
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            with _send_to_host(req, self.timeout) as r:
                 r.read()
             return True
         except Exception as e:  # noqa: BLE001 - never raise into the app
@@ -468,8 +581,10 @@ class OpenLens:
         "canceled". `at` as a datetime is UTC when it has no time zone. No
         card and no billing address. False on any error, never raises."""
         try:
-            if not self.token:
-                raise ValueError("OpenLens: subscription() needs the client's token")
+            token = str(self.token or "").strip()
+            # Checked here: http.client says a token it cannot send in its error.
+            if not _TOKEN.fullmatch(token):
+                raise ValueError("OpenLens: subscription() needs the client's token: an API token with the `write` scope")
             body = {
                 "account": account,
                 "subscription": subscription,
@@ -484,14 +599,76 @@ class OpenLens:
             }
             data = json.dumps({k: v for k, v in body.items() if v is not None}).encode()
             url = f"{self.host}/api/projects/{urllib.parse.quote(self.project, safe='')}/subscriptions"
-            headers = {"content-type": "application/json", "authorization": f"Bearer {self.token}"}
+            headers = {"content-type": "application/json", "authorization": f"Bearer {token}"}
             req = urllib.request.Request(url, data=data, method="POST", headers=headers)
-            with urllib.request.build_opener(_NoRedirect).open(req, timeout=self.timeout) as r:
+            with _send_to_host(req, self.timeout) as r:
                 r.read()
             return True
         except Exception as e:  # noqa: BLE001 - never raise into the app
             self._fail(e)
             return False
+
+    def forget(self, who: str, reason: str = "leave") -> None:
+        """Erase a person: what they did, their profile, their recordings,
+        and the rest of the list in docs/privacy.md (D-300, D-301). What your
+        team wrote about them, such as a ticket, stays. "leave": they close
+        their account, and nothing about this id is ever kept again.
+        "withdraw": they take back the detailed measurement, and may accept
+        again later; change the mode in the browser first.
+
+        The one call that raises: it returns only once OpenLens says that it
+        is done, and raises a `ForgetError` otherwise. It sends the same call
+        again for up to 5 minutes, so call it from a job that can run again,
+        not from a request."""
+        who = "" if who is None else str(who).strip(_AROUND)  # as the id of an event is
+        if not who:
+            raise ForgetError("OpenLens: forget() needs the id of a person")
+        if reason not in ("leave", "withdraw"):
+            raise ForgetError('OpenLens: forget() takes the reason "leave" or "withdraw"')
+        if not _TOKEN.fullmatch(self._erase_token):
+            raise ForgetError("OpenLens: forget() needs the client's erase_token: an API token with the `erase` scope")
+        path = f"/api/projects/{_segment(self.project)}/people/{_segment(who)}/forget"
+        end = time.monotonic() + FORGET_SECONDS
+        pause = 1.0
+        while True:
+            left = max(1.0, end - time.monotonic())
+            error, after = self._try_forget(path, reason, min(left, FORGET_ANSWER_SECONDS))
+            if error is None:
+                return
+            wait = max(pause, after)
+            if not error.retryable or time.monotonic() + wait >= end:
+                raise error
+            time.sleep(wait)
+            pause = min(2 * pause, 60.0)
+
+    def _try_forget(self, path: str, reason: str, timeout: float) -> tuple[Optional[ForgetError], float]:
+        """One call of `forget`: why it is not done, and how many seconds the
+        server asks to wait. What urllib raises is never shown, nor kept as the
+        cause: it may hold the address or the token."""
+        url = f"{self.host}{path}"
+        after = 0.0
+        try:
+            req = urllib.request.Request(f"{url}?reason={reason}", method="DELETE", headers={"authorization": f"Bearer {self._erase_token}"})
+            with _send_to_host(req, timeout) as r:
+                status, answer = r.status, r.read()
+        except urllib.error.HTTPError as e:
+            status, answer = e.code, b""
+            asked = e.headers.get("retry-after") or ""
+            if re.fullmatch(r"[0-9]{1,6}", asked):
+                after = float(asked)
+            to = _leads_to(e.headers.get("location"), url, path)
+            e.close()
+            if 300 <= status < 400:
+                return ForgetError(f"OpenLens: forget() answered HTTP {status}, a redirect{to}: `host` must be the final address of OpenLens", status), 0
+        except Exception as e:  # noqa: BLE001 - whatever it is, it is not done
+            why = e.reason if isinstance(e, urllib.error.URLError) and isinstance(e.reason, Exception) else e
+            again = isinstance(e, (OSError, http.client.HTTPException))
+            return ForgetError(f"OpenLens: forget() got no answer: {type(why).__name__}", 0, again), 0
+        if status != 200:
+            return ForgetError(f"OpenLens: forget() answered HTTP {status}", status, status == 429 or status >= 500), after
+        if not _is_done(answer):
+            return ForgetError("OpenLens: forget() answered HTTP 200, but not as OpenLens does: check `host` and the proxy in front of it", 200), 0
+        return None, 0
 
     def capture_exception(
         self,
@@ -502,12 +679,14 @@ class OpenLens:
         route: Optional[str] = None,
         method: Optional[str] = None,
         properties: Optional[dict[str, Any]] = None,
+        anonymous: bool = False,
     ) -> None:
         """Report a server exception. It is sent as `$error` with
         `$kind: "server"`, so it is grouped and compared per
-        release like a browser error. `session_id` and `trace_id` come from
-        `request_context(request.headers)`; `route` is the route template
-        (`/api/entries/<id>`), never the raw URL. Never raises."""
+        release like a browser error. `session_id`, `trace_id` and `anonymous`
+        come from `request_context(request.headers)`; `route` is the route
+        template (`/api/entries/<id>`), never the raw URL. With `anonymous`,
+        `distinct_id` is not sent. Never raises."""
         try:
             if getattr(err, "__openlens_reported__", False):
                 return
@@ -535,7 +714,7 @@ class OpenLens:
             if trace_id and _TRACE_ID.match(trace_id) and trace_id.strip("0"):
                 props["trace_id"] = trace_id
             sid = session_id if session_id and _SESSION_ID.match(session_id) else None
-            self._push(distinct_id or SERVER_ID, "$error", props, sid)
+            self._push((not anonymous and distinct_id) or SERVER_ID, "$error", props, sid)
         except Exception as e:  # noqa: BLE001 - never raise into the app
             self._report(e)
 
@@ -578,8 +757,9 @@ class OpenLens:
 
     def _send(self, wait: float = -1) -> None:
         """Send the events queued now, in as many requests as they need. When
-        the server is away (no answer, 429, 5xx) they are queued again, with
-        the same uuids, so none counts twice; what it refuses is dropped."""
+        the server is away (no answer, 429, 5xx, or something else answers in
+        its place) they are queued again, with the same uuids, so none counts
+        twice; what it refuses is dropped."""
         self._own()
         if self._sender == threading.get_ident():
             return  # `on_error` called flush(): it would fail and report again
@@ -629,25 +809,30 @@ class OpenLens:
         """Send one batch; False when the server is away and may take it later."""
         body = b'{"sent_at":"%s","batch":[%s]}' % (_now().encode(), b",".join(lines))
         headers = {"content-type": "application/json", "x-openlens-key": self.key}
+        url = f"{self.host}/capture"
         try:
-            req = urllib.request.Request(f"{self.host}/capture", data=body, method="POST", headers=headers)
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                answer = r.read()
+            req = urllib.request.Request(url, data=body, method="POST", headers=headers)
+            with _send_to_host(req, self.timeout) as r:
+                status, refused = r.status, _refused_by(r.read())
+            other = "but not as OpenLens does: check `host` and the proxy in front of it"
         except Exception as e:  # noqa: BLE001
-            code = e.code if isinstance(e, urllib.error.HTTPError) else 500
-            # Known before the report: the app goes on capturing.
-            self._failing = code == 429 or code >= 500
-            self._fail(e)
-            return not self._failing
-        self._failing = False
-        # What the server took but could not store: a name or an id too long.
-        try:
-            refused = len(json.loads(answer)["rejected"])
-        except Exception:  # noqa: BLE001 - an answer that does not say
-            refused = 0
+            status, refused = e.code if isinstance(e, urllib.error.HTTPError) else 500, None
+            if not isinstance(e, urllib.error.HTTPError) or not 300 <= status < 400:
+                # Known before the report: the app goes on capturing.
+                self._failing = status == 429 or status >= 500
+                if not self._failing:
+                    self._misled = None
+                self._fail(e)
+                return not self._failing
+            other = f"a redirect{_leads_to(e.headers.get('location'), url, '/capture')}: `host` must be the final address of OpenLens"
+            e.close()
+        self._failing = refused is None
+        said, self._misled = self._misled, f"answered HTTP {status}, {other}" if refused is None else None
+        if self._misled and self._misled != said:
+            self._report(RuntimeError(f"OpenLens: /capture {self._misled}"), loud=True)
         if refused:
             self._report(RuntimeError(f"OpenLens: {refused} events refused by the server"))
-        return True
+        return not self._failing
 
     def _fail(self, e: Exception) -> None:
         """A failed request goes to `on_error`. An HTTP error holds the
@@ -661,8 +846,12 @@ class OpenLens:
             e = ValueError(str(e).split("?", 1)[0])
         self._report(e)
 
-    def _report(self, e: Exception) -> None:
+    def _report(self, e: Exception, loud: bool = False) -> None:
+        """Without a handler an error is silent, unless it is `loud`: no event
+        arrives until the settings change, and nobody would know (D-319)."""
         try:
+            if loud and self.on_error is _silent:
+                sys.stderr.write(f"{e}\n")
             self.on_error(e)
         except Exception:  # noqa: BLE001 - the app's own handler failed
             pass
@@ -685,7 +874,8 @@ class OpenLens:
                 if thread is not threading.current_thread():  # `on_error` called it
                     thread.join(timeout=self.timeout)
             self._send(wait=self.timeout)
-            if self._queue and not self._failing:
+            # A server that is away was reported by this last try.
+            if self._queue and (not self._failing or self._misled):
                 self._report(TimeoutError(f"OpenLens: {len(self._queue)} events not sent before the shutdown"))
         except Exception as e:  # noqa: BLE001 - never raise into the app
             self._report(e)

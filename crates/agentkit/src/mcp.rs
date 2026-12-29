@@ -268,7 +268,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "verify",
                 effect: Effect::Additive,
-                description: "Wiring checklist: events arrive, users identified with a role, release tagged, map pushed, events per feature, and `visitor linked to the person` (sends a test page view and identify, marked internal, in development; waits up to 45 s; says when the project has a single production host). Each failing check carries its fix. Also `release_layers`: which release layers are active (build fingerprint seen, deploy hook configured, releases recorded, releases analysed), each with how to turn it on, and `capture_coverage`, the share of the pages the server served that a browser reported, and `busiest_route_without_session`, the route of the last day with the most requests and no session (its `requests`, `of` all, `share`): a monitoring probe, or not, for you to say; the deploy hook and recorded releases are `optional` (they add deploy times and release notes) and never affect `ok`.",
+                description: "Wiring checklist: events arrive, users identified with a role (or signed in and measured anonymously), release tagged, map pushed, events per feature, and `visitor linked to the person` (sends a test page view and identify, marked internal, in development; waits up to 45 s; says when the project has a single production host; left out while everybody is measured anonymously). Each failing check carries its fix. Also `release_layers`: which release layers are active (build fingerprint seen, deploy hook configured, releases recorded, releases analysed), each with how to turn it on, and `capture_coverage`, the share of the pages the server served that a browser reported, and `busiest_route_without_session`, the route of the last day with the most requests and no session (its `requests`, `of` all, `share`): a monitoring probe, or not, for you to say; the deploy hook and recorded releases are `optional` (they add deploy times and release notes) and never affect `ok`.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
@@ -280,13 +280,13 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "digest",
                 effect: Effect::ReadOnly,
-                description: "This week vs last week (active users: the identified people; visitors: everyone who came, logged in or not; sessions, errors, completed tasks per feature) plus `findings` (the open findings on production written or revised in the week, in their authors' words), `older_findings` (how many older ones are open) and `last_analysis` (when the app was last analysed and by whom, null when it never was), `vitals` (each Web Vital this week and the week before, with its samples) and, when the mood check asked someone, `mood` (how people feel: the net score with its range, as in `kpi_report`) and, when a feature missed one of its targets, `below_target` (value, target and sample), and `use_shape` (who came and who left); `goals_unread` is there when the goals could not be read, and no goal listed then says nothing; as JSON and ready-to-send Markdown. With `project`, that project's digest. Without it, every project the token may see (#717): one project's digest when it sees one; with two or more, `projects` (one entry each, in the `portfolio` order) and one Markdown with a section per project.",
+                description: "This week vs last week (active users: the people signed in; visitors: everyone who came, logged in or not; sessions, errors, completed tasks per feature) plus `findings` (the open findings on production written or revised in the week, in their authors' words), `older_findings` (how many older ones are open) and `last_analysis` (when the app was last analysed and by whom, null when it never was), `vitals` (each Web Vital this week and the week before, with its samples) and, when the mood check asked someone, `mood` (how people feel: the net score with its range, as in `kpi_report`) and, when a feature missed one of its targets, `below_target` (value, target and sample), and `use_shape` (who came and who left); `goals_unread` is there when the goals could not be read, and no goal listed then says nothing; as JSON and ready-to-send Markdown. With `project`, that project's digest. Without it, every project the token may see (#717): one project's digest when it sees one; with two or more, `projects` (one entry each, in the `portfolio` order) and one Markdown with a section per project.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
                 name: "kpi_report",
                 effect: Effect::ReadOnly,
-                description: "Headline KPIs in one compact payload: users (DAU/WAU/MAU, stickiness), sessions, vitals, top features and roles, latest two releases. With `by` (role|account|plan|page|feature), also users (identified people), `all_visitors` (logged in or not), sessions, events, tasks and errors per value (30 days). Roles are 'role at event time'. When the feature map declares `plans:`, also `plans`: upgrades and downgrades (last 30 days, the 30 before, per release) and plan gaps, plans being 'plan at event time'. When the mood check asked someone, also `mood`: how people feel over the period (answers per level, `answer_rate`; `net`: the share of great minus the share of not great, −100 to +100, with its 95% range `low`..`high`, null without an answer; `before`: the period before's; `change`: the difference in points with its own range). `use_shape`: who came and who left over the period that fits the app's rhythm, in sentences and counts (`use_shape` the tool gives more).",
+                description: "Headline KPIs in one compact payload: users (DAU/WAU/MAU, stickiness), sessions, vitals, top features and roles, latest two releases. With `by` (role|account|plan|page|feature), also users (signed in), `all_visitors` (logged in or not), sessions, events, tasks and errors per value (30 days). Roles are 'role at event time'. When the feature map declares `plans:`, also `plans`: upgrades and downgrades (last 30 days, the 30 before, per release) and plan gaps, plans being 'plan at event time'. When the mood check asked someone, also `mood`: how people feel over the period (answers per level, `answer_rate`; `net`: the share of great minus the share of not great, −100 to +100, with its 95% range `low`..`high`, null without an answer; `before`: the period before's; `change`: the difference in points with its own range). `use_shape`: who came and who left over the period that fits the app's rhythm, in sentences and counts (`use_shape` the tool gives more).",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"by":{"description":"Also break the KPIs down per value of this dimension (30 days)","type":"string","enum":["role","account","plan","page","feature"]}}))}),
             },
             ToolSpec {
@@ -396,6 +396,8 @@ impl<A: Api> OpenLensTools<A> {
         tools.extend(crate::mcp_orders::specs());
         // Product memory (#1092).
         tools.extend(crate::mcp_learnings::specs());
+        // The S3 destination (#1227).
+        tools.extend(crate::mcp_storage::specs());
         tools.extend(crate::agent_kit::specs(&proj));
         tools
     }
@@ -935,6 +937,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 .or_else(|| crate::mcp_alert_rules::call(c, name, args))
                 .or_else(|| crate::mcp_orders::call(c, name, args))
                 .or_else(|| crate::mcp_learnings::call(c, name, args))
+                .or_else(|| crate::mcp_storage::call(c, name, args))
                 .unwrap_or_else(|| Err(format!("unknown tool {name}"))),
         }
     }

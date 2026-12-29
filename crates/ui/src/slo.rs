@@ -14,6 +14,9 @@ use super::*;
 pub struct AvailabilityView {
     /// One report per environment, production first.
     pub reports: Vec<Report>,
+    /// When the targets cannot be read: where it is said how to start them
+    /// again.
+    pub repair: Option<&'static str>,
     /// The reader may set targets.
     pub admin: bool,
 }
@@ -202,9 +205,15 @@ pub fn availability_card(project: &str, v: &AvailabilityView) -> Markup {
                     (budget_card(&r.environment, s, if full { 3 } else { 2 }))
                 }
             }
+            @if let Some(how) = v.repair {
+                p.notice role="status" {
+                    (openlens_engine::slo::TARGETS_UNREAD) " It stays so until an admin of every project starts them again. "
+                    a href=(how) { "How to do it" }
+                }
+            }
             @if v.admin {
                 (target_form(project, v))
-            } @else if v.reports.iter().all(|r| r.slo.is_none()) {
+            } @else if v.repair.is_none() && v.reports.iter().all(|r| r.slo.is_none()) {
                 p.muted.small { "No availability target. An admin can set one here." }
             }
         }

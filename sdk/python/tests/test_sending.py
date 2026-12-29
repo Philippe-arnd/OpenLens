@@ -2,14 +2,18 @@
 shutdown."""
 
 import enum
+import io
 import json
 import math
+import multiprocessing
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 import uuid
 import warnings
 from contextlib import contextmanager
@@ -23,9 +27,10 @@ from openlens import OpenLens
 
 
 @contextmanager
-def server(answer=lambda n: 200, body=None):
+def server(answer=lambda n: 200, body=None, location=None):
     """A server that answers its nth request with the status `answer(n)` and
-    `body`; yields its address and the batches it got."""
+    `body`; yields its address and the batches it got. A redirect leads to
+    `location`, and a GET says that one was followed."""
     batches = []
     lock = threading.Lock()
 
@@ -38,9 +43,18 @@ def server(answer=lambda n: 200, body=None):
             with lock:
                 batches.append(batch)
                 n = len(batches)
-            self.send_response(answer(n))
+            status = answer(n)
+            self.send_response(status)
+            if location and 300 <= status < 400:
+                self.send_header("location", location)
             self.end_headers()
-            self.wfile.write(json.dumps(body or {}).encode())
+            self.wfile.write(json.dumps(body or {"accepted": len(batch)}).encode())
+
+        def do_GET(self):
+            batches.append([{"event": "GET"}])
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"accepted":1}')
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     srv.daemon_threads = True
@@ -234,6 +248,91 @@ class SendingTest(unittest.TestCase):
             ol.shutdown()
         self.assertEqual([names(b) for b in batches], [["a"], ["b"]])
 
+    def test_events_go_through_the_opener_of_the_app_without_following_a_redirect(self):
+        class Proxy(urllib.request.BaseHandler):
+            seen = []
+
+            def http_request(self, req):
+                self.seen.append((req.get_method(), req.get_header("User-agent")))
+                return req
+
+        opener = urllib.request.build_opener(Proxy)
+        opener.addheaders = [("User-agent", "shop")]
+        self.addCleanup(urllib.request.install_opener, None)
+        urllib.request.install_opener(opener)
+        errors = []
+        with server(lambda n: 302 if n == 1 else 200, location="/login") as (host, batches):
+            ol = OpenLens(host=host, key="k", flush_interval=60, on_error=lambda e: errors.append(str(e)))
+            ol.capture("u1", "a")
+            ol.flush()
+            ol.flush()
+            ol.shutdown()
+        self.assertEqual([names(b) for b in batches], [["a"], ["a"]], "no redirect was followed")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertEqual(Proxy.seen, [("POST", "shop")] * 2)
+        self.assertIs(opener.handlers[0].parent, opener, "the app's opener is as it was")
+
+    def test_events_wait_when_something_else_answers_and_it_is_said_once(self):
+        site = "https://lens.example.com"
+        for status, location, body, said in (
+            (301, f"https://user:pw{chr(64)}lens.example.com/ol/capture?key=s3cr3t", None, f"HTTP 301, a redirect to {site}/ol: "),
+            (302, "https://sso.example.com/login/user-42?next=s3cr3t", None, "HTTP 302, a redirect to https://sso.example.com: "),
+            (302, "/login?next=s3cr3t", None, "HTTP 302, a redirect to http://127.0.0.1:"),
+            (308, None, None, "HTTP 308, a redirect: "),
+            (200, None, {"page": "Sign in"}, "HTTP 200, but not as OpenLens does"),
+        ):
+            errors = []
+            with server(lambda n: status, body, location) as (host, batches):
+                ol = OpenLens(host=host, key="k", flush_interval=60, on_error=lambda e: errors.append(str(e)))
+                ol.capture("u1", "a")
+                ol.flush()
+                ol.capture("u1", "b")
+                ol.flush()
+                self.assertEqual([names(b) for b in batches], [["a"], ["a", "b"]], "kept, and no redirect was followed")
+                self.assertEqual(len(errors), 1, "said once")
+                self.assertIn(said, errors[0])
+                for private in ("s3cr3t", "user", "pw"):
+                    self.assertNotIn(private, errors[0])
+                with server() as (right, taken):
+                    ol.host = right
+                    ol.flush()
+                    self.assertEqual([names(b) for b in taken], [["a", "b"]], "sent when OpenLens answers")
+                ol.host = host
+                ol.capture("u1", "c")
+                ol.shutdown()
+            self.assertEqual(len(errors), 3, "said again, with what is lost at the end")
+            self.assertIn("1 events not sent", errors[2])
+
+    def test_an_app_without_a_handler_reads_in_its_log_once_that_something_else_answers(self):
+        for on_error, lines in ((None, 1), (lambda e: None, 0)):
+            status = 503
+            location = "https://lens.example.com/ol/capture?key=s3cr3t"
+            with server(lambda n: status, None, location) as (host, batches), mock.patch.object(sys, "stderr", io.StringIO()) as log:
+                ol = OpenLens(host=host, key="k", flush_interval=60, on_error=on_error)
+
+                def send():
+                    ol.capture("u1", "a")
+                    ol.flush()
+
+                send()
+                self.assertEqual(log.getvalue(), "", "any other error is silent")
+                status = 307
+                send()
+                send()
+                self.assertEqual(len(batches), 3)
+                self.assertEqual(log.getvalue().count("\n"), lines, "once for two sends")
+                status = 200
+                ol.flush()
+                status = 307
+                send()
+                status = 200
+                ol.shutdown()
+                said = log.getvalue().splitlines()
+            self.assertEqual(len(said), 2 * lines, "again after OpenLens answered")
+            for line in said:
+                self.assertIn("HTTP 307, a redirect to https://lens.example.com/ol: ", line)
+                self.assertNotRegex(line, "s3cr3t|u1")
+
     def test_shutdown_starts_no_request_after_its_time_even_on_a_slow_server(self):
         errors = []
         with server(lambda n: time.sleep(0.4) or 200) as (host, batches), mock.patch.object(openlens, "MAX_BATCH", 1):
@@ -313,6 +412,34 @@ class SendingTest(unittest.TestCase):
                 "else: ol.capture('u1', 'child')\n",
             )
         self.assertEqual(sorted(n for b in batches for n in names(b)), ["child", "parent"])
+
+    def test_the_workers_of_multiprocessing_send_their_events_when_they_end(self):
+        # A file: a worker that is not forked imports it.
+        code = (
+            "import multiprocessing, sys\n"
+            "from openlens import OpenLens\n"
+            "ol = OpenLens(host=sys.argv[1], key='k', timeout=2)\n"
+            "def work(name): ol.capture('u1', name)\n"
+            "if __name__ == '__main__':\n"
+            "    context = multiprocessing.get_context(sys.argv[2])\n"
+            "    ol.capture('u1', 'parent')\n"
+            "    process = context.Process(target=work, args=('process',))\n"
+            "    process.start()\n"
+            "    process.join()\n"
+            "    pool = context.Pool(2)\n"
+            "    pool.map(work, ['a', 'b', 'c'])\n"
+            "    pool.close()\n"
+            "    pool.join()\n"
+        )
+        env = {**os.environ, "PYTHONPATH": os.path.dirname(os.path.dirname(openlens.__file__))}
+        with tempfile.TemporaryDirectory() as folder:
+            script = os.path.join(folder, "workers.py")
+            with open(script, "w") as f:
+                f.write(code)
+            for method in multiprocessing.get_all_start_methods():
+                with self.subTest(method), server() as (host, batches):
+                    subprocess.run([sys.executable, "-B", script, host, method], env=env, timeout=60, check=True)
+                    self.assertEqual(sorted(n for b in batches for n in names(b)), ["a", "b", "c", "parent", "process"])
 
     def test_a_process_forked_without_the_hooks_of_python_starts_afresh(self):
         with server() as (host, batches):

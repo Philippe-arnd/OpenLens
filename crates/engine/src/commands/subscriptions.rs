@@ -184,10 +184,11 @@ impl Command for Record {
         let c = change(&input, Utc::now()).map_err(Error::Invalid)?;
         let env = openlens_event::normalize_environment(input.environment.as_deref().unwrap_or(""));
         let env = name("environment", &env).map_err(Error::Invalid)?;
-        // Forgotten people stay forgotten (#230), when an account is one.
+        // Forgotten people stay forgotten (#230), when an account is one: by
+        // when it changed, for someone who withdrew (D-301).
         if host
             .meta()
-            .is_forgotten(&p.id, &c.account)
+            .is_forgotten_at(&p.id, &c.account, c.at.saturating_mul(1_000))
             .map_err(|e| Error::Storage(e.to_string()))?
         {
             return Err(Error::Invalid(

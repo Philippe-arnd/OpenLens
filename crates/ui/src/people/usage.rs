@@ -58,7 +58,7 @@ pub(super) fn rhythm_card(r: &Rhythm) -> Markup {
             }
             p.muted.small { "The middle value, over the people active on " (openlens_engine::rhythm::MIN_ACTIVE_DAYS) " days or more, of the days between two uses, with its 95% range." }
             @if !r.unavailable_days.is_empty() {
-                p.muted.small { (r.unavailable_days.len()) " older days could not be counted: their events are gone." }
+                p.muted.small { (r.unavailable_days.len()) " older days are not counted per feature: their events are gone." }
             }
         },
     )
@@ -168,7 +168,7 @@ pub(super) fn shape_card(s: &Shape) -> Markup {
             p.muted.small {
                 "Whole UTC days, up to yesterday. Active: at least one page view, click or other action."
                 @for n in &s.notes { " " (n) }
-                @if !s.unavailable_days.is_empty() { " " (s.unavailable_days.len()) " older days could not be counted: their events are gone." }
+                @if !s.unavailable_days.is_empty() { " " (s.unavailable_days.len()) " older days are not counted per feature: their events are gone." }
             }
         },
     )

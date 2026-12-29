@@ -162,10 +162,36 @@ pub(crate) async fn rolled_days_back(
     now: DateTime<Utc>,
     back: i64,
 ) -> Result<Vec<NaiveDate>> {
+    days_of(q, project, table, version, now, back, "date").await
+}
+
+/// The days of `person_day` that both [`rolled_days_back`] and
+/// [`with_interactions`] keep, in one read.
+pub(crate) async fn interaction_days_back(
+    q: &QueryEngine,
+    project: &str,
+    version: Option<i64>,
+    now: DateTime<Utc>,
+    back: i64,
+) -> Result<Vec<NaiveDate>> {
+    days_of(q, project, "person_day", version, now, back, "interactions").await
+}
+
+/// [`rolled_days_back`], of the days whose rows all carry `column`.
+async fn days_of(
+    q: &QueryEngine,
+    project: &str,
+    table: &'static str,
+    version: Option<i64>,
+    now: DateTime<Utc>,
+    back: i64,
+    column: &'static str,
+) -> Result<Vec<NaiveDate>> {
     let last = openlens_query::last_closed(now);
     let since = (now - Duration::days(back)).date_naive();
     let sql = format!(
-        "SELECT date, count(*) AS n, count(map_version) AS versioned, \
+        "SELECT date, count(*) AS n, count({column}) AS carried, \
+         count(map_version) AS versioned, \
          min(map_version) AS lo, max(map_version) AS hi FROM {table} \
          WHERE date > '{since}' AND date <= '{last}' GROUP BY date"
     );
@@ -174,6 +200,7 @@ pub(crate) async fn rolled_days_back(
         .await?
         .rows
         .iter()
+        .filter(|r| int(r, "carried") == int(r, "n"))
         .filter(|r| match version {
             None => int(r, "versioned") == 0,
             Some(v) => int(r, "versioned") == int(r, "n") && int(r, "lo") == v && int(r, "hi") == v,
@@ -211,6 +238,43 @@ pub(crate) async fn with_interactions(
         .filter_map(|r| NaiveDate::parse_from_str(&text(r, "date")?, "%Y-%m-%d").ok())
         .collect();
     Ok(days.iter().copied().filter(|d| full.contains(d)).collect())
+}
+
+/// The closed days of the last `back` days that `person_day` gives for who
+/// was there and who did something, whatever the map each was rolled up with
+/// (D-328). A day rolled up before the interaction columns existed is read
+/// from its events, unless they are gone: its rows then still say who was
+/// there.
+pub(crate) async fn days_of_any_map(
+    q: &QueryEngine,
+    project: &str,
+    now: DateTime<Utc>,
+    back: i64,
+) -> Result<Vec<NaiveDate>> {
+    let last = openlens_query::last_closed(now);
+    let since = (now - Duration::days(back)).date_naive();
+    let sql = format!(
+        "SELECT date, count(*) AS n, count(interactions) AS counted FROM person_day \
+         WHERE date > '{since}' AND date <= '{last}' GROUP BY date"
+    );
+    let (mut days, mut older) = (Vec::new(), Vec::new());
+    for r in &q.sql(project, &sql).await?.rows {
+        let day = text(r, "date").and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok());
+        let Some(day) = day.filter(|d| *d > since && *d <= last) else {
+            continue;
+        };
+        if int(r, "counted") == int(r, "n") {
+            days.push(day);
+        } else {
+            older.push(day);
+        }
+    }
+    if let (Some(first), Some(last)) = (older.iter().min(), older.iter().max()) {
+        let gone = q.days_without_events(project, *first, *last).await?;
+        days.extend(older.iter().filter(|d| gone.contains(d)));
+    }
+    days.sort_unstable();
+    Ok(days)
 }
 
 /// How a window of `days` days at `now`, with the filters `f`, splits

@@ -40,6 +40,7 @@ mod cookieless;
 mod csrf;
 mod delivery;
 mod digest;
+mod documents;
 mod environments;
 mod errpages;
 mod explore;
@@ -70,6 +71,7 @@ mod openapi;
 mod orders;
 mod otlp;
 mod password;
+mod population;
 mod portfolio;
 mod privacy;
 mod probes;
@@ -84,6 +86,7 @@ mod rollup_write;
 mod rounds;
 mod routes_api;
 mod s3;
+mod s3_asked;
 mod scopes;
 mod sdk_bundles;
 pub mod secrets;
@@ -157,6 +160,17 @@ pub struct AppState {
     pub caches: Arc<cache::Caches>,
 }
 
+impl AppState {
+    /// This state, for work that no page waits for: its queries always leave
+    /// a slot to the pages (D-310).
+    pub(crate) fn behind_pages(&self) -> Self {
+        Self {
+            query: self.query.behind_pages(),
+            ..self.clone()
+        }
+    }
+}
+
 /// How the server reads the free space of its data volume.
 pub type DiskSpace = fn(&std::path::Path) -> Option<(u64, u64)>;
 
@@ -178,6 +192,7 @@ pub fn router(state: AppState) -> Router {
     openlens_ui::set_signed_source(web::current_signed);
     openlens_ui::set_name_source(web::current_name);
     openlens_ui::set_icon_source(icon::current_has_icon);
+    openlens_ui::set_population_source(population::current_words);
     let capture = Router::new()
         .route("/capture", post(capture::capture))
         .route("/e", post(capture::capture))
@@ -229,9 +244,11 @@ pub fn router(state: AppState) -> Router {
         .merge(alert_rules_page::routes())
         .merge(learnings::routes())
         .merge(capacity::routes())
+        .merge(s3_asked::routes())
         .merge(portfolio::routes())
         .merge(setup::routes())
         .merge(approvals::routes())
+        .merge(documents::routes())
         .merge(mcp_http::routes())
         .merge(feedback::routes())
         .merge(findings::routes())
@@ -240,6 +257,12 @@ pub fn router(state: AppState) -> Router {
         // What the framework refuses under /api answers JSON too (#1188),
         // before it is compressed.
         .layer(axum::middleware::from_fn(errpages::refusals))
+        // Whom the numbers of people stand for, inside the compression too
+        // (D-322).
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            population::layer,
+        ))
         // Pages, the API, the scripts and the assets go out gzip or Brotli
         // compressed when the client asks (#674). The ingestion routes are
         // merged after this layer, so their responses stay as they were.
@@ -353,18 +376,22 @@ type Job = fn(AppState) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()
 
 /// One task per periodic job (#311), each on its own interval, so a slow
 /// one (an SMTP server that hangs, a long backup) never holds up the
-/// flush: events still reach Parquet every few seconds. Backups, the S3
-/// copy and compaction take turns on one lock, as they did in one loop.
+/// flush: events still reach Parquet every few seconds. Backups and
+/// compaction take turns on one lock. So do backups and the S3 copy, on
+/// another: a transfer can last hours, and compaction does not wait for it
+/// (D-306).
 async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
     use rounds::caught;
     use tokio::time::{MissedTickBehavior, interval_at};
-    // A board that a job asks for is nobody looking at it (D-264).
+    // A board that a job asks for is nobody looking at it (D-264), and no
+    // page waits for the queries of a job (D-310).
     let state = AppState {
         boards: state.boards.for_jobs(),
-        ..state
+        ..state.behind_pages()
     };
     tokio::spawn(update::update_check());
     let heavy = Arc::new(tokio::sync::Mutex::new(()));
+    let copies = Arc::new(tokio::sync::Mutex::new(()));
     // Identity tables filled from the files once, after an upgrade (#450).
     let backfill = tokio::spawn(identity::backfill_all(state.clone()));
     // Set once the first compaction and rollup pass are done: the default
@@ -427,7 +454,7 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
         }
     });
     // S3 copy: 5 minutes after start, then hourly.
-    let (st, lock) = (state.clone(), heavy.clone());
+    let (st, lock) = (state.clone(), copies.clone());
     let mut t = every(Duration::from_secs(300), Duration::from_secs(3600));
     tokio::spawn(async move {
         loop {
@@ -459,12 +486,13 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
         }
     });
     // Backups: checked every minute against the plan.
-    let (st, lock) = (state.clone(), heavy);
+    let st = state.clone();
     let mut t = every(Duration::from_secs(60), Duration::from_secs(60));
     tokio::spawn(async move {
         loop {
             t.tick().await;
-            let _turn = lock.lock().await;
+            // In this order: compaction does not wait for the S3 copy.
+            let (_no_copy, _turn) = (copies.lock().await, heavy.lock().await);
             caught("backup", backups::tick(&st)).await;
         }
     });
@@ -557,8 +585,9 @@ fn write_out(
     let (written, done) = pending.write();
     let n = written.count();
     if n > 0 {
-        state.metrics.flushed(n, started.elapsed().as_millis());
-        tracing::debug!(n, "flushed events to parquet");
+        let ms = started.elapsed().as_millis();
+        state.metrics.flushed(n, ms);
+        tracing::debug!(n, ms, "flushed events to parquet");
         landed(state, &written);
     }
     let Err(err) = done else {

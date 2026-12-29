@@ -43,7 +43,7 @@ export interface Bridge {
   key: string;
   /** Current session and person, read at every event. */
   ids(): { sid: string; uid: string };
-  /** False once consent is withdrawn. */
+  /** False once consent is withdrawn, and in the anonymous mode (D-295). */
   allowed(): boolean;
   /** The page's own `fetch`, before the SDK wrapped it: the recorder's
    * requests stay out of the host app's error monitoring (#433). */
@@ -145,7 +145,10 @@ export function start(b: Bridge, rr: Recorder = record): void {
   const upload = (body: string, left: number, unloading: boolean, then?: () => void) => {
     const post = b.fetch ?? fetch;
     const keepalive = unloading && body.length < 60_000;
-    const go = (payload: BodyInit) =>
+    // Compressing takes a moment: the person may have said no meanwhile, or
+    // chosen the anonymous mode (D-295).
+    const go = async (payload: BodyInit) =>
+      b.allowed() &&
       post(url, { method: "POST", body: payload, keepalive, headers: { "content-type": "text/plain" } }).then(
         // The same answers as the events' queue: a chunk that is refused
         // (too large, not valid) would be refused again.

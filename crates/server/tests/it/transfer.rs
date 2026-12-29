@@ -136,6 +136,41 @@ async fn a_line_without_a_time_that_can_be_read_is_refused() {
     assert_eq!(count(&h, "default").await, 2);
 }
 
+/// A time in the future is refused too, with its reason: kept, it would be
+/// something that happened today. A clock may be a little ahead.
+#[tokio::test]
+async fn a_line_from_the_future_is_refused() {
+    let h = harness();
+    let hours = |n: i64| chrono::Utc::now() + chrono::Duration::hours(n);
+    let person = |id: &str, field: &str, at: chrono::DateTime<chrono::Utc>| {
+        let mut line = serde_json::json!({ "type": "person", "id": id });
+        line[field] = at.to_rfc3339().into();
+        line
+    };
+    let lines = [
+        saved("u1", hours(24)),
+        person("u2", "created_at", hours(24 * 365)),
+        person("u3", "last_seen_at", hours(24)),
+        saved("u4", hours(0) + chrono::Duration::minutes(30)),
+    ];
+    let body: Vec<String> = lines.iter().map(ToString::to_string).collect();
+    let (status, v) = import(&h, "default", body.join("\n")).await;
+    assert_eq!(status, StatusCode::OK);
+    let refused = v["rejected"].as_array().unwrap();
+    let numbers: Vec<_> = refused.iter().map(|r| r["line"].as_i64()).collect();
+    assert_eq!(numbers, [Some(1), Some(2), Some(3)], "{v}");
+    assert!(
+        refused
+            .iter()
+            .all(|r| r["reason"].as_str().unwrap().contains("future")),
+        "{v}"
+    );
+    assert_eq!(v["accepted_events"], 1, "{v}");
+    assert_eq!(v["persons"], 0, "{v}");
+    assert_eq!(count(&h, "default").await, 1);
+    assert!(h.state.meta.person("default", "u2").unwrap().is_none());
+}
+
 /// A day exported from one server and imported on another keeps its pages,
 /// its people and its properties.
 #[tokio::test]
@@ -221,6 +256,73 @@ async fn an_imported_event_keeps_its_uuid_in_each_project() {
     assert_eq!(r.rows[0]["uuid"], uuid);
 }
 
+/// An import keeps no role, account or plan beside a daily id, as capture
+/// (D-295).
+#[tokio::test]
+async fn an_imported_daily_id_has_no_role_account_or_plan_beside_it() {
+    let h = harness();
+    let line = |who: &str| {
+        let mut e = saved(who, days_ago(3));
+        e["properties"] =
+            serde_json::json!({ "$role": "owner", "$account": "acme", "$plan": "pro" });
+        e.to_string()
+    };
+    let body = [line(&format!("cku_{:020x}", 7)), line("ana")].join("\n");
+    assert_eq!(import(&h, "default", body).await.0, StatusCode::OK);
+    assert_eq!(count(&h, "default").await, 2);
+    for column in ["role", "account", "plan"] {
+        let sql = format!("SELECT distinct_id FROM raw_events WHERE {column} IS NOT NULL");
+        let r = h.state.query.sql("default", &sql).await.unwrap();
+        let who: Vec<_> = r.rows.iter().map(|row| &row["distinct_id"]).collect();
+        assert_eq!(who, ["ana"], "{column}");
+    }
+}
+
+/// The people of an anonymous app that moved here are counted from the day
+/// of their first event, not from the day of the import: the average of a
+/// month is not the sum of its days (D-322).
+#[tokio::test]
+async fn imported_anonymous_people_are_counted_from_their_first_day() {
+    let h = harness();
+    openlens_server::identity::backfill(&h.state, "default")
+        .await
+        .unwrap();
+    let now = chrono::Utc::now();
+    let at = |days: i64| now - chrono::Duration::days(days);
+    // Somebody new each day, as the ids of a day are.
+    let file = |days: std::ops::Range<i64>| {
+        let line = |n: i64| saved(&format!("cku_{n:020x}"), at(n)).to_string();
+        days.map(line).collect::<Vec<_>>().join("\n")
+    };
+    let since = || h.state.meta.anonymous_users_since("default").unwrap();
+    // The last ten days, then the ten before, then a day in between.
+    for (days, first) in [(0..10, 9), (10..20, 19), (25..26, 25), (20..21, 25)] {
+        let (status, v) = import(&h, "default", file(days)).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!(since(), Some(at(first).timestamp()));
+        let r = get(&h, "/api/projects/default/board", None, true).await;
+        let board: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+        assert_eq!(board["users"]["mau"], 1, "{}", board["users"]);
+    }
+}
+
+#[tokio::test]
+async fn an_import_is_refused_on_a_nearly_full_disk_as_captures_are() {
+    let mut h = harness();
+    let room = h.state.disk_space;
+    h.state.disk_space = |_| Some((1, 100));
+    let body = saved("ana", days_ago(9)).to_string();
+    let (status, _) = import(&h, "default", body.clone()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    // Taken once there is room.
+    h.state.disk_space = room;
+    let (status, v) = import(&h, "default", body).await;
+    assert_eq!(
+        (status, v["accepted_events"].as_i64()),
+        (StatusCode::OK, Some(1))
+    );
+}
+
 #[tokio::test]
 async fn an_import_does_not_bring_back_an_erased_person() {
     let h = harness();
@@ -237,6 +339,35 @@ async fn an_import_does_not_bring_back_an_erased_person() {
     assert_eq!(v["rejected"].as_array().unwrap().len(), 2, "{v}");
     assert!(h.state.meta.person("default", "ana").unwrap().is_none());
     assert_eq!(count(&h, "default").await, 1);
+}
+
+/// The events of someone measured anonymously are imported, and nobody is
+/// kept under the id of a day.
+#[tokio::test]
+async fn an_id_of_one_day_is_not_imported_as_a_person() {
+    let h = harness();
+    let ids = ["ck_", "cku_"].map(|kind| format!("{kind}0123456789abcdef0123"));
+    let [visitor, user] = ids.each_ref();
+    let person = |id: &str| serde_json::json!({ "type": "person", "id": id, "role": "nurse" });
+    let body = format!(
+        "{}\n{}\n{}\n{}",
+        person(visitor),
+        person(user),
+        person("cku_17"),
+        saved(user, days_ago(9))
+    );
+    let (status, v) = import(&h, "default", body).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v["persons"], 1, "{v}");
+    assert_eq!(v["accepted_events"], 1, "{v}");
+    let refused = v["rejected"].as_array().unwrap();
+    assert_eq!(refused.len(), 2, "{v}");
+    assert!(refused[0]["reason"].as_str().unwrap().contains("one day"));
+    for id in &ids {
+        assert!(h.state.meta.person("default", id).unwrap().is_none());
+    }
+    let app = h.state.meta.person("default", "cku_17").unwrap();
+    assert_eq!(app.unwrap().role.as_deref(), Some("nurse"));
 }
 
 #[tokio::test]

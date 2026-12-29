@@ -34,7 +34,7 @@ pub fn new_release(q: &QueryEngine, project: &str) {
 }
 
 /// How long a number whose queries ran for `took` is kept.
-fn keep(took: Duration) -> Duration {
+pub(crate) fn keep(took: Duration) -> Duration {
     let keep = took.saturating_mul(TIMES);
     if keep <= LANDS {
         Duration::ZERO

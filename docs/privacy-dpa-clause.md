@@ -5,7 +5,7 @@
 1. **Subject and duration.** The Provider hosts and operates an OpenLens instance for the Customer's product analytics for the duration of the contract.
 2. **Nature and purpose.** Storing and processing the analytics events the Customer's applications send, and showing them to the Customer's users in the dashboard, only to measure and improve those applications.
 3. **Data and people.** The data listed in the Customer's record of processing (see [the template](privacy-record-of-processing.md)), about the visitors and users of the Customer's applications.
-4. **Instructions.** The Provider processes the data only on the Customer's documented instructions, including the profile chosen in [privacy.md](privacy.md#three-profiles) and the optional features turned on (Ask, the S3 copy, the digest, alerts).
+4. **Instructions.** The Provider processes the data only on the Customer's documented instructions, including the profile chosen in [privacy.md](privacy.md#profiles) and the optional features turned on (Ask, the S3 copy, the digest, alerts).
 5. **Confidentiality.** People who can reach the instance or its backups are bound to confidentiality.
 6. **Security.** HTTPS, signed sessions and roles, sealed secrets, the audit log, backups and their tests; the Provider keeps the instance on a supported release (latest minor, [SECURITY.md](../SECURITY.md)).
 7. **Sub-processors.** The Provider lists its hosting, storage and (if Ask is on) model providers, and tells the Customer before adding or changing one.

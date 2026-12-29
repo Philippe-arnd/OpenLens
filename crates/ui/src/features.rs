@@ -215,6 +215,7 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
                     }
                     (crate::cost::unavailable_note(&h.unavailable_days))
                     @for x in &h.partial { p.muted.small { (ticks(x)) "." } }
+                    @for x in &h.unread { p.muted.small { (x.words()) "." } }
                     div.next {
                         (icon("idea"))
                         div {
@@ -273,7 +274,7 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
                         th scope="row" { code { (r.from) } }
                         td { code { (r.to) } }
                         td.num { (compact(r.from_users)) }
-                        td.num { strong { (ranged(r.reached as f64 / r.from_users.max(1) as f64, r.reached_rate_range)) } }
+                        td.num { strong { (ranged(r.reached_rate.unwrap_or(0.0), r.reached_rate_range)) } }
                         td.num { (compact(r.skipped)) }
                     }
                 } },
@@ -375,11 +376,11 @@ pub(crate) fn role_matrix(
         .filter_map(|r| Some((r.role.as_deref()?, r.users)))
         .filter(|(_, n)| *n > 0)
         .collect();
-    let cell = |role: &str, feat: &str| {
-        x.cells
+    let share_of = |role: &str, feat: &str| {
+        x.shares
             .iter()
             .find(|(r, f, _)| r == role && f == feat)
-            .map_or(0, |c| c.2)
+            .map_or(0.0, |c| c.2)
     };
     html! {
         section.card.wide aria-labelledby="who-h" {
@@ -394,8 +395,8 @@ pub(crate) fn role_matrix(
                         tbody { @for f in &m.features {
                             tr {
                                 th scope="row" { a href={ "/p/" (pid) "/features/" (url_enc(&f.key)) } { (f.name) } }
-                                @for (r, n) in &roles {
-                                    @let share = cell(r, &f.key) as f64 / (*n).max(1) as f64;
+                                @for (r, _) in &roles {
+                                    @let share = share_of(r, &f.key);
                                     td.c title={ (pct(share)) " of " (r) " users used " (f.name) } {
                                         span class={ "hc p" (crate::board::tenth(share)) } { @if share > 0.0 { (pct(share)) } @else { "—" } }
                                     }

@@ -37,6 +37,21 @@ fn not_found() -> Response {
     )
 }
 
+/// Why a decision was not taken, with the way back to the list: it may have
+/// changed since the person read it (D-325).
+fn undecided(id: &str, title: &str, e: &Error) -> Response {
+    if matches!(e, Error::NotFound) {
+        return not_found();
+    }
+    let body = maud::html! {
+        (e.to_string()) " " a href={ "/p/" (id) "/actions" } { "Back to Next actions" }
+    };
+    html_page(
+        StatusCode::BAD_REQUEST,
+        openlens_ui::message_html(title, body),
+    )
+}
+
 /// `GET /p/{id}/actions`: the decisions waiting, then the others.
 pub(crate) async fn page(
     crate::access::Signed(v): crate::access::Signed,
@@ -58,10 +73,11 @@ pub(crate) async fn page(
             StatusCode::OK,
             openlens_ui::next_actions(&info(&p), &out, v.admin, &orders),
         ),
-        Err(e) => html_page(
-            StatusCode::SERVICE_UNAVAILABLE,
-            openlens_ui::message("Next actions are not available now", &e.to_string()),
-        ),
+        Err(e) => {
+            let title = "Next actions are not available now";
+            let page = (StatusCode::SERVICE_UNAVAILABLE, title);
+            crate::documents::failed_page(&state, &p.id, page, &e)
+        }
     }
 }
 
@@ -76,18 +92,14 @@ pub(crate) async fn approve(
 ) -> Response {
     let prediction = match f.prediction() {
         Ok(p) => p,
-        Err(e) => {
-            return html_page(
-                StatusCode::BAD_REQUEST,
-                openlens_ui::message("Can't approve it", &e.to_string()),
-            );
-        }
+        Err(e) => return undecided(&id, "Can't approve it", &e),
     };
     let input = ApproveInput {
         project: id.clone(),
         id: action,
         host: crate::public_url(&headers),
         prediction,
+        seen: Some(f.seen),
     };
     match cmd::Approve::run(&state, &Caller::default(), input).await {
         Ok(a) => {
@@ -100,11 +112,7 @@ pub(crate) async fn approve(
             );
             Redirect::to(&format!("/p/{id}/actions")).into_response()
         }
-        Err(Error::NotFound) => not_found(),
-        Err(e) => html_page(
-            StatusCode::BAD_REQUEST,
-            openlens_ui::message("Can't approve it", &e.to_string()),
-        ),
+        Err(e) => undecided(&id, "Can't approve it", &e),
     }
 }
 
@@ -112,6 +120,8 @@ pub(crate) async fn approve(
 pub(crate) struct AskForm {
     #[serde(default)]
     note: String,
+    #[serde(default)]
+    seen: String,
 }
 
 /// `POST /p/{id}/actions/{action}/ask` (admins): ask the agent for more
@@ -127,6 +137,7 @@ pub(crate) async fn ask_more(
         project: id.clone(),
         id: action,
         note: f.note,
+        seen: Some(f.seen),
     };
     match cmd::AskMore::run(&state, &Caller::default(), input).await {
         Ok(a) => {
@@ -135,11 +146,7 @@ pub(crate) async fn ask_more(
             crate::privacy::audit(&state, &headers, Some(&id), "action.ask_more", &detail);
             Redirect::to(&format!("/p/{id}/actions")).into_response()
         }
-        Err(Error::NotFound) => not_found(),
-        Err(e) => html_page(
-            StatusCode::BAD_REQUEST,
-            openlens_ui::message("Can't ask for more", &e.to_string()),
-        ),
+        Err(e) => undecided(&id, "Can't ask for more", &e),
     }
 }
 
@@ -147,6 +154,8 @@ pub(crate) async fn ask_more(
 pub(crate) struct DismissForm {
     #[serde(default)]
     reason: String,
+    #[serde(default)]
+    seen: String,
 }
 
 /// `POST /p/{id}/actions/{action}/dismiss` (admins): hide it for 30 days.
@@ -161,6 +170,7 @@ pub(crate) async fn dismiss(
         project: id.clone(),
         id: action,
         reason: f.reason,
+        seen: Some(f.seen),
     };
     match cmd::Dismiss::run(&state, &Caller::default(), input).await {
         Ok(a) => {
@@ -169,11 +179,7 @@ pub(crate) async fn dismiss(
             crate::privacy::audit(&state, &headers, Some(&id), "action.dismiss", &detail);
             Redirect::to(&format!("/p/{id}/actions")).into_response()
         }
-        Err(Error::NotFound) => not_found(),
-        Err(e) => html_page(
-            StatusCode::BAD_REQUEST,
-            openlens_ui::message("Can't dismiss it", &e.to_string()),
-        ),
+        Err(e) => undecided(&id, "Can't dismiss it", &e),
     }
 }
 

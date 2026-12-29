@@ -26,25 +26,25 @@ async fn cookieless_visitors_get_a_daily_id_and_no_durable_link() {
                 .status()
         }
     };
-    assert_eq!(
-        send(serde_json::json!([{"event": "$pageview", "distinct_id": "$cookieless", "session_id": "$cookieless", "properties": {"$pathname": "/"}}])).await,
-        StatusCode::OK
-    );
-    assert_eq!(
-        send(serde_json::json!([
-            {"event": "$pageview", "distinct_id": "$cookieless", "session_id": "$cookieless", "properties": {"$pathname": "/b"}},
-            {"event": "$identify", "distinct_id": "ana", "session_id": "$cookieless", "properties": {"$anon_distinct_id": "$cookieless"}}
-        ]))
-        .await,
-        StatusCode::OK
-    );
+    let view = |who: &str, page: &str| serde_json::json!({"event": "$pageview", "distinct_id": who, "session_id": "$cookieless", "properties": {"$pathname": page}});
+    let login = serde_json::json!({"event": "$identify", "distinct_id": "ana", "session_id": "$cookieless", "properties": {"$anon_distinct_id": "$cookieless"}});
+    for batch in [
+        // A visitor, then the page that says who is signed in.
+        serde_json::json!([view("$cookieless", "/")]),
+        serde_json::json!([view("$cookieless", "/b"), login, view("ana", "/c")]),
+        // She goes on, then signs out.
+        serde_json::json!([view("ana", "/d")]),
+        serde_json::json!([view("$cookieless", "/bye")]),
+    ] {
+        assert_eq!(send(batch).await, StatusCode::OK);
+    }
     openlens_server::flush_now(&h.state).unwrap();
     let r = h
         .state
         .query
         .sql(
             "default",
-            "SELECT distinct_id, session_id, properties FROM raw_events ORDER BY timestamp",
+            "SELECT distinct_id, session_id, path, properties FROM raw_events ORDER BY timestamp",
         )
         .await
         .unwrap();
@@ -53,23 +53,29 @@ async fn cookieless_visitors_get_a_daily_id_and_no_durable_link() {
         !all.contains("$cookieless") && !all.contains("198.51.100.23"),
         "{all}"
     );
-    let ids: std::collections::HashSet<&str> = r
-        .rows
-        .iter()
-        .filter(|x| x["distinct_id"] != "ana")
-        .filter_map(|x| x["distinct_id"].as_str())
-        .collect();
-    assert_eq!(ids.len(), 1, "one visitor for the day: {ids:?}");
-    let sessions: std::collections::HashSet<&str> = r
-        .rows
-        .iter()
-        .filter_map(|x| x["session_id"].as_str())
-        .collect();
-    assert_eq!(sessions.len(), 1, "one session while active");
     assert!(
         !all.contains("anon_distinct_id"),
         "the daily id is never linked to the login"
     );
+    let different = |rows: &[&serde_json::Map<String, serde_json::Value>], column: &str| {
+        rows.iter()
+            .filter_map(|x| x[column].as_str().map(str::to_owned))
+            .collect::<std::collections::BTreeSet<String>>()
+    };
+    let (hers, visitor): (Vec<_>, Vec<_>) = r.rows.iter().partition(|x| x["distinct_id"] == "ana");
+    assert_eq!((hers.len(), visitor.len()), (4, 2), "{all}");
+    let paths = different(&visitor, "path");
+    assert!(paths.contains("/") && paths.contains("/bye"), "{all}");
+    let ids = different(&visitor, "distinct_id");
+    assert_eq!(ids.len(), 1, "one visitor for the day: {ids:?}");
+    // One session each while active, and none that is of both: it would say
+    // which visitor she was.
+    let (mine, theirs) = (
+        different(&hers, "session_id"),
+        different(&visitor, "session_id"),
+    );
+    assert_eq!((mine.len(), theirs.len()), (1, 1), "{all}");
+    assert!(mine.is_disjoint(&theirs), "{all}");
 }
 
 #[tokio::test]
@@ -143,7 +149,8 @@ async fn quiet_hours_hold_non_urgent_alerts_and_down_shows_on_the_board() {
     let h = harness();
     let owner = login_cookie(&h).await;
     let now = chrono::Utc::now().hour();
-    let (a, b) = (now, (now + 1) % 24);
+    // Two hours: the next one may start while the test runs.
+    let (a, b) = (now, (now + 2) % 24);
     assert_eq!(
         post_form(
             &h,

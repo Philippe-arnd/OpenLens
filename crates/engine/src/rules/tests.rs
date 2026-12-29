@@ -332,6 +332,34 @@ fn a_change_is_measured_against_the_period_named() {
     assert_eq!(base.unwrap().to, at("2026-03-23T11:00:00Z"));
 }
 
+/// With anonymous users, the numbers of people are averages that are not
+/// rounded: a change is made from them as they are, and a level is compared
+/// with the whole people shown.
+#[test]
+fn an_average_of_people_is_rounded_after_its_change() {
+    let of = |people: f64| Got {
+        value: Some(people / 7.0),
+        sample: 1,
+        ..Got::default()
+    };
+    let rises = Rule {
+        condition: Condition::Rises,
+        ..above(Measure::ActiveUsers, 50.0, 0)
+    };
+    let c = judge(&rises, &of(11.0), Some(&of(10.0)));
+    assert_eq!(c.outcome, Outcome::Ok, "{c:?}");
+    assert_eq!((c.value, c.base), (Some(2.0), Some(1.0)));
+    assert!(c.text.starts_with("2 now, 1 before (+10%)"), "{}", c.text);
+    let c = judge(&rises, &of(16.0), Some(&of(10.0)));
+    assert_eq!(c.outcome, Outcome::Firing, "{c:?}");
+    // 11 people over 7 days are shown as 2: "above 2" does not hold.
+    let more_than_two = above(Measure::ActiveUsers, 2.0, 0);
+    assert_eq!(judge(&more_than_two, &of(11.0), None).outcome, Outcome::Ok);
+    let more_than_one = above(Measure::ActiveUsers, 1.0, 0);
+    let c = judge(&more_than_one, &of(10.0), None);
+    assert_eq!((c.outcome, c.text.as_str()), (Outcome::Ok, "1"));
+}
+
 #[test]
 fn a_window_starts_with_the_hours() {
     let r = Rule {

@@ -12,13 +12,17 @@ use super::*;
 struct Model {
     base: String,
     asked: Arc<AtomicUsize>,
+    /// The last question it got, as sent.
+    last: Arc<Mutex<String>>,
     go: Arc<Semaphore>,
 }
 
 async fn model(answers: Vec<(StatusCode, serde_json::Value)>) -> Model {
     let (asked, go) = (Arc::new(AtomicUsize::new(0)), Arc::new(Semaphore::new(0)));
-    let (count, gate) = (asked.clone(), go.clone());
-    let answer = move |_: axum::body::Bytes| {
+    let last = Arc::new(Mutex::new(String::new()));
+    let (count, gate, got) = (asked.clone(), go.clone(), last.clone());
+    let answer = move |body: axum::body::Bytes| {
+        *got.lock().unwrap() = String::from_utf8_lossy(&body).into_owned();
         let n = count.fetch_add(1, Ordering::SeqCst);
         let (status, said) = answers[n].clone();
         let gate = gate.clone();
@@ -31,7 +35,12 @@ async fn model(answers: Vec<(StatusCode, serde_json::Value)>) -> Model {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1", l.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
-    Model { base, asked, go }
+    Model {
+        base,
+        asked,
+        last,
+        go,
+    }
 }
 
 fn says(text: &str, tokens: i64) -> (StatusCode, serde_json::Value) {
@@ -119,5 +128,31 @@ async fn each_call_of_a_question_is_counted_once_even_when_the_next_one_fails() 
         let said = log.iter().find(|e| e.3 == "ask.question");
         let whole = (s == StatusCode::SEE_OTHER).then(|| format!("{total} tokens"));
         assert_eq!(said.map(|e| e.4.clone()), whole);
+    }
+}
+
+/// With anonymous users, the model is told how to count people over several
+/// days as the board does (D-322); without them, nothing about it.
+#[tokio::test]
+async fn the_model_knows_that_an_anonymous_user_has_a_key_for_each_day() {
+    for (id, told) in [("$cookieless", false), ("$cookieless_user", true)] {
+        let h = harness();
+        openlens_server::identity::backfill(&h.state, "default")
+            .await
+            .unwrap();
+        let view = serde_json::json!({"event": "$pageview", "distinct_id": id,
+            "session_id": "$cookieless", "properties": {"$pathname": "/"}});
+        let body = serde_json::json!({ "key": h.key, "batch": [view] }).to_string();
+        let (s, v) = post(&h, "/capture", body.into_bytes(), false).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        openlens_server::flush_now(&h.state).unwrap();
+        let m = model(vec![says("Ten.", 12)]).await;
+        m.go.add_permits(1);
+        let owner = ask_with(&h, &m).await;
+        let s = post_form(&h, "/p/default/ask", &owner, QUESTION).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let asked = m.last.lock().unwrap().clone();
+        assert!(asked.contains("MAU 1"), "{asked}");
+        assert_eq!(asked.contains("another user_key every UTC day"), told);
     }
 }

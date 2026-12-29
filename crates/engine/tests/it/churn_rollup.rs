@@ -32,6 +32,16 @@ async fn line_and_page(q: &QueryEngine) -> (Line, Line) {
 /// A copy of the data under `from` with every closed day rolled up (no
 /// map), as the server's background pass leaves it, and those days.
 pub(super) async fn rolled_copy(from: &Path) -> (tempfile::TempDir, Vec<chrono::NaiveDate>) {
+    rolled_with(from, None, &DayFeatures::default()).await
+}
+
+/// [`rolled_copy`] with the tables `wanted` alone (all of them when none), and
+/// the features that `features` resolves.
+pub(super) async fn rolled_with(
+    from: &Path,
+    wanted: Option<&[&str]>,
+    features: &DayFeatures,
+) -> (tempfile::TempDir, Vec<chrono::NaiveDate>) {
     let to = tempfile::tempdir().unwrap();
     copy(from, to.path());
     let q = QueryEngine::new(to.path(), Limits::default());
@@ -39,11 +49,17 @@ pub(super) async fn rolled_copy(from: &Path) -> (tempfile::TempDir, Vec<chrono::
     assert!(!days.is_empty(), "the seed has closed days");
     for d in &days {
         let label = d.format("%Y-%m-%d").to_string();
-        let batches = q
-            .rollup_day("p", &label, None, &DayFeatures::default())
-            .await
-            .unwrap();
-        assert!(rollup::write(to.path(), "p", *d, rollup::generation(), &batches).unwrap());
+        let batches = q.rollup_day("p", &label, wanted, features).await.unwrap();
+        assert!(
+            rollup::write(
+                to.path(),
+                "p",
+                *d,
+                rollup::erasures(to.path(), "p"),
+                &batches
+            )
+            .unwrap()
+        );
     }
     (to, days)
 }
@@ -59,7 +75,7 @@ pub(super) fn drop_events(root: &Path, days: &[chrono::NaiveDate]) {
 
 /// Rewrite every `person_day` file without the interaction columns, as
 /// written before #937.
-fn strip_interactions(root: &Path) {
+pub(super) fn strip_interactions(root: &Path) {
     use parquet::arrow::{ArrowWriter, arrow_reader::ParquetRecordBatchReaderBuilder};
     let dir = rollup::rollups_dir(root, "p").unwrap();
     for e in std::fs::read_dir(dir).unwrap() {

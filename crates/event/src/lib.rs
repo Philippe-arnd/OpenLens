@@ -8,15 +8,20 @@
 //!
 //! Layer: L0 (see `docs/architecture.md`).
 
+use std::borrow::Cow;
+
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+pub mod address;
 pub mod ai;
+pub mod daily_id;
 pub mod facts;
 pub mod feedback;
 pub mod invite;
 pub mod mood;
+pub mod route_label;
 pub mod search;
 pub mod secrets;
 pub mod vital;
@@ -485,6 +490,10 @@ fn normalize_event(
     if invite::is_invite(name) {
         invite::clean(&mut props);
     }
+    // The label of a request is a word of the app, not a person (#1239).
+    if name == names::REQUEST_STATS {
+        route_label::clean(&mut props);
+    }
     let url = take_cleaned(&mut props, "$current_url", clean_url)?;
     let path = take_cleaned(&mut props, "$pathname", clean_path)?;
     let feature = take_dim(&mut props, "$feature")?;
@@ -502,8 +511,20 @@ fn normalize_event(
     {
         *p = clean_path(p);
     }
-    // What an error quotes may hold a secret (#1161, D-189).
+    // Where a link leads: a page, without its query string.
+    if name == names::CLICK {
+        clean_link(&mut props);
+    }
+    // What an error quotes may hold a secret (#1161, D-189), and the
+    // address of a page with its query string.
     if name == names::ERROR {
+        for key in ["$message", "$source", "$stack"] {
+            if let Some(Value::String(text)) = props.get_mut(key)
+                && let Cow::Owned(cut) = address::without_queries(text)
+            {
+                *text = cut;
+            }
+        }
         secrets::mask_properties(&mut props);
     }
 
@@ -576,13 +597,14 @@ fn clean_opt(
 /// Query parameters kept in a stored page URL: campaign tags only.
 const KEPT_PARAMS: [&str; 2] = ["ref", "gclid"];
 
-/// A page URL as stored: no fragment, and no query parameter except
-/// campaign tags (`utm_*`, `ref`, `gclid`). Query strings carry reset tokens,
-/// magic links and e-mail addresses, which are never stored (docs/privacy.md).
+/// A page URL as stored: its host first after the scheme, no fragment, and
+/// no query parameter except campaign tags (`utm_*`, `ref`, `gclid`). Query
+/// strings carry reset tokens, magic links and e-mail addresses, which are
+/// never stored (docs/privacy.md).
 pub fn clean_url(url: &str) -> String {
-    let url = url.split('#').next().unwrap_or_default();
+    let url = from_host(url.split('#').next().unwrap_or_default());
     let Some((base, query)) = url.split_once('?') else {
-        return url.to_owned();
+        return url.into_owned();
     };
     let kept: Vec<&str> = query
         .split('&')
@@ -602,10 +624,62 @@ pub fn clean_url(url: &str) -> String {
     }
 }
 
+/// `url` without what stands between its scheme and its host.
+fn from_host(url: &str) -> Cow<'_, str> {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.into();
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    match authority.rfind('@') {
+        // An address inside a path (`/go/https://…`) is not this one's.
+        Some(at) if !scheme.contains(['/', '?']) => {
+            format!("{scheme}://{}", rest.get(at + 1..).unwrap_or_default()).into()
+        }
+        _ => url.into(),
+    }
+}
+
+/// `url`, as [`clean_url`] leaves it, with `1` for the value of its click id
+/// (`gclid`): it says that an advert led there, not which click.
+#[must_use]
+pub fn without_click_id(url: &str) -> String {
+    let Some((base, query)) = url.split_once('?') else {
+        return url.to_owned();
+    };
+    let noted: Vec<&str> = query
+        .split('&')
+        .map(|kv| match kv.split_once('=') {
+            Some((key, _)) if key.eq_ignore_ascii_case("gclid") => "gclid=1",
+            _ => kv,
+        })
+        .collect();
+    format!("{base}?{}", noted.join("&"))
+}
+
 /// A page's path as stored: no query string and no fragment, like
 /// [`clean_url`].
-fn clean_path(path: &str) -> String {
+pub fn clean_path(path: &str) -> String {
     path.split(['?', '#']).next().unwrap_or_default().to_owned()
+}
+
+/// The target of a clicked link (`$href`) as stored: like [`clean_path`],
+/// and none for a link that leads to no page (`mailto:`, `tel:`), which names
+/// a person. The browser SDK does the same since 0.19.1.
+fn clean_link(props: &mut Map<String, Value>) {
+    let Some(Value::String(href)) = props.get_mut("$href") else {
+        return;
+    };
+    *href = from_host(&clean_path(href.trim())).into_owned();
+    let scheme = href
+        .split_once(':')
+        .map(|(scheme, _)| scheme)
+        .filter(|s| !s.contains('/'));
+    if href.is_empty()
+        || scheme
+            .is_some_and(|s| !s.eq_ignore_ascii_case("http") && !s.eq_ignore_ascii_case("https"))
+    {
+        props.remove("$href");
+    }
 }
 
 /// Remove a promoted dimension from the properties. Non-string scalars are

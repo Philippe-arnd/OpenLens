@@ -5,7 +5,8 @@
  * attributes: `title`, `alt` or a link's address would be recorded as they
  * are. They are rewritten here, in the full snapshots and in the changes,
  * so nothing unmasked waits in memory or leaves the page. What draws the
- * page stays, and is named below; any other attribute is masked unless it
+ * page stays, and is named below, its addresses without their query string
+ * (D-298); any other attribute is masked unless it
  * holds one short word. So are the texts rrweb misses in the changes,
  * those directly under a shadow root.
  *
@@ -50,6 +51,10 @@ interface SNode {
   textContent?: unknown;
 }
 
+/** The sources of the changes a script makes to a stylesheet: its rules, one
+ * property of a rule, the sheets of a document or a shadow root. */
+const STYLES = [8, 13, 15];
+
 /** The fields of an rrweb event read here, whatever its type. */
 export interface RecEvent {
   type: number;
@@ -60,6 +65,8 @@ interface Data {
   /** Meta: the page's address. */
   href?: unknown;
   source?: number;
+  /** Changes of a stylesheet: the element that holds it, if one does. */
+  id?: number;
   /** Full snapshot: the document. */
   node?: SNode;
   /** Changes: the nodes added, the attributes and the texts set. */
@@ -141,6 +148,48 @@ const SVG = names(
  * (`data-state="open"`): one short word, with 6 digits at most. */
 const WORD = /^(?=#?[\w.:%-]{0,40}$)(?!(?:\D*\d){7})/;
 
+/** An address, in quotes or not, without its query string (D-298). The
+ * replay page loads nothing from another site: the drawing does not need
+ * it. A `data:` address is the picture itself. */
+const bare = (address: string) => (/^["']?\s*data:/i.test(address) ? address : address.replace(/\?[^#]*?(?=["']?$|#)/, ""));
+
+/** The same for the addresses of a `srcset`, each up to a space or to the
+ * comma that ends it. */
+const bareSet = (set: string) => set.replace(/(^|\s)(?!data:)([^\s?]*)\?\S*?(?=,?(?:\s|$))/gi, "$1$2");
+
+const QUOTED = `"[^"\\\\\n]*(?:\\\\[^][^"\\\\\n]*)*"?|'[^'\\\\\n]*(?:\\\\[^][^'\\\\\n]*)*'?`;
+/** Where a style holds an address: `url(…)`, `@import "…"`. */
+const URLS = new RegExp(`(url\\(\\s*|@import\\s*(?=["']))(${QUOTED}|(?:\\\\[^]|[^\\s"')\\\\])+)`, "gi");
+const PARTS = new RegExp(`${QUOTED}|\\\\[^]|[()]`, "g");
+
+/** The same for the addresses in quotes of each `image-set("a.png" 1x, …)`,
+ * up to the parenthesis that ends it. */
+function bareSets(css: string): string {
+  let depth = 0;
+  const cut = (part: string) => {
+    if (depth && part === "(") depth++;
+    else if (depth && part === ")") depth--;
+    else if (depth && /^["']/.test(part)) return bare(part);
+    return part;
+  };
+  return css
+    .split(/(image-set\()/i)
+    .map((s, i) => {
+      if (i % 2) depth++;
+      return i % 2 || !depth ? s : s.replace(PARTS, cut);
+    })
+    .join("");
+}
+
+/** The same for the addresses in a style, or in the paint of a drawing. */
+const bareStyle = (css: string) => (css.includes("?") ? bareSets(css).replace(URLS, (_, at: string, address: string) => at + bare(address)) : css);
+
+/** The same for what an animation goes through, between `;`. */
+const bareSteps = (steps: string) => bareStyle(steps).replace(/\?[^;#]*/g, "");
+
+/** An address and its query string, in any text. */
+const QUERY = /\?[^\s"'?!)]/;
+
 /** Does this attribute stay whatever it holds? */
 function stays(name: string, tag: string, svg: boolean): boolean {
   return (HTML.has(name) && !tag.includes("-")) || (svg && SVG.has(name)) || /^(rr_|xmlns)/.test(name);
@@ -158,12 +207,14 @@ function attributes(a: Attrs, tag: string, svg: boolean, find: Find, cut: (v: st
   const sheet = () => tag === "style" || (tag === "link" && (rel(/style/) || (rel(/preload/) && of("as") === "style")));
   for (const name of Object.keys(a)) {
     const v = a[name];
-    // Removed (null), a style's changes, or rrweb's own numbers.
+    // The properties a script changed in a style.
+    if (name === "style" && v && typeof v === "object") restyle(v, cut);
+    // Removed (null), or rrweb's own numbers.
     if (typeof v !== "string" || !v) continue;
     // A gauge needs its numbers to be drawn.
     if (gauge && /^(value|min|max|low|high|optimum)$/.test(name)) continue;
     if (ANY.has(name)) {
-      a[name] = cut(v);
+      a[name] = name === "style" ? bareStyle(cut(v)) : cut(v);
     } else if (name === "srcdoc" || (tag === "object" && name === "data") || (tag === "embed" && name === "src")) {
       // A page or a document in the page. A frame is recorded like any other.
       delete a[name];
@@ -178,14 +229,25 @@ function attributes(a: Attrs, tag: string, svg: boolean, find: Find, cut: (v: st
       a[name] = pageAddress(v);
     } else if (/^(xlink:)?href$/.test(name)) {
       // A stylesheet, or a part of a drawing (`#gradient`, an icon).
-      a[name] = (svg ? tag !== "a" : sheet()) ? cut(v) : "#";
+      a[name] = (svg ? tag !== "a" : sheet()) ? bare(cut(v)) : "#";
     } else if (stays(name, tag, svg) || (name === "title" && sheet()) || (tag === "meta" && name === "content" && of("name") === "color-scheme")) {
       // The last two say which stylesheets apply together, and light or
       // dark: not texts.
-      a[name] = cut(v);
+      const to = /^(src|poster|background)$/.test(name) ? bare : /srcset$/.test(name) ? bareSet : /^(values|from|to|by)$/.test(name) ? bareSteps : bareStyle;
+      a[name] = to(cut(v));
     } else if (TEXTS.has(name) || !WORD.test(v)) {
-      a[name] = mask(v, find());
+      a[name] = QUERY.test(v) ? stars(v) : mask(v, find());
     }
+  }
+}
+
+/** Every text of a change of style: rules, properties, whole sheets. */
+function restyle(change: object, cut: (v: string) => string): void {
+  const all = change as Record<string, unknown>;
+  for (const k of Object.keys(all)) {
+    const v = all[k];
+    if (typeof v === "string") all[k] = bareStyle(cut(v));
+    else if (v && typeof v === "object") restyle(v, cut);
   }
 }
 
@@ -233,7 +295,7 @@ export function scrub(e: RecEvent, find: (id: number) => El | null | undefined, 
     for (let n = todo.pop(); n; n = todo.pop()) {
       const { id = -1, tagName } = n;
       if (n.attributes && tagName) attributes(n.attributes, tagName.toLowerCase(), !!n.isSVG, () => find(id), cut);
-      if (typeof n.textContent === "string") n.textContent = cut(n.textContent);
+      if (typeof n.textContent === "string") n.textContent = bareStyle(cut(n.textContent));
       for (const c of n.childNodes ?? []) todo.push(c);
     }
   };
@@ -248,7 +310,7 @@ export function scrub(e: RecEvent, find: (id: number) => El | null | undefined, 
     // And it masks a text by the element around it: directly under a shadow
     // root there is none.
     const text = (v: unknown, id: number | undefined) =>
-      typeof v !== "string" ? v : find(id ?? -1)?.parentElement ? cutOf(id)(v) : stars(v);
+      typeof v !== "string" ? v : find(id ?? -1)?.parentElement ? bareStyle(cutOf(id)(v)) : stars(v);
     d.adds = d.adds?.filter((x) => recorded(x.node.id));
     d.attributes = d.attributes?.filter((x) => recorded(x.id));
     d.texts = d.texts?.filter((x) => recorded(x.id));
@@ -262,6 +324,8 @@ export function scrub(e: RecEvent, find: (id: number) => El | null | undefined, 
       attributes(x.attributes, tag, tag === "svg" || !!el?.ownerSVGElement, () => el, cutOf(x.id));
     }
     for (const x of d.texts ?? []) x.value = text(x.value, x.id);
+  } else if (e.type === 3 && STYLES.includes(d.source ?? -1)) {
+    restyle(d, cutOf(d.id));
   } else if (e.type === 3 && d.source === 5) {
     // rrweb leaves the value of a checkbox or a radio button as it is.
     if (typeof d.text === "string") d.text = stars(d.text);

@@ -5,7 +5,7 @@
 # Standard library only. Events are queued and sent in batches from a
 # background thread, started by the first event of each process, and what is
 # left goes when the process ends (not after exit! or a kill); errors never
-# raise into the app (they go to on_error).
+# raise into the app (they go to on_error), except those of forget.
 #
 #   ol = OpenLens::Client.new(host: "https://lens.example.com", key: "pk_...", release: "v1.4.2")
 #   ol.identify("42", role: "owner", account: "acme")
@@ -32,6 +32,8 @@ module OpenLens
   SERVER_ID = "$server"
   # The header the browser SDK adds to its own requests: the session id.
   SESSION_HEADER = "x-openlens-session"
+  # What it says when the browser SDK measures the person anonymously (D-331).
+  ANONYMOUS = "$anonymous"
   # Variables hosts set to the deployed commit, in order of preference (#495).
   COMMIT_VARS = %w[SOURCE_COMMIT GITHUB_SHA VERCEL_GIT_COMMIT_SHA CF_PAGES_COMMIT_SHA
                    RENDER_GIT_COMMIT HEROKU_SLUG_COMMIT].freeze
@@ -45,6 +47,10 @@ module OpenLens
   # Most events and bytes in one request: the server takes 1,000 and 1 MiB.
   MAX_BATCH = 500
   MAX_BODY = 900_000
+  # How long forget sends the same call again, and how long it waits for one
+  # answer (seconds): OpenLens answers within 2 minutes.
+  FORGET_FOR = 300
+  FORGET_ANSWER = 130
   # Deepest value the server stores: 1 for a text or a number, and 1 more for
   # each list or hash around it.
   MAX_DEPTH = 10
@@ -72,7 +78,8 @@ module OpenLens
   end
 
   # trace_id of the incoming W3C traceparent (read, never written) and
-  # session_id from the browser SDK's x-openlens-session header, for
+  # session_id from the browser SDK's x-openlens-session header, or
+  # anonymous when that header says so, for
   # capture_exception. Takes plain headers or a Rack env (HTTP_TRACEPARENT).
   def self.request_context(headers)
     h = {}
@@ -84,6 +91,7 @@ module OpenLens
     end
     sid = h[SESSION_HEADER].to_s
     ctx[:session_id] = sid if sid.match?(SESSION_ID)
+    ctx[:anonymous] = true if sid == ANONYMOUS
     ctx
   end
 
@@ -150,22 +158,46 @@ module OpenLens
     JSON.generate(counted, max_nesting: 0).bytesize <= MAX_PROPERTIES
   end
 
+  # One segment of a path, with every reserved character encoded.
+  def self.segment(value)
+    URI.encode_www_form_component(text(value)).gsub("+", "%20").gsub("*", "%2A")
+  end
+
+  # What forget raises: OpenLens did not say that the person is erased. status
+  # is its answer, 0 without one; retryable: the same call may work later. Its
+  # text has neither the person's id nor the token.
+  class ForgetError < StandardError
+    attr_reader :status, :retryable
+    alias retryable? retryable
+
+    def initialize(message = nil, status: 0, retryable: false)
+      super(message)
+      @status = status
+      @retryable = retryable
+    end
+  end
+
   class Client
     # A script that ends without shutdown: the threads end with it. Runs after
     # what the app does at its own exit, since it was registered before.
     ALL = ObjectSpace::WeakMap.new
-    private_constant :ALL
+    # What a token is made of: anything else in a header is an error.
+    TOKEN = /\A[!-~]+\z/
+    private_constant :ALL, :TOKEN
     at_exit { ALL.keys.each { |client| client.send(:shutdown_at_exit) } }
 
     def initialize(host:, key:, release: nil, environment: nil, flush_at: 50,
-                   flush_interval: 5.0, timeout: 5.0, on_error: nil, token: nil, project: "default")
+                   flush_interval: 5.0, timeout: 5.0, on_error: nil, token: nil, project: "default",
+                   erase_token: nil)
       raise ArgumentError, "OpenLens: host and key are required" if host.to_s.empty? || key.to_s.empty?
 
       @host = host.to_s.chomp("/")
       @key = key
       # An API token with the `write` scope on this project, for
       # subscription only (#1102): a secret, unlike the key.
-      @token = token
+      @token = token.to_s.strip
+      # Another one, with the `erase` scope, for forget only.
+      @erase_token = erase_token.to_s.strip
       @project = project
       # An explicit release wins; else what the host exposes (#495).
       @release = release || OpenLens.detect_release(ENV)
@@ -173,12 +205,17 @@ module OpenLens
       @flush_at = flush_at
       @flush_interval = flush_interval
       @timeout = timeout
-      @on_error = on_error || ->(_e) {}
+      @on_error = on_error
       @seen_minute = -1
       @seen_errors = {}
       @lock = Mutex.new
       reset
       ALL[self] = true
+    end
+
+    # Without the tokens, nor what waits in the queue.
+    def inspect
+      "#<#{self.class.name} #{@host}>"
     end
 
     # Record an event for a user.
@@ -188,11 +225,11 @@ module OpenLens
 
     # Report a server exception. It is sent as $error with $kind "server", so
     # it is grouped and compared per release like a browser error.
-    # session_id: and trace_id: come from OpenLens.request_context(headers);
-    # route: is the route template ("/entries/:id"), never the raw URL.
-    # Never raises.
+    # session_id:, trace_id: and anonymous: (distinct_id: is then not sent)
+    # come from OpenLens.request_context(headers); route: is the route
+    # template ("/entries/:id"), never the raw URL. Never raises.
     def capture_exception(err, distinct_id: nil, session_id: nil, trace_id: nil, route: nil, method: nil,
-                          properties: {})
+                          properties: {}, anonymous: false)
       return if err.nil? || reported?(err)
 
       name = err.is_a?(Exception) ? err.class.name.to_s : "Error"
@@ -212,7 +249,7 @@ module OpenLens
       props["http.request.method"] = method.to_s.upcase[0, 10] if method
       props["trace_id"] = trace_id if trace_id.is_a?(String) && trace_id.match?(TRACE_ID) && trace_id =~ /[^0]/
       sid = session_id if session_id.is_a?(String) && session_id.match?(SESSION_ID)
-      push(distinct_id || SERVER_ID, "$error", props, sid)
+      push((distinct_id unless anonymous) || SERVER_ID, "$error", props, sid)
     rescue StandardError => e
       report(e)
     end
@@ -345,7 +382,10 @@ module OpenLens
     # billing address. False on any error, never raises.
     def subscription(account:, amount:, currency:, status:, subscription: nil, plan: nil, interval: nil,
                      seats: nil, at: nil)
-      raise ArgumentError, "OpenLens: subscription needs the client's token:" if @token.to_s.empty?
+      # Checked here: Net::HTTP says a token it cannot send in its error.
+      unless @token.match?(TOKEN)
+        raise ArgumentError, "OpenLens: subscription needs the client's token:, an API token with the `write` scope"
+      end
 
       body = { "account" => account, "subscription" => subscription, "plan" => plan, "amount" => amount,
                "currency" => currency, "interval" => interval, "status" => status, "seats" => seats,
@@ -362,6 +402,42 @@ module OpenLens
     rescue StandardError => e
       report(e)
       false
+    end
+
+    # Erase a person: what they did, their profile, their recordings, and the
+    # rest of the list in docs/privacy.md (D-300, D-301). What your team wrote
+    # about them, such as a ticket, stays.
+    # "leave": they close their account, and nothing about this id is ever kept
+    # again. "withdraw": they take back the detailed measurement, and may accept
+    # again later; change the mode in the browser first.
+    #
+    # The one call that raises: it returns true only once OpenLens says that it
+    # is done, and raises a ForgetError otherwise. It sends the same call again
+    # for up to 5 minutes, so call it from a job that can run again, not from a
+    # request.
+    def forget(who, reason = "leave")
+      who = OpenLens.text(who.to_s).gsub(/\A[[:space:]]+|[[:space:]]+\z/, "") # as the id of an event is
+      raise ForgetError, "OpenLens: forget needs the id of a person" if who.empty?
+      unless %w[leave withdraw].include?(reason.to_s)
+        raise ForgetError, 'OpenLens: forget takes the reason "leave" or "withdraw"'
+      end
+      unless @erase_token.match?(TOKEN)
+        raise ForgetError, "OpenLens: forget needs the client's erase_token:, an API token with the `erase` scope"
+      end
+
+      path = "/api/projects/#{OpenLens.segment(@project.to_s)}/people/#{OpenLens.segment(who)}/forget"
+      stop = clock + FORGET_FOR
+      pause = 1
+      loop do
+        error, after = try_forget(path, reason, (stop - clock).clamp(1, FORGET_ANSWER))
+        return true unless error
+
+        wait = [pause, after].max
+        raise error if !error.retryable || clock + wait >= stop
+
+        nap(wait)
+        pause = [2 * pause, 60].min
+      end
     end
 
     # Send queued events now, once the request being sent has ended.
@@ -411,7 +487,10 @@ module OpenLens
       thread.join(@timeout) if thread&.alive? && !thread.equal?(Thread.current)
       deliver
       left = @queue.size
-      report(RuntimeError.new("OpenLens: #{left} events not sent before the shutdown")) if left.positive? && !@failing
+      # A server that is away was reported by this last try.
+      return unless left.positive? && (!@failing || @misled)
+
+      report(RuntimeError.new("OpenLens: #{left} events not sent before the shutdown"))
     rescue StandardError => e
       report(e)
     ensure
@@ -433,6 +512,9 @@ module OpenLens
       # The last request failed and its events are queued again: the thread
       # tries again at its interval, a full queue does not wake it.
       @failing = false
+      # What on_error was told of an answer that is not OpenLens's: a mistake
+      # of the settings is said once, until OpenLens answers.
+      @misled = nil
       @send_lock = Mutex.new # one request at a time
       @deadline = Float::INFINITY # when shutdown stops starting requests
       @closing = nil # the thread that is in shutdown
@@ -476,8 +558,9 @@ module OpenLens
     end
 
     # Send the events queued now, in as many requests as they need. When the
-    # server is away (no answer, 429, 5xx) they are queued again, with the
-    # same uuids, so none counts twice; what it refuses is dropped.
+    # server is away (no answer, 429, 5xx, or something else answers in its
+    # place) they are queued again, with the same uuids, so none counts twice;
+    # what it refuses is dropped.
     def deliver
       @lock.synchronize { after_fork }
       return if @send_lock.owned? # on_error called flush: it would fail and report again
@@ -539,32 +622,108 @@ module OpenLens
         h.post(uri.request_uri, body, "content-type" => "application/json", "x-openlens-key" => @key)
       end
       code = res.code.to_i
-      @failing = code == 429 || code >= 500
+      refused = refused_by(res.body) if code < 300
+      other = if code.between?(300, 399)
+                "a redirect#{leads_to(res["location"], uri, "/capture")}: host: must be the final address of OpenLens"
+              elsif code < 300 && refused.nil?
+                "but not as OpenLens does: check host: and the proxy in front of it"
+              end
+      @failing = !other.nil? || code == 429 || code >= 500
+      return misled("answered HTTP #{code}, #{other}") if other
+
+      @misled = nil unless @failing
       return report(RuntimeError.new("OpenLens: capture returned #{code}")) if code >= 300
 
-      refused = refused_by(res.body)
       report(RuntimeError.new("OpenLens: #{refused} events refused by the server")) if refused.positive?
     rescue StandardError => e
       @failing = true
       report(e)
     end
 
-    # How many events the server took but could not store: a name or an id too
-    # long. 0 when its answer does not say.
-    def refused_by(answer)
-      JSON.parse(answer)["rejected"].size
-    rescue StandardError
-      0
+    # One call of forget: why it is not done, and how many seconds the server
+    # asks to wait. What Net::HTTP raises is never shown, nor kept as the
+    # cause: it may hold the address or the token.
+    def try_forget(path, reason, timeout)
+      uri = URI("#{@host}#{path}?reason=#{reason}")
+      res = http(uri, timeout) do |h|
+        h.max_retries = 0 # it would wait for the answer once more
+        h.delete(uri.request_uri, "authorization" => "Bearer #{@erase_token}")
+      end
+      code = res.code.to_i
+      if code.between?(300, 399)
+        to = leads_to(res["location"], uri, path)
+        return ForgetError.new("OpenLens: forget answered HTTP #{code}, a redirect#{to}: " \
+                               "host: must be the final address of OpenLens", status: code), 0
+      end
+      if code != 200
+        after = res["retry-after"].to_s[/\A\d{1,6}\z/].to_i
+        return ForgetError.new("OpenLens: forget answered HTTP #{code}", status: code,
+                                                                         retryable: code == 429 || code >= 500), after
+      end
+      return nil, 0 if done?(res.body)
+
+      [ForgetError.new("OpenLens: forget answered HTTP 200, but not as OpenLens does: " \
+                       "check host: and the proxy in front of it", status: 200), 0]
+    rescue StandardError => e
+      [ForgetError.new("OpenLens: forget got no answer: #{e.class.name}", retryable: true), 0]
     end
 
-    def report(error)
-      @on_error.call(error)
+    # Does this answer to forget say that the person is erased?
+    def done?(answer)
+      JSON.parse(answer)["done"] == true
+    rescue StandardError
+      false
+    end
+
+    def misled(how)
+      return if @misled == how
+
+      @misled = how
+      report(RuntimeError.new("OpenLens: /capture #{how}"), loud: true)
+    end
+
+    # How many events the server took but could not store: a name or an id too
+    # long. nil when the answer is not the one of /capture: a page that
+    # something in front of it gave.
+    def refused_by(answer)
+      said = JSON.parse(answer)
+      said["rejected"].to_a.size if said["accepted"].is_a?(Integer)
+    rescue StandardError
+      nil
+    end
+
+    # " to <address>" for a redirect of uri: the one to give as host: when it
+    # leads to the same path, else the site alone. Never its query, nor another
+    # path: they may name someone.
+    def leads_to(location, uri, path)
+      to = URI.join(uri.to_s, location)
+      return "" unless to.is_a?(URI::HTTP) && to.host
+
+      port = to.port == to.default_port ? "" : ":#{to.port}"
+      base = to.path.end_with?(path) ? to.path.delete_suffix(path) : ""
+      " to #{to.scheme}://#{to.host}#{port}#{base}"
+    rescue StandardError # none, or not an address
+      ""
+    end
+
+    # Without a handler an error is silent, unless it is loud: no event
+    # arrives until the settings change, and nobody would know (D-319).
+    def report(error, loud: false)
+      if @on_error
+        @on_error.call(error)
+      elsif loud
+        warn(error.message)
+      end
     rescue StandardError
       nil # the app's own handler failed
     end
 
     def clock
       Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    end
+
+    def nap(seconds)
+      sleep(seconds)
     end
 
     # The same exception object is reported once.
@@ -596,10 +755,10 @@ module OpenLens
       Time.now.utc.iso8601(3)
     end
 
-    def http(uri, &block)
+    def http(uri, timeout = @timeout, &block)
       Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https",
-                                          open_timeout: @timeout, read_timeout: @timeout,
-                                          write_timeout: @timeout, &block)
+                                          open_timeout: timeout, read_timeout: timeout,
+                                          write_timeout: timeout, &block)
     end
   end
 end

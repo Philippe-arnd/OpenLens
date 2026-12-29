@@ -5,16 +5,17 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, NaiveTime, Utc};
 use openlens_featuremap::FeatureMap;
-use openlens_query::QueryEngine;
+use openlens_query::{Daily, QueryEngine};
 use openlens_sqlgen::Params;
 
 use super::{Measure, Subject};
 use crate::dependencies::{self, DependencyStat};
 use crate::errors::{FINGERPRINT, INTERRUPTED, SERVER_ID, TRACE_ID};
+use crate::population::all_per_day_between;
 use crate::routes::{self, RouteStat};
-use crate::{EngineError, NOT_SERVER, Result, before, bind, float, int, text};
+use crate::{EngineError, NOT_SERVER, Result, Span, before, bind, float, int, text};
 
 /// Route and host statistics are stamped with the start of their window
 /// and sent when it ends, ten minutes at most: they are read this many
@@ -24,6 +25,8 @@ pub(crate) const STATS_LATE: i64 = 600;
 const GROUPS: usize = 100_000;
 /// Rows a read of every route or host keeps.
 const ANY_ROWS: usize = 10_000;
+/// Windows of a history that hold midnight read at once: one a day.
+const CUT_AT_ONCE: usize = 7;
 /// Error groups read at most, the most users first.
 const MAX_ERRORS: usize = 200;
 /// How far back an error group was never seen, in days.
@@ -58,6 +61,38 @@ impl Slot {
             before(self.to, 0)
         )
     }
+
+    pub(super) fn ago(self, now: DateTime<Utc>) -> Span {
+        Span {
+            start: (now - self.from).num_seconds(),
+            end: (now - self.to).num_seconds(),
+        }
+    }
+
+    /// The windows that `daily` people are counted in, instead of this one:
+    /// the fuller of the two is its number. Somebody anonymous has another
+    /// id from midnight on (UTC), so a window of a day or less that holds
+    /// midnight would count them twice. They are the time since midnight,
+    /// and a window as long as this one that ended at midnight: over 24
+    /// hours, today and yesterday, as on the board (D-322). None when this
+    /// window is read as it is.
+    pub(super) fn cut(self, daily: Daily) -> Option<[Self; 2]> {
+        let midnight = self.to.date_naive().and_time(NaiveTime::MIN).and_utc();
+        let long = self.to - self.from;
+        let twice = daily.on() && long <= Duration::days(1);
+        (twice && self.from < midnight && midnight < self.to).then(|| {
+            [
+                Self {
+                    from: midnight - long,
+                    to: midnight,
+                },
+                Self {
+                    from: midnight,
+                    to: self.to,
+                },
+            ]
+        })
+    }
 }
 
 /// One figure asked.
@@ -76,7 +111,9 @@ pub(crate) struct Ask {
 /// One figure read.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Got {
-    /// The figure; none when nothing gives one (a share of no request).
+    /// The figure; none when nothing gives one (a share of no request). An
+    /// average of people is not rounded ([`super::pass::judge`] shows it as
+    /// whole people).
     pub value: Option<f64>,
     /// What it was computed from.
     pub sample: i64,
@@ -145,6 +182,11 @@ fn who(measure: Measure) -> String {
     }
 }
 
+/// Whether a counted measure counts people.
+pub(super) fn of_people(measure: Measure) -> bool {
+    matches!(measure, Measure::ActiveUsers | Measure::FailedRequests)
+}
+
 /// A request that failed, not by the visitor's doing, or an error.
 fn failed() -> String {
     format!("(event = '$error' OR (event = '$request_failed' AND NOT {INTERRUPTED}))")
@@ -171,6 +213,20 @@ fn figure(measure: Measure, v: i64, s: i64) -> Got {
     }
 }
 
+/// [`figure`] of people over `span`, counted by `daily` once a day: the value is
+/// their average, not rounded, and the sample is the one to show.
+fn figure_of_people(measure: Measure, daily: Daily, span: Span, v: i64, s: i64) -> Got {
+    // Everybody can meet a request that failed.
+    let daily = match measure {
+        Measure::FailedRequests => daily.of_all(),
+        _ => daily,
+    };
+    Got {
+        value: Some(span.average(daily, v)),
+        ..figure(measure, span.mean(daily, v), span.mean(daily, s))
+    }
+}
+
 /// The success event of the feature `key`, when the map gives one.
 pub(crate) fn success<'a>(map: Option<&'a FeatureMap>, key: &str) -> Option<&'a str> {
     let map = map?;
@@ -187,27 +243,46 @@ async fn counted(
     measure: Measure,
     asks: &[Ask],
 ) -> Result<Vec<Got>> {
-    let slots: Vec<Slot> = asks.iter().map(|a| a.slot).collect();
+    let daily = if of_people(measure) {
+        q.daily(project).await?
+    } else {
+        Daily::default()
+    };
+    let slots: Vec<Slot> = asks
+        .iter()
+        .flat_map(|a| a.slot.cut(daily).map_or_else(|| vec![a.slot], Vec::from))
+        .collect();
     let Some(w) = within(&slots) else {
         return Ok(Vec::new());
     };
     let mut params = Params::new();
     let mut notes: Vec<Option<String>> = vec![None; asks.len()];
     let mut cols = Vec::new();
+    let now = Utc::now();
+    // How many people are in a window, of the rows that `only` keeps: with
+    // anonymous users each one once a day, before the average.
+    let people = |slot: Slot, only: &str| {
+        let of = |s: Slot| {
+            let s = s.sql();
+            format!("count(DISTINCT CASE WHEN {s}{only} THEN on_day(distinct_id, timestamp) END)")
+        };
+        match slot.cut(daily) {
+            Some([before, since]) => format!("greatest({}, {})", of(before), of(since)),
+            None => of(slot),
+        }
+    };
     for (i, a) in asks.iter().enumerate() {
         let s = a.slot.sql();
         cols.push(match measure {
-            Measure::ActiveUsers => {
-                format!("count(DISTINCT CASE WHEN {s} THEN distinct_id END) AS v{i}")
-            }
+            Measure::ActiveUsers => format!("{} AS v{i}", people(a.slot, "")),
             Measure::ErrorSessions => format!(
                 "count(DISTINCT CASE WHEN {s} AND event = '$error' THEN session_id END) AS v{i}, \
                  count(DISTINCT CASE WHEN {s} THEN session_id END) AS s{i}"
             ),
             Measure::FailedRequests => format!(
-                "count(DISTINCT CASE WHEN {s} AND {} \
-                 THEN distinct_id END) AS v{i}, count(DISTINCT CASE WHEN {s} THEN distinct_id END) AS s{i}",
-                failed()
+                "{} AS v{i}, {} AS s{i}",
+                people(a.slot, &format!(" AND {}", failed())),
+                people(a.slot, "")
             ),
             Measure::SuccessEvent => {
                 let key = a.subject.as_deref().unwrap_or_default();
@@ -234,14 +309,18 @@ async fn counted(
     let r = rows.first().unwrap_or(&none);
     Ok(notes
         .into_iter()
+        .zip(asks)
         .enumerate()
-        .map(|(i, note)| {
+        .map(|(i, (note, a))| {
             let (v, s) = (int(r, &format!("v{i}")), int(r, &format!("s{i}")));
             match measure {
                 _ if note.is_some() => Got {
                     note,
                     ..Got::default()
                 },
+                m if of_people(m) && a.slot.cut(daily).is_none() => {
+                    figure_of_people(m, daily, a.slot.ago(now), v, s)
+                }
                 m => figure(m, v, s),
             }
         })
@@ -520,12 +599,13 @@ pub(crate) async fn new_errors(
     };
     let w = within(&[month]).ok_or(EngineError::InvalidFilter("window"))?;
     let sql = format!(
-        "WITH e AS (SELECT nullif(distinct_id, '{SERVER_ID}') AS uid, timestamp, error_message AS msg, \
+        "WITH e AS (SELECT on_day(nullif(distinct_id, '{SERVER_ID}'), timestamp) AS uid, timestamp, error_message AS msg, \
            error_source AS source FROM events WHERE {w} AND event = '$error' AND NOT is_internal(distinct_id)), \
          g AS (SELECT uid, timestamp, msg, {FINGERPRINT} AS fp FROM e) \
          SELECT fp, min(msg) AS sample, CAST(min(timestamp) AS VARCHAR) AS first_seen, \
-         count(DISTINCT uid) AS users FROM g GROUP BY fp HAVING min(timestamp) >= {since} \
+         {users} AS users FROM g GROUP BY fp HAVING min(timestamp) >= {since} \
          ORDER BY users DESC, fp LIMIT {MAX_ERRORS}",
+        users = all_per_day_between("count(DISTINCT uid)", "min(timestamp)", "max(timestamp)"),
         since = before(from, 0),
     );
     Ok(rows_of(&q.sql(project, &sql).await?.rows))
@@ -629,7 +709,8 @@ pub(crate) async fn series(
             let who = who(m);
             let (cols, only) = match m {
                 Measure::ActiveUsers => {
-                    ("count(DISTINCT distinct_id) AS v".to_owned(), String::new())
+                    let of = "count(DISTINCT on_day(distinct_id, timestamp)) AS v";
+                    (of.to_owned(), String::new())
                 }
                 Measure::ErrorSessions => (
                     "count(DISTINCT CASE WHEN event = '$error' THEN session_id END) AS v, \
@@ -639,8 +720,8 @@ pub(crate) async fn series(
                 ),
                 Measure::FailedRequests => (
                     format!(
-                        "count(DISTINCT CASE WHEN {} THEN distinct_id END) AS v, \
-                         count(DISTINCT distinct_id) AS s",
+                        "count(DISTINCT CASE WHEN {} THEN on_day(distinct_id, timestamp) END) AS v, \
+                         count(DISTINCT on_day(distinct_id, timestamp)) AS s",
                         failed()
                     ),
                     String::new(),
@@ -675,6 +756,7 @@ pub(crate) async fn series(
         }
     };
     let r = q.with_params(&params).sql(project, &sql).await?;
+    let (daily, now) = (q.daily(project).await?, Utc::now());
     let cut = named.is_empty()
         && matches!(m.subject(), Subject::AnyRoute | Subject::AnyHost)
         && r.rows.len() >= ANY_ROWS;
@@ -712,8 +794,47 @@ pub(crate) async fn series(
                 }
             }
             _ => {
-                if let Some(g) = out.get_mut(i) {
-                    *g = figure(m, int(row, "v"), int(row, "s"));
+                if let Some(o) = out.get_mut(i) {
+                    let (v, s) = (int(row, "v"), int(row, "s"));
+                    let at = i64::try_from(i).unwrap_or(i64::MAX);
+                    let slot = Slot {
+                        from: g.at(at),
+                        to: g.at(at.saturating_add(1)),
+                    };
+                    *o = if of_people(m) {
+                        figure_of_people(m, daily, slot.ago(now), v, s)
+                    } else {
+                        figure(m, v, s)
+                    };
+                }
+            }
+        }
+    }
+    if of_people(m) {
+        // The windows that midnight cuts, some days at a time: each is a few
+        // columns of one read.
+        let cut: Vec<(usize, Ask)> = (0..g.n)
+            .filter_map(|i| {
+                let slot = Slot {
+                    from: g.at(i),
+                    to: g.at(i + 1),
+                };
+                slot.cut(daily)?;
+                Some((
+                    usize::try_from(i).ok()?,
+                    Ask {
+                        slot,
+                        ..ask.clone()
+                    },
+                ))
+            })
+            .collect();
+        for some in cut.chunks(CUT_AT_ONCE) {
+            let asks: Vec<Ask> = some.iter().map(|(_, a)| a.clone()).collect();
+            let got = counted(q, project, map, m, &asks).await?;
+            for ((i, _), got) in some.iter().zip(got) {
+                if let Some(o) = out.get_mut(*i) {
+                    *o = got;
                 }
             }
         }
@@ -796,15 +917,21 @@ pub(crate) async fn first_errors(
         to: now,
     };
     let w = within(&[read]).ok_or(EngineError::InvalidFilter("window"))?;
+    let soon = format!("g.timestamp < f.first + INTERVAL '{window} seconds'");
     let sql = format!(
-        "WITH e AS (SELECT nullif(distinct_id, '{SERVER_ID}') AS uid, timestamp, error_message AS msg, \
+        "WITH e AS (SELECT on_day(nullif(distinct_id, '{SERVER_ID}'), timestamp) AS uid, timestamp, error_message AS msg, \
            error_source AS source FROM events WHERE {w} AND event = '$error' AND NOT is_internal(distinct_id)), \
          g AS (SELECT uid, timestamp, msg, {FINGERPRINT} AS fp FROM e), \
          f AS (SELECT fp, min(timestamp) AS first, min(msg) AS sample FROM g GROUP BY fp \
            HAVING min(timestamp) >= {since}) \
          SELECT f.fp AS fp, f.sample AS sample, CAST(f.first AS VARCHAR) AS first_seen, \
-         count(DISTINCT CASE WHEN g.timestamp < f.first + INTERVAL '{window} seconds' THEN g.uid END) AS users \
+         {users} AS users \
          FROM g JOIN f ON g.fp = f.fp GROUP BY f.fp, f.sample, f.first ORDER BY users DESC LIMIT 1000",
+        users = all_per_day_between(
+            &format!("count(DISTINCT CASE WHEN {soon} THEN g.uid END)"),
+            "f.first",
+            &format!("max(CASE WHEN {soon} THEN g.timestamp END)")
+        ),
         since = before(from, 0),
     );
     Ok(rows_of(&q.sql(project, &sql).await?.rows))

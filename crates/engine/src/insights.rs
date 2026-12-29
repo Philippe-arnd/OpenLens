@@ -11,7 +11,8 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::{Filters, Result, TaskValue, USER, int, text};
+use crate::population::{FOLLOWED, people_days};
+use crate::{Filters, Result, Span, TaskValue, USER, int, text};
 use openlens_query::QueryEngine;
 
 mod flags;
@@ -48,7 +49,7 @@ pub(crate) struct ComparedRows {
 }
 
 /// The people rows of the last 90 days and the cohort judged for retention:
-/// identified users first seen inside the window but before the churn
+/// users known from one day to the next ([`FOLLOWED`]) first seen inside the window but before the churn
 /// window, `retained` = seen within it. "First seen" is the first
 /// `$identify` ever, so a returning user is not taken for a new one (their
 /// "first week" would be wrong); without identify, users already active on
@@ -58,7 +59,7 @@ pub(crate) struct ComparedRows {
 /// (#452, D-059).
 pub(crate) fn rolled_cohort_base(people: &str, churn: i64) -> String {
     format!(
-        "WITH ev AS (SELECT distinct_id, feature, events, first_ts, last_ts FROM {people} WHERE {USER}), \
+        "WITH ev AS (SELECT distinct_id, feature, events, first_ts, last_ts FROM {people} WHERE {FOLLOWED}), \
          users AS (SELECT ev.distinct_id, least(min(ev.first_ts), min(p.first_seen)) AS first_seen, max(ev.last_ts) AS last_seen \
                    FROM ev LEFT JOIN persons p ON ev.distinct_id = p.person GROUP BY ev.distinct_id), \
          cohort AS (SELECT distinct_id, first_seen, last_seen, \
@@ -101,14 +102,18 @@ pub(crate) async fn compute(
          (SELECT feature AS place, count(DISTINCT distinct_id) AS users FROM ev WHERE feature IS NOT NULL GROUP BY feature) r \
          CROSS JOIN (SELECT count(DISTINCT distinct_id) AS everyone FROM ev) t"
     );
+    // Shares are compared: with anonymous users, each person counts once a
+    // day, and nothing is averaged (D-322).
     let roles_sql = format!(
-        "SELECT role, feature, count(DISTINCT distinct_id) AS users FROM {} \
+        "SELECT role, feature, {} AS users FROM {} \
          WHERE {USER} AND role IS NOT NULL AND feature IS NOT NULL GROUP BY role, feature",
+        people_days("day"),
         tables.roles30
     );
     let role_totals_sql = format!(
-        "SELECT role, count(DISTINCT distinct_id) AS users FROM {} \
+        "SELECT role, {} AS users FROM {} \
          WHERE {USER} AND role IS NOT NULL GROUP BY role",
+        people_days("day"),
         tables.roles30
     );
     // One row per session, then one per release: the sessions that two
@@ -127,9 +132,9 @@ pub(crate) async fn compute(
     let friction_sql = (!successes.is_empty()).then(|| {
         format!(
             "SELECT feature, count(*) AS started, sum(succeeded) AS succeeded FROM \
-             (SELECT feature, distinct_id, \
-                     max(CASE WHEN successes > 0 THEN 1 ELSE 0 END) AS succeeded \
-              FROM {} WHERE {USER} AND feature IS NOT NULL GROUP BY feature, distinct_id) AS p \
+             (SELECT feature, max(CASE WHEN successes > 0 THEN 1 ELSE 0 END) AS succeeded \
+              FROM {} WHERE {USER} AND feature IS NOT NULL \
+              GROUP BY feature, on_day(distinct_id, day)) AS p \
              GROUP BY feature",
             tables.people30
         )
@@ -199,7 +204,8 @@ pub struct Journey {
 /// Top 3 paths of users (#1170, D-195) into the first success of each success event (at most 4
 /// events; features sharing an event share its paths):
 /// the last three distinct features a user started in the day before
-/// reaching it for the first time. `sf` is the first use of each feature in
+/// reaching it for the first time (with anonymous users, for the first time
+/// in a day, and what they did that day: D-322). `sf` is the first use of each feature in
 /// each session over the last 30 days ([`crate::board_sessions::feature_rows`]):
 /// `session_feature_day` for the closed days, the events for the rest
 /// (#452, D-059). The first success comes from the success rows `firsts`
@@ -276,8 +282,9 @@ async fn journeys_now(
     let wanted = format!("event IN ({events})");
     let rows = firsts.rows_in(f, crate::Span::days(30), &wanted)?;
     let sql = format!(
-        "WITH firsts AS (SELECT distinct_id, event, min(first_ts) AS t FROM {rows} WHERE {USER} GROUP BY distinct_id, event), \
-         sf AS (SELECT session_id, distinct_id, feature, first_ts FROM {sf}), \
+        "WITH firsts AS (SELECT on_day(distinct_id, first_ts) AS distinct_id, event, min(first_ts) AS t \
+                    FROM {rows} WHERE {USER} GROUP BY on_day(distinct_id, first_ts), event), \
+         sf AS (SELECT session_id, on_day(distinct_id, first_ts) AS distinct_id, feature, first_ts FROM {sf}), \
          before AS (SELECT f.event AS ev, sf.distinct_id, sf.first_ts AS timestamp, sf.feature AS place FROM sf \
                     JOIN firsts f ON sf.distinct_id = f.distinct_id \
                     WHERE sf.first_ts < f.t AND sf.first_ts >= f.t - INTERVAL '1 day'), \
@@ -297,14 +304,15 @@ async fn journeys_now(
          SELECT t.ev AS ev, t.a AS a, t.b AS b, t.c AS c, t.users AS users, r.reached AS reached \
          FROM top t JOIN reached r ON t.ev = r.ev WHERE t.k <= 3 ORDER BY t.ev, t.k"
     );
-    let res = q.sql(project, &sql).await?;
+    let (res, daily) = futures::try_join!(q.sql(project, &sql), q.daily(project))?;
     for (feature, ev) in &by_event {
         for r in res
             .rows
             .iter()
             .filter(|r| text(r, "ev").as_deref() == Some(ev.as_str()))
         {
-            let users = int(r, "users");
+            let taken = int(r, "users");
+            let users = Span::days(30).mean(daily, taken);
             let reached = int(r, "reached").max(1);
             // Fewer people than an account needs to be shown: their path would
             // tell who they are.
@@ -317,7 +325,7 @@ async fn journeys_now(
                 feature: feature.clone(),
                 path,
                 users,
-                share: users as f64 / reached as f64,
+                share: taken as f64 / reached as f64,
             });
         }
     }
@@ -397,6 +405,10 @@ pub struct FunnelStep {
     pub event: String,
     /// Users who reached this step in order.
     pub users: i64,
+    /// The same before the average of the days, each user once a day: what
+    /// a share is made from (D-322).
+    #[serde(skip)]
+    pub user_days: i64,
     /// Share of the first step's users.
     pub conversion: f64,
     /// Median seconds from the previous step (0 for the first).
@@ -404,7 +416,8 @@ pub struct FunnelStep {
 }
 
 /// A feature's declared steps as a funnel (last 30 days, each step within
-/// a day of the first, in order).
+/// a day of the first, in order; on the same UTC day with anonymous users,
+/// D-322).
 #[derive(Debug, Clone, Serialize)]
 pub struct Funnel {
     /// Feature key.
@@ -431,7 +444,7 @@ pub(crate) async fn funnels(
         // Only the steps' events are read (#502): no step looks at others.
         let names = steps.iter().map(|s| lit(s)).collect::<Vec<_>>().join(", ");
         let mut ctes = vec![format!(
-            "ev AS (SELECT distinct_id, timestamp, event FROM {src} WHERE {w} AND {USER} AND event IN ({names})), \
+            "ev AS (SELECT on_day(distinct_id, timestamp) AS distinct_id, timestamp, event FROM {src} WHERE {w} AND {USER} AND event IN ({names})), \
              s0 AS (SELECT distinct_id, min(timestamp) AS t, min(timestamp) AS t0 FROM ev WHERE event = {} GROUP BY distinct_id)",
             lit(&steps[0])
         )];
@@ -462,6 +475,7 @@ pub(crate) async fn funnels(
         let sql = format!("WITH {} {} ORDER BY step", ctes.join(", "), selects.join(" UNION ALL "));
         async move { (feature.clone(), steps.clone(), q.sql(project, &sql).await) }
     });
+    let daily = q.daily(project).await?;
     let mut out = Vec::new();
     for (feature, steps, res) in futures::future::join_all(runs).await {
         let rows = res?.rows;
@@ -474,7 +488,8 @@ pub(crate) async fn funnels(
                 let users = r.map_or(0, |r| int(r, "users"));
                 FunnelStep {
                     event: ev.clone(),
-                    users,
+                    users: Span::days(30).mean(daily, users),
+                    user_days: users,
                     conversion: users as f64 / first as f64,
                     median_secs: r
                         .and_then(|r| r.get("med"))

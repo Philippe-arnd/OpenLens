@@ -10,6 +10,7 @@
 //! one email for it.
 
 use std::io::{Read, Write};
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,8 +19,6 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
-
-static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// Hours between two tries of one scheduled backup: each can read the whole
 /// data (a protection of the disk and of the S3 endpoint).
@@ -192,8 +191,24 @@ fn push_history(meta: &openlens_meta::Meta, run: Run) {
     }
 }
 
-pub(crate) fn running() -> bool {
-    RUNNING.load(Ordering::SeqCst)
+pub(crate) fn running(state: &AppState) -> bool {
+    state.caches.backup_running.load(Ordering::SeqCst)
+}
+
+/// Held by the one backup that runs. It is over on every path, a crash too.
+struct Running<'a>(&'a AtomicBool);
+
+impl<'a> Running<'a> {
+    fn start(state: &'a AppState) -> Option<Self> {
+        let flag = &state.caches.backup_running;
+        (!flag.swap(true, Ordering::SeqCst)).then(|| Self(flag))
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 fn dir_size(p: &Path) -> u64 {
@@ -223,44 +238,49 @@ pub(crate) fn run(state: &AppState, how: &str) -> Result<Run, String> {
 /// [`run`], or only its upload for `made`: a copy already in the folder,
 /// with its number of files.
 fn run_from(state: &AppState, how: &str, made: Option<(PathBuf, usize)>) -> Result<Run, String> {
-    if RUNNING.swap(true, Ordering::SeqCst) {
+    recorded(state, how, |plan, run| {
+        let (dest, files) = match made {
+            Some(made) => made,
+            None => local(state, &plan.folder(&state.data_dir), plan.keep)?,
+        };
+        run.files = files;
+        run.bytes = dir_size(&dest);
+        run.dest = dest.display().to_string();
+        if plan.to_s3 {
+            let sent = upload(state, &dest, plan.keep);
+            run.s3 = Some(sent.map_err(|e| format!("The copy is in the folder. {e}"))?);
+        }
+        Ok(())
+    })
+}
+
+/// Run `work`, one at a time, and keep what it did in the history. A crash
+/// is a failed run like another: it is there, and it is tried again.
+fn recorded(
+    state: &AppState,
+    how: &str,
+    work: impl FnOnce(&Plan, &mut Run) -> Result<(), String>,
+) -> Result<Run, String> {
+    let Some(_running) = Running::start(state) else {
         return Err("a backup is already running".into());
-    }
+    };
     let started = std::time::Instant::now();
     let plan = Plan::load(&state.meta);
-    let into = plan.folder(&state.data_dir);
-    let copy = match made {
-        Some(made) => Ok(made),
-        None => local(state, &into, plan.keep),
-    };
     let mut run = Run {
         at: String::new(),
         ok: false,
         files: 0,
         bytes: 0,
         secs: 0.0,
-        dest: into.display().to_string(),
+        dest: plan.folder(&state.data_dir).display().to_string(),
         s3: None,
         error: None,
         how: how.into(),
     };
-    match copy {
-        Ok((dest, files)) => {
-            run.files = files;
-            run.bytes = dir_size(&dest);
-            run.dest = dest.display().to_string();
-            if plan.to_s3 {
-                match upload(state, &dest, plan.keep) {
-                    Ok(key) => run.s3 = Some(key),
-                    Err(e) => {
-                        run.error = Some(format!("The copy is in the folder. {e}"));
-                    }
-                }
-            }
-        }
-        Err(e) => run.error = Some(e),
-    }
-    RUNNING.store(false, Ordering::SeqCst);
+    let done = std::panic::catch_unwind(AssertUnwindSafe(|| work(&plan, &mut run)));
+    run.error = done
+        .unwrap_or_else(|_| Err("It crashed; the server's log says where.".into()))
+        .err();
     run.ok = run.error.is_none();
     run.at = Utc::now().to_rfc3339();
     run.secs = started.elapsed().as_secs_f64();
@@ -293,11 +313,22 @@ fn upload(state: &AppState, dest: &Path, keep: usize) -> Result<String, String> 
     let key = format!("backups/{name}.tar.gz");
     // Streamed from disk, never held in memory (review of v0.3.0).
     archive(dest, &tmp.0)
-        .and_then(|()| crate::s3::put_file(&cfg, &key, &tmp.0))
+        .and_then(|()| send_once(&cfg, &key, &tmp.0))
         .map_err(|e| format!("It is not on S3: {e}"))?;
     prune_s3(&cfg, keep)
         .map_err(|e| format!("It is on S3, where the older ones could not be removed: {e}"))?;
     Ok(key)
+}
+
+/// Send `file` as `key`, unless S3 holds it: a try that could not remove the
+/// older ones has sent it, and the next tries are for those only.
+fn send_once(cfg: &crate::s3::Config, key: &str, file: &Path) -> Result<(), String> {
+    let size = std::fs::metadata(file).map_err(|e| e.to_string())?.len();
+    let there = crate::s3::list_sized(cfg, key).unwrap_or_default();
+    if there.iter().any(|(k, s)| k == key && *s == size) {
+        return Ok(());
+    }
+    crate::s3::put_file(cfg, key, file)
 }
 
 /// A file removed when this is dropped, on every path.
@@ -380,8 +411,10 @@ pub(crate) fn archive(dir: &Path, out: &Path) -> Result<(), String> {
         let failed = |e: std::io::Error| format!("{name}: {e}");
         // Streamed: a file can be larger than the memory.
         let file = std::fs::File::open(&p).map_err(failed)?;
-        let size = file.metadata().map_err(failed)?.len();
-        gz.write_all(&tar_head(&name, size)).map_err(failed)?;
+        let meta = file.metadata().map_err(failed)?;
+        let (size, written) = (meta.len(), meta.modified().map_err(failed)?);
+        let at = DateTime::<Utc>::from(written).timestamp();
+        gz.write_all(&tar_head(&name, size, at)).map_err(failed)?;
         let sent = std::io::copy(&mut file.take(size), &mut gz).map_err(failed)?;
         if sent != size {
             return Err(format!("{name}: it became shorter while it was read"));
@@ -422,23 +455,23 @@ fn tar_name(name: &str) -> Option<(&str, &str)> {
 }
 
 /// What goes before a file's bytes: its header, after a GNU long-name entry
-/// when the name does not fit in it.
-fn tar_head(name: &str, size: u64) -> Vec<u8> {
+/// when the name does not fit in it. `at` is when the file was written.
+fn tar_head(name: &str, size: u64, at: i64) -> Vec<u8> {
     if let Some((prefix, base)) = tar_name(name) {
-        return tar_header(prefix, base, size, b'0').to_vec();
+        return tar_header(prefix, base, size, b'0', at).to_vec();
     }
     let long = name.len() as u64 + 1;
-    let mut out = tar_header("", "././@LongLink", long, b'L').to_vec();
+    let mut out = tar_header("", "././@LongLink", long, b'L', at).to_vec();
     out.extend_from_slice(name.as_bytes());
     out.push(0);
     out.extend_from_slice(padding(long));
     let short = &name[..boundary(name, 100)];
-    out.extend_from_slice(&tar_header("", short, size, b'0'));
+    out.extend_from_slice(&tar_header("", short, size, b'0', at));
     out
 }
 
 /// One header block; `prefix` and `base` fit ([`tar_name`]).
-fn tar_header(prefix: &str, base: &str, size: u64, kind: u8) -> [u8; 512] {
+fn tar_header(prefix: &str, base: &str, size: u64, kind: u8, at: i64) -> [u8; 512] {
     let mut h = [0u8; 512];
     let put = |h: &mut [u8; 512], at: usize, s: &[u8]| h[at..at + s.len()].copy_from_slice(s);
     put(&mut h, 0, base.as_bytes());
@@ -452,8 +485,7 @@ fn tar_header(prefix: &str, base: &str, size: u64, kind: u8) -> [u8; 512] {
         h[124] = 0x80;
         put(&mut h, 128, &size.to_be_bytes());
     }
-    let mtime = Utc::now().timestamp().max(0);
-    put(&mut h, 136, format!("{mtime:011o}\0").as_bytes());
+    put(&mut h, 136, format!("{:011o}\0", at.max(0)).as_bytes());
     put(&mut h, 148, b"        ");
     h[156] = kind;
     put(&mut h, 257, b"ustar\0");
@@ -478,7 +510,7 @@ async fn tick_at(state: &AppState, now: DateTime<Utc>) {
     let (Ok(last), Ok(stored)) = (time(&state.meta, LAST), time(&state.meta, TRIED)) else {
         return;
     };
-    if running() || !plan.due(now, last) {
+    if running(state) || !plan.due(now, last) {
         return;
     }
     {
@@ -647,6 +679,21 @@ mod tests {
         assert_eq!(in_the_log, 1);
     }
 
+    #[test]
+    fn a_backup_that_crashes_is_in_the_history_and_does_not_stop_the_next() {
+        let d = tempfile::tempdir().unwrap();
+        let state = state(d.path());
+        let crashed = recorded(&state, "schedule", |_, _| {
+            assert!(running(&state) && run(&state, "manual").is_err());
+            panic!("as a bug would")
+        });
+        assert!(crashed.unwrap().error.unwrap().contains("crashed"));
+        assert!(!history(&state.meta)[0].ok);
+        assert!(state.meta.setting(LAST).unwrap().is_none(), "still due");
+        assert!(!running(&state));
+        assert!(run(&state, "manual").unwrap().ok);
+    }
+
     #[tokio::test]
     async fn a_failed_upload_is_tried_again_hourly_with_the_same_copy() {
         use chrono::Timelike;
@@ -718,6 +765,49 @@ mod tests {
         assert_eq!(history(&state.meta).len(), done.len());
     }
 
+    /// A key that may not delete: the copy is on S3, and the tries that
+    /// follow do not send it again.
+    #[test]
+    fn a_copy_that_s3_holds_is_not_sent_again() {
+        let d = tempfile::tempdir().unwrap();
+        let state = state(d.path());
+        let (url, store) = crate::cold::tests::store::fake_store();
+        let sealed = crate::secrets::seal(d.path(), "s").unwrap();
+        let s3 = [
+            ("s3:bucket", "b"),
+            ("s3:access_key", "ak"),
+            ("s3:secret", sealed.as_str()),
+            ("s3:endpoint", url.as_str()),
+        ];
+        state.meta.set_settings(&s3).unwrap();
+        let copy = d.path().join("backups/2026-11-23T03-00-00Z");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(copy.join("meta.db"), b"db").unwrap();
+        let find = |date: &str| {
+            let all = store.lock().unwrap();
+            let key = all.keys().find(|k| k.contains(date)).cloned();
+            key.map(|k| (all[&k].clone(), k))
+        };
+        upload(&state, &copy, 1).unwrap();
+        let (sent, key) = find("2026-11-23").unwrap();
+        // One with the same size takes its place: sent again, it would go.
+        let other = vec![0; sent.len()];
+        let older = key.replace("2026-11-23", "2020-01-01");
+        for (k, v) in [
+            (key, other.clone()),
+            (older, sent),
+            ("__keep__".into(), vec![]),
+        ] {
+            store.lock().unwrap().insert(k, v);
+        }
+        let refused = upload(&state, &copy, 1).unwrap_err();
+        assert!(refused.contains("older ones"), "{refused}");
+        store.lock().unwrap().remove("__keep__");
+        upload(&state, &copy, 1).unwrap();
+        assert!(find("2020-01-01").is_none());
+        assert_eq!(find("2026-11-23").unwrap().0, other);
+    }
+
     /// The bytes inside a `.tar.gz`.
     fn unzipped(f: std::fs::File) -> Vec<u8> {
         let mut raw = Vec::new();
@@ -786,8 +876,9 @@ mod tests {
     #[test]
     fn a_file_over_8_gib_keeps_its_size_in_the_header() {
         let most = (1u64 << 33) - 1;
-        assert_eq!(&tar_header("", "a", most, b'0')[124..136], b"77777777777\0");
-        let h = tar_header("", "a", most + 1, b'0');
+        let head = |size: u64| tar_header("", "a", size, b'0', 0);
+        assert_eq!(&head(most)[124..136], b"77777777777\0");
+        let h = head(most + 1);
         assert_eq!(h[124], 0x80, "the base-256 mark");
         assert_eq!(h[125..128], [0, 0, 0]);
         assert_eq!(h[128..136], (most + 1).to_be_bytes());
@@ -819,6 +910,11 @@ mod tests {
         std::fs::create_dir_all(src.join("events/project=p")).unwrap();
         std::fs::write(src.join("events/project=p/a.parquet"), b"hello").unwrap();
         std::fs::write(src.join("meta.db"), b"db").unwrap();
+        let first = std::fs::File::options()
+            .write(true)
+            .open(src.join("events/project=p/a.parquet"));
+        let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        first.unwrap().set_modified(then).unwrap();
         let out = d.path().join("x.tar.gz");
         archive(&src, &out).unwrap();
         let mut raw = Vec::new();
@@ -828,6 +924,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(raw.len() % 512, 0);
+        let written = format!("{:011o}\0", 1_700_000_000);
+        assert_eq!(&raw[136..148], written.as_bytes(), "when it was written");
         let text = String::from_utf8_lossy(&raw);
         assert!(text.contains("2026-11-23T03-00-00Z/events/project=p/a.parquet"));
         assert!(text.contains("hello") && text.contains("ustar"));

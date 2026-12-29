@@ -301,8 +301,8 @@ pub fn heatmap_overlay(p: &ProjectInfo<'_>, path: &str, session: &str) -> Markup
 
 /// A week's change as the board's delta (#551): an icon and the signed
 /// change. Counts have no range, so an arrow and no colour (D-253).
-fn digest_delta(x: &openlens_engine::Delta) -> Markup {
-    match x.change() {
+fn digest_delta(change: Option<f64>) -> Markup {
+    match change {
         None => html! { span.delta.flat title="nothing last week to compare with" { "—" } },
         Some(c) => {
             let (glyph, text) = if c.abs() < 0.005 {
@@ -320,13 +320,13 @@ fn digest_delta(x: &openlens_engine::Delta) -> Markup {
 
 /// One read-only KPI tile of the digest: this week, and the change
 /// against last week.
-fn digest_tile(label: &str, x: &openlens_engine::Delta) -> Markup {
+fn digest_tile(label: &str, now: i64, before: i64, change: Option<f64>) -> Markup {
     html! {
         div.kpi-slot {
             div.card.kpi {
                 div.kpi-head { span { (label) } }
-                div.kpi-mid { div.kpi-value { (compact(x.now)) } }
-                div.kpi-foot { (digest_delta(x)) span { "vs " (compact(x.before)) " last week" } }
+                div.kpi-mid { div.kpi-value { (compact(now)) } }
+                div.kpi-foot { (digest_delta(change)) span { "vs " (compact(before)) " last week" } }
             }
         }
     }
@@ -358,7 +358,7 @@ fn task_row(
                 @if added {
                     span.delta.flat title="not in the map last week" { "—" }
                 } @else {
-                    (digest_delta(x))
+                    (digest_delta(x.change()))
                 }
             }
         }
@@ -385,14 +385,18 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                             @if let Some(f) = c.from { "v" (f) } @else { "no map" }
                             " → v" (c.to) "): trends of the changed features are not comparable." }
                     }
+                    @if let Some(p) = &d.population { (crate::population_note(&p.note)) }
                 } }
                 (crate::digest_story::decisions(p.id, d))
                 (crate::digest_story::story(d))
                 section.kpis aria-label="Key numbers" {
-                    (digest_tile("Active users", &d.users))
-                    (digest_tile("All visitors", &d.visitors))
-                    (digest_tile("Sessions", &d.sessions))
-                    (digest_tile("Errors", &d.errors))
+                    @let a_day = if d.population.is_some() { " a day" } else { "" };
+                    @for (label, x) in [("Active users", &d.users), ("All visitors", &d.visitors)] {
+                        (digest_tile(&format!("{label}{a_day}"), x.now, x.before, x.change()))
+                    }
+                    @for (label, x) in [("Sessions", &d.sessions), ("Errors", &d.errors)] {
+                        (digest_tile(label, x.now, x.before, x.change()))
+                    }
                 }
                 @if !d.tasks.is_empty() {
                     (crate::features::table_card(

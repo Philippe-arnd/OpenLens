@@ -10,7 +10,8 @@ use openlens_query::QueryEngine;
 use serde_json::Value;
 
 use super::{ChurnLine, WHOLE_DAYS, median_days};
-use crate::{EngineError, Filters, INTERACTION, Result, USER, int, text};
+use crate::population::FOLLOWED;
+use crate::{EngineError, Filters, INTERACTION, Result, int, text};
 
 /// Where the board's churn line reads its users (#937): the board's event
 /// source, and `person_day` for the closed days rolled up with the map in
@@ -19,7 +20,7 @@ pub(crate) struct Reads<'a> {
     /// The board's event source.
     pub src: &'a str,
     /// Whether the project identified anyone outside its team: until then
-    /// every visitor is a user ([`USER`]), so the kept lines differ.
+    /// every visitor is a user ([`crate::USER`]), so the kept lines differ.
     pub anyone: bool,
     /// The canonical role of `person_day`'s raw `role`.
     pub role: &'a str,
@@ -130,7 +131,7 @@ fn lines_sql(rows: &str, today: i64, c: i64) -> String {
 /// last interaction. `u` is the user, with the days of their first and last
 /// interactions in the window (`fd`, `ld`), and `p` their row of `persons`.
 /// NULL when they were there before the window ([`WHOLE_DAYS`]).
-pub(super) fn life_sql(today: i64) -> String {
+fn life_sql(today: i64) -> String {
     let first = format!("least(u.fd, {})", epoch_day("p.first_seen"));
     format!(
         "CASE WHEN {first} >= {from} THEN u.ld - {first} END",
@@ -155,7 +156,7 @@ fn epoch_day(t: &str) -> String {
 /// `person_day`'s interaction columns, every other day from the events
 /// (D-040, D-148). Cancellations always come from the events: a narrow
 /// scan of the one event.
-pub(super) fn user_rows(
+fn user_rows(
     (src, role): (&str, &str),
     rolled: &[NaiveDate],
     f: &Filters,
@@ -167,7 +168,7 @@ pub(super) fn user_rows(
     let mut sql = format!(
         "SELECT distinct_id, role, {fd} AS fd, {ld} AS ld, \
          max(CASE WHEN {cancel} THEN 1 ELSE 0 END) AS cancelled \
-         FROM {src} WHERE {w} AND {USER} AND ({INTERACTION} OR {cancel}){skip} \
+         FROM {src} WHERE {w} AND {FOLLOWED} AND ({INTERACTION} OR {cancel}){skip} \
          GROUP BY distinct_id, role",
         fd = epoch_day(&format!("min(CASE WHEN {INTERACTION} THEN timestamp END)")),
         ld = epoch_day(&format!("max(CASE WHEN {INTERACTION} THEN timestamp END)")),
@@ -178,7 +179,7 @@ pub(super) fn user_rows(
     sql.push_str(&format!(
         " UNION ALL SELECT distinct_id, role, fd, ld, 0 AS cancelled FROM \
          (SELECT person AS distinct_id, {role} AS role, {fd} AS fd, {ld} AS ld \
-          FROM person_day WHERE {rw} AND last_interaction_ts IS NOT NULL) p WHERE {USER}",
+          FROM person_day WHERE {rw} AND last_interaction_ts IS NOT NULL) p WHERE {FOLLOWED}",
         fd = epoch_day("first_interaction_ts"),
         ld = epoch_day("last_interaction_ts"),
     ));
@@ -186,7 +187,7 @@ pub(super) fn user_rows(
         sql.push_str(&format!(
             " UNION ALL SELECT distinct_id, role, CAST(NULL AS BIGINT) AS fd, \
              CAST(NULL AS BIGINT) AS ld, 1 AS cancelled \
-             FROM {src} WHERE {w} AND {USER} AND {cancel}"
+             FROM {src} WHERE {w} AND {FOLLOWED} AND {cancel}"
         ));
     }
     Ok(sql)

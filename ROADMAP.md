@@ -27,7 +27,7 @@ The first North Star, *a PM's first login shows a populated Focus board that nob
 
 ## Status
 
-Last updated: 2026-12-28. Latest stable release: v0.18.0; `main` is on its way to v0.19.0. Each release's notes are in [docs/releases/](docs/releases/), and everything else is in [CHANGELOG.md](CHANGELOG.md).
+Last updated: 2026-12-29, for v0.20.0. The latest stable release is at the top of the [releases page](https://github.com/Philippe-arnd/OpenLens/releases). Each release's notes are in [docs/releases/](docs/releases/), and everything else is in [CHANGELOG.md](CHANGELOG.md).
 
 | Milestone | Status | Exit check |
 | --- | --- | --- |
@@ -265,6 +265,6 @@ A fixed threshold is wrong for most apps. OpenLens gives numbers, differences an
 ## Next
 Batches A to E of the [Backlog](https://github.com/Philippe-arnd/OpenLens/milestone/12) milestone (#720–#724) are done.
 
-M12 to M17 ship in v0.19.0. What comes next is to use them on real apps: the exit checks marked ⏳ above, the dogfooding report (#472), and the nightly performance trend (#1107). New work is chosen from what those apps show.
+M12 to M17 shipped in v0.19.0. v0.20.0 added the anonymous mode, person by person (#1233 to #1236), and made the pages of a large app faster on a small server (#1193, #1206, #1227). What comes next is to use them on real apps: the exit checks marked ⏳ above, the dogfooding report (#472), and the nightly performance trend (#1107). New work is chosen from what those apps show.
 
 The remaining gaps are in [docs/gaps.md](docs/gaps.md).

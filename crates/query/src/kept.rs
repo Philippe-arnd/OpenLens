@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 
-/// Results kept at most, all projects together. The least recently asked
-/// for goes first.
+/// Results kept at most, all projects together. The project that has the
+/// most of them makes room ([`Kept::to_drop`]).
 const CAPACITY: usize = 1_024;
 
 tokio::task_local! {
@@ -64,20 +64,52 @@ impl Held {
     }
 }
 
-/// Locked while the result is computed: whoever asks for it meanwhile waits
-/// instead of computing it too.
-type Slot = Arc<tokio::sync::Mutex<Option<Held>>>;
+/// The place of one result. Whoever asks for it while it is computed waits
+/// instead of computing it too, but for a page when the server's own work
+/// computes it (D-310): that work can wait minutes for its turn.
+#[derive(Default)]
+struct Slot {
+    held: Mutex<Option<Held>>,
+    /// Locked while a page computes the result.
+    page: tokio::sync::Mutex<()>,
+    /// Locked while the server's own work does.
+    behind: tokio::sync::Mutex<()>,
+}
+
+impl Slot {
+    /// The result, when it is still given.
+    fn given<T: Clone + 'static>(&self) -> Option<Dated<T>> {
+        let held = self.held.lock().ok()?;
+        let held = held.as_ref().filter(|h| h.given())?;
+        let value = held.value.downcast_ref::<T>()?.clone();
+        Some(Dated { value, at: held.at })
+    }
+
+    /// Keep `new`, unless a page and the server's own work computed the
+    /// result at the same time and the other one is already given.
+    fn keep(&self, new: Held) {
+        if let Ok(mut held) = self.held.lock()
+            && !held.as_ref().is_some_and(Held::given)
+        {
+            *held = Some(new);
+        }
+    }
+}
 
 /// The project, the name of the result and what else it depends on.
 type Key = (String, &'static str, String);
 
-/// The results kept for one data root. Each slot goes with the time it was
-/// last asked for.
-#[derive(Default)]
+/// The slots, each with the time it was last asked for.
+type Slots = HashMap<Key, (Instant, Arc<Slot>)>;
+
+/// The results kept for one data root, shared by every copy.
+#[derive(Clone, Default)]
 pub struct Kept {
-    slots: Mutex<HashMap<Key, (Instant, Slot)>>,
+    slots: Arc<Mutex<Slots>>,
     /// When each project was last forgotten ([`Kept::forget`]).
-    forgotten: Mutex<HashMap<String, DateTime<Utc>>>,
+    forgotten: Arc<Mutex<HashMap<String, DateTime<Utc>>>>,
+    /// Whether this copy is that of the server's own work.
+    background: bool,
 }
 
 impl std::fmt::Debug for Kept {
@@ -89,9 +121,21 @@ impl std::fmt::Debug for Kept {
 }
 
 impl Kept {
+    /// The same results, for the work that no page waits for
+    /// ([`crate::QueryEngine::behind_pages`]).
+    pub(crate) fn behind_pages(&self) -> Self {
+        Self {
+            background: true,
+            ..self.clone()
+        }
+    }
+
     /// The result `what` of `project` for `key`: the kept one, else that of
     /// `compute`, then kept for as long as `keep` says, given the time its
     /// queries ran. A failure is not kept.
+    ///
+    /// Computed once for all who ask at the same time, but a page does not
+    /// wait for the server's own work: it computes the result too (D-310).
     ///
     /// # Errors
     /// Those of `compute`.
@@ -107,18 +151,20 @@ impl Kept {
         T: Clone + Send + Sync + 'static,
     {
         let slot = self.slot((project.to_owned(), what, key));
-        let mut held = slot.lock().await;
-        if let Some(h) = held.as_ref().filter(|h| h.given())
-            && let Some(value) = h.value.downcast_ref::<T>()
-        {
-            return Ok(Dated {
-                value: value.clone(),
-                at: h.at,
-            });
+        let _turn = if self.background {
+            let turn = slot.behind.lock().await;
+            // The one that a page computes is good here too.
+            drop(slot.page.lock().await);
+            turn
+        } else {
+            slot.page.lock().await
+        };
+        if let Some(kept) = slot.given() {
+            return Ok(kept);
         }
         let (at, ran) = (Utc::now(), Arc::<AtomicU64>::default());
         let value = RAN.scope(ran.clone(), compute).await?;
-        *held = Some(Held {
+        slot.keep(Held {
             value: Box::new(value.clone()),
             at,
             since: Instant::now(),
@@ -161,34 +207,49 @@ impl Kept {
 
     /// The slot of `key`, made when missing. A poisoned lock gives one of
     /// its own: the result is computed again, and shared with nobody.
-    fn slot(&self, key: Key) -> Slot {
+    fn slot(&self, key: Key) -> Arc<Slot> {
         let Ok(mut slots) = self.slots.lock() else {
-            return Slot::default();
+            return Arc::default();
         };
         if !slots.contains_key(&key) {
             // What is not given any more only holds memory. One that is being
             // computed, or read, is in use.
             slots.retain(|_, (_, slot)| {
+                let held = slot.held.lock();
                 Arc::strong_count(slot) > 1
-                    || slot
-                        .try_lock()
-                        .is_ok_and(|held| held.as_ref().is_some_and(Held::given))
+                    || held.is_ok_and(|held| held.as_ref().is_some_and(Held::given))
             });
         }
         if slots.len() >= CAPACITY
             && !slots.contains_key(&key)
-            && let Some(oldest) = slots
-                .iter()
-                .min_by_key(|(_, (asked, _))| *asked)
-                .map(|(k, _)| k.clone())
+            && let Some(dropped) = Self::to_drop(&slots, &key.0)
         {
-            slots.remove(&oldest);
+            slots.remove(&dropped);
         }
         let (asked, slot) = slots
             .entry(key)
-            .or_insert_with(|| (Instant::now(), Slot::default()));
+            .or_insert_with(|| (Instant::now(), Arc::default()));
         *asked = Instant::now();
         slot.clone()
+    }
+
+    /// What makes room for one more result of `project` in full `slots`: of
+    /// the project that has the most then, the least recently asked for.
+    ///
+    /// Each filter of a board has its own results, so one reader who asks for
+    /// many of them fills the store. It costs them the results of their own
+    /// project, not those of the others (#1227).
+    fn to_drop(slots: &Slots, project: &str) -> Option<Key> {
+        let mut shares: HashMap<&str, usize> = HashMap::from([(project, 1)]);
+        for (project, ..) in slots.keys() {
+            *shares.entry(project.as_str()).or_default() += 1;
+        }
+        let most = shares.values().copied().max()?;
+        slots
+            .iter()
+            .filter(|((project, ..), _)| shares.get(project.as_str()) == Some(&most))
+            .min_by_key(|(_, (asked, _))| *asked)
+            .map(|(key, _)| key.clone())
     }
 }
 
@@ -284,6 +345,47 @@ mod tests {
         assert_eq!(runs.into_inner(), 1);
     }
 
+    /// D-310: a page does not wait for a result that the server's own work is
+    /// computing, which can itself wait long for its turn. Whoever asks after
+    /// both computes nothing.
+    #[tokio::test]
+    async fn a_page_never_waits_for_a_background_computation() {
+        let kept = Kept::default();
+        let jobs = kept.behind_pages();
+        let (page_done, turn) = tokio::sync::oneshot::channel::<()>();
+        let job = jobs.get("p", "n", String::new(), |_| HOUR, async {
+            turn.await.unwrap();
+            Ok::<_, ()>(1_i64)
+        });
+        let page = async {
+            let n = ask(&kept, "p", HOUR, 2).await;
+            page_done.send(()).unwrap();
+            n
+        };
+        let both = async { futures::join!(job, page) };
+        let both = tokio::time::timeout(Duration::from_secs(30), both).await;
+        let (job, page) = both.unwrap();
+        assert_eq!((job.unwrap().value, page), (1, 2));
+        assert_eq!(ask(&kept, "p", HOUR, 3).await, 2);
+        assert_eq!(ask(&jobs, "p", HOUR, 4).await, 2);
+    }
+
+    /// The server's own work waits for a page's computation, and gives the
+    /// pages what it computed itself.
+    #[tokio::test]
+    async fn a_page_and_the_background_give_each_other_their_results() {
+        let kept = Kept::default();
+        let jobs = kept.behind_pages();
+        let page = kept.get("p", "n", String::new(), |_| HOUR, async {
+            tokio::task::yield_now().await;
+            Ok::<_, ()>(1_i64)
+        });
+        let (page, job) = futures::join!(page, ask(&jobs, "p", HOUR, 2));
+        assert_eq!((page.unwrap().value, job), (1, 1));
+        assert_eq!(ask(&jobs, "q", HOUR, 3).await, 3);
+        assert_eq!(ask(&kept, "q", HOUR, 4).await, 3);
+    }
+
     /// D-266: an erasure empties what is kept at once, and what was being
     /// computed when it came is not kept.
     #[tokio::test]
@@ -337,6 +439,35 @@ mod tests {
         };
         left.sort();
         assert_eq!(left, ["new", "p", "slow"], "one being computed stays");
+    }
+
+    /// #1227: a reader who asks for one filter after the other pushes out
+    /// what they asked for before, and nothing of the other projects.
+    #[tokio::test]
+    async fn a_project_that_fills_the_store_makes_room_itself() {
+        let kept = Kept::default();
+        for p in ["a", "b"] {
+            ask(&kept, p, HOUR, 1).await;
+        }
+        let filtered = async |n: usize| {
+            kept.get("busy", "n", format!("release={n}"), |_| HOUR, async {
+                Ok::<_, ()>(n)
+            })
+            .await
+            .unwrap();
+        };
+        for n in 0..2 * CAPACITY {
+            filtered(n).await;
+        }
+        assert_eq!(kept.slots.lock().unwrap().len(), CAPACITY);
+        assert_eq!(ask(&kept, "a", HOUR, 2).await, 1, "older than all of them");
+        assert_eq!(ask(&kept, "b", HOUR, 2).await, 1);
+        // Another project finds room, at the cost of the same one.
+        ask(&kept, "c", HOUR, 1).await;
+        let slots = kept.slots.lock().unwrap();
+        let of = |project: &str| slots.keys().filter(|(p, ..)| p == project).count();
+        assert_eq!((of("a"), of("b"), of("c")), (1, 1, 1));
+        assert_eq!(of("busy"), CAPACITY - 3);
     }
 
     #[tokio::test]

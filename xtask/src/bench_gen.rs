@@ -21,7 +21,8 @@
 //! written at full size; `--events N` scales the known users (and the
 //! visitors with them) to about `N` events, the server stats staying one
 //! server's. `--users` is ignored. `--map-out` writes the realistic map,
-//! which fits it.
+//! which fits it. `--anonymous PERCENT` measures that share of its people
+//! anonymously (D-295): another id every day, no `$identify`, no role.
 //!
 //! Then the closed days are rolled up (#322, D-025, D-038, D-041) with the
 //! server's own functions and that map, so the board reads what a server
@@ -33,7 +34,7 @@ use std::time::Instant;
 const CHUNK: u64 = 250_000;
 
 pub(crate) fn bench_gen(args: &[String]) -> Result<(), String> {
-    let usage = "usage: cargo xtask bench-gen <data-dir> [--events N] [--users N] [--profile realistic|persona] [--map-out FILE] [--no-rollups]";
+    let usage = "usage: cargo xtask bench-gen <data-dir> [--events N] [--users N] [--profile realistic|persona] [--anonymous PERCENT] [--map-out FILE] [--no-rollups]";
     let dir = args
         .first()
         .filter(|a| !a.starts_with("--"))
@@ -43,6 +44,7 @@ pub(crate) fn bench_gen(args: &[String]) -> Result<(), String> {
     let mut users: u64 = 200_000;
     let mut realistic = false;
     let mut persona = false;
+    let mut anonymous = 0;
     let mut map_out: Option<String> = None;
     let mut rollups = true;
     let mut it = args.iter().skip(1);
@@ -58,9 +60,13 @@ pub(crate) fn bench_gen(args: &[String]) -> Result<(), String> {
             "--users" => users = number()?,
             "--profile" if v == "realistic" => realistic = true,
             "--profile" if v == "persona" => persona = true,
+            "--anonymous" => anonymous = number()?,
             "--map-out" => map_out = Some(v.clone()),
             _ => return Err(usage.into()),
         }
+    }
+    if anonymous > 100 || (anonymous > 0 && !persona) {
+        return Err("--anonymous is a percentage, for --profile persona".into());
     }
     let map_yaml = map_out
         .as_ref()
@@ -72,9 +78,12 @@ pub(crate) fn bench_gen(args: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let now = chrono::Utc::now();
     let started = Instant::now();
-    let app = persona.then(|| match events {
-        Some(n) => openlens_testkit::Persona::scaled(n),
-        None => openlens_testkit::Persona::full(),
+    let app = persona.then(|| {
+        match events {
+            Some(n) => openlens_testkit::Persona::scaled(n),
+            None => openlens_testkit::Persona::full(),
+        }
+        .anonymous(anonymous)
     });
     let events = if let Some(app) = &app {
         let written = write_persona(&mut w, app, now, started)?;
@@ -91,6 +100,12 @@ pub(crate) fn bench_gen(args: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     meta.ensure_default_project(None)
         .map_err(|e| e.to_string())?;
+    if anonymous > 0 {
+        // As the server does with the first event of such a person.
+        let first = now - chrono::Duration::days(90);
+        meta.note_anonymous_user("default", first.timestamp())
+            .map_err(|e| e.to_string())?;
+    }
     let map = match &map_yaml {
         Some(yaml) => {
             let version = meta
@@ -126,6 +141,7 @@ pub(crate) fn bench_gen(args: &[String]) -> Result<(), String> {
                 "visitors": a.visitors(),
                 "daily_users": a.daily_users().round(),
                 "sample_rate": a.sample_rate(),
+                "anonymous_percent": anonymous,
             })),
         })
     );
@@ -236,13 +252,13 @@ fn roll_up(
     let started = Instant::now();
     let mut written = 0;
     for (i, day) in days.iter().enumerate() {
-        let generation = rollup::generation();
+        let before = rollup::erasures(root, project);
         let label = day.format("%Y-%m-%d").to_string();
         let lacking = rollup::lacking(root, project, *day);
         let batches = rt
             .block_on(query.rollup_day(project, &label, Some(&lacking), &features))
             .map_err(|e| format!("rollup of {label}: {e}"))?;
-        if rollup::write(root, project, *day, generation, &batches).map_err(|e| e.to_string())? {
+        if rollup::write(root, project, *day, before, &batches).map_err(|e| e.to_string())? {
             written += 1;
         }
         if (i + 1) % 10 == 0 || i + 1 == days.len() {

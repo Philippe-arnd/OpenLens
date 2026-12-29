@@ -181,8 +181,9 @@ impl Done {
 /// Why a job was not started.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Refused {
-    /// The person already has this job queued or running.
-    Yours(String),
+    /// The person already has this job queued or running, maybe in another
+    /// project.
+    Yours { project: String, id: String },
     /// The instance has as many jobs as it takes.
     Full,
 }
@@ -301,7 +302,10 @@ pub(crate) fn start(state: &AppState, new: NewJob) -> Result<String, Refused> {
             .values()
             .find(|j| j.owner == new.owner && j.state.active())
         {
-            return Err(Refused::Yours(j.id.clone()));
+            return Err(Refused::Yours {
+                project: j.project.clone(),
+                id: j.id.clone(),
+            });
         }
         if m.values().filter(|j| j.state.active()).count() >= ACTIVE || m.len() >= CAPACITY {
             return Err(Refused::Full);
@@ -326,7 +330,8 @@ pub(crate) fn start(state: &AppState, new: NewJob) -> Result<String, Refused> {
         );
     }
     let task = {
-        let (state, id) = (state.clone(), id.clone());
+        // Its starter comes back for it: no page waits (D-310).
+        let (state, id) = (state.behind_pages(), id.clone());
         let (project, filters, map) = (new.project, new.filters, new.map);
         let whole = new.whole;
         async move {

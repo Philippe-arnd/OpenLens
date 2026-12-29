@@ -68,7 +68,7 @@ pub(super) async fn read(
     let rows = sessions.rows(&f, Span::days(days))?;
     // Each session with its first event.
     let started = format!(
-        "(SELECT d.session_id AS session_id, {SESSION_USER} AS uid, \
+        "(SELECT d.session_id AS session_id, on_day({SESSION_USER}, min(d.first_ts)) AS uid, \
           min(d.first_ts) AS t0, sum(d.n) AS n, \
           date_part('epoch', max(d.last_ts)) - date_part('epoch', min(d.first_ts)) AS secs, \
           sum(d.errors) AS errors, sum(d.tasks) AS tasks, {still} AS still \
@@ -78,13 +78,20 @@ pub(super) async fn read(
     let (lo, hi) = (at(from), at(to));
     let within = format!("s.t0 >= {lo} AND s.t0 < {hi}");
     let kpis_sql = format!(
-        "SELECT count(DISTINCT s.uid) AS users, count(*) AS sessions, \
+        "SELECT count(DISTINCT s.uid) AS user_days, {users} AS users, count(*) AS sessions, \
          sum(CASE WHEN s.n <= 1 THEN 1 ELSE 0 END) AS bounced, \
          sum(CASE WHEN s.errors > 0 THEN 1 ELSE 0 END) AS bad, \
          sum(CASE WHEN s.still = 0 THEN 1 ELSE 0 END) AS ended, \
          sum(CASE WHEN s.tasks > 0 AND s.still = 0 THEN 1 ELSE 0 END) AS with_task, sum(s.tasks) AS tasks, \
          avg(CASE WHEN s.n > 1 THEN s.secs END) AS avg_secs \
-         FROM {started} WHERE {within}"
+         FROM {started} WHERE {within}",
+        users = crate::population::per_day(
+            "count(DISTINCT s.uid)",
+            Span {
+                start: (now - from).num_seconds(),
+                end: (now - to).num_seconds(),
+            }
+        ),
     );
     let w = f.clause_at(days, now)?;
     let events = format!("{w} AND timestamp >= {lo} AND timestamp < {hi} AND release IS NOT NULL");

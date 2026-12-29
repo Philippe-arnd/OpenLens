@@ -98,7 +98,7 @@ async fn roll_up(root: &Path, first: NaiveDate, table: &str) {
             .rollup_day("p", &d.to_string(), Some(&[table]), &DayFeatures::default())
             .await
             .unwrap();
-        assert!(rollup::write(root, "p", *d, rollup::generation(), &made).unwrap());
+        assert!(rollup::write(root, "p", *d, rollup::erasures(root, "p"), &made).unwrap());
     }
     drop_events(root, &days);
 }

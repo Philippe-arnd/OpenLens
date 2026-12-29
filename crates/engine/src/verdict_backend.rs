@@ -265,8 +265,6 @@ pub struct LatestCompared {
     pub environment: String,
     /// What it is compared with.
     pub previous_release: Option<String>,
-    /// **Deprecated** (#1145, removed in 0.20): the finding's conclusion.
-    pub verdict: Option<String>,
     /// What the owner or their agent concluded on it (#1144).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finding: Option<Finding>,
@@ -314,7 +312,8 @@ async fn route_errors(
     let method = crate::routes::attr_sql("http\\.request\\.method", "\"([A-Z]{1,10})\"");
     let route = crate::routes::attr_sql("http\\.route", "\"((?:[^\"\\\\]|\\\\.){1,300})\"");
     let base = format!(
-        "WITH e AS (SELECT nullif(distinct_id, '{server}') AS uid, session_id, timestamp, \
+        "WITH e AS (SELECT nullif(distinct_id, '{server}') AS uid, \
+           on_day(nullif(distinct_id, '{server}'), timestamp) AS who, session_id, timestamp, \
            error_message AS msg, error_source AS source, {srv} AS srv, {trace} AS trace, \
            {method} AS m, {route} AS r, {occ} AS occ FROM events WHERE {w} AND event = '$error'), \
          g AS (SELECT *, {fp} AS efp, concat(m, ' ', r) AS fp FROM e \
@@ -326,8 +325,13 @@ async fn route_errors(
         occ = crate::OCCURRENCES,
     );
     let top_sql = format!(
-        "{base} SELECT fp, efp, min(msg) AS sample, sum(occ) AS n, count(DISTINCT uid) AS users \
-         FROM g GROUP BY fp, efp ORDER BY users DESC, n DESC LIMIT 500"
+        "{base} SELECT fp, efp, min(msg) AS sample, sum(occ) AS n, {users} AS users \
+         FROM g GROUP BY fp, efp ORDER BY users DESC, n DESC LIMIT 500",
+        users = crate::population::all_per_day_between(
+            "count(DISTINCT who)",
+            "min(timestamp)",
+            "max(timestamp)"
+        ),
     );
     let linked_sql = crate::errors::linked_sql(&base, "events", &browser);
     let qp = q.with_params(&params);
@@ -406,7 +410,6 @@ pub async fn latest(
         release: r.release.clone(),
         environment: environment.to_owned(),
         previous_release: r.previous_release.clone(),
-        verdict: r.verdict.clone(),
         finding: r.finding.clone(),
         layers: crate::board_verdict::layers(r),
         backend: !r.current.routes.is_empty(),

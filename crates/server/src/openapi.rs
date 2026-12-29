@@ -24,7 +24,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     (
         "POST",
         "/api/projects",
-        "admin",
+        "write",
         "Create a project; returns its key and snippet.",
     ),
     (
@@ -67,13 +67,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/sql",
         "read",
-        "Run read-only SQL on `events`. At most 10,000 rows: `truncated` is true when the query has more.",
+        "Run read-only SQL on `events`. At most 10,000 rows: `truncated` is true when the query has more. A query of over 200 operators in a row, 100 tables or 100 `UNION`s is refused: write `x IN ('a', 'b')`, not a long chain of `OR`.",
     ),
     (
         "GET",
         "/api/projects/{project}/board",
         "read",
-        "The Focus board as JSON: its period blocks over the last 7 days, against the 7 days before, with `window.releases_in_window` the releases that went out in them, each rate's 95% range in `<rate>_range`, and `capture_coverage` the share of the pages served that a browser reported (unknown, with `why`, without a server SDK), and `analysed` the open findings of the environment and when it was last analysed (`window=fixed`: the fixed 7-, 14- and 30-day windows). A date range or past release (`from`/`to`, `since`) reading more than 30 days of events answers 409 with its `estimate` until asked with `confirm=1`. `computed_at` is there only when these numbers are over a minute old and newer events are not in them yet: it is when they were computed. `long_computed_at` is there when `users.mau`, `users.known`, `users.anonymous`, `visitors`, `accounts` and `window.releases_in_window`, which take long to count on a large app, are over a minute old: it is when the oldest was counted, at most an hour before the rest. `unread` is there when a block could not be read: each `block` it names has no key in the answer (`vitals_why` goes with `vitals`; `detail` stands for all of `retention`, `retention_trend`, `task_times`, `role_features`, `releases`, `readiness`, `journeys`, `funnels`, `vitals_why` and `users.resurrected`), and its `reason` is `time_limit`, `memory` or `error`. Its other numbers are not affected; ask again in a few minutes.",
+        "The Focus board as JSON: its period blocks over the last 7 days, against the 7 days before, with `window.releases_in_window` the releases that went out in them, each rate's 95% range in `<rate>_range`, and `capture_coverage` the share of the pages served that a browser reported (unknown, with `why`, without a server SDK), and `analysed` the open findings of the environment and when it was last analysed (`window=fixed`: the fixed 7-, 14- and 30-day windows). A date range or past release (`from`/`to`, `since`) reading more than 30 days of events answers 409 with its `estimate` until asked with `confirm=1`. `computed_at` is there only when these numbers are over a minute old and newer events are not in them yet: it is when they were computed. `long_computed_at` is there when `users.mau`, `users.known`, `users.anonymous`, `visitors`, `accounts` and `window.releases_in_window`, which take long to count on a large app, are over a minute old: it is when the oldest was counted, at most an hour before the rest. `refresh_failed` is there when the last attempt to compute these numbers again gave none, with the reason (`time_limit`, `memory` or `error`): they are from before it, and it is tried again later. `unread` is there when a block could not be read: each `block` it names has no key in the answer (`vitals_why` goes with `vitals`; `detail` stands for all of `retention`, `retention_trend`, `task_times`, `role_features`, `releases`, `readiness`, `journeys`, `funnels`, `vitals_why` and `users.resurrected`), and its `reason` is `time_limit`, `memory` or `error`. Its other numbers are not affected; ask again in a few minutes. `population` is there once some users are measured anonymously (D-322), here and in every answer with numbers of people: `people` who share detailed usage over 30 days, their `share_of_daily_users`, and the `note` that says which numbers are the average of their days and which count these people only.",
     ),
     (
         "GET",
@@ -133,7 +133,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "DELETE",
         "/api/projects/{project}/people/{who}/forget",
         "admin",
-        "Erase a person everywhere.",
+        "Erase a person and the anonymous ids linked to them (events, recordings, profile, Ask conversations that name them), or finish an erasure that stopped. `reason`: `leave` (default: what the id sends later is dropped for ever) or `withdraw` (from detailed measurement: what the person does after this call is kept, D-301). Also open to an `erase` token of this project (D-300), which is only told `done`; an admin gets the counts too. 200: done, also for someone unknown or erased before. 429, 5xx or no answer: not known to be finished, send the same call again, after `Retry-After` when there is one. Another 4xx: the call is wrong.",
     ),
     (
         "GET",
@@ -205,13 +205,25 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/next-actions",
         "read",
-        "Next actions: the open findings that call for an action and the missed goals, by the priority the author gave, each with its state (new, proposed, needs_evidence, approved, shipped, learned); `state` keeps one state. `last_analysis` says when the app was last analysed and by whom (null: never).",
+        "Next actions: the open findings that call for an action and the missed goals, by the priority the author gave, each with its state (new, proposed, needs_evidence, approved, shipped, learned) and a `mark` of what it says: the page sends it back with a decision, which is refused when the action changed in between (D-325); `state` keeps one state. `last_analysis` says when the app was last analysed and by whom (null: never).",
     ),
     (
         "POST",
         "/api/projects/{project}/next-actions/{action}/propose",
         "read",
         "Propose to work on a next action (`note`, `options` of `what` and `cost`, `recommendation`, `paths` the change touches, and a `prediction` with a `write` token), or, with a `write` token, answer one a person `asked` more about: its ticket is drafted and kept, nothing is posted. A `write` token replaces the proposal of a `read` one; any other stays. A person approves it on the Next actions page.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/unreadable",
+        "admin",
+        "What the project stores and cannot read any more (D-327): `unreadable`, each `document` with the `error`, a `mark` and its `content` as stored; `set_aside`, the contents of those started again, each kept `until` a date, or until a person of the project is erased. Refused to a project-limited token.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/unreadable/{document}/reset",
+        "admin",
+        "Start a document that cannot be read again from an empty one (`{\"mark\": \"…\"}`, the one the list gives). Its content is set aside for 90 days at most, and is in the answer. 422, and nothing changes, when the document can be read or holds something else by now. Refused to a project-limited token.",
     ),
     (
         "GET",
@@ -229,7 +241,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/import",
         "write",
-        "Import past events (JSON lines; a row of an export is one). `timestamp` is RFC 3339: an event without one that can be read is refused. Sending a line again is safe: an event without a `uuid` gets one from its content, so it is stored once. The same line twice in a request is two events; `repeat` (a number) says how many times the requests before had it. Lines about an erased person are refused.",
+        "Import past events (JSON lines; a row of an export is one). `timestamp` is RFC 3339: an event without one that can be read, or more than an hour in the future, is refused. Sending a line again is safe: an event without a `uuid` gets one from its content, so it is stored once. The same line twice in a request is two events; `repeat` (a number) says how many times the requests before had it. Lines about an erased person are refused.",
     ),
     (
         "GET",
@@ -277,7 +289,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/releases/{release}/report",
         "read",
-        "One release (`env`: its environment, production by default) compared with the days before it (`before_days`, 1 to 28, default 7) or with another release (`with`): numbers, no verdict (#1145). Every check has its value before and after, the difference, its 95% interval and p-value for a share, and both samples (sessions with errors, bounce, tasks, Web Vitals, features with a success event, goals and guardrails, server routes, restarts); then the new error groups, the releases that touched each feature, and the `finding` recorded on it. `verdict` and `reasons` are deprecated: they repeat the finding.",
+        "One release (`env`: its environment, production by default) compared with the days before it (`before_days`, 1 to 28, default 7) or with another release (`with`): numbers, no verdict (#1145). Every check has its value before and after, the difference, its 95% interval and p-value for a share, and both samples (sessions with errors, bounce, tasks, Web Vitals, features with a success event, goals and guardrails, server routes, restarts); then the new error groups, the releases that touched each feature, and the `finding` recorded on it.",
     ),
     (
         "POST",
@@ -307,7 +319,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/routes",
         "read",
-        "Server routes of one environment (`env`, production by default) over `days` (1 to 90, default 7), from the server SDKs' route stats: per method and route template, requests, 5xx count and share, p50 and p95 in ms (upper bounds of the duration histogram), the largest duration, the feature whose key action the route is (`server:` in the feature map), the p95 of each of the last ten days (from that day's merged histograms), how the route moved from the release before to the latest one (both numbers, with the interval of the 5xx difference), and its exemplars (`slowest`: the slowest request of the period; `first_5xx`: the first answered 5xx; each with ms, time, status, and when known trace id and session id, with `replay` true when that session's recording is kept). Key actions come first, then the most requested; the totals come with the list.",
+        "Server routes of one environment (`env`, production by default) over `days` (1 to 90, default 7), from the server SDKs' route stats: per method and route template, requests, 5xx count and share, p50 and p95 in ms (upper bounds of the duration histogram), the largest duration, the feature whose key action the route is (`server:` in the feature map), the p95 of each of the last ten days (from that day's merged histograms), how the route moved from the release before to the latest one (both numbers, with the interval of the 5xx difference), and its exemplars (`slowest`: the slowest request of the period; `first_5xx`: the first answered 5xx; each with ms, time, status, and when known trace id and session id, with `replay` true when that session's recording is kept). When the app labels its requests (`label` in the Node SDK), `labels` splits the route's by label: requests, 5xx count and share, p50 and p95, 50 labels at most and the others together as `(other)`; what they leave of `requests` had no label. Key actions come first, then the most requested; the totals come with the list.",
     ),
     (
         "GET",
@@ -493,7 +505,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/uptime/report",
         "read",
-        "Availability (`uptime.report`) of `env` (default production) over 24h, 7d, 30d, 90d, this month, last month (in `?tz=`, else UTC) and 365d: time up over time measured, seconds not measured (no check: neither up nor down) and of planned maintenance left out, incidents, p95; and `slo` when a target is set: target, 30-day availability, error budget, spent and left (seconds), burn rate over the last hour and day.",
+        "Availability (`uptime.report`) of `env` (default production) over 24h, 7d, 30d, 90d, this month, last month (in `?tz=`, else UTC) and 365d: time up over time measured, seconds not measured (no check: neither up nor down) and of planned maintenance left out, incidents, p95; and `slo` when a target is set: target, 30-day availability, error budget, spent and left (seconds), burn rate over the last hour and day. `target_unread` is there only when the stored targets cannot be read: no error budget is watched then.",
     ),
     (
         "PUT",
@@ -698,7 +710,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/acquisition",
         "read",
-        "Users, never-linked visitors, signups and signup rate per channel, source, campaign or referrer (`by`), first or last touch (`touch`).",
+        "Users, never-linked visitors, signups and signup rate per channel, source, campaign or referrer (`by`), first or last touch (`touch`). In an app with people measured anonymously, `visitors` is those of an average day, and somebody signed in anonymously is in no column.",
     ),
     (
         "GET",
@@ -728,13 +740,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/audience",
         "read",
-        "Devices, browsers, countries and languages of all visitors with a page view in the last 30 days, logged in or not (`all_visitors`), and how many of them are users (`users`).",
+        "Devices, browsers, countries and languages of all visitors with a page view in the last 30 days, logged in or not (`all_visitors`), and how many of them are users (`users`). `days`, when the app measures some users anonymously: the same counts with each person once a day, before the average; make shares from these.",
     ),
     (
         "GET",
         "/api/projects/{project}/live",
         "read",
-        "Who is on the app now: users and all visitors of the last 5 and 30 minutes, and per role, release, feature and page `[value, users, all visitors]`.",
+        "Who is on the app now: users and all visitors of the last 5 and 30 minutes, and per role, release, feature and page `[value, users, all visitors]`. `events` are the latest of the last 30 minutes (30 at most), or of the last 24 hours when nobody came in them.",
     ),
     (
         "GET",
@@ -788,7 +800,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/portfolio",
         "read",
-        "`portfolio.get` (#717): one row per project the token may see, by the highest priority the author of an open finding gave, then by activity, with the board's Outcomes over the last 7 days (rolling, the default board's window too; `value` and `quality` null without a session, `not_enough_data` says why), the latest production release and the finding on it, missed goals (`goals_unavailable` says why they could not be read), open incidents, `finding` (the first open one), `open_findings` and `last_analysis`. Read from each board as last computed: a project whose board is not kept yet has `computing: true` and no numbers.",
+        "`portfolio.get` (#717): one row per project the token may see, by the highest priority the author of an open finding gave, then by activity, with the board's Outcomes over the last 7 days (rolling, the default board's window too; `value` and `quality` null without a session, `not_enough_data` says why), the latest production release and the finding on it, missed goals (`goals_unavailable` says why they could not be read), open incidents, `finding` (the first open one), `open_findings` and `last_analysis`. Read from each board as last computed: a project whose board is not kept yet has `computing: true` and no numbers. `board_failed` is there when the last attempt at its board did not give a whole one, with the reason (`time_limit`, `memory` or `error`): the numbers, if any, are from before it.",
     ),
     (
         "GET",
@@ -905,6 +917,24 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "/api/capacity",
         "admin",
         "What the disk budget gives (D-088): recordings kept per project a day, with its floor (300), ceiling and reason; replay and event retention, fixed whatever the disk (D-015); the budget (80 % of the data volume minus other files, or `OPENLENS_DISK_BUDGET`), the volume, what OpenLens uses, and each project's bytes a day and share. `derived` is false when the floor applies because the volume or the disk could not be measured. OpenLens's own footprint (#990): `memory` (the process's resident memory `rss_bytes` and its peak `peak_bytes` from /proc/self/status, not the container's cgroup figure, and `started_at`; null where the system does not report it) and `history`, one row per UTC day for 90 days (`samples`, `rss_min_bytes`, `rss_mean_bytes`, `rss_max_bytes`, `data_bytes`, `restarts`).",
+    ),
+    (
+        "GET",
+        "/api/storage",
+        "admin",
+        "What the S3 destination holds, read from the bucket now (#1227): `cold_tier`, `cold_days` (days of events that are on S3 only), `leftovers` (per project id, the files that no project here reads: `objects`, `bytes`, `days`, `first_day`, `last_day`, and `reused` when a newer project here has the id), `running` (the action under way) and `error` (why the last one stopped before its end). 422 without a destination.",
+    ),
+    (
+        "DELETE",
+        "/api/storage/leftovers/{project}",
+        "admin",
+        "Delete what S3 holds under this project id that no project here reads, as listed by `GET /api/storage`. There is no undo. 202: it runs in the background.",
+    ),
+    (
+        "POST",
+        "/api/storage/bring-back",
+        "admin",
+        "Bring the days of events that are on S3 only back to the disk. 202 with `days` and `bytes`: it runs in the background. 422 while the cold tier is on, or without twice their size free on the disk.",
     ),
     (
         "PATCH",

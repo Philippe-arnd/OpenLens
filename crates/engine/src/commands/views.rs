@@ -139,6 +139,7 @@ pub fn overview(h: &Value) -> Value {
         "areas": h["areas"],
         "ladder": h["ladder"],
         "partial": h["partial"],
+        "unread": h["unread"],
     })
 }
 
@@ -160,7 +161,7 @@ pub fn suggestions(h: &Value, limit: Option<u64>) -> Value {
                 .collect()
         })
         .unwrap_or_default();
-    json!({ "coverage": h["coverage"], "warnings": h["warnings"], "suggestions": picks, "candidates": h["candidates"], "candidates_left_out": h["candidates_left_out"], "partial": h["partial"], "apply": "edit openlens.features.yaml, then push_feature_map" })
+    json!({ "coverage": h["coverage"], "warnings": h["warnings"], "suggestions": picks, "candidates": h["candidates"], "candidates_left_out": h["candidates_left_out"], "partial": h["partial"], "unread": h["unread"], "apply": "edit openlens.features.yaml, then push_feature_map" })
 }
 
 /// The board `b`'s audience, paths to value, readiness and role gaps: what
@@ -207,10 +208,11 @@ pub fn kpi_report(b: &Value, breakdown: Value) -> Value {
         "releases": top("releases", 2),
         "total_events": b["total_events"],
     });
-    // When they were computed, when that matters (D-264, D-266).
-    for at in ["computed_at", "long_computed_at"] {
-        if !b[at].is_null() {
-            report[at] = b[at].clone();
+    // When they were computed, when that matters (D-264, D-266), and why
+    // not since (D-313).
+    for key in ["computed_at", "long_computed_at", "refresh_failed"] {
+        if !b[key].is_null() {
+            report[key] = b[key].clone();
         }
     }
     // Plans (#712, D-113): only when the map declares them.
@@ -409,11 +411,15 @@ mod tests {
     #[test]
     fn the_kpi_report_says_when_its_numbers_were_computed() {
         let live = kpi_report(&json!({"users": {"mau": 3}}), Value::Null);
-        assert!(live.get("computed_at").is_none() && live.get("long_computed_at").is_none());
-        let old = json!({"computed_at": "13:20", "long_computed_at": "13:05"});
-        let report = kpi_report(&old, Value::Null);
-        assert_eq!(report["computed_at"], "13:20");
-        assert_eq!(report["long_computed_at"], "13:05");
+        for (key, said) in [
+            ("computed_at", "13:20"),
+            ("long_computed_at", "13:05"),
+            ("refresh_failed", "memory"),
+        ] {
+            assert!(live.get(key).is_none(), "{key}");
+            let report = kpi_report(&json!({ key: said }), Value::Null);
+            assert_eq!(report[key], said);
+        }
     }
 
     /// A solo audience (#1002, D-160) leads the insights, and its

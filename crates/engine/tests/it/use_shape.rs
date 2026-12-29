@@ -5,7 +5,7 @@ use openlens_engine::Filters;
 use openlens_engine::rhythm::Cadence;
 use openlens_engine::use_shape::{Ask, MIN_PEOPLE, Shape, read};
 use openlens_event::Event;
-use openlens_query::{Limits, QueryEngine};
+use openlens_query::{Limits, QueryEngine, Reads};
 
 use super::churn_rollup::{drop_events, rolled_copy};
 use super::lifecycle::{ev, store};
@@ -99,6 +99,41 @@ async fn the_curve_shows_the_core_and_the_accounting_adds_up() {
     assert_eq!((&r.growth, &r.active_days), (&s.growth, &s.active_days));
     assert_eq!((&r.features, &r.roles), (&s.features, &s.roles));
     assert!(r.accounts.is_none() && !r.notes.is_empty(), "{r:?}");
+}
+
+/// #1227: the curves per role come with the one of everyone, and those per
+/// feature with the rhythm of each feature, which the page shows beside them
+/// (D-328).
+#[tokio::test]
+async fn the_curves_per_role_and_feature_cost_no_other_query() {
+    let (_dir, q) = store(&planted());
+    let mut queries = Vec::new();
+    for groups in [false, true] {
+        let reads = Reads::default();
+        // As the server, which gives the blocks of a page the same scans.
+        let q = q.clone().keeping_long().noting(&reads);
+        q.kept().forget("p");
+        let f = Filters::default();
+        openlens_engine::rhythm::read(&q, "p", None, &f, true)
+            .await
+            .unwrap();
+        let _ = reads.take();
+        let ask = Ask {
+            groups,
+            accounts: false,
+            ..WEEK
+        };
+        let s = shape(&q, ask).await.unwrap();
+        assert_eq!(
+            (s.roles.is_empty(), s.features.is_empty()),
+            (!groups, !groups)
+        );
+        // But for whether anyone was identified, asked with each kept answer.
+        let of_days = reads.take().into_iter();
+        let of_days = of_days.filter(|r| !r.sql.contains("FROM persons WHERE"));
+        queries.push(of_days.count());
+    }
+    assert_eq!(queries[0], queries[1]);
 }
 
 #[tokio::test]

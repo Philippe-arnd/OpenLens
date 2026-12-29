@@ -11,7 +11,7 @@
 //! Layer: L2 (see `docs/architecture.md`).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -28,10 +28,16 @@ use datafusion::prelude::{Expr, SQLOptions, SessionConfig, SessionContext, col};
 use futures::StreamExt;
 
 mod aggregate;
+mod daily;
+mod day_files;
 mod failing;
+mod fold;
+pub use fold::Row;
+use fold::start;
 pub mod functions;
 mod host;
 mod identity;
+pub use daily::Daily;
 use identity::{AliasCache, person_of_udf};
 pub use identity::{IdentityFn, IdentityRows, IdentitySource, PersonRow};
 mod internal;
@@ -43,12 +49,14 @@ use offload::offload;
 mod reads;
 pub use reads::{QueryReads, Reads};
 mod retry;
-pub use retry::replacing;
+pub use openlens_storage::rollup::replacing;
 mod rollup;
+mod slots;
 pub use openlens_storage::DaySize;
 pub use openlens_storage::rollup::last_closed;
 pub use rollup::{DayFeatures, ERROR_COUNT, INTERACTION, OCCURRENCES, SAMPLE_WEIGHT};
 mod typed;
+mod written;
 pub use aggregate::MIN_USERS;
 use serde::Serialize;
 
@@ -62,10 +70,17 @@ const PATIENT: Duration = Duration::from_secs(120);
 /// their waits included (D-267): a board whose queries fail one after the
 /// other would keep the other pages waiting for tens of minutes.
 const TOGETHER: Duration = Duration::from_secs(300);
-/// Longest a query that runs alone waits for the memory of those before it
-/// (D-267). They give it back within milliseconds, but a free-form one may
-/// hold some for as long as it runs.
-const MEMORY_BACK: Duration = Duration::from_secs(2);
+
+/// `person_day` with the id each row was stored with, where `person_day` has
+/// the merged one: for a scan that merges people once they are grouped
+/// (D-328).
+pub const STORED_PERSON_DAY: &str = "stored_person_day";
+
+/// Where queries too big for their memory put the rest, in the data directory.
+const SPILLED: &str = "query-tmp";
+/// The most they put there, all together. A protection (rule 17): the events
+/// are written on the same disk.
+const SPILLED_AT_MOST: u64 = 8 * 1024 * 1024 * 1024;
 
 /// `openlens_event::names::REQUEST_STATS` (#593), not user activity.
 const REQUEST_STATS: &str = "$request_stats";
@@ -156,10 +171,27 @@ fn merged(
 /// (new events, compacted days), until a restart: the listing cache is off.
 /// Parquet footers stay cached: a segment file never changes once written,
 /// and a daily table made again (D-271) has another date, which is checked.
-fn runtime_builder(memory: usize) -> RuntimeEnvBuilder {
+///
+/// A query too big for `memory` continues in files under the data directory
+/// `root`, where [`delete_spilled`] finds what a crash left of them.
+fn runtime_builder(root: &Path, memory: usize) -> RuntimeEnvBuilder {
     RuntimeEnvBuilder::new()
         .with_memory_pool(Arc::new(FairSpillPool::new(memory)))
         .with_object_list_cache_limit(0)
+        .with_temp_file_path(root.join(SPILLED))
+        .with_max_temp_directory_size(SPILLED_AT_MOST)
+}
+
+/// Delete what the queries of a process that is gone left on the disk under
+/// the data directory `root`: rows of people, where an erasure does not look.
+/// For the start of the server, before its engine: an export has an engine of
+/// its own on the same directory, and the queries that run need their files.
+pub fn delete_spilled(root: &Path) {
+    if let Err(err) = std::fs::remove_dir_all(root.join(SPILLED))
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%err, "temporary files of queries could not be deleted");
+    }
 }
 
 /// Query errors. Messages are safe to show to the caller.
@@ -283,6 +315,12 @@ pub struct QueryEngine {
     slots: Arc<tokio::sync::Semaphore>,
     /// How many `slots` there are: [`QueryEngine::alone`] takes them all.
     hot_slots: u32,
+    /// The turns of the background queries (D-310), one less than the slots.
+    /// Shared by every copy of the engine, as the slots are.
+    turns: Arc<tokio::sync::Semaphore>,
+    /// One [`QueryEngine::fold`] of the pages at a time (D-328): each groups
+    /// everyone. Shared by every copy of the engine, as the slots are.
+    folds: Arc<tokio::sync::Semaphore>,
     /// Queries stopped at the time limit, shared by every copy (#346).
     timeouts: Arc<std::sync::atomic::AtomicU64>,
     /// Values for the `$name` placeholders of this copy's queries (#310).
@@ -293,6 +331,8 @@ pub struct QueryEngine {
     /// Queries of this copy run on one thread, with no other hot query
     /// beside them ([`QueryEngine::alone`]).
     alone: bool,
+    /// No page waits for the queries of this copy ([`Self::behind_pages`]).
+    background: bool,
     /// When the queries of this copy stop, whatever their own limit leaves
     /// them ([`QueryEngine::patient`]).
     end: Option<Instant>,
@@ -302,7 +342,7 @@ pub struct QueryEngine {
     failing: failing::Failing,
     /// Results kept for longer than one board (#1199), shared by every copy
     /// of the engine.
-    kept: Arc<Kept>,
+    kept: Kept,
     /// Whether the numbers over a month are among them ([`Self::keeps_long`]).
     long: bool,
 }
@@ -310,13 +350,16 @@ pub struct QueryEngine {
 impl QueryEngine {
     /// Engine over the data root written by `openlens-storage`.
     pub fn new(root: impl Into<PathBuf>, limits: Limits) -> Self {
-        let runtime = runtime_builder(limits.memory).build_arc().ok();
+        let root = root.into();
+        let runtime = day_files::runtime(&root, limits.memory).ok();
         let hot_slots = host::query_slots(
             u64::try_from(limits.memory).unwrap_or(u64::MAX),
             host::query_threads(),
         );
+        let hot_slots = u32::try_from(hot_slots).unwrap_or(u32::MAX);
+        let permits = |n: u32| tokio::sync::Semaphore::new(usize::try_from(n).unwrap_or(1));
         Self {
-            root: root.into(),
+            root,
             limits,
             runtime,
             facts: FactsCache::default(),
@@ -326,16 +369,19 @@ impl QueryEngine {
             identity_scans: Arc::default(),
             identity_gen: Arc::default(),
             cold_turn: Arc::new(tokio::sync::Semaphore::new(COLD_TURNS)),
-            slots: Arc::new(tokio::sync::Semaphore::new(hot_slots)),
-            hot_slots: u32::try_from(hot_slots).unwrap_or(u32::MAX),
+            slots: Arc::new(permits(hot_slots)),
+            hot_slots,
+            turns: Arc::new(permits(slots::background_turns(hot_slots))),
+            folds: Arc::new(permits(1)),
             timeouts: Arc::default(),
             params: Arc::default(),
             cold: false,
             alone: false,
+            background: false,
             end: None,
             reads: None,
             failing: Arc::default(),
-            kept: Arc::default(),
+            kept: Kept::default(),
             long: false,
         }
     }
@@ -401,46 +447,12 @@ impl QueryEngine {
         })
     }
 
-    /// This engine, for the second attempt at a query that ran out of
-    /// memory (D-267): on one thread, once the other hot queries are done
-    /// and before any new one starts.
-    ///
-    /// The pool gives the same share to every step that can go to disk, and
-    /// a query has each of its steps once per thread. On four threads, with
-    /// two more queries beside it, a step of a board's query gets a few
-    /// megabytes, whatever the pool. Alone on one thread, it gets more than
-    /// ten times as much.
-    fn alone(&self) -> Self {
-        Self {
-            alone: true,
-            ..self.clone()
-        }
-    }
-
-    /// Whether a step of a query still counts in the shares of the pool. Each
-    /// of them keeps a handle on it, also before it takes any memory.
-    fn pool_in_use(&self) -> bool {
-        let pool = self.runtime.as_ref().map(|r| &r.memory_pool);
-        pool.is_some_and(|pool| Arc::strong_count(pool) > 1)
-    }
-
-    /// Wait until the pool is whole again, for [`MEMORY_BACK`] at most. A
-    /// query that ran out of memory returns before all its threads have
-    /// stopped. Its second attempt has no other hot query beside it, but
-    /// would still share the pool with the first one, and fail as well.
-    async fn memory_back(&self) {
-        let until = Instant::now() + MEMORY_BACK;
-        while self.pool_in_use() && Instant::now() < until {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    }
-
     /// Run `query` on this engine, and again when a second attempt can
     /// succeed ([`retry::once_more`]).
-    async fn attempts<F, Fut>(&self, query: F) -> Result<QueryResult, QueryError>
+    async fn attempts<T, F, Fut>(&self, query: F) -> Result<T, QueryError>
     where
         F: Fn(Self) -> Fut,
-        Fut: std::future::Future<Output = Result<QueryResult, QueryError>>,
+        Fut: std::future::Future<Output = Result<T, QueryError>>,
     {
         let second = if self.cold {
             retry::Second::AfterOthers
@@ -504,7 +516,9 @@ impl QueryEngine {
         Ok(table)
     }
 
-    async fn context(&self, project: &str) -> Result<SessionContext, QueryError> {
+    /// The tables and functions of `project`, and how its people are counted
+    /// over several days.
+    async fn context(&self, project: &str) -> Result<(SessionContext, Daily), QueryError> {
         let ctx = self.session()?;
         functions::register(&ctx);
         ctx.register_udf(json::json_get_str_udf());
@@ -513,17 +527,21 @@ impl QueryEngine {
         ctx.register_table("persons", identity.persons)
             .map_err(|e| QueryError::Storage(e.to_string()))?;
         ctx.register_udf(internal::is_internal_udf(identity.internal));
+        ctx.register_udf(internal::is_followed_udf(identity.users.clone()));
         ctx.register_udf(internal::is_user_udf(identity.users));
+        let daily = identity.daily;
+        if daily.on() {
+            daily::register(&ctx, daily);
+        }
         // Registered even when empty, so a query naming it (the lifecycle's
         // linked visits, #708) reads no rows instead of failing.
         ctx.register_table("person_aliases", identity.aliases)
             .map_err(|e| QueryError::Storage(e.to_string()))?;
-        // Nobody to merge: no lookup per row.
+        // Nobody to merge: no lookup per row. The function is there all the
+        // same, for a query that merges by itself (D-328).
         let merge = !identity.lookup.is_empty();
-        let person_of = merge.then(|| person_of_udf(identity.lookup));
-        if let Some(f) = &person_of {
-            ctx.register_udf(f.clone());
-        }
+        let person_of = person_of_udf(identity.lookup);
+        ctx.register_udf(person_of.clone());
         let view = ctx
             .sql(&events_view_sql(merge))
             .await
@@ -545,14 +563,18 @@ impl QueryEngine {
                 .with_schema(schema);
             let t =
                 ListingTable::try_new(config).map_err(|e| QueryError::Storage(e.to_string()))?;
-            let t: Arc<dyn TableProvider> = match &person_of {
-                Some(f) => merged(&ctx, Arc::new(t), f)?,
-                None => Arc::new(t),
-            };
+            let mut t: Arc<dyn TableProvider> = Arc::new(t);
+            if name == "person_day" {
+                ctx.register_table(STORED_PERSON_DAY, t.clone())
+                    .map_err(|e| QueryError::Storage(e.to_string()))?;
+            }
+            if merge {
+                t = merged(&ctx, t, &person_of)?;
+            }
             ctx.register_table(name, t)
                 .map_err(|e| QueryError::Storage(e.to_string()))?;
         }
-        Ok(ctx)
+        Ok((ctx, daily))
     }
 
     /// The number of stored rows and the environments seen, as
@@ -666,9 +688,9 @@ impl QueryEngine {
         self.timed(
             sql,
             Box::pin(async {
-                let ctx = self.context(project).await?;
+                let (ctx, daily) = self.context(project).await?;
                 drain(
-                    bind(plan(&ctx, sql).await?, &self.params)?,
+                    bind(plan(&ctx, sql, Some(daily)).await?, &self.params)?,
                     self.limits.max_rows,
                     self.reads.as_ref().map(|r| (r, sql)),
                 )
@@ -706,7 +728,7 @@ impl QueryEngine {
         self.timed(
             sql,
             Box::pin(async {
-                let ctx = self.context(project).await?;
+                let (ctx, daily) = self.context(project).await?;
                 if source != "events" {
                     let view = ctx
                         .sql(&format!("SELECT * FROM {source}"))
@@ -719,7 +741,7 @@ impl QueryEngine {
                         .map_err(|e| QueryError::Storage(e.to_string()))?;
                 }
                 drain(
-                    bind(plan(&ctx, sql).await?, &self.params)?,
+                    bind(plan(&ctx, sql, Some(daily)).await?, &self.params)?,
                     self.limits.max_rows,
                     self.reads.as_ref().map(|r| (r, sql)),
                 )
@@ -765,7 +787,7 @@ impl QueryEngine {
         self.timed(
             sql,
             Box::pin(async {
-                let full = self.context(project).await?;
+                let (full, _) = self.context(project).await?;
                 full.register_udf(aggregate::pseudonym_udf(key.to_vec()));
                 let view = full
                     .sql(&aggregate::view_sql(source))
@@ -775,7 +797,7 @@ impl QueryEngine {
                 let ctx = self.session()?;
                 ctx.register_table("events", view)
                     .map_err(|e| QueryError::Storage(e.to_string()))?;
-                let (state, plan) = bind(plan(&ctx, sql).await?, &self.params)?.into_parts();
+                let (state, plan) = bind(plan(&ctx, sql, None).await?, &self.params)?.into_parts();
                 let plan = aggregate::guard(plan).map_err(QueryError::Rejected)?;
                 drain(
                     datafusion::dataframe::DataFrame::new(state, plan),
@@ -793,8 +815,7 @@ impl QueryEngine {
     fn session(&self) -> Result<SessionContext, QueryError> {
         let runtime = match &self.runtime {
             Some(r) => r.clone(),
-            None => runtime_builder(self.limits.memory)
-                .build_arc()
+            None => day_files::runtime(&self.root, self.limits.memory)
                 .map_err(|e| QueryError::Storage(e.to_string()))?,
         };
         let threads = if self.alone { 1 } else { host::query_threads() };
@@ -805,13 +826,16 @@ impl QueryEngine {
     }
 
     /// Apply the size check, the time limit and the debug log to a query.
-    async fn timed(
+    async fn timed<T>(
         &self,
         sql: &str,
-        run: impl std::future::Future<Output = Result<QueryResult, QueryError>>,
-    ) -> Result<QueryResult, QueryError> {
+        run: impl std::future::Future<Output = Result<T, QueryError>>,
+    ) -> Result<T, QueryError> {
         if sql.len() > 20_000 {
             return Err(QueryError::Rejected("query is too long".into()));
+        }
+        if self.cold {
+            written::check(sql)?;
         }
         self.check_failing(sql)?;
         // A cold query waits for its turn, at most its time limit, and is
@@ -825,19 +849,7 @@ impl QueryEngine {
         } else {
             None
         };
-        // A hot query waits for a slot before its time limit starts, and one
-        // that runs alone for all of them. Each attempt takes its own, so one
-        // that runs again holds none while it waits. The slots are given in
-        // the order they are asked for: the queries before it end first.
-        let _slot = if self.cold {
-            None
-        } else {
-            let wanted = if self.alone { self.hot_slots } else { 1 };
-            self.slots.acquire_many(wanted).await.ok()
-        };
-        if self.alone {
-            self.memory_back().await;
-        }
+        let _slot = self.slot().await;
         let limit = self.time_left();
         if limit.is_zero() {
             return Err(self.timed_out(TOGETHER));
@@ -900,22 +912,35 @@ fn bind(
         .map_err(|e| QueryError::Rejected(e.to_string()))
 }
 
-/// Plan read-only SQL: no DDL, DML or statements.
+/// Plan read-only SQL: no DDL, DML or statements. `daily` is that of the
+/// project when the query may use the functions of [`mod@daily`].
 async fn plan(
     ctx: &SessionContext,
     sql: &str,
+    daily: Option<Daily>,
 ) -> Result<datafusion::dataframe::DataFrame, QueryError> {
     let options = SQLOptions::new()
         .with_allow_ddl(false)
         .with_allow_dml(false)
         .with_allow_statements(false);
-    ctx.sql_with_options(sql, options)
+    let planned = async {
+        let state = ctx.state();
+        let dialect = state.config_options().sql_parser.dialect;
+        let mut statement = state.sql_to_statement(sql, &dialect)?;
+        if daily.is_some_and(|d| !d.on()) {
+            daily::take_out(&mut statement);
+        }
+        let plan = state.statement_to_plan(statement).await?;
+        options.verify_plan(&plan)?;
+        ctx.execute_logical_plan(plan).await
+    };
+    planned
         .await
         .map_err(|e| QueryError::Rejected(e.to_string()))
 }
 
-/// Run a query and collect at most `max_rows` rows as JSON objects. With
-/// `reads`, note there what it is planned to read, under its SQL.
+/// Run a query ([`start`]) and collect at most `max_rows` rows as JSON
+/// objects.
 async fn drain(
     df: datafusion::dataframe::DataFrame,
     max_rows: usize,
@@ -927,17 +952,7 @@ async fn drain(
         .iter()
         .map(|f| f.name().clone())
         .collect();
-    // `DataFrame::execute_stream`, with the plan at hand.
-    let task = Arc::new(df.task_ctx());
-    let plan = df
-        .create_physical_plan()
-        .await
-        .map_err(|e| QueryError::Rejected(e.to_string()))?;
-    if let Some((reads, sql)) = reads {
-        reads.note(sql, &plan);
-    }
-    let mut stream = datafusion::physical_plan::execute_stream(plan, task)
-        .map_err(|e| QueryError::Rejected(e.to_string()))?;
+    let mut stream = start(df, reads).await?;
     let mut rows = Vec::new();
     let mut truncated = false;
     while let Some(batch) = stream.next().await {

@@ -34,6 +34,7 @@ use crate::web::html_page;
 mod findings;
 mod fit;
 mod goals;
+mod kpi;
 mod map_brief;
 mod screen;
 mod settings;
@@ -156,6 +157,10 @@ fn tools() -> Vec<Tool> {
     ]
 }
 
+/// How the `sql` tool counts people as the other tools do, when some are
+/// measured anonymously (D-322).
+const SQL_PER_DAY: &str = "In `sql`, a user measured anonymously has another user_key every UTC day: count(DISTINCT user_key) over several days counts them once a day. Count per `date` and give the average of the days, as people a day.";
+
 /// The project brief (about 1.5k tokens), rebuilt daily and when the map
 /// changes: it sits in the cached prefix.
 async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
@@ -175,12 +180,17 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
         project: p.id.clone(),
         role: None,
     };
-    if let Ok(b) = ask_cmd::Board::run(state, &Caller::default(), input).await {
+    let board = ask_cmd::Board::run(state, &Caller::default(), input).await;
+    let unread = board.is_err();
+    if let Ok(b) = board {
         s.push_str(&format!(
             "\n## Last 30 days (production)\nDAU {} · WAU {} · MAU {} · stickiness {:.2} · sessions {} · bounce {} · sessions with errors {}\n",
             b.users.dau, b.users.wau, b.users.mau, b.users.stickiness, b.sessions.count,
             words(b.sessions.bounce_rate), words(b.sessions.error_rate)
         ));
+        if let Some(p) = &b.population {
+            s.push_str(&format!("{}\n{SQL_PER_DAY}\n", p.note));
+        }
         if !b.detail.releases.is_empty() {
             s.push_str("releases (newest first): release\tusers\tsessions\terror rate\tbounce\n");
             for r in b.detail.releases.iter().take(3) {
@@ -200,6 +210,10 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
             s.push_str("\nThe goals could not be read now.\n");
             return s;
         }
+    }
+    if unread {
+        s.push_str("\nThe numbers of the last 30 days could not be read now.\n");
+        return s;
     }
     let (briefs, kept) = (&state.caches.ask_briefs, (version, s.clone()));
     crate::privacy::keep(state, &p.id, generation, briefs, p.id.clone(), kept);
@@ -238,47 +252,7 @@ async fn run_tool(
                 role: arg("role"),
             };
             match ask_cmd::Board::run(state, &caller, input).await {
-                Ok(b) => {
-                    let mut t = format!(
-                        "dau\twau\tmau\tstickiness\tsessions\tbounce\terror_rate\tavg_secs\t{}\n{}\t{}\t{}\t{:.3}\t{}\t{:.3}\t{:.3}\t{:.0}\t{}\n\nrelease\tfirst_seen\tusers\tsessions\terror_rate\tbounce\ttasks_per_session (shown, not judged)\t{}",
-                        b.users.dau,
-                        b.users.wau,
-                        b.users.mau,
-                        b.users.stickiness,
-                        b.sessions.count,
-                        b.sessions.bounce_rate,
-                        b.sessions.error_rate,
-                        b.sessions.avg_secs,
-                        value_name(&b.sessions.value),
-                        value_cell(&b.sessions.value),
-                        value_name(&b.sessions.value)
-                    );
-                    for r in b.detail.releases.iter().take(MAX_ROWS) {
-                        t.push_str(&format!(
-                            "\n{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{:.2}\t{}",
-                            r.release,
-                            r.first_seen.get(..10).unwrap_or(&r.first_seen),
-                            r.users,
-                            r.sessions,
-                            r.error_rate,
-                            r.bounce_rate,
-                            r.tasks_per_session,
-                            value_cell(&r.value)
-                        ));
-                    }
-                    t.push_str("\n\nfeature\tuses\tusers\tcompleted_users");
-                    for x in b.features.iter().take(MAX_ROWS) {
-                        t.push_str(&format!(
-                            "\n{}\t{}\t{}\t{}",
-                            x.key, x.uses, x.users, x.completed_users
-                        ));
-                    }
-                    if b.features.len() > MAX_ROWS {
-                        let more = b.features.len() - MAX_ROWS;
-                        t.push_str(&format!("\n({more} more features not shown)"));
-                    }
-                    (t, Some(("Focus board".into(), base)))
-                }
+                Ok(b) => (kpi::table(&b), Some(("Focus board".into(), base))),
                 Err(e) => (failed(&e), None),
             }
         }
@@ -506,11 +480,11 @@ pub(crate) async fn answer(
             "Today's token budget for this project is used up; it resets at midnight UTC.".into(),
         );
     }
+    let generation = state.boards.generation(&p.id);
     let before = history(state, &p.id, user)?;
     if !rate_ok(state, user) {
         return Err(format!("At most {PER_HOUR} questions an hour."));
     }
-    let generation = state.boards.generation(&p.id);
     let brief = brief(state, p).await;
     let tools = tools();
     let lower = question.to_lowercase();
@@ -623,6 +597,7 @@ pub(crate) async fn answer(
     );
     change_history(state, &p.id, user, |all| all.push(turn.clone()))
         .map_err(|e| format!("{e} The answer was: {}", turn.answer))?;
+    forget_lately(state, &p.id, generation)?;
     Ok(turn)
 }
 
@@ -931,20 +906,6 @@ pub(crate) async fn export(
         axum::http::HeaderValue::from_static("text/markdown; charset=utf-8"),
     );
     r
-}
-
-/// The column name of the value number (D-165).
-fn value_name(v: &openlens_engine::TaskValue) -> &'static str {
-    if v.completion {
-        "task_completion"
-    } else {
-        "sessions_with_a_task"
-    }
-}
-
-/// The value number as a share, or `-` with no task started.
-fn value_cell(v: &openlens_engine::TaskValue) -> String {
-    v.rate.map_or_else(|| "-".to_owned(), |r| format!("{r:.3}"))
 }
 
 #[cfg(test)]

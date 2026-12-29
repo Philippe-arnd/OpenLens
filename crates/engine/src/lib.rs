@@ -31,6 +31,7 @@ pub mod audience;
 mod board;
 /// The board's server side: key actions and the 5xx share (#623).
 pub mod board_backend;
+mod board_blocks;
 pub mod board_cost;
 pub mod board_curves;
 mod board_detail;
@@ -126,6 +127,8 @@ mod people;
 mod person_days;
 pub mod person_story;
 pub mod plans;
+/// Whom a number of people counts, with anonymous users (#1234, D-322).
+pub mod population;
 /// The 95% range of a rate or a change, and careful rankings (#1097, D-240).
 pub mod ranges;
 pub mod reach;
@@ -133,6 +136,7 @@ pub mod reads;
 /// The journeys people really take, as a spec for end-to-end tests
 /// (#1093, D-248).
 pub mod real_journeys;
+pub mod recorded_page;
 /// Recurring revenue from the app's subscriptions (#1102, D-251).
 pub mod recurring;
 pub mod relations;
@@ -161,6 +165,7 @@ mod session_over;
 pub mod shares;
 mod sim;
 pub mod slo;
+mod spans;
 pub mod stats;
 /// What each feature costs against what it gives (#1082, D-176).
 pub mod subtraction;
@@ -182,8 +187,9 @@ mod verdict_read;
 pub mod visitors;
 pub mod vital_parts;
 pub mod vitals;
+mod weeks;
 mod whole;
-pub use acquisition::{AcquisitionRow, Touch, acquisition};
+pub use acquisition::{AcquisitionRow, SIGNED_IN_ANONYMOUSLY, Touch, acquisition, never_linked};
 pub use board::{board, board_reusing, filter_options};
 pub use board_cost::{Estimate, estimate};
 pub use board_curves::{CurveDay, Curves, FeatureCurve};
@@ -195,8 +201,9 @@ pub use board_unread::{BoardBlock, UnreadBeside, UnreadBlock, UnreadReason};
 pub use board_window::{BoardWindow, Period, ReleaseMarker};
 pub use churn::{ChurnLine, ChurnReport, QuietUser, churn, churned_sessions};
 pub use digest::{
-    Delta, Digest, DigestSection, MapChange, MapStatus, RELEASE_LINES, digest, digest_markdown,
-    digests_markdown, mark_map_changes, older_findings, release_lines, release_week,
+    Delta, Digest, DigestSection, MapChange, MapStatus, PeopleDelta, RELEASE_LINES, digest,
+    digest_markdown, digests_markdown, mark_map_changes, older_findings, release_lines,
+    release_week,
 };
 pub use errors::{
     ErrorGroup, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit, error_groups,
@@ -554,9 +561,17 @@ pub struct FeatureUse {
     pub completed: i64,
     /// Distinct users who reached the feature's success event.
     pub completed_users: i64,
-    /// Sum over users of the distinct days they used the feature (so
-    /// `user_days / users` is the active days per user, a stickiness cue).
+    /// Sum over users of the distinct days they used the feature:
+    /// `user_days / users` is the active days per user, a stickiness cue.
+    /// Not with anonymous users: `users` is then the average of the days.
     pub user_days: i64,
+    /// The share of the period's active users who used it, 0 to 1; none
+    /// when these were not read. With anonymous users it is made from those
+    /// of each day: the numbers shown are too rounded to divide (D-322).
+    pub share: Option<f64>,
+    /// The share of its users who reached its success event, made the same
+    /// way; none without a user or a success event.
+    pub success_rate: Option<f64>,
     /// Declared in the feature map.
     pub declared: bool,
 }
@@ -566,7 +581,7 @@ impl FeatureUse {
     /// finding `success_always`, #612).
     #[must_use]
     pub fn success_always(&self) -> bool {
-        self.declared && maphealth::success_always(self.users, self.completed_users)
+        self.declared && self.success_rate.is_some_and(|r| r >= 1.0)
     }
 }
 
@@ -753,11 +768,19 @@ pub struct Board {
     /// number of the board; none without any, or outside production.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_visitors: Option<agent_visitors::AgentVisitors>,
+    /// Whom its numbers of people stand for, when some users are measured
+    /// anonymously (D-322): those of several days are then daily averages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub population: Option<population::Population>,
     /// Set at each serving (D-264): when these numbers were computed, when
     /// that is over a minute ago and newer events are not in them yet.
     /// None: they are live.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub computed_at: Option<chrono::DateTime<Utc>>,
+    /// Set at each serving (D-313): why the last attempt to compute it again
+    /// gave no board. These numbers are from before it. None: it gave one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refresh_failed: Option<UnreadReason>,
     /// When the oldest of its long numbers was counted (D-266), when that is
     /// over a minute ago and before the rest: `users.mau`, `users.known`,
     /// `users.anonymous`, `visitors`, `accounts` and
@@ -901,7 +924,8 @@ pub(crate) fn lookups(m: &FeatureMap) -> (String, String) {
 /// every number called "users". A user is an identified person (`persons`);
 /// a project that never identified anyone outside its team counts every
 /// visitor. The `$server` pseudo user of server events (#593 D) is never a
-/// user. The team is left out by the filters' clause, unless it is asked
+/// user. Somebody signed in and anonymous is one, for a day: a number over
+/// several days, or that follows people, is in [`population`] (D-322). The team is left out by the filters' clause, unless it is asked
 /// for ([`Filters::internal`]).
 ///
 /// `is_user` is a function of the query layer, which holds the rule, so it
@@ -919,11 +943,15 @@ pub(crate) const USERS: &str =
 /// #593 D): server events tied to no user are no visitor either.
 pub(crate) const NOT_SERVER: &str = "distinct_id <> '$server'";
 
-/// Whether the project identified anyone outside its team (the `persons`
-/// table is cached): `openlens-cli verify` identifies a test person marked
-/// internal, which must not end the fallback of [`USER`] (#1163). Only for
-/// what depends on the answer itself; to count users, use [`USER`].
+/// Whether the project said that anyone outside its team signed in, in
+/// detail (the `persons` table is cached) or anonymously: `openlens-cli
+/// verify` identifies a test person marked internal, which must not end the
+/// fallback of [`USER`] (#1163). Only for what depends on the answer itself;
+/// to count users, use [`USER`].
 pub(crate) async fn any_person(q: &QueryEngine, project: &str) -> Result<bool> {
+    if q.daily(project).await?.on() {
+        return Ok(true);
+    }
     let rows = q
         .sql(
             project,

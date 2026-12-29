@@ -19,6 +19,8 @@ pub(super) fn used(key: &str, users: i64, completed_users: i64) -> openlens_engi
         completed: completed_users,
         completed_users,
         user_days: users,
+        share: None,
+        success_rate: (users > 0).then(|| (completed_users as f64 / users as f64).min(1.0)),
         declared: true,
     }
 }
@@ -172,6 +174,7 @@ fn each_feature_compares_its_users_with_the_days_before() {
                 .find(|x| x.key == key)
                 .map_or(0, |x| x.users),
             before,
+            ..Default::default()
         });
     }
     b.curves = Some(c);
@@ -194,6 +197,31 @@ fn each_feature_compares_its_users_with_the_days_before() {
     let html = page(&b);
     let grew = between(row(&html, "grew"), r#"<td class="num">"#, "</td>");
     assert!(grew.contains('—') && !grew.contains('↑'), "{grew}");
+}
+
+/// With anonymous users, 1.43 users a day then 1.57 are shown as 1 and 2: 10%
+/// more, and not twice as many.
+#[test]
+fn a_feature_changes_as_its_averages_did_before_they_were_rounded() {
+    let mut b = Board {
+        features: vec![used("search", 2, 10)],
+        ..full()
+    };
+    let change = |b: &mut Board, change| {
+        let mut c = curves(10);
+        c.features.push(openlens_engine::FeatureCurve {
+            key: "search".into(),
+            daily: (0..20).collect(),
+            now: 2,
+            before: 1,
+            change,
+        });
+        b.curves = Some(c);
+        between(row(&page(b), "search"), r#"<td class="num">"#, "</td>").to_owned()
+    };
+    assert!(change(&mut b, None).contains("2× more"));
+    let said = change(&mut b, Some(0.1));
+    assert!(said.contains("↑ 10%"), "{said}");
 }
 
 /// #1165: a feature only visitors use has uses and no user: it is neither

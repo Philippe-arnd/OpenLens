@@ -343,7 +343,10 @@ fn count(n: i64, one: &str, many: &str) -> String {
 
 /// The first sentence: the active users against last week.
 fn users_sentence(d: &Digest) -> String {
-    let who = count(d.users.now, "active user", "active users");
+    let mut who = count(d.users.now, "active user", "active users");
+    if d.population.is_some() {
+        who.push_str(" a day");
+    }
     match d.users.change() {
         Some(c) if c.abs() < 0.005 => format!("{who}, as many as last week."),
         Some(c) if c > 0.0 => format!("{who}, {:.0}% more than last week.", c * 100.0),
@@ -512,8 +515,11 @@ impl Digest {
     /// What a share link shows (#229): no decision, no account names, no clicked
     /// element, no page of the app (D-281), no feedback (as the shared
     /// board), and of a finding only what it concludes and when. How people
-    /// feel stays: counts only, no answer's text (#1118).
+    /// feel stays: counts only, no answer's text (#1118). When fewer than 3
+    /// people are measured in detail, nothing that comes from them alone
+    /// either ([`crate::population`]).
     pub fn for_share(&mut self) {
+        self.share_people();
         self.decisions = None;
         let mut said = Analysed {
             last_analysis: self.last_analysis.take(),

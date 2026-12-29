@@ -166,7 +166,7 @@ async fn errors_and_routes_say_whether_the_server_saw_a_failed_request() {
         project: "default".into(),
         ..routes::ListInput::default()
     };
-    let engine = routes::List::run(&h.state, &Caller::default(), input)
+    let engine = routes::List::run(&*h.state, &Caller::default(), input)
         .await
         .unwrap();
     let engine = serde_json::to_value(engine).unwrap();

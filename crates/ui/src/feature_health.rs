@@ -240,7 +240,6 @@ pub(crate) fn pages(h: &FeatureHealth) -> Markup {
 /// it (the releases that touched its code, the flags on while it was
 /// used).
 pub(crate) fn people_and_changes(pid: &str, h: &FeatureHealth, ctx: &FeatureContext) -> Markup {
-    let users = h.measures.use_.users;
     html! {
         section.pair {
             div.card.mini {
@@ -252,7 +251,7 @@ pub(crate) fn people_and_changes(pid: &str, h: &FeatureHealth, ctx: &FeatureCont
                 } @else {
                     table.share-bars aria-label="Share of each role's active users who used it" { tbody {
                         @for r in &h.roles {
-                            @let share = r.users as f64 / r.active.max(1) as f64;
+                            @let share = r.share.unwrap_or(0.0);
                             tr {
                                 th scope="row" { (r.role) }
                                 td.bar { (crate::board::bar_with(share, &pct(share))) }
@@ -263,7 +262,8 @@ pub(crate) fn people_and_changes(pid: &str, h: &FeatureHealth, ctx: &FeatureCont
             }
             div.card.mini {
                 h2 { "Changes" }
-                @if ctx.touched_by.is_empty() && ctx.flags.is_empty() {
+                @if let Some(x) = crate::feature_page::unread(ctx, "flags") { (x) }
+                @else if ctx.touched_by.is_empty() && ctx.flags.is_empty() {
                     p.empty-line { "No release known to have touched its code, and no flag on while it was used, in the last 30 days." }
                 } @else {
                     p.lbl {
@@ -278,7 +278,7 @@ pub(crate) fn people_and_changes(pid: &str, h: &FeatureHealth, ctx: &FeatureCont
                             @if i > 0 || !ctx.touched_by.is_empty() { " · " }
                             "flag "
                             a href={ "/p/" (pid) "/flags-edit?key=" (crate::url_enc(&x.flag)) } { code { (x.flag) } }
-                            @if users > 0 { " on for " (pct(x.users as f64 / users as f64)) " of its users" }
+                            @if let Some(share) = x.share { " on for " (pct(share)) " of its users" }
                         }
                     }
                 }

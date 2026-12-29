@@ -1,31 +1,54 @@
-//! What a crash leaves half written.
+//! What a crash leaves half done.
 //!
 //! A file is written under a `.tmp` name, then renamed. One that a crash cut
 //! short stays under that name: nothing reads it, and nothing used to delete
 //! it. It holds people's rows, and an erasure looks into whole files only.
+//! A file that was replacing others can have left some of them
+//! ([`crate::replaced`]).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::replaced::settle;
 use crate::segments::listed;
-use crate::{Result, events_dir, rollup};
+use crate::{Result, StorageError, events_dir, rollup};
 
-/// Delete them from the days of every project. Called before anything is
-/// written, or it would take a file that is being written.
-pub(crate) fn sweep(root: &Path) -> Result<usize> {
-    let mut deleted = 0;
-    for tree in [events_dir(root), rollup::tree(root)] {
-        for project in inside(&tree)? {
-            for day in inside(&project)? {
-                for file in inside(&day)? {
-                    let name = file.file_name().unwrap_or_default().to_string_lossy();
-                    if name.starts_with('.') && name.ends_with(".tmp") {
-                        fs::remove_file(&file)?;
-                        deleted += 1;
-                    }
-                }
+/// Delete the first and finish the second, in the days of every project.
+/// Called before anything is written, or it would take a file that is being
+/// written. A day that fails does not keep the others from it. Returns the
+/// half-written files deleted, and the first error.
+pub(crate) fn sweep(root: &Path) -> (usize, Result<()>) {
+    let (mut deleted, mut failed) = (0, None);
+    for (tree, events) in [(events_dir(root), true), (rollup::tree(root), false)] {
+        for project in or_note(inside(&tree), &mut failed) {
+            for day in or_note(inside(&project), &mut failed) {
+                deleted += or_note(sweep_day(&day, events), &mut failed);
             }
         }
+    }
+    (deleted, failed.map_or(Ok(()), Err))
+}
+
+/// What `done` holds, or nothing and its error in `failed`, if it is the
+/// first.
+fn or_note<T: Default>(done: Result<T>, failed: &mut Option<StorageError>) -> T {
+    done.unwrap_or_else(|err| {
+        failed.get_or_insert(err);
+        T::default()
+    })
+}
+
+fn sweep_day(day: &Path, events: bool) -> Result<usize> {
+    let mut deleted = 0;
+    for file in inside(day)? {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        if name.starts_with('.') && name.ends_with(".tmp") {
+            fs::remove_file(&file)?;
+            deleted += 1;
+        }
+    }
+    if events && day.is_dir() {
+        settle(day)?;
     }
     Ok(deleted)
 }

@@ -76,9 +76,21 @@ check(count($subs) === 1 && $subs[0]['subscription'] === '/api/projects/shop/sub
 check($subs[0]['auth'] === 'Bearer olt_t' && $subs[0]['key'] === '', 'subscription with the token, not the key');
 check($subs[0]['change'] == $change + ['environment' => 'production'], 'subscription body');
 $closed = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts + ['token' => 'olt_t', 'project' => 'closed']);
+$ignored = ini_set('zend.exception_ignore_args', '0');
 check(!$closed->subscription($change) && count($subErrors) === 1, 'a refused subscription is false and reaches onError');
+ini_set('zend.exception_ignore_args', (string) $ignored);
+check(PHP_VERSION_ID < 80200 || !str_contains(print_r($subErrors[0]->getTrace(), true), 'olt_t'), 'the error of a refused subscription');
 $bare = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts);
 check(!$bare->subscription($change) && count($subErrors) === 2, 'no token, nothing sent');
+foreach (["olt_a\r\nx-other: olt_b", 'olt_a olt_b', 'olt_é', " \n", false] as $token) { // false: getenv() without the variable
+    $told = [];
+    $odd = new OpenLens("http://127.0.0.1:$port", 'pk_t', ['token' => $token, 'onError' => function (\Throwable $e) use (&$told): void {
+        $told[] = $e->getMessage();
+    }]);
+    $before = (string) file_get_contents($log);
+    check(!$odd->subscription($change) && count($told) === 1 && str_contains($told[0], 'token') && !str_contains($told[0], 'olt_'), 'a token that no header can carry is refused, and not said');
+    check((string) file_get_contents($log) === $before, 'nor sent');
+}
 $moved = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts + ['token' => 'olt_t', 'project' => 'moved']);
 check(!$moved->subscription($change) && count($subErrors) === 3, 'a redirected subscription is false and reaches onError');
 check(!str_contains((string) file_get_contents($log), '"elsewhere"'), 'the token follows no redirect');
@@ -119,6 +131,20 @@ check(str_contains($p['$source'], 'test.php:'), 'source is the app frame');
 check(count(array_filter($sent, fn ($e) => $e['properties']['exception.type'] === 'RuntimeException')) === 1, 'one object reported once (and invalid UTF-8 does not lose the batch)');
 check(count(array_filter($sent, fn ($e) => $e['properties']['$message'] === 'LogicException: same')) < 10, 'a repeated message is rate-limited');
 check(OpenLens::requestContext(['traceparent' => '00-' . str_repeat('0', 32) . '-' . str_repeat('b', 16) . '-01', 'x-openlens-session' => 'a b']) === [], 'hostile context ignored');
+
+// Somebody measured anonymously: the error names nobody.
+file_put_contents($log, '');
+$quiet = new OpenLens("http://127.0.0.1:$port", 'pk_t', ['release' => 'v7']);
+foreach (['$anonymous', 's1'] as $session) {
+    $quiet->captureException(new \LogicException($session), OpenLens::requestContext(['HTTP_X_OPENLENS_SESSION' => $session]) + ['distinctId' => 'u7', 'route' => '/entries/{id}']);
+}
+$quiet->flush();
+$sent = [];
+foreach (array_filter(explode("\n", (string) file_get_contents($log))) as $l) {
+    $sent = array_merge($sent, json_decode($l, true)['body']['batch'] ?? []);
+}
+check(array_map(fn ($e) => [$e['distinct_id'], $e['session_id'] ?? null], $sent) === [['$server', null], ['u7', 's1']], 'the error of an anonymous person names nobody');
+check($sent[0]['properties']['http.route'] === '/entries/{id}' && $sent[0]['properties']['$release'] === 'v7', 'and keeps its route and release');
 
 // An uncaught exception is reported by the shutdown function.
 file_put_contents($log, '');
@@ -206,14 +232,64 @@ $half->flush();
 check($told === ['OpenLens: 1 events refused by the server'], 'the events refused in an answer 200 are counted');
 $batches();
 
-foreach (['302' => ['GET', 1], '307' => ['POST', 0]] as $how => [$as, $errors]) {
-    $answer((string) $how);
+foreach ([
+    ['301 0 https://user:pw' . chr(64) . 'lens.example.com/ol/capture?key=s3cr3t', 'HTTP 301, a redirect to https://lens.example.com/ol: '],
+    ['302 0 https://sso.example.com/login/user-42?next=s3cr3t', 'HTTP 302, a redirect to https://sso.example.com: '],
+    ['302', "HTTP 302, a redirect to http://127.0.0.1:$port: "],
+    ['307', "HTTP 307, a redirect to http://127.0.0.1:$port: "],
+    ['200 0 <html>', 'HTTP 200, but not as OpenLens does'],
+    ['200 0 {}', 'HTTP 200, but not as OpenLens does'],
+] as [$how, $said]) {
+    $answer($how);
     $moved = $make();
-    check($moved->isEnabled('beta', 'u1', ['role' => 'admin']) && $told === [], "$how: a flag is read where the redirect leads");
+    if (strlen($how) === 3) {
+        check($moved->isEnabled('beta', 'u1', ['role' => 'admin']) && $told === [], "$how: a flag is read where the redirect leads");
+        check(!$moved->checkIn('moved') && count($told) === 1, "$how: a check-in is not");
+        $told = [];
+        file_put_contents($log, '');
+    }
     $moved->capture('u1', 'a');
     $moved->flush();
-    check(count($told) === $errors && count(array_merge(...$batches())) === 2 - $errors, "$how: a batch followed as a $as");
+    $moved->capture('u1', 'b');
+    $moved->flush();
+    check($names($batches()) === ['a', 'a b'], "$how: events are kept, and no redirect is followed");
+    check(count($told) === 1 && str_contains($told[0], $said) && preg_match('/s3cr3t|user|pw/', $told[0]) === 0, "$how: said once, " . ($told[0] ?? ''));
+    $answer('200');
+    $moved->flush();
+    check($names($batches()) === ['a b'] && count($told) === 1, "$how: sent when OpenLens answers");
 }
+
+// An app without a handler reads it in its log.
+$own = tempnam(sys_get_temp_dir(), 'oll');
+$before = ini_set('error_log', $own);
+foreach ([[null, 1], [function (\Throwable $e): void {
+}, 0]] as [$handler, $lines]) {
+    file_put_contents($own, '');
+    $said = fn (): array => array_values(array_filter(explode("\n", (string) file_get_contents($own))));
+    $quiet = new OpenLens("http://127.0.0.1:$port", 'pk_t', ['onError' => $handler]);
+    $send = function (string $how) use ($quiet, $answer): void {
+        $answer($how);
+        $quiet->capture('u1', 'a');
+        $quiet->flush();
+    };
+    $send('503');
+    check($said() === [], 'without a handler or with one, any other error is not in the log');
+    $moved = '307 0 https://lens.example.com/ol/capture?key=s3cr3t';
+    $send($moved);
+    $send($moved);
+    check(count($said()) === $lines, "a redirect is there $lines times for two sends");
+    $send('200');
+    $send($moved);
+    check(count($said()) === 2 * $lines, 'and again after OpenLens answered');
+    foreach ($said() as $line) {
+        check(str_contains($line, 'HTTP 307, a redirect to https://lens.example.com/ol: ') && preg_match('/s3cr3t|u1/', $line) === 0, 'it gives the address and nothing private');
+    }
+    $answer('200');
+    $quiet->flush();
+}
+ini_set('error_log', (string) $before);
+unlink($own);
+$batches();
 
 foreach (['503', '429'] as $away) {
     $answer($away);
@@ -328,6 +404,8 @@ if (function_exists('pcntl_fork')) {
     check($got === ['child', 'parent'], 'a forked process sends its own events only');
 }
 
+require __DIR__ . '/forget.php';
+
 $threw = false;
 try {
     new OpenLens('http://x', '');
@@ -339,4 +417,6 @@ check($threw, 'requires host and key');
 proc_terminate($srv);
 unlink($log);
 unlink("$log.answer");
+unlink("$log.answers");
+unlink("$log.forgot");
 echo "all passed\n";

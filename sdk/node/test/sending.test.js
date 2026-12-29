@@ -15,7 +15,7 @@ function client(answer = () => 200, opts = {}) {
     requests.push(batch);
     const status = await answer(requests.length);
     if (status instanceof Error) throw status;
-    return { ok: status < 300, status };
+    return status instanceof Response ? status : new Response('{"accepted":1,"rejected":[]}', { status });
   };
   const ol = new OpenLens({ host: "http://x", key: "k", flushInterval: 60000, fetch, onError: (e) => errors.push(e), ...opts });
   return { ol, requests, errors };
@@ -224,6 +224,65 @@ test("what the server refuses is dropped, not sent again", async () => {
   assert.equal(errors.length, 1);
 });
 
+test("events wait when something else answers in place of OpenLens, and it is said once", async () => {
+  const moved = (status, location) => () => new Response(null, { status, headers: { location } });
+  for (const [other, said] of [
+    [moved(301, "https://user:pw@lens.example.com/ol/capture?key=s3cr3t"), /HTTP 301, a redirect to https:\/\/lens\.example\.com\/ol: /],
+    [moved(308, "/capture?key=s3cr3t"), /HTTP 308, a redirect to http:\/\/x: /],
+    [moved(302, "https://sso.example.com/login/user-42?next=s3cr3t"), /HTTP 302, a redirect to https:\/\/sso\.example\.com: /],
+    [moved(302, "http://"), /HTTP 302, a redirect: /],
+    [() => new Response("<html>Sign in</html>"), /HTTP 200, but not as OpenLens does/],
+    [() => new Response("{}"), /HTTP 200, but not as OpenLens does/],
+  ]) {
+    const { ol, requests, errors } = client((n) => (n === 3 ? 200 : other()));
+    ol.capture("u1", "a");
+    await ol.flush();
+    ol.capture("u1", "b");
+    await ol.flush();
+    assert.equal(errors.length, 1, "said once");
+    assert.match(errors[0].message, said);
+    assert.doesNotMatch(errors[0].message, /s3cr3t|user|pw/);
+    await ol.flush();
+    assert.deepEqual(requests.map(names), [["a"], ["a", "b"], ["a", "b"]], "kept, and sent when OpenLens answers");
+    ol.capture("u1", "c");
+    await ol.shutdown();
+    assert.equal(errors.length, 3, "said again, with what is lost at the end");
+    assert.match(errors[2].message, /1 events not sent/);
+  }
+});
+
+test("an app without a handler reads in its log, once, that something else answers", async (t) => {
+  const log = t.mock.method(console, "warn", () => {});
+  const moved = () => new Response(null, { status: 307, headers: { location: "https://lens.example.com/ol/capture?key=s3cr3t" } });
+  for (const [onError, lines] of [[undefined, 1], [() => {}, 0]]) {
+    log.mock.resetCalls();
+    let answer = () => 503;
+    const { ol, requests } = client(() => answer(), { onError });
+    const send = async () => {
+      ol.capture("u1", "a");
+      await ol.flush();
+    };
+    await send();
+    assert.equal(log.mock.callCount(), 0, "any other error is silent");
+    answer = moved;
+    await send();
+    await send();
+    assert.equal(requests.length, 3);
+    assert.equal(log.mock.callCount(), lines, "once for two sends");
+    answer = () => 200;
+    await ol.flush();
+    answer = moved;
+    await send();
+    assert.equal(log.mock.callCount(), 2 * lines, "again after OpenLens answered");
+    answer = () => 200;
+    await ol.shutdown();
+    for (const { arguments: said } of log.mock.calls) {
+      assert.match(said.join(" "), /HTTP 307, a redirect to https:\/\/lens\.example\.com\/ol: /);
+      assert.doesNotMatch(said.join(" "), /s3cr3t|u1/);
+    }
+  }
+});
+
 test("the queue has a bound: the oldest events go, and the loss is reported", async () => {
   let away = true;
   const { ol, requests, errors } = client(() => (away ? 503 : 200));
@@ -299,4 +358,52 @@ test("the error of a wrong host does not quote the user", async () => {
   assert.equal(errors.length, 1);
   assert.ok(!/user-42|acme/.test(`${errors[0].message} ${errors[0].cause?.input} ${errors[0].input}`));
   await ol.shutdown();
+});
+
+test("an async function of the app that fails does not end the process", async () => {
+  const code = `import { OpenLens } from ${JSON.stringify(new URL("../src/index.js", import.meta.url).href)};
+    import { EventEmitter } from "node:events";
+    const late = async () => { throw new Error("app"); };
+    const sent = [];
+    const fetch = async (_url, init) => { sent.push(...JSON.parse(init.body).batch); return new Response("{}", { status: sent.length > 9 ? 200 : 500 }); };
+    const ol = new OpenLens({ host: "http://x", key: "k", fetch, onError: late });
+    const res = Object.assign(new EventEmitter(), { statusCode: 200, headersSent: true, getHeader: () => "text/html" });
+    const req = { method: "GET", url: "/a", headers: {} };
+    ol.express({ user: late, label: late, route: late })(req, res, () => {});
+    res.emit("finish");
+    ol.expressErrors()(new Error("boom"), req, res, () => {});
+    await ol.flush();
+    await new Promise((go) => setTimeout(go, 20));
+    const [error] = sent.filter((e) => e.event === "$error");
+    console.log(error.distinct_id);
+    process.exit(0);`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
+  let out = "", err = "";
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (err += d));
+  assert.equal(await new Promise((done) => child.on("close", done)), 0, err);
+  assert.equal(out.trim(), "$server");
+});
+
+test("null in place of what is optional is as nothing given", async () => {
+  const urls = [];
+  const { ol, requests, errors } = client(() => 200, {
+    fetch: async (url, init) => {
+      urls.push(url);
+      if (init.body) requests.push(JSON.parse(init.body).batch);
+      return new Response('{"accepted":1,"flags":["f"]}');
+    },
+  });
+  ol.capture("u1", "a", null);
+  ol.identify("u1", null);
+  ol.aiOutcome("u1", "chat", "kept", null);
+  ol.captureException(new Error("x"), null);
+  assert.equal(await ol.isEnabled("f", "u1", null), true);
+  assert.equal(await ol.checkIn("job", null), true);
+  // No name: refused by the server, and never a job called "undefined".
+  await ol.checkIn(undefined);
+  await ol.flush();
+  assert.deepEqual(names(requests[0]), ["a", "$identify", "$ai_outcome", "$error"]);
+  assert.deepEqual(urls.filter((u) => u.includes("check-in")), ["http://x/check-in/job", "http://x/check-in/"]);
+  assert.deepEqual(errors, []);
 });

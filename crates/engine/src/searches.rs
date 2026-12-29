@@ -186,12 +186,15 @@ pub(crate) async fn searches(
         "SELECT path, feature, \
                 CASE WHEN event = '{SEARCH}' THEN 1 ELSE 0 END AS s, \
                 CASE WHEN {NO_RESULT} THEN 1 ELSE 0 END AS n, \
-                CASE WHEN {NO_RESULT} THEN distinct_id END AS who, \
+                CASE WHEN {NO_RESULT} THEN on_day(distinct_id, timestamp) END AS who, \
                 CASE WHEN {help} THEN 1 ELSE 0 END AS h \
          FROM {src} WHERE {w} AND (event = '{SEARCH}' OR {help})"
     );
-    let sums = "coalesce(sum(s), 0) AS searches, coalesce(sum(n), 0) AS no_result, \
-                count(DISTINCT who) AS people, coalesce(sum(h), 0) AS help";
+    let sums = format!(
+        "coalesce(sum(s), 0) AS searches, coalesce(sum(n), 0) AS no_result, \
+         {people} AS people, coalesce(sum(h), 0) AS help",
+        people = crate::population::all_per_day("count(DISTINCT who)", crate::Span::days(days)),
+    );
     let total = format!("SELECT {sums} FROM ({found}) x");
     let places = format!(
         "SELECT * FROM (SELECT path, feature, {sums} FROM ({found}) x GROUP BY path, feature) y \
@@ -227,7 +230,7 @@ pub(crate) async fn searches(
         return Ok(out);
     }
     let sql = format!(
-        "SELECT properties, distinct_id, CAST(timestamp AS VARCHAR) AS ts, timestamp AS t \
+        "SELECT properties, on_day(distinct_id, timestamp) AS who, CAST(timestamp AS VARCHAR) AS ts, timestamp AS t \
          FROM {src} WHERE {w} AND {NO_RESULT} ORDER BY t DESC LIMIT {}",
         MAX_ROWS + 1
     );
@@ -238,10 +241,14 @@ pub(crate) async fn searches(
             let props: Value = serde_json::from_str(&text(r, "properties")?).ok()?;
             let said = props.get(TEXT)?.as_str()?.trim().to_owned();
             let at = text(r, "ts")?.chars().take(19).collect();
-            (!said.is_empty()).then(|| (said, text(r, "distinct_id").unwrap_or_default(), at))
+            (!said.is_empty()).then(|| (said, text(r, "who").unwrap_or_default(), at))
         }),
         usize::try_from(limit.clamp(1, MAX_LATEST)).unwrap_or(1),
     );
+    let daily = q.daily(project).await?.of_all();
+    for t in &mut out.top {
+        t.people = crate::Span::days(days).mean(daily, t.people);
+    }
     Ok(out)
 }
 

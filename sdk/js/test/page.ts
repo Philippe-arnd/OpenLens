@@ -105,6 +105,24 @@ export interface Options {
 
 let copies = 0;
 
+/** The open channels of each browser, known by its storage. */
+const browsers = new WeakMap<object, Set<Channel>>();
+
+/** `BroadcastChannel`: the tabs of one browser hear each other, later. */
+class Channel {
+  onmessage: ((e: { data: unknown }) => void) | null = null;
+  constructor(readonly name: string, readonly tabs: Set<Channel>) {
+    tabs.add(this);
+  }
+  postMessage(data: unknown) {
+    const copy = structuredClone(data);
+    for (const t of this.tabs) if (t !== this && t.name === this.name) setImmediate(() => this.tabs.has(t) && t.onmessage?.({ data: copy }));
+  }
+  close() {
+    this.tabs.delete(this);
+  }
+}
+
 export interface Page {
   sdk: Sdk;
   kept: Attrs & Storage;
@@ -127,6 +145,8 @@ export const settled = () => new Promise((r) => setImmediate(() => setImmediate(
 export async function open(o: Options = {}): Promise<Page> {
   const requests: Page["requests"] = [];
   const kept = o.kept ?? storage();
+  if (!browsers.has(kept)) browsers.set(kept, new Set());
+  const tabs = browsers.get(kept)!;
   const win = new Target();
   const doc = new Target();
   const root = Object.assign(el("html"), { scrollHeight: 600, clientHeight: 600, scrollTop: 0 });
@@ -175,6 +195,11 @@ export async function open(o: Options = {}): Promise<Page> {
     MouseEvent: class {},
     ErrorEvent: class {},
     PerformanceObserver: undefined,
+    BroadcastChannel: class extends Channel {
+      constructor(name: string) {
+        super(name, tabs);
+      }
+    },
     __openlensReplay: undefined,
     __openlensMood: undefined,
   };

@@ -164,6 +164,60 @@ fn stored_urls_drop_query_and_fragment_but_keep_campaign_tags() {
     assert!(!out.events[0].properties.contains("SECRET123"));
 }
 
+/// What stands before the host is not of the page: its environment is the
+/// host's.
+#[test]
+fn an_address_starts_at_its_host() {
+    // Written apart: some tools take it for the address of a person.
+    let named = |rest: &str| format!("https://bob:s3cret{}{rest}", '\x40');
+    for (sent, stored) in [
+        (
+            named("app.test:8080/a?ref=x"),
+            "https://app.test:8080/a?ref=x",
+        ),
+        (named("app.test"), "https://app.test"),
+        (
+            "https://app.test/\x40bob".to_owned(),
+            "https://app.test/\x40bob",
+        ),
+        (
+            "https://app.test?ref=\x40bob".to_owned(),
+            "https://app.test?ref=\x40bob",
+        ),
+    ] {
+        assert_eq!(openlens_event::clean_url(&sent), stored);
+    }
+    let batch = CaptureBatch {
+        batch: vec![raw(
+            "$click",
+            json!({ "$current_url": named("app.test/a"), "$href": named("app.test/b?c") }),
+        )],
+        ..Default::default()
+    };
+    let out = normalize_batch("p", batch, Utc::now()).unwrap();
+    let e = &out.events[0];
+    let host = e.url.as_deref().and_then(openlens_event::host_of);
+    assert_eq!(host.as_deref(), Some("app.test"));
+    assert!(e.properties.contains("https://app.test/b\""));
+    assert!(!e.properties.contains("s3cret"));
+}
+
+/// An advert led to the page, and nothing says which click.
+#[test]
+fn an_address_can_say_that_there_was_a_click_id_and_not_which() {
+    for (stored, noted) in [
+        (
+            "https://a.test/p?utm_source=ads&GCLID=Cj0K=x&ref=b",
+            "https://a.test/p?utm_source=ads&gclid=1&ref=b",
+        ),
+        ("https://a.test/p?gclid=", "https://a.test/p?gclid=1"),
+        ("https://a.test/p?ref=gclid", "https://a.test/p?ref=gclid"),
+        ("https://a.test/gclid=Cj0K", "https://a.test/gclid=Cj0K"),
+    ] {
+        assert_eq!(openlens_event::without_click_id(stored), noted);
+    }
+}
+
 /// Any client's path loses its query string and fragment too, and what is
 /// not stored does not count in the length.
 #[test]
@@ -604,6 +658,89 @@ fn secrets_in_an_error_are_masked() {
     assert_eq!(named["ctx"]["port"], 1);
 }
 
+/// The addresses an error quotes are stored like the page's own, without
+/// what follows `?` or `#`. The position in a frame stays, and so does the
+/// sentence around them.
+#[test]
+fn the_addresses_of_an_error_lose_their_query() {
+    let cases = [
+        (
+            "https://a.example/n?id=marie:9:121",
+            "https://a.example/n:9:121",
+        ),
+        (
+            "Error: boom\n    at f (http://a.example/n?q=(x)&id=marie:9:121)\n    at HTTPS://a.example/v.js?v=3:1:200",
+            "Error: boom\n    at f (http://a.example/n:9:121)\n    at HTTPS://a.example/v.js:1:200",
+        ),
+        (
+            "f@https://a.example:8443/v.js?v=2:3:10",
+            "f@https://a.example:8443/v.js:3:10",
+        ),
+        (
+            "eval at g (http://a.example/n?id=marie:9:12), <anonymous>:1:1",
+            "eval at g (http://a.example/n:9:12), <anonymous>:1:1",
+        ),
+        (
+            "{\"u\":\"https://a.example/b?x=1#f\",\"n\":2}",
+            "{\"u\":\"https://a.example/b\",\"n\":2}",
+        ),
+        (
+            "GET https://a.example/u?mail=x: 500, why?",
+            "GET https://a.example/u: 500, why?",
+        ),
+        (
+            "(see http://a.example/#marie). né ?",
+            "(see http://a.example/). né ?",
+        ),
+        ("https://a.example/n?id=é", "https://a.example/n"),
+        // Too many digits for a column.
+        ("https://a.example/n?at=1:0612345678", "https://a.example/n"),
+    ];
+    for (sent, kept) in cases {
+        let props = stored_error(json!({"$message": sent, "$source": sent, "$stack": sent}));
+        for key in ["$message", "$source", "$stack"] {
+            assert_eq!(props[key], kept);
+        }
+        // An export imported again is stored as it was, and not copied.
+        assert!(matches!(
+            openlens_event::address::without_queries(kept),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+    for cut in [
+        "http://",
+        "https://?",
+        "http://?:1",
+        "://?",
+        "http://a?)",
+        "http://a?:",
+    ] {
+        let _ = openlens_event::address::without_queries(cut);
+    }
+}
+
+/// Browser SDKs before 0.19.1 send the target of a link as the page writes
+/// it.
+#[test]
+fn a_clicked_link_says_which_page_it_leads_to_and_nothing_else() {
+    for (sent, kept) in [
+        ("https://a.example/b?x=1#c", Some("https://a.example/b")),
+        ("/reset#token-abc", Some("/reset")),
+        ("/at/10:30", Some("/at/10:30")),
+        ("mailto:someone.private", None),
+        ("tel:0612345678", None),
+        ("#top", None),
+    ] {
+        let batch = CaptureBatch {
+            batch: vec![raw("$click", json!({"$tag": "a", "$href": sent}))],
+            ..Default::default()
+        };
+        let out = normalize_batch("p", batch, Utc::now()).unwrap();
+        let props: serde_json::Value = serde_json::from_str(&out.events[0].properties).unwrap();
+        assert_eq!(props.get("$href").and_then(|v| v.as_str()), kept, "{sent}");
+    }
+}
+
 /// Under a name of a secret, a value that is no text is masked too; what
 /// holds nothing stays, since it explains the error.
 #[test]
@@ -689,7 +826,7 @@ fn ordinary_error_text_is_not_masked() {
         "basic authentication is off, bearer credentials missing",
         "used input_tokens=1234 of max_tokens: 4096",
         "at getToken (https://app.test/assets/token.js:12:4567)\n    at token:12:5",
-        "f@https://app.test:8443/a.js?v=2:3:10",
+        "f@https://app.test:8443/a.js:3:10",
         "user 4f9c2d1e-8b7a-4c6d-9e0f-1a2b3c4d5e6f at 1798476444123",
         "-----BEGIN PUBLIC KEY----- é\u{1F600}",
         "-----BEGIN",

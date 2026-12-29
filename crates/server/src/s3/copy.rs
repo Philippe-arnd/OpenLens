@@ -14,16 +14,14 @@ pub(crate) const MARK: &str = ".s3-uploaded";
 /// what the disk holds, and not data that only S3 has.
 pub(crate) const SENT: &str = ".s3-sent";
 
-/// The Parquet files of a local day, sorted. A folder that cannot be read
-/// whole is an error: a missing name here deletes an object there.
+/// The Parquet files of a local day, sorted, without those that a new one is
+/// replacing. A folder that cannot be read whole is an error: a missing name
+/// here deletes an object there.
 pub(crate) fn day_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut files = Vec::new();
-    for e in fs::read_dir(dir).map_err(|e| e.to_string())? {
-        let f = e.map_err(|e| e.to_string())?.path();
-        if f.extension().is_some_and(|x| x == "parquet") {
-            files.push(f);
-        }
-    }
+    let all: Result<Vec<PathBuf>, std::io::Error> =
+        fs::read_dir(dir).and_then(|day| day.map(|e| e.map(|e| e.path())).collect());
+    let all = all.map_err(|e| e.to_string())?;
+    let mut files = openlens_storage::replaced::current(all).map_err(|e| e.to_string())?;
     files.sort();
     Ok(files)
 }
@@ -186,7 +184,15 @@ fn copy_day(
         .replace('\\', "/");
     let mut sent = 0;
     if have != want {
+        // A table has the same name whoever made it: what a deleted project
+        // left goes before or after, not meanwhile (`cold::leftovers`).
+        let _turn = stamp.then(crate::cold::turn);
         if !stamp {
+            // A day that comes back from S3 writes this list too. Not held
+            // for the transfer below (D-306).
+            let _guard = crate::privacy::MAINTENANCE
+                .lock()
+                .map_err(|_| "maintenance lock poisoned")?;
             let mut names = sent_names(dir);
             names.extend(files.iter().map(|f| name_of(f)));
             write_sent(dir, &names)?;
@@ -246,21 +252,31 @@ fn drop_replaced(
     day: (&str, chrono::NaiveDate),
     files: &[PathBuf],
 ) -> Result<(), String> {
-    let _guard = crate::privacy::MAINTENANCE
-        .lock()
-        .map_err(|_| "maintenance lock poisoned")?;
+    // Nobody reads the day from S3 meanwhile. The maintenance lock is held to
+    // look at the disk only: a name that was replaced never comes back.
+    let _turn = crate::cold::turn();
+    let now = objects(cfg, base)?;
+    let locked = || {
+        let lock = crate::privacy::MAINTENANCE.lock();
+        lock.map_err(|_| "maintenance lock poisoned")
+    };
+    let guard = locked()?;
     if !dir.is_dir() || day_files(dir)? != files {
         return Ok(());
     }
     let old = replaced(root, dir, day, files)?;
-    let now = objects(cfg, base)?;
     if !files.iter().all(|f| holds(&now, f)) {
         // The next copy sends the day again.
         let _ = fs::remove_file(dir.join(MARK));
         return Err(format!("{base}: S3 does not list every file sent"));
     }
+    drop(guard);
     for (name, _) in now.iter().filter(|(n, _)| old.contains(n)) {
         delete(cfg, &format!("{base}/{name}"))?;
+    }
+    let _guard = locked()?;
+    if !dir.is_dir() {
+        return Ok(());
     }
     let left = sent_names(dir).difference(&old).cloned().collect();
     write_sent(dir, &left)

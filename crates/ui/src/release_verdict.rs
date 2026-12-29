@@ -240,7 +240,6 @@ mod tests {
             release: "v2".into(),
             environment: "production".into(),
             previous_release: Some("the 7 days before".into()),
-            verdict: None,
             finding: None,
             layers,
             backend,

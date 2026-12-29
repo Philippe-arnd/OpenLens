@@ -1,6 +1,6 @@
 # @openlens-obs/web
 
-The browser SDK of [OpenLens](https://github.com/Philippe-arnd/OpenLens): self-hosted product analytics by role, feature and release. **About 5.5 kB gzipped**, no runtime dependencies, no cookies.
+The browser SDK of [OpenLens](https://github.com/Philippe-arnd/OpenLens): self-hosted product analytics by role, feature and release. **About 11 kB gzipped**, no runtime dependencies, no cookies.
 
 It is the one non-Rust part of OpenLens (`docs/decisions/`, D-003). It has to run inside your own pages.
 
@@ -58,7 +58,7 @@ Framework recipes (Next.js, Nuxt, SvelteKit, Astro, Remix), strict CSP and ad-bl
 
 | Call | What it does |
 | --- | --- |
-| `init(config)` | Start. Config: `host`, `key`, `release?`, `environment?`, `autocapture?`, `consent?` (`"granted"`, `"pending"` or `"denied"`), `replay?` |
+| `init(config)` | Start. Config: `host`, `key`, `release?`, `environment?`, `autocapture?`, `consent?` (`"granted"`, `"pending"` or `"denied"`), `replay?`, `mode?` (`"detailed"`, the default, or `"anonymous"`: see [the two modes](#anonymous-or-detailed)), `cookieless?` |
 | `identify(id, { role, account, plan, seats, internal })` | Name the user and the dimensions the board slices by. Links the anonymous visit before login. `internal: true` marks the team's own accounts, which the board leaves out by default. `seats` is the number of seats the account pays, when it pays per seat. Safe to call on every page load: `$identify` is sent when it links an anonymous visit, when the id or a trait changed, and otherwise at most once a day. |
 | `track(event, props?)` | A custom event, such as a feature's success moment. A property JSON cannot write (a BigInt, an object that holds itself) is left out. |
 | `feature(key, props?)` | Mark the use of a feature without a DOM element |
@@ -68,9 +68,43 @@ Framework recipes (Next.js, Nuxt, SvelteKit, Astro, Remix), strict CSP and ad-bl
 | `isEnabled(flagKey)` | Feature flag. Synchronous: the last answer is cached, and false before the first one. |
 | `reset()` | Forget the user (logout): the next events are those of a new visitor, in a new session. An `identify` with another user's id does the same first. |
 | `setConsent(granted)` | The visitor's answer, at any time, also before `init`. `true` starts the capture and sends what was held; `false` stops it and removes what the SDK kept in the browser. Before an answer, use `consent: "pending"`, not `setConsent(false)`. |
+| `setMode(mode)` | Measure the person `"anonymous"`ly or in detail (`"detailed"`) from now on, without a reload. Before `init` too: it wins over the `mode` given there. |
 | `flush()` | Send queued events now |
 
 Flags are fetched at init, after an `identify` that sends `$identify` and after `reset()`, and only once consent is granted. The active flags travel with every event as `$flags`.
+
+A browser that keeps no id (`cookieless`, or the anonymous mode) gets its flags by its daily visitor id: the answer is the same until midnight UTC, for one address and one browser, before and after the sign-in. The next day it may be another one. A server without a proxy in front does not see the address, and gives everybody the same answer.
+
+## Anonymous or detailed
+
+An app can measure everybody anonymously, and in detail only the people who choose it.
+
+```js
+openlens.init({ host, key, mode: user?.detailed ? "detailed" : "anonymous" });
+if (user) openlens.identify(user.id, { role: user.role }); // in both modes
+// In the settings of the account, when the person changes their choice:
+openlens.setMode("detailed"); // or "anonymous"
+```
+
+With the script tag, add `data-mode="anonymous"`.
+
+| | `"anonymous"` | `"detailed"` (the default) |
+| --- | --- | --- |
+| Kept in the browser | nothing | what [Privacy](#privacy) says |
+| Who | a visitor id that the server makes and changes every day, and whether somebody is signed in | the user, with what `identify` is given |
+| Session replay | none | as set |
+| Surveys, mood check | none: the browser could not know that they were answered | as set |
+
+- **Update your OpenLens server first**, to 0.20 or later. An older one takes all the people signed in anonymously for one person.
+- **`identify` can stay on every page.** In the anonymous mode it sends no id and no trait, only that somebody is signed in. With `internal: true` it does not even say that, so your team is not counted among the users.
+- **Call `identify` as early as you can.** The events that wait to be sent, the first page view among them, then say that somebody is signed in too.
+- **An anonymous person counts as a user, for a day.** What needs to know them the next day (retention, churn, roles, accounts) counts the people measured in detail only, and OpenLens says so beside the numbers.
+- **Give the right mode to `init` on every page where you know it.** The mode is not kept in the browser: the choice belongs to the account, in your app. When it is known later, call `setMode` then: the page still counts once if its events did not leave yet. The pages seen before it stay those of an anonymous visitor.
+- **To detailed:** recording and identification begin with the change. What the person did before is never linked to them.
+- **To anonymous:** the recording stops, what was not sent is dropped, and everything the SDK kept in the browser is removed, also what an older version kept.
+- **The other open tabs follow**, if they gave a mode too. When a page starts in the anonymous mode, they first send what they did in detail. One that still waits for consent drops it. One that never gave a mode stops when the browser is emptied, as after `setConsent(false)`.
+- **Your server must follow the choice too:** give the server SDKs no user id for a person in the anonymous mode ([how](https://github.com/Philippe-arnd/OpenLens/blob/main/sdk/SERVER.md#people-measured-anonymously)). As a safety net, the SDK's requests to your own origin say `x-openlens-session: $anonymous`, and an error of such a request is then sent without its user. A page load carries no header.
+- Do Not Track, Global Privacy Control and `setConsent` win over the mode.
 
 ## Privacy
 
@@ -79,18 +113,18 @@ Flags are fetched at init, after an `identify` that sends `$identify` and after 
 - A click on a link says where it leads (`$href`) without query string and fragment, and only for a page: the target of a `mailto:` or `tel:` link is not sent. The first page view says which site the visitor comes from, never the page.
 - `consent: "pending"` holds events in the page until `setConsent(true)` is called: nothing is written to the browser, and the server is asked for nothing, not even the flags.
 - `setConsent(false)` removes what the SDK kept in the browser: the ids, the traits, the flags, the surveys answered and the unsent requests. The other open tabs stop too. A yes in the same page puts everything back; on a later page, it is a new visitor.
-- A link from one of the project's hosts to another (landing page to app, both in the host rules) carries the anonymous id as `_ol=<id>`, added at the click only, for an anonymous visitor with consent; the other host adopts it when it has no history of that visitor and removes it from the address bar. No cookie; never in cookieless mode.
+- A link from one of the project's hosts to another (landing page to app, both in the host rules) carries the anonymous id as `_ol=<id>`, added at the click only, for an anonymous visitor with consent; the other host adopts it when it has no history of that visitor and removes it from the address bar. No cookie; never in cookieless or anonymous mode.
 - `data-openlens-ignore`: nothing in that subtree is captured.
 - **Session replay** is on by default. Once the page is idle and consent is granted, the recorder (`/r.js`, rrweb under MIT) loads from your OpenLens server.
 - Not every session is recorded: the server sets a rate for about 300 recordings a day. A session left out keeps its last minute or two in memory and sends it only after an error or a rage click, then records the rest of the session.
 - Every input value and every text is masked in replays, in the attributes too (`title`, `alt`, `placeholder`, `aria-label`…); `data-openlens-unmask` shows the text of a subtree (menus, labels). The addresses of links, forms and embedded documents are never recorded, and the page's own address loses its query string and its fragment, except a hash route.
-- What a replay records as it is, because the page cannot be drawn or its elements named without it: `id`, `class`, `name`, `type`, `role`, `style`, stylesheets, sizes, the addresses of images and media (with their query string), and the shapes and colours of SVG drawings. Any other attribute (`data-*`, `onclick`, `hx-*`, those of a custom element) is masked unless it holds one short word (`data-state="open"`: at most 40 characters without a space, and 6 digits). If your app puts personal data there, use `data-openlens-block` on that part.
+- What a replay records as it is, because the page cannot be drawn or its elements named without it: `id`, `class`, `name`, `type`, `role`, `style`, stylesheets, sizes, the addresses of images and media, and the shapes and colours of SVG drawings. Any other attribute (`data-*`, `onclick`, `hx-*`, those of a custom element) is masked unless it holds one short word (`data-state="open"`: at most 40 characters without a space, and 6 digits). If your app puts personal data there, use `data-openlens-block` on that part. No address in a replay has its query string, those written in a style included.
 - `data-openlens-mask` masks text, both in replays and in the `$text`/`$href` of clicks. Outside `data-feature`, a click text with an `@` or more than 6 digits in a row is not sent.
 - An automated browser (`navigator.webdriver`) sends `$agent` with its events: in production, its sessions are counted apart from people (#1094). A click on a control with no accessible name sends `$unnamed`, a short CSS selector without any text.
 - Clicks carry the element's author label as `$label`: its `aria-label` or `title`, or those of its nearest labelled ancestor within 3 levels, cut to 60 characters, never with an `@` or more than 6 digits in a row. It is sent even under a bare `data-openlens-mask`, since the app's authors write it. If your app puts user data in `title` or `aria-label`, use `data-openlens-mask="all"` (masks as before and drops `$label` too) or `data-openlens-ignore` on that part.
 - `data-openlens-block` subtrees are not recorded at all.
 - `data-openlens-help` on what opens your help (a `?` button, a support widget): its clicks count as help asked for.
-- **The mood check** (#1083), only when the project has it on (a person approves it in OpenLens): one question, *How's it going today?*, with three answers, at most once every 30 days in a browser (the time it was last asked is kept in `localStorage`), after a success event or at a quiet moment. It loads `/m.js` from your OpenLens server only then; never in cookieless mode, without consent, or after `identify` with `internal: true`. Its answer is a `$mood` event; the optional text after *Not great* is kept 90 days.
+- **The mood check** (#1083), only when the project has it on (a person approves it in OpenLens): one question, *How's it going today?*, with three answers, at most once every 30 days in a browser (the time it was last asked is kept in `localStorage`), after a success event or at a quiet moment. It loads `/m.js` from your OpenLens server only then; never in cookieless or anonymous mode, without consent, or after `identify` with `internal: true`. Its answer is a `$mood` event; the optional text after *Not great* is kept 90 days.
 - To turn replay off, pass `replay: false` or add `data-replay="off"` to the script tag.
 
 ## Develop

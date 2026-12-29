@@ -3,10 +3,10 @@
 
 use std::collections::HashSet;
 use std::hash::Hash;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use axum::Json;
-use axum::extract::{Form, Path, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
@@ -73,10 +73,12 @@ pub(crate) fn audit(
     action: &str,
     detail: &str,
 ) {
-    if let Err(e) = state
-        .meta
-        .audit(&actor(state, headers), project, action, detail)
-    {
+    audit_by(state, &actor(state, headers), project, action, detail);
+}
+
+/// [`audit`] for `who`, an [`actor`] found before.
+fn audit_by(state: &AppState, who: &str, project: Option<&str>, action: &str, detail: &str) {
+    if let Err(e) = state.meta.audit(who, project, action, detail) {
         tracing::warn!(%e, action, "audit entry not written");
     }
 }
@@ -104,63 +106,106 @@ pub(crate) fn audit_as(
     }
 }
 
-/// Forget a person and every anonymous id linked to them (blocking):
-/// tombstones, person rows, events rewritten out of the files, replays
-/// deleted. Returns (ids forgotten, events removed, recordings removed).
+/// Forget a person and every anonymous id linked to them (blocking), for
+/// what they did before `until` ([`openlens_meta::FOR_EVER`] when they
+/// leave, D-301): tombstones, person rows, events rewritten out of the
+/// files, replays deleted, conversations with Ask that name them, and what
+/// was set aside because it could not be read (D-327). Returns
+/// (ids forgotten, events removed, recordings removed).
+///
+/// An error leaves what can be erased erased, and the rest to the next call:
+/// everything here can be done again.
 pub(crate) fn forget_blocking(
     state: &AppState,
     project: &str,
     who: &str,
     linked: Vec<String>,
+    until: i64,
 ) -> Result<(usize, usize, usize), String> {
     let mut ids: HashSet<String> = linked.into_iter().collect();
     ids.insert(who.to_owned());
     let list: Vec<String> = ids.iter().cloned().collect();
     state
         .meta
-        .forget(project, &list)
+        .forget_until(project, &list, until)
         .map_err(|e| e.to_string())?;
     let _guard = MAINTENANCE
         .lock()
         .map_err(|_| "maintenance lock poisoned")?;
-    crate::flush_for(state, project)?;
-    let done = erase_files(state, project, &ids);
+    // Events that cannot be written keep no other one here.
+    let flushed = crate::flush_for(state, project);
+    let done = erase_files(state, project);
     // Also when it stopped half-way: a part of their events is gone, and
     // what was computed before still counts them.
     erased(state, project);
+    let conversations = crate::ask::usage::forget_people(state, project, ids.iter());
     crate::feedback_themes::forgotten(state, project);
+    let now = chrono::Utc::now().timestamp();
+    let set_aside = openlens_engine::commands::documents::clean(&state.meta, project, now);
     // Out of every follow-up question's cohort at once (#1131).
     crate::cohorts::forgotten(state, project, &ids);
     let (events, replays) = done?;
+    flushed?;
+    conversations?;
+    set_aside.map_err(|e| e.to_string())?;
     Ok((ids.len(), events, replays))
 }
 
-/// The events and the recordings of `ids` removed from the files: how many
-/// of each. The caller holds the maintenance lock.
-fn erase_files(
+/// Take `ids`, those of people who are erased, out of the lists of users of
+/// the project's flags. The audit log says which flags lost someone and that
+/// `by` did it, never whom. Blocking.
+pub(crate) fn leave_flags(
     state: &AppState,
     project: &str,
     ids: &HashSet<String>,
-) -> Result<(usize, usize), String> {
-    // With everyone forgotten before: the links of their anonymous ids go
-    // with the first try, so when it stops half-way the next one only finds
-    // them here.
-    let mut all = ids.clone();
-    all.extend(
-        state
-            .meta
-            .forgotten_since(project, 0)
-            .map_err(|e| e.to_string())?,
-    );
-    let events =
-        openlens_storage::erase(&state.data_dir, project, &all).map_err(|e| e.to_string())?;
-    let replays =
-        openlens_replay::erase(&state.data_dir, project, &all).map_err(|e| e.to_string())?;
-    Ok((events, replays))
+    by: &str,
+) -> Result<(), String> {
+    let lost = openlens_engine::commands::flags::forget(&state.meta, project, ids)
+        .map_err(|e| e.to_string())?;
+    for flag in lost {
+        let detail = if flag.emptied {
+            format!("{}: nobody is left in its list, so it is off", flag.key)
+        } else {
+            flag.key
+        };
+        audit_by(state, by, Some(project), "flag.forget", &detail);
+    }
+    Ok(())
 }
 
-/// Events of `project` were erased, or moved to another environment: nothing
-/// computed before now is shown again (D-264, D-266).
+/// The events and the recordings of everyone forgotten in `project` removed
+/// from the files: how many of each. The caller holds the maintenance lock.
+///
+/// Everyone, not one person: the links of their anonymous ids go with the
+/// first try, so when it stops half-way the next one only finds them there.
+fn erase_files(state: &AppState, project: &str) -> Result<(usize, usize), String> {
+    let all = state
+        .meta
+        .forgotten_since(project, 0)
+        .map_err(|e| e.to_string())?;
+    let events = openlens_storage::erase(&state.data_dir, project, &all);
+    let replays = erase_recordings(state, project, &all);
+    Ok((events.map_err(|e| e.to_string())?, replays?))
+}
+
+/// The recordings of `people` deleted ([`openlens_replay::erase`]), each with
+/// the comments pinned to it: how many. The caller holds the maintenance
+/// lock.
+pub(crate) fn erase_recordings(
+    state: &AppState,
+    project: &str,
+    people: &openlens_meta::Forgotten,
+) -> Result<usize, String> {
+    openlens_replay::erase(&state.data_dir, project, people, |session| {
+        let done = state.meta.delete_replay_comments(project, session);
+        done.map(drop).map_err(|e| e.to_string())
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Events of `project` were erased, or moved to another environment, or its
+/// people are counted another way from now on (D-322): nothing computed
+/// before now is shown again (D-264, D-266).
 pub(crate) fn erased(state: &AppState, project: &str) {
     // In this order: a board that starts once the project is marked finds no
     // number from before, and nor does what is made of that board ([`keep`]).
@@ -219,27 +264,55 @@ async fn linked_ids(state: &AppState, project: &str, who: &str) -> Result<Vec<St
     Ok(ids)
 }
 
+/// Why someone's data go (D-301).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reason {
+    /// They leave: what their id sends later is dropped, for ever.
+    Leave,
+    /// They withdraw from detailed measurement, and may accept it again:
+    /// what they do from then on is kept.
+    Withdraw,
+}
+
+impl Reason {
+    fn parse(given: Option<&str>) -> Option<Self> {
+        match given {
+            None | Some("leave") => Some(Self::Leave),
+            Some("withdraw") => Some(Self::Withdraw),
+            Some(_) => None,
+        }
+    }
+}
+
+/// One erasure to do.
+struct Erasure {
+    project: String,
+    who: String,
+    /// What they did before it goes (microseconds since the Unix epoch, UTC).
+    until: i64,
+    /// Who asked, for the audit log.
+    by: String,
+}
+
+/// How long an erasure waits for the ones before it. A protection (rule 17):
+/// past it the caller is told to come back, so none are piled up.
+const ERASURE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// When [`linked_ids`] failed before an erasure: what `who` sends from now on
 /// is dropped, and the text says what is left to do. Nothing is erased: the
 /// events of `who` may be all that says which anonymous ids are theirs, and
 /// the next try has to find them.
-fn not_erased_yet(
-    state: &AppState,
-    headers: &HeaderMap,
-    project: &str,
-    who: &str,
-    err: &str,
-) -> String {
+fn not_erased_yet(state: &AppState, e: &Erasure, err: &str) -> String {
     tracing::warn!(%err, "erasure: the linked ids could not be read");
-    if let Err(err) = state.meta.mark_forgotten(project, who) {
+    if let Err(err) = state.meta.mark_forgotten(&e.project, &e.who, e.until) {
         tracing::warn!(%err, "erasure: the id could not be marked as forgotten");
         return "the anonymous ids linked to this person could not be read, so nothing was erased; try again"
             .to_owned();
     }
-    audit(
+    audit_by(
         state,
-        headers,
-        Some(project),
+        &e.by,
+        Some(&e.project),
         "person.forget",
         "nothing erased yet, new events are dropped",
     );
@@ -255,26 +328,86 @@ async fn forget_person(
     headers: &HeaderMap,
     project: &str,
     who: &str,
+    reason: Reason,
 ) -> Result<(usize, usize, usize), (StatusCode, String)> {
-    let linked = linked_ids(state, project, who).await.map_err(|err| {
-        let text = not_erased_yet(state, headers, project, who, &err);
-        (StatusCode::SERVICE_UNAVAILABLE, text)
-    })?;
-    let (st, p, w) = (state.clone(), project.to_owned(), who.to_owned());
-    let (ids, events, replays) =
-        tokio::task::spawn_blocking(move || forget_blocking(&st, &p, &w, linked))
-            .await
-            .map_err(|_| "the erasure stopped before its end; run it again".to_owned())
-            .and_then(|done| done)
-            .map_err(|why| (StatusCode::INTERNAL_SERVER_ERROR, why))?;
-    audit(
-        state,
-        headers,
-        Some(project),
-        "person.forget",
-        &format!("{ids} ids, {events} events, {replays} recordings"),
-    );
-    Ok((ids, events, replays))
+    // As the id of an event is.
+    let who = who.trim();
+    // No event has such an id, or many people's events have it: those a
+    // server sends about nobody.
+    if who.is_empty()
+        || who.len() > openlens_event::limits::MAX_ID
+        || who == openlens_event::names::SERVER_ID
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "this is not the id of a person".to_owned(),
+        ));
+    }
+    let erasure = Erasure {
+        project: project.to_owned(),
+        who: who.to_owned(),
+        until: match reason {
+            Reason::Leave => openlens_meta::FOR_EVER,
+            Reason::Withdraw => chrono::Utc::now().timestamp_micros(),
+        },
+        by: actor(state, headers),
+    };
+    // A task of its own: when the caller has left, or was told that it takes
+    // too long, the erasure still goes to its end and to the audit log.
+    tokio::spawn(run_erasure(state.clone(), erasure))
+        .await
+        .unwrap_or_else(|_| {
+            Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the erasure stopped before its end; run it again".to_owned(),
+            ))
+        })
+}
+
+/// [`forget_person`], once it is known whom and by whom.
+async fn run_erasure(
+    state: AppState,
+    e: Erasure,
+) -> Result<(usize, usize, usize), (StatusCode, String)> {
+    let turn = state.caches.erasures.clone().lock_owned();
+    let Ok(_turn) = tokio::time::timeout(ERASURE_WAIT, turn).await else {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "other people are being erased; try again in a minute".to_owned(),
+        ));
+    };
+    let linked = match linked_ids(&state, &e.project, &e.who).await {
+        Ok(ids) => ids,
+        Err(err) => {
+            let text = not_erased_yet(&state, &e, &err);
+            return Err((StatusCode::SERVICE_UNAVAILABLE, text));
+        }
+    };
+    let done = tokio::task::spawn_blocking(move || {
+        let mut ids: HashSet<String> = linked.iter().cloned().collect();
+        ids.insert(e.who.clone());
+        // First: when it fails, the next try still finds the linked ids.
+        let done = leave_flags(&state, &e.project, &ids, &e.by)
+            .and_then(|()| forget_blocking(&state, &e.project, &e.who, linked, e.until));
+        let what = match &done {
+            Ok((ids, events, replays)) => {
+                format!("{ids} ids, {events} events, {replays} recordings")
+            }
+            Err(_) => "stopped before its end, to be run again".to_owned(),
+        };
+        let why = if e.until == openlens_meta::FOR_EVER {
+            ""
+        } else {
+            "withdrawal: "
+        };
+        let detail = format!("{why}{what}");
+        audit_by(&state, &e.by, Some(&e.project), "person.forget", &detail);
+        done
+    });
+    done.await
+        .map_err(|_| "the erasure stopped before its end; run it again".to_owned())
+        .and_then(|done| done)
+        .map_err(|why| (StatusCode::INTERNAL_SERVER_ERROR, why))
 }
 
 #[derive(Deserialize, Default)]
@@ -291,7 +424,7 @@ pub(crate) async fn forget(
     Path((project, who)): Path<(String, String)>,
     Form(f): Form<ConfirmForm>,
 ) -> Response {
-    if f.confirm.trim() != who {
+    if f.confirm.trim() != who.trim() {
         return html_page(
             StatusCode::BAD_REQUEST,
             openlens_ui::message(
@@ -300,7 +433,7 @@ pub(crate) async fn forget(
             ),
         );
     }
-    match forget_person(&state, &headers, &project, &who).await {
+    match forget_person(&state, &headers, &project, &who, Reason::Leave).await {
         Ok((ids, events, replays)) => html_page(
             StatusCode::OK,
             openlens_ui::message(
@@ -314,31 +447,61 @@ pub(crate) async fn forget(
     }
 }
 
-/// `DELETE /api/projects/{id}/people/{who}` (bearer): the same.
+/// The query of [`api_forget`].
+#[derive(Deserialize)]
+pub(crate) struct ForgetQuery {
+    /// `leave` (when absent) or `withdraw`.
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// `DELETE /api/projects/{id}/people/{who}/forget` (bearer): the same, for an
+/// admin's token or one that only erases people (D-300). That one is told
+/// that it is done, or to come back: never whether the person was known.
 pub(crate) async fn api_forget(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((project, who)): Path<(String, String)>,
+    Query(q): Query<ForgetQuery>,
 ) -> Response {
+    use crate::apierr::json as refuse;
     if !auth::has_bearer(&state, &headers) {
-        return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
+        return refuse(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
-    match forget_person(&state, &headers, &project, &who).await {
-        Ok((ids, events, replays)) => Json(
-            json!({ "forgotten": ids, "events_removed": events, "recordings_removed": replays }),
-        )
-        .into_response(),
-        Err((status, why)) => crate::apierr::json(status, why),
-    }
+    // A name that is wrong must not read as an erasure that is done.
+    let project = match crate::api::known_project(&state, &project).await {
+        Ok(p) => p.id,
+        Err(r) => return *r,
+    };
+    let Some(reason) = Reason::parse(q.reason.as_deref()) else {
+        return refuse(StatusCode::BAD_REQUEST, "reason is leave or withdraw");
+    };
+    let counts = !crate::scopes::only_erases(&state, &headers);
+    let mut answer = match forget_person(&state, &headers, &project, &who, reason).await {
+        Ok((ids, events, replays)) if counts => {
+            return Json(json!({
+                "done": true, "forgotten": ids, "events_removed": events,
+                "recordings_removed": replays,
+            }))
+            .into_response();
+        }
+        Ok(_) => return Json(json!({ "done": true })).into_response(),
+        Err((StatusCode::BAD_REQUEST, why)) => return refuse(StatusCode::BAD_REQUEST, why),
+        Err((status, why)) if counts => refuse(status, why),
+        Err(_) => refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the erasure is not finished; send the same call again",
+        ),
+    };
+    let wait = HeaderValue::from_static("60");
+    answer.headers_mut().insert(header::RETRY_AFTER, wait);
+    answer
 }
 
 /// Bring the cold days of `project` back to the disk for an export, which
 /// covers everything kept about the person (#326). They return to S3 at the
-/// next pass, which waits for the guard returned. Blocking.
-fn bring_back(
-    state: &AppState,
-    project: &str,
-) -> Result<Option<MutexGuard<'static, ()>>, &'static str> {
+/// next pass, which waits for the turn returned. Blocking.
+fn bring_back(state: &AppState, project: &str) -> Result<Option<crate::cold::Turn>, &'static str> {
     let root = &state.data_dir;
     let Some((cfg, _)) = crate::s3::configured(&state.meta, root) else {
         if crate::cold::cold_days(root)
@@ -351,20 +514,11 @@ fn bring_back(
         }
         return Ok(None);
     };
-    let restore = || -> Result<MutexGuard<'static, ()>, String> {
-        // Room for the cold days twice over, or nothing is fetched
-        // (review of v0.3.0): an export must not fill the disk.
-        let need = crate::cold::project_bytes(&cfg, root, project)?;
-        if let Some((free, _)) = (state.disk_space)(root)
-            && free < need.saturating_mul(2)
-        {
-            return Err(format!("{need} bytes on S3 do not fit on this disk"));
-        }
-        let guard = MAINTENANCE
-            .lock()
-            .map_err(|_| "maintenance lock poisoned".to_owned())?;
-        crate::cold::restore_project(&cfg, root, &state.meta, project)?;
-        Ok(guard)
+    let restore = || -> Result<crate::cold::Turn, String> {
+        let (_, need) = crate::cold::cold_size(&cfg, root, &state.meta, Some(project))?;
+        crate::s3_asked::room(state, need)?;
+        let (_, turn) = crate::cold::restore_project(&cfg, root, &state.meta, project)?;
+        Ok(turn)
     };
     let back = restore();
     // Cold days are back on the disk until the next pass (#516).
@@ -450,7 +604,7 @@ pub(crate) async fn export(
         return StatusCode::BAD_REQUEST.into_response();
     }
     let busy = |msg: &str| crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, msg);
-    let Some(_turn) = crate::api::export_turn(&state).await else {
+    let Some(turn) = crate::api::export_turn(&state).await else {
         return busy(crate::api::EXPORT_BUSY);
     };
     let (st, p, w) = (state.clone(), project.clone(), who.clone());
@@ -458,7 +612,7 @@ pub(crate) async fn export(
     let read = tokio::task::spawn_blocking(move || {
         // Held until the events are read: the hourly pass would move the
         // days away again.
-        let _guard =
+        let _turn =
             bring_back(&st, &p).map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e.to_owned()))?;
         let (ids, events) = runtime.block_on(events_of(&st, &p, &w))?;
         let rest = kept(&st, &p, &w, &ids).map_err(|what| {
@@ -467,9 +621,11 @@ pub(crate) async fn export(
                 format!("the {what} could not be read; try again"),
             )
         })?;
-        Ok::<_, (StatusCode, String)>((ids, events.rows, rest))
+        // The turn is this thread's, which goes on when the client has left or
+        // was told that it takes too long: the next export waits for its rows.
+        Ok::<_, (StatusCode, String)>((ids, events.rows, rest, turn))
     });
-    let (ids, events, rest) = match read.await {
+    let (ids, events, rest, _turn) = match read.await {
         Ok(Ok(read)) => read,
         Ok(Err((status, why))) => return crate::apierr::json(status, why),
         Err(_) => return busy("the export stopped; try again"),

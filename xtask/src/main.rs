@@ -1,7 +1,8 @@
 //! Repository automation.
 //!
-//! - `cargo xtask ci`: everything CI runs (fmt, clippy, tests with
-//!   cargo-nextest when installed, doctests, layers, deny).
+//! - `cargo xtask ci [--heavy|--checks]`: everything CI runs (fmt, clippy,
+//!   tests with cargo-nextest when installed, doctests, layers, deny);
+//!   `--heavy` adds the heavy tests, `--checks` leaves every test out.
 //! - `cargo xtask layers`: check crate layering against `src/layers.rs`.
 //! - `cargo xtask demo <data-dir>`: write a realistic synthetic app (300
 //!   users, planted patterns) into the `default` project of a data dir, to
@@ -44,7 +45,12 @@ use std::process::{Command, ExitCode};
 fn main() -> ExitCode {
     let task = std::env::args().nth(1).unwrap_or_default();
     let result = match task.as_str() {
-        "ci" => ci(std::env::args().nth(2).as_deref() == Some("--heavy")),
+        "ci" => match std::env::args().nth(2).as_deref() {
+            None => ci(Some(false)),
+            Some("--heavy") => ci(Some(true)),
+            Some("--checks") => ci(None),
+            Some(other) => Err(format!("unknown option {other}: --heavy or --checks")),
+        },
         "layers" => check_layers(),
         "demo" => demo(std::env::args().nth(2)),
         "demo-site" => demo_site::demo_site(&std::env::args().skip(2).collect::<Vec<_>>()),
@@ -85,8 +91,9 @@ fn run(program: &str, args: &[&str]) -> Result<(), String> {
 
 /// The CI gate. `heavy` also runs the ignored tests (equivalence tests
 /// that roll up every closed day): nightly and on release tags, so a pull
-/// request waits 5 minutes at most.
-fn ci(heavy: bool) -> Result<(), String> {
+/// request waits 5 minutes at most. None runs no test: on a pull request,
+/// other jobs run them at the same time (`parts` in ci.yml).
+fn ci(heavy: Option<bool>) -> Result<(), String> {
     lockfile()?;
     run("cargo", &["fmt", "--all", "--check"])?;
     run(
@@ -100,7 +107,9 @@ fn ci(heavy: bool) -> Result<(), String> {
             "warnings",
         ],
     )?;
-    tests(heavy)?;
+    if let Some(heavy) = heavy {
+        tests(heavy)?;
+    }
     check_layers()?;
     env_docs::check()?;
     file_length::check()?;

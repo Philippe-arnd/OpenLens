@@ -10,7 +10,7 @@ namespace OpenLens;
  * No extension beyond json (streams, not curl). PHP has no background
  * thread, so events are queued and sent every flushAt events, and at the end
  * of the request (a shutdown function). Errors never reach the app: they go
- * to onError.
+ * to onError, except those of forget().
  *
  *   $ol = new \OpenLens\OpenLens('https://lens.example.com', 'pk_...', ['release' => 'v1.4.2']);
  *   $ol->identify('42', ['role' => 'owner', 'account' => 'acme']);
@@ -27,6 +27,8 @@ final class OpenLens
     public const SERVER_ID = '$server';
     /** The header the browser SDK adds to its own requests: the session id. */
     public const SESSION_HEADER = 'x-openlens-session';
+    /** What it says when the browser SDK measures the person anonymously (D-331). */
+    private const ANONYMOUS = '$anonymous';
     /** Variables hosts set to the deployed commit, in order of preference (#495). */
     public const COMMIT_VARS = ['SOURCE_COMMIT', 'GITHUB_SHA', 'VERCEL_GIT_COMMIT_SHA', 'CF_PAGES_COMMIT_SHA', 'RENDER_GIT_COMMIT', 'HEROKU_SLUG_COMMIT'];
     /** At most this many errors with one message per minute. */
@@ -37,6 +39,10 @@ final class OpenLens
     /** Most events and bytes in one request: the server takes 1,000 and 1 MiB. */
     private const MAX_BATCH = 500;
     private const MAX_BODY = 900_000;
+    /** How long forget() sends the same call again, and how long it waits for
+     * one answer (seconds): OpenLens answers within 2 minutes. */
+    private const FORGET_FOR = 300;
+    private const FORGET_ANSWER = 130;
     /** The lists and objects that may be around a value: the server stores a
      * depth of 10, and counts 1 for the value itself. */
     private const MAX_DEPTH = 9;
@@ -48,17 +54,20 @@ final class OpenLens
     private const CUT = ['$feedback', '$mood', '$mood_shown', '$ai_outcome', '$search', 'invite_sent', 'invite_accepted'];
     /** The text itself, as the server counts its bytes, and not `\u00e9`. */
     private const JSON = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_INVALID_UTF8_SUBSTITUTE;
+    /** What a token is made of: a line break would begin another header. */
+    private const TOKEN = '/^[!-~]+$/D';
     private const FATAL = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR;
 
     private string $host;
     private string $key;
     private string $token;
+    private string $eraseToken;
     private string $project;
     private ?string $release;
     private string $environment;
     private int $flushAt;
     private float $timeout;
-    /** @var callable(\Throwable): void */
+    /** @var (callable(\Throwable): void)|null */
     private $onError;
     /** @var list<string> each event as JSON */
     private array $queue = [];
@@ -70,6 +79,9 @@ final class OpenLens
     private int $dropped = 0;
     /** The last request failed and its events are queued again. */
     private bool $failing = false;
+    /** What onError was told of an answer that is not OpenLens's: a mistake of
+     * the settings is said once, until OpenLens answers. */
+    private ?string $misled = null;
     /** onError is running. */
     private bool $reporting = false;
     /** The process the queue belongs to. */
@@ -83,9 +95,9 @@ final class OpenLens
     private array $seenErrors = [];
 
     /**
-     * @param array{release?: string, environment?: string, flushAt?: int, timeout?: float, onError?: callable, token?: string, project?: string} $options
+     * @param array{release?: string, environment?: string, flushAt?: int, timeout?: float, onError?: callable, token?: string, eraseToken?: string, project?: string} $options
      */
-    public function __construct(string $host, string $key, array $options = [])
+    public function __construct(string $host, string $key, #[\SensitiveParameter] array $options = [])
     {
         if ($host === '' || $key === '') {
             throw new \InvalidArgumentException('OpenLens: host and key are required');
@@ -93,8 +105,11 @@ final class OpenLens
         $this->host = rtrim($host, '/');
         $this->key = $key;
         // An API token with the `write` scope on this project, for
-        // subscription() only (#1102): a secret, unlike the key.
-        $this->token = $options['token'] ?? '';
+        // subscription() only (#1102): a secret, unlike the key. getenv()
+        // gives false for a variable that is not set.
+        $this->token = trim((string) ($options['token'] ?? ''));
+        // Another one, with the `erase` scope, for forget() only.
+        $this->eraseToken = trim((string) ($options['eraseToken'] ?? ''));
         $this->project = $options['project'] ?? 'default';
         // An explicit release wins; else what the host exposes (#495).
         $this->release = $options['release'] ?? self::detectRelease();
@@ -103,8 +118,7 @@ final class OpenLens
         $this->environment = $options['environment'] ?? ($env !== false && $env !== '' ? $env : 'production');
         $this->flushAt = $options['flushAt'] ?? 50;
         $this->timeout = $options['timeout'] ?? 5.0;
-        $this->onError = $options['onError'] ?? static function (\Throwable $e): void {
-        };
+        $this->onError = $options['onError'] ?? null;
         $this->pid = self::pid();
         register_shutdown_function(function (): void {
             $this->flush();
@@ -113,7 +127,8 @@ final class OpenLens
                 if ($this->fresh > 0) {
                     $this->flush();
                 }
-                if ($this->queue !== [] && !$this->failing) {
+                // A server that is away was reported by the last try.
+                if ($this->queue !== [] && (!$this->failing || $this->misled !== null)) {
                     $this->report(new \RuntimeException('OpenLens: ' . count($this->queue) . ' events not sent before the end of the script'));
                 }
             });
@@ -146,11 +161,12 @@ final class OpenLens
 
     /**
      * `traceId` of the incoming W3C traceparent (read, never written) and
-     * `sessionId` from the browser SDK's x-openlens-session header, for
+     * `sessionId` from the browser SDK's x-openlens-session header, or
+     * `anonymous` when that header says so, for
      * captureException. Takes $_SERVER (HTTP_TRACEPARENT) or a header array
      * (PSR-7 getHeaders() included).
      * @param array<string, mixed> $headers
-     * @return array{traceId?: string, sessionId?: string}
+     * @return array{traceId?: string, sessionId?: string, anonymous?: bool}
      */
     public static function requestContext(array $headers): array
     {
@@ -171,16 +187,20 @@ final class OpenLens
         if (preg_match('/^[A-Za-z0-9_-]{1,100}$/D', $sid) === 1) {
             $ctx['sessionId'] = $sid;
         }
+        if ($sid === self::ANONYMOUS) {
+            $ctx['anonymous'] = true;
+        }
         return $ctx;
     }
 
     /**
      * Report a server exception. It is sent as `$error` with `$kind: "server"`,
      * so it is grouped and compared per release like a browser
-     * error. `sessionId` and `traceId` come from requestContext($_SERVER);
+     * error. `sessionId`, `traceId` and `anonymous` (`distinctId` is then not
+     * sent) come from requestContext($_SERVER);
      * `route` is the route template (`/entries/{id}`), never the raw URL.
      * Never throws.
-     * @param array{distinctId?: string, sessionId?: string, traceId?: string, route?: string, method?: string, properties?: array<string, mixed>} $context
+     * @param array{distinctId?: string, sessionId?: string, traceId?: string, anonymous?: bool, route?: string, method?: string, properties?: array<string, mixed>} $context
      */
     public function captureException(\Throwable $e, array $context = []): void
     {
@@ -277,7 +297,7 @@ final class OpenLens
         }
         $sid = $context['sessionId'] ?? '';
         $session = is_string($sid) && preg_match('/^[A-Za-z0-9_-]{1,100}$/D', $sid) === 1 ? $sid : null;
-        $distinct = $context['distinctId'] ?? '';
+        $distinct = empty($context['anonymous']) ? $context['distinctId'] ?? '' : '';
         $this->push(is_string($distinct) && $distinct !== '' ? $distinct : self::SERVER_ID, '$error', $props, $session);
     }
 
@@ -391,19 +411,26 @@ final class OpenLens
             $this->queue = [];
             $this->bytes = $this->fresh = $this->dropped = 0;
             $this->failing = false;
+            $this->misled = null;
         }
     }
 
     /** Tell onError. An error of the handler itself stays here, and so do
-     * those of the calls it makes: it would be told about them for ever. */
-    private function report(\Throwable $e): void
+     * those of the calls it makes: it would be told about them for ever.
+     * Without a handler an error is silent, unless it is $loud: no event
+     * arrives until the settings change, and nobody would know (D-319). */
+    private function report(\Throwable $e, bool $loud = false): void
     {
         if ($this->reporting) {
             return;
         }
         $this->reporting = true;
         try {
-            ($this->onError)($e);
+            if ($this->onError !== null) {
+                ($this->onError)($e);
+            } elseif ($loud) {
+                error_log($e->getMessage());
+            }
         } catch (\Throwable) {
             // the app's own handler failed
         } finally {
@@ -535,8 +562,8 @@ final class OpenLens
     public function subscription(array $change): bool
     {
         try {
-            if ($this->token === '') {
-                throw new \InvalidArgumentException('OpenLens: subscription() needs the token option');
+            if (preg_match(self::TOKEN, $this->token) !== 1) {
+                throw new \InvalidArgumentException('OpenLens: subscription() needs the token option: an API token with the `write` scope');
             }
             $fields = ['account', 'subscription', 'plan', 'amount', 'currency', 'interval', 'status', 'seats', 'at'];
             $body = array_filter(array_intersect_key($change, array_flip($fields)), static fn ($v): bool => $v !== null);
@@ -557,11 +584,87 @@ final class OpenLens
         }
     }
 
+    /** What var_dump() and print_r() show: neither the tokens nor the events.
+     * @return array<string, mixed> */
+    public function __debugInfo(): array
+    {
+        return ['host' => $this->host, 'release' => $this->release, 'environment' => $this->environment];
+    }
+
+    /**
+     * Erase a person: what they did, their profile, their recordings, and the
+     * rest of the list in docs/privacy.md (D-300, D-301). What your team wrote
+     * about them, such as a ticket, stays.
+     * "leave": they close their account, and nothing about this id is ever
+     * kept again. "withdraw": they take back the detailed measurement, and may
+     * accept again later; change the mode in the browser first.
+     *
+     * The one call that throws: it returns only once OpenLens says that it is
+     * done, and throws a ForgetError otherwise. It sends the same call again
+     * for up to 5 minutes, so call it from a job that can run again, not from
+     * a request.
+     * @throws ForgetError
+     */
+    public function forget(#[\SensitiveParameter] string $who, string $reason = 'leave'): void
+    {
+        // As the id of an event is.
+        $who = (string) preg_replace('/^\s+|\s+$/uD', '', (string) json_decode(json_encode($who, self::JSON)));
+        if ($who === '') {
+            throw new ForgetError('OpenLens: forget() needs the id of a person');
+        }
+        if ($reason !== 'leave' && $reason !== 'withdraw') {
+            throw new ForgetError('OpenLens: forget() takes the reason "leave" or "withdraw"');
+        }
+        if (preg_match(self::TOKEN, $this->eraseToken) !== 1) {
+            throw new ForgetError('OpenLens: forget() needs the eraseToken option: an API token with the `erase` scope');
+        }
+        $path = '/api/projects/' . rawurlencode($this->project) . '/people/' . rawurlencode($who) . '/forget';
+        $end = hrtime(true) / 1e9 + self::FORGET_FOR;
+        for ($pause = 1; ; $pause = min(2 * $pause, 60)) {
+            $left = max(1.0, $end - hrtime(true) / 1e9);
+            [$error, $after] = $this->tryForget($path, $reason, min($left, self::FORGET_ANSWER));
+            if ($error === null) {
+                return;
+            }
+            $wait = max($pause, $after);
+            if (!$error->retryable || hrtime(true) / 1e9 + $wait >= $end) {
+                throw $error;
+            }
+            sleep($wait);
+        }
+    }
+
+    /**
+     * One call of forget(): why it is not done, and how many seconds the
+     * server asks to wait. No text has the path, which names the person.
+     * @return array{?ForgetError, int}
+     */
+    private function tryForget(#[\SensitiveParameter] string $path, string $reason, float $timeout): array
+    {
+        try {
+            [$status, $said, $headers] = $this->exchange('DELETE', "{$path}?reason={$reason}", null, "authorization: Bearer {$this->eraseToken}\r\n", $timeout, 'forget');
+        } catch (\Throwable $e) {
+            return [new ForgetError($e->getMessage(), 0, true), 0];
+        }
+        if ($status >= 300 && $status < 400) {
+            $to = self::leadsTo($headers['location'] ?? '', $this->host, $path);
+            return [new ForgetError("OpenLens: forget() answered HTTP {$status}, a redirect{$to}: the host must be the final address of OpenLens", $status), 0];
+        }
+        if ($status !== 200) {
+            $after = $headers['retry-after'] ?? '';
+            return [new ForgetError("OpenLens: forget() answered HTTP {$status}", $status, $status === 0 || $status === 429 || $status >= 500), preg_match('/^\d{1,6}$/D', $after) === 1 ? (int) $after : 0];
+        }
+        if ((json_decode($said, true)['done'] ?? null) !== true) {
+            return [new ForgetError('OpenLens: forget() answered HTTP 200, but not as OpenLens does: check the host and the proxy in front of it', 200), 0];
+        }
+        return [null, 0];
+    }
+
     /**
      * Send queued events now, in as many requests as they need, for about two
-     * timeouts at most. When the server is away (no answer, 429, 5xx) they
-     * are queued again, with the same uuids, so none counts twice; what it
-     * refuses is dropped.
+     * timeouts at most. When the server is away (no answer, 429, 5xx, or
+     * something else answers in its place) they are queued again, with the
+     * same uuids, so none counts twice; what it refuses is dropped.
      */
     public function flush(): void
     {
@@ -607,23 +710,86 @@ final class OpenLens
     private function post(array $lines): bool
     {
         try {
-            $answer = json_decode($this->request('POST', '/capture', '{"sent_at":"' . self::now() . '","batch":[' . implode(',', $lines) . ']}'), true);
-            // What the server took but could not store: a name or an id too long.
-            $refused = is_array($answer) && is_array($answer['rejected'] ?? null) ? count($answer['rejected']) : 0;
-            if ($refused > 0) {
-                $this->report(new \RuntimeException("OpenLens: {$refused} events refused by the server"));
-            }
-            return true;
+            [$status, $said, $headers] = $this->exchange('POST', '/capture', '{"sent_at":"' . self::now() . '","batch":[' . implode(',', $lines) . ']}');
         } catch (\Throwable $e) {
             $this->report($e);
-            $status = $e->getCode();
-            return $status !== 0 && $status !== 429 && $status < 500;
+            return false;
         }
+        $answer = json_decode($said, true);
+        $misled = match (true) {
+            $status >= 300 && $status < 400 => 'a redirect' . self::leadsTo($headers['location'] ?? '', $this->host, '/capture') . ': the host must be the final address of OpenLens',
+            $status >= 200 && $status < 300 && !is_int($answer['accepted'] ?? null) => 'but not as OpenLens does: check the host and the proxy in front of it',
+            default => null,
+        };
+        if ($misled !== null) {
+            $before = $this->misled;
+            $this->misled = "answered HTTP {$status}, {$misled}";
+            if ($this->misled !== $before) {
+                $this->report(new \RuntimeException("OpenLens: /capture {$this->misled}"), true);
+            }
+            return false;
+        }
+        if ($status < 200 || $status >= 400) {
+            $away = $status < 200 || $status === 429 || $status >= 500;
+            $this->misled = $away ? $this->misled : null;
+            $this->report(self::refusal('POST', '/capture', $status));
+            return !$away;
+        }
+        $this->misled = null;
+        // What the server took but could not store: a name or an id too long.
+        $refused = is_array($answer['rejected'] ?? null) ? count($answer['rejected']) : 0;
+        if ($refused > 0) {
+            $this->report(new \RuntimeException("OpenLens: {$refused} events refused by the server"));
+        }
+        return true;
     }
 
-    /** The answer; an exception whose code is the status, 0 without an answer.
-     * Its text never has the query, which names the user. */
-    private function request(string $method, string $path, ?string $body, ?string $auth = null): string
+    /** The answer; an exception whose code is the status, 0 without an answer. */
+    private function request(string $method, string $path, ?string $body, #[\SensitiveParameter] ?string $auth = null): string
+    {
+        [$status, $answer] = $this->exchange($method, $path, $body, $auth);
+        if ($status < 200 || $status >= 300) {
+            throw self::refusal($method, $path, $status);
+        }
+        return $answer;
+    }
+
+    /** Its text never has the query, which names the user. */
+    private static function refusal(string $method, string $path, int $status): \RuntimeException
+    {
+        [$shown] = explode('?', $path, 2);
+        return new \RuntimeException("OpenLens: {$method} {$shown} returned {$status}", $status);
+    }
+
+    /**
+     * " to <address>" for a redirect: the one to give as host when it leads to
+     * the same path, else the site alone. Never its query, nor another path:
+     * they may name someone.
+     */
+    private static function leadsTo(string $location, string $host, string $path): string
+    {
+        $to = $location === '' ? false : parse_url($location);
+        $from = parse_url($host) ?: [];
+        if ($to === false) {
+            return '';
+        }
+        if (!isset($to['host'])) { // on the same site
+            $to = array_diff_key($from, ['path' => 1]) + $to;
+        }
+        if (!isset($to['host'])) {
+            return '';
+        }
+        $base = str_ends_with($to['path'] ?? '', $path) ? substr($to['path'], 0, -strlen($path)) : '';
+        return ' to ' . ($to['scheme'] ?? $from['scheme'] ?? 'https') . '://' . $to['host'] . (isset($to['port']) ? ":{$to['port']}" : '') . $base;
+    }
+
+    /**
+     * One request: the status (0 when there is none), the body and the headers
+     * of the answer, their names in lowercase. An exception, whose text has
+     * `$shown` or the path without its query, when there is no answer.
+     * @return array{int, string, array<string, string>}
+     */
+    private function exchange(string $method, #[\SensitiveParameter] string $path, ?string $body, #[\SensitiveParameter] ?string $auth = null, ?float $timeout = null, ?string $shown = null): array
     {
         $headers = $auth ?? "x-openlens-key: {$this->key}\r\n";
         if ($body !== null) {
@@ -633,13 +799,14 @@ final class OpenLens
             'method' => $method,
             'header' => $headers,
             'content' => $body ?? '',
-            'timeout' => $this->timeout,
+            'timeout' => $timeout ?? $this->timeout,
             'ignore_errors' => true,
-            // PHP sends every header to where a redirect leads: the token
-            // goes to the host it was given for, nowhere else.
-            'follow_location' => $auth === null ? 1 : 0,
+            // What is sent goes to the host given, nowhere else: PHP makes a
+            // redirected POST a GET without the events, which any page
+            // answers, and sends every header to where it leads.
+            'follow_location' => $method === 'GET' ? 1 : 0,
         ]]);
-        [$shown] = explode('?', $path, 2);
+        $shown ??= explode('?', $path, 2)[0];
         $err = null;
         set_error_handler(static function (int $no, string $msg) use (&$err): bool {
             $err = $msg;
@@ -656,21 +823,18 @@ final class OpenLens
             throw new \RuntimeException("OpenLens: {$method} {$shown}: {$why}");
         }
         // PHP < 8.4 sets $http_response_header in this scope.
-        $status = 0;
         $lines = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
+        [$status, $got] = [0, []];
         foreach ($lines as $line) {
-            // One for each redirect followed: the last is the answer.
             if (preg_match('#^HTTP/\S+ (\d{3})#', $line, $m) === 1) {
-                $status = (int) $m[1];
-                if ($method === 'POST' && in_array($status, [301, 302, 303], true)) {
-                    break; // followed as a GET, without the body
-                }
+                // One for each redirect followed: the last is the answer.
+                [$status, $got] = [(int) $m[1], []];
+            } elseif (str_contains($line, ':')) {
+                [$name, $value] = explode(':', $line, 2);
+                $got[strtolower($name)] = trim($value);
             }
         }
-        if ($status < 200 || $status >= 300) {
-            throw new \RuntimeException("OpenLens: {$method} {$shown} returned {$status}", $status);
-        }
-        return $res;
+        return [$status, $res, $got];
     }
 
     /** At most $n bytes, without a UTF-8 character cut in the middle (no mbstring). */
@@ -693,5 +857,18 @@ final class OpenLens
         $b[6] = chr((ord($b[6]) & 0x0f) | 0x40);
         $b[8] = chr((ord($b[8]) & 0x3f) | 0x80);
         return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($b), 4));
+    }
+}
+
+/**
+ * What forget() throws: OpenLens did not say that the person is erased.
+ * `status` is its answer, 0 without one; `retryable`: the same call may work
+ * later. Its text has neither the person's id nor the token.
+ */
+final class ForgetError extends \RuntimeException
+{
+    public function __construct(string $message, public readonly int $status = 0, public readonly bool $retryable = false)
+    {
+        parent::__construct($message, $status);
     }
 }

@@ -4,11 +4,13 @@ $LOAD_PATH.unshift File.expand_path("../lib", __dir__)
 require "minitest/autorun"
 require "socket"
 require "openlens"
+require_relative "test_forget"
 
 # A tiny HTTP server on a random port: POST bodies are recorded, GET /flags
 # answers "beta" for admins. The block says how the nth batch is answered.
 class FakeServer
   attr_reader :port, :posts, :check_ins, :subscriptions
+  attr_writer :body
 
   def initialize(body = '{"accepted":1}', &answer)
     @body = body
@@ -178,6 +180,26 @@ class ClientTest < Minitest::Test
     srv&.stop
   end
 
+  def test_the_subscription_token_is_in_no_error
+    srv = FakeServer.new
+    change = { account: "acme", amount: 1, currency: "EUR", status: "active" }
+    opts = { host: "http://127.0.0.1:#{srv.port}", key: "pk_t", flush_interval: 60 }
+    ["olt_a\nolt_b", "olt_a olt_b", "olt_é", " \n"].each do |token|
+      told = []
+      ol = OpenLens::Client.new(**opts, token: token, on_error: ->(e) { told << e })
+      refute ol.subscription(**change)
+      assert_equal 1, told.size
+      assert_includes told[0].message, "token"
+      refute_includes "#{told[0].full_message} #{told[0].cause.inspect}", "olt_"
+    end
+    assert_empty srv.subscriptions
+    # As a secret read from a file is: with the line break at its end.
+    assert OpenLens::Client.new(**opts, token: "olt_w\n").subscription(**change)
+    assert_equal "Bearer olt_w", srv.subscriptions[0][1]
+  ensure
+    srv&.stop
+  end
+
   def test_detects_the_host_commit
     sha = "0123456789abcdef0123456789abcdef01234567"
     assert_equal sha[0, 12], OpenLens.detect_release("RENDER_GIT_COMMIT" => "abc", "GITHUB_SHA" => sha)
@@ -224,6 +246,21 @@ class ClientTest < Minitest::Test
     refute ok, "the process still fails"
     errs = srv.posts.flat_map { |_, b| b["batch"] }.select { |e| e["event"] == "$error" }
     assert_equal ["IndexError: crash"], errs.map { |e| e["properties"]["$message"] }
+  ensure
+    srv&.stop
+  end
+
+  def test_error_of_an_anonymous_person_names_nobody
+    srv = FakeServer.new
+    ol = OpenLens::Client.new(host: "http://127.0.0.1:#{srv.port}", key: "pk_t", release: "v7", flush_interval: 60)
+    ["$anonymous", "s1"].each do |session|
+      ctx = OpenLens.request_context("HTTP_X_OPENLENS_SESSION" => session)
+      ol.capture_exception(ArgumentError.new(session), distinct_id: "u7", route: "/entries/:id", **ctx)
+    end
+    ol.shutdown
+    errs = srv.posts.flat_map { |_, b| b["batch"] }.select { |e| e["event"] == "$error" }
+    assert_equal [["$server", nil], ["u7", "s1"]], errs.map { |e| [e["distinct_id"], e["session_id"]] }
+    assert_equal ["/entries/:id", "v7"], errs[0]["properties"].values_at("http.route", "$release")
   ensure
     srv&.stop
   end
@@ -379,6 +416,74 @@ class SendingTest < Minitest::Test
     assert_equal [%w[a], %w[b]], srv.names
   ensure
     srv&.stop
+  end
+
+  def test_events_wait_when_something_else_answers_and_it_is_said_once
+    moved = ->(status, location) { "#{status} Moved\r\nLocation: #{location}" }
+    [[moved.call(301, "https://user:pw#{64.chr}lens.example.com/ol/capture?key=s3cr3t"), "",
+      "HTTP 301, a redirect to https://lens.example.com/ol: "],
+     [moved.call(302, "https://sso.example.com/login/user-42?next=s3cr3t"), "",
+      "HTTP 302, a redirect to https://sso.example.com: "],
+     [moved.call(307, "/login?next=s3cr3t"), "", "HTTP 307, a redirect to http://127.0.0.1:"],
+     ["308 Moved", "", "HTTP 308, a redirect: "],
+     ["200 OK", "<html>Sign in</html>", "HTTP 200, but not as OpenLens does"],
+     ["200 OK", "{}", "HTTP 200, but not as OpenLens does"]].each do |other, body, said|
+      status = other
+      srv = FakeServer.new(body) { status }
+      errors = []
+      ol = client(srv, on_error: ->(e) { errors << e.message })
+      ol.capture("u1", "a")
+      ol.flush
+      ol.capture("u1", "b")
+      ol.flush
+      assert_equal 1, errors.size, "said once"
+      assert_includes errors[0], said
+      refute_match(/s3cr3t|user|pw/, errors[0])
+      status = "200 OK"
+      srv.body = '{"accepted":1}'
+      ol.flush
+      assert_equal [%w[a], %w[a b], %w[a b]], srv.names, "kept, and sent when OpenLens answers"
+      status = other
+      srv.body = body
+      ol.capture("u1", "c")
+      ol.shutdown
+      assert_equal 3, errors.size, "said again, with what is lost at the end"
+      assert_match(/1 events not sent/, errors[2])
+    ensure
+      srv&.stop
+    end
+  end
+
+  def test_an_app_without_a_handler_reads_in_its_log_once_that_something_else_answers
+    [[nil, 1], [->(_e) {}, 0]].each do |on_error, lines|
+      status = "503 Service Unavailable"
+      moved = "307 Moved\r\nLocation: https://lens.example.com/ol/capture?key=s3cr3t"
+      srv = FakeServer.new { status }
+      ol = OpenLens::Client.new(host: "http://127.0.0.1:#{srv.port}", key: "k", flush_interval: 60, on_error: on_error)
+      send_one = lambda do
+        ol.capture("u1", "a")
+        ol.flush
+      end
+      _, log = capture_io { send_one.call }
+      assert_equal "", log, "any other error is silent"
+      status = moved
+      _, log = capture_io { 2.times { send_one.call } }
+      assert_equal 3, srv.posts.size
+      assert_equal lines, log.lines.size, "once for two sends"
+      status = "200 OK"
+      ol.flush
+      status = moved
+      _, again = capture_io { send_one.call }
+      assert_equal lines, again.lines.size, "again after OpenLens answered"
+      (log + again).each_line do |line|
+        assert_includes line, "HTTP 307, a redirect to https://lens.example.com/ol: "
+        refute_match(/s3cr3t|u1/, line)
+      end
+      status = "200 OK"
+      ol.shutdown
+    ensure
+      srv&.stop
+    end
   end
 
   def test_shutdown_starts_no_request_after_its_time_even_on_a_slow_server

@@ -347,7 +347,11 @@ pub async fn draft<H: Host>(
                 .findings
                 .iter()
                 .find(|x| x.kind == k && x.feature.as_deref().unwrap_or("") == feat)
-                .ok_or("This finding is gone.")?;
+                .ok_or(if h.unread.is_empty() {
+                    "This finding is gone."
+                } else {
+                    "Part of the map's health could not be read. Try again in a moment."
+                })?;
             (
                 format!("Feature map: {}", one_line(&x.message)),
                 inert(&x.message),
@@ -474,6 +478,14 @@ pub async fn draft<H: Host>(
     for e in &evidence {
         md.push_str(&format!("- {e}\n"));
     }
+    // The issue is read away from the pages, which say whom they count.
+    if let Some(who) = b
+        .population
+        .as_ref()
+        .filter(|_| !matches!(kind, "release" | "route"))
+    {
+        md.push_str(&format!("\n{}\n", who.note));
+    }
     md.push_str("\n## Links\n\n");
     for l in links.iter().filter(|l| !l.is_empty()) {
         md.push_str(&format!("- {l}\n"));
@@ -574,7 +586,7 @@ impl Command for List {
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ProjectInput) -> Result<Tickets, Error> {
         let meta = host.meta();
-        let tickets = load(meta, &input.project);
+        let tickets = read(meta, &input.project)?;
         let learning = Learning::of(&tickets);
         let repo = meta
             .project_setting(&input.project, "tickets_repo")
@@ -647,7 +659,7 @@ impl Command for DraftTicket {
         )
         .await
         .map_err(Error::Invalid)?;
-        let existing = load(host.meta(), &p.id)
+        let existing = read(host.meta(), &p.id)?
             .into_iter()
             .find(|t| t.fp == d.ticket.fp && t.outcome.is_none())
             .and_then(|t| t.issue)

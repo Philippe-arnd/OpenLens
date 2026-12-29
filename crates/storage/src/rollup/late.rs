@@ -87,7 +87,7 @@ pub fn forget_for_import(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{empty, generation, lacking, mark, outdated, write};
+    use super::super::{empty, erasures, lacking, mark, outdated, write};
     use super::*;
 
     /// The last closed day is then 18 March 2026.
@@ -123,7 +123,7 @@ mod tests {
             .into_iter()
             .map(|(name, table)| (name, mark(table, None)))
             .collect();
-        assert!(write(root, "p", day, generation(), &all).unwrap());
+        assert!(write(root, "p", day, erasures(root, "p"), &all).unwrap());
         for (name, _) in &all {
             let dir = day_dir(root, "p", day).unwrap();
             hours_ago(&dir.join(format!("{name}.parquet")), made);

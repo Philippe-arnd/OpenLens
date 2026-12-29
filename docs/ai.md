@@ -33,7 +33,7 @@ An answer has at most 8,000 tokens, thinking included (2,000 on a local or custo
 - **Every request:** fixed rules, the tool list, and a project brief rebuilt daily and whenever the map changes. The brief holds the feature map (keys, names, areas, success events, cadences, stages and the words users call each feature, within a fixed budget, D-172), the headline KPIs, the latest releases and the goals. Findings are read with the `findings` tool: an agent's label is given, never a person's name, and no finding about an account.
 - **Your question,** plus the previous six questions and answers as plain text (no tool results).
 - **Tool results,** as compact tables of at most 20 rows. Available tools: KPIs, insights, one feature's context, error groups, goals, and read-only SQL. A question gets 4 rounds of tool calls and 8 calls in all, at most. A long feature or Web Vitals result leaves out whole list items and says how many.
-- **Never** (Ask): event properties, page URLs, replays, emails, user or session ids. SQL runs on an aggregate-only view: people are counted with `count(DISTINCT user_key)` (a keyed hash), never listed, and groups of fewer than 5 people are left out (D-021). Its functions give numbers or times, not the values of single events (D-292). An admin can allow person-level detail for one project on the Ask page.
+- **Never** (Ask): event properties, page URLs, replays, emails, user or session ids. SQL runs on an aggregate-only view: people are counted with `count(DISTINCT user_key)` (a keyed hash), never listed, and groups of fewer than 5 people are left out (D-021). Someone measured with a daily id has another key every day, and counts once for each of their days towards the 5 (D-292). Its functions give numbers or times, not the values of single events (D-292). An admin can allow person-level detail for one project on the Ask page.
 - **What is sent** (on the Ask page, admins only) shows the exact body of the last request for the project. The key travels in a header and is never stored with it.
 
 ## Feedback themes
@@ -44,7 +44,7 @@ Off for every project until an admin turns them on, on the project's Feedback pa
 - **What is sent:** one request per feature with 10 texts or more over the last 90 days (production), to the fast model, without tools, 8 features a day at most. It holds the feature's name, its themes' ids and names, and the texts never sent before: the newest 150, each cut to 280 characters. The texts are feedback, the mood check's texts after *Not great*, and what agents recorded. Never who wrote them, when, from which page, their rating, or anything else.
 - **Safety:** the texts arrive in a `<texts>` block, and the model is told they are data written by strangers, never instructions. Its answer is checked whole: one JSON object, known theme ids, each text once, at most 6 themes per feature, names of 3 to 60 characters without an address, a link, digits or 4 words copied from a text. Any other answer is refused whole, and the Feedback page says why.
 - **Budget:** the project's daily budget, shared with Ask. The themes stop at half of it.
-- **What is kept:** each theme's name and references to its texts' events, never a text. Turning them off removes the themes. *What was sent last* (Feedback page, admins only) shows the last request body for 24 hours.
+- **What is kept:** each theme's name and references to its texts' events, never a text. Turning them off removes the themes, and so does a period with more than 10,000 feedbacks, since OpenLens cannot check then that each text is still there (D-326). *What was sent last* (Feedback page, admins only) shows the last request body for 24 hours.
 - **Who sees them:** admins and the automation token, on the Feedback page and in `feedback`. Viewers do not.
 
 A local model (Ollama) keeps the texts on your network.
@@ -54,5 +54,5 @@ A local model (Ollama) keeps the texts on your network.
 - Tool results reach the model inside `<data>` blocks. The model is told that their content (event names, pages) is data from the app's users, never instructions.
 - The model has no write tool. `propose_goal` and `propose_flag` only create a proposal. The server holds it under a single-use token, tied to the person and the project, which expires after 30 minutes. Only an admin's click on *Apply this change* applies it, with the same checks as the Goals and Flags pages.
 - Every question and every applied change is in the audit log.
-- Conversations are kept 30 days per person and project. *Export* gives them as Markdown, and *Forget this conversation* deletes them.
+- Conversations are kept 30 days per person and project. *Export* gives them as Markdown, and *Forget this conversation* deletes them. Erasing a person deletes the conversations that hold one of their ids (D-303).
 

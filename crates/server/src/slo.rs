@@ -203,7 +203,10 @@ async fn page_target(
         Err(Error::Invalid(m)) if m.starts_with("target") => {
             oops("The target is a percentage from 50 to 99.999, for example 99.9.")
         }
-        Err(e) => oops(&e.to_string()),
+        Err(e) => {
+            let page = (StatusCode::BAD_REQUEST, "Can't do that");
+            crate::documents::failed_page(&state, &id, page, &e)
+        }
     }
 }
 
@@ -232,8 +235,10 @@ pub(crate) async fn section(state: &AppState, headers: &HeaderMap, p: &Project) 
             reports.push(r);
         }
     }
+    let unread = reports.iter().any(|r| r.target_unread.is_some());
     let view = openlens_ui::AvailabilityView {
         reports,
+        repair: unread.then_some(crate::documents::HOW),
         admin: crate::auth::viewer(state, headers).is_some_and(|v| v.admin),
     };
     Some(openlens_ui::availability_card(&p.id, &view))

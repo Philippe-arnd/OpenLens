@@ -6,6 +6,8 @@ use super::*;
 pub(super) struct HeatmapQuery {
     /// The page; the page view opens the most viewed one without it (#592).
     path: Option<String>,
+    /// The recorded visit to draw over; the overlay looks for one without
+    /// it.
     session: Option<String>,
     /// The heatmap page's tab (#548): `rage` or `scroll`; clicks otherwise.
     mode: Option<String>,
@@ -47,6 +49,35 @@ pub(super) async fn pages_for(
         .pages)
 }
 
+/// The latest sessions that viewed `path` and have a recording, newest
+/// first.
+async fn recorded_sessions(
+    state: &AppState,
+    p: &openlens_meta::Project,
+    f: &openlens_engine::Filters,
+    path: &str,
+) -> Vec<String> {
+    let loaded = crate::load_map(state, &p.id).await;
+    let src = openlens_engine::source(loaded.as_ref().map(|(m, _)| m));
+    let sessions = openlens_engine::sessions_on_path(&state.query, &p.id, &src, f, path).await;
+    let (root, pid) = (state.data_dir.clone(), p.id.clone());
+    let recorded: std::collections::HashSet<String> =
+        match tokio::task::spawn_blocking(move || openlens_replay::list(&root, &pid, None)).await {
+            Ok(Ok(l)) => l.into_iter().map(|r| r.session_id).collect(),
+            _ => Default::default(),
+        };
+    let mut sessions = sessions.unwrap_or_default();
+    sessions.retain(|s| recorded.contains(s));
+    sessions
+}
+
+fn cannot_show(e: &openlens_engine::commands::Error) -> Response {
+    html(
+        StatusCode::BAD_REQUEST,
+        openlens_ui::message("Can't show that", &e.to_string()),
+    )
+}
+
 pub(super) async fn heatmap_page(
     _: crate::access::Session,
     State(state): State<AppState>,
@@ -68,11 +99,14 @@ pub(super) async fn heatmap_page(
     // the empty state when there is none yet.
     let (path, first_pages) = match q.path.filter(|s| !s.is_empty()) {
         Some(path) => (path, None),
-        None => {
-            let pages = pages_for(&state, &p, f.clone()).await.unwrap_or_default();
-            let top = pages.first().map(|pg| pg.path.clone()).unwrap_or_default();
-            (top, Some(pages))
-        }
+        None => match pages_for(&state, &p, f.clone()).await {
+            Ok(pages) => {
+                let top = pages.first().map(|pg| pg.path.clone()).unwrap_or_default();
+                (top, Some(pages))
+            }
+            // Not the empty state: the app may have pages.
+            Err(e) => return cannot_show(&e),
+        },
     };
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
@@ -98,45 +132,24 @@ pub(super) async fn heatmap_page(
     }
     let map = match click_map_for(&state, &p, &path, openlens_engine::Filters::default()).await {
         Ok(m) => m.map,
-        Err(e) => {
-            return html(
-                StatusCode::BAD_REQUEST,
-                openlens_ui::message("Can't show that", &e.to_string()),
-            );
-        }
+        Err(e) => return cannot_show(&e),
     };
-    // A recorded visit of this page, to draw the heatmap over the real page,
-    // and the most viewed pages: the picker, and this page's labels and
-    // scroll depth (#548). Without them the map still shows.
-    let loaded = crate::load_map(&state, &p.id).await;
-    let src = openlens_engine::source(loaded.as_ref().map(|(m, _)| m));
-    let (sessions, pages) = tokio::join!(
-        openlens_engine::sessions_on_path(&state.query, &p.id, &src, &f, &path),
-        async {
-            match first_pages {
-                Some(pages) => Ok(pages),
-                None => pages_for(&state, &p, f.clone()).await,
-            }
+    // The recorded visits of this page, to draw the heatmap over the real
+    // page, and the most viewed pages: the picker, and this page's labels
+    // and scroll depth (#548). Without them the map still shows.
+    let (sessions, pages) = tokio::join!(recorded_sessions(&state, &p, &f, &path), async {
+        match first_pages {
+            Some(pages) => Ok(pages),
+            None => pages_for(&state, &p, f.clone()).await,
         }
-    );
-    let (sessions, pages) = (sessions.unwrap_or_default(), pages.unwrap_or_default());
-    let root = state.data_dir.clone();
-    let pid = p.id.clone();
-    let recorded: std::collections::HashSet<String> =
-        match tokio::task::spawn_blocking(move || openlens_replay::list(&root, &pid, None)).await {
-            Ok(Ok(l)) => l.into_iter().map(|r| r.session_id).collect(),
-            _ => Default::default(),
-        };
-    let overlay = sessions
-        .into_iter()
-        .find(|s| recorded.contains(s))
-        .map(|s| {
-            format!(
-                "/p/{}/heatmap/overlay?path={}&session={s}",
-                p.id,
-                openlens_ui::url_enc(&path)
-            )
-        });
+    });
+    let pages = pages.unwrap_or_default();
+    // Which visit shows the page is looked for when the link is followed:
+    // it reads recordings.
+    let overlay = (!sessions.is_empty()).then(|| {
+        let path = openlens_ui::url_enc(&path);
+        format!("/p/{}/heatmap/overlay?path={path}", p.id)
+    });
     html(
         StatusCode::OK,
         openlens_ui::heatmap(
@@ -189,8 +202,25 @@ pub(super) async fn heatmap_overlay(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let (Some(path), Some(session)) = (q.path, q.session.filter(|s| openlens_replay::valid_id(s)))
-    else {
+    let path = q.path.unwrap_or_default();
+    let session = match q.session.filter(|s| openlens_replay::valid_id(s)) {
+        Some(asked) => Some(asked),
+        None => {
+            let f = openlens_engine::Filters::default();
+            let sessions = recorded_sessions(&state, &p, &f, &path).await;
+            // When no recording shows the page, the player says so.
+            let latest = sessions.first().cloned();
+            let (root, pid, page) = (state.data_dir.clone(), p.id.clone(), path.clone());
+            tokio::task::spawn_blocking(move || {
+                openlens_engine::recorded_page::visit(&root, &pid, &sessions, &page)
+            })
+            .await
+            .ok()
+            .flatten()
+            .or(latest)
+        }
+    };
+    let Some(session) = session.filter(|_| !path.is_empty()) else {
         return html(
             StatusCode::NOT_FOUND,
             openlens_ui::message("No recording", "Pick a page with a recorded visit."),

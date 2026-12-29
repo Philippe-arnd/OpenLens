@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The setting behind [`Meta::anonymous_users_since`].
+const ANONYMOUS_USERS: &str = "anonymous_users_since";
+
 impl Meta {
     /// Create a project. A fresh capture key is generated unless `key` is given.
     pub fn create_project(&self, name: &str, key: Option<&str>) -> Result<Project> {
@@ -36,6 +39,17 @@ impl Meta {
             })?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
+    }
+
+    /// When the project was created; `None` when there is none of this id.
+    pub fn project_created(&self, id: &str) -> Result<Option<DateTime<Utc>>> {
+        let at = self.read(|c| {
+            let sql = "SELECT created_at FROM projects WHERE id = ?1";
+            Ok(c.query_row(sql, [id], |r| r.get::<_, String>(0))
+                .optional()?)
+        })?;
+        // Always written in this format: another one says nothing.
+        Ok(at.map(|at| at.parse().unwrap_or(DateTime::UNIX_EPOCH)))
     }
 
     /// The project with this capture key.
@@ -153,6 +167,103 @@ impl Meta {
             )?;
             tx.commit()?;
             Ok(Ok(out))
+        })
+    }
+
+    /// The settings of the project `id` whose name starts with `prefix`, by
+    /// name: the rest of the name, and the value.
+    pub fn project_settings(&self, id: &str, prefix: &str) -> Result<Vec<(String, String)>> {
+        let start = format!("project:{id}:{prefix}");
+        self.read(|c| {
+            let mut st = c.prepare(
+                "SELECT substr(key, length(?1) + 1), value FROM settings \
+                 WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key",
+            )?;
+            let rows = st
+                .query_map([&start], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+    }
+
+    /// Give the setting `name` of the project `id` the name `to`, while it
+    /// holds `value`. `false`, and nothing changed, when it no longer does.
+    pub fn rename_project_setting(
+        &self,
+        id: &str,
+        name: &str,
+        value: &str,
+        to: &str,
+    ) -> Result<bool> {
+        let key = |name: &str| format!("project:{id}:{name}");
+        self.with(|c| {
+            let n = c.execute(
+                "UPDATE settings SET key = ?1 WHERE key = ?2 AND value = ?3",
+                params![key(to), key(name), value],
+            )?;
+            Ok(n > 0)
+        })
+    }
+
+    /// Delete the settings of the project `id` whose name starts with
+    /// `prefix` and whose value `gone` picks. Returns how many. `gone` runs
+    /// under the writer lock: it must not call the store.
+    pub fn delete_project_settings(
+        &self,
+        id: &str,
+        prefix: &str,
+        gone: impl Fn(&str) -> bool,
+    ) -> Result<usize> {
+        let start = format!("project:{id}:{prefix}");
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            let all: Vec<(String, String)> = tx
+                .prepare("SELECT key, value FROM settings WHERE substr(key, 1, length(?1)) = ?1")?
+                .query_map([&start], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut n = 0;
+            for (key, _) in all.iter().filter(|(_, value)| gone(value)) {
+                n += tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+            }
+            tx.commit()?;
+            Ok(n)
+        })
+    }
+
+    /// Since when the server receives events of people who are signed in and
+    /// measured anonymously (#1233, D-295), in Unix seconds; none for a
+    /// project that never did. Their ids start with `cku_` and last a day.
+    /// This is what says that a project uses the anonymous mode: a number of
+    /// people over several days is then the average of its days, and its
+    /// visitors no longer stand for users.
+    pub fn anonymous_users_since(&self, project: &str) -> Result<Option<i64>> {
+        let since = self.project_setting(project, ANONYMOUS_USERS)?;
+        Ok(since.and_then(|at| at.parse().ok()))
+    }
+
+    /// Note that such an event came at `at`. The earliest time is kept: true
+    /// when it is this one.
+    pub fn note_anonymous_user(&self, project: &str, at: i64) -> Result<bool> {
+        let noted = self.edit_project_setting(project, ANONYMOUS_USERS, |since| {
+            match since.and_then(|s| s.parse::<i64>().ok()) {
+                Some(since) if since <= at => Err(()),
+                _ => Ok((at.to_string(), ())),
+            }
+        })?;
+        Ok(noted.is_ok())
+    }
+
+    /// Take that note back: no such event is left (D-323). Only while it
+    /// still says `since`, so an older one that came meanwhile stays. True
+    /// when it is gone.
+    pub fn forget_anonymous_users(&self, project: &str, since: i64) -> Result<bool> {
+        let key = format!("project:{project}:{ANONYMOUS_USERS}");
+        self.with(|c| {
+            let gone = c.execute(
+                "DELETE FROM settings WHERE key = ?1 AND value = ?2",
+                params![key, since.to_string()],
+            )?;
+            Ok(gone > 0)
         })
     }
 

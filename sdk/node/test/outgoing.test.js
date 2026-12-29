@@ -33,7 +33,7 @@ test("outgoing calls: fetch and http per host, never the path or query, never Op
     req.on("data", (c) => (body += c));
     req.on("end", () => {
       if (req.url.startsWith("/capture")) got.push(...JSON.parse(body).batch);
-      res.end(req.url.startsWith("/flags") ? '{"flags":[]}' : "{}");
+      res.end(req.url.startsWith("/flags") ? '{"flags":[]}' : '{"accepted":1}');
     });
   });
   // An external API, on `127.0.0.1`: fetch gets 200, http gets 503.

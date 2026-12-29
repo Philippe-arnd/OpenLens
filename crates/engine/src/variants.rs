@@ -126,9 +126,9 @@ pub async fn variant_readout(
     };
     let sql = format!(
         "WITH v AS (SELECT distinct_id, min(variant) AS variant, min(timestamp) AS since FROM \
-           (SELECT distinct_id, timestamp, regexp_match(properties, '\"\\$variants\":\"(?:[^\"]*,)?{flag}=([a-z0-9_-]+)')[1] AS variant FROM {src} WHERE {w} AND {NOT_SERVER}) \
+           (SELECT on_day(distinct_id, timestamp) AS distinct_id, timestamp, regexp_match(properties, '\"\\$variants\":\"(?:[^\"]*,)?{flag}=([a-z0-9_-]+)')[1] AS variant FROM {src} WHERE {w} AND {NOT_SERVER}) \
            WHERE variant IS NOT NULL GROUP BY distinct_id), \
-         e AS (SELECT distinct_id, session_id, event, feature, timestamp FROM {src} WHERE {w}) \
+         e AS (SELECT on_day(distinct_id, timestamp) AS distinct_id, session_id, event, feature, timestamp FROM {src} WHERE {w}) \
          SELECT v.variant, count(DISTINCT v.distinct_id) AS visitors, \
                 count(DISTINCT CASE WHEN {ok} THEN e.distinct_id END) AS reached, \
                 count(DISTINCT e.session_id) AS sessions, \
@@ -158,6 +158,14 @@ pub async fn variant_readout(
         })
         .collect();
     compare_variants(&mut rows, order);
+    // The rates and their ranges are of people counted once a day; what is
+    // shown is the average of the days (D-322).
+    let daily = q.daily(project).await?.of_all();
+    for r in &mut rows {
+        for n in [&mut r.all_visitors, &mut r.reached] {
+            *n = Span::days(30).mean(daily, *n);
+        }
+    }
     Ok(rows)
 }
 

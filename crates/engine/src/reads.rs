@@ -32,8 +32,13 @@ pub async fn map_live(q: &QueryEngine, project: &str, map: Option<&FeatureMap>) 
     let src = source(Some(m));
     let uses = format!(
         "SELECT feature, count(*) AS n, \
-         count(DISTINCT CASE WHEN {USER} AND NOT is_internal(distinct_id) THEN distinct_id END) AS u FROM {src} \
-         WHERE date >= '{since}' AND feature IS NOT NULL GROUP BY feature"
+         {users} AS u FROM {src} \
+         WHERE date >= '{since}' AND feature IS NOT NULL GROUP BY feature",
+        users = population::per_day(
+            &population::user_days("timestamp", "NOT is_internal(distinct_id)"),
+            // Today and the 7 days before it.
+            Span::days(8)
+        ),
     );
     let roles = format!(
         "SELECT DISTINCT role FROM raw_events WHERE date >= '{since}' AND role IS NOT NULL LIMIT 200"
@@ -184,18 +189,25 @@ pub struct DayCounts {
     pub identified: i64,
     /// Events with a role.
     pub with_role: i64,
+    /// Events of somebody signed in and measured anonymously (#1236).
+    pub anonymous: i64,
     /// Distinct releases.
     pub releases: i64,
 }
 
 /// [`DayCounts`] for a project; zeros when the query fails.
 pub async fn day_counts(q: &QueryEngine, project: &str) -> DayCounts {
-    let sql = "SELECT count(*) AS events, \
-               count(CASE WHEN event = '$identify' THEN 1 END) AS identified, \
-               count(role) AS with_role, count(DISTINCT release) AS releases \
-               FROM events WHERE timestamp >= now() - INTERVAL '1 day'";
+    // A user who is not known the next day is an anonymous one (D-322).
+    let sql = format!(
+        "SELECT count(*) AS events, \
+         count(CASE WHEN event = '$identify' THEN 1 END) AS identified, \
+         count(role) AS with_role, count(DISTINCT release) AS releases, \
+         count(CASE WHEN {USER} AND NOT {followed} THEN 1 END) AS anonymous \
+         FROM events WHERE timestamp >= now() - INTERVAL '1 day'",
+        followed = population::FOLLOWED
+    );
     let row = q
-        .sql(project, sql)
+        .sql(project, &sql)
         .await
         .ok()
         .and_then(|r| r.rows.into_iter().next());
@@ -203,6 +215,7 @@ pub async fn day_counts(q: &QueryEngine, project: &str) -> DayCounts {
         events: int(&r, "events"),
         identified: int(&r, "identified"),
         with_role: int(&r, "with_role"),
+        anonymous: int(&r, "anonymous"),
         releases: int(&r, "releases"),
     })
 }

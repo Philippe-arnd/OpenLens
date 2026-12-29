@@ -4,7 +4,7 @@ OpenLens is **one binary and one data directory**. It needs **no environment var
 
 ```sh
 docker run -d --name openlens --restart unless-stopped -p 127.0.0.1:8686:8686 -v openlens-data:/data ghcr.io/philippe-arnd/openlens:latest
-docker exec openlens openlens owner-link   # first start: a sign-in link, valid one hour
+docker exec openlens openlens owner-link   # first start: a sign-in path, valid one hour: open it after the server's address
 ```
 
 | Where | Install | Guide |
@@ -116,7 +116,44 @@ A backup holds `meta.db` (projects, team, settings, sealed secrets), events, WAL
   **The resident memory is the process's, not the container's.** `docker stats` and the cgroup counters also count the page cache of the data files, which the kernel gives back under memory pressure.
 - **`GET /api/capacity`** (admin, or the `capacity` MCP tool) has `memory` and `history`: per UTC day over 90 days, the lowest, mean and highest resident memory, the bytes on disk and the starts. It is kept in `meta.db`, so it is in backups.
 - **Time limits:** 10 seconds to send the request headers (fixed, #346), 10 seconds for an ingestion request, 2 minutes for the others (408).
+- **A slow disk is in the log**, as a warning. `event log: the disk was slow to sync` (500 ms or more): every event received at that moment waited for it. `capture: event log write slow` has the time waited for the log (`lock_ms`) and to write to it (`write_ms`), `capture: metadata write slow` that of `meta.db`.
 - **Every response has `x-request-id`** (the proxy's, when it sent one), also in the log line of the request.
+
+## When a list or a setting cannot be read
+
+Some lists and settings of a project are each stored as one document. When OpenLens cannot read one any more, it never writes over it, since that would lose what it holds. So the page that needs it fails, and says so, until somebody repairs it (D-327).
+
+| Document | What it holds |
+|---|---|
+| `goals`, `objectives` | The goals and the objectives |
+| `actions` | What was proposed, approved and dismissed on Next actions |
+| `tickets` | The recorded tickets |
+| `approvals` | The approval requests that wait |
+| `alerts` | The alert settings, not the alert rules |
+| `uptime_targets` | The availability targets |
+
+**If you went back to an older version,** upgrade again first: the newer one may read it.
+
+Otherwise, an admin starts the document again from an empty one, with an admin token for every project. Both calls are refused to any other token.
+
+1. **List** what cannot be read: each document has the reason, its `content` as stored, and a `mark`. Keep a copy of the content.
+
+   ```sh
+   curl -H "Authorization: Bearer $TOKEN" \
+     https://openlens.example.com/api/projects/<project>/unreadable
+   ```
+
+2. **Start it again,** with its mark. This is refused, and nothing changes, when the document can be read or changed since you listed it.
+
+   ```sh
+   curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{"mark": "<mark>"}' \
+     https://openlens.example.com/api/projects/<project>/unreadable/goals/reset
+   ```
+
+The old content is set aside for 90 days, in `set_aside` of the first call. It goes sooner when a person of the project is erased, because nothing can tell whom it names. The audit log says who started which document again, never what it held.
+
+**An alert rule that cannot be read** is not one of these documents, and the others go on. *Alert rules* names it, and so do `alert_rules` and the server's log, once an hour. Nothing checks it, so it warns of nothing. Remove it, then add it again: an admin on the page, or a `write` token.
 
 ## Optional settings (D-016)
 
@@ -133,7 +170,7 @@ None of these is needed, and each feature stays off until its variables are set.
 | **[Ask](../ai.md),** the AI chat. The model sees aggregates and definitions, never event properties or user ids unless an admin allows it per project. | `OPENLENS_LLM_PROVIDER` (`anthropic` or `openai-compatible`), `OPENLENS_LLM_BASE_URL`, `OPENLENS_LLM_API_KEY`, `OPENLENS_LLM_MODEL`, optional `OPENLENS_LLM_FAST_MODEL`, `OPENLENS_LLM_DAILY_TOKENS`; or Settings → AI |
 | **Countries** on the Audience page. The Docker image ships the DB-IP Lite country file. With the binary, download `dbip-country-lite-YYYY-MM.mmdb.gz` from db-ip.com each month into the data directory as `dbip-country-lite.mmdb.gz`, or point to it. The client address is only looked up, never stored. | `OPENLENS_GEOIP_DB` (optional path) |
 | **Alert emails.** Set the probe, the certificate and email per project in *Settings → Alerts*; anything else is an alert rule. Webhooks and ntfy topics are alert channels, for the instance or per project (#800). Email goes to this list, else `OPENLENS_DIGEST_TO`, else the admins (needs `OPENLENS_SMTP_URL`). | `OPENLENS_ALERT_TO` (optional, comma-separated) |
-| **S3 copy** (AWS, R2, MinIO, Garage), hourly: closed days of events, their daily rollups (kept after the events, D-026) and a daily `meta.db` snapshot. **Optional cold tier** (`OPENLENS_S3_COLD=on`, or the Storage page): event days older than 120 days leave the disk once S3 holds them, verified (D-031), and S3 is then their only copy. OpenLens moves no day when a bucket lifecycle rule expires objects in under 400 days or the rules cannot be read (D-032; the key needs `s3:GetLifecycleConfiguration`). The key must be able to read, write, list and delete objects: files replaced on the disk and the days of a deleted project are deleted from the copy too (D-270). | `OPENLENS_S3_BUCKET`, `OPENLENS_S3_ACCESS_KEY_ID`, `OPENLENS_S3_SECRET_ACCESS_KEY`, optional `OPENLENS_S3_REGION`, `OPENLENS_S3_ENDPOINT` (non-AWS), `OPENLENS_S3_PREFIX`; or *Storage and backups* (the variables win). The secret is sealed with `OPENLENS_SECRET_KEY` (64 hex characters) when set, else with the key file `.secret.key` |
+| **S3 copy** (AWS, R2, MinIO, Garage), hourly: closed days of events, their daily rollups (kept after the events, D-026) and a daily `meta.db` snapshot. **Optional cold tier** (`OPENLENS_S3_COLD=on`, or the Storage page): event days older than 120 days leave the disk once S3 holds them, verified (D-031), and S3 is then their only copy. OpenLens moves no day when a bucket lifecycle rule expires objects in under 400 days or the rules cannot be read (D-032; the key needs `s3:GetLifecycleConfiguration`). The key must be able to read, write, list and delete objects: files replaced on the disk and the days of a deleted project are deleted from the copy too (D-270). *Storage and backups* also lists the files that no project reads, such as those of a project deleted before 0.19.1, for you to delete (D-307), and brings the days that are on S3 only back to the disk once the cold tier is off (D-308). | `OPENLENS_S3_BUCKET`, `OPENLENS_S3_ACCESS_KEY_ID`, `OPENLENS_S3_SECRET_ACCESS_KEY`, optional `OPENLENS_S3_REGION`, `OPENLENS_S3_ENDPOINT` (non-AWS), `OPENLENS_S3_PREFIX`; or *Storage and backups* (the variables win). The secret is sealed with `OPENLENS_SECRET_KEY` (64 hex characters) when set, else with the key file `.secret.key` |
 | **Weekly digest by email** (Mondays, 07:00 UTC). A recipient who owns features in the feature map gets those first (#1113). An email that fails is tried again, a few times until about noon; a project whose week could not be computed is named. | `OPENLENS_SMTP_URL` (for example `smtps://user:pass@smtp.example.com:465`), `OPENLENS_DIGEST_TO` (comma-separated), optional `OPENLENS_DIGEST_FROM` |
 | **Sign-in by email** ("Email me a login link" for invited users). Links work once, within 15 minutes, and are rate-limited. | the SMTP settings above and `OPENLENS_PUBLIC_URL` |
 | **No daily check for a newer release.** | `OPENLENS_UPDATE_CHECK=off` |
@@ -148,7 +185,7 @@ Open the server and sign in with the owner link or the admin token. OpenLens cre
 1. *Your admin account*.
 2. *Connect your coding agent*: **Create the agent token** makes a `write` token for every project, never the admin token. It shows the one-line MCP setup (`claude mcp add --transport http openlens https://<your-domain>/mcp …`) and the prompt to paste. Your reverse proxy must pass `/mcp` with its `Authorization` header and bodies up to 4 MB.
 3. *First app connected*: the first event arrived.
-4. *App wired*: users identified with their role, a feature map pushed, a release recorded.
+4. *App wired*: users identified with their role, or signed in and measured anonymously, a feature map pushed, a release recorded.
 
 ## Already on OpenTelemetry
 

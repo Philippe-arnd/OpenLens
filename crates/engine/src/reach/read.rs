@@ -34,7 +34,8 @@ const MAX_ROUTES: usize = 1_000;
 /// One failed request of the browser, as read.
 #[derive(Debug, Clone, Default)]
 pub struct Failed {
-    /// Its user (never `$server`).
+    /// Its user (never `$server`), to count people by: the user on that
+    /// day when some are measured anonymously (D-322).
     pub uid: Option<String>,
     /// When the browser saw it fail.
     pub at: DateTime<Utc>,
@@ -67,7 +68,7 @@ impl Failed {
 /// The columns [`row`] reads, on events of the `events` view.
 pub(crate) fn columns() -> String {
     format!(
-        "nullif(distinct_id, '{SERVER_ID}') AS uid, \
+        "on_day(nullif(distinct_id, '{SERVER_ID}'), timestamp) AS uid, \
          CAST(date_part('epoch', timestamp) * 1000 AS BIGINT) AS at_ms, \
          {TRACE_ID} AS trace, \
          CAST(regexp_match(properties, '\"\\$ms\":([0-9]{{1,10}}(?:\\.[0-9]{{1,9}})?)[,}}]')[1] AS DOUBLE) AS ms, \
@@ -411,8 +412,9 @@ const MAX_ALERT_ROWS: usize = 5_000;
 /// `$error`, or a `$request_failed` the visitor did not interrupt) is a
 /// request that never reached the server: the failing-requests alert
 /// leaves them out (#959, D-157). The team is left out here as it is of the
-/// count they are taken off. 0 when anything is unknown or the read is
-/// capped: never more alerts left out than proven.
+/// count they are taken off. With anonymous users, each one counts once a
+/// day (D-322). 0 when anything is unknown or the read is capped: never more
+/// alerts left out than proven.
 ///
 /// # Errors
 /// A failed query.

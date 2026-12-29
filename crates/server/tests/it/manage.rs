@@ -600,6 +600,27 @@ async fn a_failing_probe_opens_one_incident_and_alerts_are_configurable() {
     );
 }
 
+/// One hour alone was saved as no quiet hours, without a word.
+#[tokio::test]
+async fn quiet_hours_need_a_start_and_an_end() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let uri = "/p/default/settings/alerts";
+    let save = |hours: &str| {
+        let form = format!("down=on&down_wait=2&health_path=%2F&{hours}");
+        let (h, owner) = (&h, &owner);
+        async move { post_form_body(h, uri, owner, &form).await }
+    };
+    for half in ["quiet_start=22&quiet_end=", "quiet_start=&quiet_end=6"] {
+        let (status, page) = save(half).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{half}");
+        assert!(page.contains("a start and an end"), "{page}");
+    }
+    for whole in ["quiet_start=&quiet_end=", "quiet_start=22&quiet_end=6"] {
+        assert_eq!(save(whole).await.0, StatusCode::SEE_OTHER, "{whole}");
+    }
+}
+
 /// A server that lost its own network does not call the app down (#1162,
 /// D-190): nothing is recorded until it is back, then failures count again.
 #[tokio::test]
@@ -687,7 +708,8 @@ async fn landings_get_a_channel_and_only_the_referrer_host_is_kept() {
             {"event": "$pageview", "distinct_id": "u1", "properties": {"$current_url": "https://app.example.com/", "$pathname": "/", "$lang": "en", "$referrer": "https://www.google.com/search?q=secret+words"}},
             {"event": "$pageview", "distinct_id": "u2", "properties": {"$current_url": "https://app.example.com/?utm_source=news&utm_medium=email", "$pathname": "/", "$lang": "en", "$utm_source": "news", "$utm_medium": "email"}},
             {"event": "$pageview", "distinct_id": "u3", "properties": {"$current_url": "https://app.example.com/", "$pathname": "/", "$lang": "en"}},
-            {"event": "$pageview", "distinct_id": "u3", "properties": {"$current_url": "https://app.example.com/b", "$pathname": "/b"}}
+            {"event": "$pageview", "distinct_id": "u3", "properties": {"$current_url": "https://app.example.com/b", "$pathname": "/b"}},
+            {"event": "$pageview", "distinct_id": "u4", "properties": {"$current_url": "https://app.example.com/", "$pathname": "/", "$lang": "en", "$fbclid": "secret-click", "$msclkid": "secret-click"}}
         ]
     })
     .to_string();
@@ -706,8 +728,9 @@ async fn landings_get_a_channel_and_only_the_referrer_host_is_kept() {
     let all = serde_json::to_string(&r.rows).unwrap();
     assert!(
         !all.contains("secret"),
-        "the referrer's path and query are not kept"
+        "the referrer's path and query are not kept, nor what tells a click from another"
     );
+    assert!(all.contains(r#"\"$channel\":\"paid\""#), "{all}");
     assert!(
         all.contains(r#"\"$ref_host\":\"google.com\""#)
             && all.contains(r#"\"$channel\":\"search\""#),
@@ -718,7 +741,7 @@ async fn landings_get_a_channel_and_only_the_referrer_host_is_kept() {
     );
     assert_eq!(
         all.matches("$channel").count(),
-        3,
+        4,
         "only the first view of a load"
     );
     let owner = login_cookie(&h).await;

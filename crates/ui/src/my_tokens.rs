@@ -50,7 +50,7 @@ pub fn my_tokens(v: &MyTokensView) -> Markup {
                         tr {
                             td { (t.label) br; span.small.muted.mono { (t.id) } }
                             td.small {
-                                span class={ "tag tone-" (match t.scope.as_str() { "admin" => "bad", "write" => "warn", _ => "info" }) } { (t.scope) }
+                                span class={ "tag tone-" (match t.scope.as_str() { "admin" | "erase" => "bad", "write" => "warn", _ => "info" }) } { (t.scope) }
                                 " · "
                                 @match &t.projects { Some(p) => (p.join(", ")), None => span.muted { "all projects" } }
                             }

@@ -4,7 +4,7 @@
 // Events are queued and sent in batches from a background goroutine, which ends
 // with the program: call Flush or Shutdown before main returns or os.Exit, even
 // with FlushAt 1, or the last events are lost. Errors never reach the app: they
-// go to Config.OnError.
+// go to Config.OnError. Only Forget returns its own.
 //
 //	ol, err := openlens.New(openlens.Config{Host: "https://lens.example.com", Key: "pk_...", Release: "v1.4.2"})
 //	ol.Identify("42", openlens.Traits{Role: "owner", Account: "acme"})
@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -48,6 +49,10 @@ const ServerID = "$server"
 // SessionHeader is the header the browser SDK adds to its own requests: the session id.
 const SessionHeader = "X-Openlens-Session"
 
+// anonymous is what that header says when the browser SDK measures the person
+// anonymously (D-331).
+const anonymous = "$anonymous"
+
 // maxSameError is the most errors with one message sent per minute.
 const maxSameError = 5
 
@@ -63,6 +68,10 @@ const (
 	// and 1 MiB.
 	maxBatch = 500
 	maxBody  = 900_000
+	// forgetFor is how long Forget sends the same call again, and forgetAnswer
+	// how long it waits for one answer: OpenLens answers within 2 minutes.
+	forgetFor    = 5 * time.Minute
+	forgetAnswer = 130 * time.Second
 	// maxDepth is the deepest value the server stores: 1 for a text or a
 	// number, and 1 more for each list or object around it.
 	maxDepth = 10
@@ -142,12 +151,17 @@ type Config struct {
 	FlushAt       int           // default 50 events
 	FlushInterval time.Duration // default 5 s
 	Timeout       time.Duration // default: HTTPClient.Timeout, else 5 s
-	OnError       func(error)
-	HTTPClient    *http.Client
+	// OnError is told what goes wrong. Without it only one error is said, with
+	// log.Print: something else than OpenLens answers at Host.
+	OnError    func(error)
+	HTTPClient *http.Client
 	// Token is an API token with the write scope on Project, for
 	// Subscription only (#1102): a secret, unlike Key.
 	Token string
-	// Project is the project's id, for Subscription. Default "default".
+	// EraseToken is an API token with the erase scope on Project, for Forget
+	// only: a secret, too.
+	EraseToken string
+	// Project is the project's id, for Subscription and Forget. Default "default".
 	Project string
 }
 
@@ -179,6 +193,16 @@ type Client struct {
 	cfg  Config
 	host string
 	http *http.Client
+	// direct is http without redirects, for what is sent: of a POST, a
+	// redirect makes a GET without the events, which any page answers. Nor
+	// does a token go to another host than the one given.
+	direct *http.Client
+	// token and eraseToken give Config.Token and Config.EraseToken: functions,
+	// which no format prints.
+	token, eraseToken func() string
+	// now and wait are the clock of Forget.
+	now  func() time.Time
+	wait func(context.Context, time.Duration) error
 	stop chan struct{}
 	done chan struct{}
 	// wake tells the background goroutine that the queue is full enough.
@@ -197,6 +221,9 @@ type Client struct {
 	// failing: the last request failed and its events are queued again. The
 	// goroutine tries again at its interval, a full queue does not wake it.
 	failing bool
+	// misled is what OnError was told of an answer that is not OpenLens's: a
+	// mistake of the settings is said once, until OpenLens answers.
+	misled string
 	// deadline is when Shutdown stops starting requests; zero: never.
 	deadline time.Time
 	// ended: Shutdown is over, only Flush sends.
@@ -239,17 +266,28 @@ func New(cfg Config) (*Client, error) {
 		// Often called from the background goroutine, where a panic of the
 		// app's own handler would end the program.
 		defer func() { _ = recover() }()
+		var other misled
 		if onError != nil {
 			onError(err)
+		} else if errors.As(err, &other) {
+			// The one error that is not silent without a handler: no event
+			// arrives until Host changes, and nobody would know (D-319).
+			log.Print(err)
 		}
 	}
 	if hc == nil {
 		hc = &http.Client{Timeout: cfg.Timeout}
 	}
+	direct := *hc
+	direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	c := &Client{
-		cfg: cfg, host: strings.TrimRight(cfg.Host, "/"), http: hc,
+		cfg: cfg, host: strings.TrimRight(cfg.Host, "/"), http: hc, direct: &direct,
 		stop: make(chan struct{}), done: make(chan struct{}), wake: make(chan struct{}, 1),
 	}
+	token, eraseToken := strings.TrimSpace(cfg.Token), strings.TrimSpace(cfg.EraseToken)
+	c.token, c.cfg.Token = func() string { return token }, ""
+	c.eraseToken, c.cfg.EraseToken = func() string { return eraseToken }, ""
+	c.now, c.wait = time.Now, wait
 	go c.loop()
 	return c, nil
 }
@@ -602,7 +640,7 @@ func (c *Client) CheckIn(ctx context.Context, slug string, o CheckInOptions) boo
 		return false
 	}
 	req.Header.Set("x-openlens-key", c.cfg.Key)
-	resp, err := c.http.Do(req)
+	resp, err := c.direct.Do(req)
 	if err != nil {
 		c.cfg.OnError(err)
 		return false
@@ -636,8 +674,8 @@ type SubscriptionChange struct {
 // webhooks. It is sent at once with Config.Token, never with the public key,
 // and returns false on any error; it never panics.
 func (c *Client) Subscription(ctx context.Context, s SubscriptionChange) bool {
-	if c.cfg.Token == "" {
-		c.cfg.OnError(errors.New("openlens: Subscription needs Config.Token"))
+	if !isToken(c.token()) {
+		c.cfg.OnError(errors.New("openlens: Subscription needs Config.Token: an API token with the write scope"))
 		return false
 	}
 	project := c.cfg.Project
@@ -659,11 +697,8 @@ func (c *Client) Subscription(ctx context.Context, s SubscriptionChange) bool {
 		return false
 	}
 	req.Header.Set("content-type", "application/json")
-	req.Header.Set("authorization", "Bearer "+c.cfg.Token)
-	// The token goes to the host given, nowhere else: a redirect is an error.
-	direct := *c.http
-	direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := direct.Do(req)
+	req.Header.Set("authorization", "Bearer "+c.token())
+	resp, err := c.direct.Do(req)
 	if err != nil {
 		c.cfg.OnError(err)
 		return false
@@ -677,27 +712,185 @@ func (c *Client) Subscription(ctx context.Context, s SubscriptionChange) bool {
 	return true
 }
 
+// The reasons of Forget.
+const (
+	// Leave: the person closes their account. Nothing about this id is ever
+	// kept again.
+	Leave = "leave"
+	// Withdraw: the person takes back the detailed measurement, and may accept
+	// again later. Change the mode in the browser first.
+	Withdraw = "withdraw"
+)
+
+// ForgetError is what Forget returns: OpenLens did not say that the person is
+// erased. Its text has neither the person's id nor the token.
+type ForgetError struct {
+	Status    int  // OpenLens's answer; 0 without one
+	Retryable bool // the same call may work later
+	text      string
+	ended     error // of the context, when it ended first
+}
+
+func (e *ForgetError) Error() string { return "openlens: Forget " + e.text }
+
+// Unwrap gives the error of the context that ended the call, if one did.
+func (e *ForgetError) Unwrap() error { return e.ended }
+
+// Forget erases a person: what they did, their profile, their recordings, and
+// the rest of the list in docs/privacy.md (D-300, D-301). What your team wrote
+// about them, such as a ticket, stays.
+// The reason is Leave, also when it is "", or Withdraw.
+//
+// Its error is the caller's, never OnError's: nil only once OpenLens says that
+// it is done, else a *ForgetError. It sends the same call again for up to 5
+// minutes, or until ctx ends, so call it from a job that can run again, not
+// from a request.
+func (c *Client) Forget(ctx context.Context, who, reason string) error {
+	who = strings.TrimSpace(string([]rune(who))) // as the id of an event is, also with bytes that are no text
+	if who == "" {
+		return &ForgetError{text: "needs the id of a person"}
+	}
+	if reason == "" {
+		reason = Leave
+	}
+	if reason != Leave && reason != Withdraw {
+		return &ForgetError{text: "takes the reason Leave or Withdraw"}
+	}
+	if !isToken(c.eraseToken()) {
+		return &ForgetError{text: "needs Config.EraseToken: an API token with the erase scope"}
+	}
+	project := c.cfg.Project
+	if project == "" {
+		project = "default"
+	}
+	path := "/api/projects/" + segment(project) + "/people/" + segment(who) + "/forget"
+	end := c.now().Add(forgetFor)
+	for pause := time.Second; ; pause = min(2*pause, time.Minute) {
+		left := max(time.Second, end.Sub(c.now()))
+		failed, after := c.tryForget(ctx, path, reason, min(left, forgetAnswer))
+		if failed == nil {
+			return nil
+		}
+		again := max(pause, after)
+		if !failed.Retryable || !c.now().Add(again).Before(end) {
+			return failed
+		}
+		if err := c.wait(ctx, again); err != nil {
+			failed.ended = err
+			return failed
+		}
+	}
+}
+
+// isToken says whether a header can carry this text as a token.
+func isToken(text string) bool {
+	return text != "" && !strings.ContainsFunc(text, func(r rune) bool { return r < '!' || r > '~' })
+}
+
+// wait returns after d, or when ctx ends, with its error.
+func wait(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// tryForget sends one call of Forget: why it is not done, and how long the
+// server asks to wait. The error of the HTTP client is never shown: its text
+// has the address, and so the person's id.
+func (c *Client) tryForget(ctx context.Context, path, reason string, timeout time.Duration) (*ForgetError, time.Duration) {
+	// The HTTPClient of the app may give up sooner than OpenLens answers.
+	hc := *c.direct
+	hc.Timeout = 0
+	limited, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(limited, http.MethodDelete, c.host+path+"?reason="+reason, nil)
+	if err != nil {
+		return &ForgetError{text: "needs a Host that is an address"}, 0
+	}
+	req.Header.Set("authorization", "Bearer "+c.eraseToken())
+	resp, err := hc.Do(req)
+	var said []byte
+	if err == nil {
+		said, err = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+	}
+	if err != nil {
+		return &ForgetError{Retryable: true, text: "got no answer: " + why(err), ended: ctx.Err()}, 0
+	}
+	status := resp.StatusCode
+	switch {
+	case status >= 300 && status < 400:
+		return &ForgetError{Status: status, text: fmt.Sprintf("answered HTTP %d, a redirect%s: Host must be the final address of OpenLens", status, leadsTo(resp, path))}, 0
+	case status != http.StatusOK:
+		var after time.Duration
+		if s, err := strconv.ParseUint(resp.Header.Get("retry-after"), 10, 20); err == nil {
+			after = time.Duration(s) * time.Second
+		}
+		return &ForgetError{Status: status, Retryable: status == http.StatusTooManyRequests || status >= 500, text: fmt.Sprintf("answered HTTP %d", status)}, after
+	}
+	var answer struct {
+		Done bool `json:"done"`
+	}
+	if json.Unmarshal(said, &answer) != nil || !answer.Done {
+		return &ForgetError{Status: status, text: "answered HTTP 200, but not as OpenLens does: check Host and the proxy in front of it"}, 0
+	}
+	return nil, 0
+}
+
+// why says in a few words, without an address, what kept a request from its
+// answer.
+func why(err error) string {
+	var sys *os.SyscallError
+	if errors.As(err, &sys) {
+		return sys.Error()
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "it took too long"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "the context was cancelled"
+	}
+	for inner := err; inner != nil; inner = errors.Unwrap(inner) {
+		err = inner
+	}
+	return fmt.Sprintf("%T", err)
+}
+
+// segment is one segment of a path, with every reserved character encoded.
+func segment(text string) string {
+	return strings.ReplaceAll(url.QueryEscape(text), "+", "%20")
+}
+
 // ErrorContext describes where a server error happened; every field is optional.
 type ErrorContext struct {
 	DistinctID string // default ServerID
 	SessionID  string // the browser's x-openlens-session header, see RequestContext
 	TraceID    string // the incoming traceparent's trace id, see RequestContext
+	Anonymous  bool   // measured anonymously, see RequestContext: DistinctID is not sent
 	Route      string // the route template (/api/entries/{id}), never the raw URL
 	Method     string
 	Properties map[string]any
 }
 
 // RequestContext reads the trace id of the incoming W3C traceparent (read,
-// never written) and the session the browser SDK sent in x-openlens-session.
+// never written) and the session the browser SDK sent in x-openlens-session,
+// or that it measures the person anonymously.
 func RequestContext(h http.Header) ErrorContext {
 	var ctx ErrorContext
 	if m := traceparent.FindStringSubmatch(strings.TrimSpace(h.Get("traceparent"))); m != nil &&
 		m[1] != "ff" && strings.Trim(m[2], "0") != "" && strings.Trim(m[3], "0") != "" {
 		ctx.TraceID = m[2]
 	}
-	if sid := strings.TrimSpace(h.Get(SessionHeader)); sessionID.MatchString(sid) {
+	sid := strings.TrimSpace(h.Get(SessionHeader))
+	if sessionID.MatchString(sid) {
 		ctx.SessionID = sid
 	}
+	ctx.Anonymous = sid == anonymous
 	return ctx
 }
 
@@ -768,7 +961,7 @@ func (c *Client) captureError(typ, msg string, skip int, ctx ErrorContext) {
 		session = ctx.SessionID
 	}
 	distinct := ctx.DistinctID
-	if distinct == "" {
+	if distinct == "" || ctx.Anonymous {
 		distinct = ServerID
 	}
 	c.push(distinct, "$error", props, session)
@@ -845,13 +1038,15 @@ func (c *Client) Flush() {
 	if c.reporting.Load() > 0 {
 		return // OnError may be the caller: it would wait for itself
 	}
-	c.send()
+	c.report(c.send()...)
 }
 
 // send sends the events queued now, in as many requests as they need. When the
-// server is away (no answer, 429, 5xx) they are queued again, with the same
-// UUIDs, so none counts twice; what it refuses is dropped.
-func (c *Client) send() {
+// server is away (no answer, 429, 5xx, or something else answers in its place)
+// they are queued again, with the same UUIDs, so none counts twice; what it
+// refuses is dropped. It returns what to tell OnError once nothing is held
+// here: OnError may call Shutdown.
+func (c *Client) send() (told []error) {
 	c.sending.Lock()
 	defer c.sending.Unlock()
 	c.mu.Lock()
@@ -864,8 +1059,17 @@ func (c *Client) send() {
 		}
 		left -= len(lines)
 		away, err := c.post(lines)
+		var other misled
 		c.mu.Lock()
 		c.failing = away
+		if errors.As(err, &other) {
+			if c.misled == other.Error() {
+				err = nil // said already
+			}
+			c.misled = other.Error()
+		} else if !away {
+			c.misled = ""
+		}
 		if away {
 			for _, line := range lines {
 				c.bytes += len(line)
@@ -875,7 +1079,7 @@ func (c *Client) send() {
 		}
 		c.mu.Unlock()
 		if err != nil {
-			c.report(err)
+			told = append(told, err)
 		}
 		if away {
 			break
@@ -886,8 +1090,9 @@ func (c *Client) send() {
 	c.dropped = 0
 	c.mu.Unlock()
 	if dropped > 0 {
-		c.report(fmt.Errorf("openlens: %d events dropped, the oldest of a full queue", dropped))
+		told = append(told, fmt.Errorf("openlens: %d events dropped, the oldest of a full queue", dropped))
 	}
+	return told
 }
 
 // take removes from the queue the events of one request, most at most; none
@@ -911,6 +1116,26 @@ func (c *Client) take(most int) [][]byte {
 	return lines
 }
 
+// misled is the error of an answer that is not OpenLens's.
+type misled string
+
+func (m misled) Error() string { return "openlens: /capture " + string(m) }
+
+// leadsTo is " to <address>" for a redirect of path: the one to give as Host
+// when it leads to the same path, else the site alone. Never its query, nor
+// another path: they may name someone.
+func leadsTo(resp *http.Response, path string) string {
+	to, err := resp.Location()
+	if err != nil || to.Host == "" {
+		return ""
+	}
+	base, same := strings.CutSuffix(to.EscapedPath(), path)
+	if !same {
+		base = ""
+	}
+	return " to " + to.Scheme + "://" + to.Host + base
+}
+
 // post sends one batch; away: the server may take it later.
 func (c *Client) post(lines [][]byte) (away bool, err error) {
 	var body bytes.Buffer
@@ -926,56 +1151,83 @@ func (c *Client) post(lines [][]byte) (away bool, err error) {
 	}
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set("x-openlens-key", c.cfg.Key)
-	resp, err := c.http.Do(req)
+	resp, err := c.direct.Do(req)
 	if err != nil {
 		return true, err
 	}
 	defer resp.Body.Close()
-	answer, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode >= 300 {
-		away = resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
-		return away, fmt.Errorf("openlens: capture returned %d", resp.StatusCode)
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	status := resp.StatusCode
+	switch {
+	case status >= 400:
+		away = status == http.StatusTooManyRequests || status >= 500
+		return away, fmt.Errorf("openlens: capture returned %d", status)
+	case status >= 300:
+		return true, misled(fmt.Sprintf("answered HTTP %d, a redirect%s: Host must be the final address of OpenLens", status, leadsTo(resp, "/capture")))
+	case err != nil:
+		return true, err
 	}
-	// What the server took but could not store: a name or an id too long.
-	var refused struct {
+	// Rejected: what the server took but could not store, a name or an id too
+	// long. Accepted is there in each of its answers.
+	var taken struct {
+		Accepted *int              `json:"accepted"`
 		Rejected []json.RawMessage `json:"rejected"`
 	}
-	if json.Unmarshal(answer, &refused) == nil && len(refused.Rejected) > 0 {
-		return false, fmt.Errorf("openlens: %d events refused by the server", len(refused.Rejected))
+	if json.Unmarshal(answer, &taken) != nil || taken.Accepted == nil {
+		return true, misled(fmt.Sprintf("answered HTTP %d, but not as OpenLens does: check Host and the proxy in front of it", status))
+	}
+	if n := len(taken.Rejected); n > 0 {
+		return false, fmt.Errorf("openlens: %d events refused by the server", n)
 	}
 	return false, nil
 }
 
-// report tells OnError about a request, or about an event that none will send.
-func (c *Client) report(err error) {
+// report tells OnError about requests, or about an event that none will send.
+func (c *Client) report(errs ...error) {
+	if len(errs) == 0 {
+		return
+	}
 	c.reporting.Add(1)
 	defer c.reporting.Add(-1)
-	c.cfg.OnError(err)
+	for _, err := range errs {
+		c.cfg.OnError(err)
+	}
 }
 
 // Shutdown sends what is left and stops the background goroutine: call it
 // before the program ends. It gives up after about two timeouts, and reports
 // the events it could not send. An event captured later waits for a Flush.
 func (c *Client) Shutdown() {
-	unsent := 0
+	var told []error
+	first := false
 	c.once.Do(func() {
+		first = true
 		c.mu.Lock()
 		c.deadline = time.Now().Add(c.cfg.Timeout)
 		c.mu.Unlock()
 		close(c.stop)
 		select {
 		case <-c.done:
-			c.send()
+			told = c.send()
 		case <-time.After(2 * c.cfg.Timeout):
 			// OnError does not return, or it is what called Shutdown.
 		}
 		c.mu.Lock()
 		c.deadline, c.ended = time.Time{}, true
-		if !c.failing {
-			unsent = len(c.queue)
-		}
 		c.mu.Unlock()
 	})
+	// After Do: OnError may call Shutdown, which would wait here for itself.
+	c.report(told...)
+	if !first {
+		return
+	}
+	c.mu.Lock()
+	unsent := 0
+	// A server that is away was reported by this last try.
+	if !c.failing || c.misled != "" {
+		unsent = len(c.queue)
+	}
+	c.mu.Unlock()
 	if unsent > 0 {
 		c.report(fmt.Errorf("openlens: %d events not sent before the shutdown", unsent))
 	}
@@ -992,6 +1244,6 @@ func (c *Client) loop() {
 		case <-t.C:
 		case <-c.wake:
 		}
-		c.send()
+		c.report(c.send()...)
 	}
 }

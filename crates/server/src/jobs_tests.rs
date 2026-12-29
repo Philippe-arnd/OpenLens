@@ -307,8 +307,8 @@ async fn a_pass_does_what_days_lack_then_what_another_map_made() {
     // and these have no row either.
     let (oldest, rolled) = days.split_last().unwrap();
     for day in rolled {
-        let generation = rollup::generation();
-        let written = rollup::write(dir.path(), &project, *day, generation, &rollup::empty());
+        let before = rollup::erasures(dir.path(), &project);
+        let written = rollup::write(dir.path(), &project, *day, before, &rollup::empty());
         assert!(written.unwrap());
     }
     // No event fits this map: days without a feature nor a success.
@@ -587,8 +587,8 @@ async fn an_import_leaves_the_tables_that_no_pass_could_make_again() {
     std::fs::create_dir_all(&cold).unwrap();
     std::fs::write(cold.join(format!("date={on_s3}")), "").unwrap();
     for day in [on_s3, expired] {
-        let generation = rollup::generation();
-        let written = rollup::write(dir.path(), &project, day, generation, &rollup::empty());
+        let before = rollup::erasures(dir.path(), &project);
+        let written = rollup::write(dir.path(), &project, day, before, &rollup::empty());
         assert!(written.unwrap());
         import(&state, &project, &found("u2", day)).await;
         assert!(rollup::has(dir.path(), &project, day).unwrap(), "{day}");
@@ -692,9 +692,97 @@ async fn a_project_that_cannot_be_written_stops_no_other_one() {
         };
         assert!(import("blocked").is_err(), "its events wait in the log");
         import(&project).unwrap();
-        let forgotten = crate::privacy::forget_blocking(&state, &project, "u1", vec![]);
+        let forgotten = crate::privacy::forget_blocking(
+            &state,
+            &project,
+            "u1",
+            vec![],
+            openlens_meta::FOR_EVER,
+        );
         assert_eq!(forgotten.unwrap().1, 2);
         assert!(crate::flush_now(&state).is_err());
     };
     tokio::task::spawn_blocking(changes).await.unwrap();
+}
+
+/// `work` on the server, off the async threads.
+async fn blocking(
+    state: &crate::AppState,
+    project: &str,
+    work: impl FnOnce(&crate::AppState, &str) + Send + 'static,
+) {
+    let (state, project) = (state.clone(), project.to_owned());
+    tokio::task::spawn_blocking(move || work(&state, &project))
+        .await
+        .unwrap();
+}
+
+/// D-323: a project counts people by the day while its events of the last 16
+/// weeks hold somebody signed in and anonymous, robots left out, and each
+/// person once after that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_note_of_anonymous_users_goes_with_the_last_of_their_events() {
+    let id = |n: u8| format!("cku_{n:020x}");
+    let dir = tempfile::tempdir().unwrap();
+    let today = chrono::Utc::now().date_naive();
+    let (state, project) = server_with(dir.path(), &[today]).await;
+    let of = |n: u8, ago: i64, environment: &str| openlens_event::Event {
+        uuid: format!("anonymous-{n}"),
+        distinct_id: id(n),
+        environment: environment.into(),
+        ..view(&project, today - chrono::Duration::days(ago))
+    };
+    let since = || state.meta.anonymous_users_since(&project).unwrap();
+    let on = async || state.query.daily(&project).await.unwrap().on();
+
+    // One person of this week, a robot, and somebody from before the 16 weeks.
+    let events = [
+        of(1, 3, "production"),
+        of(2, 0, "bot"),
+        of(3, 120, "production"),
+    ];
+    blocking(&state, &project, move |state, project| {
+        let stored = crate::imports::store(state, project, &events);
+        stored.unwrap().unwrap();
+    })
+    .await;
+    crate::cookieless::hourly(&state, &project).await;
+    assert!(since().is_some() && on().await, "one is left");
+
+    // Erased by the id: a trial ends this way.
+    let forget = async |n: u8| {
+        let who = id(n);
+        blocking(&state, &project, move |state, project| {
+            let leave = openlens_meta::FOR_EVER;
+            crate::privacy::forget_blocking(state, project, &who, vec![], leave).unwrap();
+        })
+        .await;
+    };
+    forget(1).await;
+    crate::cookieless::hourly(&state, &project).await;
+    assert_eq!(since(), None, "a robot, and nobody of the 16 weeks");
+    assert!(!on().await, "the totals are back");
+
+    // Somebody new brings it back, and is found while they wait for the
+    // next write.
+    let event = of(4, 0, "production");
+    blocking(&state, &project, move |state, _| {
+        crate::capture::store(state, &[event]).unwrap();
+    })
+    .await;
+    assert!(since().is_some() && on().await);
+    crate::cookieless::hourly(&state, &project).await;
+    assert!(since().is_some(), "what waits is written first");
+
+    // A day on S3 only could hold somebody.
+    forget(4).await;
+    let day = today - chrono::Duration::days(100);
+    let cold = openlens_storage::cold_marker(dir.path(), &project, day);
+    std::fs::create_dir_all(cold.parent().unwrap()).unwrap();
+    std::fs::write(&cold, "").unwrap();
+    crate::cookieless::hourly(&state, &project).await;
+    assert!(since().is_some(), "it cannot be told");
+    std::fs::remove_file(&cold).unwrap();
+    crate::cookieless::hourly(&state, &project).await;
+    assert_eq!(since(), None);
 }

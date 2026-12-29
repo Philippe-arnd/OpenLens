@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { inspect } from "node:util";
 import { OpenLens, detectRelease, requestContext, BOUNDS_S, isHealthRoute, isMonitorAgent } from "../src/index.js";
 
 function server(handler) {
@@ -97,7 +98,7 @@ function collector() {
     req.on("data", (c) => (body += c));
     req.on("end", () => {
       if (req.url.startsWith("/capture")) got.push(...JSON.parse(body).batch);
-      res.end("{}");
+      res.end('{"accepted":1}');
     });
   }).then((s) => ({ s, got, host: `http://localhost:${s.address().port}` }));
 }
@@ -365,11 +366,34 @@ test("an exemplar never keeps a user id, request body, header, cookie or query s
   assert.ok(!JSON.stringify(stats).includes(secret), "no body, header, cookie or query string");
 });
 
+test("the error of a person measured anonymously names nobody, and keeps its route and release (#1236)", async () => {
+  const { s, got, host } = await collector();
+  const ol = new OpenLens({ host, key: "k", release: "v7", flushInterval: 60000 });
+  const mw = ol.express({ user: () => "u7" });
+  const res = { statusCode: 500, on: () => {} };
+  const fails = (name, session) => {
+    const req = { method: "POST", baseUrl: "/api", route: { path: `/${name}/:id` }, headers: { "x-openlens-session": session } };
+    mw(req, res, () => {});
+    ol.expressErrors()(new Error(name), req, res, () => {});
+  };
+  fails("anonymous", "$anonymous");
+  fails("detailed", "s9");
+  await ol.shutdown();
+  s.close();
+  const of = (name) => got.find((e) => e.event === "$error" && e.properties.$message === `Error: ${name}`);
+  const { distinct_id, session_id, properties } = of("anonymous");
+  assert.deepEqual([distinct_id, session_id], ["$server", undefined]);
+  assert.deepEqual([properties["http.route"], properties.$release], ["/api/anonymous/:id", "v7"]);
+  assert.ok(!JSON.stringify(of("anonymous")).includes("u7"));
+  assert.equal(of("detailed").distinct_id, "u7");
+});
+
 test("hostile trace and session headers are ignored", () => {
   assert.deepEqual(requestContext({ traceparent: `00-${"0".repeat(32)}-${"c".repeat(16)}-01` }), {});
   assert.deepEqual(requestContext({ traceparent: `ff-${"a".repeat(32)}-${"c".repeat(16)}-01` }), {});
   assert.deepEqual(requestContext({ traceparent: "garbage", "x-openlens-session": "a b;c" }), {});
   assert.deepEqual(requestContext({ "x-openlens-session": "x".repeat(5000) }), {});
+  assert.deepEqual(requestContext({ "x-openlens-session": "$anonymously" }), {});
 });
 
 test("subscription posts with the token, without other fields, and never throws", async () => {
@@ -403,6 +427,37 @@ test("subscription posts with the token, without other fields, and never throws"
   s.close();
   assert.equal(got.length, 2);
   assert.equal(errors.length, 2);
+});
+
+test("the subscription token is in no error and in no text of the client", async (t) => {
+  const got = [];
+  const s = await server((req, res) => {
+    req.resume();
+    got.push(req.headers.authorization);
+    res.end("{}");
+  });
+  t.after(() => {
+    s.closeAllConnections();
+    s.close();
+  });
+  const change = { account: "acme", amount: 1, currency: "EUR", status: "active" };
+  const opts = { host: `http://localhost:${s.address().port}`, key: "pk_t", flushInterval: 60000 };
+  for (const token of ["olt_a\nolt_b", "olt_a olt_b", "olt_é", " \n"]) {
+    const told = [];
+    const ol = new OpenLens({ ...opts, token, onError: (e) => told.push(e) });
+    assert.equal(await ol.subscription(change), false);
+    assert.equal(told.length, 1);
+    assert.match(told[0].message, /`token`/);
+    assert.ok(!inspect(told, { showHidden: true }).includes("olt_"));
+    await ol.shutdown();
+  }
+  assert.deepEqual(got, []);
+  // As a secret read from a file is: with the line break at its end.
+  const ol = new OpenLens({ ...opts, token: "olt_w\n" });
+  assert.equal(await ol.subscription(change), true);
+  assert.deepEqual(got, ["Bearer olt_w"]);
+  assert.ok(!inspect(ol, { showHidden: true, depth: 9 }).includes("olt_w"));
+  await ol.shutdown();
 });
 
 test("a server that never answers does not hold the app", async () => {
@@ -441,30 +496,39 @@ test("an answer whose body never comes does not hold the app, with the app's own
   }
   s.closeAllConnections();
   s.close();
-  assert.deepEqual(errors, Array(2).fill("TimeoutError"));
+  // Nor does the answer to the events say that they were taken.
+  assert.deepEqual(errors, Array(4).fill("TimeoutError"));
   assert.equal(urls.length, 4, "each call went through the app's fetch");
 });
 
-test("a redirect to another host does not get the subscription token", async () => {
+test("what is sent follows no redirect, neither the token nor the events; a question does", async () => {
   const seen = [];
   const other = await server((req, res) => {
-    seen.push(req.headers);
-    res.end("{}");
+    seen.push(`${req.method} ${new URL(req.url, "http://x").pathname}`);
+    res.end('{"accepted":1,"flags":["beta"]}');
   });
-  const s = await server((req, res) => {
-    seen.push(req.headers);
-    res.writeHead(307, { location: `http://127.0.0.1:${other.address().port}/` }).end();
-  });
-  const ol = new OpenLens({ host: `http://localhost:${s.address().port}`, key: "pk_t", token: "olt_t", flushInterval: 60000 });
-  await ol.subscription({ account: "acme", amount: 1, currency: "EUR", status: "active" });
-  await ol.shutdown();
-  for (const x of [s, other]) {
-    x.closeAllConnections();
-    x.close();
+  for (const status of [301, 302, 307, 308]) {
+    const errors = [];
+    const s = await server((req, res) => {
+      req.resume();
+      res.writeHead(status, { location: `http://127.0.0.1:${other.address().port}${req.url}` }).end();
+    });
+    const ol = new OpenLens({ host: `http://localhost:${s.address().port}`, key: "pk_t", token: "olt_t", flushInterval: 60000, onError: (e) => errors.push(e.message) });
+    assert.equal(await ol.subscription({ account: "acme", amount: 1, currency: "EUR", status: "active" }), false);
+    assert.equal(await ol.checkIn("nightly-export"), false);
+    ol.capture("u1", "a");
+    await ol.flush();
+    assert.deepEqual(seen.splice(0), [], `${status} was followed`);
+    assert.equal(errors.length, 3);
+    assert.ok(errors[2].includes(`a redirect to http://127.0.0.1:${other.address().port}: `), errors[2]);
+    assert.equal(await ol.isEnabled("beta", "u1"), true);
+    assert.deepEqual(seen.splice(0), ["GET /flags"]);
+    await ol.shutdown();
+    s.closeAllConnections();
+    s.close();
   }
-  assert.equal(seen[0].authorization, "Bearer olt_t");
-  assert.equal(seen.length, 2, "the redirect was followed");
-  assert.ok(!JSON.stringify(seen[1]).includes("olt_t"));
+  other.closeAllConnections();
+  other.close();
 });
 
 test("checkIn posts the slug with the key in a header, and never throws", async () => {

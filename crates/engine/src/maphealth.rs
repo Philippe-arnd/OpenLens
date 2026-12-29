@@ -117,6 +117,9 @@ pub struct FeatureHealth {
     pub uses: i64,
     /// Users, last 30 days.
     pub users: i64,
+    /// `users` before the average of the days, to make a share of.
+    #[serde(skip)]
+    pub user_days: i64,
     /// Users who reached its success event, last 30 days.
     pub success_users: i64,
     /// `success_users` over `users`; none without a success event or a
@@ -219,6 +222,9 @@ pub struct MapHealth {
     /// more sessions, or more addresses, than one read returns.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub partial: Vec<String>,
+    /// What could not be read, and why: its lists are empty for that reason.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<UnreadPart>,
     /// Days of the 60 read that count nobody (#489, D-070), oldest first.
     pub unavailable_days: Vec<String>,
     /// The events the map declares, with what arrived in 30 days (#1079,
@@ -281,8 +287,8 @@ pub struct Usage {
     /// Pages and clicks, last 30 days: (path, events, feature resolved),
     /// the most used first.
     pub paths: Vec<(String, i64, bool)>,
-    /// Every page and click of the 30 days, and those that resolve to a
-    /// feature; `None`: `paths` holds them all.
+    /// Every page and click of the 30 days, listed in `paths` or not, and
+    /// those that resolve to a feature; `None`: `paths` holds them all.
     pub interactions: Option<(i64, i64)>,
     /// Raw `feature` values sent by the app (`data-feature`), with events.
     pub tagged: Vec<(String, i64)>,
@@ -292,6 +298,8 @@ pub struct Usage {
     pub areas: HashMap<String, i64>,
     /// What was read in part, in words (#1184).
     pub partial: Vec<String>,
+    /// What could not be read.
+    pub unread: Vec<UnreadPart>,
     /// What each session did with the features (#283).
     pub sessions: crate::mapsessions::Sessions,
     /// The relations' counts (#483); `None`: taken from `sessions`.
@@ -310,6 +318,9 @@ pub struct Usage {
     /// What arrived of the declared events (#1079): read only when the
     /// map declares some.
     pub tracking: crate::tracking::Observed,
+    /// How the users above are counted: with anonymous users, once a day
+    /// each, and shown as the average of the days (D-322).
+    pub daily: openlens_query::Daily,
 }
 
 /// A finding, from its kind and its level.
@@ -485,12 +496,13 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
         }
         if r.success_users == 0 {
             r.status = "issues";
+            let n = averages::of(u, r.users);
             findings.push(finding(
                 ("success_never", "warning"),
                 Some(&f.key),
                 format!("no user of `{}` reached its success event `{ev}` in 30 days", f.key),
-                format!("{} users used the feature, 0 reached `{ev}`", r.users),
-                Numbers::share(0, r.users),
+                format!("{n} users used the feature, 0 reached `{ev}`"),
+                Numbers::share(0, n),
                 Some(format!(
                     "# Track it where the user gets value: openlens.track(\"{ev}\")\n# or point success at an event the app sends:\n- key: {}\n  success: <event name>",
                     f.key
@@ -498,12 +510,13 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
                 r.users,
             ));
         } else if success_always(r.users, r.success_users) {
+            let (ok, n) = (averages::of(u, r.success_users), averages::of(u, r.users));
             findings.push(finding(
                 ("success_always", "info"),
                 Some(&f.key),
                 format!("every user of `{}` reached its success event `{ev}`", f.key),
-                format!("{} of {} users reached it in 30 days", r.success_users, r.users),
-                Numbers::share(r.success_users, r.users),
+                format!("{ok} of {n} users reached it in 30 days"),
+                Numbers::share(ok, n),
                 Some(format!(
                     "# If it fires when the feature opens, pick the event that means the job is done:\n- key: {}\n  success: <later event>",
                     f.key
@@ -568,6 +581,7 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
     };
     (out.audience, out.audience_note) = (u.audience, u.audience.note());
     out.partial.clone_from(&u.partial);
+    out.unread.clone_from(&u.unread);
     crate::audience::hide(u.audience, &mut out.relations);
     // One or two people are not a way to cut a feature (#1002, D-160).
     if !u.audience.is_solo() {
@@ -731,17 +745,25 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
                 skipped,
             };
             if skipped > 0 {
+                let (skipped, to) = (averages::of(u, skipped), averages::of(u, to));
+                // With anonymous users, two features of one person are only
+                // known on the same day (D-322).
+                let (that_day, evidence) = if u.daily.on() {
+                    let of = format!("{skipped} of the {to} users of `{}`", f.key);
+                    let text = format!("on an average day, {of} did not use `{r}` that day");
+                    (" on the same day", text)
+                } else {
+                    let of = format!("{skipped} of {to} users of `{}`", f.key);
+                    ("", format!("{of} did not use `{r}` in the same 30 days"))
+                };
                 findings.push(finding(
                     ("requires", "info"),
                     Some(&f.key),
                     format!(
-                        "some users of `{}` did not use `{r}`, which it requires",
+                        "some users of `{}` did not use `{r}`{that_day}, which it requires",
                         f.key
                     ),
-                    format!(
-                        "{skipped} of {to} users of `{}` did not use `{r}` in the same 30 days",
-                        f.key
-                    ),
+                    evidence,
                     Numbers::share(skipped, to),
                     Some(format!(
                         "# If `{r}` is not a step before `{}`:\n- key: {}\n  requires: []   # drop `{r}`",
@@ -804,6 +826,7 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
     out.findings_left_out = not_listed;
     out.findings = findings;
     out.features = rows;
+    averages::show(&mut out, u);
     out
 }
 
@@ -842,11 +865,13 @@ async fn measure(
 ) -> Result<MapHealth> {
     let src = source(Some(m));
     let w30 = f.clause(30)?;
-    let on_pages =
-        format!("FROM {src} WHERE {w30} AND event IN ('$pageview', '$click') AND path IS NOT NULL");
+    // The addresses used most and, on the rows with no address, all of them.
     let paths = format!(
-        "SELECT path, feature IS NOT NULL AS mapped, count(*) AS n {on_pages} \
-         GROUP BY path, feature IS NOT NULL ORDER BY n DESC LIMIT {MAX_PATHS}"
+        "SELECT path, mapped, count(*) AS n FROM (SELECT path, feature IS NOT NULL AS mapped \
+         FROM {src} WHERE {w30} AND event IN ('$pageview', '$click') AND path IS NOT NULL) p \
+         GROUP BY GROUPING SETS ((path, mapped), (mapped)) \
+         ORDER BY path IS NOT NULL, n DESC LIMIT {}",
+        MAX_PATHS + 2
     );
     let tagged = format!(
         "SELECT feature, count(*) AS n FROM events WHERE {w30} AND feature IS NOT NULL \
@@ -880,23 +905,19 @@ async fn measure(
             u.fallback.push((k, text(r, "label"), int(r, "n")));
         }
     }
+    let mut all = (0, 0);
     for r in &b?.rows {
-        if let Some(p) = text(r, "path") {
-            let mapped = r
-                .get("mapped")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            u.paths.push((p, int(r, "n"), mapped));
+        let mapped = r.get("mapped") == Some(&serde_json::Value::Bool(true));
+        let n = int(r, "n");
+        match text(r, "path") {
+            Some(p) if u.paths.len() < MAX_PATHS => u.paths.push((p, n, mapped)),
+            Some(_) => {}
+            None => all = (all.0 + n, all.1 + if mapped { n } else { 0 }),
         }
     }
-    // More addresses than the list holds, as when they carry ids: what the
-    // map covers is counted on all of them.
+    u.interactions = Some(all);
+    // More addresses than the list holds, as when they carry ids.
     if u.paths.len() >= MAX_PATHS {
-        let all = format!(
-            "SELECT count(*) AS n, count(CASE WHEN feature IS NOT NULL THEN 1 END) AS mapped {on_pages}"
-        );
-        let all = q.sql(project, &all).await?.rows;
-        u.interactions = all.first().map(|r| (int(r, "n"), int(r, "mapped")));
         u.partial.push(format!(
             "the findings on pages (`coverage`, `overlap`) count the {MAX_PATHS} addresses used most in the last 30 days, not all of them; the share covered counts them all"
         ));
@@ -909,8 +930,9 @@ async fn measure(
     // Raw plan values, for plan gaps (#712): only a map with plans has any.
     if !m.plans.is_empty() {
         let plans = format!(
-            "SELECT plan, count(DISTINCT distinct_id) AS n FROM events WHERE {w30} \
-             AND plan IS NOT NULL GROUP BY plan ORDER BY n DESC LIMIT 200"
+            "SELECT plan, {} AS n FROM events WHERE {w30} \
+             AND plan IS NOT NULL GROUP BY plan ORDER BY n DESC LIMIT 200",
+            crate::population::people_over("timestamp", crate::Span::days(30))
         );
         for r in &q.sql(project, &plans).await?.rows {
             if let Some(p) = text(r, "plan") {
@@ -925,14 +947,18 @@ async fn measure(
         days.unavailable(q, project),
         crate::audience::read(q, project, chrono::Utc::now())
     );
-    let (sessions, partial) = s?;
+    // Three parts of it, on every session or address of the app: without
+    // one of them, the others still answer.
+    let (sessions, partial) = unread::take(&mut u.unread, "candidates", s)?;
+    let drift = unread::take(&mut u.unread, "drift", d)?;
+    let relations = unread::take(&mut u.unread, "relations", rel)?;
     if partial {
         u.partial.push(format!(
             "`candidates` are measured on {} sessions of the last 30 days, not all of them: one read does not return more",
             sessions.len()
         ));
     }
-    (u.sessions, u.drift, u.relations, u.audience) = (sessions, d?, Some(rel?), who?);
+    (u.sessions, u.drift, u.relations, u.audience) = (sessions, drift, Some(relations), who?);
     if u.drift.paths.len() >= crate::drift::MAX_PATHS {
         u.partial.push(format!(
             "`drift` counts the {} addresses used most in the current release, not all of them",
@@ -947,7 +973,11 @@ async fn measure(
 }
 
 pub use crate::inforce::FeatureRelease;
-pub use context::{FeatureContext, FeatureError, FeatureFlag, FeatureSession, feature_context};
+pub use context::{
+    FeatureContext, FeatureError, FeatureFlag, FeatureSession, PARTS, feature_context,
+    feature_context_of,
+};
+pub use unread::UnreadPart;
 
 /// One feature's clicks that fell back to it from the route (#988): all of
 /// them, by author label, and those with no label.
@@ -958,7 +988,9 @@ struct Fallback<'a> {
     bare: i64,
 }
 
+mod averages;
 mod context;
 mod shared;
 #[cfg(test)]
 mod tests;
+mod unread;

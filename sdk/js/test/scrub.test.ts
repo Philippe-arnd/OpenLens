@@ -90,9 +90,12 @@ test("a link says that it is one, not where it goes", () => {
 
 test("what draws the page stays", () => {
   const kept: [string, Attrs][] = [
-    ["link", { rel: "stylesheet", href: "https://cdn.test/a.css?v=2" }],
+    ["link", { rel: "stylesheet", href: "https://cdn.test/a.css" }],
     ["link", { rel: "preload", as: "style", href: "https://cdn.test/a.css" }],
-    ["img", { src: "https://cdn.test/a.png?w=20", srcset: "https://cdn.test/a.png 2x", width: "20" }],
+    ["img", { src: "https://cdn.test/a.png", srcset: "https://cdn.test/a.png 2x", width: "20" }],
+    // A picture written in the page is no address.
+    ["img", { src: "data:image/svg+xml;utf8,<?xml version='1.0'?><svg/>", srcset: "data:image/svg+xml,%3C?xml%3E 2x" }],
+    ["div", { style: `background: url("data:image/svg+xml;utf8,<?xml version=\\"1.0\\"?><svg/>")` }],
     ["div", { class: "card open", style: "color: red", id: "main", role: "dialog", "data-state": "open", "data-feature": "Save a note" }],
     ["progress", { value: "0.7", max: "12500000" }],
     ["style", { _cssText: ".a { color: red }", title: "Night" }],
@@ -118,6 +121,66 @@ test("what draws the page stays", () => {
   // A gradient's `#id`, which rrweb completes with the page's address.
   assert.equal(recorded("linearGradient", { href: `${PAGE}#g1` }, "", true).href, "#g1");
   assert.equal(recorded("path", { fill: `url(${PAGE}#g1)` }, "", true).fill, "url(#g1)");
+});
+
+test("no address of a recording keeps its query string", () => {
+  const cut: [string, Attrs, Attrs][] = [
+    ["link", { rel: "stylesheet", href: "https://cdn.test/a.css?sig=1&v=2" }, { rel: "stylesheet", href: "https://cdn.test/a.css" }],
+    ["link", { rel: "preload", as: "style", href: "/a.css?sig=1#x" }, { rel: "preload", as: "style", href: "/a.css#x" }],
+    ["img", { src: "https://cdn.test/a.png?sig=1?2" }, { src: "https://cdn.test/a.png" }],
+    ["img", { srcset: "a.png?w=1,2 1x, b.png?w=2, /c.png 3x" }, { srcset: "a.png 1x, b.png, /c.png 3x" }],
+    ["link", { rel: "icon", imagesrcset: "a.png?sig=1 2x" }, { rel: "icon", imagesrcset: "a.png 2x" }],
+    ["video", { poster: "/p.jpg?sig=1", src: "/v.mp4?sig=1#t=10" }, { poster: "/p.jpg", src: "/v.mp4#t=10" }],
+    ["table", { background: "/b.png?sig=1" }, { background: "/b.png" }],
+    ["div", { style: "background: url(/a.png?sig=1), url( '/b.png?sig=(1)' ); color: red" }, { style: "background: url(/a.png), url( '/b.png' ); color: red" }],
+    ["div", { style: `background: image-set("a.png?sig=1" 1x, url("b.png?sig=1") type("image/png"), 'c.png?sig=1' 2x)` }, { style: `background: image-set("a.png" 1x, url("b.png") type("image/png"), 'c.png' 2x)` }],
+    ["style", { _cssText: `@import "a.css?sig=1" screen; @import url("b.css?sig=1"); @font-face { src: url("f.eot?#iefix") } .q::after { content: "Why?" }` }, { _cssText: `@import "a.css" screen; @import url("b.css"); @font-face { src: url("f.eot#iefix") } .q::after { content: "Why?" }` }],
+  ];
+  for (const [tag, attrs, want] of cut) assert.deepEqual(recorded(tag, { ...attrs }), want, JSON.stringify(attrs));
+  assert.equal(recorded("use", { href: "/icons.svg?sig=1#save" }, "", true).href, "/icons.svg#save");
+  assert.equal(recorded("rect", { fill: "url(/paint.svg?sig=1#g)" }, "", true).fill, "url(/paint.svg#g)");
+  const set = (q: string) => `image-set(linear-gradient(rgba(0, 0, 0, 0.5), red) 1x, url("a.png${q && "?sig=(1)"}") 2x, "b.png${q}" 3x), url(c.png${q}), url(d\\).png${q}); content: "Why?"`;
+  assert.equal(recorded("div", { style: `background: ${set("?sig=1")}` }).style, `background: ${set("")}`);
+  const steps = { attributeName: "href", values: "/a.png?sig=1;/b.png?sig=2#x; /c.png", from: "/a.png?sig=1", to: "/b.png?sig=2", by: "url(/c.svg?sig=1#g)" };
+  assert.deepEqual(recorded("animate", steps, "", true), { attributeName: "href", values: "/a.png;/b.png#x; /c.png", from: "/a.png", to: "/b.png", by: "url(/c.svg#g)" });
+  // Where the app shows its texts, they stay.
+  const shown = { "data-src": "/me.png?sig=1", content: "https://app.test/p?sig=1", title: "Delete it?", "aria-label": "Really?!", "data-ask": '{"text":"Why?"}' };
+  const { "data-src": address, content, ...texts } = recorded("img", { ...shown }, "unmask");
+  assert.deepEqual([address, content].map((v) => /sig/.test(String(v))), [false, false]);
+  assert.deepEqual(texts, { title: "Delete it?", "aria-label": "Really?!", "data-ask": '{"text":"Why?"}' });
+
+  // The text of a style, when it is drawn and when it changes.
+  const style = { type: 2, id: 2, tagName: "style", attributes: {}, childNodes: [{ type: 3, id: 3, textContent: ".a { mask: url(/a.svg?sig=1) }" }] };
+  scrub({ type: 2, timestamp: 1, data: { node: style } }, () => null, PAGE);
+  assert.equal(style.childNodes[0]?.textContent, ".a { mask: url(/a.svg) }");
+  const later = {
+    type: 3,
+    timestamp: 1,
+    data: {
+      source: 0,
+      texts: [{ id: 3, value: ".a { mask: url(/b.svg?sig=1) }" }],
+      // As rrweb writes the properties a script changed.
+      attributes: [{ id: 5, attributes: { style: { "background-image": 'url("/a.png?sig=1")', mask: ['url("/b.svg?sig=1")', "important"], color: false } } }],
+    },
+  };
+  scrub(later, (id) => (id === 3 ? textIn(el("style")) : el("div")), PAGE);
+  assert.equal(later.data.texts[0]?.value, ".a { mask: url(/b.svg) }");
+  assert.deepEqual(later.data.attributes[0]?.attributes.style, { "background-image": 'url("/a.png")', mask: ['url("/b.svg")', "important"], color: false });
+});
+
+test("nor do the rules that a script writes", () => {
+  const rule = (at: string) => `.a { background: url("https://app.test/${at}") }`;
+  const changes = [
+    { source: 8, id: 4, adds: [{ rule: rule("a.png?sig=1"), index: [0, 1] }] },
+    { source: 8, styleId: 1, replaceSync: rule("a.png?sig=1") },
+    { source: 13, id: 4, index: [0], set: { property: "background", value: 'url("a.png?sig=1")', priority: undefined } },
+    { source: 15, id: 1, styleIds: [1], styles: [{ styleId: 1, rules: [{ rule: rule("reset?token=s3cret#g"), index: 0 }] }] },
+  ];
+  for (const data of changes) {
+    scrub({ type: 3, timestamp: 1, data }, () => null, PAGE);
+    assert.ok(!/sig|s3cret/.test(JSON.stringify(data)), JSON.stringify(data));
+  }
+  assert.deepEqual(changes[0], { source: 8, id: 4, adds: [{ rule: rule("a.png"), index: [0, 1] }] });
 });
 
 test("an attribute nobody named holds no text", () => {

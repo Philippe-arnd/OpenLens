@@ -10,19 +10,23 @@
 //! - Session rows (`session_feature_day`, D-054): one per session and
 //!   feature, with the first use and the successes, over 30 days; the
 //!   relations are added up in SQL from them, with no cap on sessions.
+//!   A feature's health reads the sessions of one feature, over 60 days
+//!   split at 30.
 //!
 //! The split, merge and step order suggestions, drift, coverage and the
-//! pages, errors, sessions and flags of a feature still read the events.
+//! pages, errors, sessions and flags of a feature's page still read the
+//! events.
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use openlens_featuremap::FeatureMap;
-use openlens_query::QueryEngine;
+use openlens_query::{Daily, QueryEngine};
 
 use crate::keylist::{among, recoded};
+use crate::population::per_day;
 use crate::relations::{Counts, MAX_PAIRS, MAX_PER_SESSION, Pair, Relation};
 use crate::unavailable::Table;
 use crate::whole::MAX_KEYS;
-use crate::{Filters, Result, USER, USERS, board_people, int, lit, lookups, source, text};
+use crate::{Filters, Result, Span, USER, board_people, int, lit, lookups, source, text};
 
 /// The closed days the map's numbers can read from the rollups.
 #[derive(Debug, Clone)]
@@ -33,6 +37,8 @@ pub(crate) struct MapDays {
     sessions: Vec<NaiveDate>,
     /// The clock: windows and days are cut at this instant.
     now: DateTime<Utc>,
+    /// How people are counted over several days (D-322).
+    daily: Daily,
 }
 
 impl MapDays {
@@ -40,11 +46,13 @@ impl MapDays {
     /// (every day from the events) without a version.
     pub(crate) async fn load(q: &QueryEngine, project: &str, version: Option<i64>) -> Result<Self> {
         let now = Utc::now();
+        let daily = q.daily(project).await?;
         let Some(v) = version else {
             return Ok(Self {
                 person: Vec::new(),
                 sessions: Vec::new(),
                 now,
+                daily,
             });
         };
         let (person, sessions) = futures::try_join!(
@@ -55,6 +63,7 @@ impl MapDays {
             person,
             sessions,
             now,
+            daily,
         })
     }
 
@@ -66,8 +75,21 @@ impl MapDays {
         crate::unavailable::days(q, project, from, &self.person, &others, self.now).await
     }
 
-    /// A table of people rows over the last 60 days: `distinct_id`, `role`
-    /// (canonical), `feature`, `events`, `successes` and `cur` (the row is
+    /// The clock of these rows, as SQL: the instant that splits the 60 days
+    /// in two.
+    pub(crate) fn cut(&self) -> String {
+        crate::before(self.now, 30 * 86_400)
+    }
+
+    /// The WHERE clause of `f` over the same 60 days, for what no daily
+    /// table holds.
+    pub(crate) fn clause(&self, f: &Filters) -> Result<String> {
+        f.clause_at(60, self.now)
+    }
+
+    /// A table of people rows over the last 60 days: `distinct_id`, `who`
+    /// (what to count people by: the id, or with anonymous users the person
+    /// on that day, D-322), `role` (canonical), `feature`, `events`, `successes` and `cur` (the row is
     /// in the last 30 days). The day the 30 days start in is read from its
     /// events, so every row is on one side.
     pub(crate) fn people(&self, m: &FeatureMap, f: &Filters) -> Result<String> {
@@ -76,27 +98,65 @@ impl MapDays {
         let rolled: Vec<NaiveDate> = self.person.iter().copied().filter(|d| *d != edge).collect();
         let (skip, rolled) = board_people::split(&rolled, self.now, 60, f, &role);
         let cur = "timestamp >= now() - INTERVAL '30 days'";
+        // Grouped by one id, not two, when each person has one.
+        let (who, by) = if self.daily.on() {
+            let who = "on_day(distinct_id, timestamp)";
+            (who, format!(", {who}"))
+        } else {
+            ("distinct_id", String::new())
+        };
         let events = format!(
-            "SELECT distinct_id, role, feature, count(*) AS events, \
+            "SELECT distinct_id, {who} AS who, role, feature, \
+             count(*) AS events, \
              sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS successes, {cur} AS cur \
-             FROM {src} WHERE {w}{skip} GROUP BY distinct_id, role, feature, {cur}",
+             FROM {src} WHERE {w}{skip} \
+             GROUP BY distinct_id{by}, role, feature, {cur}",
             w = f.clause_at(60, self.now)?,
         );
         let Some(w) = rolled else {
             return Ok(format!("({events}) AS people"));
         };
         Ok(format!(
-            "({events} UNION ALL SELECT person AS distinct_id, {role} AS role, feature, events, \
-             successes, date > '{edge}' AS cur FROM person_day WHERE {w}) AS people",
+            "({events} UNION ALL SELECT person AS distinct_id, on_day(person, date) AS who, \
+             {role} AS role, feature, events, successes, date > '{edge}' AS cur FROM person_day WHERE {w}) AS people",
             edge = edge.format("%Y-%m-%d"),
         ))
+    }
+
+    /// A table of the sessions that used the feature `key` over the same 60
+    /// days, one row or more per session: `session_id`, `last_ts` (its last
+    /// use of it in the row) and `cur` (the row is in the last 30 days). A
+    /// closed day comes from `session_feature_day`, but for the day the 30
+    /// days start in, as in [`MapDays::people`].
+    pub(crate) fn sessions_of(&self, m: &FeatureMap, f: &Filters, key: &str) -> Result<String> {
+        let (src, role, k) = (source(Some(m)), lookups(m).0, lit(key)?);
+        let edge = (self.now - Duration::days(30)).date_naive();
+        let rolled = self.sessions.iter().copied().filter(|d| *d != edge);
+        let rolled: Vec<NaiveDate> = rolled.collect();
+        let (skip, rolled) = board_people::split(&rolled, self.now, 60, f, &role);
+        let cur = format!("timestamp >= {}", self.cut());
+        let mut rows = format!(
+            "SELECT session_id, max(timestamp) AS last_ts, {cur} AS cur FROM {src} \
+             WHERE {w}{skip} AND feature = {k} AND session_id IS NOT NULL \
+             GROUP BY session_id, {cur}",
+            w = self.clause(f)?,
+        );
+        if let Some(w) = rolled {
+            rows.push_str(&format!(
+                " UNION ALL SELECT session_id, last_ts, date > '{}' AS cur \
+                 FROM session_feature_day WHERE {w} AND feature = {k}",
+                edge.format("%Y-%m-%d")
+            ));
+        }
+        Ok(format!("({rows}) AS used_in"))
     }
 
     /// The numbers [`crate::maphealth::assess`] takes per feature: uses (on
     /// all traffic) and users ([`USER`], #1167) (`by_feature`), users who succeeded (`success`), the
     /// users of a feature and of one it `requires` (`both`), and the users
     /// per area (`areas`). Every count is made in SQL: the rows follow the
-    /// map, not the people (#1184).
+    /// map, not the people (#1184). With anonymous users a person counts
+    /// once a day: `daily` turns that into the average that is shown.
     pub(crate) async fn usage(
         &self,
         q: &QueryEngine,
@@ -105,9 +165,11 @@ impl MapDays {
         f: &Filters,
         u: &mut crate::maphealth::Usage,
     ) -> Result<()> {
+        u.daily = self.daily;
         let people = self.people(m, f)?;
         let by_feature = format!(
-            "SELECT feature, cur, sum(events) AS n, {USERS} AS u \
+            "SELECT feature, cur, sum(events) AS n, \
+             count(DISTINCT CASE WHEN {USER} THEN who END) AS u \
              FROM {people} GROUP BY feature, cur"
         );
         let with_success: Vec<&str> = m
@@ -118,17 +180,17 @@ impl MapDays {
             .collect();
         let any_success = !with_success.is_empty();
         let success = format!(
-            "SELECT feature, cur, count(DISTINCT CASE WHEN successes > 0 THEN distinct_id END) AS u \
+            "SELECT feature, cur, count(DISTINCT CASE WHEN successes > 0 THEN who END) AS u \
              FROM {people} WHERE {USER} AND {} GROUP BY feature, cur",
             among("feature", with_success)?
         );
         let both = |pairs: String| {
             format!(
-                "WITH p AS (SELECT DISTINCT distinct_id, feature FROM {people} \
+                "WITH p AS (SELECT DISTINCT who, feature FROM {people} \
                  WHERE cur AND {USER} AND feature IS NOT NULL) \
                  SELECT e.f, e.r, count(*) AS n FROM (VALUES {pairs}) AS e(f, r) \
                  JOIN p a ON a.feature = e.f \
-                 JOIN p b ON b.feature = e.r AND b.distinct_id = a.distinct_id \
+                 JOIN p b ON b.feature = e.r AND b.who = a.who \
                  GROUP BY e.f, e.r ORDER BY e.f, e.r"
             )
         };
@@ -186,12 +248,14 @@ impl MapDays {
     ) -> Result<String> {
         let key = lit(key)?;
         let s = if success {
-            "count(DISTINCT CASE WHEN successes > 0 THEN distinct_id END)"
+            "count(DISTINCT CASE WHEN successes > 0 THEN who END)"
         } else {
             "0"
         };
+        let month = |n: &str| per_day(n, Span::days(30));
+        let (u, s) = (month("count(DISTINCT who)"), month(s));
         Ok(format!(
-            "SELECT coalesce(role, '(no role)') AS role, count(DISTINCT distinct_id) AS u, {s} AS s \
+            "SELECT coalesce(role, '(no role)') AS role, {u} AS u, {s} AS s \
              FROM {people} WHERE cur AND {USER} AND feature = {key} GROUP BY 1 ORDER BY u DESC LIMIT 20",
             people = self.people(m, f)?
         ))
@@ -302,8 +366,8 @@ fn areas_sql(m: &FeatureMap, people: &str) -> Result<Option<String>> {
         .map(|x| (x.key.as_str(), x.area.as_deref().unwrap_or("(none)")))
         .collect();
     Ok(Some(format!(
-        "SELECT area, count(DISTINCT distinct_id) AS n FROM \
-         (SELECT distinct_id, {} AS area FROM {people} WHERE cur AND {USER}) a \
+        "SELECT area, count(DISTINCT who) AS n FROM \
+         (SELECT who, {} AS area FROM {people} WHERE cur AND {USER}) a \
          WHERE area IS NOT NULL GROUP BY area",
         recoded("feature", &areas)?
     )))

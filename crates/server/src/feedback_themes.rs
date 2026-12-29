@@ -80,15 +80,23 @@ async fn project(state: &AppState, cfg: Option<&llm::Config>, id: &str) {
         Err(err) => {
             // Read again at the next tick.
             tracing::warn!(project = id, %err, "feedback themes: texts not read");
+            // An erasure takes the day away ([`reset`]): a theme may hold a
+            // text of that person, and nothing can tell now (D-326).
+            if store.day.is_empty() && !store.features.is_empty() {
+                store.features.clear();
+                finish(state, id, &store, erasures);
+            }
             return;
         }
     };
     store.day = today;
     store.note = None;
     if capped {
-        // What could not be read would look erased: wait.
+        // A theme stays only while each of its texts is seen to be there:
+        // past the limit, one that was erased looks like one not read.
+        store.features.clear();
         store.note = Some(format!(
-            "More than {} feedbacks in 90 days: nothing was grouped.",
+            "More than {} feedbacks in 90 days: nothing is grouped, and no theme is kept.",
             openlens_engine::feedback::MAX_ROWS
         ));
         finish(state, id, &store, erasures);
@@ -119,8 +127,11 @@ async fn project(state: &AppState, cfg: Option<&llm::Config>, id: &str) {
         ));
     }
     for (k, sent) in todo.into_iter().take(MAX_FEATURES) {
-        if state.caches.themes_erasures.load(Ordering::SeqCst) != erasures {
-            // These texts may be a person's who was erased since.
+        if state.caches.themes_erasures.load(Ordering::SeqCst) != erasures
+            || !themes::is_on(&state.meta, id)
+        {
+            // These texts may be a person's who was erased since. And off
+            // means that nothing more is sent.
             break;
         }
         match usage::usage(state, id) {
@@ -201,7 +212,8 @@ fn finish(state: &AppState, id: &str, store: &Store, erasures: u64) {
 
 /// A person was erased: drop what was last sent, and run the next pass
 /// within 10 minutes, so a theme that lost one of their texts goes and
-/// its name with it.
+/// its name with it. Every theme goes when the pass cannot read all the
+/// texts (D-326).
 pub(crate) fn forgotten(state: &AppState, project: &str) {
     // A pass waiting for the model now stops, and resets itself.
     state.caches.themes_erasures.fetch_add(1, Ordering::SeqCst);

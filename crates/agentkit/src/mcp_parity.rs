@@ -35,6 +35,10 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("dependencies.list", "routes"),
     ("runtime.list", "runtime"),
     ("capacity.get", "capacity"),
+    // The S3 destination (#1227).
+    ("storage.get", "s3_storage"),
+    ("storage.delete_leftovers", "delete_s3_leftovers"),
+    ("storage.bring_back", "bring_back_cold_days"),
     // The portfolio across projects (#717).
     ("portfolio.get", "portfolio"),
     // Get started, for agents (#779).
@@ -239,6 +243,11 @@ const PENDING: &[&str] = &[
     // A person approves or declines a request on the project's Setup
     // progress page (#804, D-130): no agent decides.
     "approvals.decide",
+    // The repair of an admin of every project (#1227, D-327): the first
+    // gives stored contents as they are, the second empties a document.
+    // The API does it with their token; no agent decides.
+    "documents.unreadable",
+    "documents.reset",
     // The mood check changes what the app's users see (#1083, D-177): an
     // agent files it with `request_approval`, a person approves it.
     "mood.set",
@@ -410,6 +419,13 @@ fn every_reading_note_belongs_to_a_tool() {
     }
 }
 
+/// D-322: an agent that counts people in SQL counts them as the tools do.
+#[test]
+fn a_count_of_people_in_sql_comes_with_the_ids_that_last_a_day() {
+    let note = crate::mcp_reading::note("sql").unwrap();
+    assert!(note.contains("`cku_`") && note.contains("per `date`"));
+}
+
 /// `tools/list` as an agent reads it.
 fn listed_tools() -> Vec<serde_json::Value> {
     let dir = tempfile::tempdir().unwrap();
@@ -504,9 +520,9 @@ fn a_tool_that_stores_something_is_not_announced_as_read_only() {
 
 /// The verbs a tool that changes something starts with (#689).
 const VERBS: &[&str] = &[
-    "announce", "arm", "check", "close", "create", "delete", "edit", "init", "list", "lint",
-    "manage", "post", "propose", "push", "record", "request", "revoke", "rotate", "run", "set",
-    "suggest", "update", "verify",
+    "announce", "arm", "bring", "check", "close", "create", "delete", "edit", "init", "list",
+    "lint", "manage", "post", "propose", "push", "record", "request", "revoke", "rotate", "run",
+    "set", "suggest", "update", "verify",
 ];
 
 /// #689: one naming style in `tools/list`. A tool that changes something

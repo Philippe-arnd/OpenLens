@@ -111,6 +111,17 @@ class SubscriptionTest(unittest.TestCase):
         self.assertFalse(bare.subscription(**change), "no token, nothing sent")
         bare.shutdown()
         self.assertEqual((len(SUBSCRIPTIONS), len(errors)), (2, 2))
+        for token in ["olt_a\nolt_b", "olt_a olt_b", "olt_é", " \n"]:
+            told = []
+            odd = OpenLens(host=host, key="pk_t", flush_interval=60, on_error=told.append, token=token)
+            self.assertFalse(odd.subscription(**change))
+            self.assertEqual(len(told), 1)
+            self.assertIn("token", str(told[0]))
+            self.assertNotIn("olt_", f"{told[0]!r} {told[0].__cause__!r} {told[0].__context__!r}")
+        self.assertEqual(len(SUBSCRIPTIONS), 2, "nothing sent")
+        # As a secret read from a file is: with the line break at its end.
+        OpenLens(host=host, key="pk_t", flush_interval=60, token="olt_w\n").subscription(**change)
+        self.assertEqual(SUBSCRIPTIONS[-1][1], "Bearer olt_w")
         srv.shutdown()
         srv.server_close()
 
@@ -136,18 +147,19 @@ class MovedHandler(BaseHTTPRequestHandler):
 
 
 class RedirectTest(unittest.TestCase):
-    def test_the_token_follows_no_redirect(self):
+    def test_what_is_sent_follows_no_redirect(self):
         srv = HTTPServer(("127.0.0.1", 0), MovedHandler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         errors = []
         host = f"http://127.0.0.1:{srv.server_port}"
         ol = OpenLens(host=host, key="pk_t", flush_interval=60, on_error=errors.append, token="olt_t", project="shop")
         self.assertFalse(ol.subscription(account="acme", amount=1, currency="EUR", status="active"))
+        self.assertFalse(ol.check_in("nightly-export"))
         ol.shutdown()
         srv.shutdown()
         srv.server_close()
-        self.assertEqual(MOVED, ["/api/projects/shop/subscriptions"])
-        self.assertEqual(len(errors), 1)
+        self.assertEqual(MOVED, ["/api/projects/shop/subscriptions", "/check-in/nightly-export"])
+        self.assertEqual(len(errors), 2)
 
 
 CHECK_INS = []
@@ -236,6 +248,23 @@ class ExceptionTest(unittest.TestCase):
         same = [e for e in errs if e["properties"]["$message"] == "ValueError: same"]
         self.assertLess(len(same), 10, "a repeated message is rate-limited")
         self.assertEqual(sum(1 for e in errs if e["properties"]["exception.type"] == "KeyError"), 1)
+
+    def test_error_of_an_anonymous_person_names_nobody(self):
+        from openlens import request_context
+
+        GOT.clear()
+        srv = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        ol = OpenLens(host=f"http://127.0.0.1:{srv.server_port}", key="pk_t", release="v7", flush_interval=60)
+        for session in ("$anonymous", "s1"):
+            ol.capture_exception(ValueError(session), distinct_id="u7", route="/entries/<id>", **request_context({"X-OpenLens-Session": session}))
+        ol.shutdown()
+        srv.shutdown()
+        srv.server_close()
+        errs = [e for _, b in GOT for e in b["batch"] if e["event"] == "$error"]
+        self.assertEqual([(e["distinct_id"], e.get("session_id")) for e in errs], [("$server", None), ("u7", "s1")])
+        p = errs[0]["properties"]
+        self.assertEqual((p["http.route"], p["$release"]), ("/entries/<id>", "v7"))
 
     def test_rejects_hostile_context(self):
         from openlens import request_context

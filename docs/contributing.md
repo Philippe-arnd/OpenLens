@@ -25,7 +25,7 @@ The workspace pulls in DataFusion and Arrow, so the first build is the slow one.
 |---|---|---|
 | Cold debug build (`cargo build -p openlens -p xtask`), 4 vCPU, `jobs = 2` | about 6 min | about 2.5 GB in `target/` |
 | Full gate after that (`cargo xtask ci`) | a few more minutes | about 6.5 GB, up to 13 GB over many rebuilds |
-| CI PR gate (warm cache) | about 3 min | n/a |
+| CI PR gate (warm cache) | 4 to 5 min | n/a |
 
 - On a small machine, cap the parallel jobs (`CARGO_BUILD_JOBS=2`, or `[build] jobs = 2` in `~/.cargo/config.toml`). A full-width DataFusion build can use more than 1 GB of RAM per job.
 - `target/` only grows: stale artifacts pile up across rebuilds. Run `cargo clean` once it passes about 6 GB.
@@ -38,7 +38,7 @@ The everyday commands (demo data, a local server, the benchmarks) are in [`docs/
 
 ## End-to-end tests
 
-- **Browser e2e, dashboard screenshots under the real CSP, reference apps:** CI runs them nightly, and on PRs that touch the SDK or capture. To start them on demand: `gh workflow run ci.yml`. To get the screenshots: `gh run download <run-id> -n dashboard-screens`.
+- **Browser e2e, dashboard screenshots under the real CSP, reference apps:** CI runs them nightly and on release tags, never on a pull request. To start them on your branch: `gh workflow run ci.yml --ref <branch>`. To get the screenshots: `gh run download <run-id> -n dashboard-screens`.
 - **Locally:** the scripts are in `scripts/e2e/`. `browser.mjs` covers the SDK in a real browser, `screens.mjs` every dashboard page in light and dark (on `xtask demo` data), and `reference.sh` the reference apps in `examples/`. They need Node, a running server, and Playwright with Chromium installed in `scripts/e2e` (`npm install playwright@1` there, as CI does). The header of each script gives its arguments.
 - **Image smoke test:** `scripts/smoke.sh` runs against a started container, as `release.yml` does.
 - **Fuzzing:** see [`docs/development.md`](development.md#fuzzing). It needs a nightly toolchain. Prefer the nightly CI job over long local runs.

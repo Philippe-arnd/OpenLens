@@ -20,6 +20,8 @@ mod alert_targets;
 mod alert_unwatched;
 mod alert_upgrade;
 mod announcements;
+mod anonymous_shares;
+mod anonymous_users;
 mod approvals;
 mod board_cohorts;
 mod board_curves;
@@ -38,9 +40,14 @@ mod digest_map_change;
 mod event_pages;
 mod evidence;
 mod explore;
+mod feature_days;
+mod feature_parts;
+mod followup_cohorts;
+mod goals_hourly;
 mod instance_status_page;
 mod jobs;
 mod journeys;
+mod last_visits;
 mod learnings;
 mod lifecycle;
 mod long_numbers;
@@ -59,6 +66,7 @@ mod release_days;
 mod release_git;
 mod release_write;
 mod releases;
+mod retention_page;
 mod returns;
 mod rhythm;
 mod sampled;
@@ -691,6 +699,49 @@ async fn errors_group_by_normalised_message_and_source() {
     );
     assert!(groups[0].roles.iter().any(|(r, n)| r == "admin" && *n == 3));
     assert_eq!(groups[0].releases[0].0, "v2");
+}
+
+/// An error stored with the query of an address in its message is in the
+/// group of those captured since, whose addresses are cut: an update makes
+/// no new error.
+#[tokio::test]
+async fn an_error_stays_in_its_group_once_its_addresses_are_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let mut evs = Vec::new();
+    let messages = [
+        "{\"u\":\"https://api.test/u?mail=x\"} two\nGET https://api.test/v?x=1&n=(a): 500",
+        "at https://app.test/n?id=marie:9:121)",
+    ];
+    for (n, before) in messages.iter().enumerate() {
+        let after = openlens_event::address::without_queries(before);
+        assert_ne!(&after, before);
+        for (u, msg) in [*before, &*after].into_iter().enumerate() {
+            let user = format!("g{n}-{u}");
+            let props =
+                serde_json::json!({"$message": msg, "$source": "https://app.test/a.js:3:1"});
+            let e = E {
+                user: &user,
+                role: "member",
+                session: &user,
+                event: "$error",
+                mins_ago: 10,
+                feature: None,
+                release: "v2",
+                props: &props.to_string(),
+            };
+            evs.push(mk(&e, n * 2 + u));
+        }
+    }
+    w.append(&evs).unwrap();
+    w.flush().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let groups =
+        openlens_engine::error_groups(&q, "p", &openlens_engine::source(None), &Filters::default())
+            .await
+            .unwrap();
+    assert_eq!(groups.len(), messages.len(), "{groups:#?}");
+    assert!(groups.iter().all(|g| g.users == 2), "{groups:#?}");
 }
 
 #[tokio::test]

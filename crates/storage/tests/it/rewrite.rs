@@ -2,12 +2,12 @@
 //! the same, whatever the size of the file and whatever stops the rewrite.
 
 use super::*;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
 use arrow::array::{Array, BooleanArray, RecordBatch, StringArray};
-use openlens_storage::erase;
+use openlens_storage::{People, erase};
 use parquet::arrow::ArrowWriter;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::file::properties::WriterProperties;
@@ -21,8 +21,8 @@ fn day(root: &Path) -> PathBuf {
 }
 
 /// Whom the tests erase.
-fn gone() -> HashSet<String> {
-    HashSet::from(["gone".to_owned()])
+fn gone() -> People {
+    People::from([("gone".to_owned(), i64::MAX)])
 }
 
 /// Everything in the day's directory, hidden files too.
@@ -160,6 +160,109 @@ fn a_rewrite_that_fails_leaves_the_day_as_it_was() {
     assert!(contents(root) == before);
 }
 
+/// Someone who withdrew is erased up to that moment, by the clock of their
+/// device and by the server's; what they do after they accepted again stays
+/// (D-301).
+#[test]
+fn a_withdrawal_erases_what_came_before_it_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let moment = Utc.with_ymd_and_hms(2026, 11, 20, 9, 0, 0).unwrap();
+    let at = |sent: i64, received: i64| {
+        let mut e = ev("p", moment + Duration::seconds(sent));
+        e.received_at = moment + Duration::seconds(received);
+        e.distinct_id = "gone".into();
+        e
+    };
+    let mut other = at(-60, -60);
+    other.distinct_id = "stays".into();
+    let (mut w, _) = Writer::open(root, FlushPolicy::default()).unwrap();
+    w.append(&[
+        at(-60, -60),
+        // Sent before, received after: it waited on the device.
+        at(-1, 30),
+        // A clock ahead of the server's.
+        at(10, -5),
+        at(0, 0),
+        at(60, 61),
+        other,
+    ])
+    .unwrap();
+    w.flush().unwrap();
+    let people = People::from([("gone".to_owned(), moment.timestamp_micros())]);
+    assert_eq!(erase(root, "p", &people).unwrap(), 3);
+    assert_eq!(count_rows(root, "p").unwrap(), 3);
+    assert_eq!(erase(root, "p", &people).unwrap(), 0);
+}
+
+/// One day that cannot be read does not keep someone in the others.
+#[test]
+fn a_damaged_day_does_not_stop_the_erasure_of_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (mut w, _) = Writer::open(root, FlushPolicy::default()).unwrap();
+    let days: Vec<Event> = (1..=6)
+        .map(|d| {
+            let mut e = ev("p", Utc.with_ymd_and_hms(2026, 11, d, 9, 0, 0).unwrap());
+            e.distinct_id = "gone".into();
+            e
+        })
+        .collect();
+    w.append(&days).unwrap();
+    w.flush().unwrap();
+    let damaged = root.join("events/project=p/date=2026-11-03/damaged.parquet");
+    fs::write(&damaged, b"not a table").unwrap();
+    assert!(erase(root, "p", &gone()).is_err());
+    fs::remove_file(&damaged).unwrap();
+    // The file next to the damaged one may have been looked at first or not.
+    assert!(count_rows(root, "p").unwrap() <= 1);
+}
+
+/// The addresses stored before capture cleaned them hold what it drops now
+/// (#290, D-302). A file with nothing to clean is not written again.
+#[test]
+fn stored_addresses_lose_what_capture_drops() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let t = Utc.with_ymd_and_hms(2026, 11, 20, 9, 0, 0).unwrap();
+    let page = |url: Option<&str>, path: Option<&str>| {
+        let mut e = ev("p", t);
+        (e.url, e.path) = (url.map(str::to_owned), path.map(str::to_owned));
+        e
+    };
+    let (mut w, _) = Writer::open(root, FlushPolicy::default()).unwrap();
+    w.append(&[
+        page(
+            Some("https://app.test/reset?token=abc&utm_source=mail#top"),
+            Some("/reset?token=abc#top"),
+        ),
+        page(Some("https://app.test/"), Some("/")),
+        page(None, Some("?token=abc")),
+    ])
+    .unwrap();
+    w.flush().unwrap();
+    assert!(clean_urls(root, "p").unwrap() > 0);
+    let all = rows(&only_file(root));
+    let texts = |name: &str| {
+        let column = all.column_by_name(name).unwrap();
+        let column = column.as_any().downcast_ref::<StringArray>().unwrap();
+        let mut texts: Vec<Option<String>> = column.iter().map(|t| t.map(str::to_owned)).collect();
+        texts.sort();
+        texts
+    };
+    let some = |text: &str| Some(text.to_owned());
+    let urls = [
+        None,
+        some("https://app.test/"),
+        some("https://app.test/reset?utm_source=mail"),
+    ];
+    assert_eq!(texts("url"), urls);
+    assert_eq!(texts("path"), [None, some("/"), some("/reset")]);
+    let before = contents(root);
+    assert_eq!(clean_urls(root, "p").unwrap(), 0);
+    assert!(contents(root) == before);
+}
+
 /// What a crash cut short holds people's rows, and an erasure looks into
 /// whole files only: the next start deletes it.
 #[test]
@@ -200,4 +303,47 @@ fn a_crash_during_a_rewrite_loses_and_repeats_no_event() {
     assert_eq!(count_rows(root, "p").unwrap(), EVENTS);
     assert_eq!(erase(root, "p", &gone()).unwrap(), erased);
     assert_eq!(count_rows(root, "p").unwrap(), EVENTS - erased);
+}
+
+/// Put the day back as it was between the arrival of its only file and the
+/// removal of `old`, the file that this one replaces.
+fn not_removed_yet(root: &Path, old: &Path, bytes: &[u8]) {
+    let new = only_file(root);
+    let id = new.file_stem().unwrap().to_string_lossy();
+    let name = old.file_name().unwrap().to_string_lossy();
+    fs::write(old, bytes).unwrap();
+    fs::write(
+        day(root).join(format!(".{id}.replaces")),
+        format!("{name}\n"),
+    )
+    .unwrap();
+}
+
+/// A crash between the arrival of the new file and the removal of the old
+/// one: the old one, which holds the person who was erased, counts for
+/// nothing and goes at the next start. Without a start, as when a removal
+/// failed, the next compaction or erasure of the day finishes the work.
+#[test]
+fn a_replacement_cut_short_repeats_no_event_and_is_finished() {
+    let finish: [fn(&Path); 3] = [
+        |root| drop(Writer::open(root, FlushPolicy::default()).unwrap()),
+        |root| assert_eq!(compact(root, "p", Utc::now()).unwrap(), 0),
+        |root| assert_eq!(erase(root, "p", &gone()).unwrap(), 0),
+    ];
+    for finish in finish {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_day(root, |i| i % 2 == 0);
+        let old = only_file(root);
+        let bytes = fs::read(&old).unwrap();
+        let left = EVENTS - erase(root, "p", &gone()).unwrap();
+        let done = contents(root);
+        not_removed_yet(root, &old, &bytes);
+        assert_eq!(count_rows(root, "p").unwrap(), left);
+        let d = chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+        let sizes = openlens_storage::day_sizes(root, "p", d, d).unwrap();
+        assert_eq!((sizes[0].files, sizes[0].rows), (1, left as u64));
+        finish(root);
+        assert!(contents(root) == done);
+    }
 }

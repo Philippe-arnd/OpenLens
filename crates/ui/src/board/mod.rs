@@ -101,7 +101,8 @@ pub fn board(
                         }
                         (crate::cost::unavailable_note(&b.unavailable_days))
                         (unread_note(b))
-                        @if let Some(at) = b.computed_at { (computed_line(at, &f.tz)) }
+                        @if let Some(p) = &b.population { (crate::population_note(&p.note)) }
+                        (behind_lines(b, &f.tz))
                         @let which = long_numbers(b, revenue.is_some());
                         @if let Some(at) = b.long_computed_at.filter(|_| !which.is_empty()) {
                             (long_line(at, &which, &f.tz))
@@ -147,6 +148,13 @@ pub fn board(
             }
         },
     )
+}
+
+/// Whether this page leaves out the numbers that come from the people
+/// measured in detail alone: on a share link, when they are too few. The
+/// note under the title says so.
+fn few_people(b: &Board) -> bool {
+    shared() && b.population.as_ref().is_some_and(|p| p.few())
 }
 
 /// What is read beside the board and could not be (D-281). A share link's
@@ -211,9 +219,24 @@ fn block_name(block: BoardBlock) -> &'static str {
     }
 }
 
+/// When the numbers of `b` were computed, for a board that is behind its
+/// data, and why it could not be computed since (D-313): never to someone
+/// without an account.
+pub(crate) fn behind_lines(b: &Board, tz: &str) -> Markup {
+    html! {
+        @if let Some(at) = b.computed_at { (computed_line(at, tz)) }
+        @if let Some(why) = b.refresh_failed.filter(|_| !shared()) {
+            p.notice role="status" {
+                (icon("alert")) " These numbers could not be computed again: " (why.words())
+                ". OpenLens tries again later."
+            }
+        }
+    }
+}
+
 /// When the numbers were computed, in the reader's zone `tz`, for a board
 /// that is behind its data (D-264).
-pub(crate) fn computed_line(at: chrono::DateTime<chrono::Utc>, tz: &str) -> Markup {
+fn computed_line(at: chrono::DateTime<chrono::Utc>, tz: &str) -> Markup {
     html! {
         p.muted.small { "Numbers from " (clock(at, tz)) ". Newer events are added in the background." }
     }

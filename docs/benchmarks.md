@@ -88,7 +88,7 @@ Pages, the API, the scripts and the assets are compressed (gzip or Brotli, which
 
 The uncompressed (on-disk) size is not recorded: the image config does not carry it, and it is not measured by pulling the image here.
 
-**Assets**, at `main` `ef2be9e` (2026-11-30): bytes of each embedded file, and compressed at the highest levels (`gzip -9`, `brotli -q 11`). The server compresses at the library's default level (#674), so its bytes on the wire are somewhat larger (see "Transfer sizes" above); these are the floor.
+**Assets**, at `main` `ef2be9e` (2026-11-30): bytes of each embedded file, and compressed at the highest levels (`gzip -9`, `brotli -q 11`). The server compresses at the library's default level (#674), so its bytes on the wire are somewhat larger (see "Transfer sizes" above); these are the floor. The scripts of `sdk/js` were measured again for 0.20, with the two modes (2026-12-29, D-297); the budget of `openlens.min.js` is 11,264 bytes gzipped.
 
 | File | Served at | Raw | gzip -9 | Brotli -q 11 |
 | --- | --- | --- | --- | --- |
@@ -96,10 +96,10 @@ The uncompressed (on-disk) size is not recorded: the image config does not carry
 | `crates/ui/assets/copy.js` | dashboard script | 999 | 515 | 395 |
 | `crates/ui/assets/password-toggle.js` | `/assets/password-toggle/<hash>.js` | 1,166 | 611 | 459 |
 | `crates/ui/assets/tz.js` | dashboard script | 685 | 479 | 360 |
-| `sdk/js/dist/openlens-player.min.js` | `/assets/player.js` (replay player) | 291,808 | 91,666 | 62,357 |
+| `sdk/js/dist/openlens-player.min.js` | `/assets/player.js` (replay player) | 293,881 | 92,400 | 62,987 |
 | `sdk/js/dist/openlens-player.min.css` | replay player CSS | 3,171 | 1,673 | 1,358 |
-| `sdk/js/dist/openlens.min.js` | `/c.js` (every customer page) | 23,127 | 9,205 | 8,386 |
-| `sdk/js/dist/openlens-replay.min.js` | `/r.js`, `/sdk/r/<hash>.js` (recorder) | 200,916 | 64,091 | 40,395 |
+| `sdk/js/dist/openlens.min.js` | `/c.js` (every customer page) | 25,218 | 10,724 | 9,786 |
+| `sdk/js/dist/openlens-replay.min.js` | `/r.js`, `/sdk/r/<hash>.js` (recorder) | 207,707 | 67,108 | 43,086 |
 | `sdk/js/dist/openlens-survey.min.js` | `/s.js`, `/sdk/s/<hash>.js` (survey widget) | 2,720 | 1,298 | 1,047 |
 
 The first-party dashboard scripts (rule 12) take 1,605 bytes gzipped together, against a budget of 2 kB each and 8 kB in all. `/c.js` serves `openlens.min.js` with `/r.js` and `/s.js` replaced by the hashed URLs (#675), a few bytes more.
@@ -185,7 +185,7 @@ The target persona is a product manager whose app has tens of thousands of activ
 - **Anonymous visitors:** one known user in three is first seen anonymous on the landing page (`/`, `/pricing`, `/signup`), and its first `$identify` links that visit with `$anon_distinct_id`; 120,000 more visitors never sign up (three times those signups).
 - **Server telemetry** of one app server: `$request_stats` for 30 routes every 10 minutes (24 feature APIs and 6 others, a 5xx row in 3 % of windows) and `$runtime_stats` every 10 minutes, with a process start at each release (every 15 days).
 
-It is deterministic. Its size is derived from these numbers, not chosen: about **68 M events** (about 67 M browser events of known users, 0.5 M of anonymous visitors, 0.4 M of server stats); bench-gen prints the exact count (`events`) and the population (`persona`) in its JSON. `--events N` scales the known users, and the visitors with them, to about `N` events (the server stats stay one server's; under about 8,000 known users the budget measures every session, so no `$sample`); without `--events` the profile is written at full size, and `--events 68000000` is the full size too. `--users` is ignored. `map.yaml` is the realistic profile's 24-feature, 3-role map, which the persona uses as well; with `--map-out` it is stored as the project's map before the rollups.
+It is deterministic. Its size is derived from these numbers, not chosen: about **68 M events** (about 67 M browser events of known users, 0.5 M of anonymous visitors, 0.4 M of server stats); bench-gen prints the exact count (`events`) and the population (`persona`) in its JSON. `--events N` scales the known users, and the visitors with them, to about `N` events (the server stats stay one server's; under about 8,000 known users the budget measures every session, so no `$sample`); without `--events` the profile is written at full size, and `--events 68000000` is the full size too. `--users` is ignored. `--anonymous 90` measures 90% of the people anonymously (D-295): the same activity under another id every day, with no `$identify`, role or plan (`anonymous` in `perf.yml`, for the weekly test and the `scale` job). `map.yaml` is the realistic profile's 24-feature, 3-role map, which the persona uses as well; with `--map-out` it is stored as the project's map before the rollups.
 
 **Locally:** with the perf build (a debug build is far too slow at this size), `./target/perf/xtask bench-gen /tmp/olp --profile persona --map-out /tmp/olp-map.yaml`, then start the server on `/tmp/olp` as in "How to run" and time the board. The data dir takes several GB: delete it afterwards (`docs/development.md`).
 
@@ -260,6 +260,47 @@ The same test on v0.19.1 (`42bd97dc`), at half the persona app and at its full s
 
 Before the work of 0.19.1, with 4 vCPU ([run 52401975450](https://github.com/Philippe-arnd/OpenLens/actions/runs/52401975450)), the default board never completed at 68 M under 1 GB, and three filtered boards took 64, 74 and 97 s.
 
+### One small server with 0.20 (#1193, December 2026)
+
+The same test on the last commit of 0.20 (`b2559448`), one run for each size ([run 52600465064](https://github.com/Philippe-arnd/OpenLens/actions/runs/52600465064)), beside 0.19.1 at its full size. **0.20 holds 34 M**, but for the capture time of that one run (see below). At 68 M it misses two targets where 0.19.1 missed four, with half the memory.
+
+| 90 days, 1 vCPU / 1 GB | Target | 17 M | 34 M | 68 M | 68 M, 0.19.1 |
+| --- | --- | --- | --- | --- | --- |
+| Active users a day | | 7,500 | 15,000 | 30,000 | 30,000 |
+| Events lost | 0 | 0 of 8,100 | 0 of 8,100 | 0 of 8,100 | 0 of 8,100 |
+| Peak memory | ≤ 900 MB | 346 MB | 439 MB | 486 MB | **964 MB** |
+| Default board, opened | ≤ 1 s | 0.003 s | 0.004 s | 0.006 s | 0.004 s |
+| Retention page | ≤ 8 s | 1.3 s | 2.6 s | 5.2 s | **20.5 s** |
+| Releases page | ≤ 8 s | 1.3 s | 2.8 s | 5.8 s | 3.6 s |
+| Board filtered on a role | ≤ 15 s | 5.8 s | 12.0 s | **23.3 s** | **16.0 s** |
+| Default board for a reader in Europe/Paris | none | 5.2 s | 11.4 s | 23.4 s | 15.4 s |
+| Page of one feature | none | 13.9 s | 29.9 s | 57.5 s, one part missing | not measured |
+| Board opened during the traffic (180 loads) | ≤ 1 s | p95 0.03 s, slowest 0.1 s | p95 0.03 s, slowest 0.2 s | p95 0.2 s, slowest 0.3 s | p95 0.03 s, slowest 2.8 s |
+| Age of the live numbers | ≤ 60 s | p50 20 s, p95 31 s, oldest 39 s | p50 32 s, p95 55 s, oldest 71 s | p50 53 s, **p95 116 s**, oldest 141 s | p50 53 s, **p95 297 s**, oldest 342 s |
+| Capture p99, board open | ≤ 50 ms | 4.0 ms | **202 ms** | 13.1 ms | 11.7 ms |
+| Processor, board open | ≤ 50 % | 21.9 % | 22.8 % | 23.4 % | 21.0 % |
+| Daily tables on disk | | 157 MB | 310 MB | 587 MB | 587 MB |
+
+- **The filtered board is barely slower than before:** the runner of the 68 M job was the slow part. The 27 queries of that board that are word for word the same in both versions took 1.39 times as long as in the run of 0.19.1, and the whole board 1.45 times.
+- **The live numbers** can still be two minutes old at 68 M: a board that takes long to compute rests four times as long (D-264).
+- **Capture at 34 M:** more than one request in twenty took over 100 ms. The same program took 4 ms at 17 M in the same hour, on another machine, so the machine is the likely cause. The test does not say yet how long the server waited for its disk.
+- **The page of one feature** is measured since 0.20. Before its last fix it took 34.5 s at 17 M, and failed at 68 M.
+
+The same app when 90 % of the people are measured anonymously, each with an id that changes every day ([run 52600477586](https://github.com/Philippe-arnd/OpenLens/actions/runs/52600477586)):
+
+| 90 % anonymous, 1 vCPU / 1 GB | Target | 17 M | 68 M |
+| --- | --- | --- | --- |
+| Events lost | 0 | 0 of 8,100 | 0 of 8,100 |
+| Peak memory | ≤ 900 MB | 418 MB | 518 MB |
+| Retention page | ≤ 8 s | 1.1 s | 3.5 s |
+| Releases page | ≤ 8 s | 2.3 s | **11.5 s** |
+| Board filtered on a role | ≤ 15 s | 5.6 s | **16.0 s** |
+| Default board for a reader in Europe/Paris | none | 3.2 s | 9.3 s |
+| Page of one feature | none | 17.2 s | 63.9 s, one part missing |
+| Age of the live numbers | ≤ 60 s | p50 19 s, p95 32 s, oldest 38 s | p50 41 s, **p95 66 s**, oldest 84 s |
+| Capture p99, board open | ≤ 50 ms | 3.4 ms | 39.4 ms |
+| Daily tables on disk | | 197 MB | 755 MB |
+
 ## How to run
 
 ```sh
@@ -310,8 +351,8 @@ At this size the 90-day window was 16 times the snapshot cap of the time (4 M ro
 **Every week** (#1194): `perf.yml` looks for the largest app one small server holds (#1193): not how many events a second it takes in, but how large an app it serves all day, boards included. Each size (17, 34 and 68 M events over 90 days, `persona` profile) has its own job, with the server alone in a cgroup of **1 vCPU and 1 GB** (`cpu.max` and `memory.max`, as a container limit). `scripts/perf/small_server.py` takes it through a server's day:
 
 1. its start-up work;
-2. the pages people open, once each: the default board, Retention, Releases, a board filtered on a role, then the default board of a reader in Europe/Paris;
-3. 15 minutes of traffic at 9 events/s, the rate of 750,000 events a day, with that last board open and loaded again every 5 s.
+2. the pages people open, once each: the default board, Retention, Releases, a board filtered on a role, the default board of a reader in Europe/Paris, then the page of a feature;
+3. 15 minutes of traffic at 9 events/s, the rate of 750,000 events a day, with the board of that reader open and loaded again every 5 s.
 
 A server that dies is started again for the next step, as a container is, and the summary says when it died.
 

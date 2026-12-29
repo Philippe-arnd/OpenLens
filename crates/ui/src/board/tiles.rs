@@ -38,13 +38,18 @@ pub(crate) fn delta(now: f64, before: f64) -> Option<Delta> {
     if !now.is_finite() || !before.is_finite() || before <= 0.0 {
         return None;
     }
-    let d = (now - before) / before * 100.0;
-    Some(Delta {
+    Some(relative((now - before) / before))
+}
+
+/// A relative change, as [`delta`] shows it.
+pub(crate) fn relative(change: f64) -> Delta {
+    let d = change * 100.0;
+    Delta {
         tone: "flat",
         glyph: arrow(d, d.abs() < 0.5),
         text: format!("{}%", signed(d, 0)),
         range: None,
-    })
+    }
 }
 
 /// The arrow of a change; `same` when it is shown as 0.
@@ -204,9 +209,20 @@ fn unread_tile() -> Kpi {
 /// and today's active users so far (#613: never the headline).
 fn reach_sub(b: &Board, f: &Filters, period: &str) -> String {
     let users = &b.users;
-    let mut parts = vec![period.to_owned()];
+    // With anonymous users (D-322), the headline is of an average day, and
+    // the known people are no total it is a part of.
+    let average = b.population.is_some();
+    let mut parts = vec![if average {
+        format!("a day on average, {period}")
+    } else {
+        period.to_owned()
+    }];
     if users.known > 0 {
-        parts.push(format!("of {} known", compact(users.known)));
+        parts.push(if average {
+            format!("{} known in detail", compact(users.known))
+        } else {
+            format!("of {} known", compact(users.known))
+        });
     }
     // The split is of everyone: with a role filter it says nothing more.
     if f.role.is_none() {
@@ -221,7 +237,15 @@ fn reach_sub(b: &Board, f: &Filters, period: &str) -> String {
             parts.push(roles.join(", "));
         }
     }
-    parts.push(format!("{} today, so far", compact(users.dau)));
+    // With anonymous users, `dau` is the larger of two days.
+    parts.push(if average {
+        format!(
+            "{} on the fuller of today and yesterday",
+            compact(users.dau)
+        )
+    } else {
+        format!("{} today, so far", compact(users.dau))
+    });
     parts.join(" · ")
 }
 
@@ -340,7 +364,12 @@ pub(super) fn outcomes(
         Some(w) => Kpi {
             value: html! { (compact(w.current.users)) },
             sub: reach_sub(b, f, &period("")),
-            moved: compared.and_then(|p| moved(w.current.users as f64, p.previous.users as f64)),
+            // With anonymous users, the change is made before the averages
+            // are rounded (D-322).
+            moved: compared.and_then(|p| match p.users_change {
+                Some(c) => Some((relative(c), against.clone()?)),
+                None => moved(w.current.users as f64, p.previous.users as f64),
+            }),
             graded: None,
             more: None,
         },
@@ -555,7 +584,7 @@ pub(super) fn outcomes(
                 // when the accounts could not be read (D-281).
                 @if let Some(a) = &b.accounts {
                     (kpi_to(&accounts_href, "Active accounts", accounts_tile(a), html! {}))
-                } @else {
+                } @else if !super::few_people(b) {
                     @if beside.accounts {
                         (kpi_to(&accounts_href, "Active accounts", unread_tile(), html! {}))
                     }

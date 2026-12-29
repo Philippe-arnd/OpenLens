@@ -22,10 +22,13 @@ pub(super) enum TokensCmd {
         #[arg(long)]
         owner: Option<String>,
         /// read, write or admin. A `write` token with no `--project` is
-        /// enough for a coding agent to wire an app, `init` included.
+        /// enough for a coding agent to wire an app, `init` included. Or
+        /// erase: it only erases people, in the one `--project` named, for
+        /// the server of an app that erases whoever leaves it.
         #[arg(long)]
         scope: String,
-        /// Limit it to this project (repeat for several).
+        /// Limit it to this project (repeat for several); without it,
+        /// every project.
         #[arg(long = "project")]
         projects: Vec<String>,
         /// What it is for.
@@ -419,6 +422,13 @@ pub(super) enum Command {
         #[command(subcommand)]
         action: crate::status_page::StatusPageCmd,
     },
+    /// The S3 destination (#1227, admin token): what it holds that no
+    /// project reads and its deletion, and the way back to the disk for the
+    /// days that are there only.
+    Storage {
+        #[command(subcommand)]
+        action: crate::storage::StorageCmd,
+    },
     /// Is the app up? (`up`, `down`, `maintenance`, `unknown`, `off`, with
     /// open incidents and maintenance windows.) Exits non-zero when down:
     /// handy right after a deploy.
@@ -596,7 +606,8 @@ pub(super) enum Command {
         add: Option<String>,
     },
     /// Scoped API tokens: `read` for an MCP client, `write` for an agent
-    /// that wires one app, `admin` for the install. Needs the admin token.
+    /// that wires one app, `admin` for the install, `erase` for an app that
+    /// erases the people who leave it. Needs the admin token.
     Tokens {
         #[command(subcommand)]
         action: TokensCmd,

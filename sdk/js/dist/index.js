@@ -350,6 +350,9 @@ function errorKey(kind, message, stack) {
   const frame = (stack || "").split("\n").map((l) => l.trim()).find((l) => /:\d+:\d+\)?$/.test(l));
   return `${kind} ${message.slice(0, 200)} ${frame || ""}`;
 }
+function withoutQueries(text) {
+  return text.replace(/(https?:\/\/[^\s?#"'<>]*)[?#][^\s"'<>]*?((:\d{1,7}:\d{1,7})?[)\]},.;:\\]*)(?=[\s"'<>]|$)/gi, "$1$2");
+}
 
 // src/sampling.ts
 function decide(prev, sid, rate2, rand) {
@@ -515,7 +518,10 @@ var state;
 var queue = [];
 var consent;
 var who;
-var paused = false;
+var paused = 0;
+var mode;
+var anonymous = false;
+var tabs;
 var timer;
 var lastPath = "";
 var activeFlags = [];
@@ -535,12 +541,13 @@ function uuid() {
   return `${hex()}-${hex(4)}-4${hex(5)}-a${hex(5)}-${hex()}${hex(4)}`;
 }
 var COOKIELESS = "$cookieless";
+var bare = () => anonymous || cfg.cookieless;
 function storageKey() {
   return `openlens_${cfg.key}`;
 }
 function kept(name) {
   try {
-    return cfg.cookieless ? null : JSON.parse(localStorage.getItem(storageKey() + name));
+    return bare() ? null : JSON.parse(localStorage.getItem(storageKey() + name));
   } catch {
     return null;
   }
@@ -566,14 +573,13 @@ function move(back) {
   }
 }
 function fresh() {
-  const id = () => cfg.cookieless ? COOKIELESS : uuid();
+  const id = () => bare() ? COOKIELESS : uuid();
   return { anon: id(), dims: {}, sid: id(), last: 0 };
 }
 function refresh() {
   if (consent === "granted") load();
 }
-function load() {
-  const s = kept("");
+function load(s = kept("")) {
   if (s && s.dims && s.last >= state.last) state = s;
 }
 function route() {
@@ -594,7 +600,7 @@ function touchSession(now) {
 }
 function cleanUrl(href) {
   const [base2, query] = href.split("#")[0].split("?");
-  const kept2 = (query || "").split("&").filter((kv) => /^(utm_|(ref|gclid)(=|$))/i.test(kv));
+  const kept2 = (query || "").split("&").filter((kv) => /^(utm_|(ref|gclid)(=|$))/i.test(kv)).map((kv) => bare() ? kv.replace(/^gclid=.*/i, "gclid=1") : kv);
   return kept2.length ? `${base2}?${kept2.join("&")}` : base2;
 }
 var DIMS = ["role", "account", "plan"];
@@ -609,7 +615,7 @@ function base() {
   if (cfg.release) p.$release = cfg.release;
   if (build) p.$build = build;
   for (const k of DIMS) if (state.dims[k]) p["$" + k] = state.dims[k];
-  if (state.dims.internal) p.$internal = true;
+  if (state.dims.internal && !anonymous) p.$internal = true;
   if (navigator.webdriver) p.$agent = "unknown";
   if (activeFlags.length) p.$flags = activeFlags.join(",");
   const vs = Object.entries(activeVariants);
@@ -689,7 +695,7 @@ function startMood(after2) {
   window.__openlensMood = {
     after: after2.filter((e) => typeof e === "string"),
     key: storageKey(),
-    allowed: () => consent === "granted" && !state.dims.internal,
+    allowed: () => !!deviceStore() && !state.dims.internal,
     busy: () => surveyOpen,
     track,
     flush
@@ -698,7 +704,7 @@ function startMood(after2) {
 }
 function maybeSurvey(event) {
   if (surveyOpen || window.__openlensMood && window.__openlensMood.open || consent !== "granted" || state.dims.internal) return;
-  if (!cfg.cookieless && !deviceStore()) return;
+  if ((anonymous || !cfg.cookieless) && !deviceStore()) return;
   const s = activeSurveys.find((x) => x.trigger === event && !asked.has(x.key) && !kept(`_survey_${x.key}`));
   if (!s) return;
   surveyOpen = true;
@@ -711,13 +717,17 @@ function maybeSurvey(event) {
   };
   const w = window;
   w.__openlensSurvey = { survey: s, answer: (v) => close({ $answer: v }), dismiss: () => close({ $dismissed: true }) };
-  setTimeout(() => w.__openlensSurveyShow ? w.__openlensSurveyShow() : script("/s.js"), 1200);
+  setTimeout(() => {
+    if (anonymous || consent !== "granted") surveyOpen = false;
+    else if (w.__openlensSurveyShow) w.__openlensSurveyShow();
+    else script("/s.js");
+  }, 1200);
 }
 function search(query, opts) {
   track("$search", searchProps(query, opts.results));
 }
-function aiOutcome(feature2, outcome, answer) {
-  track("$ai_outcome", aiProps(feature2, outcome, answer));
+function aiOutcome(feature2, outcome, answer2) {
+  track("$ai_outcome", aiProps(feature2, outcome, answer2));
 }
 function feature(key, props) {
   track("$feature", { ...writable(props), $feature: key });
@@ -732,7 +742,7 @@ function loadFlags() {
   const q = new URLSearchParams({ key: cfg.key, distinct_id: state.uid || state.anon });
   for (const k of DIMS) if (state.dims[k]) q.set(k, state.dims[k]);
   for (const [k, v] of Object.entries(state.dims.properties || {}).slice(0, 20)) {
-    if (v !== void 0 && v !== null && v !== "") q.set(`p.${k.toLowerCase()}`, String(v).slice(0, 100));
+    if (v != null && v !== "") q.set(`p.${k.toLowerCase()}`, String(v).slice(0, 100));
   }
   const n = ++flagsAsked;
   origFetch(`${cfg.host}/flags?${q}`).then((r) => r.ok ? r.json() : null).then((j) => {
@@ -766,6 +776,12 @@ function createdAt(v) {
 function identify(id, dims = {}) {
   if (!cfg || !id) return;
   id = String(id);
+  if (anonymous) {
+    if (who && who[0] !== id) reset();
+    who = [id, { ...who && who[1], ...writable(dims) }];
+    sign(who[1].internal || state.dims.internal);
+    return;
+  }
   refresh();
   const anon = state.ih ? void 0 : state.anon;
   if (state.uid && state.uid !== id) reset();
@@ -791,9 +807,19 @@ function identify(id, dims = {}) {
   track("$identify", props);
   loadFlags();
 }
+function sign(internal) {
+  state.user = true;
+  state.dims = { internal };
+  state.anon = COOKIELESS + (internal ? "" : "_user");
+  queue = queue.map((e) => e.replace(`"distinct_id":"${COOKIELESS}"`, `"distinct_id":"${state.anon}"`));
+}
 function reset() {
+  if (leave() && anonymous) tell(void 0, "left");
+}
+function leave() {
   who = void 0;
-  if (!cfg || !state.uid) return;
+  if (!cfg || !(state.uid || state.user)) return false;
+  for (const name of ["", "_flags", "_variants"]) delete removed[storageKey() + name];
   flush();
   state = { ...fresh(), last: Date.now() };
   save();
@@ -801,10 +827,15 @@ function reset() {
   keep("_variants", activeVariants = {});
   activeSurveys = [];
   loadFlags();
+  return true;
 }
 function setConsent(granted) {
+  answer(granted);
+  tell(void 0, consent);
+}
+function answer(granted) {
   const before = consent;
-  paused = false;
+  paused = 0;
   if (cfg && refuses()) granted = false;
   consent = granted ? "granted" : "denied";
   if (!cfg) return;
@@ -821,18 +852,96 @@ function setConsent(granted) {
   }
   wake();
 }
-function pause() {
-  if (consent !== "granted") return;
+function setMode(to) {
+  mode = to;
+  if (!cfg) return;
+  listen();
+  if (to !== "detailed" === anonymous) return;
+  change(!anonymous, true);
+  tell(anonymous);
+}
+function change(on2, here) {
+  turn(on2, here);
+  if (on2) delete removed.openlens_unsent;
+  if (consent !== "denied") start();
+  wake();
+}
+function turn(on2, here) {
+  if (on2) {
+    refresh();
+    if (who) state.ih = void 0;
+    queue = [];
+    activeFlags = [];
+    activeVariants = {};
+    move();
+    removed[storageKey()] = JSON.stringify(state);
+  } else {
+    if (here && lastPath) {
+      let again = true;
+      queue = queue.reverse().filter((e) => {
+        const { event, properties } = JSON.parse(e);
+        const drop = again && /^\$(pageview|scroll|vital)$/.test(event) && properties.$pathname === route();
+        if (event === "$pageview") again = false;
+        return !drop;
+      }).reverse();
+    }
+    flush();
+  }
+  anonymous = on2;
+  repeats.clear();
+  activeSurveys = [];
+  if (here) lastPath = "";
+  const { uid, dims, last } = state;
+  state = fresh();
+  if (on2) {
+    state.last = last;
+    if (uid) sign(dims.internal);
+  } else load(JSON.parse(removed[storageKey()] || "null"));
+}
+function listen() {
+  if (tabs) return;
+  try {
+    tabs = new BroadcastChannel(storageKey());
+  } catch {
+    return;
+  }
+  tabs.onmessage = (e) => {
+    const [on2, said, theirs, live, starts] = e.data;
+    if (said === "left") {
+      if (anonymous) leave();
+      return;
+    }
+    const back = paused === 1 && live;
+    if (on2 === !anonymous) {
+      if (back) {
+        paused = 0;
+        consent = "granted";
+      }
+      if (starts && said !== "denied") flush();
+      if (!on2) who = void 0;
+      Object.assign(removed, theirs);
+      change(on2);
+    }
+    if (said === "denied") pause(2);
+    else if (paused && (said || back)) answer(true);
+  };
+}
+function tell(on2, said, live = consent === "granted", starts) {
+  if (tabs) tabs.postMessage([on2, said, on2 ? removed : on2 === false && { [storageKey()]: JSON.stringify(state) }, live, starts]);
+}
+function pause(why = 1) {
+  if (consent !== "granted" && !paused) return;
   consent = "denied";
-  paused = true;
+  paused = Math.max(paused, why);
   wake();
 }
 function flush(beacon = false) {
   if (!cfg || consent !== "granted") return;
-  who = void 0;
+  if (!anonymous) who = void 0;
   for (const r of repeats.take()) enqueue(r.event, r.sid, r.props);
   if (!queue.length) return;
   const batch = queue;
+  const nameless = anonymous;
   const body = `{"sent_at":"${(/* @__PURE__ */ new Date()).toISOString()}","batch":[${batch}]}`;
   queue = [];
   const url = `${cfg.host}/capture?key=${encodeURIComponent(cfg.key)}`;
@@ -841,7 +950,7 @@ function flush(beacon = false) {
     return;
   }
   const retry = () => {
-    if (consent === "granted") queue = batch.concat(queue).slice(-MAX_QUEUE);
+    if (consent === "granted" && (nameless || !anonymous)) queue = batch.concat(queue).slice(-MAX_QUEUE);
   };
   post(url, body, body.length < 6e4, retry);
 }
@@ -855,9 +964,8 @@ function post(url, body, keepalive, failed) {
 }
 var unloadBudget = new UnloadBudget();
 function deviceStore() {
-  if (cfg.cookieless || consent !== "granted") return void 0;
   try {
-    return localStorage;
+    return bare() || consent !== "granted" ? void 0 : localStorage;
   } catch {
     return void 0;
   }
@@ -876,7 +984,7 @@ function resendParked() {
   if (!s) return;
   for (const p of takeParked(s, Date.now())) {
     if (!p.url.startsWith(`${cfg.host}/`)) continue;
-    post(p.url, p.body, false, () => consent === "granted" && park(s, p));
+    post(p.url, p.body, false, () => deviceStore() && park(s, p));
   }
 }
 var maxScroll = 0;
@@ -907,8 +1015,9 @@ function pageview(left) {
 function utm() {
   const out = {};
   new URLSearchParams(location.search).forEach((v, k) => {
-    if (/^(utm_(source|medium|campaign|term|content)|gclid|fbclid|msclkid)$/.test(k)) out["$" + k] = v.slice(0, 100);
+    if (/^(utm_(source|medium|campaign|term|content)|gclid|fbclid|msclkid)$/.test(k)) out["$" + k] = /^(fb|ms)/.test(k) ? "1" : v.slice(0, 100);
   });
+  if (bare() && out.$gclid) out.$gclid = "1";
   return out;
 }
 function lineage(el2, path) {
@@ -1040,9 +1149,9 @@ function autocapture() {
   on("pointerdown", watch);
   const report = (kind, message, stack, source) => once("$error", errorKey(kind, message, stack), {
     $kind: kind,
-    $message: message.slice(0, 500),
-    $stack: stack && stack.slice(0, 4e3),
-    $source: source
+    $message: withoutQueries(message.slice(0, 500)),
+    $stack: stack && withoutQueries(stack.slice(0, 4e3)),
+    $source: source && withoutQueries(source)
   });
   addEventListener("error", (e) => {
     if (e instanceof ErrorEvent) report("error", e.message || "error", e.error && e.error.stack, `${e.filename}:${e.lineno}:${e.colno}`);
@@ -1129,7 +1238,7 @@ function once(event, key, props, own = {}) {
   after(event);
 }
 function traced(rawUrl) {
-  if (consent !== "granted") return false;
+  if (consent !== "granted" && !anonymous) return false;
   try {
     const o = new URL(rawUrl, location.href).origin;
     return o === location.origin || (cfg.traceOrigins || []).some((t) => t.replace(/\/$/, "") === o);
@@ -1138,14 +1247,15 @@ function traced(rawUrl) {
   }
 }
 function linkHeaders(h) {
-  if (!cfg.cookieless && !idle() && !h.get("x-openlens-session")) h.set("x-openlens-session", state.sid);
+  const says = anonymous ? "$anonymous" : !bare() && !idle() && state.sid;
+  if (says && !h.get("x-openlens-session")) h.set("x-openlens-session", says);
   const m = /^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/.exec((h.get("traceparent") || "").trim());
   return m && !/^0+$/.test(m[1]) ? m[1] : void 0;
 }
 function arrive() {
   const got = takeAnon(location.href);
   if (!got) return;
-  if (got.id && consent !== "denied" && !cfg.cookieless && mayAdopt(state)) {
+  if (got.id && consent !== "denied" && !bare() && mayAdopt(state)) {
     state.anon = got.id;
     save();
   }
@@ -1169,7 +1279,8 @@ function init(config) {
   if (cfg || typeof window === "undefined") return;
   if (!config.host || !config.key) return;
   cfg = { ...config, host: config.host.replace(/\/$/, ""), release: config.release || detectRelease() };
-  const refused = consent === "denied";
+  const said = consent;
+  const refused = said === "denied";
   consent = refused || config.consent === "denied" || refuses() ? "denied" : consent || config.consent || "granted";
   try {
     build = buildFingerprint(pageAssets(), location.origin, config.host);
@@ -1184,6 +1295,13 @@ function init(config) {
   replayRate = validRate(kept("_rate"));
   sampleRate = validRate(kept("_srate"));
   if (refused) move();
+  mode = mode != null ? mode : config.mode;
+  if (mode != null) {
+    listen();
+    const nameless = mode !== "detailed";
+    if (nameless) turn(true);
+    tell(nameless || void 0, said === consent ? said : void 0, consent !== "denied" && state.last > 0, true);
+  }
   arrive();
   if (consent === "denied") return;
   start();
@@ -1191,6 +1309,8 @@ function init(config) {
 function start() {
   refresh();
   move(true);
+  activeFlags = kept("_flags") || activeFlags;
+  activeVariants = kept("_variants") || activeVariants;
   save();
   const auto = cfg.autocapture !== false;
   if (!timer) {
@@ -1206,16 +1326,16 @@ function start() {
     addEventListener("pagehide", () => flush(true));
     addEventListener("pageshow", () => unloadBudget.reset());
     addEventListener("storage", (e) => {
-      if (e.key !== storageKey()) return;
+      if (e.key !== storageKey() || anonymous) return;
       if (!e.newValue) pause();
-      else if (paused) setConsent(true);
+      else if (paused === 1) answer(true);
     });
   } else if (auto && sawPage) pageview();
   if (consent !== "granted") return;
   loadFlags();
   resendParked();
   if (who) identify(...who);
-  if (cfg.replay !== false && !cfg.cookieless) startReplay();
+  if (cfg.replay !== false && !bare()) startReplay();
 }
 function startReplay() {
   if (window.__openlensReplay) return;
@@ -1224,7 +1344,7 @@ function startReplay() {
     host: c.host,
     key: c.key,
     ids: () => ({ sid: state.sid, uid: state.uid || state.anon }),
-    allowed: () => consent === "granted",
+    allowed: () => consent === "granted" && !anonymous,
     fetch: origFetch,
     unload: (url, body) => unloadBudget.send(unloadSender(), url, body),
     touch,
@@ -1245,9 +1365,11 @@ function startReplay() {
 }
 function shutdown() {
   if (timer) clearInterval(timer);
+  if (tabs) tabs.close();
+  tabs = void 0;
   flush(true);
 }
-var index_default = { init, identify, track, feature, feedback, search, isEnabled, variant, reset, flush, setConsent, shutdown };
+var index_default = { init, identify, track, feature, feedback, search, isEnabled, variant, reset, flush, setConsent, setMode, shutdown };
 export {
   aiOutcome,
   index_default as default,
@@ -1260,6 +1382,7 @@ export {
   reset,
   search,
   setConsent,
+  setMode,
   shutdown,
   track,
   variant

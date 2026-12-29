@@ -3,7 +3,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use chrono::NaiveDate;
+use chrono::{Duration, NaiveDate};
+use openlens_query::Daily;
 
 use super::{Weekly, monday};
 use crate::int;
@@ -76,6 +77,33 @@ pub fn fold_users(per_week: &BTreeMap<NaiveDate, WeekUsers>, today: NaiveDate) -
         w.stickiness.push((key, dau / u.month as f64));
     }
     w
+}
+
+/// The MAU and stickiness of `w` with anonymous users (D-322): `days` holds
+/// each person once a day, so the MAU is the average of the four weeks' days,
+/// and stickiness, which follows people, is of `followed` alone (pure).
+pub(super) fn average(
+    w: &mut Weekly,
+    days: &BTreeMap<NaiveDate, WeekUsers>,
+    followed: &BTreeMap<NaiveDate, WeekUsers>,
+    daily: Daily,
+    today: NaiveDate,
+) {
+    (w.mau, w.stickiness) = (Vec::new(), Vec::new());
+    for (wk, u) in days.iter().filter(|(_, u)| u.month > 0) {
+        let key = wk.format("%Y-%m-%d").to_string();
+        if !w.dau.iter().any(|(k, _)| *k == key) {
+            continue;
+        }
+        let sunday = *wk + Duration::days(6);
+        let n = daily.days_between(*wk - Duration::weeks(3), sunday.min(today));
+        w.mau.push((key.clone(), u.month as f64 / n as f64));
+        if let Some(f) = followed.get(wk).filter(|f| f.month > 0) {
+            let days = ((today - *wk).num_days() + 1).clamp(1, 7);
+            w.stickiness
+                .push((key, f.daily as f64 / days as f64 / f.month as f64));
+        }
+    }
 }
 
 /// Weekly adoption shares per feature: (Monday, share) points.

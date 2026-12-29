@@ -21,6 +21,9 @@ interface Chunk {
 /** Let the pending promises run. */
 const settle = () => new Promise((r) => setImmediate(r));
 
+/** The real one, which a page here does not have. */
+const Gzip = globalThis.CompressionStream;
+
 /** A page with the recorder started on it. */
 function page(opts: { sampled?: () => boolean } = {}) {
   const on: Record<string, (() => void)[]> = {};
@@ -302,6 +305,18 @@ test("without consent nothing is recorded or sent; given again, it starts from a
   await p.tick();
   const back = types(p.sent[p.sent.length - 1]) ?? [];
   assert.ok(back.indexOf(2) >= 0 && back.indexOf(2) < back.indexOf(3), `a full snapshot first: ${back}`);
+});
+
+test("a chunk that was being compressed when the visitor said no is not sent", async () => {
+  const p = page();
+  Object.defineProperty(globalThis, "CompressionStream", { value: Gzip, configurable: true, writable: true });
+  const tick = p.tick();
+  p.me.ok = false;
+  await tick;
+  // One that started later is done: so is the recorder's.
+  await new Response(new Blob(["x"]).stream().pipeThrough(new Gzip("gzip"))).blob();
+  for (let i = 0; i < 20; i++) await settle();
+  assert.deepEqual(p.sent, []);
 });
 
 test("consent given again is followed by a recording, even before the visitor moves", async () => {

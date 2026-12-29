@@ -9,7 +9,7 @@ function client() {
   const got = [];
   const fetch = async (_url, init) => {
     got.push(...JSON.parse(init.body).batch);
-    return { ok: true, status: 200 };
+    return new Response(`{"accepted":1}`);
   };
   return { got, ol: new OpenLens({ host: "http://x", key: "k", release: "v1", flushInterval: 60000, fetch }) };
 }

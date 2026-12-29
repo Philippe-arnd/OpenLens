@@ -131,7 +131,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "routes",
             effect: Effect::ReadOnly,
-            description: "The app's server routes over the last `days` in one environment (production unless env), from the server SDK's middleware: per method and route, requests, 5xx share, p50 and p95, its feature, its slowest request and first 5xx, and the browser requests that never reached the server. `dependencies`: the app's outgoing calls per external host, failures and p95. Use it to find a slow or failing endpoint or third party.",
+            description: "The app's server routes over the last `days` in one environment (production unless env), from the server SDK's middleware: per method and route, requests, 5xx share, p50 and p95, its feature, its slowest request and first 5xx, its `labels` (the same numbers per label the app gives its requests, such as who calls or which tool), and the browser requests that never reached the server. `dependencies`: the app's outgoing calls per external host, failures and p95. Use it to find a slow or failing endpoint or third party.",
             input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"days":{"description":"How many days back to read, 1 to 90 (default: 7)","type":"integer","minimum":1,"maximum":90}}))}),
         },
         ToolSpec {
@@ -161,7 +161,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "portfolio",
             effect: Effect::ReadOnly,
-            description: "Every project the token may see on one page (#717), by the highest priority the author of an open finding gave, then by activity (reach). Per project: `outcomes` over the last 7 days (rolling, the board's default window too (D-161), so a deploy does not empty them; `window` says so): `reach` users, `sessions`, `value` the task completion rate (completed ÷ started tasks; the share of sessions with a completed task when the map declares no success event, `value_is_completion` false), `retention` churn rate (the churn window), `quality` share of sessions with an error, `speed_ms` LCP p75, `mood` how people feel (the mood check's net score with its range, absent when the app never asked); `value` and `quality` are null without a session, `not_enough_data` then says why (read them with `sessions`), `latest_release` (release, `verdict`: the conclusion of its finding, `not_analysed` without one, and its reason), `goals_missed` and `worst_goal` (last hourly snapshot; `goals_unavailable` says why they could not be read, and 0 then says nothing), `open_incidents`, `finding` (the first open finding on production, as recorded), `open_findings` (how many), `last_analysis` (when and by whom, null when nobody analysed the project: that says nothing about how it does) and `board_url`. Read from each project's board as last computed, never computed for this call: a project whose board is not kept yet has `computing: true`, no numbers, and `last_compute_secs` (how long it took last time) when known; `board_age_secs` says how old the numbers are.",
+            description: "Every project the token may see on one page (#717), by the highest priority the author of an open finding gave, then by activity (reach). Per project: `outcomes` over the last 7 days (rolling, the board's default window too (D-161), so a deploy does not empty them; `window` says so): `reach` users, `sessions`, `value` the task completion rate (completed ÷ started tasks; the share of sessions with a completed task when the map declares no success event, `value_is_completion` false), `retention` churn rate (the churn window), `quality` share of sessions with an error, `speed_ms` LCP p75, `mood` how people feel (the mood check's net score with its range, absent when the app never asked); `value` and `quality` are null without a session, `not_enough_data` then says why (read them with `sessions`), `latest_release` (release, `verdict`: the conclusion of its finding, `not_analysed` without one, and its reason), `goals_missed` and `worst_goal` (last hourly snapshot; `goals_unavailable` says why they could not be read, and 0 then says nothing), `open_incidents`, `finding` (the first open finding on production, as recorded), `open_findings` (how many), `last_analysis` (when and by whom, null when nobody analysed the project: that says nothing about how it does) and `board_url`. Read from each project's board as last computed, never computed for this call: a project whose board is not kept yet has `computing: true`, no numbers, and `last_compute_secs` (how long it took last time) when known; `board_age_secs` says how old the numbers are, and `board_failed` why the last attempt at the board did not give a whole one (`time_limit`, `memory`, `error`), absent when it did.",
             input_schema: json!({"type":"object","properties":{}}),
         },
         ToolSpec {
@@ -342,7 +342,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "audience",
             effect: Effect::ReadOnly,
-            description: "Who comes to the app, from page views of 30 days, logged in or not: `all_visitors`, how many of them are `users` (identified people), and all visitors per country, device class, browser, OS, language and screen width. `geo` false means countries cannot be known on this server.",
+            description: "Who comes to the app, from page views of 30 days, logged in or not: `all_visitors`, how many of them are `users` (signed in), and all visitors per country, device class, browser, OS, language and screen width. With people measured anonymously these are averages of a day, and `days` has the counts before the average: make shares from `days`. `geo` false means countries cannot be known on this server.",
             input_schema: json!({"type":"object","properties":filtered(json!({}))}),
         },
         ToolSpec {
@@ -356,7 +356,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "live",
             effect: Effect::ReadOnly,
-            description: "Who is on the app right now: users (identified people) and all visitors (`all_visitors_5m`, `all_visitors_30m`: logged in or not) of the last 5 and 30 minutes; errors, and roles, releases, features and pages as [value, users, all visitors], of the last 30 minutes; and the latest events.",
+            description: "Who is on the app right now: users (signed in) and all visitors (`all_visitors_5m`, `all_visitors_30m`: logged in or not) of the last 5 and 30 minutes; errors, and roles, releases, features and pages as [value, users, all visitors], of the last 30 minutes; and the latest events of these 30 minutes, or of the last 24 hours when nobody came in them.",
             input_schema: json!({"type":"object","properties":filtered(json!({}))}),
         },
         ToolSpec {

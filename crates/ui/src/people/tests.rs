@@ -364,6 +364,34 @@ fn the_audience_title_is_the_page_title_and_country_names_stay_in_the_map() {
     );
 }
 
+/// With anonymous users, the counts are averages rounded to whole people, and
+/// the shares are made from the days: one visitor in 100 is 1%, and not 1 of
+/// the 4 of an average day.
+#[test]
+fn the_audience_makes_its_shares_from_the_days() {
+    let of = |most: i64, one: i64, all: i64| openlens_engine::Audience {
+        countries: vec![("FR".into(), most), ("DE".into(), one)],
+        devices: vec![("desktop".into(), most), ("phone".into(), one)],
+        all_visitors: all,
+        users: all,
+        ..Default::default()
+    };
+    let page = |a: &openlens_engine::Audience| {
+        let (p, b, f) = (project(), Board::default(), Filters::default());
+        render(audience(&p, &b, &f, a, true, None))
+    };
+    let mut a = of(4, 1, 4);
+    a.days = Some(Box::new(of(99, 1, 100)));
+    let html = page(&a);
+    assert!(html.contains("4 visitors with a page view"), "{html}");
+    assert!(html.contains("then phone, 1.0%"), "{html}");
+    assert!(html.contains(">99%<"), "{html}");
+    assert!(!html.contains("25%") && !html.contains(">100%<"), "{html}");
+    // Without them, the numbers shown are what the shares are made from.
+    let html = page(&of(3, 1, 4));
+    assert!(html.contains("then phone, 25%"), "{html}");
+}
+
 #[test]
 fn people_pages_carry_no_style_attribute_and_no_script() {
     let p = project();
@@ -414,6 +442,44 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
             "{html}"
         );
     }
+}
+
+/// The tile of the visitors never linked adds up the averages of the rows,
+/// and not their numbers, each rounded up to 1.
+#[test]
+fn the_visitors_never_linked_are_added_up_before_the_rounding() {
+    let row = AcquisitionRow {
+        value: "search".into(),
+        visitors: 1,
+        visitor_days: 5,
+        visitors_average: Some(0.5),
+        ..AcquisitionRow::default()
+    };
+    let (p, b, f) = (project(), Board::default(), Filters::default());
+    let rows = [row.clone(), row.clone(), row];
+    let html = render(acquisition(&p, &b, &f, &rows, "channel", false));
+    let said = "0 signups for 2 visitors never linked";
+    assert!(html.contains(said), "{html}");
+}
+
+/// The page says that people signed in anonymously are in no column, in an app
+/// that has some, even when no visitor came.
+#[test]
+fn acquisition_says_whom_it_leaves_out() {
+    let (p, b, f) = (project(), Board::default(), Filters::default());
+    let page = |visitors_average| {
+        let row = AcquisitionRow {
+            value: "search".into(),
+            users: 3,
+            visitors_average,
+            ..AcquisitionRow::default()
+        };
+        render(acquisition(&p, &b, &f, &[row], "channel", false))
+    };
+    let said = "People signed in anonymously are neither users nor visitors here";
+    let html = page(Some(0.0));
+    assert!(html.contains(said), "{html}");
+    assert!(!page(None).contains(said));
 }
 
 /// The rows come by the share that reached value: the top channel is the

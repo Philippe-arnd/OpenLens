@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use arrow::array::RecordBatch;
 use arrow::datatypes::SchemaRef;
-use datafusion::execution::FunctionRegistry;
 use datafusion::prelude::SessionContext;
 
 use crate::{QueryEngine, QueryError, offload};
@@ -151,13 +150,11 @@ pub const SAMPLE_WEIGHT: &str = "CASE WHEN strpos(properties, '\"$sample\":') > 
 /// merged one, for [`session_day_sql`] only.
 const STORED: &str = "events_with_stored_id";
 
-/// Register [`STORED`] on `ctx`, whose `events` merges people when
-/// `person_of` is there.
+/// Register [`STORED`] on `ctx`.
 async fn register_stored(ctx: &SessionContext) -> Result<(), QueryError> {
     let storage = |e: datafusion::error::DataFusionError| QueryError::Storage(e.to_string());
-    let merge = ctx.udf("person_of").is_ok();
     let view = ctx
-        .sql(&crate::view_sql(merge, Some("r.distinct_id AS stored_id")))
+        .sql(&crate::view_sql(true, Some("r.distinct_id AS stored_id")))
         .await
         .map_err(storage)?
         .into_view();
@@ -381,15 +378,19 @@ impl QueryEngine {
     ) -> Result<Vec<(&'static str, RecordBatch)>, QueryError> {
         // This engine's own limit when it is longer (`cargo xtask bench-gen`).
         let limit = self.limits.timeout.max(TABLE_LIMIT);
+        // Never on a page's behalf, and as heavy as any query (D-310).
+        let engine = self.behind_pages();
         let mut out = Vec::new();
         for (name, schema) in openlens_storage::rollup::tables() {
             if wanted.is_some_and(|w| !w.iter().any(|n| n == name)) {
                 continue;
             }
+            // One slot per table, waited for before the limit starts.
+            let _slot = engine.slot().await;
             // A page's query that runs out of memory beside it runs again.
             let _running = crate::retry::Running::start();
             let table = async {
-                let ctx = self.context(project).await?;
+                let (ctx, _) = self.context(project).await?;
                 compute(&ctx, name, &schema, day, features).await
             };
             match tokio::time::timeout(limit, table).await {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -232,7 +233,37 @@ func TestSubscription(t *testing.T) {
 	}
 }
 
-func TestSubscriptionFollowsNoRedirect(t *testing.T) {
+func TestTheSubscriptionTokenIsInNoText(t *testing.T) {
+	var auth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { auth = append(auth, r.Header.Get("authorization")) }))
+	defer srv.Close()
+	change := SubscriptionChange{Account: "acme", Amount: 1, Currency: "EUR", Status: "active"}
+	for _, token := range []string{"olt_a\nolt_b", "olt_a olt_b", "olt_é", " \n"} {
+		var told []error
+		ol, err := New(Config{Host: srv.URL, Key: "pk_t", Token: token, FlushInterval: time.Minute, OnError: func(e error) { told = append(told, e) }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ol.Subscription(context.Background(), change) || len(told) != 1 || !strings.Contains(told[0].Error(), "Config.Token") || strings.Contains(told[0].Error(), "olt_") {
+			t.Errorf("%q", told)
+		}
+		ol.Shutdown()
+	}
+	// As a secret read from a file is: with the line break at its end.
+	ol, err := New(Config{Host: srv.URL, Key: "pk_t", Token: "olt_w\n", FlushInterval: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ol.Shutdown()
+	if !ol.Subscription(context.Background(), change) || len(auth) != 1 || auth[0] != "Bearer olt_w" {
+		t.Errorf("sent %q", auth)
+	}
+	if text := fmt.Sprintf("%+v %#v", ol, ol); strings.Contains(text, "olt_w") {
+		t.Errorf("in %s", text)
+	}
+}
+
+func TestWhatIsSentFollowsNoRedirect(t *testing.T) {
 	// The same host name, where the HTTP client would keep the token.
 	var asked atomic.Int32
 	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
@@ -250,10 +281,15 @@ func TestSubscriptionFollowsNoRedirect(t *testing.T) {
 	if ol.Subscription(context.Background(), SubscriptionChange{Account: "acme", Amount: 1, Currency: "EUR", Status: "active"}) {
 		t.Fatal("a redirect is not an answer")
 	}
+	ol.Capture("u1", "a", nil)
+	ol.Flush()
+	if ol.CheckIn(context.Background(), "nightly-export", CheckInOptions{}) {
+		t.Fatal("a redirect is not an answer to a check-in")
+	}
 	if asked.Load() != 0 {
 		t.Fatal("the redirect was followed")
 	}
-	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "307") {
+	if len(errs) != 3 || !strings.Contains(errs[0].Error(), "307") {
 		t.Fatalf("reported %v", errs)
 	}
 }
@@ -292,6 +328,7 @@ func TestCaptureException(t *testing.T) {
 			}
 		}
 		mu.Unlock()
+		_, _ = w.Write([]byte(`{"accepted":1}`))
 	}))
 	defer srv.Close()
 	ol, _ := New(Config{Host: srv.URL, Key: "pk_t", FlushInterval: time.Minute})
@@ -338,5 +375,40 @@ func TestCaptureException(t *testing.T) {
 	}
 	if same >= 10 || panics != 1 {
 		t.Fatalf("repeats rate-limited (%d), panic reported once (%d)", same, panics)
+	}
+}
+
+// Somebody measured anonymously (#1236, D-331): the error names nobody, and
+// keeps its route and release.
+func TestTheErrorOfAnAnonymousPersonNamesNobody(t *testing.T) {
+	var mu sync.Mutex
+	errs := map[string]map[string]any{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b struct{ Batch []map[string]any }
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		mu.Lock()
+		defer mu.Unlock()
+		for _, e := range b.Batch {
+			errs[e["properties"].(map[string]any)["http.route"].(string)] = e
+		}
+	}))
+	defer srv.Close()
+	ol, _ := New(Config{Host: srv.URL, Key: "pk_t", Release: "v7", FlushInterval: time.Minute})
+	for route, session := range map[string]string{"/anonymous": "$anonymous", "/detailed": "s1"} {
+		h := http.Header{}
+		h.Set("X-OpenLens-Session", session)
+		ctx := RequestContext(h)
+		ctx.Route, ctx.DistinctID = route, "u7"
+		ol.CaptureException(errors.New(route), ctx)
+	}
+	ol.Shutdown()
+	mu.Lock()
+	defer mu.Unlock()
+	quiet, named := errs["/anonymous"], errs["/detailed"]
+	if quiet["distinct_id"] != ServerID || quiet["session_id"] != nil || quiet["properties"].(map[string]any)["$release"] != "v7" {
+		t.Fatalf("anonymous: %v", quiet)
+	}
+	if named["distinct_id"] != "u7" || named["session_id"] != "s1" {
+		t.Fatalf("detailed: %v", named)
 	}
 }

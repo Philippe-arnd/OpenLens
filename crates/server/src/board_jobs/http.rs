@@ -114,7 +114,10 @@ pub(crate) async fn page_start(
         }
     };
     match super::start(&state, new) {
-        Ok(id) | Err(Refused::Yours(id)) => Redirect::to(&job_url(&p.id, &id)).into_response(),
+        Ok(id) => Redirect::to(&job_url(&p.id, &id)).into_response(),
+        Err(Refused::Yours { project, id }) => {
+            Redirect::to(&job_url(&project, &id)).into_response()
+        }
         Err(Refused::Full) => crate::web::html_page(
             StatusCode::TOO_MANY_REQUESTS,
             openlens_ui::message(
@@ -282,7 +285,7 @@ pub(crate) async fn api_start(
             })),
         )
             .into_response(),
-        Err(Refused::Yours(id)) => {
+        Err(Refused::Yours { project, id }) => {
             let m = "you already have a board job queued or running: wait for it or cancel it";
             (
                 StatusCode::TOO_MANY_REQUESTS,
@@ -291,7 +294,7 @@ pub(crate) async fn api_start(
                     "message": m,
                     "error": m,
                     "job": id,
-                    "url": api_job_path(&p.id, &id),
+                    "url": api_job_path(&project, &id),
                 })),
             )
                 .into_response()

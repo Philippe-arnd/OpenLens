@@ -43,6 +43,7 @@ mod inbox;
 pub(crate) mod noted;
 mod propose;
 mod route;
+mod seen;
 pub use ask_more::{AskInput, AskMore, Asked};
 pub use inbox::{Decision, INBOX, Inbox, inbox};
 pub use propose::{Case, MAX_OPTIONS, Offer, Propose, ProposeInput, Touches};
@@ -231,6 +232,9 @@ pub struct Action {
     /// The finding: kind, subject, title, evidence, links and priority.
     #[serde(flatten)]
     pub finding: Finding,
+    /// A mark of what it says now, its proposal included: a decision sends
+    /// it back as `seen` (D-325).
+    pub mark: String,
     /// Still an open finding, or a goal missed, now.
     pub current: bool,
     /// The agent's proposal: day and note.
@@ -387,6 +391,7 @@ fn action(
     Action {
         id,
         state,
+        mark: seen::mark(&finding, proposal),
         current,
         proposed: proposal.map(|p| (p.day.clone(), p.note.clone())),
         case: proposal.map(|p| p.case.clone()).unwrap_or_default(),
@@ -584,10 +589,11 @@ struct Everything {
 }
 
 async fn everything<H: Host>(host: &H, p: &Project) -> Result<Everything, Error> {
-    // Unread, an action decided on would show as new.
+    // Unread, an action decided on would show as new, and one that shipped
+    // as one that nobody filed.
     let tracked = read(host.meta(), &p.id)?;
     let now = findings(host, p).await;
-    let tickets = tickets::load(host.meta(), &p.id);
+    let tickets = tickets::read(host.meta(), &p.id)?;
     Ok(Everything {
         all: assemble(&p.id, now.findings, &tracked, &tickets, today()),
         tracked,
@@ -612,7 +618,7 @@ fn change<H: Host>(
     a: &Action,
     edit: impl FnOnce(&mut Tracked) -> Result<(), Error>,
 ) -> Result<(Tracked, Tracked), Error> {
-    let tickets = tickets::load(host.meta(), p);
+    let tickets = tickets::read(host.meta(), p)?;
     let by_fp = tickets_by_fp(&tickets);
     let today = today();
     let edited = |json: Option<String>| -> Result<(String, (Tracked, Tracked)), Error> {
@@ -717,12 +723,17 @@ pub struct ApproveInput {
     /// What the person expects of the change (#1092, D-235).
     #[serde(default)]
     pub prediction: Option<predictions::Prediction>,
+    /// The [`Action::mark`] they read: refused when it changed since. None
+    /// approves the action as it is now.
+    #[serde(default)]
+    pub seen: Option<String>,
 }
 
 /// `actions.approve`: a person approves an action, so the agent may file
 /// its issue. OpenLens files nothing (D-166): the agent files the issue
 /// with its own tools and records its link with `tickets.record`. An
-/// action already approved or further is given back unchanged.
+/// action already approved or further is given back unchanged; one that
+/// changed since the person read it is [`Error::Invalid`] (D-325).
 pub struct Approve;
 
 impl Command for Approve {
@@ -735,6 +746,8 @@ impl Command for Approve {
         let p = project(host, &input.project).await?;
         let Everything { all, .. } = everything(host, &p).await?;
         let a = find(all, &input.id)?;
+        let read = input.seen.as_deref();
+        seen::same(read, &a.mark)?;
         let expected = predictions::ready(
             host.meta(),
             &p.id,
@@ -746,8 +759,9 @@ impl Command for Approve {
             predictions::keep(host.meta(), &p.id, expected.as_ref())?;
             return Ok(a);
         }
-        predictions::keep(host.meta(), &p.id, expected.as_ref())?;
         let (was, t) = change(host, &p.id, &a, |t| {
+            // Proposed again while the findings were read.
+            seen::same(read, &seen::mark(&a.finding, t.proposed.as_ref()))?;
             t.approved = Some(ymd(today()));
             t.dismissed = None;
             t.asked = None;
@@ -764,6 +778,8 @@ impl Command for Approve {
             today(),
         );
         learnings::journal(host, &p, &was, &out, Choice::Approved, "").await?;
+        // Last: a refused approval keeps no prediction.
+        predictions::keep(host.meta(), &p.id, expected.as_ref())?;
         Ok(out)
     }
 }
@@ -777,10 +793,14 @@ pub struct DismissInput {
     pub id: String,
     /// Why it is dismissed (required).
     pub reason: String,
+    /// The [`Action::mark`] they read, as in [`ApproveInput::seen`].
+    #[serde(default)]
+    pub seen: Option<String>,
 }
 
 /// `actions.dismiss`: a person hides an action for [`DISMISS_DAYS`] days.
-/// No reason, or no such action, is [`Error::Invalid`].
+/// No reason, no such action, or one that changed since the person read it
+/// (D-325), is [`Error::Invalid`].
 pub struct Dismiss;
 
 impl Command for Dismiss {
@@ -797,8 +817,11 @@ impl Command for Dismiss {
         let p = project(host, &input.project).await?;
         let Everything { all, .. } = everything(host, &p).await?;
         let a = find(all, &input.id)?;
+        let read = input.seen.as_deref();
+        seen::same(read, &a.mark)?;
         let today = today();
         let (was, t) = change(host, &p.id, &a, |t| {
+            seen::same(read, &seen::mark(&a.finding, t.proposed.as_ref()))?;
             t.dismissed = Some(Dismissal {
                 until: ymd(today + chrono::Duration::days(DISMISS_DAYS)),
                 reason: reason.clone(),

@@ -8,10 +8,13 @@ use openlens_event::Event;
 use openlens_query::{Limits, QueryEngine};
 use openlens_storage::{FlushPolicy, Writer};
 
+mod compacted;
+mod daily;
 mod person_day;
 mod reads;
 mod replaced;
 mod session_day;
+mod written;
 
 fn ev(project: &str, role: &str, days_ago: i64) -> Event {
     let ts = Utc::now() - Duration::days(days_ago);
@@ -572,7 +575,7 @@ async fn rollups_match_raw_queries_in_every_zone() {
             .unwrap();
         let named: Vec<(&str, _)> = batches.iter().map(|(n, b)| (*n, b.clone())).collect();
         let d = NaiveDate::parse_from_str(day, "%Y-%m-%d").unwrap();
-        let g = openlens_storage::rollup::generation();
+        let g = openlens_storage::rollup::erasures(dir.path(), "a");
         assert!(openlens_storage::rollup::write(dir.path(), "a", d, g, &named).unwrap());
     }
 
@@ -651,7 +654,7 @@ async fn rollups_match_raw_queries_in_every_zone() {
     );
 
     // Erasing someone drops the rollups, to be rebuilt without them.
-    let gone: std::collections::HashSet<String> = ["bob".to_owned()].into();
+    let gone = openlens_storage::People::from([("bob".to_owned(), i64::MAX)]);
     assert!(openlens_storage::erase(dir.path(), "a", &gone).unwrap() > 0);
     let d = NaiveDate::parse_from_str(days[0], "%Y-%m-%d").unwrap();
     assert!(!openlens_storage::rollup::has(dir.path(), "a", d).unwrap());
@@ -706,7 +709,7 @@ async fn page_rollups_match_the_raw_clicks_and_scrolls() {
         .await
         .unwrap();
     let d = NaiveDate::parse_from_str("2026-03-01", "%Y-%m-%d").unwrap();
-    let g = openlens_storage::rollup::generation();
+    let g = openlens_storage::rollup::erasures(dir.path(), "a");
     assert!(openlens_storage::rollup::write(dir.path(), "a", d, g, &batches).unwrap());
 
     let one = |sql: &'static str| {

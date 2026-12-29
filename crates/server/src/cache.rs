@@ -180,6 +180,10 @@ pub struct Caches {
     /// The last try of the scheduled backup, also kept in the store: this
     /// one holds when the store takes no write (a full disk).
     pub(crate) backup_tried: Mutex<Option<chrono::DateTime<chrono::Utc>>>,
+    /// A backup runs now.
+    pub(crate) backup_running: std::sync::atomic::AtomicBool,
+    /// What an admin asked of the S3 destination (#1227).
+    pub(crate) s3_asked: Mutex<crate::s3_asked::Asked>,
     /// Cookieless mode: visitor → (session id, last seen, Unix s).
     pub(crate) cookieless: Bounded<String, (String, i64)>,
     /// The keys of agents that sign their requests (#1094), per host of
@@ -225,6 +229,9 @@ pub struct Caches {
     /// Projects known to have a release in their events (#834): what
     /// spares ingestion a metadata read per batch.
     pub(crate) release_seen: Bounded<String, ()>,
+    /// Projects known to have anonymous people who are signed in (D-295),
+    /// for the same reason.
+    pub(crate) anonymous_users_seen: Bounded<String, ()>,
     /// The releases whose events reached the files, by a key of their
     /// project, environment and name (a day): one that is not here is new
     /// (#1199, D-266).
@@ -253,6 +260,13 @@ pub struct Caches {
     /// Held while an export's rows are in memory, until they are sent: one
     /// export at a time ([`crate::api::export_turn`]).
     pub(crate) exports: std::sync::Arc<tokio::sync::Mutex<()>>,
+    /// Held by the erasure of a person that runs: one at a time, each reads
+    /// every day of its project ([`crate::privacy`]).
+    pub(crate) erasures: std::sync::Arc<tokio::sync::Mutex<()>>,
+    /// Per project, until when (Unix seconds) everyone forgotten is known to
+    /// be out of the files, by the compaction pass. None after a start: a
+    /// backup may have been put back.
+    pub(crate) erased_until: Bounded<String, i64>,
     /// The MCP messages being answered now, at most
     /// [`crate::mcp_http::MAX_CALLS`].
     pub(crate) mcp_calls: std::sync::Arc<tokio::sync::Semaphore>,
@@ -284,6 +298,8 @@ impl Default for Caches {
             network: crate::network::Network::default(),
             disk_logged: Mutex::default(),
             backup_tried: Mutex::default(),
+            backup_running: std::sync::atomic::AtomicBool::new(false),
+            s3_asked: Mutex::default(),
             cookieless: Bounded::new(100_000, 30 * MIN),
             agent_keys: Bounded::new(256, 6 * 60 * MIN),
             agent_misses: Bounded::new(256, 5 * MIN),
@@ -302,6 +318,7 @@ impl Default for Caches {
             release_builds: Bounded::new(10_000, 60 * MIN),
             release_days_full: Bounded::new(10_000, 10 * MIN),
             release_seen: Bounded::new(10_000, 60 * MIN),
+            anonymous_users_seen: Bounded::new(10_000, 60 * MIN),
             releases_landed: Bounded::new(10_000, 24 * 60 * MIN),
             board_jobs: crate::board_jobs::BoardJobs::default(),
             otlp_series: Bounded::new(crate::otlp::SERIES_CAP, crate::otlp::SERIES_TTL),
@@ -313,6 +330,8 @@ impl Default for Caches {
             handbook: Bounded::new(1_000, 60 * MIN),
             handbook_reading: Bounded::new(1_000, 30 * MIN),
             exports: std::sync::Arc::default(),
+            erasures: std::sync::Arc::default(),
+            erased_until: Bounded::new(10_000, 24 * 60 * MIN),
             mcp_calls: std::sync::Arc::new(tokio::sync::Semaphore::new(crate::mcp_http::MAX_CALLS)),
             imported: Bounded::new(10_000, 60 * MIN),
         }
@@ -341,7 +360,9 @@ impl Caches {
         self.release_builds.remove_where(its);
         self.release_days_full.remove_where(its);
         self.release_seen.remove_where(its);
+        self.anonymous_users_seen.remove_where(its);
         self.handbook.remove_where(its);
+        self.erased_until.remove_where(its);
         self.imported.remove_where(|(p, _)| p == project);
     }
 
@@ -377,6 +398,7 @@ impl Caches {
             ("replay_rates", n(self.replay_rates.len())),
             ("release_builds", n(self.release_builds.len())),
             ("release_seen", n(self.release_seen.len())),
+            ("anonymous_users_seen", n(self.anonymous_users_seen.len())),
             ("releases_landed", n(self.releases_landed.len())),
             ("board_jobs", n(self.board_jobs.len())),
             ("otlp_series", n(self.otlp_series.len())),

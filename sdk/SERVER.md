@@ -1,6 +1,6 @@
 # Server SDKs
 
-Thin clients for events that happen on the server: a payment confirmed, an export generated, a job that finished. They are also for flags checked server-side. They have no dependencies, batch their events, and never throw into your app.
+Thin clients for events that happen on the server: a payment confirmed, an export generated, a job that finished. They are also for flags checked server-side. They have no dependencies, batch their events, and never throw into your app. Two things do: creating the client without a `host` or a `key`, and [`forget`](#forget-a-person), because you must know its outcome.
 
 | Language | Path | Install (once published) |
 | --- | --- | --- |
@@ -21,6 +21,7 @@ What each SDK covers:
 | --- | --- | --- | --- | --- | --- | --- |
 | Events, identify, flags, job check-ins | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
 | Subscriptions, for recurring revenue | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
+| Forget a person | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
 | Release read from the host's commit | ✅ | ✅ | ✅ | ✅ | ✅ | you pass it |
 | Server errors, with the session and trace | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
 | Route stats and their exemplars | ✅ | over OTLP | over OTLP | over OTLP | over OTLP | over OTLP |
@@ -48,7 +49,10 @@ ol.capture(str(user.id), "invoice_sent")
 ```
 
 ```go
-ol, _ := openlens.New(openlens.Config{Host: os.Getenv("OPENLENS_HOST"), Key: os.Getenv("OPENLENS_KEY"), Release: os.Getenv("GIT_SHA")})
+ol, err := openlens.New(openlens.Config{Host: os.Getenv("OPENLENS_HOST"), Key: os.Getenv("OPENLENS_KEY"), Release: os.Getenv("GIT_SHA")})
+if err != nil {
+	log.Fatal(err) // Host or Key is missing: there is no client to call
+}
 defer ol.Shutdown()
 ol.Capture(userID, "invoice_sent", nil)
 if ol.IsEnabled(ctx, "new-billing", userID, openlens.Traits{Role: role}) { /* … */ }
@@ -64,7 +68,9 @@ $ol = new \OpenLens\OpenLens(getenv('OPENLENS_HOST'), getenv('OPENLENS_KEY'), ['
 $ol->capture((string) $user->id, 'invoice_sent'); // sent at the end of the request
 ```
 
-**When events are sent:** every 5 seconds, and as soon as 50 are queued, from the background: `capture` and `identify` never wait for the OpenLens server. What does wait is what gives an answer (`isEnabled`, `checkIn`, `subscription`), `flush`, `shutdown` and the report of a crash. In Python and Ruby the background thread starts with the first event of each process, so a server that forks its workers (gunicorn with `--preload`, Celery, Puma) needs nothing more: each worker sends its own events, never those its parent had queued. uWSGI needs `enable-threads`.
+**Where OpenLens is not set up,** such as on a developer's machine or in your tests, create no client: without a `host` or a `key`, Node, Python, Ruby and PHP throw, and Go returns an error and no client.
+
+**When events are sent:** every 5 seconds, and as soon as 50 are queued, from the background: `capture` and `identify` never wait for the OpenLens server. What does wait is what gives an answer (`isEnabled`, `checkIn`, `subscription`, `forget`), `flush`, `shutdown` and the report of a crash. In Python and Ruby the background thread starts with the first event of each process, so a server that forks its workers (gunicorn with `--preload`, Celery, `multiprocessing`, Puma) needs nothing more to send on time: each worker sends its own events, never those its parent had queued. uWSGI needs `enable-threads`.
 
 PHP has no background thread: events are sent every 50 events and at the end of the request, by the request itself. Under PHP-FPM, the end of the request comes after the response if the app calls `fastcgi_finish_request()`.
 
@@ -72,14 +78,16 @@ PHP has no background thread: events are sent every 50 events and at the end of 
 
 - a process that is killed, and in Node and Python one stopped by a `SIGTERM` that the app does not handle: servers get one at each deployment;
 - in Node, `process.exit()` and an uncaught error;
-- in Python, `os._exit()` and a worker of `multiprocessing` that was forked;
+- in Python, `os._exit()`; a `multiprocessing.Pool` ended by `terminate()`, which the end of `with Pool()` does, unlike `close()` then `join()`; and a Celery worker process, which leaves without the hooks of Python: call `shutdown` from the signal `worker_process_shutdown`;
 - in Ruby, `exit!`.
 
 **Go sends nothing by itself at the end:** call `Shutdown` or `Flush` before `main` returns and before `os.Exit`. That holds with `FlushAt: 1` too: the event is sent from the background, and a short program ends first. In Go, an event captured after `Shutdown` waits for a `Flush`, and `OnError` is told. In a signal handler of Ruby (`trap`), `shutdown` works and `capture` does not: Ruby lets a handler take no lock, and `on_error` is told.
 
-**When OpenLens does not answer,** a call gives up after 5 seconds. The `timeout` option changes it: milliseconds in Node, seconds in Python, Ruby and PHP, a duration (`Timeout`) in Go, where it is by default that of your own `HTTPClient`, if it has one. The error goes to `onError` (`on_error` in Python and Ruby, `OnError` in Go), and a flag that could not be checked is off. An error's text never holds the query of a request, which names the user.
+**When OpenLens does not answer,** a call gives up after 5 seconds, except `forget`. The `timeout` option changes it: milliseconds in Node, seconds in Python, Ruby and PHP, a duration (`Timeout`) in Go, where it is by default that of your own `HTTPClient`, if it has one. The error goes to `onError` (`on_error` in Python and Ruby, `OnError` in Go), and a flag that could not be checked is off. An error's text never holds the query of a request, which names the user.
 
 **Events wait for the server to come back** (D-290). When a batch gets no answer, a 429 or a 5xx, its events are queued again and sent later, in order and with the same ids, so none counts twice: 5 seconds later, or in PHP after 50 more events and at the end of the request. Meanwhile at most 5,000 events are kept (1,000 in PHP); past that the oldest go, and `onError` is told how many. A batch that the server refuses for another reason is dropped, and `onError` gets the status.
+
+**`host` must be the final address of OpenLens** (D-319). What the SDK sends goes there and follows no redirect: not from `http` to `https` either. When a redirect answers, or a page that is not OpenLens's (a proxy that asks to sign in), the events wait as above, and `onError` is told once, with the address to use when the redirect gives it. Without an `onError`, the same message is in your app's log, once until OpenLens answers (in PHP, once for each request that sends events): it is the only error that the SDK writes there. Only reading a flag follows a redirect.
 
 **A burst waits for its turn:** while the server answers, up to 50,000 events may be queued, one request of at most 500 events after the other. At any time the queue holds at most 32 MB (8 MB in PHP, which sends as it goes). `shutdown` starts no request after one timeout and waits for the one that runs, so it ends within about two; the end of the program does the same. With a large queue and a slow server that may be too short: the events left are lost, and `onError` is told how many. After a large burst, call `flush` first: it sends all that is queued, as long as the server answers (in PHP it gives up after about two timeouts).
 
@@ -100,11 +108,25 @@ app.use(ol.expressErrors()); // last: reports the error, then next(err)
 ol.captureUncaught(); // optional: crashes and unhandled rejections
 ```
 
+`user` puts the person's id on the errors. It answers at once, like `label` and `route` below: what an `async` function returns is not waited for, and counts as nothing. If you measure people anonymously, it must return nothing for those who did not choose the detailed mode: see [People measured anonymously](#people-measured-anonymously).
+
 - **Route stats:** each request counts in its route template (`/api/entries/:id`, never the raw URL) and status code, in one stats window (see **Stats window** below), as one data point of OpenTelemetry's `http.server.request.duration` histogram: the semantic-convention attributes `http.request.method`, `http.route`, `http.response.status_code`, seconds, and the default explicit bounds (5 ms to 10 s). Every request counts: nothing is sampled. One that the client or the proxy gave up on counts with the time it had taken, and with the status `0` when nothing was answered yet; only an event stream (`text/event-stream`), which always ends that way, does not. Other frameworks call `ol.recordRequest({ method, route, status, ms })`.
 - **Mounted routers** (D-290): a route keeps the template of every router in front of it, never their part of the URL: with `app.use("/orgs/:org", orgs)`, the route `/entries/:id` of `orgs` is `/orgs/:org/entries/:id`, also when its error is handled outside the router. A route declared with a list of paths is named by the one that matched. Of a router mounted with a RegExp, each group is `*`, and a segment that looks like an id (a number, a UUID, a token) is `:id`. A word there cannot be told from a fixed part: put what varies in a group, or mount the router with a parameter. When `app.param` replaced a parameter with something else, such as the row it names, that router is `/*`.
 - **Routes mounted with a RegExp** (D-120): Express 5 apps mount better-auth, Auth.js or a SPA fallback that way (`app.all(/^\/api\/auth\/.*/, …)`, `app.get(/.*/, …)`). A RegExp with a literal prefix and a wildcard tail is counted as `/api/auth/*` (under a router, after the router's own template; a catch-all is `/*`); any other RegExp is `(regex)`, never its source, which can embed ids. A GET or HEAD that no route answered but a middleware served with a 2xx or 3xx and a `Content-Type`, or a 304 (`express.static`), is `(static)`. Any other request that no route answered (a middleware that ended it, a CORS preflight, a 404) is `(unmatched)`. `(static)`, `(unmatched)` and `(regex)` are shown on *Quality › Routes* and left out of a release's comparison. Either can be named with the one optional `route` function: `ol.express({ route: (req) => req.path.startsWith("/assets/") ? "/assets/*" : undefined })`. It is called only when no template was found, and what it returns becomes a key as is: return a template, never a URL with ids.
 - **Health checks are not route stats** (D-110): requests to `/health`, `/healthz`, `/health/*` (any route under `/health/`), `/api/health`, `/api/healthz`, `/livez`, `/readyz`, `/ready`, `/live`, `/ping` and `/status` (the route template, without case and with or without a trailing slash) are not counted, so the SDK sends nothing for them. The OpenLens server also drops the route stats of these routes, and of the project's own uptime health path (Settings › Alerts, unless it is `/`), from any SDK and from OTLP. A server error (`$error`) on a health route is still kept: a failing health check matters. There is no switch.
 - **Monitors' probes are not route stats** (#861): a request whose `User-Agent` starts with `OpenLens uptime probe` (OpenLens's own uptime check), `Uptime-Kuma/`, `kube-probe/`, `UptimeRobot/`, `Better Uptime`, `ELB-HealthChecker/`, `GoogleHC/`, `Pingdom`, `StatusCake` or `Coolify` (without case) is not counted, whatever its path. The user agent is only read, never stored or sent; a `$error` on such a request is still kept. Other frameworks pass `userAgent` to `recordRequest`; any other SDK or OTLP exporter that sends route stats follows the same rule. Still, **point every monitor at a health route, not at `/`**: OpenLens finds `/api/health` and the other health routes by itself (D-139), and an external monitor with an unknown user agent on `/` counts as app traffic. `verify` warns when one sessionless route holds more than half of a day's requests.
+- **Labels** (#1239, D-321): one address may serve callers that have nothing in common, such as people and API tokens, or every tool of an MCP server behind `POST /mcp`. Give each request a label, and OpenLens shows each route's requests, 5xx share, p50 and p95 per label, on *Quality › Routes*, in the routes API (`labels`) and in MCP `routes`:
+
+  ```js
+  app.use(ol.express({
+    label: (req, res) => {
+      if (res.locals.tool) return `mcp:${res.locals.tool}`; // set by the handler
+      return req.headers.authorization ? "token" : "web";
+    },
+  }));
+  ```
+
+  It is read when the response ends, so it may use what the handler found out. A label splits the numbers of a route and never adds a request to them; a request for which it returns nothing counts without one. **It must name a kind of caller or of call, never a person: no user id, no account, no free text.** It is 1 to 64 letters, digits and `-_.:/`. A label that is anything else, or that looks like an id or a secret, counts as `(other)`, and so do those past 50 different labels in one stats window. `onError` is told once, without the text; the server applies the same rule. Each label is one more small summary per route and status code: a dozen is fine, a label per customer is not. Other frameworks pass `label` to `recordRequest`. The other SDKs send no route stats, so they have no label.
 - **Exemplars:** each route stats point also carries up to two real requests, OpenTelemetry's *exemplars*: the **slowest** request of its route, status code and window, and for a 5xx code the **first** one. An exemplar holds the duration, the time, the `trace_id` (when the app's OpenTelemetry sent `traceparent`), and the session (`x-openlens-session`), and nothing else. **Never kept:** the user (the session leads to them, and is erased with them), the request body, its headers, cookies, URL or query string. The routes API and MCP `routes` return each route's `slowest` and `first_5xx` of the period with their session, so the replay opens at that time; a release whose route got slower names its slowest request in the release report. Other frameworks pass `traceId` and `sessionId` to `recordRequest`.
 - **Errors:** `ol.captureException(err, { distinctId, route })` anywhere else. A server error is grouped with the other errors and compared per release; an alert rule on `new_error` warns about a new one.
 - **Session link:** the browser SDK adds one header, `x-openlens-session`, to requests to its own origin, so a server error carries the session and its replay. An API on another origin needs `traceOrigins: ["https://api.example.com"]` in the browser config, and its CORS must allow that header. No user id travels in a header: pass `user` to `express()`.
@@ -189,16 +211,16 @@ try {
 }
 ```
 
-In a web framework, call it from the framework's own error-reporting hook (one place for every request) rather than around each call. `request_context` reads `traceparent` and `x-openlens-session` from plain headers, a Rack env or `$_SERVER`.
+In a web framework, call it from the framework's own error-reporting hook (one place for every request) rather than around each call. `request_context` reads `traceparent` and `x-openlens-session` from plain headers, a Rack env or `$_SERVER`. Pass all it returns: for somebody [measured anonymously](#people-measured-anonymously) it holds `anonymous`, and the user id is then not sent.
 
-- **What is sent:** the type and message (`exception.type`, `$message`, 500 characters), the stack trace (4000 characters), the first frame of your own code as `$source` (outside installed packages, the standard library and `vendor/`; the error's group is its message @ this file), the route template and method when given, `trace_id` when the app's OpenTelemetry sent `traceparent`, and the session. The user only when you pass `distinct_id`, otherwise `$server`.
+- **What is sent:** the type and message (`exception.type`, `$message`, 500 characters), the stack trace (4000 characters), the first frame of your own code as `$source` (outside installed packages, the standard library and `vendor/`; the error's group is its message @ this file), the route template and method when given, `trace_id` when the app's OpenTelemetry sent `traceparent`, and the session. The user only when you pass `distinct_id`, otherwise `$server`: [People measured anonymously](#people-measured-anonymously) says when not to pass it.
 - **Never in the way:** the call never raises or panics. The same exception object is reported once, also when it is thrown again and ends the process (Go errors are values: each call counts), and one message at most 5 times a minute.
 - **Crashes:** Python's own report, Ruby's exit status and PHP's fatal error are kept: OpenLens reports, sends at once, then lets the process fail as it would have. `CapturePanic` panics again with the same value, so `net/http`'s own recovery still answers 500.
 - **Route:** pass the template (`/entries/{id}`, `/entries/:id`), never the raw URL: a URL can carry ids and tokens.
 
 ## Subscriptions
 
-For an app that sells subscriptions (#1102). Call it from your billing webhooks each time a subscription starts, changes or ends, and OpenLens shows recurring revenue month by month. It needs an **API token** with the `write` scope, best limited to the project (Settings → API tokens). The project key is public, so it cannot write revenue. Keep the token on the server, and give the server's final address as `host`: the token does not follow a redirect to another host.
+For an app that sells subscriptions (#1102). Call it from your billing webhooks each time a subscription starts, changes or ends, and OpenLens shows recurring revenue month by month. It needs an **API token** with the `write` scope, best limited to the project (Settings → API tokens). The project key is public, so it cannot write revenue. Keep the token on the server, and give the server's final address as `host`: the token follows no redirect.
 
 ```js
 const ol = new OpenLens({ host, key, token: process.env.OPENLENS_BILLING_TOKEN, project: "shop" });
@@ -230,6 +252,87 @@ $ol->subscription(['account' => 'acme', 'plan' => 'pro', 'amount' => 49.9, 'curr
 - **Never a card, an address or a name:** any other field refuses the call.
 - **Environment:** the client's own, so a test environment stays out of production's numbers.
 - **Never in the way:** sent at once, false on any error, never throws. Sending the same state twice adds nothing, so a webhook can be retried.
+
+## People measured anonymously
+
+An app can measure everybody anonymously, and in detail only the people who choose it: that is the [`mode` of the browser SDK](js/README.md#anonymous-or-detailed) (D-295). **The server SDKs do not know who chose what.** They send the user's id each time you give it to them, whatever the mode in the browser, but for one case below. So your app must hold it back: for a person who did not choose the detailed mode, `user` returns nothing, and `distinct_id` is not given.
+
+```js
+// `detailedMeasurement` is the choice that your app keeps with the account.
+const measured = (user) => (user?.detailedMeasurement ? user.id : undefined);
+
+app.use(ol.express({ user: (req) => measured(req.user) })); // read by expressErrors()
+ol.captureException(err, { distinctId: measured(user), route: "/api/entries/:id" });
+if (measured(user)) ol.capture(user.id, "invoice_sent");
+```
+
+```python
+measured = user.id if user.detailed_measurement else None
+ol.capture_exception(e, distinct_id=measured, route="/entries/<id>")
+if measured:
+    ol.capture(measured, "invoice_sent")
+```
+
+Same rule in Go (leave `DistinctID` empty), Ruby (`distinct_id: nil`) and PHP (`'distinctId' => null`).
+
+- **The one case is an error of a request that the browser SDK marked** (D-331): in the anonymous mode it sends `x-openlens-session: $anonymous` instead of a session, and the error then names nobody, whatever `user` or `distinct_id` says. This is a safety net, not the rule: a page load and a form carry no header, and there is none on a page where the browser SDK never started to measure (Do Not Track, Global Privacy Control, `consent: "denied"`, `autocapture: false`).
+- **An error without a user still counts,** with its route, its release and its trace, under `$server`.
+- **`capture`, `feature`, `aiOutcome` and `identify` always name someone.** Do not call them for a person who is measured anonymously: the browser SDK measures what they do. Never give another id in place of theirs, such as a hash of it: it would follow them from one day to the next just as well.
+- **Route stats, runtime health and outgoing calls name nobody,** in both modes.
+
+## Forget a person
+
+For an app that must erase what it knows about someone (D-300, D-320). It needs an API token of its own, with the `erase` scope and this one project (Settings → API tokens): it erases people of that project and can do nothing else. Keep it on the server. It is not the key, which is public, nor the `token` of the subscriptions. The OpenLens server must be 0.20 or later: an older one makes no such token, and the call fails.
+
+```js
+const ol = new OpenLens({ host, key, eraseToken: process.env.OPENLENS_ERASE_TOKEN, project: "shop" });
+await ol.forget(user.id);             // they close their account
+await ol.forget(user.id, "withdraw"); // they take back the detailed measurement
+```
+
+```python
+ol = OpenLens(host=host, key=key, erase_token=os.environ["OPENLENS_ERASE_TOKEN"], project="shop")
+ol.forget(user.id)  # or ol.forget(user.id, "withdraw")
+```
+
+```go
+ol, _ := openlens.New(openlens.Config{Host: host, Key: key, EraseToken: os.Getenv("OPENLENS_ERASE_TOKEN"), Project: "shop"})
+err := ol.Forget(ctx, userID, openlens.Leave) // or openlens.Withdraw
+```
+
+```ruby
+OL = OpenLens::Client.new(host: host, key: key, erase_token: ENV["OPENLENS_ERASE_TOKEN"], project: "shop")
+OL.forget(user.id) # or OL.forget(user.id, "withdraw")
+```
+
+```php
+$ol = new \OpenLens\OpenLens($host, $key, ['eraseToken' => getenv('OPENLENS_ERASE_TOKEN'), 'project' => 'shop']);
+$ol->forget((string) $user->id); // or $ol->forget((string) $user->id, 'withdraw')
+```
+
+The id is the one you give to `identify` and `capture`. The two reasons do not erase the same thing (D-301):
+
+- **`leave`**, the default: the person closes their account. Their events, their profile, their recordings and the rest of [this list](../docs/privacy.md#rights-of-the-people-you-measure) go, and whatever this id sends later is dropped, for ever. What your team wrote about them, such as a ticket, stays: it is yours to check.
+- **`withdraw`**: the person takes back the detailed measurement, and may accept it again later. What they did up to the call goes; what they do after it is kept. **Change the mode first,** in the browser (`openlens.setMode("anonymous")`) and [on your server](#people-measured-anonymously), then call: otherwise both go on sending what they no longer want.
+
+**It returns only when it is done, and throws otherwise.** Nothing goes to `onError`. When OpenLens is busy, away or not finished (no answer, 429, 5xx), the SDK sends the same call again for up to 5 minutes, and waits as long as OpenLens asks. After that, or at once for a mistake such as a wrong token, it throws a `ForgetError` (in Go, it returns one) with:
+
+- `status`: the HTTP status, 0 without an answer;
+- `retryable`: true when the same call may work later. False means a mistake to repair in the settings or in the call.
+
+An error means that the person is **not known to be erased**. So call it from a job that is stored and can run again, not from the request where the person clicks, and tell someone when it keeps failing:
+
+```js
+async function forgetJob({ userId, reason }) {
+  if (reason === "withdraw" && (await choseDetailedAgain(userId))) return; // see below
+  await ol.forget(userId, reason); // throws: the queue runs the job again later
+}
+```
+
+- **Stop once the person accepts again.** A call with `withdraw` erases up to its own moment. A retry that comes after they accepted again would erase what they did since: check their choice before each run of the job.
+- **Any call can be sent again.** The answer is the same for someone erased before, or never seen.
+- **The person's id is in the address of this call.** The SDK writes it nowhere, nor the token: not in its errors, nor in the outgoing calls that Node counts. What else sees the requests of your server may write it, such as its tracing (OpenTelemetry records the address of outgoing calls) or a proxy's log: leave OpenLens's address out of those. On PHP 8.1, the stack of a `ForgetError` shows the first 15 characters of the id, unless `zend.exception_ignore_args` is on, as in PHP's own `php.ini-production`.
+- **Java, or no SDK:** `DELETE /api/projects/{project}/people/{id}/forget?reason=leave` with `Authorization: Bearer <token>` and the id percent-encoded, `/` included. Only a 200 with `{"done":true}` means that it is done. Wait at least 2 minutes for the answer, and send the same call again after a 429, a 5xx or no answer.
 
 ## Job check-ins
 
@@ -495,6 +598,6 @@ class OpenLensErrors {
 }
 ```
 
-- **Fields:** the same as the other server SDKs (see [Server errors in Python, Go, Ruby and PHP](#server-errors-in-python-go-ruby-and-php)): `$kind: "server"`, `$message`, `$stack`, `$source` (the first frame of your own code, as `File.java:line:0`; the error's group is its message @ this file), `exception.type`, `http.route`, `http.request.method`, `trace_id`, and the event's `session_id`. Send the user's id instead of `$server` when you have it.
+- **Fields:** the same as the other server SDKs (see [Server errors in Python, Go, Ruby and PHP](#server-errors-in-python-go-ruby-and-php)): `$kind: "server"`, `$message`, `$stack`, `$source` (the first frame of your own code, as `File.java:line:0`; the error's group is its message @ this file), `exception.type`, `http.route`, `http.request.method`, `trace_id`, and the event's `session_id`. Send the user's id instead of `$server` when you have it, never for somebody measured anonymously (their requests say `x-openlens-session: $anonymous`).
 - **What it does not do:** the SDKs send one message at most 5 times a minute; this snippet sends every error, and each counts against the capture rate limits. Exceptions outside a request (a scheduled task, a thread) are not seen: report them from your scheduler's error handler or `Thread.setDefaultUncaughtExceptionHandler` with the same payload.
 - **Other frameworks:** build the same payload in the framework's own error hook (a JAX-RS `ExceptionMapper` in Quarkus, an `ExceptionHandler` in Micronaut), with the route template it gives.

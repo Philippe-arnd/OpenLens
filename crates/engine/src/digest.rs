@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 use openlens_featuremap::{Feature, FeatureMap};
-use openlens_query::QueryEngine;
+use openlens_query::{Daily, QueryEngine};
 use serde::Serialize;
 
 use crate::inforce::MapAt;
 
 use crate::keylist::among;
-use crate::{ERROR_COUNT, Filters, NOT_SERVER, Result, USER, int, source, text};
+use crate::{ERROR_COUNT, Filters, NOT_SERVER, Result, Span, USER, int, population, source, text};
 
 /// One number, this week and last week.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -45,6 +45,53 @@ impl Delta {
     }
 }
 
+/// A number of people, this week and last week.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PeopleDelta {
+    /// Last 7 days.
+    pub now: i64,
+    /// The 7 days before.
+    pub before: i64,
+    /// The relative change, with anonymous users only: `now` and `before` are
+    /// then averages rounded to whole people, and it is made before that
+    /// (D-322).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<f64>,
+    /// The average that `now` rounds, with anonymous users only: what a sum
+    /// over several projects adds up.
+    #[serde(skip)]
+    pub average: Option<f64>,
+}
+
+impl PeopleDelta {
+    /// `now` and `before` people counted by `daily`, over the last week and
+    /// the one before.
+    fn of(daily: Daily, now: i64, before: i64) -> Self {
+        let (this, last) = (week(0), week(1));
+        Self {
+            now: this.mean(daily, now),
+            before: last.mean(daily, before),
+            change: population::change(daily, (this, now), (last, before)),
+            average: daily.on().then(|| this.average(daily, now)),
+        }
+    }
+
+    /// Relative change, or `None` when last week was 0.
+    #[must_use]
+    pub fn change(&self) -> Option<f64> {
+        let (now, before) = (self.now, self.before);
+        self.change.or_else(|| Delta { now, before }.change())
+    }
+}
+
+/// The 7 days that ended `n` weeks ago.
+fn week(n: i64) -> Span {
+    Span {
+        start: (n + 1) * 7 * 86_400,
+        end: n * 7 * 86_400,
+    }
+}
+
 /// The digest of one project.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Digest {
@@ -52,13 +99,18 @@ pub struct Digest {
     /// None when there is none, or when they could not be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decisions: Option<crate::digest_week::DecisionsWeek>,
+    /// Whom its numbers of people stand for, when some users are measured
+    /// anonymously (D-322): `users` and `visitors` are then those of an
+    /// average day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub population: Option<crate::population::Population>,
     /// Active users: the people identified, as on the board (#950,
     /// D-150), unless the project never identified anyone.
-    pub users: Delta,
+    pub users: PeopleDelta,
     /// Visitors: everyone who came, logged in or not (#950, D-150). Users
     /// are the identified ones among them; robots and the team are in
     /// neither.
-    pub visitors: Delta,
+    pub visitors: PeopleDelta,
     /// Sessions.
     pub sessions: Delta,
     /// Error events.
@@ -318,11 +370,13 @@ pub fn release_week(
     r: &crate::releases::Releases,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<crate::digest_week::ReleasesWeek> {
-    crate::digest_week::releases_week(
-        week_releases(r, now)
-            .into_iter()
-            .map(|x| (x.release.as_str(), x.verdict.as_deref())),
-    )
+    crate::digest_week::releases_week(week_releases(r, now).into_iter().map(|x| {
+        let found = x.finding.as_ref();
+        (
+            x.release.as_str(),
+            found.map(|f| f.latest.said.conclusion.as_str()),
+        )
+    }))
 }
 
 /// Compute the digest (production environment, all roles).
@@ -338,20 +392,26 @@ pub async fn digest(
     let now = "timestamp >= now() - INTERVAL '7 days'";
     // Users are people (#950, D-150): the board's rule, in a query of
     // their own.
+    // People of the week; with anonymous users each one once a day, and the
+    // average is made from the sum (D-322).
+    let people = |only: &str| {
+        format!("count(DISTINCT CASE WHEN {only} THEN on_day(distinct_id, timestamp) END)")
+    };
     let users_sql = format!(
-        "SELECT count(DISTINCT CASE WHEN {now} THEN distinct_id END) AS u1, \
-                count(DISTINCT CASE WHEN NOT ({now}) THEN distinct_id END) AS u0 \
-         FROM {src} WHERE {w} AND {USER}"
+        "SELECT {} AS u1, {} AS u0 FROM {src} WHERE {w} AND {USER}",
+        people(now),
+        people(&format!("NOT ({now})")),
     );
     let sql = format!(
-        "SELECT count(DISTINCT CASE WHEN {now} AND {NOT_SERVER} THEN distinct_id END) AS v1, \
-                count(DISTINCT CASE WHEN NOT ({now}) AND {NOT_SERVER} THEN distinct_id END) AS v0, \
+        "SELECT {v1} AS v1, {v0} AS v0, \
                 count(DISTINCT CASE WHEN {now} THEN session_id END) AS s1, \
                 count(DISTINCT CASE WHEN NOT ({now}) THEN session_id END) AS s0, \
                 sum(CASE WHEN {now} THEN {ERROR_COUNT} ELSE 0 END) AS e1, \
                 sum(CASE WHEN NOT ({now}) THEN {ERROR_COUNT} ELSE 0 END) AS e0, \
                 sum(CASE WHEN {now} AND event = '$request_failed' THEN 1 ELSE 0 END) AS f1 \
-         FROM {src} WHERE {w}"
+         FROM {src} WHERE {w}",
+        v1 = people(&format!("{now} AND {NOT_SERVER}")),
+        v0 = people(&format!("NOT ({now}) AND {NOT_SERVER}")),
     );
     let successes: Vec<(String, String)> = map
         .map(|(m, _)| {
@@ -390,12 +450,7 @@ pub async fn digest(
     // still goes out.
     let vitals = async {
         let now_sql = crate::vitals::p75_sql(&src, &f.clause(7)?);
-        let week_before = crate::Span {
-            start: 14 * 86_400,
-            end: 7 * 86_400,
-        };
-        let before_sql =
-            crate::vitals::p75_sql(&src, &f.clause_span(week_before, chrono::Utc::now())?);
+        let before_sql = crate::vitals::p75_sql(&src, &f.clause_span(week(1), Utc::now())?);
         let (v1, v0) = futures::try_join!(q.sql(project, &now_sql), q.sql(project, &before_sql))?;
         Ok::<_, crate::EngineError>(crate::digest_week::vital_changes(
             &p75s(&v1.rows[..]),
@@ -407,21 +462,17 @@ pub async fn digest(
         vitals
     );
     let (totals, users) = core?;
+    let daily = q.daily(project).await?;
     let mut d = Digest {
+        population: crate::population::of(q, project, &f.environment).await,
         vitals: vitals.unwrap_or_default(),
         ..Digest::default()
     };
     if let Some(r) = users.rows.first() {
-        d.users = Delta {
-            now: int(r, "u1"),
-            before: int(r, "u0"),
-        };
+        d.users = PeopleDelta::of(daily, int(r, "u1"), int(r, "u0"));
     }
     if let Some(r) = totals.rows.first() {
-        d.visitors = Delta {
-            now: int(r, "v1"),
-            before: int(r, "v0"),
-        };
+        d.visitors = PeopleDelta::of(daily.of_all(), int(r, "v1"), int(r, "v0"));
         d.sessions = Delta {
             now: int(r, "s1"),
             before: int(r, "s0"),
@@ -450,25 +501,28 @@ pub async fn digest(
     }
     // How people feel (#1118): the board's own read, over the last 7 days
     // and the 7 before, as every number of the digest.
-    let week = |n: i64| crate::Span {
-        start: (n + 1) * 7 * 86_400,
-        end: n * 7 * 86_400,
-    };
     let spans = (week(0), week(1));
     d.mood = crate::mood_score::read(q, project, &src, &f, spans, Utc::now()).await?;
     Ok(d)
 }
 
 fn trend(d: &Delta) -> String {
-    match d.change() {
+    trend_of(d.change(), d.now, d.before)
+}
+
+fn people_trend(d: &PeopleDelta) -> String {
+    trend_of(d.change(), d.now, d.before)
+}
+
+fn trend_of(change: Option<f64>, now: i64, before: i64) -> String {
+    match change {
         Some(c) if c.abs() < 0.005 => "→ same as last week".into(),
         Some(c) => format!(
-            "{} {:+.0}% vs last week ({})",
+            "{} {:+.0}% vs last week ({before})",
             if c > 0.0 { "↗" } else { "↘" },
-            c * 100.0,
-            d.before
+            c * 100.0
         ),
-        None if d.now > 0 => "new this week".into(),
+        None if now > 0 => "new this week".into(),
         None => "—".into(),
     }
 }
@@ -580,15 +634,16 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
             c.on, c.to
         ));
     }
+    let a_day = if d.population.is_some() { " a day" } else { "" };
     s.push_str(&format!(
-        "- **Active users:** {} {}\n",
+        "- **Active users{a_day}:** {} {}\n",
         d.users.now,
-        trend(&d.users)
+        people_trend(&d.users)
     ));
     s.push_str(&format!(
-        "- **All visitors:** {} {}\n",
+        "- **All visitors{a_day}:** {} {}\n",
         d.visitors.now,
-        trend(&d.visitors)
+        people_trend(&d.visitors)
     ));
     s.push_str(&format!(
         "- **Sessions:** {} {}\n",
@@ -601,6 +656,9 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
         trend(&d.errors),
         failed_requests(d)
     ));
+    if let Some(b) = &d.population {
+        s.push_str(&format!("\n{}\n", b.note));
+    }
     if !d.tasks.is_empty() {
         s.push_str("\n## Completed tasks\n\n");
         for (k, t) in &d.tasks {

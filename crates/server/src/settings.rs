@@ -261,12 +261,21 @@ async fn page_at(
     };
     let detected = crate::icon::detected_origin(&state, &p.id).await;
     let counts = openlens_engine::reads::day_counts(&state.query, &p.id).await;
-    let checks = [
-        (
-            "Events",
-            counts.events,
-            "add the script tag or an SDK to the app",
-        ),
+    let mut checks = vec![(
+        "Events",
+        counts.events,
+        "add the script tag or an SDK to the app",
+    )];
+    // Nobody is named on purpose there (#1236, D-332): a 0 is no gap.
+    let anonymous = counts.anonymous > 0;
+    if anonymous {
+        checks.push((
+            "Events of people signed in, measured anonymously",
+            counts.anonymous,
+            "",
+        ));
+    }
+    let people = [
         (
             "Logins (identify)",
             counts.identified,
@@ -277,12 +286,13 @@ async fn page_at(
             counts.with_role,
             "pass the user's role to identify",
         ),
-        (
-            "Releases",
-            counts.releases,
-            "set data-release (or release) to the app's version",
-        ),
     ];
+    checks.extend(people.into_iter().filter(|(_, n, _)| !anonymous || *n > 0));
+    checks.push((
+        "Releases",
+        counts.releases,
+        "set data-release (or release) to the app's version",
+    ));
     // The latest releases, suggested on the share-link form (#403).
     let releases: Vec<String> = openlens_engine::filter_options(
         &state.query,
@@ -370,7 +380,11 @@ async fn page_at(
     };
     let a = match alerts::GetSettings::run(&state, &Caller::default(), project_input(&p.id)).await {
         Ok(a) => a,
-        Err(e) => return unread(&e),
+        Err(e) => {
+            let title = "The settings could not be read now";
+            let page = (StatusCode::SERVICE_UNAVAILABLE, title);
+            return crate::documents::failed_page(&state, &p.id, page, &e);
+        }
     };
     let channels = if tab == openlens_ui::SettingsTab::Alerts {
         // `?confirm=remove&item=<id>`: a channel's removal dialog (#681).
@@ -764,8 +778,12 @@ pub(crate) async fn alerts(
         project: id.clone(),
         settings: a,
     };
+    let half = f.quiet_start.trim().is_empty() != f.quiet_end.trim().is_empty();
     let done = match f.other.keys().find_map(|k| alerts::replaced(k)) {
         Some(why) => Err(Error::Invalid(why)),
+        None if half => Err(Error::Invalid(
+            "quiet hours need a start and an end, or neither".into(),
+        )),
         None => alerts::SetSettings::run(&state, &Caller::default(), input).await,
     };
     match done {

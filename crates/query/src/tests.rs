@@ -274,3 +274,35 @@ async fn a_query_nobody_waits_for_stops() {
         "the query task was dropped, not left running"
     );
 }
+
+/// A query too big for its memory writes rows in files. They are in the data
+/// directory, where the next start deletes the ones a crash left (#1227).
+#[test]
+fn the_temporary_files_of_queries_do_not_outlive_a_crash() {
+    let dir = tempfile::tempdir().unwrap();
+    let place = dir.path().join(SPILLED);
+    let left = place.join("datafusion-1").join("rows");
+    std::fs::create_dir_all(left.parent().unwrap()).unwrap();
+    std::fs::write(&left, "someone's").unwrap();
+    delete_spilled(dir.path());
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    assert!(!left.exists());
+    let disk = &q.runtime.as_ref().unwrap().disk_manager;
+    let now = disk.temp_dir_paths();
+    assert!(!now.is_empty() && now.iter().all(|p| p.starts_with(&place)));
+    // They leave room on that disk for the events.
+    assert_eq!(disk.max_temp_directory_size(), SPILLED_AT_MOST);
+}
+
+/// An export has an engine of its own on the data of the server (#1227): the
+/// queries of the server go on writing in their files.
+#[test]
+fn another_engine_leaves_the_temporary_files_of_the_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let disk = &q.runtime.as_ref().unwrap().disk_manager;
+    let running = disk.create_tmp_file("a query").unwrap();
+    drop(QueryEngine::new(dir.path(), Limits::default()));
+    assert!(running.path().is_some_and(Path::exists));
+    assert!(disk.create_tmp_file("the next one").is_ok());
+}

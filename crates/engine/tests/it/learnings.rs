@@ -24,6 +24,7 @@ async fn dismiss(h: &Shop, p: &Project, id: &str, reason: &str) {
         project: p.id.clone(),
         id: id.into(),
         reason: reason.into(),
+        seen: None,
     };
     actions::Dismiss::run(h, &Caller::default(), input)
         .await
@@ -36,6 +37,7 @@ fn approve(p: &Project, id: &str, prediction: Option<Prediction>) -> ApproveInpu
         id: id.into(),
         host: String::new(),
         prediction,
+        seen: None,
     }
 }
 

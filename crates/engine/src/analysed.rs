@@ -277,9 +277,11 @@ impl Board {
     /// the one on the newest release and those on the tickets in flight
     /// included; and, as in a shared digest, the accounts counted, never
     /// named, the frictions without the element, and no page of the app
-    /// (D-281).
+    /// (D-281). When fewer than 3 people are measured in detail, nothing
+    /// that comes from them alone either ([`crate::population`]).
     pub fn share_findings(&mut self) {
         self.analysed.for_share();
+        self.share_people();
         for t in &mut self.in_flight.tickets {
             if let Stage::Measured { evidence, by, .. } = &mut t.stage {
                 evidence.clear();
@@ -298,11 +300,9 @@ impl Board {
             v.pages.clear();
         }
         if let Some(LatestRelease::Compared(r)) = &mut self.latest_release
-            && let Some(mut f) = r.finding.clone()
+            && let Some(f) = &mut r.finding
         {
-            redact(&mut f);
-            r.set_finding(Some(f));
-            r.reasons.clear();
+            redact(f);
         }
     }
 }

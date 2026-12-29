@@ -5,7 +5,7 @@
 //!
 //! Layer: L1 (see `docs/architecture.md`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -62,6 +62,7 @@ pub struct Person {
 }
 
 mod access;
+pub use access::ERASE;
 /// Alert channels and their delivery log (#800, D-128).
 pub mod alert_channels;
 pub use alert_channels::{AlertChannel, AlertDelivery};
@@ -71,9 +72,12 @@ pub mod alert_rules;
 pub mod announcements;
 mod collab;
 mod config;
+mod copies;
+pub use copies::copy_store;
 /// Findings: recorded conclusions, every version kept (#1144, D-209).
 pub mod findings;
 mod forget;
+pub use forget::{FOR_EVER, Forgotten};
 mod identity;
 /// Decisions and predictions kept as product memory (#1092, D-235).
 pub mod product_memory;
@@ -135,7 +139,7 @@ pub struct Meta {
     next_reader: std::sync::atomic::AtomicUsize,
     /// Per project, the people forgotten (#295): capture checks every event
     /// against it, so it is read once and kept until the next `forget`.
-    forgotten: Mutex<HashMap<String, Arc<HashSet<String>>>>,
+    forgotten: Mutex<HashMap<String, Arc<Forgotten>>>,
     /// Bumped by every forget, so a set read before it is not cached after
     /// it (review of v0.3.0).
     forgotten_gen: std::sync::atomic::AtomicU64,
@@ -268,6 +272,7 @@ CREATE TABLE IF NOT EXISTS forgotten (
   project TEXT NOT NULL,
   distinct_id TEXT NOT NULL,
   at INTEGER NOT NULL,
+  until INTEGER,
   PRIMARY KEY (project, distinct_id)
 );
 CREATE TABLE IF NOT EXISTS audit (
@@ -492,6 +497,14 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
              CREATE INDEX IF NOT EXISTS api_tokens_owner ON api_tokens (owner);",
         )?;
     }
+    // D-301: the moment of a withdrawal, in microseconds since the Unix
+    // epoch (UTC); `NULL` for someone who left, forgotten for ever.
+    let has_until: bool = c
+        .prepare("SELECT 1 FROM pragma_table_info('forgotten') WHERE name = 'until'")?
+        .exists([])?;
+    if !has_until {
+        c.execute_batch("ALTER TABLE forgotten ADD COLUMN until INTEGER")?;
+    }
     allow_maintainer_role(c)
 }
 
@@ -703,7 +716,7 @@ fn token(len: usize) -> String {
 pub struct ApiToken {
     /// Stable id, used to revoke it.
     pub id: String,
-    /// `read`, `write` or `admin`.
+    /// `read`, `write`, `admin` or [`ERASE`].
     pub scope: String,
     /// The projects it may reach; `None`: every project.
     pub projects: Option<Vec<String>>,
@@ -801,7 +814,7 @@ impl Meta {
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
-        conn.execute_batch(subscriptions::SCHEMA)?;
+        subscriptions::migrate(&conn)?;
         alert_channels::migrate(&conn)?;
         alert_rules::migrate(&conn)?;
         let readers = (0..READERS)
@@ -821,16 +834,6 @@ impl Meta {
             next_reader: Default::default(),
             forgotten: Mutex::default(),
             forgotten_gen: std::sync::atomic::AtomicU64::new(0),
-        })
-    }
-
-    /// Write a consistent copy of the store to `dest` (which must not
-    /// exist), safe while the server is running (`VACUUM INTO`).
-    pub fn backup_to(&self, dest: &Path) -> Result<()> {
-        let dest = dest.to_string_lossy().into_owned();
-        self.with(|c| {
-            c.execute("VACUUM INTO ?1", [dest])?;
-            Ok(())
         })
     }
 
@@ -856,7 +859,7 @@ impl Meta {
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
-        conn.execute_batch(subscriptions::SCHEMA)?;
+        subscriptions::migrate(&conn)?;
         alert_channels::migrate(&conn)?;
         alert_rules::migrate(&conn)?;
         Ok(Self {

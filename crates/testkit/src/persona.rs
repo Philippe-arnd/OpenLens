@@ -23,13 +23,17 @@
 //!   10-minute window and `$runtime_stats` every 10 minutes, with a
 //!   process start at every release (every 15 days).
 //!
+//! - With [`Persona::anonymous`], a share of the people is measured
+//!   anonymously (D-295): the same activity under another id every day, with
+//!   no `$identify`, role or plan.
+//!
 //! Deterministic: unit `k` (a known user, a visitor, or a server day) is
 //! the same whatever the order units are generated in, so a run can be
 //! written in pieces. The matching feature map is the realistic profile's
 //! ([`super::realistic_feature_map`]): same 24 features, same roles.
 
 use chrono::{DateTime, Duration, NaiveTime, Utc};
-use openlens_event::Event;
+use openlens_event::{Event, daily_id};
 
 use super::Rng;
 use super::realistic::{FEATURES, OTHER_PATHS, RAW_ROLES, VITALS};
@@ -82,6 +86,8 @@ const SERVER: u16 = 3;
 #[derive(Debug, Clone, Copy)]
 pub struct Persona {
     known: u64,
+    /// Percent of the known users and of the visitors.
+    anonymous: u64,
 }
 
 impl Persona {
@@ -89,6 +95,7 @@ impl Persona {
     pub fn full() -> Self {
         Self {
             known: PERSONA_KNOWN_USERS,
+            anonymous: 0,
         }
     }
 
@@ -99,7 +106,22 @@ impl Persona {
             / u128::from(PERSONA_NOMINAL_EVENTS);
         Self {
             known: u64::try_from(known).unwrap_or(u64::MAX).max(3),
+            anonymous: 0,
         }
+    }
+
+    /// This app with `percent` of its people measured anonymously.
+    #[must_use]
+    pub fn anonymous(self, percent: u64) -> Self {
+        Self {
+            anonymous: percent.min(100),
+            ..self
+        }
+    }
+
+    /// Is person or visitor `index` measured anonymously?
+    fn is_anonymous(&self, index: u64) -> bool {
+        index % 100 < self.anonymous
     }
 
     /// Known users (`u0`, `u1`, …).
@@ -139,7 +161,7 @@ impl Persona {
         let mut out = if k < self.known {
             self.known_user(project, k, now)
         } else if k < self.known + self.visitors() {
-            visitor(project, k - self.known, now)
+            self.visitor(project, k - self.known, now)
         } else {
             self.server_day(project, k - self.known - self.visitors(), now)
         };
@@ -161,6 +183,7 @@ impl Persona {
             String::new()
         };
         let first = first_day(now);
+        let anonymous = self.is_anonymous(index);
         let mut out = Out::new(project, KNOWN, index);
         let mut seen = false;
         for day in 0..DAYS {
@@ -171,22 +194,33 @@ impl Persona {
             let sessions: u32 = if rng.chance(0.3) { 2 } else { 1 };
             let mut left = rng.poisson(BASE_MEAN).max(sessions);
             let release = format!("v{}", 1 + day / 15);
+            let hash = anonymous.then(|| daily_hash(index, day));
+            let id = match &hash {
+                Some(hash) => format!("{}{hash}", daily_id::USER),
+                None => user.clone(),
+            };
             for s in 0..sessions {
                 let count = if s + 1 == sessions { left } else { left / 2 };
                 left -= count;
                 let mut at = first + Duration::days(day) + Duration::seconds(rng.range(0, 80_000));
-                let session = format!("{user}-d{day}-s{s}");
+                let session = match &hash {
+                    Some(hash) => format!("cks_{hash}{s}"),
+                    None => format!("{user}-d{day}-s{s}"),
+                };
                 let who = Actor {
-                    id: &user,
+                    id: &id,
                     session: Some(&session),
-                    role: Some(role),
-                    plan: Some(plan),
+                    role: (!anonymous).then_some(role),
+                    plan: (!anonymous).then_some(plan),
                     release: &release,
                 };
                 if s == 0 {
                     // The first visit of a signup was anonymous, on the
                     // landing page, a quarter of an hour before.
-                    let anon = format!("anon-{user}");
+                    let anon = match &hash {
+                        Some(hash) => format!("{}{hash}", daily_id::VISITOR),
+                        None => format!("anon-{user}"),
+                    };
                     let props = if seen || !index.is_multiple_of(3) {
                         "{}".to_owned()
                     } else {
@@ -203,8 +237,10 @@ impl Persona {
                     };
                     seen = true;
                     // At most one `$identify` a user-day (D-107).
-                    let path = Some("/".to_owned());
-                    out.push(&who, at, "$identify".into(), None, path, props);
+                    if !anonymous {
+                        let path = Some("/".to_owned());
+                        out.push(&who, at, "$identify".into(), None, path, props);
+                    }
                 }
                 let feat = 1 + rng.next() % FEATURES;
                 for e in 0..count {
@@ -222,6 +258,32 @@ impl Persona {
                 }
             }
         }
+        out.events
+    }
+
+    /// A visitor who never signs up: one visit to the landing page.
+    fn visitor(&self, project: &str, index: u64, now: DateTime<Utc>) -> Vec<Event> {
+        let mut rng = seeded(index, 0x0a11_0706_5ee5_0f0f);
+        let day = rng.range(0, DAYS);
+        // Another number than any known user's: two people, two hashes.
+        let id = if self.is_anonymous(index) {
+            let hash = daily_hash(u64::MAX - index, day);
+            format!("{}{hash}", daily_id::VISITOR)
+        } else {
+            format!("anon-v{index}")
+        };
+        let at = first_day(now) + Duration::days(day) + Duration::seconds(rng.range(0, 80_000));
+        let session = format!("{id}-s");
+        let release = format!("v{}", 1 + day / 15);
+        let who = Actor {
+            id: &id,
+            session: Some(&session),
+            role: None,
+            plan: None,
+            release: &release,
+        };
+        let mut out = Out::new(project, VISITOR, index);
+        landing_visit(&mut out, &mut rng, &who, at);
         out.events
     }
 
@@ -277,26 +339,6 @@ impl Persona {
         }
         out.events
     }
-}
-
-/// A visitor who never signs up: one visit to the landing page.
-fn visitor(project: &str, index: u64, now: DateTime<Utc>) -> Vec<Event> {
-    let mut rng = seeded(index, 0x0a11_0706_5ee5_0f0f);
-    let id = format!("anon-v{index}");
-    let day = rng.range(0, DAYS);
-    let at = first_day(now) + Duration::days(day) + Duration::seconds(rng.range(0, 80_000));
-    let session = format!("{id}-s");
-    let release = format!("v{}", 1 + day / 15);
-    let who = Actor {
-        id: &id,
-        session: Some(&session),
-        role: None,
-        plan: None,
-        release: &release,
-    };
-    let mut out = Out::new(project, VISITOR, index);
-    landing_visit(&mut out, &mut rng, &who, at);
-    out.events
 }
 
 /// A few page views and clicks on the landing page, from `at`.
@@ -459,6 +501,14 @@ fn request_stats(method: &str, route: &str, status: u16, count: u64, median: usi
     )
 }
 
+/// The hash in the daily ids of person `index` on `day`, as the server makes
+/// one from an address and a browser.
+fn daily_hash(index: u64, day: i64) -> String {
+    // `seeded` ignores the lowest bit: two days in a row must not differ by it.
+    let mut rng = seeded(index, 0x0a11_0322_0000_0000 ^ (day.unsigned_abs() << 8));
+    format!("{:016x}{:04x}", rng.next(), rng.next() & 0xffff)
+}
+
 /// UTC midnight 90 days before `now`'s day: a day of the profile is a
 /// UTC day, as the SDK's once-a-day `$identify` is (D-107), and the last
 /// one is yesterday.
@@ -549,6 +599,25 @@ mod tests {
 
     fn known(p: &Persona, n: u64, now: DateTime<Utc>) -> Vec<Event> {
         (0..n).flat_map(|i| p.unit("p", i, now)).collect()
+    }
+
+    #[test]
+    fn an_anonymous_person_has_another_id_each_day_and_the_same_activity() {
+        let now = Utc::now();
+        let (detailed, anonymous) = (Persona::full(), Persona::full().anonymous(50));
+        // Of a hundred people, the first fifty.
+        let (before, after) = (known(&detailed, 100, now), known(&anonymous, 100, now));
+        let signs_in = |e: &&Event| e.event == "$identify";
+        let half = known(&detailed, 50, now).iter().filter(signs_in).count();
+        assert_eq!(before.len() - after.len(), half);
+        let mut days: HashMap<&str, HashSet<_>> = HashMap::new();
+        for e in after.iter().filter(|e| daily_id::is_user(&e.distinct_id)) {
+            assert!(e.role.is_none() && e.plan.is_none(), "{e:?}");
+            let its = days.entry(&e.distinct_id).or_default();
+            its.insert(e.timestamp.date_naive());
+        }
+        assert_eq!(days.len(), half, "one id for each day of each person");
+        assert!(days.values().all(|its| its.len() <= 2), "a night at most");
     }
 
     #[test]

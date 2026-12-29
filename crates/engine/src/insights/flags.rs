@@ -4,11 +4,14 @@
 
 use super::*;
 use crate::ERROR_COUNT;
+use crate::population::per_day;
 use crate::verdict_read::SESSION_USER;
 use openlens_featuremap::FeatureMap;
 
 /// Flags compared at most.
 const FLAGS: usize = 5;
+/// Days the flags are compared over.
+const FLAG_DAYS: i64 = 30;
 /// Names read at most: those that are no flag of ours are left out after.
 const NAMES: usize = 200;
 
@@ -22,7 +25,7 @@ pub(crate) async fn flag_cohorts(
     f: &Filters,
 ) -> Result<Vec<FlagCohort>> {
     let q = &q.with_params(&f.params()?);
-    let w = f.clause(30)?;
+    let w = f.clause(FLAG_DAYS)?;
     let seen = q
         .sql(
             project,
@@ -80,17 +83,18 @@ pub(super) async fn cohort_of(
         "max(CASE WHEN strpos(concat(',', coalesce(flags, ''), ','), ',{key},') > 0 THEN 1 ELSE 0 END)"
     );
     let sql = format!(
-        "SELECT has, count(DISTINCT uid) AS users, count(*) AS sessions, \
+        "SELECT has, {users} AS users, count(*) AS sessions, \
          avg(CASE WHEN n > 1 THEN secs END) AS avg_secs, avg(CAST(tasks AS DOUBLE)) AS tps, stddev(CAST(tasks AS DOUBLE)) AS tps_sd, \
          avg(CASE WHEN errors > 0 THEN 1.0 ELSE 0.0 END) AS err, \
          sum(CASE WHEN still = 0 THEN 1 ELSE 0 END) AS ended, \
          sum(CASE WHEN tasks > 0 AND still = 0 THEN 1 ELSE 0 END) AS with_task \
-         FROM (SELECT session_id, {SESSION_USER} AS uid, \
+         FROM (SELECT session_id, on_day({SESSION_USER}, min(timestamp)) AS uid, \
                {has} AS has, \
                count(*) AS n, date_part('epoch', max(timestamp)) - date_part('epoch', min(timestamp)) AS secs, \
                sum({ERROR_COUNT}) AS errors, \
                sum(CASE WHEN {used} THEN 1 ELSE 0 END) AS tasks, {still} AS still \
-               FROM {src} WHERE {w} AND session_id IS NOT NULL GROUP BY session_id) s GROUP BY has"
+               FROM {src} WHERE {w} AND session_id IS NOT NULL GROUP BY session_id) s GROUP BY has",
+        users = per_day("count(DISTINCT uid)", Span::days(FLAG_DAYS)),
     );
     // Task completion per side (D-165): one task per session and feature
     // with a success event, on the side of its session.
