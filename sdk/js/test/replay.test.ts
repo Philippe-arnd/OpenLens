@@ -251,3 +251,15 @@ test("consent given again is followed by a recording, even before the visitor mo
   await p.tick();
   assert.ok(p.recording());
 });
+
+test("a route change is written in the recording, without its query string", async () => {
+  const p = page();
+  p.happens();
+  p.loc.href = "https://app.test/reports?token=abc";
+  p.happens();
+  p.happens();
+  await p.tick();
+  const marks = p.sent.flatMap((c) => c.events).filter((e) => e.type === 5);
+  assert.deepEqual(marks.map((e) => e.data), [{ tag: "page", payload: { href: "https://app.test/reports" } }]);
+  assert.ok(!JSON.stringify(p.sent).includes("token"));
+});

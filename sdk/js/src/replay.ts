@@ -34,6 +34,7 @@ import { record } from "rrweb";
 // No input for IDLE_MS pauses the recorder; the player and the server's
 // active time use the same delay.
 import { IDLE_MS } from "./gaps";
+import { pageAddress } from "./route";
 import { type Item, chunks, size, trim } from "./sampling";
 import { type El, type RecEvent, mask, scrub } from "./scrub";
 
@@ -192,14 +193,30 @@ export function start(b: Bridge, rr: Recorder = record): void {
     }
   };
 
+  const add = (e: RecEvent) => {
+    const n = JSON.stringify(e).length;
+    buf.push({ e, n });
+    chars += n;
+  };
+
+  // The page's address, and as the recording names it.
+  let href = "";
+  let page = "";
+
   const keep = (e: RecEvent) => {
     if (!b.allowed()) return clear();
     const cur = b.ids();
     if (cur.sid === sid) uid = cur.uid;
     scrub(e, (id) => rr.mirror.getNode(id) as El | null, location.href);
-    const n = JSON.stringify(e).length;
-    buf.push({ e, n });
-    chars += n;
+    if (location.href !== href) {
+      href = location.href;
+      const next = pageAddress(href);
+      // rrweb names the page with a full snapshot only: say when the app's
+      // router changes it (the heatmap looks for a page's picture).
+      if (next !== page && e.type !== 4) add({ type: 5, timestamp: e.timestamp, data: { tag: "page", payload: { href: next } } });
+      page = next;
+    }
+    add(e);
     // Signed out, or the session is over: what follows is another recording.
     if (cur.sid !== sid) flush();
     else if (live) {

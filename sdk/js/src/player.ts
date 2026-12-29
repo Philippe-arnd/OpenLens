@@ -20,6 +20,7 @@
 import { Replayer } from "rrweb";
 
 import { type Ev, type Gap, gapAt, gaps, idleLabel, toActive, toReal } from "./gaps";
+import { pictureOf, takesKey } from "./player-rules";
 
 const root = document.getElementById("ol-player");
 const src = root?.dataset.src;
@@ -47,6 +48,11 @@ async function main(): Promise<void> {
   const events = (data.events ?? []) as ConstructorParameters<typeof Replayer>[0];
   if (events.length < 2) {
     root.textContent = "This recording is still empty: it fills in as the session goes on.";
+    return;
+  }
+  const picture = root.dataset.heatmap ? pictureOf(events as unknown as Ev[], root.dataset.path ?? "") : 0;
+  if (picture === undefined) {
+    root.textContent = "This recording has no picture of this page, so its clicks are not drawn over another one. The click map is on the Heatmap page.";
     return;
   }
   const stage = el("div", { class: "ol-stage" });
@@ -142,8 +148,7 @@ async function main(): Promise<void> {
   };
   speed.addEventListener("change", () => setSpeed(speed.value));
   addEventListener("keydown", (e) => {
-    const t = e.target as HTMLElement;
-    if (e.ctrlKey || e.metaKey || e.altKey || (t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range") || t.tagName === "SELECT") return;
+    if (e.ctrlKey || e.metaKey || e.altKey || takesKey(e.target as HTMLElement, e.key)) return;
     const opts = [...speed.options].map((o) => o.value);
     const i = opts.indexOf(speed.value);
     const keys: Record<string, () => void> = {
@@ -206,7 +211,7 @@ async function main(): Promise<void> {
 
   // data-at is a UTC timestamp ("2026-11-22 01:22:01.1"): start 3 s before it.
   if (root.dataset.heatmap) {
-    await heatmapMode(rep, stage, bar, events as unknown as RecEvent[], root.dataset.heatmap, root.dataset.path ?? "", fit);
+    await heatmapMode(rep, stage, bar, picture, root.dataset.heatmap, fit);
     return;
   }
 
@@ -446,41 +451,25 @@ function comments(
   });
 }
 
-interface RecEvent {
-  type: number;
-  timestamp: number;
-  data: { href?: string };
-}
-
 interface ClickMapJson {
   columns: number;
   row: number;
   map: { cells: [number, number, number, number][] };
 }
 
-/** Heatmap over the real page: show the first recorded visit of `path`,
- * stretch the frame to the whole page, and draw the click density on it. */
+/** Heatmap over the real page: show the recording at `picture`, where it
+ * shows the page (`pictureOf`), stretch the frame to the whole page, and
+ * draw the click density on it. */
 async function heatmapMode(
   rep: Replayer,
   stage: HTMLElement,
   bar: HTMLElement,
-  events: RecEvent[],
+  picture: number,
   url: string,
-  path: string,
   fit: () => void,
 ): Promise<void> {
   bar.hidden = true;
-  const first = events[0]?.timestamp ?? 0;
-  const metas = events.filter((e) => e.type === 4 && e.data?.href);
-  const visit =
-    metas.find((e) => {
-      try {
-        return new URL(e.data.href ?? "").pathname === path;
-      } catch {
-        return false;
-      }
-    }) ?? metas[0];
-  rep.pause(Math.max(0, (visit?.timestamp ?? first) - first + 800));
+  rep.pause(picture);
   const r = await fetch(url, { credentials: "same-origin" });
   if (!r.ok) return;
   const data = (await r.json()) as ClickMapJson;
