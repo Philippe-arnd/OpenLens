@@ -210,3 +210,27 @@ fn a_feature_only_visitors_use_is_not_called_unused() {
     assert!(!html.contains("/features/tour"), "{html}");
     assert!(!html.contains("Not used"), "{html}");
 }
+
+/// #1080 (D-172): the map expects an occasional feature to be quiet. The
+/// line names the other unused ones, whichever the map declares first.
+#[test]
+fn the_unused_line_leaves_out_what_the_map_expects_to_be_quiet() {
+    let block = |keys: &[&str]| {
+        let b = Board {
+            features: std::iter::once(used("home", 140, 20))
+                .chain(keys.iter().map(|k| used(k, 0, 0)))
+                .collect(),
+            quiet: vec![("year-end-report".to_owned(), "occasional")],
+            ..full()
+        };
+        features::features("p1", &Filters::default(), &b).into_string()
+    };
+    for keys in [["year-end-report", "export"], ["export", "year-end-report"]] {
+        let html = block(&keys);
+        let foot = between(&html, "Not used", "</p>");
+        assert!(foot.contains("/features/export"), "{keys:?}: {foot}");
+        assert!(!foot.contains("year-end-report"), "{keys:?}: {foot}");
+    }
+    let html = block(&["year-end-report"]);
+    assert!(!html.contains("Not used"), "{html}");
+}
