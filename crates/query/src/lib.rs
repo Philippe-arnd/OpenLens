@@ -56,6 +56,10 @@ const ALIAS_TTL: Duration = Duration::from_secs(30);
 /// Longest one query of [`QueryEngine::patient`] may take (D-267). A
 /// protection, not a setting (rule 17): one that never ends must give up.
 const PATIENT: Duration = Duration::from_secs(120);
+/// Longest the queries of one [`QueryEngine::patient`] may take together,
+/// their waits included (D-267): a board whose queries fail one after the
+/// other would keep the other pages waiting for tens of minutes.
+const TOGETHER: Duration = Duration::from_secs(300);
 
 /// `openlens_event::names::REQUEST_STATS` (#593), not user activity.
 const REQUEST_STATS: &str = "$request_stats";
@@ -283,6 +287,9 @@ pub struct QueryEngine {
     /// Queries of this copy run on one thread, with no other hot query
     /// beside them ([`QueryEngine::alone`]).
     alone: bool,
+    /// When the queries of this copy stop, whatever their own limit leaves
+    /// them ([`QueryEngine::patient`]).
+    end: Option<Instant>,
     /// Where this copy notes what its queries read (#1205): tests only.
     reads: Option<Reads>,
     /// Queries of this copy that fail on purpose (#1206): tests only.
@@ -319,6 +326,7 @@ impl QueryEngine {
             params: Arc::default(),
             cold: false,
             alone: false,
+            end: None,
             reads: None,
             failing: Arc::default(),
             kept: Arc::default(),
@@ -365,15 +373,26 @@ impl QueryEngine {
     /// board (D-267): each query may take two minutes. The limit of the
     /// others suits a query that someone waits for each time. One query over
     /// it failed the whole board, so a large app on a small server never
-    /// got one.
+    /// got one. All of them stop five minutes from now: ask for this engine
+    /// once per board.
     pub fn patient(&self) -> Self {
+        let timeout = self.limits.timeout.max(PATIENT);
         Self {
             limits: Limits {
-                timeout: self.limits.timeout.max(PATIENT),
+                timeout,
                 ..self.limits
             },
+            end: Some(Instant::now() + timeout.max(TOGETHER)),
             ..self.clone()
         }
+    }
+
+    /// How long a query that starts now may run.
+    fn time_left(&self) -> Duration {
+        let limit = self.limits.timeout;
+        self.end.map_or(limit, |end| {
+            limit.min(end.saturating_duration_since(Instant::now()))
+        })
     }
 
     /// This engine, for the second attempt at a query that ran out of
@@ -791,7 +810,10 @@ impl QueryEngine {
             let wanted = if self.alone { self.hot_slots } else { 1 };
             self.slots.acquire_many(wanted).await.ok()
         };
-        let limit = self.limits.timeout;
+        let limit = self.time_left();
+        if limit.is_zero() {
+            return Err(self.timed_out(TOGETHER));
+        }
         let started = Instant::now();
         let out = match tokio::time::timeout(limit, run).await {
             Ok(r) => r,

@@ -57,6 +57,13 @@ struct Held {
     keep: Duration,
 }
 
+impl Held {
+    /// Whether it is still given to who asks for it.
+    fn given(&self) -> bool {
+        self.since.elapsed() < self.keep
+    }
+}
+
 /// Locked while the result is computed: whoever asks for it meanwhile waits
 /// instead of computing it too.
 type Slot = Arc<tokio::sync::Mutex<Option<Held>>>;
@@ -97,7 +104,7 @@ impl Kept {
     {
         let slot = self.slot((project.to_owned(), what, key));
         let mut held = slot.lock().await;
-        if let Some(h) = held.as_ref().filter(|h| h.since.elapsed() < h.keep)
+        if let Some(h) = held.as_ref().filter(|h| h.given())
             && let Some(value) = h.value.downcast_ref::<T>()
         {
             return Ok(Dated {
@@ -141,6 +148,16 @@ impl Kept {
         let Ok(mut slots) = self.0.lock() else {
             return Slot::default();
         };
+        if !slots.contains_key(&key) {
+            // What is not given any more only holds memory. One that is being
+            // computed, or read, is in use.
+            slots.retain(|_, (_, slot)| {
+                Arc::strong_count(slot) > 1
+                    || slot
+                        .try_lock()
+                        .is_ok_and(|held| held.as_ref().is_some_and(Held::given))
+            });
+        }
         if slots.len() >= CAPACITY
             && !slots.contains_key(&key)
             && let Some(oldest) = slots
@@ -283,6 +300,26 @@ mod tests {
         assert_eq!((get("a", 1).await, get("b", 1).await), (1, 1));
         kept.renew("p", "a");
         assert_eq!((get("a", 2).await, get("b", 2).await), (2, 1));
+    }
+
+    /// A result of a past hour, day or release is under a key that nobody
+    /// asks for again.
+    #[tokio::test]
+    async fn a_result_that_is_not_given_any_more_is_dropped() {
+        let kept = Kept::default();
+        ask(&kept, "over", Duration::ZERO, 1).await;
+        ask(&kept, "p", HOUR, 1).await;
+        let during = kept.get("slow", "n", String::new(), |_| HOUR, async {
+            ask(&kept, "new", HOUR, 1).await;
+            Ok::<_, ()>(1_i64)
+        });
+        during.await.unwrap();
+        let mut left: Vec<String> = {
+            let slots = kept.0.lock().unwrap();
+            slots.keys().map(|(project, ..)| project.clone()).collect()
+        };
+        left.sort();
+        assert_eq!(left, ["new", "p", "slow"], "one being computed stays");
     }
 
     #[tokio::test]
