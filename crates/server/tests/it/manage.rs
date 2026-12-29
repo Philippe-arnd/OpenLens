@@ -502,7 +502,7 @@ async fn the_live_view_shows_who_is_here_and_refreshes() {
     let owner = login_cookie(&h).await;
     let r = get(
         &h,
-        "/p/default/live?env=production&x=evil",
+        "/p/default/live?env=production&tz=UTC&x=evil",
         Some(&owner),
         false,
     )
@@ -510,7 +510,7 @@ async fn the_live_view_shows_who_is_here_and_refreshes() {
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(
         r.headers()["refresh"],
-        "10;url=/p/default/live?env=production"
+        "10;url=/p/default/live?env=production&tz=UTC"
     );
     let html = body_text(r).await;
     assert!(html.contains("Active now") && html.contains("$pageview") && !html.contains(" style="));

@@ -801,6 +801,10 @@ async fn a_cold_board_streams_its_shell_first_and_a_warm_one_does_not() {
     let loading = cold.find("board-waiting").unwrap();
     let kpis = cold.find(r#"id="out-h""#).unwrap();
     assert!(loading < kpis, "the waiting panel comes before the board");
+    // Its filters are there before it, and their lists after (D-371).
+    let bar = cold.find(r#"id="ctx-env""#).unwrap();
+    let full = cold.find(r#"<template id="filters-full">"#).unwrap();
+    assert!(bar < loading && loading < full && full < kpis);
     assert!(cold.contains("Computing the board…") && cold.contains("a few seconds"));
     assert!(cold.contains(r#"aria-live="polite""#));
     assert_eq!(cold.matches("<main").count(), 1, "one page");

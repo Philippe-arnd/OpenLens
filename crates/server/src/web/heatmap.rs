@@ -11,6 +11,9 @@ pub(super) struct HeatmapQuery {
     session: Option<String>,
     /// The heatmap page's tab (#548): `rage` or `scroll`; clicks otherwise.
     mode: Option<String>,
+    /// The filters of the page it is opened from, the environment first.
+    #[serde(flatten)]
+    filters: FilterQuery,
 }
 
 /// The click map of `path` through `pages.click_map` (#961): the UI and
@@ -91,10 +94,20 @@ pub(super) async fn heatmap_page(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let f = openlens_engine::Filters {
-        tz: auth::tz_for(&state, &headers),
-        ..openlens_engine::Filters::default()
+    let f = q.filters.filters(&auth::tz_for(&state, &headers));
+    let feature_map = crate::load_map(&state, &p.id).await;
+    let feature_map = feature_map.as_ref().map(|(m, _)| m);
+    let bar = openlens_engine::filter_options(&state.query, &p.id, &f, feature_map).await;
+    let mut bar = match bar {
+        Ok(b) => b,
+        Err(e) => {
+            return html(
+                StatusCode::BAD_REQUEST,
+                openlens_ui::message("Can't show that", &e.to_string()),
+            );
+        }
     };
+    crate::environments::offer(&state, &p.id, &mut bar, &f.environment).await;
     // The Heatmap tab (#592) names no page: open the most viewed one, or
     // the empty state when there is none yet.
     let (path, first_pages) = match q.path.filter(|s| !s.is_empty()) {
@@ -124,13 +137,15 @@ pub(super) async fn heatmap_page(
         let view = openlens_ui::HeatmapView {
             mode: "clicks",
             pages: &[],
+            bar: &bar,
+            filters: &f,
         };
         return html(
             StatusCode::OK,
             openlens_ui::heatmap(&info, &none, None, &view),
         );
     }
-    let map = match click_map_for(&state, &p, &path, openlens_engine::Filters::default()).await {
+    let map = match click_map_for(&state, &p, &path, f.clone()).await {
         Ok(m) => m.map,
         Err(e) => return cannot_show(&e),
     };
@@ -146,10 +161,8 @@ pub(super) async fn heatmap_page(
     let pages = pages.unwrap_or_default();
     // Which visit shows the page is looked for when the link is followed:
     // it reads recordings.
-    let overlay = (!sessions.is_empty()).then(|| {
-        let path = openlens_ui::url_enc(&path);
-        format!("/p/{}/heatmap/overlay?path={path}", p.id)
-    });
+    let overlay =
+        (!sessions.is_empty()).then(|| openlens_ui::heatmap_overlay_href(&p.id, &path, &f));
     html(
         StatusCode::OK,
         openlens_ui::heatmap(
@@ -159,6 +172,8 @@ pub(super) async fn heatmap_page(
             &openlens_ui::HeatmapView {
                 mode: q.mode.as_deref().unwrap_or("clicks"),
                 pages: &pages,
+                bar: &bar,
+                filters: &f,
             },
         ),
     )
@@ -176,7 +191,7 @@ pub(super) async fn heatmap_json(
     let Some(path) = q.path else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    match click_map_for(&state, &p, &path, openlens_engine::Filters::default()).await {
+    match click_map_for(&state, &p, &path, q.filters.filters("UTC")).await {
         Ok(m) => (
             [(header::CACHE_CONTROL, "no-store")],
             axum::Json(serde_json::json!({
@@ -202,11 +217,11 @@ pub(super) async fn heatmap_overlay(
             openlens_ui::message("Not found", "No such project."),
         );
     };
+    let f = q.filters.filters("UTC");
     let path = q.path.unwrap_or_default();
     let session = match q.session.filter(|s| openlens_replay::valid_id(s)) {
         Some(asked) => Some(asked),
         None => {
-            let f = openlens_engine::Filters::default();
             let sessions = recorded_sessions(&state, &p, &f, &path).await;
             // When no recording shows the page, the player says so.
             let latest = sessions.first().cloned();
@@ -233,6 +248,6 @@ pub(super) async fn heatmap_overlay(
     };
     player_csp(html(
         StatusCode::OK,
-        openlens_ui::heatmap_overlay(&info, &path, &session),
+        openlens_ui::heatmap_overlay(&info, &path, &session, &f),
     ))
 }

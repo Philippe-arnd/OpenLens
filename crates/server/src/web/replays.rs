@@ -284,6 +284,9 @@ pub(super) async fn replay_timeline(
 #[derive(Deserialize)]
 pub(super) struct WatchQuery {
     churned_at: String,
+    /// The filters of the Churn page the link is on.
+    #[serde(flatten)]
+    filters: FilterQuery,
 }
 
 /// From a churn-point card: open the replay of the latest recorded session
@@ -302,10 +305,7 @@ pub(super) async fn watch_churned(
         );
     };
     let map = crate::load_map(&state, &p.id).await;
-    let f = openlens_engine::Filters {
-        tz: auth::tz_for(&state, &headers),
-        ..openlens_engine::Filters::default()
-    };
+    let f = q.filters.filters(&auth::tz_for(&state, &headers));
     let (sessions, recorded) = tokio::join!(
         openlens_engine::churned_sessions(
             &state.query,
@@ -320,14 +320,24 @@ pub(super) async fn watch_churned(
             tokio::task::spawn_blocking(move || openlens_replay::list(&root, &pid, None))
         }
     );
+    // What could not be read is not a session without a recording.
+    let unread = |what: &str, err: &str| {
+        tracing::warn!(project = %p.id, %err, "{what} not read");
+        html(
+            StatusCode::SERVICE_UNAVAILABLE,
+            openlens_ui::message(&format!("The {what} could not be read now"), err),
+        )
+    };
     let recorded: std::collections::HashSet<String> = match recorded {
         Ok(Ok(l)) => l.into_iter().map(|r| r.session_id).collect(),
-        _ => Default::default(),
+        Ok(Err(e)) => return unread("recordings", &e.to_string()),
+        Err(e) => return unread("recordings", &e.to_string()),
     };
-    let hit = sessions
-        .unwrap_or_default()
-        .into_iter()
-        .find(|(s, _)| recorded.contains(s));
+    let sessions = match sessions {
+        Ok(s) => s,
+        Err(e) => return unread("sessions", &e.to_string()),
+    };
+    let hit = sessions.into_iter().find(|(s, _)| recorded.contains(s));
     match hit {
         Some((s, ts)) => Redirect::to(&format!(
             "/p/{}/replays/{s}?at={}",

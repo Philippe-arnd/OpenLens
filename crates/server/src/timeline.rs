@@ -24,22 +24,26 @@ const CHANGES: [&str; 6] = [
     "goal.set",
 ];
 
-/// Everything that happened since `days` ago, newest first.
+/// Everything that happened since `days` ago, newest first, on the days of
+/// the zone `tz`: the reader's, or UTC for the API (D-137). The releases
+/// come with their first day in that zone. An error when a part cannot be
+/// read: that is not a quiet project.
 pub(crate) fn collect(
     state: &AppState,
     project: &str,
     releases: &[(String, String)],
     days: i64,
-) -> Vec<openlens_ui::Mark> {
+    tz: &str,
+) -> openlens_meta::Result<Vec<openlens_ui::Mark>> {
     let now = chrono::Utc::now();
-    let since_day = (now - chrono::Duration::days(days))
-        .format("%Y-%m-%d")
-        .to_string();
     let since = now.timestamp() - days * 86400;
+    let zone = tz.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
     let day_of = |t: i64| {
-        chrono::DateTime::from_timestamp(t, 0)
-            .map_or_else(String::new, |d| d.format("%Y-%m-%d").to_string())
+        chrono::DateTime::from_timestamp(t, 0).map_or_else(String::new, |d| {
+            d.with_timezone(&zone).format("%Y-%m-%d").to_string()
+        })
     };
+    let since_day = day_of(since);
     let mut out: Vec<openlens_ui::Mark> = Vec::new();
     for (release, first) in releases {
         let d = first.get(..10).unwrap_or(first).to_owned();
@@ -54,11 +58,7 @@ pub(crate) fn collect(
             });
         }
     }
-    for (at, actor, _, action, detail) in state
-        .meta
-        .project_audit_of(project, since, &CHANGES)
-        .unwrap_or_default()
-    {
+    for (at, actor, _, action, detail) in state.meta.project_audit_of(project, since, &CHANGES)? {
         let text = match action.as_str() {
             "flag.save" => format!("Flag {detail} changed"),
             "flag.delete" => "A flag was deleted".to_owned(),
@@ -77,7 +77,7 @@ pub(crate) fn collect(
             author_id: None,
         });
     }
-    for (rule, start, end, cause, _) in state.meta.incidents(project, since).unwrap_or_default() {
+    for (rule, start, end, cause, _) in state.meta.incidents(project, since)? {
         let what = match rule.as_str() {
             "down" => "App down",
             "traffic" => "Traffic stopped",
@@ -104,9 +104,7 @@ pub(crate) fn collect(
             author_id: None,
         });
     }
-    for (id, day, author, author_id, body) in
-        state.meta.notes(project, &since_day).unwrap_or_default()
-    {
+    for (id, day, author, author_id, body) in state.meta.notes(project, &since_day)? {
         out.push(openlens_ui::Mark {
             day,
             kind: "note".into(),
@@ -117,8 +115,25 @@ pub(crate) fn collect(
         });
     }
     out.sort_by(|a, b| b.day.cmp(&a.day).then(a.kind.cmp(&b.kind)));
-    out
+    Ok(out)
 }
+
+/// [`collect`], for what has no way to say that it could not be read:
+/// nothing then, and a line in the log.
+pub(crate) fn collect_or_none(
+    state: &AppState,
+    project: &str,
+    releases: &[(String, String)],
+    days: i64,
+    tz: &str,
+) -> Vec<openlens_ui::Mark> {
+    collect(state, project, releases, days, tz)
+        .inspect_err(|err| tracing::warn!(project, %err, "timeline not read"))
+        .unwrap_or_default()
+}
+
+/// What says that the timeline is not known.
+const UNREAD: &str = "The timeline could not be read now";
 
 /// `GET /p/{id}/timeline` (`?confirm=delete&item=<note>`: the dialog that
 /// deletes that note, #681).
@@ -141,7 +156,8 @@ pub(crate) async fn page(
         tz: crate::auth::tz_for(&state, &headers),
         ..openlens_engine::Filters::default()
     };
-    let releases: Vec<(String, String)> =
+    // Without them, the rest still shows, and the page says it.
+    let releases: Option<Vec<(String, String)>> =
         crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
             .await
             .map(|b| {
@@ -150,17 +166,38 @@ pub(crate) async fn page(
                     .map(|r| (r.release.clone(), r.first_seen.clone()))
                     .collect()
             })
-            .unwrap_or_default();
-    let marks = collect(&state, &p.id, &releases, 90);
+            .inspect_err(|err| tracing::warn!(project = %p.id, %err, "releases not read"))
+            .ok();
+    let unread = releases.is_none();
+    let releases = releases.unwrap_or_default();
+    let marks = match collect(&state, &p.id, &releases, 90, &f.tz) {
+        Ok(m) => m,
+        Err(e) => {
+            return html_page(
+                StatusCode::SERVICE_UNAVAILABLE,
+                openlens_ui::message(UNREAD, &e.to_string()),
+            );
+        }
+    };
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
         key: &p.api_key,
     };
-    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let zone = f.tz.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
+    let today = chrono::Utc::now().with_timezone(&zone);
+    let today = today.format("%Y-%m-%d").to_string();
     html_page(
         StatusCode::OK,
-        openlens_ui::timeline(&info, &marks, &v.id, v.admin, &today, q.pending().as_ref()),
+        openlens_ui::timeline(
+            &info,
+            &marks,
+            unread,
+            &v.id,
+            v.admin,
+            &today,
+            q.pending().as_ref(),
+        ),
     )
 }
 
@@ -214,7 +251,11 @@ pub(crate) async fn delete(
     }
     match state.meta.delete_note(&id, nid, &v.id, v.admin) {
         Ok(true) => Redirect::to(&format!("/p/{id}/timeline")).into_response(),
-        _ => html_page(
+        Err(e) => html_page(
+            StatusCode::SERVICE_UNAVAILABLE,
+            openlens_ui::message("The note could not be deleted now", &e.to_string()),
+        ),
+        Ok(false) => html_page(
             StatusCode::FORBIDDEN,
             openlens_ui::message(
                 "Not yours",
@@ -241,7 +282,15 @@ pub(crate) async fn api_list(
     if !auth::has_bearer(&state, &headers) {
         return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
-    let marks = collect(&state, &id, &[], 90);
+    if let Err(r) = crate::api::known_project(&state, &id).await {
+        return *r;
+    }
+    let marks = match collect(&state, &id, &[], 90, "UTC") {
+        Ok(m) => m,
+        Err(e) => {
+            return crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, format!("{UNREAD}: {e}"));
+        }
+    };
     Json(json!({ "timeline": marks.iter().map(|m| json!({ "day": m.day, "kind": m.kind, "text": m.text })).collect::<Vec<_>>() })).into_response()
 }
 
@@ -255,6 +304,9 @@ pub(crate) async fn api_add(
 ) -> Response {
     if !auth::has_bearer(&state, &headers) {
         return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
+    }
+    if let Err(r) = crate::api::known_project(&state, &id).await {
+        return *r;
     }
     let day = b
         .day

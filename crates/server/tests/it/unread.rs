@@ -279,3 +279,230 @@ async fn an_exit_survey_that_cannot_be_read_does_not_look_missing() {
     let page = html(&h).await;
     assert!(page.contains(unread) && !page.contains(none), "{page}");
 }
+
+/// A feature map that cannot be read is not a project without one: the
+/// page offered to write a first map, and the API said to push one.
+#[tokio::test]
+async fn a_feature_map_that_cannot_be_read_is_an_error() {
+    let h = harness();
+    let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let map = "features:\n  - key: docs\n    name: Docs\n    entry: { routes: ['/docs/*'] }\n";
+    h.state.meta.save_feature_map("default", map).unwrap();
+    let none = get(&h, "/p/default/features?v=9", Some(&owner), false).await;
+    assert_eq!(none.status(), StatusCode::NOT_FOUND, "no such version");
+    let pages = [
+        "/p/default/features",
+        "/p/default/features?v=1",
+        "/p/default/features/docs",
+        "/p/default/features/map.yaml",
+    ];
+    let api = ["health", "versions"].map(|p| format!("/api/projects/default/feature-map/{p}"));
+    for page in pages {
+        let r = get(&h, page, Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::OK, "{page}");
+    }
+    h.state.meta.lose_table_for_tests("feature_maps").unwrap();
+    for page in pages {
+        let r = get(&h, page, Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE, "{page}");
+        assert!(body_text(r).await.contains("could not be read now"));
+    }
+    let form = "action=check&yaml=features%3A+%5B%5D";
+    let (s, html) = post_form_body(&h, "/p/default/features", &owner, form).await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{html}");
+    for uri in api {
+        let (s, v) = crate::team::api_as(&h, "GET", &uri, "adm_test", "").await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{uri}: {v}");
+        assert!(v.get("versions").is_none(), "{v}");
+    }
+}
+
+/// A timeline that cannot be read is not one where nothing happened.
+#[tokio::test]
+async fn a_timeline_that_cannot_be_read_is_an_error() {
+    for table in ["audit", "incidents", "notes"] {
+        let h = harness();
+        let owner = login_cookie(&h).await;
+        let page = async |h: &Harness| get(h, "/p/default/timeline", Some(&owner), false).await;
+        let api = async |h: &Harness| get(h, "/api/projects/default/timeline", None, true).await;
+        assert_eq!(page(&h).await.status(), StatusCode::OK);
+        assert_eq!(api(&h).await.status(), StatusCode::OK);
+        h.state.meta.lose_table_for_tests(table).unwrap();
+        for r in [page(&h).await, api(&h).await] {
+            assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE, "{table}");
+            let said = body_text(r).await;
+            assert!(said.contains("timeline could not be read now"), "{said}");
+        }
+    }
+}
+
+/// A note or a comment that the store cannot delete is not somebody
+/// else's.
+#[tokio::test]
+async fn a_delete_that_fails_does_not_say_not_yours() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    for (table, uri) in [
+        ("notes", "/p/default/timeline/1/delete"),
+        ("replay_comments", "/p/default/replays/s1/comments/1/delete"),
+    ] {
+        let (s, _) = post_form_body(&h, uri, &owner, "confirm=delete").await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{uri}: there is none");
+        h.state.meta.lose_table_for_tests(table).unwrap();
+        let (s, html) = post_form_body(&h, uri, &owner, "confirm=delete").await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{uri}: {html}");
+        assert!(html.contains("could not be deleted now"), "{html}");
+    }
+}
+
+/// Jobs that cannot be read are not a project where none checks in, and
+/// their switch is not shown as off: saving it would turn it off.
+#[tokio::test]
+async fn jobs_that_cannot_be_read_are_said_without_their_switch() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let html = async |h: &Harness| {
+        let r = get(h, "/p/default/uptime", Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        body_text(r).await
+    };
+    let switch = "/uptime/jobs/availability";
+    assert!(html(&h).await.contains(switch));
+    h.state.meta.lose_table_for_tests("jobs").unwrap();
+    let page = html(&h).await;
+    assert!(page.contains("The jobs could not be read now"), "{page}");
+    assert!(!page.contains("No job has checked in yet") && !page.contains(switch));
+}
+
+/// Web Vitals that cannot be read are not a site without measurements.
+#[tokio::test]
+async fn web_vitals_that_cannot_be_read_are_said_on_the_pages_page() {
+    let mut h = harness();
+    let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let html = async |h: &Harness| {
+        let r = get(h, "/p/default/pages", Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        body_text(r).await
+    };
+    let unread = "The Web Vitals could not be read now";
+    assert!(!html(&h).await.contains(unread));
+    let vitals = "approx_percentile_cont(v, 0.75) AS p75, count(*) AS samples";
+    h.state.query = h.state.query.failing_for_tests(&[vitals]);
+    let page = html(&h).await;
+    assert!(page.contains(unread), "{page}");
+    assert!(!page.contains("No measurements yet"), "{page}");
+}
+
+/// "Watch one" on the Churn page: sessions that cannot be read are not
+/// sessions that nobody recorded.
+#[tokio::test]
+async fn churned_sessions_that_cannot_be_read_are_an_error() {
+    let mut h = harness();
+    let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let uri = "/p/default/watch?churned_at=billing&env=staging&role=owner";
+    let watch = async |h: &Harness| get(h, uri, Some(&owner), false).await;
+    let none = watch(&h).await;
+    assert_eq!(none.status(), StatusCode::OK);
+    assert!(body_text(none).await.contains("No recording yet"));
+    h.state.query = h
+        .state
+        .query
+        .failing_for_tests(&["WHERE gone = 1 AND place = "]);
+    let r = watch(&h).await;
+    assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        body_text(r)
+            .await
+            .contains("sessions could not be read now")
+    );
+}
+
+/// Without the releases, the timeline shows the rest and says it.
+#[tokio::test]
+async fn a_timeline_without_its_releases_says_so() {
+    let mut h = harness();
+    let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let note = h
+        .state
+        .meta
+        .add_note("default", &today, "owner", "owner", "New prices");
+    assert!(note.unwrap() > 0);
+    let releases = "SELECT release, date_part('epoch', min(first)) AS secs";
+    h.state.query = h.state.query.failing_for_tests(&[releases]);
+    let r = get(&h, "/p/default/timeline", Some(&owner), false).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let page = body_text(r).await;
+    assert!(
+        page.contains("The releases could not be read now"),
+        "{page}"
+    );
+    assert!(page.contains("New prices"), "{page}");
+}
+
+/// What is beside the errors and cannot be read is named on their page.
+#[tokio::test]
+async fn the_errors_page_names_what_it_could_not_read() {
+    let mut h = harness();
+    let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let html = async |h: &Harness| {
+        let r = get(h, "/p/default/errors", Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        body_text(r).await
+    };
+    assert!(!html(&h).await.contains("Could not be read now"));
+    let broken = ["event = '$request_failed') x", " AS host, sum("];
+    h.state.query = h.state.query.failing_for_tests(&broken);
+    let page = html(&h).await;
+    let said = "Could not be read now: failed requests, dependencies.";
+    assert!(page.contains(said), "{page}");
+}
+
+/// Whether there is a deploy hook to rotate is not guessed: without the
+/// answer, the old URL stopped with no confirmation.
+#[tokio::test]
+async fn a_deploy_hook_that_cannot_be_read_is_not_rotated() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    h.state.meta.lose_table_for_tests("deploy_hooks").unwrap();
+    let (s, html) = post_form_body(&h, "/p/default/releases/hook", &owner, "").await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        html.contains("could not be read now, so nothing was changed"),
+        "{html}"
+    );
+}
+
+/// The projects shared with someone, when they cannot be read, are not
+/// none: *Get started* said to ask an admin for one.
+#[tokio::test]
+async fn shared_projects_that_cannot_be_read_are_an_error() {
+    let h = harness();
+    let who = serde_json::json!({"email": format!("reader{}example.org", '@'), "role": "viewer", "projects": ["default"]});
+    let viewer = invite(&h, who).await;
+    let start = async |h: &Harness| get(h, "/setup", Some(&viewer), false).await;
+    assert_eq!(start(&h).await.status(), StatusCode::OK);
+    h.state.meta.lose_table_for_tests("projects").unwrap();
+    let r = start(&h).await;
+    assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        body_text(r)
+            .await
+            .contains("Your projects could not be read now")
+    );
+}

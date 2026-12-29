@@ -13,14 +13,14 @@ fn the_waiting_panel_says_the_wait_and_hides_when_the_board_follows() {
         name: "P",
         key: "k",
     };
-    let known = board_shell(&p, Some(4)).into_string();
+    let known = board_shell(&p, Some(4), &Filters::default()).into_string();
     assert!(known.contains("Computing the board…"), "{known}");
     assert!(known.contains("about 4 s"), "{known}");
     assert!(
         known.contains(r#"class="board-waiting" role="status" aria-live="polite""#),
         "{known}"
     );
-    let unknown = board_shell(&p, None).into_string();
+    let unknown = board_shell(&p, None, &Filters::default()).into_string();
     assert!(unknown.contains("a few seconds"), "{unknown}");
     // The panel is the last thing in `<main>`: the board streamed after
     // it makes it no longer the last child, which hides it.

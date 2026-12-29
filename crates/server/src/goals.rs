@@ -168,11 +168,23 @@ pub(crate) async fn create(
             ));
         }
     };
+    // As for a limit: only an empty box is no number of releases.
+    let releases = match f.releases.trim() {
+        "" => None,
+        typed => match typed.parse::<u32>() {
+            Ok(n) => Some(n),
+            Err(_) => {
+                return oops(&format!(
+                    "A deadline in releases is a whole number, such as 3, and `{typed}` is not one. Leave it empty to use the date."
+                ));
+            }
+        },
+    };
     let input = NewGoal {
         target: raw(&f.kpi, f.target),
         kpi: f.kpi.clone(),
         deadline: Some(f.deadline.clone()),
-        releases: f.releases.trim().parse().ok(),
+        releases,
         owner: f.owner.clone(),
         guardrails,
     };

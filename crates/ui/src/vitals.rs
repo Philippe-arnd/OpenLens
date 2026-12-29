@@ -10,14 +10,19 @@ use crate::*;
 pub(crate) fn web_vitals(
     pid: &str,
     f: &Filters,
-    vitals: &[openlens_engine::VitalReport],
+    vitals: Option<&[openlens_engine::VitalReport]>,
 ) -> Markup {
-    let measured: Vec<&openlens_engine::VitalReport> =
-        vitals.iter().filter(|v| v.samples > 0).collect();
+    let measured: Vec<&openlens_engine::VitalReport> = vitals
+        .unwrap_or_default()
+        .iter()
+        .filter(|v| v.samples > 0)
+        .collect();
     html! {
         section.card.pad.stack aria-labelledby="wv-h" {
             div.section-head { h2 id="wv-h" { "Web Vitals, p75 over 7 days" } }
-            @if measured.is_empty() {
+            @if vitals.is_none() {
+                p.alert role="alert" { "The Web Vitals could not be read now." }
+            } @else if measured.is_empty() {
                 p.muted { "No measurements yet. They arrive when visitors leave a page." }
             } @else {
                 div.scroll {

@@ -266,7 +266,6 @@ async fn a_report_page_computes_no_board_for_its_filter_bar() {
     assert_eq!(status, StatusCode::OK, "{v}");
 
     let before = h.state.boards.computed();
-    let mut bars = 0;
     for page in [
         "breakdown",
         "acquisition",
@@ -279,12 +278,9 @@ async fn a_report_page_computes_no_board_for_its_filter_bar() {
     ] {
         let html = open(page).await;
         assert!(!html.contains("t show that"), "{page} was computed");
-        // A page that is not ready at once shows its content alone, without
-        // the bar (D-073): how fast this machine is decides it.
-        let bar = !html.contains("board-waiting");
-        let offered = html.contains(r#"<option value="1.4.2""#);
-        assert!(offered || !bar, "{page}: {html}");
-        bars += usize::from(bar);
+        // A page that is not ready at once has its bar too, whose lists come
+        // with the content (D-371).
+        assert!(html.contains(r#"<option value="1.4.2""#), "{page}: {html}");
         assert!(!html.contains(qa), "{page} offers a hidden environment");
         assert_eq!(
             h.state.boards.computed(),
@@ -292,5 +288,4 @@ async fn a_report_page_computes_no_board_for_its_filter_bar() {
             "{page} computed a board for its filter bar"
         );
     }
-    assert!(bars > 0, "no page was ready in time: nothing was checked");
 }

@@ -115,7 +115,7 @@ mod totp;
 mod uptime_views;
 mod vitals;
 mod waiting;
-pub use waiting::waiting_shell;
+pub use waiting::{ShellFilters, waiting_shell};
 mod world;
 pub use alert_channels::{
     CHANNEL_TEST_FAILED, ChannelAddFailed, ChannelsCard, alert_channels_card, alert_channels_page,
@@ -162,8 +162,8 @@ pub use s3_holdings::S3Holdings;
 pub use settings::*;
 pub(crate) use shell::{Crumbs, NAV, layout, layout_in, layout_with, population_note};
 pub use shell::{
-    NavProject, set_admin_source, set_icon_source, set_name_source, set_nav_project_source,
-    set_population_source, set_portfolio_source, set_signed_source,
+    FILTERS_END, FILTERS_START, NavProject, set_admin_source, set_icon_source, set_name_source,
+    set_nav_project_source, set_population_source, set_portfolio_source, set_signed_source,
 };
 pub use slo::{AvailabilityView, availability_card};
 pub use status_page::{

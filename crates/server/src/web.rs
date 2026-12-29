@@ -639,6 +639,12 @@ async fn errors_page(
     };
     let f = q.filters.filters(&auth::tz_for(&state, &headers));
     let origin = q.origin();
+    let own = [("origin", origin.as_str())];
+    let page: &[(&str, &str)] = if origin == openlens_engine::Origin::All {
+        &[]
+    } else {
+        &own
+    };
     let shell = openlens_ui::waiting_shell(
         "Errors",
         &openlens_ui::ProjectInfo {
@@ -648,6 +654,12 @@ async fn errors_page(
         },
         "Computing the errors…",
         None,
+        &openlens_ui::ShellFilters {
+            filters: &f,
+            path: "/errors",
+            page,
+            with_period: false,
+        },
     );
     // Streamed when slow (#686, D-073).
     crate::streamed::page(shell, errors_content(state, p, f, origin)).await
@@ -689,6 +701,24 @@ async fn errors_content(
         ),
         openlens_engine::failed_requests(&state.query, &p.id, &src, &f)
     );
+    // The errors still show without what is beside them, and the page says it.
+    let mut unread = Vec::new();
+    for (what, err) in [
+        (
+            "failed requests",
+            failed.as_ref().err().map(ToString::to_string),
+        ),
+        (
+            "server routes",
+            routes.as_ref().err().map(ToString::to_string),
+        ),
+        ("dependencies", deps.as_ref().err().map(ToString::to_string)),
+    ] {
+        if let Some(err) = err {
+            tracing::warn!(project = %p.id, %err, "{what} not read");
+            unread.push(what);
+        }
+    }
     match (b, groups) {
         (Ok(mut b), Ok(mut g)) => {
             crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
@@ -707,6 +737,7 @@ async fn errors_content(
                         routes: routes.ok().as_ref(),
                         dependencies: deps.ok().as_ref(),
                         failed: failed.ok().as_ref(),
+                        unread: &unread,
                     },
                 ),
             )
@@ -747,8 +778,10 @@ async fn pages_page(
         struggle,
         crate::api::signals::searches_for(&state, &headers, &p.id, None, &f.environment)
     );
-    // The vitals are a column: without them the page still shows the rest.
-    let vitals = vitals.unwrap_or_default();
+    // Without the vitals, the page still shows the rest and says it.
+    let vitals = vitals
+        .inspect_err(|err| tracing::warn!(project = %p.id, %err, "web vitals not read"))
+        .ok();
     let (b, list) = (
         b.map_err(|e| e.to_string()),
         list.map_err(|e| e.to_string()),
@@ -762,7 +795,7 @@ async fn pages_page(
                     &info,
                     &b,
                     &l,
-                    &vitals,
+                    vitals.as_deref(),
                     struggle.ok().as_ref(),
                     searches.as_ref(),
                     &f,

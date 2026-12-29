@@ -470,6 +470,7 @@ pub fn forms(
 pub fn timeline(
     p: &ProjectInfo<'_>,
     marks: &[Mark],
+    releases_unread: bool,
     me: &str,
     admin: bool,
     today: &str,
@@ -509,6 +510,9 @@ pub fn timeline(
                     }
                 },
             ))
+            @if releases_unread {
+                p.alert role="alert" { "The releases could not be read now: they are not in this list." }
+            }
             (crate::live_screens::timeline_table(p.id, marks, me, admin))
             @if let Some((m, id)) = deleting {
                 (crate::detail::word_dialog("Delete this note?", html! { "“" (m.text) "” leaves the timeline and the active users chart." },

@@ -203,7 +203,7 @@ pub fn churn(
                                     td.num { (compact(*n)) }
                                     td.num { strong { (pct(*share)) } }
                                     td.num { (pct(*base)) }
-                                    td { @if place != "(none)" && !shared() { a href={ "/p/" (pid) "/watch?churned_at=" (url_enc(place)) } { "Watch one" } } }
+                                    td { @if place != "(none)" && !shared() { a href=(crate::explore::filtered_href(pid, "/watch", f, &[("churned_at", place.as_str())])) { "Watch one" } } }
                                 }
                             } },
                             foot: html! { div.pad { p.muted.small { "Where churned users were last active, against where users who stayed were last seen. Watch one opens a session that churned there." } } },

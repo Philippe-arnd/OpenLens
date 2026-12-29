@@ -71,6 +71,25 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Where the time of a slow first byte goes** (#1277) is read from the latest 5,000 slow measurements when there are more. Any 5,000 were taken, so the answer could change from one read to the next.
 - **The cost of the features counts the releases that are out** (#1277). One whose deploy failed counted too, and its changes counted again with the next release.
 - **The people of a feedback theme are compared with the feature's users** (#1277), counted as everywhere. The visitors who never signed in were among them, in an app that says who its people are.
+- **A note or a replay comment sent to a project that does not exist is refused** (#1277). The API answered that it was made, and nobody could see it. Reading them answers 404 too, not an empty list.
+- **The timeline and the marks of the board's chart are on the days of your own time zone** (#1277, D-137). A flag change, an alert or a feature map push made near midnight UTC was a day early or late, or was missing from the chart. The API still gives UTC days.
+- **A link to the old name of a feature keeps its tab and its filters** (#1277). It opened the *Overview* tab of production, whatever the link asked.
+- **A feature map that cannot be read says so** (#1277). The page looked like a project without a map and offered to write one, the page of a feature said that there was no such feature, and the API said to push a map. They answer 503 now. A version that does not exist answers 404, not an empty map.
+- **A timeline that cannot be read says so** (#1277). The page said that nothing was on it yet, and the API gave an empty list. They answer 503 now.
+- **A note or a replay comment that could not be deleted says so** (#1277), when the store failed. The page said that it was somebody else's.
+- **A goal is refused when its number of releases is not a whole number** (#1277). It was left out, and the goal took the date without a word.
+- **The *Live* page keeps the time zone of its address when it refreshes** (#1277): with `tz=`, the times moved back to the zone of the browser after 10 seconds.
+- **The *Jobs* card of the *Uptime* page says when the jobs cannot be read** (#1277). It said that no job had checked in, and showed the switch that counts them in availability as off, so that saving it turned it off.
+- **The *Pages* page says when the Web Vitals cannot be read** (#1277). It said that there were no measurements yet.
+- ***Watch one*, on *People › Churn*, keeps the filters of the page** (#1277). From staging it opened a session of production, or said that none was recorded. It also says when the sessions or the recordings cannot be read.
+- **A slow page has its filters from the start** (#1277, D-371): the board, *Errors*, *Audience*, *Feature flow* and *Retention* show the environment and the other filters while they are computed. When one took more than half a second, it had no filters at all, even once it was there.
+- **The heatmap follows the filters of the page it is opened from** (#1277). From *Pages* on staging, it showed the clicks of production without saying so. The page, the map over a recording and their links now keep the filters, say which environment they show, and the page has the filter bar.
+- **The timeline says when the releases are missing from it** (#1277), because they could not be read. They were left out without a word.
+- **The *Errors* page names what it could not read** (#1277): the failed requests, the server routes or the dependencies. They disappeared from the page.
+- **The deploy hook URL is not rotated when OpenLens cannot tell whether there is one** (#1277). It could be, without the word to type.
+- **A new alert rule is refused when the rules cannot be read** (#1277), as its short name may be another rule's. And undoing a change that OpenLens cannot read is refused: it undid the latest one.
+- ***Get started* of an App maintainer or a viewer says when their projects cannot be read** (#1277). They were left out, or the page said that none was shared.
+- **A text in a CSV export stays a text in a spreadsheet** (#1277), in more cases.
 <!-- 0.21 end -->
 
 ### Added

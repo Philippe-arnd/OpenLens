@@ -446,6 +446,12 @@ async fn map_health_finds_planted_defects_and_versions_keep_author_and_message()
     }
     let old = get(&h, "/p/default/features/docs", Some(&owner), false).await;
     assert!(old.status().is_redirection());
+    // The tab and the filters go with it.
+    let asked = "?tab=errors&env=staging&release=1.4.0";
+    let old = format!("/p/default/features/docs{asked}");
+    let old = get(&h, &old, Some(&owner), false).await;
+    let to = format!("/p/default/features/reading{asked}");
+    assert_eq!(old.headers()["location"], to.as_str());
     let gone = get(&h, "/p/default/features/nope", Some(&owner), false).await;
     assert_eq!(gone.status(), StatusCode::NOT_FOUND);
     assert!(body_text(gone).await.contains("Back to the feature map"));
