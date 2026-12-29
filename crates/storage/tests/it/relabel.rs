@@ -156,3 +156,41 @@ fn a_move_that_stops_leaves_no_table_with_the_old_environment() {
     assert!(stored(root).iter().all(|(_, _, env)| env == "staging"));
     assert!(!rollup::has(root, "p", day).unwrap());
 }
+
+/// The events of a cold day are on S3, but for those that came late: the
+/// move leaves the day as it is. Its daily tables could not be made again
+/// from what the disk has.
+#[test]
+fn a_move_leaves_a_day_whose_events_are_on_s3() {
+    use openlens_storage::rollup;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let now = Utc::now();
+    let (cold, here) = (now - Duration::days(5), now - Duration::days(3));
+    let (mut w, _) = Writer::open(root, FlushPolicy::default()).unwrap();
+    w.append(&[ev("p", cold), ev("p", here)]).unwrap();
+    w.flush().unwrap();
+    let (cold, here) = (cold.date_naive(), here.date_naive());
+    for day in [cold, here] {
+        let before = rollup::erasures(root, "p");
+        assert!(rollup::write(root, "p", day, before, &rollup::empty()).unwrap());
+    }
+    let marker = openlens_storage::cold_marker(root, "p", cold);
+    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    std::fs::write(&marker, "").unwrap();
+
+    let to_staging = |_: Option<&str>, _: &str| Some("staging".to_owned());
+    for dry in [true, false] {
+        let moves =
+            openlens_storage::relabel::relabel(root, "p", cold, here, &to_staging, dry).unwrap();
+        assert_eq!(moves.values().sum::<usize>(), 1, "{moves:?}");
+    }
+    let moved: Vec<String> = stored(root)
+        .into_iter()
+        .filter(|(_, _, env)| env == "staging")
+        .map(|(day, _, _)| day)
+        .collect();
+    assert_eq!(moved, [format!("date={here}")]);
+    assert!(rollup::has(root, "p", cold).unwrap(), "its tables stay");
+    assert!(!rollup::has(root, "p", here).unwrap());
+}

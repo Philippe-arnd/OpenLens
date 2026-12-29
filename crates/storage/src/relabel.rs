@@ -7,14 +7,16 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use arrow::array::{Array, ArrayRef, RecordBatch, StringArray};
 use chrono::NaiveDate;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
-use crate::{Result, project_dir, rewrite_day, rollup};
+use crate::replaced::current;
+use crate::segments::listed;
+use crate::{Result, cold_marker, project_dir, rewrite_day, rollup};
 
 /// Events moved, per (stored environment, new environment).
 pub type Moves = BTreeMap<(String, String), usize>;
@@ -26,7 +28,8 @@ pub type Target<'a> = &'a dyn Fn(Option<&str>, &str) -> Option<String>;
 /// Move the events of `project` stored on the UTC days `from..=to` to the
 /// environment `target` gives. With `dry_run`, nothing is written and the
 /// moves are only counted. Same preconditions as [`crate::erase`]: the WAL
-/// is flushed and the caller holds the maintenance lock.
+/// is flushed and the caller holds the maintenance lock. A day whose events
+/// are on S3 only stays as it is.
 pub fn relabel(
     root: &Path,
     project: &str,
@@ -41,11 +44,13 @@ pub fn relabel(
         let pdir = project_dir(root, project)?;
         for day in from.iter_days().take_while(|d| *d <= to) {
             let dir = pdir.join(format!("date={}", day.format("%Y-%m-%d")));
-            if !dir.is_dir() {
+            // The events of a cold day are on S3, but for a few that came
+            // late. Its daily tables could not be made again from these.
+            if !dir.is_dir() || cold_marker(root, project, day).is_file() {
                 continue;
             }
             if dry_run {
-                for file in parquet_files(&dir)? {
+                for file in current(listed(&dir)?)? {
                     let reader = ParquetRecordBatchReaderBuilder::try_new(fs::File::open(&file)?)?
                         .build()?;
                     for b in reader {
@@ -77,13 +82,6 @@ pub fn relabel(
         rollup::erased(root, project);
     }
     done.map(|()| moves)
-}
-
-fn parquet_files(dir: &Path) -> Result<Vec<PathBuf>> {
-    Ok(fs::read_dir(dir)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "parquet"))
-        .collect())
 }
 
 /// `b` with its environments moved and the number of rows moved; the
