@@ -160,7 +160,7 @@ pub fn churn(
                 div.split {
                     (card("ch-week", "Churned per week", html! {}, html! {
                         @if c.by_week.is_empty() { p.muted.small { "Nobody has churned in the window." } }
-                        @else { (sparkline(&c.by_week)) p.muted.small { "Users whose last active day fell that week." } }
+                        @else { (sparkline(&c.by_week, "Users churned per week")) p.muted.small { "Users whose last active day fell that week." } }
                     }))
                     (card("ch-leave", "When they leave", html! {}, html! {
                         @if leave.is_empty() { p.muted.small { "Nobody has churned yet." } }

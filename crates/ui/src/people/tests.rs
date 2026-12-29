@@ -118,6 +118,34 @@ fn churn_page(last_place: Vec<(String, i64, f64, f64)>) -> String {
     ))
 }
 
+/// The chart says to a screen reader what it draws.
+#[test]
+fn the_churn_chart_is_named_after_what_it_counts() {
+    let c = ChurnReport {
+        window: 30,
+        by_week: vec![("2026-11-02".into(), 3), ("2026-11-09".into(), 5)],
+        ..ChurnReport::default()
+    };
+    let x = ChurnExtras {
+        admin: false,
+        churn_event: None,
+        exit: Vec::new(),
+        audiences: Vec::new(),
+    };
+    let html = render(churn(
+        &project(),
+        &Board::default(),
+        &Filters::default(),
+        &c,
+        &x,
+    ));
+    assert!(
+        html.contains("aria-label=\"Users churned per week\""),
+        "{html}"
+    );
+    assert!(!html.contains("Daily active users"), "{html}");
+}
+
 /// #1147 (D-217): the last places are rows with both shares and a session
 /// to watch; none is put forward as the finding.
 #[test]
