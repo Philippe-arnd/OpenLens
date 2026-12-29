@@ -26,8 +26,9 @@
 //!   data, until a day it read is written ([`crate::closed_days`], #516);
 //! - a board that failed is not kept, and the failure is logged (D-071):
 //!   an intermittent failure (a query out of memory beside the others)
-//!   looked like a cache that never served the second request. A board
-//!   that failed for memory is first computed once more, alone (D-074).
+//!   looked like a cache that never served the second request. Its queries
+//!   have two minutes each, and one that runs out of memory runs again
+//!   alone before the board fails (D-267);
 //! - the default board page of each project (production, the last 7 days,
 //!   no role or release) is computed ahead in the background
 //!   ([`prewarm`], D-072): after startup, and after new data while its
@@ -650,6 +651,12 @@ async fn compute(
 ) -> openlens_engine::Result<Entry> {
     let cache = &state.boards;
     let _quiet = cache.inner.quiet.read().await;
+    // Computed once and kept for everyone, so its queries may take longer
+    // than those of a page (D-267).
+    let state = &AppState {
+        query: state.query.patient(),
+        ..state.clone()
+    };
     // A date range before today: its period blocks may be kept (#516).
     let closed = f.window.closed_utc_days(&f.tz, chrono::Utc::now());
     let kept = closed.and_then(|days| cache.inner.closed.get(&key, days));
@@ -714,26 +721,6 @@ async fn compute(
         tracing::warn!(project, %err, "revenue not computed");
         err.to_string()
     });
-    // A query that still ran out of memory (alone, or again after the
-    // others, D-071) fails the board: it is computed once more, alone,
-    // once every other board is done and before any new one starts
-    // (D-074).
-    let board = match board {
-        Err(err) if out_of_memory(&err) => {
-            tracing::info!(project, %err, "board ran out of memory; computing it again alone");
-            drop(_quiet);
-            let _alone = cache.exclusive().await;
-            Box::pin(openlens_engine::board_reusing(
-                &state.query,
-                project,
-                f,
-                map,
-                kept.as_deref(),
-            ))
-            .await
-        }
-        other => other,
-    };
     if kept.is_none()
         && let (Some(days), Ok(b)) = (closed, &board)
     {
@@ -822,19 +809,6 @@ fn derive_frictions(state: &AppState, project: &str, f: &Filters) {
             d.remove(&key);
         }
     });
-}
-
-/// Whether a board failed because a query needed more memory than the
-/// pool gave it (D-074).
-fn out_of_memory(err: &openlens_engine::EngineError) -> bool {
-    match err {
-        openlens_engine::EngineError::Query(openlens_query::QueryError::TooBig) => true,
-        // Should `friendly` have missed it, DataFusion's own words.
-        openlens_engine::EngineError::Query(
-            openlens_query::QueryError::Rejected(m) | openlens_query::QueryError::Storage(m),
-        ) => m.contains("Resources exhausted"),
-        _ => false,
-    }
 }
 
 /// Recompute a stale result in the background once it has rested for

@@ -245,22 +245,31 @@ async fn an_erasure_empties_the_kept_boards_at_once() {
     assert!(warm(&a.id));
 }
 
-/// D-074: only a board out of memory is computed again, alone.
-#[test]
-fn only_a_board_out_of_memory_is_computed_again() {
-    use openlens_engine::EngineError;
-    use openlens_query::QueryError;
-    assert!(super::out_of_memory(&EngineError::Query(
-        QueryError::TooBig
-    )));
-    assert!(super::out_of_memory(&EngineError::Query(
-        QueryError::Rejected("Resources exhausted: Failed to allocate".into())
-    )));
-    assert!(!super::out_of_memory(&EngineError::Query(
-        QueryError::Rejected("syntax error".into())
-    )));
-    assert!(!super::out_of_memory(&EngineError::Query(QueryError::Busy)));
-    assert!(!super::out_of_memory(&EngineError::InvalidFilter("role")));
+/// D-267: a board is computed once for everyone, so its queries are not
+/// held to the time of a page's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_board_has_more_time_than_a_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Large", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let hurried = crate::AppState {
+        query: openlens_query::QueryEngine::new(
+            dir.path(),
+            openlens_query::Limits {
+                timeout: std::time::Duration::from_nanos(1),
+                ..Default::default()
+            },
+        ),
+        ..state
+    };
+    let page = hurried.query.sql(&p.id, "SELECT count(*) AS n FROM events");
+    assert!(page.await.is_err(), "no time to answer a page");
+    let f = crate::board_query::BoardQuery::default()
+        .filters("UTC")
+        .unwrap();
+    super::board(&hurried, &p.id, &f, None).await.unwrap();
+    assert_eq!(hurried.boards.computed(), 1);
 }
 
 #[test]
