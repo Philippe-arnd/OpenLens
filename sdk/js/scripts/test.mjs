@@ -10,6 +10,8 @@ import { build } from "esbuild";
 const dir = fileURLToPath(new URL("../test/", import.meta.url));
 const out = mkdtempSync(join(tmpdir(), "openlens-sdk-test-"));
 const files = [];
+// The core as one module: a test imports a copy of it per page load.
+await build({ entryPoints: [fileURLToPath(new URL("../src/index.ts", import.meta.url))], bundle: true, platform: "node", format: "esm", outfile: join(out, "sdk.mjs"), logLevel: "error" });
 for (const f of readdirSync(dir).filter((f) => f.endsWith(".test.ts"))) {
   const outfile = join(out, f.replace(/\.ts$/, ".mjs"));
   await build({ entryPoints: [join(dir, f)], bundle: true, platform: "node", format: "esm", outfile, logLevel: "error" });

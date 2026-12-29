@@ -15,4 +15,4 @@
 | **Transfers outside the EU** | None by OpenLens itself. Check your host, your S3 provider and, if Ask or feedback themes are on, your model provider. |
 | **Retention** | Events 400 days, recordings 30 days after their last chunk, feedback, mood-check, recorded conversation and search texts 90 days, uptime checks 7 days (fixed, D-015, D-116); backups as you schedule them. |
 | **Security** | Self-hosted on `<your server>`; HTTPS; dashboard access by signed sessions and roles; secrets sealed; audit log of admin actions; backups as you schedule them. |
-| **Rights** | Access: export from a person's profile. Erasure: *Forget this person*. Objection: Do Not Track / Global Privacy Control are honoured, and `setConsent(false)` stops sending. |
+| **Rights** | Access: export from a person's profile. Erasure: *Forget this person*. Objection: Do Not Track / Global Privacy Control are honoured, and `setConsent(false)` stops sending and removes what the SDK kept in the browser. |
