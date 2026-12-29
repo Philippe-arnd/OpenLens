@@ -19,7 +19,7 @@ use openlens_meta::{AlertChannel, AlertDelivery, Meta};
 use serde::{Deserialize, Serialize};
 
 use super::config::Config;
-use super::{Message, mask};
+use super::{Message, incidents, mask};
 use crate::environments::split_incident_rule;
 use crate::maintenance::PRODUCTION;
 use crate::rules::Measure;
@@ -297,13 +297,17 @@ fn measured_group(meta: &Meta, msg: &Message) -> Option<&'static str> {
 }
 
 /// The channels that take this message: those that serve its project
-/// ([`super::effective`]) and whose routing accepts it.
+/// ([`super::effective`]) and whose routing accepts it. A notice goes to
+/// none that would open an incident for it (D-277); what ends one goes
+/// through, for an incident opened before that rule.
 #[must_use]
 pub fn routed(meta: &Meta, msg: &Message) -> Vec<AlertChannel> {
     let also = measured_group(meta, msg);
+    let pages_nobody = !msg.resolved && incidents::notice(&msg.rule);
     super::effective(meta, &msg.project)
         .into_iter()
         .filter(|c| of(c).takes(msg, also))
+        .filter(|c| !(pages_nobody && incidents::opens_incidents(c)))
         .collect()
 }
 

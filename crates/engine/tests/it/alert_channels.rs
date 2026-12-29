@@ -387,3 +387,35 @@ async fn a_project_tests_only_the_instance_channels_that_serve_it() {
             .is_ok()
     );
 }
+
+#[tokio::test]
+async fn a_notice_that_nothing_ends_pages_no_incident_tool() {
+    let (h, p) = TestHost::new();
+    for target in ["https://api.opsgenie.com", "https://events.pagerduty.com"] {
+        let input = AddInput {
+            project: Some(p.id.clone()),
+            target: target.into(),
+            key: Some("the-key-of-the-tool".into()),
+            ..AddInput::default()
+        };
+        ch::Add::run(&h, &Caller::default(), input).await.unwrap();
+    }
+    let phone = add(&h, Some(&p.id), "ops-phone").await.unwrap();
+    let to = |rule: &str, resolved: bool| {
+        let msg = ch::Message {
+            project: p.id.clone(),
+            rule: rule.into(),
+            resolved,
+            ..ch::Message::default()
+        };
+        ch::routing::routed(h.meta(), &msg)
+    };
+    for notice in ["maintenance", "announcement", "order:1"] {
+        let ids: Vec<i64> = to(notice, false).iter().map(|c| c.id).collect();
+        assert_eq!(ids, [phone.id], "{notice}");
+        assert_eq!(to(notice, true).len(), 3, "{notice}: its end closes");
+    }
+    for alert in ["down", "cert", "rule:silence", "job:nightly:missed", "test"] {
+        assert_eq!(to(alert, false).len(), 3, "{alert}");
+    }
+}
