@@ -56,10 +56,14 @@ spec:
           envFrom: {{- toYaml . | nindent 12 }}
           {{- end }}
           securityContext: {{- include "openlens.securityContext" . | nindent 12 }}
+          # 15 minutes: a new version copies the data to backups/upgrade/
+          # before it answers. A server that exits is restarted at once,
+          # whatever the probe; until the probe passes, the pod gets no
+          # traffic, and after it the liveness probe takes over.
           startupProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 2
-            failureThreshold: 60
+            failureThreshold: 450
           livenessProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 15

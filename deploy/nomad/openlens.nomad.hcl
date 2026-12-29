@@ -9,10 +9,11 @@
 
 variable "image" {
   type = string
-  # A channel: :latest, or a minor such as :0.6 (never :edge). The updater
-  # of the guide replaces it with the digest behind the channel, so that a
-  # new image is a new version of the job.
-  default = "ghcr.io/philippe-arnd/openlens:0.6"
+  # A channel: :latest, or a minor such as :0.19 (patches only, and no
+  # security fix once the next minor is out); never :edge. The updater of the
+  # guide replaces it with the digest behind the channel, so that a new image
+  # is a new version of the job.
+  default = "ghcr.io/philippe-arnd/openlens:latest"
 }
 
 variable "public_url" {

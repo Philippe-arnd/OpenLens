@@ -3,7 +3,7 @@
 # OpenLens job to the image behind a channel tag, and record it when Nomad
 # rolls it back. Guide: docs/deploy/nomad.md#updates. Run it from cron.
 #
-# - CHANNEL is `latest` or a minor such as `0.6` (patches only); never edge.
+# - CHANNEL is `latest` or a minor such as `0.19` (patches only); never edge.
 # - Nomad does not look at a tag again by itself: this script asks GHCR for
 #   the digest behind the tag and runs the job with `-var image=...@digest`.
 #   The same digest is no change, so nothing restarts.
@@ -12,9 +12,11 @@
 #   so and goes on.
 # - The job's update block stops the old allocation first, waits for the
 #   health check (the first start of a new version copies the data before it
-#   answers) and reverts to the last healthy version on failure. A reverted
-#   digest is remembered next to JOBFILE (.openlens-failed-digests), so later
-#   runs wait for the next image.
+#   answers) and reverts to the last healthy version on failure. The script
+#   follows the deployment of the job version it submitted: the revert is a
+#   version and a deployment of its own, which succeeds. A digest that failed
+#   is remembered next to JOBFILE (.openlens-failed-digests), so later runs
+#   wait for the next image.
 set -eu
 
 JOB=openlens
@@ -31,7 +33,7 @@ channel=$2
 shift 2
 [ -f "$jobfile" ] || die "no job file $jobfile"
 printf '%s\n' "$channel" | grep -Eqx 'latest|[0-9]+\.[0-9]+' \
-  || die "the channel is latest or a minor such as 0.6 (never edge)"
+  || die "the channel is latest or a minor such as 0.19 (never edge)"
 for tool in curl jq nomad; do
   command -v "$tool" > /dev/null 2>&1 || die "$tool is missing"
 done
@@ -50,7 +52,9 @@ case "$digest" in
 esac
 image="ghcr.io/$REPO@$digest"
 
-running=$(nomad job inspect "$JOB" 2> /dev/null | jq -r '(.Job // .) | .TaskGroups[0].Tasks[0].Config.image' || true)
+# A field of the job as Nomad has it now; empty when there is no job.
+job() { nomad job inspect "$JOB" 2> /dev/null | jq -r "(.Job // .) | $1" || true; }
+running=$(job '.TaskGroups[0].Tasks[0].Config.image')
 if [ "$running" = "$image" ]; then
   log "$JOB is up to date ($channel is $digest)"
   exit 0
@@ -71,22 +75,31 @@ fi
 log "running $JOB on $image (channel $channel)"
 nomad job run -detach -var "image=$image" "$@" "$jobfile" > /dev/null
 
-# Wait for the deployment: successful, or failed and reverted by Nomad.
+# The version of the job this run submitted.
+version=$(job "select(.TaskGroups[0].Tasks[0].Config.image == \"$image\") | .Version")
+[ -n "$version" ] || die "$JOB does not run $image: was it changed at the same time? (nomad job history $JOB)"
+
+# Wait for its deployment. None yet reads as nothing: Nomad creates it a
+# moment after the job.
 waited=0
 while :; do
-  status=$(nomad job deployments -latest -json "$JOB" \
-    | jq -r 'if type == "array" then .[0].Status else .Status end')
+  status=$(nomad job deployments -json "$JOB" \
+    | jq -r --argjson version "$version" '[.[]? | select(.JobVersion == $version)][0].Status // empty' || true)
   case "$status" in
     successful)
       log "updated to $digest"
       exit 0
       ;;
-    failed | cancelled)
+    failed)
       echo "$digest" >> "$failed"
-      die "the deployment of $digest $status; Nomad reverted to the last healthy version (nomad job status $JOB)"
+      die "the deployment of $digest failed; Nomad goes back to the last healthy version (nomad job status $JOB)"
+      ;;
+    cancelled)
+      # Not the image's fault: the job was stopped, or changed again.
+      die "the deployment of $digest was cancelled (nomad job history $JOB)"
       ;;
   esac
   waited=$((waited + 10))
-  [ "$waited" -lt "$WAIT" ] || die "the deployment of $digest is still $status after $WAIT s (nomad job status $JOB)"
+  [ "$waited" -lt "$WAIT" ] || die "the deployment of $digest is still ${status:-not there} after $WAIT s (nomad job status $JOB)"
   sleep 10
 done

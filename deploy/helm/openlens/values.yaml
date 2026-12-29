@@ -14,11 +14,13 @@ image:
 replicaCount: 1
 
 adminToken:
-  # Use your own Secret (key below) instead of the generated one.
+  # Use your own Secret (key below) instead of the generated one. Always with
+  # Argo CD or `helm template`, which cannot read the generated token back and
+  # would make a new one at each render (docs/deploy/kubernetes.md, step 2).
   existingSecret: ""
   key: admin-token
   # With existingSecret: start even if that Secret is missing. OpenLens then
-  # generates a token, stores it in its volume and prints it in its log.
+  # generates a token and writes an owner link to /data/owner-link.txt.
   optional: false
 
 # Public URL of the dashboard, used in emailed links (digest). Defaults to
@@ -86,6 +88,7 @@ autoUpdate:
   enabled: false
   schedule: "47 4 * * *"
 
+# Where OpenLens runs, and the jobs above with it.
 nodeSelector: {}
 tolerations: []
 affinity: {}
