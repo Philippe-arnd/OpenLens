@@ -23,10 +23,10 @@ use super::users_rule::{
 };
 
 const VISITOR: &str = "ck_";
-const USER: &str = "cku_";
+pub(super) const USER: &str = "cku_";
 
 /// The id of the browser `n` for one day.
-fn id(kind: &str, n: i64) -> String {
+pub(super) fn id(kind: &str, n: i64) -> String {
     format!("{kind}{n:020x}")
 }
 

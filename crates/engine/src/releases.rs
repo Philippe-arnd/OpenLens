@@ -502,8 +502,9 @@ pub async fn traffic(
          ORDER BY place > {}, last DESC LIMIT {MAX_RELEASES}",
         MAX_RELEASES / 2
     );
+    // An id of one day changes at midnight UTC: the days are those of UTC then.
     let days = crate::board_people::on_local_days(
-        &f,
+        &f.on_days_of(counted),
         (since, now.date_naive()),
         "environment, release, distinct_id",
         &rows,

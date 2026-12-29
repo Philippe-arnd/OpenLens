@@ -2,9 +2,11 @@
 //! anonymous users (#1234, D-322): the engine makes each one from the days,
 //! before their average is rounded to whole people.
 
-use openlens_engine::{Filters, History, board, feature_context, role_matrix};
+use chrono::{Duration, Utc};
+use openlens_engine::{Filters, History, board, feature_context, releases, role_matrix};
 
-use super::anonymous_users::{four_a_day, host};
+use super::anonymous_users::{USER, four_a_day, host, id};
+use super::lifecycle::ev;
 use super::users_rule::{Kind, map};
 
 /// *Who uses what*: one of 4 people used search on one day of ten, which is
@@ -72,5 +74,34 @@ async fn a_comparison_makes_its_shares_from_the_days() {
         let c = c.unwrap();
         assert_eq!(c.a.n, 40, "{c:?}");
         assert!((c.a.value - 0.025).abs() < 1e-9, "{c:?}");
+    }
+}
+
+/// The share of a release is that of the last UTC day, whatever the zone of
+/// the reader: the six people of v2 who stayed past midnight UTC have two ids,
+/// and are one person each on a day of UTC only.
+#[tokio::test]
+async fn the_share_of_a_release_is_the_same_in_every_zone() {
+    let midnight = Utc::now().date_naive() - Duration::days(1);
+    let midnight = midnight.and_hms_opt(0, 0, 0).unwrap().and_utc();
+    let mut evs = Vec::new();
+    for (release, people, hours) in [("v1", 10, -12), ("v2", 6, -1), ("v2", 6, 1), ("v1", 4, 1)] {
+        for _ in 0..people {
+            let who = id(USER, evs.len() as i64);
+            let mut e = ev(&who, "$pageview", &format!("s-{who}"), 0, "/", "{}");
+            e.release = Some(release.into());
+            e.timestamp = midnight + Duration::hours(hours);
+            e.received_at = e.timestamp;
+            evs.push(e);
+        }
+    }
+    let host = host(&evs).await;
+    // At UTC+14 all of them came on one day.
+    for zone in ["UTC", "Pacific/Kiritimati"] {
+        let r = releases::releases(&host.query, "p", zone, None, &[], &[])
+            .await
+            .unwrap();
+        let v2 = r.releases.iter().find(|x| x.release == "v2").unwrap();
+        assert!((v2.share - 0.6).abs() < 1e-9, "{zone}: {v2:?}");
     }
 }
