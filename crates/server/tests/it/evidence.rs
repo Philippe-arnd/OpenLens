@@ -94,6 +94,34 @@ async fn a_comparison_answers_numbers_on_rest_and_mcp_alike() {
     }
 }
 
+/// With somebody measured anonymously (#1234), the `people` of a comparison
+/// and of the traffic behind a test are a sum of days. The note says so, and
+/// not that they are the average of the days, as on the board.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comparison_says_that_its_people_count_once_a_day() {
+    let (h, _) = seeded().await;
+    let seen = serde_json::json!({"event": "$pageview", "distinct_id": "$cookieless_user",
+        "session_id": "$cookieless", "properties": {"$pathname": "/"}});
+    let body = serde_json::json!({ "key": h.key, "batch": [seen] }).to_string();
+    let (status, _) = post(&h, "/capture", body.into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let from = day(2);
+    for tail in [
+        format!("compare?measure=errors&from={from}"),
+        "budget?measure=errors".to_owned(),
+    ] {
+        let (status, v) = read(&h, &tail).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        let note = v["population"]["note"].as_str().unwrap();
+        assert!(note.contains("as another person every day"), "{note}");
+        assert!(!note.contains("average"), "{note}");
+    }
+    let (_, chart) = read(&h, "chart?measure=active_users&period_days=1&baseline=4").await;
+    let note = chart["population"]["note"].as_str().unwrap();
+    assert!(note.contains("the average of its days"), "{note}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chart_takes_the_apps_rhythm_when_no_period_is_given() {
     let (h, token) = seeded().await;

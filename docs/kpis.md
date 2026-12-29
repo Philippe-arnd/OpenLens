@@ -96,7 +96,7 @@ An app can measure everybody anonymously and in detail only the people who choos
 - **Days are UTC days**, for every reader. *Active users today* is the fuller of today and yesterday.
 - **A funnel, a path to a success and an experiment** follow someone for one day.
 - **Not known for anonymous people:** role, account, plan, recordings, and everything in the third row. People behind one address with the same browser count as one, so an office is counted low.
-- **`evidence_compare` and `evidence_budget`** take an anonymous person as another one each day: `people` is higher than the people behind it, and a range can be a little too narrow.
+- **`evidence_compare`, `evidence_budget` and `measure_ticket`** take an anonymous person as another one each day: `people` is higher than the people behind it, and a range can be a little too narrow. Their `note` says so.
 - **When the first one arrives**, visitors stop being users if nobody was ever identified, and WAU, MAU, reach and the users of a release fall once, since they become numbers of a day.
 
 ## Performance
