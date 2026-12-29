@@ -1,6 +1,7 @@
 //! Event rows, breakdowns and the live view. Moved out of lib.rs as is (#307).
 
 use super::*;
+use crate::population::{all_per_day, all_per_day_between, per_day, per_day_between, user_days};
 
 /// One row of the recent-events view.
 #[derive(Debug, Clone, Serialize)]
@@ -82,14 +83,18 @@ pub async fn breakdown(
         w = w.replacen(" AND environment = $env", "", 1);
     }
     // A release is measured over its own days, everything else over the 30.
-    let average = |n: &str| match col {
-        "release" => crate::population::per_day_between(n, "min(timestamp)", "max(timestamp)"),
-        _ => crate::population::per_day(n, Span::days(30)),
+    let (first, last, month) = ("min(timestamp)", "max(timestamp)", Span::days(30));
+    let users = user_days("timestamp", "");
+    let visitors =
+        format!("count(DISTINCT CASE WHEN {NOT_SERVER} THEN on_day(distinct_id, timestamp) END)");
+    let (users, visitors) = if col == "release" {
+        (
+            per_day_between(&users, first, last),
+            all_per_day_between(&visitors, first, last),
+        )
+    } else {
+        (per_day(&users, month), all_per_day(&visitors, month))
     };
-    let users = average(&crate::population::user_days("timestamp", ""));
-    let visitors = average(&format!(
-        "count(DISTINCT CASE WHEN {NOT_SERVER} THEN on_day(distinct_id, timestamp) END)"
-    ));
     let sql = format!(
         "SELECT {col} AS value, {users} AS users, \
          {visitors} AS visitors, count(DISTINCT session_id) AS sessions, \

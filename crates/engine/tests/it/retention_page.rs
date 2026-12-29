@@ -552,65 +552,91 @@ fn filters(role: &str) -> Vec<Filters> {
     ]
 }
 
-/// From the events, from the daily tables of days whose events are gone and
-/// that were rolled up before people signed in, with a day that has no table,
-/// and from tables older than the interaction columns.
-#[tokio::test]
-async fn the_blocks_count_what_their_own_queries_did() {
-    let (events, sign_ins) = planted();
-    let every: Vec<Event> = events.iter().chain(&sign_ins).cloned().collect();
+/// The blocks read from `events` and `sign_ins`, against the queries of
+/// v0.19.1: from the events, from the daily tables of days whose events are
+/// gone and that were rolled up before people signed in, with a day that has
+/// no table, and from tables older than the interaction columns. `reads` says
+/// which of these four the filter `i` of [`filters`] reads.
+async fn compare(
+    (events, sign_ins): &(Vec<Event>, Vec<Event>),
+    (map, role): (Option<(&FeatureMap, i64)>, &str),
+    reads: impl Fn(usize) -> std::ops::Range<usize>,
+) {
+    let every: Vec<Event> = events.iter().chain(sign_ins).cloned().collect();
     let (_all, on_events) = store(&every);
-    let map = map();
-    for (map, role) in [(Some((&map, 3)), "staff"), (None, "member")] {
-        let (first, _) = store(&events);
-        let (rolled, days) = rolled_with(first.path(), PEOPLE, &day_features(map)).await;
-        let again = || {
-            let to = tempfile::tempdir().unwrap();
-            copy(rolled.path(), to.path());
-            to
-        };
-        let (missing, older) = (again(), again());
-        append(older.path(), &sign_ins);
-        strip_interactions(older.path());
-        // The newest days come first: some three weeks ago.
-        let without = days[20];
-        let kept: Vec<_> = days.iter().copied().filter(|d| *d != without).collect();
-        drop_events(rolled.path(), &days);
-        drop_events(missing.path(), &kept);
-        let tables = rollup::rollups_dir(missing.path(), "p").unwrap();
-        std::fs::remove_dir_all(tables.join(format!("date={without}"))).unwrap();
-        // Who signed in, and who left, are read from the events.
-        for (root, gone) in [(&rolled, &days), (&missing, &kept)] {
-            let mut back = sign_ins.clone();
-            back.extend(
-                events
-                    .iter()
-                    .filter(|e| e.event == "bye" && gone.contains(&e.timestamp.date_naive()))
-                    .cloned(),
-            );
-            append(root.path(), &back);
+    let (first, _) = store(events);
+    let (rolled, days) = rolled_with(first.path(), PEOPLE, &day_features(map)).await;
+    let again = || {
+        let to = tempfile::tempdir().unwrap();
+        copy(rolled.path(), to.path());
+        to
+    };
+    let (missing, older) = (again(), again());
+    append(older.path(), sign_ins);
+    strip_interactions(older.path());
+    // The newest days come first: some three weeks ago.
+    let without = days[20];
+    let kept: Vec<_> = days.iter().copied().filter(|d| *d != without).collect();
+    drop_events(rolled.path(), &days);
+    drop_events(missing.path(), &kept);
+    let tables = rollup::rollups_dir(missing.path(), "p").unwrap();
+    std::fs::remove_dir_all(tables.join(format!("date={without}"))).unwrap();
+    // Who signed in, and who left, are read from the events.
+    for (root, gone) in [(&rolled, &days), (&missing, &kept)] {
+        let mut back = sign_ins.clone();
+        back.extend(
+            events
+                .iter()
+                .filter(|e| e.event == "bye" && gone.contains(&e.timestamp.date_naive()))
+                .cloned(),
+        );
+        append(root.path(), &back);
+    }
+    let engine = |root: &Path| QueryEngine::new(root, Limits::default()).keeping_long();
+    let roots = [
+        ("the events", on_events.clone().keeping_long()),
+        ("the daily tables", engine(rolled.path())),
+        ("a missing day", engine(missing.path())),
+        ("older tables", engine(older.path())),
+    ];
+    for (i, f) in filters(role).into_iter().enumerate() {
+        let read = &roots[reads(i)];
+        if read.is_empty() {
+            continue;
         }
-        let engine = |root: &Path| QueryEngine::new(root, Limits::default()).keeping_long();
-        let roots = [
-            ("the events", on_events.clone().keeping_long()),
-            ("the daily tables", engine(rolled.path())),
-            ("a missing day", engine(missing.path())),
-            ("older tables", engine(older.path())),
-        ];
-        for (i, f) in filters(role).into_iter().enumerate() {
-            if map.is_none() && i > 0 {
-                break;
-            }
-            let told = told(&on_events, map.map(|(m, _)| m), &f).await;
-            assert!(!told.cohorts.is_empty() && !told.lives.is_empty(), "{f:?}");
-            assert!(told.intervals.len() > 3, "{f:?}");
-            // The missing day reads both the tables and the events.
-            for (name, q) in &roots[if i < 2 { 0..4 } else { 2..3 }] {
-                let uncounted = check(q, map, &f, &told, name).await;
-                assert!(uncounted.is_empty(), "{uncounted:?} on {name}, {f:?}");
-            }
+        let told = told(&on_events, map.map(|(m, _)| m), &f).await;
+        assert!(!told.cohorts.is_empty() && !told.lives.is_empty(), "{f:?}");
+        assert!(told.intervals.len() > 3, "{f:?}");
+        for (name, q) in read {
+            let uncounted = check(q, map, &f, &told, name).await;
+            assert!(uncounted.is_empty(), "{uncounted:?} on {name}, {f:?}");
         }
     }
+}
+
+/// Every way to read a day, for every filter, with a map and without one.
+#[tokio::test]
+#[ignore = "heavy: rolls up every closed day; run by `cargo xtask ci --heavy` (nightly, release tags)"]
+async fn the_blocks_count_what_their_own_queries_did() {
+    let planted = planted();
+    let of_all = |i: usize| if i < 2 { 0..4 } else { 2..3 };
+    compare(&planted, (Some((&map(), 3)), "staff"), of_all).await;
+    let of_first = |i: usize| if i == 0 { 0..4 } else { 0..0 };
+    compare(&planted, (None, "member"), of_first).await;
+}
+
+/// The same over 100 days, for the people of one role in New York: a missing
+/// day is read from its events, the others from their tables.
+#[tokio::test]
+async fn the_blocks_of_a_role_in_another_zone_count_what_their_own_queries_did() {
+    let (mut events, mut sign_ins) = planted();
+    let since = Utc::now() - Duration::days(100);
+    for of in [&mut events, &mut sign_ins] {
+        of.retain(|e| e.timestamp > since);
+    }
+    let missing_day = |i: usize| if i == 1 { 2..3 } else { 0..0 };
+    let map = map();
+    compare(&(events, sign_ins), (Some((&map, 3)), "staff"), missing_day).await;
 }
 
 /// Someone erased is in none of the counts, and someone who withdrew only

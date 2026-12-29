@@ -589,10 +589,11 @@ struct Everything {
 }
 
 async fn everything<H: Host>(host: &H, p: &Project) -> Result<Everything, Error> {
-    // Unread, an action decided on would show as new.
+    // Unread, an action decided on would show as new, and one that shipped
+    // as one that nobody filed.
     let tracked = read(host.meta(), &p.id)?;
     let now = findings(host, p).await;
-    let tickets = tickets::load(host.meta(), &p.id);
+    let tickets = tickets::read(host.meta(), &p.id)?;
     Ok(Everything {
         all: assemble(&p.id, now.findings, &tracked, &tickets, today()),
         tracked,
@@ -617,7 +618,7 @@ fn change<H: Host>(
     a: &Action,
     edit: impl FnOnce(&mut Tracked) -> Result<(), Error>,
 ) -> Result<(Tracked, Tracked), Error> {
-    let tickets = tickets::load(host.meta(), p);
+    let tickets = tickets::read(host.meta(), p)?;
     let by_fp = tickets_by_fp(&tickets);
     let today = today();
     let edited = |json: Option<String>| -> Result<(String, (Tracked, Tracked)), Error> {

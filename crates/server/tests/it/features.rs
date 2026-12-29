@@ -143,7 +143,8 @@ async fn quiet_hours_hold_non_urgent_alerts_and_down_shows_on_the_board() {
     let h = harness();
     let owner = login_cookie(&h).await;
     let now = chrono::Utc::now().hour();
-    let (a, b) = (now, (now + 1) % 24);
+    // Two hours: the next one may start while the test runs.
+    let (a, b) = (now, (now + 2) % 24);
     assert_eq!(
         post_form(
             &h,

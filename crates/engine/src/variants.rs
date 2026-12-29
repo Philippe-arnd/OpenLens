@@ -160,7 +160,7 @@ pub async fn variant_readout(
     compare_variants(&mut rows, order);
     // The rates and their ranges are of people counted once a day; what is
     // shown is the average of the days (D-322).
-    let daily = q.daily(project).await?;
+    let daily = q.daily(project).await?.of_all();
     for r in &mut rows {
         for n in [&mut r.all_visitors, &mut r.reached] {
             *n = Span::days(30).mean(daily, *n);
