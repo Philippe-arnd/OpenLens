@@ -5,9 +5,12 @@
 //! keeps the members in memory only, refreshed in the background, and
 //! offers the survey to them alone.
 //!
-//! - `abandoned`: their last use of the feature (or their last step
-//!   event) is more than 30 minutes old and no success event came after
-//!   it: a task lasts 30 minutes at most (docs/kpis.md).
+//! - `abandoned`: their last attempt has no success event since it began,
+//!   and it is more than 30 minutes old: a task lasts 30 minutes at most
+//!   (docs/kpis.md). An attempt begins at the step event or, without a
+//!   step, at the first use of the feature in a session (D-279): the
+//!   clicks that follow a success in its session, such as closing the
+//!   dialog, are not another attempt.
 //! - `at_risk`: every person seen on an account that passes the limits the
 //!   question's author chose, days without activity and points of active
 //!   users lost (D-217). A question stored before it had limits asks
@@ -100,31 +103,40 @@ fn cohort_sql(
                 )));
             };
             let ok = bind(params, success)?;
-            let (src, used, keep) = match target.step.as_deref() {
+            // Per person, and per session without a step: when the attempt
+            // began, the last use and the last success.
+            let (src, used, keep, began, per) = match target.step.as_deref() {
                 Some(step) => {
                     let s = bind(params, step)?;
                     (
                         "events".to_owned(),
                         format!("event = {s}"),
                         format!("event IN ({s}, {ok})"),
+                        format!("max(CASE WHEN event = {s} THEN timestamp END)"),
+                        "distinct_id",
                     )
                 }
                 None => {
                     let k = bind(params, key)?;
+                    let used = format!("(feature = {k} AND {INTERACTION})");
                     (
                         crate::source(map),
-                        format!("feature = {k} AND {INTERACTION}"),
-                        format!("(feature = {k} OR event = {ok})"),
+                        used.clone(),
+                        format!("({used} OR event = {ok})"),
+                        "min(timestamp)".to_owned(),
+                        "distinct_id, session_id",
                     )
                 }
             };
             let cut = before(now, TASK_SECS);
             format!(
-                "SELECT distinct_id FROM (SELECT distinct_id, \
-                        max(CASE WHEN {used} THEN timestamp END) AS used, \
-                        max(CASE WHEN event = {ok} THEN timestamp END) AS ok \
-                   FROM {src} WHERE {w} AND {NOT_SERVER} AND {keep} GROUP BY distinct_id) u \
-                 WHERE used IS NOT NULL AND used < {cut} AND (ok IS NULL OR ok < used)"
+                "SELECT distinct_id FROM (SELECT distinct_id, max(began) AS began, max(used) AS used, max(ok) AS ok \
+                   FROM (SELECT distinct_id, {began} AS began, \
+                         max(CASE WHEN {used} THEN timestamp END) AS used, \
+                         max(CASE WHEN event = {ok} THEN timestamp END) AS ok \
+                         FROM {src} WHERE {w} AND {NOT_SERVER} AND {keep} GROUP BY {per}) a \
+                   GROUP BY distinct_id) u \
+                 WHERE used IS NOT NULL AND used < {cut} AND (ok IS NULL OR ok < began)"
             )
         }
         "at_risk" => {
@@ -289,5 +301,55 @@ mod tests {
         assert!(why.contains("what makes an account at risk"), "{why}");
         at_risk.min_drop = Some(30);
         assert!(sql(None, &at_risk).unwrap().contains("account IN"));
+    }
+    /// Closing the dialog after the export is no new export: only an
+    /// attempt that began after the last success can be an unfinished one.
+    #[tokio::test]
+    async fn a_click_after_the_success_does_not_leave_the_task_unfinished() {
+        use crate::whole::tests::{engine, event};
+        let map = openlens_featuremap::parse(
+            "features:\n  - key: share\n    name: Share\n    success: shared\n    entry: {routes: ['/share']}\n",
+        )
+        .map
+        .unwrap();
+        // One event of the feature, `at` seconds after an hour ago.
+        let on = |who: &str, session: &str, name: &str, at: i64| {
+            let mut e = event(who, session, name);
+            e.uuid = format!("{who}-{session}-{name}-{at}");
+            e.path = Some("/share".into());
+            e.timestamp += chrono::Duration::seconds(at);
+            e
+        };
+        let done = |who: &str| {
+            vec![
+                on(who, "s1", "$pageview", 0),
+                on(who, "s1", "shared", 10),
+                on(who, "s1", "$click", 12),
+            ]
+        };
+        // Done; done, then tried again; done, then at it now; never done.
+        let mut all: Vec<_> = ["done", "again", "busy"]
+            .into_iter()
+            .flat_map(done)
+            .collect();
+        all.push(on("again", "s2", "$pageview", 1_200));
+        all.push(on("busy", "s2", "$pageview", 3_500));
+        all.push(on("stuck", "s1", "$pageview", 0));
+        // Done, says the server, which knows no session.
+        let mut told = done("told");
+        told[1].session_id = None;
+        all.extend(told);
+        let (_dir, q) = engine(&all, 100);
+
+        let f = Filters::default();
+        let (mut p, now) = (f.params().unwrap(), Utc::now());
+        let w = f.clause_at(DAYS, now).unwrap();
+        let t = target("abandoned", Some("share"), None);
+        let sql = cohort_sql(Some(&map), &t, &w, &mut p, now, &[]);
+        let sql = sql.unwrap().unwrap();
+        let rows = q.with_params(&p).sql("p", &sql).await.unwrap().rows;
+        let mut left: Vec<String> = rows.iter().filter_map(|r| text(r, "distinct_id")).collect();
+        left.sort();
+        assert_eq!(left, ["again", "stuck"]);
     }
 }
