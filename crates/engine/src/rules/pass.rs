@@ -477,16 +477,22 @@ async fn read_all<H: Host>(
     now: DateTime<Utc>,
 ) -> HashMap<String, (Got, Option<Got>)> {
     let mut out = HashMap::new();
-    let map = if rules
+    let by_feature = rules
         .iter()
-        .any(|(_, r, _)| r.measure.subject() == Subject::Feature)
-    {
+        .any(|(_, r, _)| r.measure.subject() == Subject::Feature);
+    let map = if by_feature {
         host.feature_map(&p.id).await.map(|(m, _)| m)
     } else {
         None
     };
+    // A map that could not be read is not a map without the feature: that
+    // would end the incident, and announce it again at the next pass.
+    let unread = by_feature && map.is_none() && !matches!(host.meta().feature_map(&p.id), Ok(None));
     for &m in super::MEASURES {
         if m == Measure::NewError || m.at_once() {
+            continue;
+        }
+        if unread && m.subject() == Subject::Feature {
             continue;
         }
         // Each rule's asks, with where they start in the list.
