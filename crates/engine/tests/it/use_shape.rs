@@ -101,14 +101,23 @@ async fn the_curve_shows_the_core_and_the_accounting_adds_up() {
     assert!(r.accounts.is_none() && !r.notes.is_empty(), "{r:?}");
 }
 
-/// #1227: the curves per role and per feature come with the one of everyone.
+/// #1227: the curves per role come with the one of everyone, and those per
+/// feature with the rhythm of each feature, which the page shows beside them
+/// (D-328).
 #[tokio::test]
 async fn the_curves_per_role_and_feature_cost_no_other_query() {
     let (_dir, q) = store(&planted());
-    let reads = Reads::default();
-    let q = q.noting(&reads);
     let mut queries = Vec::new();
     for groups in [false, true] {
+        let reads = Reads::default();
+        // As the server, which gives the blocks of a page the same scans.
+        let q = q.clone().keeping_long().noting(&reads);
+        q.kept().forget("p");
+        let f = Filters::default();
+        openlens_engine::rhythm::read(&q, "p", None, &f, true)
+            .await
+            .unwrap();
+        let _ = reads.take();
         let ask = Ask {
             groups,
             accounts: false,
@@ -119,7 +128,10 @@ async fn the_curves_per_role_and_feature_cost_no_other_query() {
             (s.roles.is_empty(), s.features.is_empty()),
             (!groups, !groups)
         );
-        queries.push(reads.take().len());
+        // But for whether anyone was identified, asked with each kept answer.
+        let of_days = reads.take().into_iter();
+        let of_days = of_days.filter(|r| !r.sql.contains("FROM persons WHERE"));
+        queries.push(of_days.count());
     }
     assert_eq!(queries[0], queries[1]);
 }

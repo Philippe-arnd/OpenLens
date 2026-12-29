@@ -131,7 +131,7 @@ fn lines_sql(rows: &str, today: i64, c: i64) -> String {
 /// last interaction. `u` is the user, with the days of their first and last
 /// interactions in the window (`fd`, `ld`), and `p` their row of `persons`.
 /// NULL when they were there before the window ([`WHOLE_DAYS`]).
-pub(super) fn life_sql(today: i64) -> String {
+fn life_sql(today: i64) -> String {
     let first = format!("least(u.fd, {})", epoch_day("p.first_seen"));
     format!(
         "CASE WHEN {first} >= {from} THEN u.ld - {first} END",
@@ -156,7 +156,7 @@ fn epoch_day(t: &str) -> String {
 /// `person_day`'s interaction columns, every other day from the events
 /// (D-040, D-148). Cancellations always come from the events: a narrow
 /// scan of the one event.
-pub(super) fn user_rows(
+fn user_rows(
     (src, role): (&str, &str),
     rolled: &[NaiveDate],
     f: &Filters,

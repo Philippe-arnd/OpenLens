@@ -162,8 +162,8 @@ impl Population {
                 "Some users are measured anonymously, with a new id every day. A number of \
                  people over several days is the average of its days (UTC). Numbers that \
                  follow people from one day to another (known, returning and new users, \
-                 stickiness, retention, churn, lifecycle, rhythm, accounts, cohorts, payers, \
-                 revenue per user) are based on {who}."
+                 stickiness, active days, retention, churn, growth, lifecycle, rhythm, accounts, \
+                 cohorts, payers, revenue per user) are based on {who}."
             ),
         }
     }
