@@ -322,7 +322,7 @@ async fn the_releases_table_counts_as_the_events_do() {
             ..Filters::default()
         };
         let q = QueryEngine::new(root, Limits::default());
-        board(&q, "p", &f, None).await.unwrap().releases
+        board(&q, "p", &f, None).await.unwrap().detail.releases
     };
     let want: Vec<Line> = (3..=7)
         .rev()
