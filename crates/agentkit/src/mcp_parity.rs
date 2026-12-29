@@ -35,6 +35,10 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("dependencies.list", "routes"),
     ("runtime.list", "runtime"),
     ("capacity.get", "capacity"),
+    // The S3 destination (#1227).
+    ("storage.get", "s3_storage"),
+    ("storage.delete_leftovers", "delete_s3_leftovers"),
+    ("storage.bring_back", "bring_back_cold_days"),
     // The portfolio across projects (#717).
     ("portfolio.get", "portfolio"),
     // Get started, for agents (#779).
@@ -504,9 +508,9 @@ fn a_tool_that_stores_something_is_not_announced_as_read_only() {
 
 /// The verbs a tool that changes something starts with (#689).
 const VERBS: &[&str] = &[
-    "announce", "arm", "check", "close", "create", "delete", "edit", "init", "list", "lint",
-    "manage", "post", "propose", "push", "record", "request", "revoke", "rotate", "run", "set",
-    "suggest", "update", "verify",
+    "announce", "arm", "bring", "check", "close", "create", "delete", "edit", "init", "list",
+    "lint", "manage", "post", "propose", "push", "record", "request", "revoke", "rotate", "run",
+    "set", "suggest", "update", "verify",
 ];
 
 /// #689: one naming style in `tools/list`. A tool that changes something

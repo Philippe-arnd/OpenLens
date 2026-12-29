@@ -154,7 +154,7 @@ async fn roll_up(root: &std::path::Path, map: &FeatureMap) {
             .rollup_day("p", &d.to_string(), None, &features)
             .await
             .unwrap();
-        assert!(rollup::write(root, "p", d, rollup::generation(), &tables).unwrap());
+        assert!(rollup::write(root, "p", d, rollup::erasures(root, "p"), &tables).unwrap());
     }
 }
 

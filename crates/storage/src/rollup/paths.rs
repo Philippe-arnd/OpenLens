@@ -74,7 +74,7 @@ mod tests {
     use arrow::array::{Array, ArrayRef, Int64Array, RecordBatch, StringArray};
     use arrow::datatypes::DataType;
 
-    use super::super::{day_dir, generation, scroll_schema, write};
+    use super::super::{day_dir, erasures, scroll_schema, write};
     use super::*;
 
     /// A day whose events are gone keeps its counts, under clean paths.
@@ -93,7 +93,7 @@ mod tests {
         });
         let table = RecordBatch::try_new(schema.clone(), columns.collect()).unwrap();
         let day = "2026-01-01".parse().unwrap();
-        assert!(write(root, "p", day, generation(), &[("scroll_q", table)]).unwrap());
+        assert!(write(root, "p", day, erasures(root, "p"), &[("scroll_q", table)]).unwrap());
         assert_eq!(clean_paths(root, "p").unwrap(), 1);
         assert_eq!(clean_paths(root, "p").unwrap(), 0);
         let file = day_dir(root, "p", day).unwrap().join("scroll_q.parquet");

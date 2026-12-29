@@ -6,20 +6,18 @@ use std::path::{Path, PathBuf};
 
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
+use crate::replaced::current;
 use crate::{Result, project_dir};
 
-/// Every segment file of a project.
+/// Every segment file of a project, without those that a new one is
+/// replacing.
 pub fn segment_files(root: &Path, project: &str) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     let mut stack = vec![project_dir(root, project)?];
     while let Some(dir) = stack.pop() {
-        for p in listed(&dir)? {
-            if p.is_dir() {
-                stack.push(p);
-            } else if p.extension().is_some_and(|x| x == "parquet") {
-                files.push(p);
-            }
-        }
+        let (dirs, here): (Vec<_>, Vec<_>) = listed(&dir)?.into_iter().partition(|p| p.is_dir());
+        stack.extend(dirs);
+        files.extend(current(here)?);
     }
     Ok(files)
 }
@@ -32,6 +30,14 @@ pub(crate) fn listed(dir: &Path) -> Result<Vec<PathBuf>> {
         entries => entries?,
     };
     entries.map(|e| Ok(e?.path())).collect()
+}
+
+/// When the segment file `name` was written: its name is a UUID v7. `None`
+/// for any other name.
+pub fn written_at(name: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let id = uuid::Uuid::try_parse(name.strip_suffix(".parquet")?).ok()?;
+    let millis = (id.get_version_num() == 7).then(|| id.as_u128() >> 80)?;
+    chrono::DateTime::from_timestamp_millis(i64::try_from(millis).ok()?)
 }
 
 /// The directory of the [`cold_marker`]s of every project.
@@ -137,10 +143,7 @@ pub fn day_sizes(
             bytes: 0,
             rows: 0,
         };
-        for path in listed(&dir)? {
-            if path.extension().is_none_or(|x| x != "parquet") {
-                continue;
-            }
+        for path in current(listed(&dir)?)? {
             let (Ok(meta), Ok(f)) = (fs::metadata(&path), File::open(&path)) else {
                 continue; // compacted away since the listing
             };
@@ -233,6 +236,21 @@ mod tests {
         std::fs::write(dir.path().join("file"), "").unwrap();
         assert_eq!(listed(dir.path()).unwrap().len(), 1);
         assert!(listed(&dir.path().join("file")).is_err(), "another error");
+    }
+
+    #[test]
+    fn a_segment_says_when_it_was_written() {
+        let before = chrono::Utc::now().timestamp_millis();
+        let name = format!("{}.parquet", uuid::Uuid::now_v7());
+        let at = written_at(&name).unwrap().timestamp_millis();
+        assert!((before..=chrono::Utc::now().timestamp_millis()).contains(&at));
+        for other in [
+            "a.parquet",
+            "0191f0c0-0000-4000-8000-000000000001.parquet",
+            "0191f0c0-0000-7000-8000-000000000001",
+        ] {
+            assert_eq!(written_at(other), None, "{other}");
+        }
     }
 
     /// The events of a day on S3 are not here, whatever came since: it is

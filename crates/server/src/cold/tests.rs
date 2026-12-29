@@ -3,212 +3,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::*;
 
-use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::sync::{Arc, Mutex};
-
-type Store = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
-
-fn decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap());
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).unwrap()
-}
-
-/// Entries on one page of a listing, few enough for every test to turn pages.
-const PAGE: usize = 2;
-
-/// One page of `items` (`(key, xml)`, sorted), after the continuation token.
-fn page(items: &[(String, String)], query: &str) -> Vec<u8> {
-    let after = query
-        .split('&')
-        .find_map(|kv| kv.strip_prefix("continuation-token="))
-        .map(decode)
-        .unwrap_or_default();
-    let rest: Vec<_> = items.iter().filter(|(k, _)| *k > after).collect();
-    let shown = &rest[..rest.len().min(PAGE)];
-    let next = match shown.last() {
-        Some((k, _)) if rest.len() > PAGE => format!(
-            "<IsTruncated>true</IsTruncated><NextContinuationToken>{k}</NextContinuationToken>"
-        ),
-        _ => "<IsTruncated>false</IsTruncated>".to_owned(),
-    };
-    let xml: String = shown.iter().map(|(_, x)| x.as_str()).collect();
-    format!("<ListBucketResult>{next}{xml}</ListBucketResult>").into_bytes()
-}
-
-/// An S3 endpoint that keeps objects: PUT (whole or in parts), GET, DELETE
-/// and list-type=2. It refuses to store a key that contains the text of the
-/// object `__refuse__`, and to delete while there is an object `__keep__`.
-fn fake_store() -> (String, Store) {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", l.local_addr().unwrap());
-    let store: Store = Arc::default();
-    let st = store.clone();
-    std::thread::spawn(move || {
-        for s in l.incoming().flatten() {
-            let mut r = BufReader::new(s);
-            let mut line = String::new();
-            r.read_line(&mut line).unwrap();
-            let mut parts = line.split_whitespace();
-            let method = parts.next().unwrap_or("").to_owned();
-            let target = parts.next().unwrap_or("").to_owned();
-            let mut len = 0usize;
-            loop {
-                let mut h = String::new();
-                r.read_line(&mut h).unwrap();
-                if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
-                    len = v.trim().parse().unwrap_or(0);
-                }
-                if h.trim().is_empty() {
-                    break;
-                }
-            }
-            let mut body = vec![0u8; len];
-            r.read_exact(&mut body).unwrap();
-            let (path, query) = target.split_once('?').unwrap_or((&target, ""));
-            // `/bucket/key`.
-            let key = decode(path.splitn(3, '/').nth(2).unwrap_or(""));
-            let mut store = st.lock().unwrap();
-            let (code, out): (&str, Vec<u8>) = match method.as_str() {
-                "PUT"
-                    if store.get("__refuse__").is_some_and(|t| {
-                        key.contains(&String::from_utf8_lossy(t).into_owned())
-                    }) =>
-                {
-                    ("500 Internal Server Error", b"<Code>No</Code>".to_vec())
-                }
-                "POST" if query.starts_with("uploads") => {
-                    ("200 OK", b"<UploadId>id&amp;1</UploadId>".to_vec())
-                }
-                "PUT" if query.contains("partNumber=") => {
-                    assert!(query.contains("uploadId=id%261"), "{query}");
-                    let n: u32 = query
-                        .split('&')
-                        .find_map(|kv| kv.strip_prefix("partNumber="))
-                        .unwrap()
-                        .parse()
-                        .unwrap();
-                    store.insert(format!("__part__{n:05}"), body);
-                    ("200 OK", Vec::new())
-                }
-                "POST" => {
-                    let parts: Vec<String> = store
-                        .keys()
-                        .filter(|k| k.starts_with("__part__"))
-                        .cloned()
-                        .collect();
-                    let whole = parts.iter().filter_map(|k| store.remove(k)).flatten();
-                    let whole: Vec<u8> = whole.collect();
-                    store.insert(key, whole);
-                    ("200 OK", Vec::new())
-                }
-                "DELETE" if query.contains("uploadId=") => {
-                    store.retain(|k, _| !k.starts_with("__part__"));
-                    ("204 No Content", Vec::new())
-                }
-                "PUT" => {
-                    store.insert(key, body);
-                    ("200 OK", Vec::new())
-                }
-                "DELETE" if store.contains_key("__keep__") => {
-                    ("403 Forbidden", b"<Code>AccessDenied</Code>".to_vec())
-                }
-                "DELETE" => {
-                    store.remove(&key);
-                    ("204 No Content", Vec::new())
-                }
-                "GET" if query.starts_with("lifecycle") => match store.get("__lifecycle__") {
-                    Some(v) => ("200 OK", v.clone()),
-                    None => (
-                        "404 Not Found",
-                        b"<Code>NoSuchLifecycleConfiguration</Code>".to_vec(),
-                    ),
-                },
-                // A real bucket lists only at its root (`/bucket`).
-                "GET" if query.contains("list-type=2") && !key.is_empty() => {
-                    ("404 Not Found", b"<Code>NoSuchKey</Code>".to_vec())
-                }
-                "GET" if query.contains("list-type=2") && query.contains("delimiter=") => {
-                    let prefix = query
-                        .split('&')
-                        .find_map(|kv| kv.strip_prefix("prefix="))
-                        .map(decode)
-                        .unwrap_or_default();
-                    let mut seen = std::collections::BTreeSet::new();
-                    for k in store.keys().filter(|k| k.starts_with(&prefix)) {
-                        if let Some(rest) = k.get(prefix.len()..)
-                            && let Some(i) = rest.find('/')
-                        {
-                            seen.insert(format!("{prefix}{}", &rest[..=i]));
-                        }
-                    }
-                    let items: Vec<(String, String)> = seen
-                        .into_iter()
-                        .map(|p| {
-                            let x =
-                                format!("<CommonPrefixes><Prefix>{p}</Prefix></CommonPrefixes>");
-                            (p, x)
-                        })
-                        .collect();
-                    ("200 OK", page(&items, query))
-                }
-                "GET" if query.contains("list-type=2") => {
-                    let prefix = query
-                        .split('&')
-                        .find_map(|kv| kv.strip_prefix("prefix="))
-                        .map(decode)
-                        .unwrap_or_default();
-                    let items: Vec<(String, String)> = store
-                        .iter()
-                        .filter(|(k, _)| k.starts_with(&prefix))
-                        .map(|(k, v)| {
-                            let x = format!(
-                                "<Contents><Key>{k}</Key><Size>{}</Size></Contents>",
-                                v.len()
-                            );
-                            (k.clone(), x)
-                        })
-                        .collect();
-                    ("200 OK", page(&items, query))
-                }
-                _ => match store.get(&key) {
-                    Some(v) => ("200 OK", v.clone()),
-                    None => ("404 Not Found", b"<Code>NoSuchKey</Code>".to_vec()),
-                },
-            };
-            let head = format!(
-                "HTTP/1.1 {code}\r\netag: \"t\"\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-                out.len()
-            );
-            let w = r.get_mut();
-            w.write_all(head.as_bytes()).unwrap();
-            w.write_all(&out).unwrap();
-        }
-    });
-    (url, store)
-}
-
-fn cfg(url: String) -> Config {
-    Config {
-        bucket: "lens".into(),
-        region: "auto".into(),
-        endpoint: Some(url),
-        prefix: "prod/".into(),
-        access_key: "ak".into(),
-        secret_key: "sk".into(),
-    }
-}
+mod on_request;
+pub(crate) mod store;
+use store::{During, Store, cfg, fake_store, fake_store_with};
 
 fn event(day: NaiveDate, who: &str, n: u32) -> openlens_event::Event {
     let t = day.and_hms_opt(10, 0, n).unwrap().and_utc();
@@ -233,17 +30,18 @@ fn event(day: NaiveDate, who: &str, n: u32) -> openlens_event::Event {
     }
 }
 
-/// Write a day's (empty) rollups. The erasure generation is
-/// process-wide, and other tests of this crate erase in parallel: a bump
-/// between reading it and writing makes `write` refuse, so read it again
-/// and retry.
+/// A metadata store with the project `p`.
+fn meta() -> openlens_meta::Meta {
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    assert_eq!(meta.create_project("p", None).unwrap().id, "p");
+    meta
+}
+
+/// Write a day's (empty) rollups.
 fn put_rollup(root: &std::path::Path, day: NaiveDate) {
-    let tables = openlens_storage::rollup::empty();
-    let written = (0..100).any(|_| {
-        let g = openlens_storage::rollup::generation();
-        openlens_storage::rollup::write(root, "p", day, g, &tables).unwrap()
-    });
-    assert!(written, "rollups for {day} refused 100 times");
+    use openlens_storage::rollup;
+    let before = rollup::erasures(root, "p");
+    assert!(rollup::write(root, "p", day, before, &rollup::empty()).unwrap());
 }
 
 #[test]
@@ -285,6 +83,7 @@ fn lifecycle_rules_are_read_safely() {
 fn the_tier_is_opt_in_and_refuses_a_bucket_that_forgets_too_soon() {
     let d = tempfile::tempdir().unwrap();
     let root = d.path();
+    let meta = meta();
     let today = NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
     let old = today - chrono::Duration::days(COLD_AFTER_DAYS + 5);
     let (mut w, _) =
@@ -294,7 +93,6 @@ fn the_tier_is_opt_in_and_refuses_a_bucket_that_forgets_too_soon() {
     put_rollup(root, old);
     let (url, store) = fake_store();
     let cfg = cfg(url);
-    let meta = openlens_meta::Meta::in_memory().unwrap();
     s3::sync(&cfg, root, &meta, &today.to_string()).unwrap();
     let old_dir = root.join(rel("p", old));
 
@@ -330,6 +128,7 @@ fn the_tier_is_opt_in_and_refuses_a_bucket_that_forgets_too_soon() {
 fn old_days_move_to_s3_only_when_verified_and_stay_erasable() {
     let d = tempfile::tempdir().unwrap();
     let root = d.path();
+    let meta = meta();
     let today = NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
     let old = today - chrono::Duration::days(COLD_AFTER_DAYS + 5);
     let recent = today - chrono::Duration::days(10);
@@ -347,7 +146,6 @@ fn old_days_move_to_s3_only_when_verified_and_stay_erasable() {
     }
     let (url, store) = fake_store();
     let cfg = cfg(url);
-    let meta = openlens_meta::Meta::in_memory().unwrap();
     let old_dir = root.join(rel("p", old));
 
     // Not uploaded yet: nothing leaves the disk.
@@ -389,7 +187,7 @@ fn old_days_move_to_s3_only_when_verified_and_stay_erasable() {
     fs::remove_dir_all(root.join("cold")).unwrap();
     assert!(cold_days(root).is_empty(), "marker lost");
     assert_eq!(
-        authoritative_cold_days(&cfg, root).unwrap(),
+        authoritative_cold_days(&cfg, root, &meta).unwrap(),
         [("p".to_owned(), old)]
     );
     assert_eq!(
@@ -399,10 +197,10 @@ fn old_days_move_to_s3_only_when_verified_and_stay_erasable() {
     );
 
     // Erasing bob reaches the cold day, which goes back to S3 without him.
-    let ids = Forgotten::from([("bob".to_owned(), i64::MAX)]);
-    assert_eq!(erase(&cfg, root, "p", &ids).unwrap(), 1);
+    meta.forget("p", &["bob".to_owned()]).unwrap();
+    assert_eq!(erase(&cfg, root, &meta, "p").unwrap(), 1);
     assert!(!old_dir.exists());
-    restore_project(&cfg, root, &meta, "p").unwrap();
+    assert_eq!(restore_project(&cfg, root, &meta, "p").unwrap().0, 1);
     assert_eq!(
         openlens_storage::count_rows(root, "p").unwrap(),
         2,
@@ -428,7 +226,7 @@ fn old_days_move_to_s3_only_when_verified_and_stay_erasable() {
     assert!(cold_days(root).is_empty());
 }
 
-/// The file names S3 holds of a day.
+/// The files of events S3 holds of a day.
 fn on_s3(store: &Store, day: NaiveDate) -> BTreeSet<String> {
     let prefix = format!("prod/{}/", rel("p", day));
     store
@@ -436,6 +234,7 @@ fn on_s3(store: &Store, day: NaiveDate) -> BTreeSet<String> {
         .unwrap()
         .keys()
         .filter_map(|k| k.strip_prefix(&prefix).map(str::to_owned))
+        .filter(|name| name.ends_with(".parquet"))
         .collect()
 }
 
@@ -456,7 +255,8 @@ struct Tier {
     dir: tempfile::TempDir,
     cfg: Config,
     store: Store,
-    meta: openlens_meta::Meta,
+    during: During,
+    meta: std::sync::Arc<openlens_meta::Meta>,
     today: NaiveDate,
     /// A day old enough for the cold tier.
     old: NaiveDate,
@@ -464,15 +264,17 @@ struct Tier {
 
 impl Tier {
     fn new() -> Self {
-        let (url, store) = fake_store();
+        let during = During::default();
+        let (url, store) = fake_store_with(during.clone());
         let today = NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
-        let meta = openlens_meta::Meta::in_memory().unwrap();
+        let meta = meta();
         crate::stored_urls::set_done(&meta, "p").unwrap();
         Self {
             dir: tempfile::tempdir().unwrap(),
             cfg: cfg(url),
             store,
-            meta,
+            during,
+            meta: meta.into(),
             today,
             old: today - chrono::Duration::days(COLD_AFTER_DAYS + 5),
         }
@@ -494,11 +296,37 @@ impl Tier {
         .unwrap()
     }
     fn restore(&self) -> Result<usize, String> {
-        restore_project(&self.cfg, self.root(), &self.meta, "p")
+        restore_project(&self.cfg, self.root(), &self.meta, "p").map(|(days, _)| days)
     }
     fn erase(&self, who: &str) -> Result<usize, String> {
-        let ids = Forgotten::from([(who.to_owned(), i64::MAX)]);
-        erase(&self.cfg, self.root(), "p", &ids)
+        self.meta.forget("p", &[who.to_owned()]).unwrap();
+        erase(&self.cfg, self.root(), &self.meta, "p")
+    }
+    /// Run `meanwhile` while the next transfer of that method waits for S3,
+    /// under the maintenance lock: the transfer fails when it holds it.
+    fn during(&self, method: &'static str, meanwhile: impl FnOnce(&Path) + Send + 'static) {
+        let root = self.root().to_owned();
+        let work = move || {
+            let since = std::time::Instant::now();
+            let _guard = loop {
+                match crate::privacy::MAINTENANCE.try_lock() {
+                    Ok(guard) => break guard,
+                    Err(_) => assert!(since.elapsed().as_secs() < 20, "held by the transfer"),
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
+            meanwhile(&root);
+        };
+        *self.during.lock().unwrap() = Some((method, Box::new(work)));
+    }
+    /// Forget `who` as the server does, then erase them from the disk.
+    fn forget(&self, who: &'static str) -> Box<dyn FnOnce(&Path) + Send> {
+        let meta = self.meta.clone();
+        Box::new(move |root| {
+            meta.forget("p", &[who.to_owned()]).unwrap();
+            let ids = Forgotten::from([(who.to_owned(), i64::MAX)]);
+            openlens_storage::erase(root, "p", &ids).unwrap();
+        })
     }
     /// The bucket refuses to delete, or does not any more.
     fn refuse_deletes(&self, on: bool) {
@@ -519,6 +347,10 @@ impl Tier {
         put_rollup(self.root(), self.old);
         self.sync().unwrap();
         assert_eq!(self.offload(), 1);
+    }
+    /// The cold days of `p` and their bytes.
+    fn size(&self) -> (usize, u64) {
+        cold_size(&self.cfg, self.root(), &self.meta, Some("p")).unwrap()
     }
     fn rows(&self) -> usize {
         openlens_storage::count_rows(self.root(), "p").unwrap()
@@ -762,7 +594,8 @@ fn a_cold_day_loses_the_query_strings_of_its_paths() {
     assert_eq!(put_in_order(&t.cfg, t.root(), &t.meta).unwrap(), 0, "once");
     let left = on_s3(&t.store, t.old);
     assert!(left.len() == 1 && left.is_disjoint(&before), "{left:?}");
-    bring_back(&t.cfg, t.root(), "p", t.old).unwrap();
+    let (_, here) = bring_back(&t.cfg, t.root(), &t.meta, "p", t.old).unwrap();
+    openlens_storage::take_back(t.root(), "p", t.old, &here.files).unwrap();
     assert_eq!(t.rows(), 1);
     let again = openlens_storage::clean_urls_of(t.root(), "p", t.old).unwrap();
     assert_eq!(again, 0, "nothing left to clean");
@@ -807,10 +640,11 @@ fn the_s3_copy_of_a_deleted_project_goes_and_no_other() {
     ] {
         t.store.lock().unwrap().insert(key, b"x".to_vec());
     }
+    t.meta.create_project("p-2", None).unwrap();
     crate::purge::forget_copy(t.root(), "p").unwrap();
     // A new project of the same id does not get the old one's days.
     assert_eq!(
-        authoritative_cold_days(&t.cfg, t.root()).unwrap(),
+        authoritative_cold_days(&t.cfg, t.root(), &t.meta).unwrap(),
         [("p-2".to_owned(), day)]
     );
     t.sync().unwrap();
@@ -943,4 +777,136 @@ fn days_that_cannot_go_back_to_s3_are_few_on_the_disk() {
             .filter(|d| t.root().join(rel("p", **d)).is_dir());
         assert_eq!(back.count(), IN_ORDER_PER_PASS);
     }
+}
+
+/// D-306. An erasure does not wait for a download, and whoever it erases does
+/// not come back with it.
+#[test]
+fn someone_erased_during_a_download_does_not_come_back() {
+    let t = Tier::new();
+    t.cold();
+    t.during("GET", t.forget("bob"));
+    assert_eq!(t.restore().unwrap(), 1);
+    assert_eq!(t.rows(), 1, "ann");
+    assert!(cold_days(t.root()).is_empty());
+}
+
+/// D-306. The day comes back without bob, and ann is erased while it goes up:
+/// what went up still has her, so the day waits on the disk for the next
+/// pass, which starts from it.
+#[test]
+fn a_day_that_changes_while_it_goes_up_is_done_again() {
+    let t = Tier::new();
+    t.cold();
+    put_events(t.root(), &[event(t.old, "carl", 3)]);
+    t.during("PUT", t.forget("ann"));
+    let why = t.erase("bob").unwrap_err();
+    assert!(why.contains("changed while it went up"), "{why}");
+    assert_eq!(cold_days(t.root()), [("p".to_owned(), t.old)]);
+    // The erasure took the tables of the day: a pass makes them again.
+    put_rollup(t.root(), t.old);
+    assert!(erase(&t.cfg, t.root(), &t.meta, "p").unwrap() > 0);
+    assert_eq!(t.rows(), 0, "on S3 only again");
+    assert_eq!(on_s3(&t.store, t.old).len(), 1);
+    t.restore().unwrap();
+    assert_eq!(t.rows(), 1, "carl");
+}
+
+/// D-306. S3 answers about the files that were there: the day changed since,
+/// so it does not move.
+#[test]
+fn a_day_rewritten_while_s3_is_asked_does_not_move() {
+    let t = Tier::new();
+    put_events(t.root(), &[event(t.old, "ann", 1), event(t.old, "bob", 2)]);
+    put_rollup(t.root(), t.old);
+    t.sync().unwrap();
+    t.during("LIST", t.forget("bob"));
+    assert_eq!(t.offload(), 0);
+    assert!(cold_days(t.root()).is_empty());
+    assert_eq!(t.rows(), 1);
+    // Without its tables, which counted bob, it waits for new ones.
+    put_rollup(t.root(), t.old);
+    t.sync().unwrap();
+    assert_eq!(t.offload(), 1);
+}
+
+/// D-306. A project deleted during a transfer gets nothing back.
+#[test]
+fn a_project_deleted_during_a_download_stays_deleted() {
+    let t = Tier::new();
+    t.cold();
+    t.during("GET", |root| {
+        crate::purge::forget_copy(root, "p").unwrap();
+        fs::remove_dir_all(root.join("cold/project=p")).unwrap();
+        let _ = fs::remove_dir_all(root.join("events/project=p"));
+    });
+    assert!(t.restore().unwrap_err().contains("deleted"));
+    assert_eq!(t.rows(), 0);
+    assert!(!t.marker().exists());
+    assert!(!t.root().join(STAGE).exists());
+}
+
+/// D-306. The daily tables no longer wait for the hourly pass: one computed
+/// while its day leaves may be without some of its events.
+#[test]
+fn a_table_computed_while_its_day_leaves_is_not_written() {
+    use openlens_storage::rollup;
+    let t = Tier::new();
+    put_events(t.root(), &[event(t.old, "ann", 1)]);
+    put_rollup(t.root(), t.old);
+    t.sync().unwrap();
+    let before = rollup::erasures(t.root(), "p");
+    assert_eq!(t.offload(), 1);
+    assert!(!rollup::write(t.root(), "p", t.old, before, &rollup::empty()).unwrap());
+}
+
+/// D-307. Everyone of a cold day was erased since the backup was made: its
+/// marker names files that no other one replaced.
+#[test]
+fn a_cold_day_emptied_since_the_backup_is_no_error() {
+    let t = Tier::new();
+    t.cold();
+    let backup = fs::read(t.marker()).unwrap();
+    assert_eq!(t.erase("ann").unwrap(), 1);
+    assert_eq!(t.erase("bob").unwrap(), 1);
+    assert!(on_s3(&t.store, t.old).is_empty());
+    assert!(cold_days(t.root()).is_empty());
+    fs::write(t.marker(), &backup).unwrap();
+    assert_eq!(t.erase("bob").unwrap(), 0);
+    assert!(cold_days(t.root()).is_empty(), "nothing is left there");
+    fs::write(t.marker(), &backup).unwrap();
+    // An event that came since is all there is of the day.
+    put_events(t.root(), &[event(t.old, "carl", 3)]);
+    t.restore().unwrap();
+    assert_eq!(t.rows(), 1);
+    assert!(cold_days(t.root()).is_empty());
+}
+
+/// D-307. A project deleted before 0.19.1 left its objects on S3, and the
+/// markers that 0.19 made from them. A new one of the same id reads none of
+/// them, and nothing deletes them.
+#[test]
+fn a_new_project_reads_nothing_of_a_deleted_one() {
+    let t = Tier::new();
+    t.cold();
+    let left = on_s3(&t.store, t.old);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert!(t.meta.delete_project("p").unwrap());
+    let days = || authoritative_cold_days(&t.cfg, t.root(), &t.meta).unwrap();
+    assert!(days().is_empty(), "there is no such project");
+    t.meta.create_project("p", None).unwrap();
+    bucket::drop_foreign_markers(t.root(), &t.meta).unwrap();
+    assert!(days().is_empty(), "nor a marker made again from S3");
+    assert_eq!(t.size(), (0, 0));
+    assert_eq!(t.restore().unwrap(), 0);
+    assert_eq!(on_s3(&t.store, t.old), left);
+
+    // Its own events of the same day go there and come back, alone.
+    put_events(t.root(), &[event(t.old, "carl", 3)]);
+    put_rollup(t.root(), t.old);
+    t.sync().unwrap();
+    assert_eq!(t.offload(), 1);
+    assert_eq!(on_s3(&t.store, t.old).len(), left.len() + 1);
+    t.restore().unwrap();
+    assert_eq!(t.rows(), 1);
 }
