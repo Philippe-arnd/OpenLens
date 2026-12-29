@@ -511,10 +511,11 @@ pub(crate) fn erase(root: &Path, project: &str, people: &People) -> Result<usize
                 .map_err(Into::into)
                 .and_then(|()| sync_dir(&dir))
         } else {
-            let tables = trimmed.into_iter();
-            tables.fold(Ok(()), |done, (name, batch)| {
-                done.and(replace(&day, name, &batch))
-            })
+            let mut done = Ok(());
+            for (name, batch) in trimmed {
+                done = done.and(replace(&day, name, &batch));
+            }
+            done
         };
         match done {
             Ok(()) => changed += 1,
