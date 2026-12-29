@@ -536,7 +536,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/announcements",
         "write",
-        "Post an announcement: `title`, `body` (plain text, at most 4000 characters), `level` (information, degraded, outage, resolved), `components` (production or environment names), `start`/`end` (RFC 3339, Unix seconds or `YYYY-MM-DD HH:MM` in `?tz=`, else UTC), `pinned` (information only), `incident` (an id), `state` (its first update).",
+        "Post an announcement: `title`, `body` (plain text, at most 4000 characters), `level` (information, degraded, outage, resolved), `components` (production or environment names), `start`/`end` (RFC 3339, Unix seconds or `YYYY-MM-DD HH:MM` in `?tz=`, else UTC), `pinned` (information only), `incident` (an id), `state` (its first update; `resolved` also resolves and ends it).",
     ),
     (
         "PATCH",
