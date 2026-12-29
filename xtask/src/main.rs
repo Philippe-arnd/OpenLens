@@ -12,6 +12,8 @@
 //! - `cargo xtask bench-gen <data-dir> [--events N] [--users N] [--profile realistic|persona]`: a large
 //!   synthetic app (63 M events over 90 days by default) for scale runs (#321),
 //!   its closed days rolled up unless `--no-rollups` (D-046).
+//! - `cargo xtask disk-use <data-dir>`: what a data dir takes on the disk, by
+//!   folder and, for the events, by column (#1194).
 //! - `cargo xtask crash [--secs N] [--kills N] [--seed N]`: SIGKILL the real
 //!   server while it ingests, and check no acknowledged event is lost or
 //!   stored twice (#331).
@@ -28,6 +30,7 @@ mod bench;
 mod bench_gen;
 mod crash;
 mod demo_site;
+mod disk_use;
 mod env_docs;
 mod file_length;
 mod layers;
@@ -46,12 +49,13 @@ fn main() -> ExitCode {
         "bench" => bench::bench(&std::env::args().skip(2).collect::<Vec<_>>()),
         "bench-gen" => bench_gen::bench_gen(&std::env::args().skip(2).collect::<Vec<_>>()),
         "crash" => crash::crash(&std::env::args().skip(2).collect::<Vec<_>>()),
+        "disk-use" => disk_use::disk_use(&std::env::args().skip(2).collect::<Vec<_>>()),
         "env-docs" => env_docs::check(),
         "file-length" => file_length::check(),
         "sql-guard" => sql_guard::check(),
         "server-sql" => server_sql::check(),
         _ => Err(
-            "usage: cargo xtask <ci|layers|env-docs|file-length|sql-guard|server-sql|demo DIR|demo-site DIR|bench URL KEY|bench-gen DIR|crash [--secs N] [--kills N] [--seed N]>"
+            "usage: cargo xtask <ci|layers|env-docs|file-length|sql-guard|server-sql|demo DIR|demo-site DIR|bench URL KEY|bench-gen DIR|disk-use DIR|crash [--secs N] [--kills N] [--seed N]>"
                 .to_owned(),
         ),
     };
