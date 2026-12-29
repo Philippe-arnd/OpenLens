@@ -7,6 +7,9 @@ name: npm
 # repository and this workflow file (npm.yml) as its trusted publisher on
 # npmjs.com. Trusted publishing needs npm 11.5.1 or later, and provenance a
 # public repository.
+# Two jobs: `check` installs and runs the packages the SDK is built with, and
+# cannot publish; `publish` can, and runs none of them: it sends the committed
+# sources and bundle, which `check` has just compared with a fresh build.
 on:
   push:
     tags: ["v*"]
@@ -19,11 +22,10 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
-  publish:
-    name: build, check, publish ${{ matrix.package }}
+  check:
+    name: build and check ${{ matrix.package }}
     # Pre-release snapshots (vX.Y.Z-YYMMDD-sha) are not published to npm.
     if: ${{ !github.event.repository.private && !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
@@ -55,6 +57,33 @@ jobs:
       - name: test (Node SDK, no dependencies)
         if: matrix.dir == 'sdk/node'
         run: npm test
+
+  publish:
+    name: publish ${{ matrix.package }}
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: "@openlens-obs/web"
+            dir: sdk/js
+          - package: "@openlens-obs/node"
+            dir: sdk/node
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
       - name: version from the tag (#808)
         if: github.ref_type == 'tag'
         working-directory: .
