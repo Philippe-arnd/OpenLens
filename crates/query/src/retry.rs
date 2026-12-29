@@ -5,15 +5,17 @@
 //! Compaction, click trimming and erasure replace a day's files while
 //! queries run. A query that listed the day before the rewrite then opens a
 //! file that is gone, and failed with a storage error. The listing is not
-//! cached (#272), so the same query run again sees the new files.
+//! cached (#272), so the same query run again sees the new files, and no
+//! file is taken away while it runs.
 //!
 //! A daily table made again keeps its name. A query that listed it before
 //! reads the new file with the size and the footer of the old one, and
 //! fails with an error that does not say so. Any error counts then, once a
-//! table was written since the query started ([`replacing`]), or rewritten
-//! without someone. No table is written while the query runs again: after a
-//! change of the feature map, hundreds are made one after the other, and it
-//! could lose another one.
+//! table was written, rewritten without someone or deleted since the query
+//! started ([`changes`]), or while it did. No table changes while the query
+//! runs again: after a change of the feature map, hundreds are made one after
+//! the other, and an erasure changes those of every day, so it could lose
+//! another one.
 //!
 //! A board runs some forty queries, several at a time, in one memory pool
 //! (D-033, D-051). A step of a query gets an equal share of the pool, which
@@ -35,7 +37,8 @@ use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use tokio::sync::{Notify, RwLock, Semaphore};
+use openlens_storage::rollup::{changes, generation, unchanged};
+use tokio::sync::{Notify, Semaphore};
 
 use crate::QueryError;
 
@@ -47,22 +50,6 @@ static IDLE: Notify = Notify::const_new();
 static RETRY: Semaphore = Semaphore::const_new(1);
 /// Longest wait for the other queries before running again anyway.
 const CALM: Duration = Duration::from_secs(10);
-
-/// Daily tables written so far ([`replacing`]).
-static WRITTEN: AtomicUsize = AtomicUsize::new(0);
-/// Held to write a daily table, and shared by the queries that run again
-/// because a file was replaced.
-static TABLES: RwLock<()> = RwLock::const_new(());
-
-/// Write a daily table with `write`, over the one that queries may be
-/// reading: those that fail for it run once more. Call it on a blocking
-/// thread, since it waits for the queries already running again.
-pub fn replacing<T>(write: impl FnOnce() -> T) -> T {
-    let _alone = TABLES.blocking_write();
-    let done = write();
-    WRITTEN.fetch_add(1, Ordering::SeqCst);
-    done
-}
 
 /// Counts a query as running while it lives.
 pub(crate) struct Running;
@@ -120,11 +107,9 @@ impl Second {
     }
 }
 
-/// How often a daily table was replaced so far: by a pass or an import, and
-/// by an erasure or the retention, which take rows out of old ones.
+/// The changes of daily tables so far, and the erasures.
 fn replaced_so_far() -> (usize, u64) {
-    let erased = openlens_storage::rollup::generation();
-    (WRITTEN.load(Ordering::SeqCst), erased)
+    (changes(), generation())
 }
 
 /// Whether `e` is about the text of the query, which DataFusion refuses
@@ -180,8 +165,9 @@ where
                 if of_the_text(&e) && replaced_so_far() == before {
                     return Err(e);
                 }
-                // Taken once the table being written, if any, is there.
-                let held = TABLES.read().await;
+                // Taken once the change under way, if any, is made: it counts
+                // then, also when the query started in the middle of it.
+                let held = unchanged().await;
                 if !segment_gone(&e) && replaced_so_far() == before {
                     return Err(e);
                 }
@@ -199,7 +185,7 @@ where
                     _turn = RETRY.acquire().await.ok();
                     calm().await;
                     if held {
-                        no_table = Some(TABLES.read().await);
+                        no_table = Some(unchanged().await);
                     }
                 } else {
                     tracing::info!("a query ran out of memory; running it again alone");
@@ -214,6 +200,8 @@ where
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
+    use openlens_storage::rollup::replacing;
+
     use super::*;
 
     /// The message DataFusion gave when compaction replaced a day during a
@@ -303,6 +291,45 @@ mod tests {
         assert_eq!(calls, 2);
     }
 
+    /// A daily table that is being written until the first result is dropped,
+    /// and its thread.
+    async fn writing() -> (std::sync::mpsc::Sender<()>, tokio::task::JoinHandle<()>) {
+        let (end, ended) = std::sync::mpsc::channel::<()>();
+        let (began, begun) = tokio::sync::oneshot::channel();
+        let table = move || {
+            replacing(|| {
+                let _ = began.send(());
+                let _ = ended.recv();
+            });
+        };
+        let thread = tokio::task::spawn_blocking(table);
+        begun.await.unwrap();
+        (end, thread)
+    }
+
+    /// A query can start while a table is being replaced, and read the new
+    /// file with the size of the old one: it runs again all the same.
+    #[tokio::test]
+    async fn a_query_that_starts_during_a_change_runs_once_more() {
+        let (end, table) = writing().await;
+        let mut runs = 0;
+        let query = tokio::spawn(once_more(Second::AfterOthers, move |_| {
+            runs += 1;
+            let run = runs;
+            async move {
+                if run == 1 {
+                    Err(QueryError::Rejected("Corrupt footer".into()))
+                } else {
+                    Ok(run)
+                }
+            }
+        }));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        drop(end);
+        table.await.unwrap();
+        assert_eq!(query.await.unwrap().unwrap(), 2);
+    }
+
     /// A mistake in the query is told at once, also while a table is being
     /// written or an import stores its events. Any other error waits: the
     /// table may be the reason.
@@ -310,7 +337,7 @@ mod tests {
     async fn a_mistake_in_the_query_does_not_wait_for_a_table() {
         let dir = tempfile::tempdir().unwrap();
         let q = crate::QueryEngine::new(dir.path(), crate::Limits::default());
-        let writing = TABLES.write().await;
+        let (end, table) = writing().await;
         for sql in [
             "SELCT 1",
             "SELECT count(*) FROM nowhere",
@@ -326,7 +353,8 @@ mod tests {
         };
         let soon = Duration::from_millis(200);
         assert!(tokio::time::timeout(soon, footer()).await.is_err());
-        drop(writing);
+        drop(end);
+        table.await.unwrap();
         assert!(footer().await.is_err());
     }
 

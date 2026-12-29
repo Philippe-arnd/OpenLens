@@ -61,7 +61,10 @@ impl TestHost {
                 .rollup_day(project, &day.to_string(), None, features)
                 .await
                 .unwrap();
-            assert!(rollup::write(root, project, day, rollup::generation(), &tables).unwrap());
+            assert!(
+                rollup::write(root, project, day, rollup::erasures(root, project), &tables)
+                    .unwrap()
+            );
         }
     }
 

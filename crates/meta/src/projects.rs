@@ -41,6 +41,17 @@ impl Meta {
         })
     }
 
+    /// When the project was created; `None` when there is none of this id.
+    pub fn project_created(&self, id: &str) -> Result<Option<DateTime<Utc>>> {
+        let at = self.read(|c| {
+            let sql = "SELECT created_at FROM projects WHERE id = ?1";
+            Ok(c.query_row(sql, [id], |r| r.get::<_, String>(0))
+                .optional()?)
+        })?;
+        // Always written in this format: another one says nothing.
+        Ok(at.map(|at| at.parse().unwrap_or(DateTime::UNIX_EPOCH)))
+    }
+
     /// The project with this capture key.
     pub fn project_by_key(&self, key: &str) -> Result<Option<Project>> {
         self.read(|c| {

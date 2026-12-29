@@ -21,8 +21,8 @@ use super::*;
 /// success event; a row of an export is one too. Every imported event carries
 /// `$backfill: true`. A line about a forgotten person is refused; about
 /// someone who withdrew, one that tells of a time before it (D-301). So is one
-/// whose time cannot be read, or an event without one (D-282): it would be
-/// stored as something that happened now.
+/// whose time cannot be read or is in the future, or an event without one
+/// (D-282, D-309): it would be stored as something that happened now.
 ///
 /// Sending a line again is safe (D-274): an event without a `uuid` gets one
 /// made from its content, so it is stored once however the file was cut.
@@ -99,6 +99,13 @@ fn import_id(project: &str, what: &Value) -> String {
 /// Whether an imported line's time can be read, as the events are.
 fn readable(time: &str) -> bool {
     DateTime::parse_from_rfc3339(time).is_ok()
+}
+
+/// Whether an imported line's time is in the future, by more than a clock
+/// may be wrong: such an event would be stored at the time of the import.
+fn ahead(time: &str, now: DateTime<Utc>) -> bool {
+    let latest = now + chrono::Duration::seconds(openlens_event::limits::MAX_FUTURE_SKEW_SECS);
+    DateTime::parse_from_rfc3339(time).is_ok_and(|t| t > latest)
 }
 
 /// The properties of a row of an export: JSON text there, and those that
@@ -192,6 +199,14 @@ fn read_lines(
                 );
                 continue;
             }
+            if [&created, &last_seen]
+                .into_iter()
+                .flatten()
+                .any(|d| ahead(d, now))
+            {
+                refuse("created_at or last_seen_at is in the future");
+                continue;
+            }
             let mut props = Map::new();
             props.insert("$backfill".into(), Value::Bool(true));
             for k in ["role", "account", "plan"] {
@@ -245,6 +260,10 @@ fn read_lines(
                 );
                 continue;
             };
+            if ahead(&timestamp, now) {
+                refuse("timestamp is in the future");
+                continue;
+            }
             let before = o.remove("repeat").and_then(|n| n.as_u64()).unwrap_or(0);
             let own = text(&o, "uuid").filter(|u| openlens_event::is_uuid(u.trim()));
             let uuid = own.unwrap_or_else(|| {

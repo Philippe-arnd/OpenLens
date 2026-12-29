@@ -10,6 +10,7 @@
 //! one email for it.
 
 use std::io::{Read, Write};
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,8 +19,6 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
-
-static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// Hours between two tries of one scheduled backup: each can read the whole
 /// data (a protection of the disk and of the S3 endpoint).
@@ -192,8 +191,24 @@ fn push_history(meta: &openlens_meta::Meta, run: Run) {
     }
 }
 
-pub(crate) fn running() -> bool {
-    RUNNING.load(Ordering::SeqCst)
+pub(crate) fn running(state: &AppState) -> bool {
+    state.caches.backup_running.load(Ordering::SeqCst)
+}
+
+/// Held by the one backup that runs. It is over on every path, a crash too.
+struct Running<'a>(&'a AtomicBool);
+
+impl<'a> Running<'a> {
+    fn start(state: &'a AppState) -> Option<Self> {
+        let flag = &state.caches.backup_running;
+        (!flag.swap(true, Ordering::SeqCst)).then(|| Self(flag))
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 fn dir_size(p: &Path) -> u64 {
@@ -223,44 +238,49 @@ pub(crate) fn run(state: &AppState, how: &str) -> Result<Run, String> {
 /// [`run`], or only its upload for `made`: a copy already in the folder,
 /// with its number of files.
 fn run_from(state: &AppState, how: &str, made: Option<(PathBuf, usize)>) -> Result<Run, String> {
-    if RUNNING.swap(true, Ordering::SeqCst) {
+    recorded(state, how, |plan, run| {
+        let (dest, files) = match made {
+            Some(made) => made,
+            None => local(state, &plan.folder(&state.data_dir), plan.keep)?,
+        };
+        run.files = files;
+        run.bytes = dir_size(&dest);
+        run.dest = dest.display().to_string();
+        if plan.to_s3 {
+            let sent = upload(state, &dest, plan.keep);
+            run.s3 = Some(sent.map_err(|e| format!("The copy is in the folder. {e}"))?);
+        }
+        Ok(())
+    })
+}
+
+/// Run `work`, one at a time, and keep what it did in the history. A crash
+/// is a failed run like another: it is there, and it is tried again.
+fn recorded(
+    state: &AppState,
+    how: &str,
+    work: impl FnOnce(&Plan, &mut Run) -> Result<(), String>,
+) -> Result<Run, String> {
+    let Some(_running) = Running::start(state) else {
         return Err("a backup is already running".into());
-    }
+    };
     let started = std::time::Instant::now();
     let plan = Plan::load(&state.meta);
-    let into = plan.folder(&state.data_dir);
-    let copy = match made {
-        Some(made) => Ok(made),
-        None => local(state, &into, plan.keep),
-    };
     let mut run = Run {
         at: String::new(),
         ok: false,
         files: 0,
         bytes: 0,
         secs: 0.0,
-        dest: into.display().to_string(),
+        dest: plan.folder(&state.data_dir).display().to_string(),
         s3: None,
         error: None,
         how: how.into(),
     };
-    match copy {
-        Ok((dest, files)) => {
-            run.files = files;
-            run.bytes = dir_size(&dest);
-            run.dest = dest.display().to_string();
-            if plan.to_s3 {
-                match upload(state, &dest, plan.keep) {
-                    Ok(key) => run.s3 = Some(key),
-                    Err(e) => {
-                        run.error = Some(format!("The copy is in the folder. {e}"));
-                    }
-                }
-            }
-        }
-        Err(e) => run.error = Some(e),
-    }
-    RUNNING.store(false, Ordering::SeqCst);
+    let done = std::panic::catch_unwind(AssertUnwindSafe(|| work(&plan, &mut run)));
+    run.error = done
+        .unwrap_or_else(|_| Err("It crashed; the server's log says where.".into()))
+        .err();
     run.ok = run.error.is_none();
     run.at = Utc::now().to_rfc3339();
     run.secs = started.elapsed().as_secs_f64();
@@ -478,7 +498,7 @@ async fn tick_at(state: &AppState, now: DateTime<Utc>) {
     let (Ok(last), Ok(stored)) = (time(&state.meta, LAST), time(&state.meta, TRIED)) else {
         return;
     };
-    if running() || !plan.due(now, last) {
+    if running(state) || !plan.due(now, last) {
         return;
     }
     {
@@ -645,6 +665,21 @@ mod tests {
         let policy = openlens_storage::FlushPolicy::default();
         let (_, in_the_log) = openlens_storage::Writer::open(&made.dest, policy).unwrap();
         assert_eq!(in_the_log, 1);
+    }
+
+    #[test]
+    fn a_backup_that_crashes_is_in_the_history_and_does_not_stop_the_next() {
+        let d = tempfile::tempdir().unwrap();
+        let state = state(d.path());
+        let crashed = recorded(&state, "schedule", |_, _| {
+            assert!(running(&state) && run(&state, "manual").is_err());
+            panic!("as a bug would")
+        });
+        assert!(crashed.unwrap().error.unwrap().contains("crashed"));
+        assert!(!history(&state.meta)[0].ok);
+        assert!(state.meta.setting(LAST).unwrap().is_none(), "still due");
+        assert!(!running(&state));
+        assert!(run(&state, "manual").unwrap().ok);
     }
 
     #[tokio::test]

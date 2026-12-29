@@ -306,6 +306,7 @@ fn storage_view(data_dir: &str) -> StorageView {
         capacity: Ok(openlens_engine::capacity::derive(
             &openlens_engine::capacity::Inputs::default(),
         )),
+        s3: crate::S3Holdings::default(),
         notice: None,
         error: None,
         failed: None,

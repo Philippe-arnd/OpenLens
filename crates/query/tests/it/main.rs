@@ -8,6 +8,7 @@ use openlens_event::Event;
 use openlens_query::{Limits, QueryEngine};
 use openlens_storage::{FlushPolicy, Writer};
 
+mod compacted;
 mod person_day;
 mod reads;
 mod replaced;
@@ -572,7 +573,7 @@ async fn rollups_match_raw_queries_in_every_zone() {
             .unwrap();
         let named: Vec<(&str, _)> = batches.iter().map(|(n, b)| (*n, b.clone())).collect();
         let d = NaiveDate::parse_from_str(day, "%Y-%m-%d").unwrap();
-        let g = openlens_storage::rollup::generation();
+        let g = openlens_storage::rollup::erasures(dir.path(), "a");
         assert!(openlens_storage::rollup::write(dir.path(), "a", d, g, &named).unwrap());
     }
 
@@ -706,7 +707,7 @@ async fn page_rollups_match_the_raw_clicks_and_scrolls() {
         .await
         .unwrap();
     let d = NaiveDate::parse_from_str("2026-03-01", "%Y-%m-%d").unwrap();
-    let g = openlens_storage::rollup::generation();
+    let g = openlens_storage::rollup::erasures(dir.path(), "a");
     assert!(openlens_storage::rollup::write(dir.path(), "a", d, g, &batches).unwrap());
 
     let one = |sql: &'static str| {

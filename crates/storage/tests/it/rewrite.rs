@@ -304,3 +304,46 @@ fn a_crash_during_a_rewrite_loses_and_repeats_no_event() {
     assert_eq!(erase(root, "p", &gone()).unwrap(), erased);
     assert_eq!(count_rows(root, "p").unwrap(), EVENTS - erased);
 }
+
+/// Put the day back as it was between the arrival of its only file and the
+/// removal of `old`, the file that this one replaces.
+fn not_removed_yet(root: &Path, old: &Path, bytes: &[u8]) {
+    let new = only_file(root);
+    let id = new.file_stem().unwrap().to_string_lossy();
+    let name = old.file_name().unwrap().to_string_lossy();
+    fs::write(old, bytes).unwrap();
+    fs::write(
+        day(root).join(format!(".{id}.replaces")),
+        format!("{name}\n"),
+    )
+    .unwrap();
+}
+
+/// A crash between the arrival of the new file and the removal of the old
+/// one: the old one, which holds the person who was erased, counts for
+/// nothing and goes at the next start. Without a start, as when a removal
+/// failed, the next compaction or erasure of the day finishes the work.
+#[test]
+fn a_replacement_cut_short_repeats_no_event_and_is_finished() {
+    let finish: [fn(&Path); 3] = [
+        |root| drop(Writer::open(root, FlushPolicy::default()).unwrap()),
+        |root| assert_eq!(compact(root, "p", Utc::now()).unwrap(), 0),
+        |root| assert_eq!(erase(root, "p", &gone()).unwrap(), 0),
+    ];
+    for finish in finish {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_day(root, |i| i % 2 == 0);
+        let old = only_file(root);
+        let bytes = fs::read(&old).unwrap();
+        let left = EVENTS - erase(root, "p", &gone()).unwrap();
+        let done = contents(root);
+        not_removed_yet(root, &old, &bytes);
+        assert_eq!(count_rows(root, "p").unwrap(), left);
+        let d = chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+        let sizes = openlens_storage::day_sizes(root, "p", d, d).unwrap();
+        assert_eq!((sizes[0].files, sizes[0].rows), (1, left as u64));
+        finish(root);
+        assert!(contents(root) == done);
+    }
+}
