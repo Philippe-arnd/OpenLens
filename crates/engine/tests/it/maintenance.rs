@@ -19,6 +19,8 @@ pub(crate) struct TestHost {
     meta: Meta,
     query: QueryEngine,
     sent: Mutex<Vec<(String, String)>>,
+    /// How each message goes; empty: no channel is there to take one.
+    delivery: Mutex<Vec<alerts::Delivery>>,
     map: Mutex<Option<FeatureMap>>,
 }
 
@@ -33,6 +35,7 @@ impl TestHost {
             meta,
             query,
             sent: Mutex::default(),
+            delivery: Mutex::default(),
             map: Mutex::default(),
         };
         (host, p)
@@ -83,7 +86,7 @@ impl Host for TestHost {
             .lock()
             .unwrap()
             .push((msg.title.clone(), msg.body.clone()));
-        Vec::new()
+        self.delivery.lock().unwrap().clone()
     }
     fn github(&self, _: &str) -> Option<tickets::GitHub> {
         None
@@ -305,4 +308,52 @@ async fn availability_leaves_maintenance_out_and_says_how_much() {
     assert!(u.maintenance_left_out.0 > 0 && u.maintenance_left_out.1 >= u.maintenance_left_out.0);
     assert_eq!(u.maintenance.len(), 1);
     assert_eq!(u.maintenance[0].state, "ended");
+}
+
+/// A window is announced once somebody was told, or will be.
+#[tokio::test]
+async fn a_window_nobody_heard_of_is_not_announced() {
+    let (h, p) = TestHost::new();
+    let went = |error: Option<&str>, retrying| alerts::Delivery {
+        channel: "webhook".into(),
+        error: error.map(str::to_owned),
+        target: None,
+        status: None,
+        retrying,
+    };
+    let (taken, refused) = (went(None, false), went(Some("HTTP 404"), false));
+    let retried = went(Some("HTTP 503"), true);
+    for (delivery, announced) in [
+        (vec![], false),
+        (vec![refused.clone()], false),
+        (vec![refused.clone(), retried], true),
+        (vec![refused, taken], true),
+    ] {
+        *h.delivery.lock().unwrap() = delivery;
+        check_announced(&h, &p, announced).await;
+    }
+    // Quiet hours hold the message: it goes out when they end.
+    h.delivery.lock().unwrap().clear();
+    let hour = chrono::Utc::now().timestamp() / 3600 % 24;
+    let quiet = format!("{{\"quiet\":[{hour},{}]}}", (hour + 2) % 24);
+    h.meta.set_project_setting(&p.id, "alerts", &quiet).unwrap();
+    check_announced(&h, &p, true).await;
+}
+
+async fn check_announced(h: &TestHost, p: &Project, announced: bool) {
+    let input = ScheduleInput {
+        project: p.id.clone(),
+        minutes: Some(30),
+        text: "Database migration".into(),
+        announce: true,
+        ..ScheduleInput::default()
+    };
+    let before = h.sent().len();
+    let w = maintenance::Schedule::run(h, &Caller::default(), input)
+        .await
+        .unwrap();
+    assert_eq!(h.sent().len(), before + 1, "sent once");
+    assert_eq!(w.announced, announced);
+    let stored = h.meta.maintenance_window(&p.id, w.id).unwrap().unwrap();
+    assert_eq!(stored.announced_at.is_some(), announced);
 }

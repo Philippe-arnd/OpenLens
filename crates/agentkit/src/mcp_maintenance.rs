@@ -46,7 +46,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "set_maintenance",
             effect: Effect::Destructive,
-            description: "Change planned maintenance. action=schedule: text (required), start (now by default, RFC 3339, or YYYY-MM-DD HH:MM in UTC), end or minutes (at most 4320), components (production by default, or environment names), announce (once on the alert channels). Open one right before a deploy and end it after. action=extend: id and minutes (added to its end) or end. action=end: id, ends a running window now; incidents still failing are announced from then. action=cancel: id, removes a window that has not started.",
+            description: "Change planned maintenance. action=schedule: text (required), start (now by default, RFC 3339, or YYYY-MM-DD HH:MM in UTC), end or minutes (at most 4320), components (production by default, or environment names), announce (once on the alert channels; `announced` false in the answer: no channel took it, tell your user). Open one right before a deploy and end it after. action=extend: id and minutes (added to its end) or end. action=end: id, ends a running window now; incidents still failing are announced from then. action=cancel: id, removes a window that has not started.",
             input_schema: json!({"type":"object","properties":{
                 "project":{"type":"string","description":"Project id (default: default)"},
                 "action":{"description":"schedule a window, extend it, end it now, or cancel one not started","type":"string","enum":["schedule","extend","end","cancel"]},

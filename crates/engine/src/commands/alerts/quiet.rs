@@ -50,6 +50,9 @@ fn message(project: &str, title: &str, body: &str, rule: &str, resolved: bool) -
 /// Send one message, unless it is non-urgent and quiet hours hold it:
 /// then it waits in the project's queue and goes out when they end, and
 /// only the channels that ignore quiet hours get it now.
+///
+/// Says whether it is on its way: a channel took it or is tried again, or
+/// it waits for the end of quiet hours.
 pub async fn notify<H: Host>(
     host: &H,
     project: &str,
@@ -57,9 +60,10 @@ pub async fn notify<H: Host>(
     body: &str,
     rule: &str,
     resolved: bool,
-) {
+) -> bool {
     let meta = host.meta();
     let s = Settings::load(meta, project);
+    let mut waits = false;
     let mut msg = message(project, title, body, rule, resolved);
     let urgent = urgent(rule) || crate::rules::pass::urgent(meta, project, rule);
     if !urgent && quiet_now(&s) {
@@ -69,15 +73,18 @@ pub async fn notify<H: Host>(
             .flatten()
             .and_then(|j| serde_json::from_str(&j).ok())
             .unwrap_or_default();
-        if q.len() < MAX_QUEUE {
+        let room = q.len() < MAX_QUEUE;
+        if room {
             q.push((title.to_owned(), body.to_owned(), rule.to_owned(), resolved));
         }
         if let Ok(j) = serde_json::to_string(&q) {
-            let _ = meta.set_project_setting(project, "alert_queue", &j);
+            let stored = meta.set_project_setting(project, "alert_queue", &j);
+            waits = room && stored.is_ok();
         }
         msg.pass = Pass::Quiet;
     }
-    host.send_alert(&msg).await;
+    let sent = host.send_alert(&msg).await;
+    waits || sent.iter().any(|d| d.error.is_none() || d.retrying)
 }
 
 /// Send what quiet hours held, once they are over, to email and the

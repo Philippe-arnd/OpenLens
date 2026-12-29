@@ -457,7 +457,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/maintenance",
         "write",
-        "Schedule a maintenance window: `start` (now, RFC 3339 or YYYY-MM-DD HH:MM in `?tz=`, else UTC; default now), `end` or `minutes` (at most 3 days), `components` (production, the default, and/or environments), `text`, `announce` (once on the alert channels). Its incidents are not announced and its time is not counted in availability.",
+        "Schedule a maintenance window: `start` (now, RFC 3339 or YYYY-MM-DD HH:MM in `?tz=`, else UTC; default now), `end` or `minutes` (at most 3 days), `components` (production, the default, and/or environments), `text`, `announce` (once on the alert channels). Its incidents are not announced and its time is not counted in availability. In the answer, `announced` is false when no channel took the message.",
     ),
     (
         "POST",

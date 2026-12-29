@@ -903,6 +903,7 @@ pub(crate) async fn uptime(
                 state: w.state.to_owned(),
                 components: w.components.join(", "),
                 text: w.text,
+                announced: w.announced,
             })
             .collect(),
         admin: crate::auth::viewer(&state, &headers).is_some_and(|v| v.admin),
