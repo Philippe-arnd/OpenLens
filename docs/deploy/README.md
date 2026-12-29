@@ -118,6 +118,42 @@ A backup holds `meta.db` (projects, team, settings, sealed secrets), events, WAL
 - **Time limits:** 10 seconds to send the request headers (fixed, #346), 10 seconds for an ingestion request, 2 minutes for the others (408).
 - **Every response has `x-request-id`** (the proxy's, when it sent one), also in the log line of the request.
 
+## When a list or a setting cannot be read
+
+Some lists and settings of a project are each stored as one document. When OpenLens cannot read one any more, it never writes over it, since that would lose what it holds. So the page that needs it fails, and says so, until somebody repairs it (D-327).
+
+| Document | What it holds |
+|---|---|
+| `goals`, `objectives` | The goals and the objectives |
+| `actions` | What was proposed, approved and dismissed on Next actions |
+| `tickets` | The recorded tickets |
+| `approvals` | The approval requests that wait |
+| `alerts` | The alert settings, not the alert rules |
+| `uptime_targets` | The availability targets |
+
+**If you went back to an older version,** upgrade again first: the newer one may read it.
+
+Otherwise, an admin starts the document again from an empty one, with an admin token for every project. Both calls are refused to any other token.
+
+1. **List** what cannot be read: each document has the reason, its `content` as stored, and a `mark`. Keep a copy of the content.
+
+   ```sh
+   curl -H "Authorization: Bearer $TOKEN" \
+     https://openlens.example.com/api/projects/<project>/unreadable
+   ```
+
+2. **Start it again,** with its mark. This is refused, and nothing changes, when the document can be read or changed since you listed it.
+
+   ```sh
+   curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{"mark": "<mark>"}' \
+     https://openlens.example.com/api/projects/<project>/unreadable/goals/reset
+   ```
+
+The old content is set aside for 90 days, in `set_aside` of the first call. It goes sooner when a person of the project is erased, because nothing can tell whom it names. The audit log says who started which document again, never what it held.
+
+**An alert rule that cannot be read** is not one of these documents, and the others go on. *Alert rules* names it, and so do `alert_rules` and the server's log, once an hour. Nothing checks it, so it warns of nothing. Remove it, then add it again: an admin on the page, or a `write` token.
+
 ## Optional settings (D-016)
 
 None of these is needed, and each feature stays off until its variables are set. Defaults are in the [configuration reference](../configuration.md).

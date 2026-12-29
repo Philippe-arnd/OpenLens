@@ -243,6 +243,11 @@ const PENDING: &[&str] = &[
     // A person approves or declines a request on the project's Setup
     // progress page (#804, D-130): no agent decides.
     "approvals.decide",
+    // The repair of an admin of every project (#1227, D-327): the first
+    // gives stored contents as they are, the second empties a document.
+    // The API does it with their token; no agent decides.
+    "documents.unreadable",
+    "documents.reset",
     // The mood check changes what the app's users see (#1083, D-177): an
     // agent files it with `request_approval`, a person approves it.
     "mood.set",

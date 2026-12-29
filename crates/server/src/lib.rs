@@ -40,6 +40,7 @@ mod cookieless;
 mod csrf;
 mod delivery;
 mod digest;
+mod documents;
 mod environments;
 mod errpages;
 mod explore;
@@ -247,6 +248,7 @@ pub fn router(state: AppState) -> Router {
         .merge(portfolio::routes())
         .merge(setup::routes())
         .merge(approvals::routes())
+        .merge(documents::routes())
         .merge(mcp_http::routes())
         .merge(feedback::routes())
         .merge(findings::routes())

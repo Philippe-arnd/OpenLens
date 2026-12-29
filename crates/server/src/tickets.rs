@@ -131,8 +131,13 @@ pub(crate) async fn list(
     let input = ProjectInput {
         project: p.id.clone(),
     };
-    let Ok(out) = cmd::List::run(&state, &Caller::default(), input).await else {
-        return not_found();
+    let out = match cmd::List::run(&state, &Caller::default(), input).await {
+        Ok(out) => out,
+        Err(e) => {
+            let title = "The tickets could not be read now";
+            let page = (StatusCode::SERVICE_UNAVAILABLE, title);
+            return crate::documents::failed_page(&state, &p.id, page, &e);
+        }
     };
     // What was predicted and concluded (#1092); the page shows without it
     // when it cannot be read.

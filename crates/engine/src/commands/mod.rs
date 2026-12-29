@@ -31,6 +31,7 @@ pub mod capacity;
 pub mod delivery;
 pub mod dependencies;
 pub mod deploys;
+pub mod documents;
 pub mod evidence;
 pub mod explore;
 pub mod features;
@@ -302,6 +303,9 @@ pub const REGISTRY: &[Spec] = &[
     spec::<approvals::File>(),
     spec::<approvals::List>(),
     spec::<approvals::Decide>(),
+    // Stored documents that cannot be read (#1227, D-327).
+    spec::<documents::List>(),
+    spec::<documents::Reset>(),
     // The trimmed reads the agent tools return (#690).
     spec::<views::MapOverview>(),
     spec::<views::MapSuggestions>(),
