@@ -248,6 +248,7 @@ mod tests {
             tokens: 1,
             cached: 0,
             pending: None,
+            more_pending: Vec::new(),
         }
     }
 

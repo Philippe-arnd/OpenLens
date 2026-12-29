@@ -520,7 +520,7 @@ pub(crate) async fn answer(
     }
     msgs.push(Msg::User(q));
     let mut evidence: Vec<(String, String)> = Vec::new();
-    let mut pending = None;
+    let mut proposed: Vec<(String, String)> = Vec::new();
     let (mut tokens, mut cached) = (0i64, 0i64);
     let mut text = String::new();
     let mut stopped = None;
@@ -567,7 +567,10 @@ pub(crate) async fn answer(
             let (out, ev) = Box::pin(run_tool(state, p, user, admin, c)).await;
             match ev {
                 Some((label, d)) if label.starts_with("pending:") => {
-                    pending = Some((label.trim_start_matches("pending:").to_owned(), d));
+                    // The same change twice is one to confirm.
+                    if !proposed.iter().any(|x| x.1 == d) {
+                        proposed.push((label.trim_start_matches("pending:").to_owned(), d));
+                    }
                 }
                 Some(e) if !evidence.contains(&e) => evidence.push(e),
                 Some(_) => {}
@@ -581,6 +584,7 @@ pub(crate) async fn answer(
         });
         msgs.push(Msg::Results(results));
     }
+    let mut proposed = proposed.into_iter();
     let turn = Turn {
         at: chrono::Utc::now().to_rfc3339(),
         question: question.chars().take(2000).collect(),
@@ -588,7 +592,8 @@ pub(crate) async fn answer(
         evidence,
         tokens,
         cached,
-        pending,
+        pending: proposed.next(),
+        more_pending: proposed.collect(),
     };
     crate::privacy::audit_as(
         state,
@@ -820,11 +825,10 @@ pub(crate) async fn confirm(
     };
     let res = apply(&state, &p.id, &v.id, &f.token).await;
     let noted = change_history(&state, &p.id, &v.id, |turns| {
-        let t = turns
+        let (t, done) = turns
             .iter_mut()
             .rev()
-            .find(|t| t.pending.as_ref().is_some_and(|x| x.0 == f.token))?;
-        let done = t.pending.take().map(|x| x.1).unwrap_or_default();
+            .find_map(|t| t.take_proposal(&f.token).map(|done| (t, done)))?;
         match &res {
             Ok(m) => t.answer.push_str(&format!("\n\n✓ Applied: {done}. {m}")),
             Err(e) => t.answer.push_str(&format!("\n\n✗ Not applied: {e}")),

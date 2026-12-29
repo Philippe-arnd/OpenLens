@@ -25,6 +25,28 @@ pub struct AskTurn {
     /// A change waiting for confirmation: (token, plain description).
     #[serde(default)]
     pub pending: Option<(String, String)>,
+    /// The others of the same question, when it proposed several. Apart from
+    /// `pending`, which older versions wrote and read alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_pending: Vec<(String, String)>,
+}
+
+impl AskTurn {
+    /// Every change waiting for confirmation, in the order proposed.
+    fn proposals(&self) -> impl Iterator<Item = &(String, String)> {
+        self.pending.iter().chain(&self.more_pending)
+    }
+
+    /// Take the change of this token off the turn, the others still wait:
+    /// its description, or none when it is not here.
+    pub fn take_proposal(&mut self, token: &str) -> Option<String> {
+        if self.pending.as_ref().is_some_and(|x| x.0 == token) {
+            let next = (!self.more_pending.is_empty()).then(|| self.more_pending.remove(0));
+            return std::mem::replace(&mut self.pending, next).map(|x| x.1);
+        }
+        let i = self.more_pending.iter().position(|x| x.0 == token)?;
+        Some(self.more_pending.remove(i).1)
+    }
 }
 
 /// What the Ask page shows (#244).
@@ -87,7 +109,7 @@ pub fn ask(v: &AskView<'_>) -> Markup {
                                     }
                                 }
                             }
-                            @if let Some((token, desc)) = &t.pending {
+                            @for (token, desc) in t.proposals() {
                                 div.pending {
                                     p { span.tag.tone-warn { (icon("bolt")) "Proposed change" } }
                                     pre.diff { ins { "+ " (desc) } }

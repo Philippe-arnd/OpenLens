@@ -226,3 +226,37 @@ async fn a_proposal_on_a_flag_that_changed_since_is_refused() {
         "{page}"
     );
 }
+
+/// Two changes proposed in one question are both there to confirm, each on
+/// its own (#1277).
+#[tokio::test]
+async fn every_change_a_question_proposes_can_be_confirmed() {
+    let h = harness();
+    put_flag(&h, "editor", 10).await;
+    put_flag(&h, "search", 10).await;
+    let propose = |key: &str| {
+        let args = serde_json::json!({ "key": key, "rollout": 100 });
+        ("propose_flag", args)
+    };
+    // The same one twice is offered once.
+    let both = calls(&[propose("editor"), propose("search"), propose("editor")]);
+    let m = model(vec![both, says("Done.", 5)]).await;
+    m.go.add_permits(2);
+    let owner = ask_with(&h, &m).await;
+    let s = post_form(&h, "/p/default/ask", &owner, QUESTION).await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    let page = body_text(get(&h, "/p/default/ask", Some(&owner), false).await).await;
+    let tokens = offered(&page);
+    assert_eq!(tokens.len(), 2, "{page}");
+
+    for (token, left, now) in [(&tokens[0], 1, (100, 10)), (&tokens[1], 0, (100, 100))] {
+        let confirm = format!("token={token}");
+        let s = post_form(&h, "/p/default/ask/confirm", &owner, &confirm).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!((rollout(&h, "editor"), rollout(&h, "search")), now);
+        let page = body_text(get(&h, "/p/default/ask", Some(&owner), false).await).await;
+        assert_eq!(offered(&page).len(), left, "{page}");
+    }
+    let page = body_text(get(&h, "/p/default/ask", Some(&owner), false).await).await;
+    assert_eq!(page.matches("✓ Applied").count(), 2, "{page}");
+}
