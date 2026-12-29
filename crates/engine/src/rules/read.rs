@@ -5,9 +5,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, NaiveTime, Utc};
 use openlens_featuremap::FeatureMap;
-use openlens_query::QueryEngine;
+use openlens_query::{Daily, QueryEngine};
 use openlens_sqlgen::Params;
 
 use super::{Measure, Subject};
@@ -25,6 +25,8 @@ pub(crate) const STATS_LATE: i64 = 600;
 const GROUPS: usize = 100_000;
 /// Rows a read of every route or host keeps.
 const ANY_ROWS: usize = 10_000;
+/// Windows of a history that hold midnight read at once: one a day.
+const CUT_AT_ONCE: usize = 7;
 /// Error groups read at most, the most users first.
 const MAX_ERRORS: usize = 200;
 /// How far back an error group was never seen, in days.
@@ -60,11 +62,36 @@ impl Slot {
         )
     }
 
-    fn ago(self, now: DateTime<Utc>) -> Span {
+    pub(super) fn ago(self, now: DateTime<Utc>) -> Span {
         Span {
             start: (now - self.from).num_seconds(),
             end: (now - self.to).num_seconds(),
         }
+    }
+
+    /// The windows that `daily` people are counted in, instead of this one:
+    /// the fuller of the two is its number. Somebody anonymous has another
+    /// id from midnight on (UTC), so a window of a day or less that holds
+    /// midnight would count them twice. They are the time since midnight,
+    /// and a window as long as this one that ended at midnight: over 24
+    /// hours, today and yesterday, as on the board (D-322). None when this
+    /// window is read as it is.
+    pub(super) fn cut(self, daily: Daily) -> Option<[Self; 2]> {
+        let midnight = self.to.date_naive().and_time(NaiveTime::MIN).and_utc();
+        let long = self.to - self.from;
+        let twice = daily.on() && long <= Duration::days(1);
+        (twice && self.from < midnight && midnight < self.to).then(|| {
+            [
+                Self {
+                    from: midnight - long,
+                    to: midnight,
+                },
+                Self {
+                    from: midnight,
+                    to: self.to,
+                },
+            ]
+        })
     }
 }
 
@@ -153,6 +180,11 @@ fn who(measure: Measure) -> String {
     }
 }
 
+/// Whether a counted measure counts people.
+pub(super) fn of_people(measure: Measure) -> bool {
+    matches!(measure, Measure::ActiveUsers | Measure::FailedRequests)
+}
+
 /// A request that failed, not by the visitor's doing, or an error.
 fn failed() -> String {
     format!("(event = '$error' OR (event = '$request_failed' AND NOT {INTERRUPTED}))")
@@ -195,7 +227,15 @@ async fn counted(
     measure: Measure,
     asks: &[Ask],
 ) -> Result<Vec<Got>> {
-    let slots: Vec<Slot> = asks.iter().map(|a| a.slot).collect();
+    let daily = if of_people(measure) {
+        q.daily(project).await?
+    } else {
+        Daily::default()
+    };
+    let slots: Vec<Slot> = asks
+        .iter()
+        .flat_map(|a| a.slot.cut(daily).map_or_else(|| vec![a.slot], Vec::from))
+        .collect();
     let Some(w) = within(&slots) else {
         return Ok(Vec::new());
     };
@@ -203,34 +243,30 @@ async fn counted(
     let mut notes: Vec<Option<String>> = vec![None; asks.len()];
     let mut cols = Vec::new();
     let now = Utc::now();
+    // How many people are in a window, of the rows that `only` keeps.
+    let people = |slot: Slot, only: &str, mean: fn(&str, Span) -> String| {
+        let of = |s: Slot| {
+            let s = s.sql();
+            format!("count(DISTINCT CASE WHEN {s}{only} THEN on_day(distinct_id, timestamp) END)")
+        };
+        match slot.cut(daily) {
+            Some([before, since]) => format!("greatest({}, {})", of(before), of(since)),
+            None => mean(&of(slot), slot.ago(now)),
+        }
+    };
     for (i, a) in asks.iter().enumerate() {
         let s = a.slot.sql();
         cols.push(match measure {
-            Measure::ActiveUsers => {
-                let of = format!(
-                    "count(DISTINCT CASE WHEN {s} THEN on_day(distinct_id, timestamp) END)"
-                );
-                format!("{} AS v{i}", per_day(&of, a.slot.ago(now)))
-            }
+            Measure::ActiveUsers => format!("{} AS v{i}", people(a.slot, "", per_day)),
             Measure::ErrorSessions => format!(
                 "count(DISTINCT CASE WHEN {s} AND event = '$error' THEN session_id END) AS v{i}, \
                  count(DISTINCT CASE WHEN {s} THEN session_id END) AS s{i}"
             ),
-            Measure::FailedRequests => {
-                let of = |only: &str| {
-                    all_per_day(
-                        &format!(
-                            "count(DISTINCT CASE WHEN {s}{only} THEN on_day(distinct_id, timestamp) END)"
-                        ),
-                        a.slot.ago(now),
-                    )
-                };
-                format!(
-                    "{} AS v{i}, {} AS s{i}",
-                    of(&format!(" AND {}", failed())),
-                    of("")
-                )
-            }
+            Measure::FailedRequests => format!(
+                "{} AS v{i}, {} AS s{i}",
+                people(a.slot, &format!(" AND {}", failed()), all_per_day),
+                people(a.slot, "", all_per_day)
+            ),
             Measure::SuccessEvent => {
                 let key = a.subject.as_deref().unwrap_or_default();
                 match success(map, key) {
@@ -753,6 +789,35 @@ pub(crate) async fn series(
                         days.map_or(n, |d| slot.ago(now).mean(d, n))
                     };
                     *o = figure(m, of("v"), of("s"));
+                }
+            }
+        }
+    }
+    if of_people(m) {
+        // The windows that midnight cuts, some days at a time: each is a few
+        // columns of one read.
+        let cut: Vec<(usize, Ask)> = (0..g.n)
+            .filter_map(|i| {
+                let slot = Slot {
+                    from: g.at(i),
+                    to: g.at(i + 1),
+                };
+                slot.cut(daily)?;
+                Some((
+                    usize::try_from(i).ok()?,
+                    Ask {
+                        slot,
+                        ..ask.clone()
+                    },
+                ))
+            })
+            .collect();
+        for some in cut.chunks(CUT_AT_ONCE) {
+            let asks: Vec<Ask> = some.iter().map(|(_, a)| a.clone()).collect();
+            let got = counted(q, project, map, m, &asks).await?;
+            for ((i, _), got) in some.iter().zip(got) {
+                if let Some(o) = out.get_mut(*i) {
+                    *o = got;
                 }
             }
         }

@@ -7,14 +7,16 @@ use std::sync::Arc;
 
 use chrono::{Datelike, Duration, Utc};
 use openlens_engine::commands::Host;
+use openlens_engine::rules::replay::replay;
 use openlens_engine::{Filters, board, population};
 use openlens_event::Event;
 use openlens_query::{IdentityRows, IdentitySource, Limits, QueryEngine};
 
 use super::alert_rules::{set, tick, view};
 use super::churn_rollup::rolled_copy;
-use super::lifecycle::store;
+use super::lifecycle::{ev, store};
 use super::maintenance::TestHost;
+use super::reach::{Server, USERS, events};
 use super::users_rule::{Kind, Mixed, in_an_experiment, map, mixed, people, surfaces};
 
 const VISITOR: &str = "ck_";
@@ -223,6 +225,90 @@ async fn a_rule_counts_the_users_of_an_average_day() {
     tick(&h, &p, Utc::now()).await;
     let check = view(&h, &p, "users").await.check.unwrap();
     assert_eq!(check.value, Some(6.0), "{check:?}");
+}
+
+/// A host of the project `shop`, which holds `evs` and has anonymous users
+/// when `mode` says so.
+async fn shop(evs: &[Event], mode: bool) -> (TestHost, openlens_meta::Project) {
+    let (mut h, p) = TestHost::new();
+    let mut evs = evs.to_vec();
+    for e in &mut evs {
+        e.project = p.id.clone();
+    }
+    super::alert_rules::store(&h, &evs);
+    if mode {
+        h.set_identity(identity(h.data_dir(), &p.id, &evs).await);
+    }
+    (h, p)
+}
+
+/// The last 24 hours hold two UTC days, and somebody anonymous has an id in
+/// each: a rule over a day counts the fuller of the two, at any hour, live
+/// and replayed. Each id counts once in an app without anonymous users.
+#[tokio::test]
+async fn a_rule_over_a_day_counts_nobody_twice() {
+    let midnight = Utc::now().date_naive().and_time(chrono::NaiveTime::MIN);
+    let midnight = midnight.and_utc() - Duration::days(1);
+    let mut evs = Vec::new();
+    for day in 0..10 {
+        for hour in [6, 18] {
+            for n in 0..5 {
+                let mut e = ev(&id(USER, day * 1_000 + n), "$pageview", "", 0, "/", "{}");
+                e.uuid = format!("{day}-{hour}-{n}");
+                e.session_id = Some(format!("{day}-{n}"));
+                e.timestamp = midnight + Duration::hours(hour) - Duration::days(day);
+                e.received_at = e.timestamp;
+                evs.push(e);
+            }
+        }
+    }
+    let fields = serde_json::json!({"measure": "active_users", "window_minutes": 1_440,
+        "condition": "above", "value": 5});
+    for mode in [true, false] {
+        let (h, p) = shop(&evs, mode).await;
+        set(&h, &p, "users", fields.clone()).await.unwrap();
+        for (hour, ids) in [(0, 5), (3, 5), (12, 10), (23, 5)] {
+            let now = midnight + Duration::hours(hour);
+            tick(&h, &p, now).await;
+            let check = view(&h, &p, "users").await.check.unwrap();
+            let people = if mode { 5 } else { ids };
+            assert_eq!(check.value, Some(f64::from(people)), "{hour}: {check:?}");
+        }
+        let rule = serde_json::from_value(fields.clone()).unwrap();
+        let noon = midnight + Duration::hours(12);
+        let r = replay(&h, &p, &rule, chrono_tz::UTC, noon).await;
+        assert!(r.read && r.checked > 5, "{r:?}");
+        assert_eq!(r.times == 0, mode, "{r:?}");
+    }
+}
+
+/// The people the app could not reach are taken off the number they are in:
+/// those of the day, or the average of the days. Yesterday the server
+/// received the requests that failed, today it did not.
+#[tokio::test]
+async fn people_out_of_reach_are_taken_off_the_people_of_their_day() {
+    let midnight = Utc::now().date_naive().and_time(chrono::NaiveTime::MIN);
+    let midnight = midnight.and_utc() - Duration::days(1);
+    let mut evs = Vec::new();
+    for (day, hour, server) in [(0, -6, Server::Received), (1, 6, Server::NotReceived)] {
+        for mut e in events(midnight + Duration::hours(hour), server) {
+            e.uuid = format!("{}-{day}", e.uuid);
+            if let Some(n) = e.distinct_id.strip_prefix('u') {
+                e.distinct_id = id(USER, day * 1_000 + n.parse::<i64>().unwrap());
+            }
+            evs.push(e);
+        }
+    }
+    let (h, p) = shop(&evs, true).await;
+    let all = USERS as f64;
+    for (days, left) in [(1, all), (2, all / 2.0)] {
+        let fields = serde_json::json!({"measure": "failed_requests",
+            "window_minutes": days * 1_440, "condition": "above", "value": 1});
+        set(&h, &p, "failed", fields).await.unwrap();
+        tick(&h, &p, midnight + Duration::hours(7)).await;
+        let check = view(&h, &p, "failed").await.check.unwrap();
+        assert_eq!(check.value, Some(left), "{days} days: {check:?}");
+    }
 }
 
 /// A project that never received the mark says nothing of it, and counts

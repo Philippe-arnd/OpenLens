@@ -247,12 +247,56 @@ pub(crate) fn asks_reach(rule: &Rule, got: &Got) -> bool {
 }
 
 /// `got` without the people `slot` could not reach; as it was when that
-/// is not known.
+/// is not known. They are taken off the number they are in: with anonymous
+/// users, the average of the days, or the fuller of two days
+/// ([`Slot::cut`]).
 pub(crate) async fn reached(q: &QueryEngine, project: &str, slot: Slot, got: &mut Got) {
-    let away = crate::reach::read::unreached_users(q, project, slot.from, slot.to)
+    let daily = q.daily(project).await.unwrap_or_default();
+    let Some(days) = slot.cut(daily) else {
+        let n = away(q, project, slot).await;
+        let n = slot.ago(Utc::now()).mean(daily.of_all(), n);
+        got.value = got.value.map(|v| (v - n as f64).max(0.0));
+        return;
+    };
+    let asks = days.map(|slot| Ask {
+        measure: Measure::FailedRequests,
+        subject: None,
+        slot,
+        floor: 0,
+        lowest: false,
+    });
+    let read = read::figures(q, project, None, Measure::FailedRequests, &asks);
+    let Ok(all) = Box::pin(read).await else {
+        return;
+    };
+    let mut left: f64 = 0.0;
+    for (day, all) in days.into_iter().zip(all) {
+        let n = away(q, project, day).await;
+        left = left.max(all.value.unwrap_or(0.0) - n as f64);
+    }
+    got.value = got.value.map(|_| left);
+}
+
+/// The people `slot` could not reach; none when that is not known.
+async fn away(q: &QueryEngine, project: &str, slot: Slot) -> i64 {
+    crate::reach::read::unreached_users(q, project, slot.from, slot.to)
         .await
-        .unwrap_or(0);
-    got.value = got.value.map(|v| (v - away as f64).max(0.0));
+        .unwrap_or(0)
+}
+
+/// How long before the window of `rule` its people are counted from, in
+/// seconds ([`Slot::cut`]).
+async fn counted_before(q: &QueryEngine, project: &str, rule: &Rule, now: DateTime<Utc>) -> i64 {
+    if !read::of_people(rule.measure) {
+        return 0;
+    }
+    let daily = q.daily(project).await.unwrap_or_default();
+    slots(rule, now)
+        .and_then(|(slot, _)| {
+            let [before, _] = slot.cut(daily)?;
+            Some((slot.from - before.from).num_seconds())
+        })
+        .unwrap_or(0)
 }
 
 /// Whether the rule fires on something missing: then a time when nothing
@@ -380,7 +424,13 @@ pub async fn run<H: Host>(
             },
         };
         c.at = at;
-        if c.outcome == Outcome::Firing && !heard(r, at, deaf) {
+        if c.outcome == Outcome::Firing
+            && !heard(
+                r,
+                at - counted_before(host.query(), &p.id, r, now).await,
+                deaf,
+            )
+        {
             c.outcome = Outcome::NotHeard;
             c.text = "OpenLens could not hear the app for a part of the window".into();
         }
