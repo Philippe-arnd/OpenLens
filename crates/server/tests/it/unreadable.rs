@@ -165,6 +165,16 @@ async fn a_page_that_fails_says_how_to_start_the_document_again() {
         assert_eq!(r.status(), StatusCode::OK, "{document}");
     }
     store(&h, "uptime_targets", CUT);
+    // The availability does not need the targets: it is shown, and says
+    // that no error budget is watched.
+    let r = get(&h, "/p/default/uptime", Some(&owner), false).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let html = body_text(r).await;
+    let unread = openlens_engine::slo::TARGETS_UNREAD;
+    assert!(html.contains(unread) && html.contains(how), "{html}");
+    let report = "/api/projects/default/uptime/report";
+    let (_, v) = call(&h, "GET", report, "adm_test", Value::Null).await;
+    assert_eq!(v["target_unread"], json!(unread), "{v}");
     let form = "target=99.9";
     let to = "/p/default/uptime/target";
     let (s, html) = post_form_body(&h, to, &owner, form).await;
@@ -172,6 +182,8 @@ async fn a_page_that_fails_says_how_to_start_the_document_again() {
     assert!(html.contains(how), "{html}");
     // Another failure does not point there.
     start_again(&h, "uptime_targets").await;
+    let (_, v) = call(&h, "GET", report, "adm_test", Value::Null).await;
+    assert!(v.get("target_unread").is_none(), "{v}");
     let (_, html) = post_form_body(&h, to, &owner, "target=high").await;
     assert!(!html.contains(how), "{html}");
 }

@@ -479,12 +479,21 @@ async fn read_all<H: Host>(
 /// Once it is spent there are none to announce: the rule holds while it
 /// still goes down, and says that the budget is spent.
 pub(crate) fn budget(meta: &Meta, project: &str, rule: &Rule, now: DateTime<Utc>) -> Check {
-    let Some(target) = crate::slo::target(meta, project, crate::maintenance::PRODUCTION) else {
-        return Check {
-            outcome: Outcome::NoData,
-            text: "production has no availability target".into(),
-            ..Check::default()
-        };
+    let target = match crate::slo::read_target(meta, project, crate::maintenance::PRODUCTION) {
+        Ok(Some(target)) => target,
+        Ok(None) => {
+            return Check {
+                outcome: Outcome::NoData,
+                text: "production has no availability target".into(),
+                ..Check::default()
+            };
+        }
+        Err(_) => {
+            return Check {
+                text: "the availability targets cannot be read".into(),
+                ..not_read()
+            };
+        }
     };
     let Ok(slo) = crate::slo::slo(meta, project, crate::maintenance::PRODUCTION, target, now)
     else {
