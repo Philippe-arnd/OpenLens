@@ -341,7 +341,8 @@ pub(crate) fn heatmap_href(pid: &str, path: &str) -> String {
 /// most clicked element, rage clicks, the Web Vitals measured on the page
 /// (`vitals`: the vitals report, whose worst pages carry a p75 per page)
 /// and a link to the page's heatmap, under the Web Vitals of the whole
-/// site (the board's card until #620) and where people struggle
+/// site (the board's card until #620; none when they could not be read)
+/// and where people struggle
 /// (`struggle`: `frictions.list` over its longest window, #1062; none
 /// when the recordings could not be read), then the searches with no
 /// result and the help asked for (`searches`, #1104), when there are any.
@@ -349,23 +350,22 @@ pub fn pages(
     p: &ProjectInfo<'_>,
     b: &Board,
     list: &[openlens_engine::PageStats],
-    vitals: &[openlens_engine::VitalReport],
+    vitals: Option<&[openlens_engine::VitalReport]>,
     struggle: Option<&openlens_engine::commands::frictions::Frictions>,
     searches: Option<&openlens_engine::searches::Searches>,
     f: &Filters,
 ) -> Markup {
     let max = list.iter().map(|x| x.views).max().unwrap_or(1).max(1) as f64;
+    let read = vitals.unwrap_or_default();
     let page_vitals = |path: &str| -> Vec<&openlens_engine::PageVital> {
-        vitals
-            .iter()
+        read.iter()
             .flat_map(|r| r.worst_pages.iter())
             .filter(|v| v.path == path)
             .collect()
     };
     // Where the slow first bytes of each page went (#971).
     let page_ttfb = |path: &str| -> Option<&openlens_engine::ttfb::PageTtfb> {
-        vitals
-            .iter()
+        read.iter()
             .filter_map(|r| r.ttfb.as_ref())
             .flat_map(|t| t.pages.iter())
             .find(|t| t.path == path)

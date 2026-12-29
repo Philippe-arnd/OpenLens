@@ -337,3 +337,25 @@ async fn jobs_that_cannot_be_read_are_said_without_their_switch() {
     assert!(page.contains("The jobs could not be read now"), "{page}");
     assert!(!page.contains("No job has checked in yet") && !page.contains(switch));
 }
+
+/// Web Vitals that cannot be read are not a site without measurements.
+#[tokio::test]
+async fn web_vitals_that_cannot_be_read_are_said_on_the_pages_page() {
+    let mut h = harness();
+    let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let html = async |h: &Harness| {
+        let r = get(h, "/p/default/pages", Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        body_text(r).await
+    };
+    let unread = "The Web Vitals could not be read now";
+    assert!(!html(&h).await.contains(unread));
+    let vitals = "approx_percentile_cont(v, 0.75) AS p75, count(*) AS samples";
+    h.state.query = h.state.query.failing_for_tests(&[vitals]);
+    let page = html(&h).await;
+    assert!(page.contains(unread), "{page}");
+    assert!(!page.contains("No measurements yet"), "{page}");
+}

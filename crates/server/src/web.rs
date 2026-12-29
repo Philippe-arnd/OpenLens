@@ -747,8 +747,10 @@ async fn pages_page(
         struggle,
         crate::api::signals::searches_for(&state, &headers, &p.id, None, &f.environment)
     );
-    // The vitals are a column: without them the page still shows the rest.
-    let vitals = vitals.unwrap_or_default();
+    // Without the vitals, the page still shows the rest and says it.
+    let vitals = vitals
+        .inspect_err(|err| tracing::warn!(project = %p.id, %err, "web vitals not read"))
+        .ok();
     let (b, list) = (
         b.map_err(|e| e.to_string()),
         list.map_err(|e| e.to_string()),
@@ -762,7 +764,7 @@ async fn pages_page(
                     &info,
                     &b,
                     &l,
-                    &vitals,
+                    vitals.as_deref(),
                     struggle.ok().as_ref(),
                     searches.as_ref(),
                     &f,
