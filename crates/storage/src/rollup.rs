@@ -406,6 +406,11 @@ fn closed_days(root: &Path, project: &str, now: DateTime<Utc>) -> Result<Vec<Nai
 /// at most is spent on them before the days that the board shows.
 const LAST_CALL_DAYS: i64 = 7;
 
+/// Whether the events of `day` are about to be deleted ([`LAST_CALL_DAYS`]).
+pub fn last_call(day: NaiveDate, now: DateTime<Utc>) -> bool {
+    day < (now - chrono::Duration::days(EVENT_RETENTION_DAYS - LAST_CALL_DAYS)).date_naive()
+}
+
 /// Closed days that still have their events and lack a rollup table
 /// (never rolled up, or rolled up before a table was added or gained
 /// columns), in the order to do them: the newest first, since the board
@@ -417,14 +422,10 @@ const LAST_CALL_DAYS: i64 = 7;
 /// that late brings its directory back: made again, the table would count
 /// that event alone.
 pub fn missing(root: &Path, project: &str, now: DateTime<Utc>) -> Result<Vec<NaiveDate>> {
-    let first = |days| (now - chrono::Duration::days(days)).date_naive();
-    let (oldest, safe) = (
-        first(EVENT_RETENTION_DAYS),
-        first(EVENT_RETENTION_DAYS - LAST_CALL_DAYS),
-    );
+    let oldest = (now - chrono::Duration::days(EVENT_RETENTION_DAYS)).date_naive();
     let mut days = closed_days(root, project, now)?;
     days.retain(|day| *day >= oldest && !lacking(root, project, *day).is_empty());
-    let about_to_go = days.partition_point(|day| *day < safe);
+    let about_to_go = days.partition_point(|day| last_call(*day, now));
     days[about_to_go..].reverse();
     Ok(days)
 }

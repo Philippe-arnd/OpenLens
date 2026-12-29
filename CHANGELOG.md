@@ -15,6 +15,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **No day of events leaves the disk for a bucket that archives it** (#1277, D-348). With the cold tier on, a lifecycle rule that moves the events to Glacier or Deep Archive in under 400 days now stops the tier, and the Storage page says why: an archived day could be neither erased, exported nor brought back. A rule for another folder, such as `backups/`, does not.
 - **The export of a person no longer fails when S3 does not answer and every day is on the disk** (#1277): with the cold tier off, no day marked as moved and no gap in the days, it goes on from the disk, and its `note` says that S3 was not read. In any other case it is still refused.
 
+### Changed
+- **After a person is erased, the pages of a large app are fast again sooner** (#1277, D-349): the daily tables that the pages read are made again first, for all the days of that person, and those that only SQL queries read come after them.
+
 <!-- 0.21 end -->
 
 ### Added

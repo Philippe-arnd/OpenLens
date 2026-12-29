@@ -309,3 +309,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-346](D-346.md) | 2026-12-29 | An erasure deletes the daily tables of a day only when they can be made again; a day past the 400 days or on S3 keeps its counts, without the rows of that person; amends D-261 | accepted |
 | [D-347](D-347.md) | 2026-12-29 | A deleted project names the S3 destinations that have its files: they are deleted there only, never in a bucket set later, and the log says where files are left; amends D-270 | accepted |
 | [D-348](D-348.md) | 2026-12-29 | No day leaves the disk for a bucket whose lifecycle rules move the events to Glacier or Deep Archive in under 400 days; rules for other folders do not count; amends D-032 | accepted |
+| [D-349](D-349.md) | 2026-12-29 | The five daily tables that no page reads stay, for SQL and for what nothing could count again, and a pass makes them after the four that pages read; amends D-261 | accepted |

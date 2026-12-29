@@ -26,7 +26,7 @@ use crate::rollup_write::{self, Outcome};
 use crate::{AppState, imports};
 
 /// The tables a pass has to compute for `project`, in the order to do them:
-/// those that closed days lack ([`rollup::missing`]), then those made with
+/// those that closed days lack ([`list`]), then those made with
 /// another feature map than the one in force, or before some of their events
 /// came ([`rollup::outdated`]). A day that an import is filling waits until
 /// it is over. `None` when they cannot be told, which the log explains.
@@ -54,18 +54,32 @@ pub(crate) async fn to_do(
     Some(tables)
 }
 
-/// [`to_do`], with the feature map `version` in force.
+/// The tables that no page reads: they are for SQL queries, and for what
+/// nothing could count again later (D-349).
+const FOR_SQL: [&str; 5] = ["person_q", "metric_q", "click_q", "label_q", "scroll_q"];
+
+/// [`to_do`], with the feature map `version` in force. Among the tables that
+/// days lack, those that the pages read come first for all these days: after
+/// an erasure, a page reads the events of each day until then (D-349). A day
+/// about to lose its events is done whole, before the others.
 fn list(
     root: &Path,
     project: &str,
     now: DateTime<Utc>,
     version: Option<i64>,
 ) -> openlens_storage::Result<Vec<Table>> {
-    let mut tables = Vec::new();
+    let (mut tables, mut for_sql) = (Vec::new(), Vec::new());
     for day in rollup::missing(root, project, now)? {
-        let lacking = rollup::lacking(root, project, day);
-        tables.extend(lacking.into_iter().map(|name| (day, name)));
+        let whole = rollup::last_call(day, now);
+        for name in rollup::lacking(root, project, day) {
+            if whole || !FOR_SQL.contains(&name) {
+                tables.push((day, name));
+            } else {
+                for_sql.push((day, name));
+            }
+        }
     }
+    tables.extend(for_sql);
     tables.extend(rollup::outdated(root, project, now, version)?);
     // A table made from a part of a day's events would stay.
     tables.retain(|(day, _)| !crate::cold::is_cold(root, project, *day));
@@ -226,6 +240,35 @@ mod tests {
         assert_eq!(made, Outcome::Failed);
         let next = table(&state, &project, day, "person_day").await;
         assert_eq!(next, Outcome::Written);
+    }
+
+    /// The pages have their tables for every day before any day gets those that
+    /// only SQL reads. A day about to lose its events comes first, whole.
+    #[tokio::test]
+    async fn the_tables_that_pages_read_are_made_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let now: DateTime<Utc> = "2026-03-20T12:00:00Z".parse().unwrap();
+        let ago = |days| now.date_naive() - chrono::Duration::days(days);
+        let days = [
+            ago(2),
+            ago(3),
+            ago(openlens_storage::EVENT_RETENTION_DAYS - 2),
+        ];
+        let (state, project) = crate::jobs_tests::server_with(dir.path(), &days).await;
+        let listed = to_do(&state, &project, now).await.unwrap();
+
+        let all = rollup::tables().map(|(name, _)| name);
+        assert!(FOR_SQL.iter().all(|name| all.contains(name)));
+        let of_pages = all.iter().filter(|name| !FOR_SQL.contains(name));
+        let of = |day, names: Vec<&'static str>| names.into_iter().map(move |name| (day, name));
+        let of_pages: Vec<_> = of_pages.copied().collect();
+        let expected: Vec<Table> = of(days[2], all.to_vec())
+            .chain(of(days[0], of_pages.clone()))
+            .chain(of(days[1], of_pages))
+            .chain(of(days[0], FOR_SQL.to_vec()))
+            .chain(of(days[1], FOR_SQL.to_vec()))
+            .collect();
+        assert_eq!(listed, expected);
     }
 
     /// The lock is free between two tables, so a feature map can be saved
