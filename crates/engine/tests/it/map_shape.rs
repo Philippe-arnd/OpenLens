@@ -445,8 +445,10 @@ async fn more_addresses_than_the_list_holds_are_counted_in_the_same_read() {
         "{:?}",
         h.partial
     );
+    // The drift lists the pages of the current release on its own.
     let pages = "event IN ('$pageview', '$click') AND path IS NOT NULL";
     let reads = reads.take();
-    let of_pages = reads.iter().filter(|r| r.sql.contains(pages)).count();
-    assert_eq!(of_pages, 1, "the events are read once");
+    let of_pages = reads.iter().map(|r| r.sql.as_str());
+    let of_pages = of_pages.filter(|sql| sql.contains(pages) && !sql.contains("release ="));
+    assert_eq!(of_pages.count(), 1, "the events are read once");
 }
