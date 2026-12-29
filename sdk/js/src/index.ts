@@ -618,22 +618,35 @@ function resendParked(): void {
   }
 }
 
-// Deepest scroll on the current page, as % of the document height.
+// Deepest scroll on the current page, as % of what scrolls.
 let maxScroll = 0;
-function measureScroll(): void {
-  const doc = document.documentElement;
-  const h = Math.max(doc.scrollHeight - window.innerHeight, 1);
-  maxScroll = Math.max(maxScroll, Math.min(100, Math.round(((window.scrollY || doc.scrollTop) / h) * 100)));
+
+/** Where the page is scrolled now, in %: the window, or in an app with a
+ * fixed layout the part under the middle of the window. `whole` when
+ * nothing scrolls. */
+function depth(whole: number): number {
+  const page = document.scrollingElement || document.documentElement;
+  let el = page.scrollHeight > innerHeight ? null : document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  while (el && !(el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
+  el = el || page;
+  const h = el.scrollHeight - el.clientHeight;
+  return h > 0 ? Math.min(100, Math.round((el.scrollTop / h) * 100)) : whole;
 }
-function reportScroll(): void {
-  if (lastPath && maxScroll >= 0) track("$scroll", { $depth: document.documentElement.scrollHeight <= window.innerHeight ? 100 : maxScroll, $pathname: lastPath });
+
+/** The depth reached, asked while the page is still shown: one that never
+ * scrolled was seen whole if nothing in it scrolls. */
+const reached = () => Math.max(maxScroll, depth(maxScroll ? 0 : 100));
+
+function reportScroll(deepest = reached()): void {
+  if (lastPath) track("$scroll", { $depth: deepest, $pathname: lastPath });
   maxScroll = 0;
 }
 
-function pageview(): void {
+/** The route is another one: `left` is how far the page before was read. */
+function pageview(left?: number): void {
   const path = route();
   if (path === lastPath || consent === "denied") return;
-  if (lastPath) reportScroll();
+  reportScroll(left);
   const first = lastPath === "";
   lastPath = path;
   // The first view of a page load also says the language and screen width
@@ -717,13 +730,15 @@ function autocapture(): void {
   for (const m of ["pushState", "replaceState"] as const) {
     const orig = history[m];
     history[m] = function (this: History, ...args: Parameters<History["pushState"]>) {
+      // Before the app draws the next page.
+      const left = reached();
       const r = orig.apply(this, args);
-      setTimeout(pageview, 0);
+      setTimeout(() => pageview(left), 0);
       return r;
     };
   }
-  addEventListener("popstate", pageview);
-  addEventListener("hashchange", pageview);
+  on("popstate", () => pageview());
+  on("hashchange", () => pageview());
   // Back/forward cache: the page is shown again without loading.
   addEventListener("pageshow", (e) => {
     if (e.persisted) {
@@ -731,7 +746,7 @@ function autocapture(): void {
       pageview();
     }
   });
-  addEventListener("scroll", measureScroll, { passive: true });
+  on("scroll", () => (maxScroll = Math.max(maxScroll, depth(0))));
   addEventListener("visibilitychange", () => document.visibilityState === "hidden" && reportScroll(), true);
 
   document.addEventListener(
@@ -827,7 +842,9 @@ function autocapture(): void {
     report("unhandledrejection", r instanceof Error ? r.message : String(r), r instanceof Error ? r.stack : undefined);
   });
 
-  trackVitals((name, value, rating, facts) => track("$vital", { ...facts, $name: name, $value: value, $rating: rating }));
+  // About the page that was loaded, wherever the visitor is when they go.
+  const loaded = lastPath;
+  trackVitals((name, value, rating, facts) => track("$vital", { ...facts, $name: name, $value: value, $rating: rating, $pathname: loaded }));
 
   // Failed requests: path and status only, never bodies. Our own calls are
   // skipped. How they failed (#958): time to failure, hidden page, aborted,
