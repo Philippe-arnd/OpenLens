@@ -3,7 +3,7 @@
 // endpoint JSON (#302): Pages publishes it for the README badge.
 import { readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-const BUDGET = 12 * 1024;
+const BUDGET = 11 * 1024;
 const file = new URL("../dist/openlens.min.js", import.meta.url);
 const size = gzipSync(readFileSync(file), { level: 9 }).length;
 console.log(`openlens.min.js: ${size} bytes gzipped (budget ${BUDGET})`);
