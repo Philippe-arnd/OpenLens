@@ -560,9 +560,17 @@ pub struct FeatureUse {
     pub completed: i64,
     /// Distinct users who reached the feature's success event.
     pub completed_users: i64,
-    /// Sum over users of the distinct days they used the feature (so
-    /// `user_days / users` is the active days per user, a stickiness cue).
+    /// Sum over users of the distinct days they used the feature:
+    /// `user_days / users` is the active days per user, a stickiness cue.
+    /// Not with anonymous users: `users` is then the average of the days.
     pub user_days: i64,
+    /// The share of the period's active users who used it, 0 to 1; none
+    /// when these were not read. With anonymous users it is made from those
+    /// of each day: the numbers shown are too rounded to divide (D-322).
+    pub share: Option<f64>,
+    /// The share of its users who reached its success event, made the same
+    /// way; none without a user or a success event.
+    pub success_rate: Option<f64>,
     /// Declared in the feature map.
     pub declared: bool,
 }
@@ -572,7 +580,7 @@ impl FeatureUse {
     /// finding `success_always`, #612).
     #[must_use]
     pub fn success_always(&self) -> bool {
-        self.declared && maphealth::success_always(self.users, self.completed_users)
+        self.declared && self.success_rate.is_some_and(|r| r >= 1.0)
     }
 }
 

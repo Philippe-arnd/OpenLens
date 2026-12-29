@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use chrono::{Duration, Utc};
 use openlens_engine::commands::Host;
-use openlens_engine::{Filters, board, population};
+use openlens_engine::{Filters, board, goals, population};
 use openlens_event::Event;
 use openlens_query::{IdentityRows, IdentitySource, Limits, QueryEngine};
 
@@ -208,19 +208,12 @@ async fn several_days_are_the_average_of_the_days() {
     }
 }
 
-/// A share is made from the days, before their average is rounded to whole
-/// people: a feature that one of 4 people used on one day of ten has 1 user
-/// in 40 of a day, not 1 in 4.
-#[tokio::test]
-async fn a_feature_used_once_in_ten_days_keeps_its_small_share() {
+/// 4 new anonymous users a day for ten days; `kind` says what those of a day
+/// did, today being 0.
+fn four_a_day(kind: impl Fn(i64) -> Kind) -> Vec<Event> {
     let mut evs = Vec::new();
-    for day in 0..10_i64 {
-        let four = Kind {
-            came: 4,
-            used: usize::from(day == 0),
-            done: 0,
-        };
-        let mut today = in_browsers(USER, four, day * 1_000);
+    for day in 0..10 {
+        let mut today = in_browsers(USER, kind(day), day * 1_000);
         within_a_second(&mut today, day);
         for e in &mut today {
             e.uuid = format!("{}-{day}", e.uuid);
@@ -228,13 +221,57 @@ async fn a_feature_used_once_in_ten_days_keeps_its_small_share() {
         }
         evs.extend(today);
     }
-    let h = search_health(&host(&evs).await).await;
+    evs
+}
+
+/// A share is made from the days, before their average is rounded to whole
+/// people: a feature that one of 4 people used on one day of ten has 1 user
+/// in 40 of a day, not 1 in 4. The same on its page and on the board.
+#[tokio::test]
+async fn a_feature_used_once_in_ten_days_keeps_its_small_share() {
+    let evs = four_a_day(|day| Kind {
+        came: 4,
+        used: usize::from(day == 0),
+        done: 0,
+    });
+    let host = host(&evs).await;
+    let h = search_health(&host).await;
     let u = &h.measures.use_;
     assert_eq!((u.users, u.active), (1, 4), "of an average day");
     assert_eq!(u.share, Some(0.025));
     let role = &h.roles[0];
     assert_eq!((role.users, role.active), (1, 4));
     assert_eq!(role.share, Some(0.025));
+
+    let (m, f) = (map(), Filters::default());
+    let b = board(&host.query, "p", &f, Some((&m, 1))).await.unwrap();
+    let search = b.features.iter().find(|x| x.key == "search").unwrap();
+    assert_eq!((search.users, b.users.mau), (1, 4));
+    assert_eq!(search.share, Some(0.025));
+}
+
+/// The same for the success of a feature: on the board, in map health and
+/// in the value that says whether a goal is reached.
+#[tokio::test]
+async fn a_success_reached_once_in_ten_days_keeps_its_small_rate() {
+    let evs = four_a_day(|day| Kind {
+        came: 4,
+        used: 4,
+        done: usize::from(day == 0),
+    });
+    let host = host(&evs).await;
+    let (m, f) = (map(), Filters::default());
+    let b = board(&host.query, "p", &f, Some((&m, 1))).await.unwrap();
+    let search = b.features.iter().find(|x| x.key == "search").unwrap();
+    assert_eq!((search.users, search.completed_users), (4, 1));
+    assert_eq!(search.success_rate, Some(0.025));
+    let (goal, _) = goals::kpi_values(&b, "success:search");
+    assert_eq!(goal, search.success_rate, "a goal reads the same");
+    let h = openlens_engine::map_health(&host.query, "p", &m, &f)
+        .await
+        .unwrap();
+    let row = h.features.iter().find(|x| x.key == "search").unwrap();
+    assert_eq!(row.success_rate, search.success_rate, "and map health");
 }
 
 /// An alert rule on active users reads the average too: a rule under 5
