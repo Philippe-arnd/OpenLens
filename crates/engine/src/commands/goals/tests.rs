@@ -99,6 +99,84 @@ fn goal(id: &str) -> Goal {
     .unwrap()
 }
 
+/// Two limits on one KPI share one incident: one of them would close what
+/// the other opened, and nobody would be told.
+#[test]
+fn a_kpi_has_one_guardrail() {
+    let choice = |kpi: &str, up| GoalChoice {
+        kpi: kpi.into(),
+        label: kpi.into(),
+        up,
+        share: true,
+        current: 0.5,
+        suggested: 0.5,
+    };
+    let mut ev = evaluated(
+        vec![choice("signup_rate", true), choice("bounce_rate", false)],
+        Vec::new(),
+    );
+    let guard = |limit| NewGuardrail {
+        kpi: "bounce_rate".into(),
+        limit: Some(limit),
+    };
+    let with = |guardrails| NewGoal {
+        guardrails,
+        ..new_goal("signup_rate", 0.6)
+    };
+    assert_eq!(
+        build_goal(&ev, 0, with(vec![guard(0.4)]))
+            .unwrap()
+            .guardrails
+            .len(),
+        1
+    );
+    let err = build_goal(&ev, 0, with(vec![guard(0.4), guard(0.6)])).unwrap_err();
+    assert!(err.contains("bounce_rate"), "{err}");
+
+    // A goal stored with both, by an earlier version, in either order.
+    for limits in [[0.4, 0.6], [0.6, 0.4]] {
+        let mut stored = goal("g1");
+        stored.guardrails = limits
+            .iter()
+            .map(|limit| goals::Guardrail {
+                kpi: "bounce_rate".into(),
+                limit: *limit,
+                up: false,
+            })
+            .collect();
+        ev.rows = vec![GoalRow {
+            goal: stored,
+            label: "Sign-ups".into(),
+            share: true,
+            current: None,
+            gap: None,
+            projected: None,
+            series: Vec::new(),
+            status: String::new(),
+            good: false,
+            bad: false,
+            days_left: 1,
+            state: Status::Open,
+            guards: limits
+                .iter()
+                .map(|limit| GuardRow {
+                    label: "Bounce rate".into(),
+                    share: true,
+                    current: Some(0.5),
+                    limit: *limit,
+                    breached: 0.5 > *limit,
+                })
+                .collect(),
+            moves: Vec::new(),
+            marks: Vec::new(),
+            app_outcomes: Vec::new(),
+        }];
+        let checks = guard_checks(&ev);
+        assert_eq!(checks.len(), 1, "one check for one incident");
+        assert!(checks[0].breached && checks[0].text.contains("40"));
+    }
+}
+
 /// A list that cannot be read is not an empty one: nothing replaces it.
 #[test]
 fn unreadable_goals_are_refused_and_kept() {
