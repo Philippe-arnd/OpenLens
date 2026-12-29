@@ -128,6 +128,10 @@ pub struct FeatureCost {
     pub accounts: Option<i64>,
     /// Revenue its success event carried in 30 days: (currency, total).
     pub revenue: Vec<(String, f64)>,
+    /// Its success event may carry revenue, and it could not be read:
+    /// `revenue` is then empty for that reason.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub revenue_unread: bool,
     /// The people who used it in their first week against the others: how
     /// many were still active in the churn window. A relation, not a cause;
     /// none when there is nobody to compare.
@@ -183,6 +187,9 @@ impl FeatureCost {
         }
         if let Some(a) = self.accounts {
             out.push(format!("{a} accounts used it in {VALUE_DAYS} days"));
+        }
+        if self.revenue_unread {
+            out.push("Revenue on its success event not known: it could not be read".to_owned());
         }
         for (currency, total) in &self.revenue {
             out.push(format!(
@@ -241,8 +248,9 @@ pub struct Value {
     pub active_users: i64,
     /// Accounts per feature in 30 days; empty when the app sends none.
     pub accounts: HashMap<String, i64>,
-    /// (feature, currency, total) of the success events' revenue.
-    pub revenue: Vec<(String, String, f64)>,
+    /// (feature, currency, total) of the success events' revenue; none
+    /// when it could not be read.
+    pub revenue: Option<Vec<(String, String, f64)>>,
     /// The comparisons behind the board (kind `retention` is read); none
     /// when the board could not be read.
     pub compared: Option<Vec<Candidate>>,
@@ -257,7 +265,7 @@ impl Default for Value {
         Self {
             active_users: 0,
             accounts: HashMap::new(),
-            revenue: Vec::new(),
+            revenue: Some(Vec::new()),
             compared: None,
             findings: Ok(BTreeMap::new()),
             added_days: HashMap::new(),
@@ -370,9 +378,11 @@ pub fn review(m: &FeatureMap, h: &MapHealth, r: &Releases, v: &Value, env: &str)
                 revenue: v
                     .revenue
                     .iter()
+                    .flatten()
                     .filter(|(k, _, total)| *k == f.key && *total > 0.0)
                     .map(|(_, c, total)| (c.clone(), *total))
                     .collect(),
+                revenue_unread: v.revenue.is_none() && f.success.is_some(),
                 retention: v.retention(&f.key).filter(|_| !solo),
             }
         })
@@ -392,6 +402,12 @@ pub fn review(m: &FeatureMap, h: &MapHealth, r: &Releases, v: &Value, env: &str)
     if v.compared.is_none() {
         notes.push(
             "The board could not be read now: who stayed after using a feature is left out."
+                .to_owned(),
+        );
+    }
+    if v.revenue.is_none() {
+        notes.push(
+            "The revenue could not be read now: a feature without one here may still earn some."
                 .to_owned(),
         );
     }
@@ -458,17 +474,15 @@ pub async fn read<H: Host>(
     let health = crate::map_health_in(q, project, m, Some(version), &f).await?;
     let (value, board, revenue) = futures::join!(
         value(host, project, m, &f),
-        host.board(project, &f, Some((m, version))),
+        host.full_board(project, &f, Some((m, version))),
         crate::revenue::revenue(q, project, Some(m), &f)
     );
     let mut v = value?;
-    v.compared = board.ok().map(|b| b.compared.list.clone());
+    v.compared = board.ok().map(|b| b.detail.compared.list);
     v.findings = crate::analysed::on_features(host.meta(), project, now);
     v.revenue = revenue
         .ok()
-        .flatten()
-        .map(|r| r.by_feature)
-        .unwrap_or_default();
+        .map(|r| r.map(|r| r.by_feature).unwrap_or_default());
     v.added_days = added(&crate::inforce::history(host.meta(), project), m, now);
     let r = releases(host, project, env, now);
     Ok(review(m, &health, &r, &v, env))

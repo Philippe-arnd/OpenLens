@@ -75,17 +75,14 @@ impl Viewer {
 /// The setting holding when the owner last signed out (SEC-G).
 const OWNER_SIGNED_OUT: &str = "owner_signed_out_at";
 
-/// When `user` (`OWNER` or a user id) last signed out, if ever.
-fn signed_out_at(state: &AppState, user: &str) -> Option<i64> {
+/// When `user` (`OWNER` or a user id) last signed out, if ever. An error
+/// is no answer: the caller must not take it for "never".
+fn signed_out_at(state: &AppState, user: &str) -> openlens_meta::Result<Option<i64>> {
     if user == OWNER {
-        state
-            .meta
-            .setting(OWNER_SIGNED_OUT)
-            .ok()
-            .flatten()
-            .and_then(|v| v.parse().ok())
+        let at = state.meta.setting(OWNER_SIGNED_OUT)?;
+        Ok(at.and_then(|v| v.parse().ok()))
     } else {
-        state.meta.signed_out_at(user).ok().flatten()
+        state.meta.signed_out_at(user)
     }
 }
 
@@ -107,7 +104,10 @@ pub(crate) fn sign_out(state: &AppState, user: &str) -> bool {
 /// later, so the sign-out does not refuse it.
 pub(crate) fn new_session(state: &AppState, user: &str) -> String {
     let now = chrono::Utc::now().timestamp();
-    let issued = signed_out_at(state, user).map_or(now, |at| now.max(at + 1));
+    let issued = signed_out_at(state, user)
+        .ok()
+        .flatten()
+        .map_or(now, |at| now.max(at + 1));
     let exp = issued + SESSION_SECS;
     format!(
         "{exp}.{user}.{}",
@@ -139,9 +139,17 @@ fn session_user(state: &AppState, value: &str) -> Option<String> {
             sig,
             &sign(&state.session_key, &session_msg(state, exp_n, user)),
         );
-    // Issued at or before the person's last sign-out (SEC-G): ended.
-    let ended = || signed_out_at(state, user).is_some_and(|at| exp_n - SESSION_SECS <= at);
-    (ok && !ended()).then(|| user.to_owned())
+    if !ok {
+        return None;
+    }
+    // Issued at or before the person's last sign-out (SEC-G): ended. When
+    // the store cannot say, the session is refused.
+    match signed_out_at(state, user) {
+        Ok(None) => {}
+        Ok(Some(at)) if exp_n - SESSION_SECS > at => {}
+        Ok(Some(_)) | Err(_) => return None,
+    }
+    Some(user.to_owned())
 }
 
 /// The session cookie's value, under either name (SEC-06): `__Host-…` when
@@ -171,8 +179,9 @@ pub(crate) fn viewer(state: &AppState, headers: &HeaderMap) -> Option<Viewer> {
     if u.disabled {
         return None;
     }
-    // A password change or reset signs out the sessions issued before it (#428).
-    if let Ok(Some(changed)) = state.meta.password_changed_at(&id) {
+    // A password change or reset signs out the sessions issued before it
+    // (#428); refused too when the store cannot say.
+    if let Some(changed) = state.meta.password_changed_at(&id).ok()? {
         let issued = session_cookie(headers)
             .and_then(|v| v.split('.').next()?.parse::<i64>().ok())
             .map_or(0, |exp| exp - SESSION_SECS);

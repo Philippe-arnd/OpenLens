@@ -15,7 +15,7 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::{Board, Filters};
+use crate::{Board, Filters, FullBoard};
 
 pub mod accounts;
 pub mod actions;
@@ -408,6 +408,21 @@ pub trait Host: Sync {
         f: &Filters,
         map: Option<(&FeatureMap, i64)>,
     ) -> impl Future<Output = crate::Result<Board>> + Send;
+    /// The whole board for these filters: [`Self::board`] and the parts
+    /// computed on demand (#1198; both cached by the host).
+    fn full_board(
+        &self,
+        project: &str,
+        f: &Filters,
+        map: Option<(&FeatureMap, i64)>,
+    ) -> impl Future<Output = crate::Result<FullBoard>> + Send {
+        async move {
+            let home = self.board(project, f, map).await?;
+            let detail = Box::pin(crate::board_detail(self.query(), project, f, map, &home));
+            let detail = detail.await?;
+            Ok(FullBoard::of(home, detail))
+        }
+    }
     /// What happened in the project over the last `days` (releases first
     /// seen, changes, alerts, notes).
     fn changes(&self, project: &str, releases: &[(String, String)], days: i64) -> Vec<Change>;

@@ -113,6 +113,7 @@ mod tests {
     fn ev(ts: &str) -> EventRow {
         EventRow {
             timestamp: ts.into(),
+            uuid: "e1".into(),
             event: "$pageview".into(),
             distinct_id: "u1".into(),
             role: None,

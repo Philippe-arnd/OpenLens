@@ -75,15 +75,27 @@ const PEM_START: &[u8] = b"-----BEGIN";
 const PEM_END: &[u8] = b"-----END ";
 
 /// Mask the secrets in every string of `props`, at any depth (bounded by
-/// the caller), and the whole string under a key that names a secret.
+/// the caller), and the whole value under a key that names a secret,
+/// whatever its type.
 pub(crate) fn mask_properties(props: &mut Map<String, Value>) {
     for (key, value) in props.iter_mut() {
-        match value {
-            Value::String(s) if !s.is_empty() && names_secret(key.as_bytes()) => {
-                MASK.clone_into(s);
-            }
-            other => mask_value(other),
+        if holds_something(value) && names_secret(key.as_bytes()) {
+            *value = Value::String(MASK.to_owned());
+        } else {
+            mask_value(value);
         }
+    }
+}
+
+/// Whether a value can be a secret. Nothing, an empty value, true and false
+/// are none, and explain an error.
+fn holds_something(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(_) => false,
+        Value::Number(_) => true,
+        Value::String(s) => !s.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(map) => !map.is_empty(),
     }
 }
 
@@ -152,7 +164,7 @@ fn starts_pem(b: &[u8], at: usize) -> bool {
 /// any PEM block: a private key spans lines, so it is masked whole when the
 /// pass reaches it. Stopping there also keeps the pass linear: a value is
 /// either masked or not read past what will be read once more.
-fn value_end(b: &[u8], from: usize, allowed: impl Fn(u8) -> bool) -> usize {
+fn value_end(b: &[u8], from: usize, mut allowed: impl FnMut(u8) -> bool) -> usize {
     let mut at = from;
     while b.get(at).is_some_and(|c| allowed(*c)) && !starts_pem(b, at) {
         at += 1;
@@ -307,8 +319,21 @@ fn named_value(b: &[u8], name: &[u8], end: usize) -> Span {
     let open = run(b, start, |c| c == b'\\');
     if is_quote(b.get(open)) {
         let quote = b[open];
+        // In a text escaped `n` times over, the quote that opens the value
+        // has 2^n - 1 backslashes. The one that closes it has as many, after
+        // the pairs that stand for backslashes of the value; a quote with
+        // fewer ends the text around it, and any other is in the value.
+        // A value longer than its first quote is never prose, so it is
+        // masked, and the pass stays linear.
+        let escapes = open - start;
+        let mut slashes = 0;
         start = open + 1;
-        let mut stop = value_end(b, start, |c| c != quote && c != b'\n');
+        let mut stop = value_end(b, start, |c| {
+            let ends =
+                c == quote && (slashes < escapes || slashes % (2 * (escapes + 1)) == escapes);
+            slashes = if c == b'\\' { slashes + 1 } else { 0 };
+            !ends && c != b'\n'
+        });
         while stop > start && b[stop - 1] == b'\\' {
             stop -= 1;
         }

@@ -116,13 +116,18 @@ fn files_under_the_read_root_are_bounded_and_never_read_through_a_link_out() {
 #[test]
 fn sql_returns_at_most_the_row_cap_and_says_it_cut() {
     let rows = |n: usize| (0..n).map(|i| json!({ "n": i })).collect::<Vec<_>>();
-    let cut = capped_rows(rows(10_000), &json!({}));
+    let answer = |n: usize, truncated: bool| SqlRows {
+        rows: rows(n),
+        truncated,
+    };
+    let cut = capped_rows(answer(10_000, false), &json!({}));
     assert_eq!(cut["truncated"], true);
     let shown = cut["rows"].as_array().unwrap().len();
     assert!(shown < 10_000);
     assert_eq!(cut["shown"], shown);
     assert_eq!(cut["total"], 10_000);
-    let asked = capped_rows(rows(10_000), &json!({ "limit": 1_000_000 }));
+    assert!(cut.get("total_is_a_minimum").is_none(), "10,000 is all");
+    let asked = capped_rows(answer(10_000, false), &json!({ "limit": 1_000_000 }));
     assert!(
         asked["rows"].as_array().unwrap().len() < 10_000,
         "the maximum holds"
@@ -131,12 +136,42 @@ fn sql_returns_at_most_the_row_cap_and_says_it_cut() {
         asked["rows"].as_array().unwrap().len() > shown,
         "a larger limit gives more"
     );
-    let small = capped_rows(rows(3), &json!({}));
+    let small = capped_rows(answer(3, false), &json!({}));
     assert_eq!(
         small,
         json!({ "rows": rows(3) }),
         "a small result is unchanged"
     );
+}
+
+/// The server stops at a number of rows and says so: whoever reads them
+/// must not take that number for the count.
+#[test]
+fn sql_says_when_the_server_itself_cut_the_answer() {
+    struct Cut;
+    impl Api for Cut {
+        fn call(&self, _: &str, _: &str, _: Option<Body>) -> Result<(u16, Value), String> {
+            let rows = vec![json!({ "id": "a" }); 300];
+            Ok((200, json!({ "rows": rows, "truncated": true })))
+        }
+    }
+    let read = Cut.sql("app", "SELECT DISTINCT distinct_id AS id FROM events");
+    let read = read.unwrap();
+    assert!(read.truncated && read.rows.len() == 300);
+    // As `openlens-cli sql` prints it.
+    let printed = read.to_json();
+    assert_eq!(printed["truncated"], true);
+    assert!(printed["hint"].as_str().unwrap().contains("300 rows"));
+    let tools = OpenLensTools::without_files(Cut, Profile::All);
+    for args in [
+        json!({ "query": "SELECT 1" }),
+        json!({ "query": "SELECT 1", "limit": 1000 }),
+    ] {
+        let v = tools.call("sql", &args).unwrap();
+        assert_eq!(v["truncated"], true, "{args}");
+        assert_eq!(v["total_is_a_minimum"], true, "{args}");
+        assert!(v["note"].as_str().unwrap().contains("count(*)"), "{args}");
+    }
 }
 
 /// Records the paths asked for, each with its JSON body.

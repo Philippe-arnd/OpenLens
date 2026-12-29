@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{Filters, NOT_SERVER, Result, float, int, text};
+use crate::{Filters, NOT_SERVER, Result, float, int, text, unescaped};
 use openlens_query::QueryEngine;
 
 /// The device class of a click, from the viewport width the SDK sends
@@ -449,7 +449,7 @@ pub async fn survey_results(
         if int(r, "d") == 1 {
             out[idx].dismissed += n;
         } else if let Some(a) = text(r, "a") {
-            out[idx].answers.push((a, n));
+            out[idx].answers.push((unescaped(a), n));
         }
     }
     for s in &mut out {
@@ -483,6 +483,7 @@ pub async fn survey_results(
             .filter(|r| text(r, "k").as_deref() == Some(s.key.as_str()))
             .filter_map(|r| text(r, "a"))
             .take(10)
+            .map(unescaped)
             .collect();
     }
     Ok(out)

@@ -9,7 +9,7 @@
  */
 /** A repeat event to send, in the session of its first event. */
 export interface Repeat {
-    sid: string;
+    sid: string | undefined;
     event: string;
     props: Record<string, unknown>;
 }
@@ -18,7 +18,7 @@ export declare class Repeats {
     /** Is this the first `event` with fingerprint `key` in session `sid`?
      * Then send it; else it is counted. `props` are what its repeat event
      * will carry. */
-    first(event: string, key: string, sid: string, props: Record<string, unknown>): boolean;
+    first(event: string, key: string, sid: string | undefined, props: Record<string, unknown>): boolean;
     /** The repeat events to send now; the counts start again. */
     take(): Repeat[];
     /** Forget everything (consent withdrawn). */

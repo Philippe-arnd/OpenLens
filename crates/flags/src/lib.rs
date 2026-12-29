@@ -215,9 +215,7 @@ impl Flag {
         if !self.enabled {
             return false;
         }
-        if let Some(a) = s.account
-            && self.accounts.iter().any(|x| x == a)
-        {
+        if self.always_on(s.account) {
             return true;
         }
         if !self.roles.is_empty() && !s.role.is_some_and(|r| self.roles.iter().any(|x| x == r)) {
@@ -229,10 +227,7 @@ impl Flag {
         if !self.users.is_empty() && !self.users.iter().any(|u| u == s.distinct_id) {
             return false;
         }
-        if self.held_out(s.distinct_id) {
-            return false;
-        }
-        bucket(&self.key, s.distinct_id) < u32::from(self.rollout.min(100)) * 100
+        self.reaches(s.distinct_id, s.account)
     }
 
     /// Validate a definition; the message says how to fix it.
@@ -303,9 +298,25 @@ impl Flag {
 }
 
 impl Flag {
-    /// Is this user in the control group the flag keeps off (#269)?
-    pub fn held_out(&self, distinct_id: &str) -> bool {
+    /// Whether the flag is on for the whole account, whatever the rollout
+    /// and the control group.
+    fn always_on(&self, account: Option<&str>) -> bool {
+        account.is_some_and(|a| self.accounts.iter().any(|x| x == a))
+    }
+
+    /// Whether the rollout gives the flag to this user, of `account` when it
+    /// is known. The other targeting ([`Flag::is_on`]) is not looked at.
+    pub fn reaches(&self, distinct_id: &str, account: Option<&str>) -> bool {
+        self.always_on(account)
+            || (!self.held_out(distinct_id, account)
+                && bucket(&self.key, distinct_id) < u32::from(self.rollout.min(100)) * 100)
+    }
+
+    /// Is this user in the control group the flag keeps off (#269)? Nobody
+    /// of an always-on account is.
+    pub fn held_out(&self, distinct_id: &str, account: Option<&str>) -> bool {
         self.holdout > 0
+            && !self.always_on(account)
             && bucket(&format!("{}:holdout", self.key), distinct_id)
                 < u32::from(self.holdout.min(50)) * 100
     }

@@ -48,7 +48,7 @@ pub async fn audience(
                   WHEN w < 1440 THEN 'laptop (1024–1439)' ELSE 'wide (≥ 1440)' END";
     let screens = format!(
         "SELECT v, count(DISTINCT distinct_id) AS n FROM (SELECT {screen} AS v, distinct_id FROM \
-         (SELECT CAST(regexp_match(properties, '\"\\$sw\":([0-9]+)')[1] AS BIGINT) AS w, distinct_id \
+         (SELECT TRY_CAST(regexp_match(properties, '\"\\$sw\":([0-9]+)')[1] AS BIGINT) AS w, distinct_id \
           FROM {src} WHERE {w} AND event = '$pageview') WHERE w IS NOT NULL) GROUP BY v ORDER BY n DESC"
     );
     let total = format!(
@@ -95,7 +95,8 @@ pub async fn audience(
 }
 
 /// One person's latest events across every environment (at most 200),
-/// newest first: the raw material of a user timeline.
+/// newest first: the raw material of a user timeline. Their `uuid` is empty:
+/// no reader needs it, and it is a wide column to read over 90 days.
 pub async fn person_events(
     q: &QueryEngine,
     project: &str,
@@ -119,6 +120,7 @@ pub async fn person_events(
         .iter()
         .map(|r| EventRow {
             timestamp: text(r, "ts").unwrap_or_default(),
+            uuid: String::new(),
             event: text(r, "event").unwrap_or_default(),
             distinct_id: text(r, "distinct_id").unwrap_or_default(),
             role: text(r, "role"),

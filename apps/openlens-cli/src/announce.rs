@@ -82,7 +82,7 @@ pub(crate) enum AnnounceCmd {
         /// New components (repeat for several).
         #[arg(long = "component")]
         components: Vec<String>,
-        /// New start.
+        /// New start, in the `--tz` zone like that of `post`.
         #[arg(long)]
         start: Option<String>,
         /// New end (`""` removes it).
@@ -162,7 +162,7 @@ pub(crate) fn run(c: &Client, cmd: &AnnounceCmd) -> Result<bool, String> {
             project,
         } => c.call(
             "POST",
-            &base(project),
+            &c.in_zone(&base(project)),
             Some(Body::Json(json!({
                 "title": title, "body": body, "level": level, "components": components,
                 "start": start, "end": end, "pinned": pin, "incident": incident, "state": state,
@@ -212,7 +212,7 @@ pub(crate) fn run(c: &Client, cmd: &AnnounceCmd) -> Result<bool, String> {
             }
             c.call(
                 "PATCH",
-                &format!("{}/{id}", base(project)),
+                &c.in_zone(&format!("{}/{id}", base(project))),
                 Some(Body::Json(Value::Object(m))),
             )?
         }

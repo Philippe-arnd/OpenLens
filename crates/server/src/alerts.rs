@@ -26,14 +26,15 @@ use crate::AppState;
 /// these requests from route stats (#861).
 pub(crate) const PROBE_AGENT: &str = "OpenLens uptime probe";
 
-/// Find the app's health route among the fixed ones (#863): each asked
-/// once, 5 seconds at most, the first 4 KiB of its body read. Returns what
-/// was found and whether the app answered at all.
-fn detect_health(origin: &str) -> (Option<&'static str>, bool) {
+/// Find the app's health route among the fixed ones (#863), the one found
+/// `before` first: each asked once or twice, 5 seconds at most, the first
+/// 4 KiB of its body read. Returns what was found and whether the app
+/// answered at all.
+fn detect_health(origin: &str, before: Option<&str>) -> (Option<String>, bool) {
     use std::io::Read as _;
     let agent = crate::icon::public_agent(PROBE_AGENT, 5, false);
     let mut answered = false;
-    let found = health::detect(|path| {
+    let found = health::detect_again(before, |path| {
         let mut r = agent.get(format!("{origin}{path}")).call().ok()?;
         answered = true;
         let code = r.status().as_u16();
@@ -61,10 +62,11 @@ pub(crate) fn detect_if_due(state: &AppState, project: &str, s: &Settings, origi
     health::mark_detection(&state.meta, project, origin, now);
     let (meta, project, origin) = (state.meta.clone(), project.to_owned(), origin.to_owned());
     drop(tokio::task::spawn_blocking(move || {
-        let (found, answered) = detect_health(&origin);
+        let before = health::detected(&meta, &project, &origin);
+        let (found, answered) = detect_health(&origin, before.as_deref());
         let now = chrono::Utc::now().timestamp();
         if found.is_some() || answered {
-            health::record_detection(&meta, &project, &origin, found, now);
+            health::record_detection(&meta, &project, &origin, found.as_deref(), now);
         }
     }));
 }
@@ -82,8 +84,8 @@ pub(crate) async fn deliver(state: &AppState, msg: &Message) -> Vec<cmd::Deliver
         && msg.pass != Pass::Quiet
         && let Some((url, from)) = crate::digest::login_mail()
     {
-        let mut to: Vec<String> = std::env::var("OPENLENS_ALERT_TO")
-            .or_else(|_| std::env::var("OPENLENS_DIGEST_TO"))
+        let mut to: Vec<String> = crate::env_var("OPENLENS_ALERT_TO")
+            .or_else(|| crate::env_var("OPENLENS_DIGEST_TO"))
             .unwrap_or_default()
             .split(',')
             .map(|x| x.trim().to_owned())
@@ -204,6 +206,12 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
     let Ok(projects) = state.meta.projects() else {
         return;
     };
+    let now = chrono::Utc::now().timestamp();
+    for p in &projects {
+        if let Err(err) = cmd::close_unwatched(&state.meta, &p.id, now) {
+            tracing::warn!(project = %p.id, %err, "incidents without a check not closed; will retry");
+        }
+    }
     Box::pin(crate::probes::round(state, &projects)).await;
     let Some((_running, minutes)) = state.caches.alert_passes.begin(minute) else {
         tracing::warn!("the previous alert pass still runs: its work is done by the next one");

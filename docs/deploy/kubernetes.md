@@ -30,7 +30,8 @@ No value is required. The common ones:
 | `persistence.size`, `persistence.storageClass` | `10Gi`, cluster default | see *Sizing* below |
 | `image.tag` | the chart's release | to pin or test another release |
 | `autoUpdate.enabled`, `autoUpdate.schedule` | off, `47 4 * * *` | hands-off updates within a channel (step 6) |
-| `adminToken.existingSecret` | generated | to bring your own token Secret |
+| `adminToken.existingSecret` | generated | to bring your own token Secret; always with Argo CD ([step 2](#2-get-the-admin-token)) |
+| `nodeSelector`, `tolerations`, `affinity` | none | to choose the node; the backup and update jobs follow |
 | `extraEnvFrom` | none | optional features (step 5) |
 
 **Plain manifests** (no Helm): every release attaches them, rendered from its chart and pinned to its image: `kubectl apply -n openlens -f https://github.com/Philippe-arnd/OpenLens/releases/latest/download/openlens-k8s.yaml` (or `releases/download/vX.Y.Z/openlens-k8s.yaml` for a given release). **Kustomize:** `deploy/k8s/base` is the same base, and `deploy/k8s/example` shows an overlay with a namespace, a pinned image and an Ingress on your host (the `components/ingress` component). Set its `newTag` to the [latest release](https://github.com/Philippe-arnd/OpenLens/releases/latest): the copy on `main` is not moved at each release.
@@ -46,6 +47,14 @@ No value is required. The common ones:
   ```
 
   (The Secret is `<release>-openlens-admin` when the release name does not contain `openlens`.)
+- **Argo CD,** and anything else that renders the chart with `helm template`: create the Secret yourself, under a name of its own, before the first sync. Such a render cannot read the token already in the cluster, so the chart would make a new one each time: the app would never be in sync, and the token you saved would stop working at the next restart.
+
+  ```sh
+  kubectl -n openlens create secret generic openlens-token --from-literal=admin-token="adm_$(openssl rand -hex 24)"
+  # and in the Application, as a Helm parameter or value: adminToken.existingSecret=openlens-token
+  ```
+
+  The same steps repair an install made without it. Flux installs with Helm itself, so the generated token stays.
 - **Kustomize:** create the Secret before the first start, so you know the token:
 
   ```sh
@@ -109,7 +118,7 @@ helm upgrade openlens <chart> -n openlens --reuse-values \
 - **Helm:** `helm upgrade openlens <chart> -n openlens --reuse-values`, with a new chart version, or `--set image.tag=vX.Y.Z`.
 - **Kustomize:** change `images[].newTag` in your overlay and apply.
 
-The pod restarts with the same volume and token. When the version changes, OpenLens first copies the data to `backups/upgrade/` on the volume, keeping only the latest copy, so leave room for one copy of the data. An older image refuses to start on data written by a newer one: roll back by restoring that copy. **Check:** `rollout status`, then `sql` (`SELECT count(*) FROM events`) returns at least the count from before. CI runs this exact upgrade on a kind cluster for every chart change.
+The pod restarts with the same volume and token. When the version changes, OpenLens first copies the data to `backups/upgrade/` on the volume, keeping only the latest copy, so leave room for one copy of the data. It answers once the copy is done: the startup probe gives it 15 minutes. During that time the pod is not ready and gets no traffic. A server that exits is restarted at once, whatever the probe, and shows as `CrashLoopBackOff`; one that hangs without answering is restarted after the 15 minutes. Going back to an older image makes one more copy and deletes none. The names say which version the data comes from (`…-from-0.19.0`). An older image refuses to start on data written in a newer format: roll back by restoring that copy. **Check:** `rollout status`, then `sql` (`SELECT count(*) FROM events`) returns at least the count from before. CI runs this exact upgrade on a kind cluster for every chart change.
 
 Read the [CHANGELOG](../../CHANGELOG.md) section of the target version first: its **Changed** entries say what behaves differently.
 
@@ -117,16 +126,16 @@ Read the [CHANGELOG](../../CHANGELOG.md) section of the target version first: it
 
 **Helm, opt-in:** `--set autoUpdate.enabled=true` adds a CronJob that runs `kubectl rollout restart` on the StatefulSet every day (04:47 UTC by default, `autoUpdate.schedule`), with the image pull policy set to `Always`, so the new pod pulls its tag again.
 
-- **It follows a channel.** With `image.tag` empty, the image becomes the chart's minor channel (`:0.5` for chart 0.5.x): patches only, no behaviour change. `image.tag=latest` follows every stable release. A pinned release (`v0.5.1`), a digest or `edge` is refused at install, since a restart would bring nothing (or `main`).
+- **It follows a channel.** With `image.tag` empty, the image becomes the chart's minor channel (`:0.19` for chart 0.19.x): patches only, no behaviour change. `image.tag=latest` follows every stable release. A pinned release (`vX.Y.Z`), a digest or `edge` is refused at install, since a restart would bring nothing (or `main`).
 - **Each run restarts the pod**, even when the tag has not moved: one replica on one volume, so the old pod stops before the new one starts. Expect a few seconds without the dashboard each day; the SDK keeps the events and retries. Pick a quiet hour.
 - **Minimal rights.** The Job runs `registry.k8s.io/kubectl` under its own ServiceAccount, whose Role can only read and restart this StatefulSet. The OpenLens pod still gets no service-account token.
 - **No automatic rollback.** The Job waits up to 20 minutes for the new pod to be ready (the upgrade backup comes first) and fails if it is not: watch failed Jobs (`kubectl -n openlens get jobs`). To go back, pin the previous release with `--set autoUpdate.enabled=false,image.tag=vX.Y.Z` (a pinned release with `autoUpdate` on is refused), and restore the upgrade backup if that release refuses the data (step 7).
 - **Moving to the next minor** is a chart upgrade, after reading its **Changed** section.
 
-**Argo CD or Flux:** let them update the image instead of the CronJob, so Git stays the source of truth and a bad image is reverted by a commit. Leave `autoUpdate` off and pin `image.tag` to a release; the tool bumps it within a range:
+**Argo CD or Flux:** let them update the image instead of the CronJob, so Git stays the source of truth and a bad image is reverted by a commit. Leave `autoUpdate` off and pin `image.tag` to a release; the tool bumps it within a range. With Argo CD, bring the token Secret ([step 2](#2-get-the-admin-token)). For the image:
 
-- [Argo CD Image Updater](https://argocd-image-updater.readthedocs.io/): follow `ghcr.io/philippe-arnd/openlens` with the `semver` strategy and the constraint `~0.5`, and write the result to the Helm parameter `image.tag` (back to the Application, or to Git with the `git` write-back method).
-- [Flux image automation](https://fluxcd.io/flux/guides/image-update/): an `ImageRepository` on `ghcr.io/philippe-arnd/openlens`, an `ImagePolicy` with `semver: {range: "~0.5"}`, and an `ImageUpdateAutomation` that commits the new tag; mark the `image.tag` line of your HelmRelease values with `# {"$imagepolicy": "<namespace>:openlens:tag"}`.
+- [Argo CD Image Updater](https://argocd-image-updater.readthedocs.io/): follow `ghcr.io/philippe-arnd/openlens` with the `semver` strategy and the constraint `0.x` (`~X.Y` for the patches of one minor), and write the result to the Helm parameter `image.tag` (back to the Application, or to Git with the `git` write-back method).
+- [Flux image automation](https://fluxcd.io/flux/guides/image-update/): an `ImageRepository` on `ghcr.io/philippe-arnd/openlens`, an `ImagePolicy` with `semver: {range: "0.x"}`, and an `ImageUpdateAutomation` that commits the new tag; mark the `image.tag` line of your HelmRelease values with `# {"$imagepolicy": "<namespace>:openlens:tag"}`.
 
 Both read the `vX.Y.Z` tags, which never move, so each update is one recorded change. Their notifications (Argo CD Notifications, Flux's `Alert`) tell you when a sync or a health check fails.
 

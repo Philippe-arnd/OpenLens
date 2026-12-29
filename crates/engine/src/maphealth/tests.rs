@@ -95,6 +95,19 @@ fn planted_defects_are_all_found_with_fixes() {
     assert_eq!((old.status, old.prev_uses), ("dead", 12));
 }
 
+/// More addresses than the list holds: the share covered is of them all.
+#[test]
+fn coverage_is_of_every_page_and_click_when_the_list_was_cut() {
+    let m = openlens_featuremap::parse(MAP).map.unwrap();
+    let mut u = usage();
+    u.interactions = Some((4000, 1000));
+    let h = assess(&m, &u);
+    assert_eq!(h.interactions, 4000);
+    assert!((h.coverage - 0.25).abs() < 1e-9, "{}", h.coverage);
+    let billing = h.findings.iter().find(|f| f.kind == "coverage").unwrap();
+    assert_eq!(billing.numbers.of, Some(4000));
+}
+
 /// No limit hides a number (D-253): the same defects on a handful of uses
 /// are listed too, and no finding is worse than a warning.
 #[test]
@@ -161,6 +174,40 @@ fn a_clean_map_has_nothing_to_report() {
     assert_eq!(h.features[0].success_rate, Some(0.4));
     let r = h.features[0].success_rate_range.unwrap();
     assert!(r.low < 0.4 && 0.4 < r.high, "{r:?}");
+}
+
+/// The addresses of a page are grouped the same way in SQL and in Rust.
+#[tokio::test]
+async fn a_route_reads_the_same_in_sql() {
+    let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    let paths = [
+        "/",
+        "/billing/42/invoices/",
+        "/a/12/34",
+        "/a//b",
+        "/42",
+        "/v2/orders",
+        "/deadbeef",
+        &format!("/d/{id}//"),
+        &format!("/{id}/edit"),
+    ];
+    let mut events: Vec<_> = paths
+        .iter()
+        .map(|p| {
+            let mut e = crate::whole::tests::event("u", p, "$pageview");
+            e.path = Some((*p).to_owned());
+            e
+        })
+        .collect();
+    events.push(crate::whole::tests::event("u", "none", "$pageview"));
+    let (_dir, q) = crate::whole::tests::engine(&events, 100);
+    let sql = format!("SELECT path, {ROUTE_SQL} AS route FROM events");
+    let rows = q.sql("p", &sql).await.unwrap().rows;
+    assert_eq!(rows.len(), events.len());
+    for r in &rows {
+        let path = crate::text(r, "path");
+        assert_eq!(crate::text(r, "route"), path.as_deref().map(route_for));
+    }
 }
 
 #[test]

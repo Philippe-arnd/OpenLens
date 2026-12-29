@@ -99,16 +99,18 @@ impl Default for Settings {
     }
 }
 
-/// The stored settings, or the defaults (off, no project). What no longer
-/// passes the checks is left out.
-#[must_use]
-pub fn load(meta: &Meta) -> Settings {
-    let mut s: Settings = meta
-        .setting(SETTING)
-        .ok()
-        .flatten()
-        .and_then(|j| serde_json::from_str(&j).ok())
-        .unwrap_or_default();
+/// The stored settings, or the defaults (off, no project) when none are.
+/// What no longer passes the checks is left out.
+///
+/// # Errors
+/// They cannot be read: the defaults would replace them at the next edit.
+pub fn load(meta: &Meta) -> Result<Settings, Error> {
+    let mut s = match meta.setting(SETTING).map_err(storage)? {
+        None => Settings::default(),
+        Some(j) => serde_json::from_str(&j).map_err(|_| {
+            Error::Storage("the stored settings of the instance status page cannot be read".into())
+        })?,
+    };
     if check_name(&s.title).is_err() {
         s.title = default_title();
     }
@@ -121,7 +123,7 @@ pub fn load(meta: &Meta) -> Settings {
     }
     seen.truncate(MAX_PROJECTS);
     s.projects = seen;
-    s
+    Ok(s)
 }
 
 /// A project whose own page is on, so it may be listed.
@@ -197,7 +199,7 @@ pub(crate) fn candidates(meta: &Meta) -> Result<Vec<Candidate>, Error> {
 }
 
 fn view(meta: &Meta) -> Result<View, Error> {
-    let settings = load(meta);
+    let settings = load(meta)?;
     let candidates = candidates(meta)?;
     let hidden = settings
         .projects
@@ -322,7 +324,7 @@ impl Command for Set {
     async fn run<H: Host>(host: &H, _: &Caller, i: SetInput) -> Result<View, Error> {
         let meta = host.meta();
         let on: Vec<String> = candidates(meta)?.into_iter().map(|c| c.project).collect();
-        let s = changed(&load(meta), &i, &on)?;
+        let s = changed(&load(meta)?, &i, &on)?;
         let json = serde_json::to_string(&s).map_err(|e| Error::Storage(e.to_string()))?;
         meta.set_setting(SETTING, &json).map_err(storage)?;
         view(host.meta())
@@ -565,7 +567,7 @@ pub fn public(
 
 /// A section's public name: the one chosen, else the project's name cut
 /// to [`MAX_NAME`] characters on one line.
-fn section_name(e: &Entry, project_name: &str) -> String {
+pub(crate) fn section_name(e: &Entry, project_name: &str) -> String {
     if !e.name.is_empty() {
         return e.name.clone();
     }
@@ -599,7 +601,7 @@ impl Command for GetPublic {
 
     async fn run<H: Host>(host: &H, _: &Caller, _: PublicInput) -> Result<InstancePublic, Error> {
         let meta = host.meta();
-        let s = load(meta);
+        let s = load(meta)?;
         if !s.enabled {
             return Err(Error::NotFound);
         }
@@ -615,7 +617,7 @@ impl Command for GetPublic {
             let Some(p) = host.project(&e.project).await else {
                 continue;
             };
-            let own = status_page::settings_of(&row, &status_page::monitored(meta, &p.id));
+            let own = status_page::settings_of(&row, &status_page::monitored(meta, &p.id)?);
             let url = if e.link {
                 app_address(meta, &p.id)
             } else {

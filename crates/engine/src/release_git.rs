@@ -639,8 +639,8 @@ pub struct ListedNotes {
 pub const NO_DEPLOYS: &str = "Optional: record deploys to get release notes (the deploy hook, or `openlens-cli release --commit <sha>` in the deploy step), with a GitHub repository and a token, set by an instance admin on the Tickets page. Releases are compared without them, from the release the SDK sends.";
 
 /// The notes of the newest releases of `project` recorded with a commit
-/// range (at most [`LISTED`]).
-pub fn listed<H: Host>(host: &H, project: &str) -> ListedNotes {
+/// range (at most [`LISTED`]), in `environment` when it is given.
+pub fn listed<H: Host>(host: &H, project: &str, environment: Option<&str>) -> ListedNotes {
     // #864: recording deploys is optional; say so before the GitHub setup.
     if host.meta().deploys(project, 0).is_ok_and(|d| d.is_empty()) {
         return ListedNotes {
@@ -656,7 +656,10 @@ pub fn listed<H: Host>(host: &H, project: &str) -> ListedNotes {
             releases: Vec::new(),
         };
     }
-    let ranges = match host.meta().release_ranges(project, LISTED as i64) {
+    let read = host
+        .meta()
+        .release_ranges(project, environment, LISTED as i64);
+    let ranges = match read {
         Ok(r) => r,
         Err(e) => {
             return ListedNotes {

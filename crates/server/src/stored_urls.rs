@@ -17,7 +17,7 @@ pub(crate) fn clean(state: &AppState, project: &str) {
     {
         return;
     }
-    let run = crate::flush_now(state).and_then(|_| {
+    let run = crate::flush_for(state, project).and_then(|()| {
         openlens_storage::clean_urls(&state.data_dir, project).map_err(|e| e.to_string())
     });
     match run {

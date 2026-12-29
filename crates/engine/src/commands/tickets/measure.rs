@@ -436,7 +436,7 @@ pub(in crate::commands) async fn numbers<H: Host>(
     let map = host.feature_map(&p.id).await;
     let m = map.as_ref().map(|(m, _)| m);
     let b = host
-        .board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
+        .full_board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
         .await
         .map_err(|e| Error::Unavailable(e.to_string()))?;
     let w = goals::weekly(host.query(), &p.id, m, &f)

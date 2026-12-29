@@ -3,12 +3,13 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
-use super::{api_error, plain_http_ok};
+use super::api_error;
+use super::client::plain_http_ok;
 
 /// A client, and the server it calls: one scripted answer (status, body)
 /// per request, in order. `None` closes the connection without an answer,
 /// and so does the server after the last one. Also the first line of each
-/// request received.
+/// request received, and its body.
 pub(crate) fn scripted(
     answers: Vec<Option<(u16, String)>>,
 ) -> (super::Client, Arc<Mutex<Vec<String>>>) {
@@ -36,7 +37,9 @@ pub(crate) fn scripted(
             }
             let mut body = vec![0u8; length];
             reader.read_exact(&mut body).unwrap();
-            requests.lock().unwrap().push(first.trim().to_owned());
+            let body = String::from_utf8_lossy(&body);
+            let request = format!("{} {body}", first.trim());
+            requests.lock().unwrap().push(request);
             if let Some((status, text)) = answer {
                 let head = format!(
                     "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
@@ -65,12 +68,14 @@ fn template(path: &str) -> String {
 }
 
 /// An id or a key typed with a `/` or a `?` cannot change the address: no
-/// path segment of `main.rs` is a name put in as it is, they go through
-/// `query_value`.
+/// path segment of `main.rs` or `flags.rs` is a name put in as it is, they
+/// go through `query_value`.
 #[test]
 fn no_path_segment_is_put_in_unencoded() {
-    for lit in include_str!("main.rs")
-        .split('"')
+    let sources = [include_str!("main.rs"), include_str!("flags.rs")];
+    for lit in sources
+        .iter()
+        .flat_map(|s| s.split('"'))
         .filter(|l| l.starts_with("/api/"))
     {
         let path = lit.split('?').next().unwrap_or("");
@@ -96,6 +101,50 @@ fn sql_and_verify_encode_the_project_id() {
     }
 }
 
+/// `login-link` alone is the owner's link: a role or projects with no
+/// email would end in one, open to everything.
+#[test]
+fn a_role_or_projects_need_the_email_they_are_for() {
+    let parses = |args: &[&str]| {
+        let line = ["openlens-cli", "login-link"].iter().chain(args);
+        <super::Cli as clap::Parser>::try_parse_from(line).is_ok()
+    };
+    assert!(!parses(&["--role", "viewer", "--projects", "acme"]));
+    assert!(!parses(&["--role", "viewer"]));
+    assert!(!parses(&["--projects", "acme"]));
+    assert!(parses(&[]), "the owner's link, asked for");
+    assert!(parses(&["--email", "ann"]));
+    assert!(parses(&["--email", "ann", "--projects", "acme"]));
+    assert!(parses(&["--email", "ann", "--role", "admin"]));
+}
+
+/// A new link for an admin with no `--role` must not say `viewer`: the
+/// server would change the access they have.
+#[test]
+fn a_role_left_out_is_not_sent_as_viewer() {
+    let line = ["openlens-cli", "login-link", "--email", "ann"];
+    let cli = <super::Cli as clap::Parser>::try_parse_from(line).unwrap();
+    let super::Command::LoginLink { role, projects, .. } = cli.command else {
+        panic!("another command");
+    };
+    assert_eq!((role, projects), (None, None));
+}
+
+/// An answer the server cut is printed as such.
+#[test]
+fn sql_reads_whether_the_server_cut_the_answer() {
+    let answer = |cut: bool| {
+        let body = serde_json::json!({"columns": ["n"], "rows": [{"n": 1}], "truncated": cut});
+        Some((200, body.to_string()))
+    };
+    let (c, _) = scripted(vec![answer(true), answer(false)]);
+    let cut = c.sql("a", "SELECT 1").unwrap().to_json();
+    assert_eq!(cut["truncated"], true, "{cut}");
+    assert_eq!(cut["rows"][0]["n"], 1);
+    let whole = c.sql("a", "SELECT 1").unwrap().to_json();
+    assert_eq!(whole, serde_json::json!({"rows": [{"n": 1}]}));
+}
+
 /// Every API path the CLI and its MCP tools call is in the server's
 /// OpenAPI document (#312), so a renamed route fails here, not in use.
 #[test]
@@ -111,6 +160,7 @@ fn every_path_the_cli_calls_is_in_the_contract() {
     for src in [
         include_str!("main.rs"),
         include_str!("export.rs"),
+        include_str!("flags.rs"),
         include_str!("../../../crates/agentkit/src/mcp.rs"),
         include_str!("../../../crates/agentkit/src/agent_kit.rs"),
     ] {
@@ -159,6 +209,71 @@ fn the_zone_is_sent_once() {
     assert_eq!(c.url("PUT", set), format!("http://localhost:1{set}"));
 }
 
+/// A time without a zone is given in that of `--tz`: the call that plans it
+/// says so.
+#[test]
+fn a_planned_time_goes_with_its_zone() {
+    let done = || Some((200, "{}".to_owned()));
+    let (mut c, seen) = scripted(vec![done(), done(), done(), done()]);
+    c.tz = Some("Europe/Paris".into());
+    let run = |line: &str| {
+        let line = line.split(' ').chain(["--start", "2026-12-30 22:00"]);
+        let cli = <super::Cli as clap::Parser>::parse_from(line);
+        match &cli.command {
+            super::Command::Maintenance { action } => super::maintenance::run(&c, action),
+            super::Command::Announce { action } => super::announce::run(&c, action),
+            _ => Err("another command".into()),
+        }
+    };
+    assert!(run("openlens-cli maintenance schedule --text deploy --minutes 60").unwrap());
+    assert!(run("openlens-cli announce post Deploying").unwrap());
+    assert!(run("openlens-cli announce edit 1").unwrap());
+    let action = super::maintenance::MaintenanceCmd::Extend {
+        id: 1,
+        minutes: None,
+        end: Some("2026-12-30 23:00".into()),
+        project: "p".into(),
+    };
+    assert!(super::maintenance::run(&c, &action).unwrap());
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 4);
+    for first in seen.iter() {
+        assert!(first.contains("?tz=Europe%2FParis "), "{first}");
+    }
+}
+
+/// The page of a proxy or of a sign-in is no answer of the API.
+#[test]
+fn a_page_instead_of_json_is_an_error() {
+    let page = || Some((200, "<!doctype html><title>Sign in</title>".to_owned()));
+    let guide = Some((200, "# Connecting an app".to_owned()));
+    let refused = Some((502, "Bad gateway".to_owned()));
+    let (c, _) = scripted(vec![page(), page(), guide, refused]);
+    let e = c.sql("p", "SELECT 1").unwrap_err();
+    assert!(e.contains("not JSON"), "{e}");
+    assert!(c.call("GET", "/agents.md", None).is_err());
+    let (_, text) = c.call("GET", "/agents.md", None).unwrap();
+    assert_eq!(text, "# Connecting an app");
+    let (status, text) = c.call("GET", "/api/setup", None).unwrap();
+    assert_eq!((status, text.as_str()), (502, Some("Bad gateway")));
+}
+
+/// Sending a file takes longer than asking a question.
+#[test]
+fn an_upload_has_more_time_than_another_call() {
+    let done = || Some((200, "{}".to_owned()));
+    let (mut c, _) = scripted(vec![done(), done()]);
+    // Too short for any call that keeps the usual limit.
+    c.agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_nanos(1)))
+        .build()
+        .new_agent();
+    let map = Some(super::Body::Text("{}".to_owned()));
+    c.call("PUT", "/api/map", map).unwrap();
+    let chunk = Some(super::Body::Raw("{}".to_owned()));
+    c.call("POST", "/api/chunk", chunk).unwrap();
+}
+
 #[test]
 fn plain_http_only_stays_inside() {
     for ok in [
@@ -169,6 +284,8 @@ fn plain_http_only_stays_inside() {
         "http://lens-openlens.default.svc.cluster.local:8686/",
         "http://10.0.3.7:8686",
         "http://192.168.1.20",
+        "http://[::1]:8686",
+        "http://[fd12:3456::7]",
     ] {
         assert!(plain_http_ok(ok), "{ok}");
     }
@@ -179,6 +296,12 @@ fn plain_http_only_stays_inside() {
         "http://svc.example.com",
         "https://lens.example.com",
         "http://",
+        "http://[2001:db8::1]:8686",
+        "http://[::1",
+        "http://2001:db8::1",
+        // 8.8.8.8 as one number.
+        "http://134744072:8686",
+        "http://0x08080808",
     ] {
         assert!(!plain_http_ok(no), "{no}");
     }

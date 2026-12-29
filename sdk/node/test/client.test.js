@@ -498,7 +498,7 @@ test("an AI outcome carries its labels, its session and no content", async () =>
   const ol = new OpenLens({ host: "http://127.0.0.1:9", key: "pk_t", onError: () => {}, flushInterval: 60000 });
   ol.aiOutcome("u1", "summary", "edited", { promptVersion: "v2", id: "a1", sessionId: "s-1", prompt: "SECRET" });
   ol.aiOutcome("u1", "summary", "shown");
-  const [a, b] = JSON.parse(JSON.stringify(ol.queue));
+  const [a, b] = ol.queue.map((line) => JSON.parse(line));
   assert.equal(a.event, "$ai_outcome");
   assert.equal(a.session_id, "s-1");
   assert.equal(a.properties.$outcome, "edited");

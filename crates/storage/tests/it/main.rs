@@ -10,6 +10,8 @@ use openlens_storage::{FlushPolicy, Writer, clean_urls, compact, count_rows, val
 
 mod compaction;
 mod relabel;
+mod returned;
+mod rewrite;
 
 fn ev(project: &str, ts: chrono::DateTime<Utc>) -> Event {
     Event {
@@ -61,9 +63,9 @@ fn a_flush_names_the_days_it_writes() {
     let late = today - Duration::days(3);
     w.append(&[ev("p1", today), ev("p1", late), ev("p2", today)])
         .unwrap();
-    let days = w.buffered_days();
-    let pending = w.take().unwrap().unwrap();
-    assert_eq!(pending.days(), days);
+    let (written, done) = w.take().unwrap().unwrap().write();
+    done.unwrap();
+    let days = written.days();
     let p1 = &days["p1"];
     assert!(p1.contains(&late.date_naive()) && p1.contains(&today.date_naive()));
     assert!(!days["p2"].contains(&late.date_naive()));
@@ -279,10 +281,12 @@ fn appends_go_on_while_a_taken_flush_is_written() {
     let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
     let t = Utc.with_ymd_and_hms(2026, 11, 21, 9, 30, 0).unwrap();
     w.append(&[ev("p", t), ev("p", t)]).unwrap();
-    let pending = w.take().unwrap().unwrap();
+    let mut pending = w.take().unwrap().unwrap();
     // The writer is free: a new append lands in the fresh WAL.
     w.append(&[ev("p", t)]).unwrap();
-    assert_eq!(pending.write().unwrap(), 2);
+    let (written, done) = pending.write();
+    done.unwrap();
+    assert_eq!(written.count(), 2);
     assert_eq!(count_rows(dir.path(), "p").unwrap(), 2);
     drop(w);
     // Restart: only the event appended after the take is replayed.

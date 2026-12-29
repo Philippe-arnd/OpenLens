@@ -45,7 +45,7 @@ features:
     cadence: daily           # optional: daily | weekly | monthly | occasional (how often it should serve)
     says: ["my journal", "my day"]  # optional: words users call it by (at most 10; never a name)
     entry:
-      routes: ["/entries/new", "/entries/:id/edit"]
+      routes: ["/entries/new", "/entries/:id/edit"]  # `:id` is one segment, `/entries/*` everything below; no `*` inside a segment
       selectors: ['[data-feature="write-entry"]']
     steps: [open_editor, fill_section, save_entry]
     success: entry_saved

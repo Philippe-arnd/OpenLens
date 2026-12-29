@@ -28,7 +28,7 @@ pub(super) fn in_flight(pid: &str, b: &Board) -> Markup {
                 } @else {
                     (goals(pid, d))
                     (tickets(pid, b))
-                    (flags(pid, d))
+                    (flags(pid, b))
                 }
             }
         }
@@ -204,7 +204,8 @@ fn tickets(pid: &str, b: &Board) -> Markup {
     )
 }
 
-fn flag(r: &Running) -> Markup {
+/// `read`: whether the sessions of the flags could be read (D-269).
+fn flag(r: &Running, read: bool) -> Markup {
     html! {
         li {
             code { (r.key) } " " span.muted.small { (r.rollout) "% rollout" }
@@ -221,6 +222,7 @@ fn flag(r: &Running) -> Markup {
                         }
                         "."
                     }
+                    None if !read => { span.muted { "Its sessions could not be read now." } }
                     None => { span.muted { "No session carried it in the last 30 days yet." } }
                 }
             }
@@ -228,7 +230,8 @@ fn flag(r: &Running) -> Markup {
     }
 }
 
-fn flags(pid: &str, d: &InFlight) -> Markup {
+fn flags(pid: &str, b: &Board) -> Markup {
+    let d = &b.in_flight;
     let href = format!("/p/{pid}/flags");
     if d.flags_unread {
         return unread("release", "Flags", "flags", href);
@@ -243,8 +246,9 @@ fn flags(pid: &str, d: &InFlight) -> Markup {
     }
     let n = d.flags.len() + d.more_flags;
     let title = format!("{n} {} running", if n == 1 { "flag" } else { "flags" });
+    let read = !b.is_unread(openlens_engine::BoardBlock::FlagCohorts);
     let body = html! {
-        ul.plain-list { @for r in &d.flags { (flag(r)) } }
+        ul.plain-list { @for r in &d.flags { (flag(r, read)) } }
         (more(d.more_flags))
     };
     row("release", &title, body, Some((href, "Flags")))

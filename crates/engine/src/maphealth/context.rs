@@ -7,6 +7,7 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use super::{FeatureHealth, Finding, Rung, measure};
+use crate::errors::SERVER_ID;
 use crate::inforce::FeatureRelease;
 use crate::{Filters, OCCURRENCES, Result, USER, int, source, text};
 
@@ -63,7 +64,8 @@ pub struct FeatureError {
     pub message: String,
     /// Occurrences.
     pub count: i64,
-    /// Users hit.
+    /// People hit, logged in or not, as on the Errors page: `$server` is
+    /// nobody.
     pub users: i64,
     /// The session of the latest one.
     pub last_session: Option<String>,
@@ -135,13 +137,13 @@ pub async fn feature_context(
     let ok = succ.as_deref().unwrap_or("NULL");
     let errors = format!(
         "SELECT coalesce(error_message, '(no message)') AS msg, \
-         sum({OCCURRENCES}) AS n, count(DISTINCT distinct_id) AS u, last_value(session_id ORDER BY timestamp) AS last_session \
+         sum({OCCURRENCES}) AS n, count(DISTINCT nullif(distinct_id, '{SERVER_ID}')) AS u, last_value(session_id ORDER BY timestamp) AS last_session \
          FROM {src} WHERE {w30} AND event = '$error' AND session_id IN \
          (SELECT DISTINCT session_id FROM {src} WHERE {w30} AND feature = {k}) \
          GROUP BY 1 ORDER BY u DESC, n DESC LIMIT 10"
     );
     let sessions = format!(
-        "SELECT session_id, min(distinct_id) AS who, CAST(max(timestamp) AS VARCHAR) AS at, \
+        "SELECT session_id, coalesce(min(nullif(distinct_id, '{SERVER_ID}')), min(distinct_id)) AS who, CAST(max(timestamp) AS VARCHAR) AS at, \
          max(CASE WHEN event = {ok} THEN 1 ELSE 0 END) AS ok \
          FROM {src} WHERE {w30} AND feature = {k} AND session_id IS NOT NULL \
          GROUP BY session_id ORDER BY at DESC LIMIT 50"
@@ -218,10 +220,7 @@ pub async fn feature_context(
             .rows
             .iter()
             .map(|x| FeatureError {
-                // A JSON string body: undo its escapes.
-                message: text(x, "msg")
-                    .map(|m| serde_json::from_str(&format!("\"{m}\"")).unwrap_or(m))
-                    .unwrap_or_default(),
+                message: text(x, "msg").map(crate::unescaped).unwrap_or_default(),
                 count: int(x, "n"),
                 users: int(x, "u"),
                 last_session: text(x, "last_session"),

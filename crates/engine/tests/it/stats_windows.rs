@@ -168,7 +168,7 @@ async fn answers(q: &QueryEngine) -> String {
     };
     let (v1, v2) = (side("v1"), side("v2"));
     assert!(v1.hours > 0.0 && v2.restarts > v1.restarts);
-    let rt_check = runtime::check(&v2, Some(&v1));
+    let rt_check = runtime::check(&v2, Some(&v1)).unwrap();
     let pair = routes::latest_releases(q, "p", "production", None)
         .await
         .unwrap()
@@ -211,4 +211,51 @@ async fn a_day_in_1_minute_windows_reads_as_the_same_day_in_10_minute_windows() 
     let ten = rules(day(1)).await;
     assert_eq!(ten, (Outcome::Firing, 50, Outcome::Firing));
     assert_eq!(rules(day(10)).await, ten);
+}
+
+/// A number that fits no column never takes a read down, and the other
+/// events still count.
+#[tokio::test]
+async fn numbers_out_of_range_never_fail_a_read() {
+    let at = Utc::now() - Duration::hours(1);
+    let mut n = 0;
+    let mut evs = Vec::new();
+    for (event, target) in [
+        ("$request_stats", ("http.route", "/api/x")),
+        ("$client_stats", ("server.address", "api.example.com")),
+    ] {
+        let good = point(target, 200, 100, 600);
+        let mut bad = point(target, 200, 1, 600);
+        bad["sum"] = serde_json::json!(1e300);
+        bad["max"] = serde_json::json!(1e300);
+        bad["bucket_counts"] = serde_json::json!([u64::MAX]);
+        evs.push(ev(&mut n, event, "v1", at, good));
+        evs.push(ev(&mut n, event, "v1", at, bad));
+    }
+    for (event, props) in [
+        ("$pageview", serde_json::json!({ "$sw": u64::MAX })),
+        (
+            "$field",
+            serde_json::json!({ "$form": "join", "$field": "email", "$ms": u64::MAX }),
+        ),
+    ] {
+        let mut e = ev(&mut n, event, "v1", at, props);
+        (e.distinct_id, e.session_id) = ("ann".into(), Some("s1".into()));
+        evs.push(e);
+    }
+    let (_dir, q) = store(&evs);
+    let list = routes::list(&q, "p", "production", 1, None).await.unwrap();
+    assert_eq!((list.len(), list[0].requests), (1, 101));
+    let hosts = openlens_engine::dependencies::list(&q, "p", "production", 1)
+        .await
+        .unwrap();
+    assert_eq!((hosts.len(), hosts[0].calls), (1, 101));
+    assert!(hosts[0].sum_ms > 0 && hosts[0].max_ms > 0, "{hosts:?}");
+    let f = openlens_engine::Filters::default();
+    let who = openlens_engine::audience(&q, "p", None, &f).await.unwrap();
+    assert_eq!((who.all_visitors, who.screens.len()), (1, 0));
+    let forms = openlens_engine::forms::forms(&q, "p", None, &f)
+        .await
+        .unwrap();
+    assert_eq!(forms[0].starts, 1);
 }

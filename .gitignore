@@ -10,3 +10,4 @@ node_modules/
 scripts/e2e/node_modules/
 scripts/e2e/package*.json
 _site/
+__pycache__/

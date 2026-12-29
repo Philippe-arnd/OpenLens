@@ -93,6 +93,13 @@ impl<K: Eq + Hash + Clone, V> Bounded<K, V> {
         Some(out)
     }
 
+    /// Drop the entries whose key `gone` picks.
+    pub(crate) fn remove_where(&self, gone: impl Fn(&K) -> bool) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.map.retain(|k, _| !gone(k));
+        }
+    }
+
     /// Drop everything.
     pub(crate) fn clear(&self) {
         if let Ok(mut g) = self.inner.lock() {
@@ -170,6 +177,9 @@ pub struct Caches {
     pub(crate) network: crate::network::Network,
     /// When "disk almost full" was last logged.
     pub(crate) disk_logged: Mutex<Option<Instant>>,
+    /// The last try of the scheduled backup, also kept in the store: this
+    /// one holds when the store takes no write (a full disk).
+    pub(crate) backup_tried: Mutex<Option<chrono::DateTime<chrono::Utc>>>,
     /// Cookieless mode: visitor → (session id, last seen, Unix s).
     pub(crate) cookieless: Bounded<String, (String, i64)>,
     /// The keys of agents that sign their requests (#1094), per host of
@@ -215,6 +225,10 @@ pub struct Caches {
     /// Projects known to have a release in their events (#834): what
     /// spares ingestion a metadata read per batch.
     pub(crate) release_seen: Bounded<String, ()>,
+    /// The releases whose events reached the files, by a key of their
+    /// project, environment and name (a day): one that is not here is new
+    /// (#1199, D-266).
+    pub(crate) releases_landed: Bounded<u64, ()>,
     /// Long boards computed in the background (#515), each private to
     /// whoever started it; finished ones kept an hour.
     pub(crate) board_jobs: crate::board_jobs::BoardJobs,
@@ -236,6 +250,15 @@ pub struct Caches {
     pub(crate) handbook: Bounded<String, std::sync::Arc<openlens_engine::handbook::Read>>,
     /// The handbook reads running now, so each starts once.
     pub(crate) handbook_reading: Bounded<String, ()>,
+    /// Held while an export's rows are in memory, until they are sent: one
+    /// export at a time ([`crate::api::export_turn`]).
+    pub(crate) exports: std::sync::Arc<tokio::sync::Mutex<()>>,
+    /// The MCP messages being answered now, at most
+    /// [`crate::mcp_http::MAX_CALLS`].
+    pub(crate) mcp_calls: std::sync::Arc<tokio::sync::Semaphore>,
+    /// When an import last stored events in a day of a project (#1215,
+    /// D-272), for the rollup passes. An hour is longer than any table takes.
+    pub(crate) imported: Bounded<(String, chrono::NaiveDate), chrono::DateTime<chrono::Utc>>,
 }
 
 impl Default for Caches {
@@ -260,6 +283,7 @@ impl Default for Caches {
             alert_passes: crate::alerts::Passes::default(),
             network: crate::network::Network::default(),
             disk_logged: Mutex::default(),
+            backup_tried: Mutex::default(),
             cookieless: Bounded::new(100_000, 30 * MIN),
             agent_keys: Bounded::new(256, 6 * 60 * MIN),
             agent_misses: Bounded::new(256, 5 * MIN),
@@ -278,6 +302,7 @@ impl Default for Caches {
             release_builds: Bounded::new(10_000, 60 * MIN),
             release_days_full: Bounded::new(10_000, 10 * MIN),
             release_seen: Bounded::new(10_000, 60 * MIN),
+            releases_landed: Bounded::new(10_000, 24 * 60 * MIN),
             board_jobs: crate::board_jobs::BoardJobs::default(),
             otlp_series: Bounded::new(crate::otlp::SERIES_CAP, crate::otlp::SERIES_TTL),
             otlp_forgot: std::sync::atomic::AtomicU64::new(crate::otlp::now_ns()),
@@ -287,11 +312,39 @@ impl Default for Caches {
             ),
             handbook: Bounded::new(1_000, 60 * MIN),
             handbook_reading: Bounded::new(1_000, 30 * MIN),
+            exports: std::sync::Arc::default(),
+            mcp_calls: std::sync::Arc::new(tokio::sync::Semaphore::new(crate::mcp_http::MAX_CALLS)),
+            imported: Bounded::new(10_000, 60 * MIN),
         }
     }
 }
 
 impl Caches {
+    /// Drop what is kept about a deleted project, so that one created later
+    /// under the same id starts from nothing.
+    pub(crate) fn forget_project(&self, project: &str) {
+        // The id alone, or the first part of a longer key.
+        let its = |k: &String| {
+            k.strip_prefix(project)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['|', '\n']))
+        };
+        self.ask_briefs.remove_where(its);
+        self.ask_last_sent.remove_where(its);
+        self.themes_last_sent.remove_where(its);
+        self.cohorts.remove_where(its);
+        self.env_rules.remove_where(its);
+        self.env_allow.remove_where(its);
+        self.env_unknown.remove_where(its);
+        self.env_checks.remove_where(its);
+        self.replay_rates.remove_where(its);
+        self.identity_checked.remove_where(its);
+        self.release_builds.remove_where(its);
+        self.release_days_full.remove_where(its);
+        self.release_seen.remove_where(its);
+        self.handbook.remove_where(its);
+        self.imported.remove_where(|(p, _)| p == project);
+    }
+
     /// Entries per cache, for `/metrics`.
     pub(crate) fn sizes(&self) -> Vec<(&'static str, u64)> {
         let n = |x: usize| x as u64;
@@ -324,10 +377,12 @@ impl Caches {
             ("replay_rates", n(self.replay_rates.len())),
             ("release_builds", n(self.release_builds.len())),
             ("release_seen", n(self.release_seen.len())),
+            ("releases_landed", n(self.releases_landed.len())),
             ("board_jobs", n(self.board_jobs.len())),
             ("otlp_series", n(self.otlp_series.len())),
             ("handbook", n(self.handbook.len())),
             ("handbook_reading", n(self.handbook_reading.len())),
+            ("imported", n(self.imported.len())),
         ]
     }
 }

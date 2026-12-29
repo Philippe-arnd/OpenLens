@@ -767,3 +767,35 @@ async fn the_landing_host_is_internal_and_listed_as_a_sister_of_the_app() {
         "{v}"
     );
 }
+
+/// Replacing the host rules leaves the other environment settings alone.
+#[tokio::test]
+async fn replacing_the_host_rules_keeps_the_other_settings() {
+    let h = harness();
+    let stored = serde_json::json!({
+        "rules": [{ "host": "old.example.com", "env": "staging" }],
+        "aliases": [{ "from": "live-eu", "to": "production" }],
+        "hidden": ["qa"],
+        "monitors": [{ "env": "staging", "url": "https://staging.example.com", "level": "notify" }],
+        "allow": ["app.example.com"],
+    });
+    let set = |v: &serde_json::Value| {
+        h.state
+            .meta
+            .set_project_setting("default", "environments", &v.to_string())
+            .unwrap();
+    };
+    set(&stored);
+    patch(
+        &h,
+        serde_json::json!({ "environment_rules": [{ "host": "app.example.com", "env": "production" }] }),
+    )
+    .await;
+    let now = h.state.meta.project_setting("default", "environments");
+    let now: serde_json::Value = serde_json::from_str(&now.unwrap().unwrap()).unwrap();
+    assert_eq!(now["rules"].as_array().unwrap().len(), 1);
+    assert_eq!(now["rules"][0]["host"], "app.example.com");
+    for kept in ["aliases", "hidden", "monitors", "allow"] {
+        assert_eq!(now[kept], stored[kept], "{kept}");
+    }
+}

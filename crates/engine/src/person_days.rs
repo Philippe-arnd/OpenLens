@@ -39,7 +39,7 @@ impl PersonDays {
             board_people::rolled_days_back(q, project, "person_day", version, now, back).await?;
         let rolled = board_people::with_interactions(q, project, &days).await?;
         let from = (now - Duration::days(back)).date_naive();
-        let unavailable = crate::unavailable::days(q, project, from, &[&rolled], now).await?;
+        let unavailable = crate::unavailable::days(q, project, from, &rolled, &[], now).await?;
         Ok(Self {
             src: source(map.map(|(m, _)| m)),
             role: map.map_or_else(|| "role".to_owned(), |(m, _)| lookups(m).0),

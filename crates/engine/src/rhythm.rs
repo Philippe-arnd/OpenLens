@@ -12,6 +12,7 @@
 //! when both ends of the range give the same one.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use chrono::Utc;
 use openlens_featuremap::FeatureMap;
@@ -227,9 +228,35 @@ pub struct Rhythm {
 /// The rhythm of `project` with the filters `f`, and of each feature when
 /// `features` is set. `map` is the map in force with its version.
 ///
+/// On the server, it is given again for [`SHARED`].
+///
 /// # Errors
 /// A filter is refused, or the days cannot be read.
 pub async fn read(
+    q: &QueryEngine,
+    project: &str,
+    map: Option<(&FeatureMap, i64)>,
+    f: &Filters,
+    features: bool,
+) -> Result<Rhythm> {
+    if !q.keeps_long() {
+        return read_now(q, project, map, f, features).await;
+    }
+    // The first person identified changes who is a user (D-191).
+    let anyone = crate::any_person(q, project).await?;
+    let key = format!("{f:?} {:?} {features} {anyone}", map.map(|(_, v)| v));
+    let now = Box::pin(read_now(q, project, map, f, features));
+    let kept = q.kept().get(project, "rhythm", key, |_| SHARED, now);
+    Ok(kept.await?.value)
+}
+
+/// For how long a rhythm is given again: the Retention page shows it, and
+/// the shape of use beside it takes its period from it. A number less than a
+/// minute old needs no date (D-266).
+const SHARED: Duration = Duration::from_secs(60);
+
+/// [`read`], from the stored days.
+async fn read_now(
     q: &QueryEngine,
     project: &str,
     map: Option<(&FeatureMap, i64)>,
@@ -312,35 +339,43 @@ fn note(app: &Interval, w: &Windows) -> String {
     }
 }
 
-/// One to four rows per thing used: the app (`k` empty) and, with
+/// One to five rows per thing used: the app (`k` empty) and, with
 /// `features`, each feature (`k` is `=` and its key), over the `rows` of
-/// [`PersonDays::rows`]. `used_by` people used it; `n` have an interval;
-/// `gap` is the interval at rank `rn`, for the middle ranks and the ranks
-/// `lo` and `n + 1 - lo`, which hold the median 95% of the time. `lo` is
+/// [`PersonDays::rows`]. `used_by` people used it; `n` have an interval, in
+/// order from the shortest. A row is an interval `gap` with the ranks that
+/// share it, after `below` and up to `upto`: those of the middle and the
+/// ranks `lo` and `n + 1 - lo`, which hold the median 95% of the time. One
+/// row with no `gap` stands for the people without an interval. `lo` is
 /// rounded down, so the range is never too narrow.
+///
+/// Each step reads the one before once: `DataFusion` computes a `WITH` table
+/// again wherever it is named, and these are 90 days of people.
 fn intervals_sql(rows: &str, features: bool) -> String {
-    let each = if features {
-        " UNION ALL SELECT '=' || feature AS k, distinct_id, day FROM d WHERE feature IS NOT NULL"
+    let things = if features {
+        "unnest(make_array(CAST('' AS VARCHAR), CAST('=' || feature AS VARCHAR)))"
     } else {
-        ""
+        "''"
     };
     format!(
-        "WITH d AS ({rows}), \
+        "WITH x AS (SELECT {things} AS k, distinct_id, day FROM ({rows}) d), \
          u AS (SELECT k, distinct_id, count(DISTINCT day) AS days, min(day) AS a, max(day) AS b \
-               FROM (SELECT '' AS k, distinct_id, day FROM d{each}) x GROUP BY k, distinct_id), \
-         t AS (SELECT k, count(*) AS used_by FROM u GROUP BY k ORDER BY used_by DESC, k LIMIT {kept}), \
-         i AS (SELECT k, CAST(b - a AS DOUBLE) / CAST(days - 1 AS DOUBLE) AS gap \
-               FROM u WHERE days >= {MIN_ACTIVE_DAYS}), \
-         r AS (SELECT k, gap, \
-                 CAST(row_number() OVER (PARTITION BY k ORDER BY gap) AS BIGINT) AS rn, \
-                 CAST(count(*) OVER (PARTITION BY k) AS BIGINT) AS n FROM i), \
-         c AS (SELECT k, gap, rn, n, \
-                 greatest(CAST(floor(CAST(n AS DOUBLE) / 2.0 - 0.98 * sqrt(CAST(n AS DOUBLE))) AS BIGINT), 1) AS lo \
-               FROM r), \
-         p AS (SELECT k, gap, rn, n, lo FROM c \
-               WHERE rn = lo OR rn = n + 1 - lo OR rn = (n + 1) / 2 OR rn = n / 2 + 1) \
-         SELECT t.k AS k, t.used_by AS used_by, p.gap AS gap, p.rn AS rn, p.n AS n, p.lo AS lo \
-         FROM t LEFT JOIN p ON t.k = p.k",
+               FROM x WHERE k IS NOT NULL GROUP BY k, distinct_id), \
+         g AS (SELECT k, CASE WHEN days >= {MIN_ACTIVE_DAYS} \
+                 THEN CAST(b - a AS DOUBLE) / CAST(days - 1 AS DOUBLE) END AS gap FROM u), \
+         h AS (SELECT k, gap, count(*) AS people, count(gap) AS timed FROM g GROUP BY k, gap), \
+         r AS (SELECT k, gap, timed, \
+                 CAST(sum(people) OVER (PARTITION BY k) AS BIGINT) AS used_by, \
+                 CAST(sum(timed) OVER (PARTITION BY k) AS BIGINT) AS n, \
+                 CAST(sum(timed) OVER (PARTITION BY k ORDER BY gap NULLS FIRST \
+                   ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS BIGINT) AS upto FROM h), \
+         c AS (SELECT k, gap, used_by, n, upto - timed AS below, upto, \
+                 greatest(CAST(floor(CAST(n AS DOUBLE) / 2.0 - 0.98 * sqrt(CAST(n AS DOUBLE))) AS BIGINT), 1) AS lo, \
+                 dense_rank() OVER (ORDER BY used_by DESC, k) AS place FROM r) \
+         SELECT k, used_by, gap, below, upto, n, lo FROM c \
+         WHERE place <= {kept} AND (gap IS NULL OR (below < lo AND lo <= upto) \
+            OR (below < n + 1 - lo AND n + 1 - lo <= upto) \
+            OR (below < (n + 1) / 2 AND (n + 1) / 2 <= upto) \
+            OR (below < n / 2 + 1 AND n / 2 + 1 <= upto))",
         // The app itself, which no feature has more people than.
         kept = MAX_FEATURES + 1,
     )
@@ -361,7 +396,7 @@ fn intervals(rows: &[Row]) -> Vec<(Option<String>, Interval)> {
             let (n, lo) = (int(head, "n"), int(head, "lo"));
             let at = |rank: i64| {
                 rs.iter()
-                    .find(|r| int(r, "rn") == rank)
+                    .find(|r| int(r, "below") < rank && rank <= int(r, "upto"))
                     .map_or(0.0, |r| float(r, "gap"))
             };
             let median = f64::midpoint(at((n + 1) / 2), at(n / 2 + 1));

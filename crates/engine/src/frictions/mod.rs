@@ -26,6 +26,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::candidates::{Candidate, Group as Side};
+use crate::maphealth::route_for;
 use crate::session_digest::{Kind, Moment, clock};
 
 pub(crate) mod derive;
@@ -35,7 +36,7 @@ mod tests;
 /// The version of the moment rules the cached frictions were derived
 /// with. Bump it when the digest's moments or [`spots`] change: every
 /// session's frictions are then derived again from its recording.
-pub const RULES: u32 = 6;
+pub const RULES: u32 = 7;
 /// The most recordings scanned per window, most recent first.
 pub const MAX_SCAN: usize = 300;
 /// The window, in days, when none is asked for.
@@ -231,9 +232,9 @@ pub(crate) struct Session {
 pub(crate) struct Filter {
     /// Only moments on this feature.
     pub feature: Option<String>,
-    /// With `feature`, its pages (#1062): every moment on one of them
-    /// counts too, not only the clicks naming the feature (the digest
-    /// gives a feature to clicks only).
+    /// With `feature`, its pages (#1062), as routes ([`route_for`]): every
+    /// moment on one of them counts too, not only the clicks naming the
+    /// feature (the digest gives a feature to clicks only).
     pub pages: Vec<String>,
     /// Only moments on this page.
     pub path: Option<String>,
@@ -347,7 +348,7 @@ impl Filter {
 
     /// Is `page` one of the feature's pages?
     fn feature_page(&self, page: Option<&String>) -> bool {
-        page.is_some_and(|p| self.pages.contains(p))
+        !self.pages.is_empty() && page.is_some_and(|p| self.pages.contains(&route_for(p)))
     }
 
     fn spot(&self, s: &Spot) -> bool {

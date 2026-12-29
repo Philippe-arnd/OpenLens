@@ -1,7 +1,7 @@
 export interface Bridge {
     host: string;
     key: string;
-    /** Current session and person, read at every flush. */
+    /** Current session and person, read at every event. */
     ids(): {
         sid: string;
         uid: string;
@@ -30,3 +30,13 @@ declare global {
         __openlensReplay?: Bridge;
     }
 }
+/** What is used of rrweb's `record`. */
+export interface Recorder {
+    (options: object): (() => void) | undefined;
+    takeFullSnapshot(isCheckout?: boolean): void;
+    mirror: {
+        getNode(id: number): unknown;
+    };
+}
+/** Record this page. `rr` is rrweb's recorder (the tests bring their own). */
+export declare function start(b: Bridge, rr?: Recorder): void;

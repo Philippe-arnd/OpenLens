@@ -183,12 +183,7 @@ pub(crate) fn check_challenge(state: &AppState, token: &str, now: i64) -> Option
         return None;
     }
     let (user, sig) = rest.split_once('.')?;
-    let changed = state
-        .meta
-        .password_changed_at(user)
-        .ok()
-        .flatten()
-        .unwrap_or(0);
+    let changed = state.meta.password_changed_at(user).ok()?.unwrap_or(0);
     let want = crate::auth::sign(&state.session_key, &challenge_msg(exp, user, changed));
     crate::token_matches(sig, &want).then(|| user.to_owned())
 }

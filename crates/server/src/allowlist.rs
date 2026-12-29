@@ -101,7 +101,9 @@ pub(crate) async fn preview_and_save(
     let saved = tokio::task::spawn_blocking(move || {
         // The settings as stored now, not as cached a minute ago.
         let _held = crate::environments::write_lock();
-        let mut rules = crate::environments::load(&st, &pid).rules;
+        let mut rules = crate::environments::load(&st, &pid)
+            .map_err(|e| crate::environments::unread(&e))?
+            .rules;
         env::set_allowed_hosts(&mut rules, &list).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
         crate::environments::save(&st, &pid, &rules)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))

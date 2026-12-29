@@ -56,11 +56,23 @@ pub fn mapping(spec: &str) -> Result<Mapping, String> {
 
 /// Split CSV text into records (RFC 4180: quotes, doubled quotes,
 /// newlines inside quotes).
-pub fn csv(text: &str) -> Vec<Vec<String>> {
-    let mut rows = Vec::new();
-    let mut row = Vec::new();
+///
+/// # Errors
+/// A quote that does not end where its cell ends: all the rows from it to
+/// the next quote, or to the end of the file, would be read as one cell.
+pub fn csv(text: &str) -> Result<Vec<Vec<String>>, String> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
     let mut cell = String::new();
     let mut quoted = false;
+    // The row and the column of the last quote opened.
+    let mut opened = (0, 0);
+    let stray = |(row, column): (usize, usize)| {
+        format!(
+            "row {row}, column {column}: its quote is not closed at the end of the cell \
+             (inside quotes, a quote is written twice). Nothing was imported"
+        )
+    };
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         match (c, quoted) {
@@ -68,8 +80,16 @@ pub fn csv(text: &str) -> Vec<Vec<String>> {
                 cell.push('"');
                 chars.next();
             }
-            ('"', true) => quoted = false,
-            ('"', false) if cell.is_empty() => quoted = true,
+            ('"', true) => {
+                if !matches!(chars.peek(), None | Some(',' | '\r' | '\n' | ' ')) {
+                    return Err(stray(opened));
+                }
+                quoted = false;
+            }
+            ('"', false) if cell.is_empty() => {
+                quoted = true;
+                opened = (rows.len() + 1, row.len() + 1);
+            }
             (',', false) => row.push(std::mem::take(&mut cell)),
             ('\r', false) => {}
             ('\n', false) => {
@@ -83,15 +103,55 @@ pub fn csv(text: &str) -> Vec<Vec<String>> {
             (c, _) => cell.push(c),
         }
     }
+    if quoted {
+        return Err(stray(opened));
+    }
     if !cell.is_empty() || !row.is_empty() {
         row.push(cell);
         rows.push(row);
     }
-    rows
+    Ok(rows)
 }
 
-/// Turn one source record into an OpenLens import line.
-fn event(m: &Mapping, rec: &Map<String, Value>) -> Result<String, String> {
+/// A time as RFC 3339, and whether it says its offset: without one it is
+/// read as UTC. RFC 3339 stays as it is written, as the text of a chunk
+/// says that it was already imported. `None` when it cannot be read.
+fn time(raw: &str) -> Option<(String, bool)> {
+    use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
+    let raw = raw.trim();
+    // Unix seconds or milliseconds are accepted too.
+    if let Ok(n) = raw.parse::<i64>() {
+        let secs = if n > 100_000_000_000 { n / 1000 } else { n };
+        return DateTime::from_timestamp(secs, 0).map(|d| (d.to_rfc3339(), true));
+    }
+    if DateTime::parse_from_rfc3339(raw).is_ok() {
+        return Some((raw.to_owned(), true));
+    }
+    let (local, utc) = match raw.strip_suffix("UTC") {
+        Some(t) => (t.trim_end(), true),
+        None => (raw, false),
+    };
+    for form in [
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d %H:%M",
+    ] {
+        if let Ok(t) = NaiveDateTime::parse_from_str(local, form) {
+            return Some((t.and_utc().to_rfc3339(), utc));
+        }
+        // `+01`, `+0100` and `+01:00`.
+        if let Ok(t) = DateTime::parse_from_str(raw, &format!("{form}%#z")) {
+            return Some((t.with_timezone(&Utc).to_rfc3339(), true));
+        }
+    }
+    let day = NaiveDate::parse_from_str(local, "%Y-%m-%d").ok()?;
+    Some((day.and_hms_opt(0, 0, 0)?.and_utc().to_rfc3339(), utc))
+}
+
+/// Turn one source record into an OpenLens import line, and say whether its
+/// time has an offset.
+fn event(m: &Mapping, rec: &Map<String, Value>) -> Result<(String, bool), String> {
     let s = |k: &str| match rec.get(k) {
         Some(Value::String(v)) => Some(v.clone()),
         Some(Value::Null) | None => None,
@@ -106,14 +166,11 @@ fn event(m: &Mapping, rec: &Map<String, Value>) -> Result<String, String> {
     let ts = s(&m.timestamp)
         .filter(|v| !v.is_empty())
         .ok_or_else(|| format!("no `{}`", m.timestamp))?;
-    // Unix seconds or milliseconds are accepted too.
-    let ts = match ts.parse::<i64>() {
-        Ok(n) => {
-            let secs = if n > 100_000_000_000 { n / 1000 } else { n };
-            chrono::DateTime::from_timestamp(secs, 0).map_or(ts, |d| d.to_rfc3339())
-        }
-        Err(_) => ts,
-    };
+    // A time that cannot be read goes as it is written, and the server
+    // refuses the line, as it does without `--format`. Left out here, the row
+    // would move every line after it: a file that 0.19.0 imported, which sent
+    // it, would come in other chunks, and its events be counted twice.
+    let (ts, offset) = time(&ts).unwrap_or((ts, true));
     let mut props = Map::new();
     let used: Vec<&str> = [
         Some(m.event.as_str()),
@@ -143,6 +200,9 @@ fn event(m: &Mapping, rec: &Map<String, Value>) -> Result<String, String> {
                     "/".into()
                 }
             });
+        // An empty address stays, with `/`: the server knows that it is no
+        // page. Without them, a file imported by 0.19.0 would be sent as
+        // another text, and its events counted twice.
         props.insert("$current_url".into(), Value::String(u));
         props.insert(
             "$pathname".into(),
@@ -161,22 +221,41 @@ fn event(m: &Mapping, rec: &Map<String, Value>) -> Result<String, String> {
     if let Some(sid) = m.session_id.as_ref().and_then(|k| s(k)) {
         line["session_id"] = Value::String(sid);
     }
-    Ok(line.to_string())
+    Ok((line.to_string(), offset))
 }
 
-/// Convert an export to OpenLens import lines: `(lines, errors)`.
-pub fn convert(
-    text: &str,
-    format: &str,
-    m: &Mapping,
-) -> Result<(Vec<String>, Vec<String>), String> {
-    let mut lines = Vec::new();
-    let mut errors = Vec::new();
+/// What an export gives.
+#[derive(Default)]
+pub struct Converted {
+    /// OpenLens import lines.
+    pub lines: Vec<String>,
+    /// Why the other rows gave none.
+    pub errors: Vec<String>,
+    /// Lines whose time says no offset: it was read as UTC.
+    pub no_offset: usize,
+}
+
+impl Converted {
+    /// Keep what the row `place` gave.
+    fn add(&mut self, place: &str, event: Result<(String, bool), String>) {
+        match event {
+            Ok((line, offset)) => {
+                self.lines.push(line);
+                self.no_offset += usize::from(!offset);
+            }
+            Err(e) => self.errors.push(format!("{place}: {e}")),
+        }
+    }
+}
+
+/// Convert an export to OpenLens import lines.
+pub fn convert(text: &str, format: &str, m: &Mapping) -> Result<Converted, String> {
+    let mut out = Converted::default();
     match format {
         "csv" => {
-            let rows = csv(text);
+            let rows = csv(text)?;
             let Some((head, body)) = rows.split_first() else {
-                return Ok((lines, errors));
+                return Ok(out);
             };
             let head: Vec<String> = head
                 .iter()
@@ -188,10 +267,7 @@ pub fn convert(
                     .zip(r.iter())
                     .map(|(k, v)| (k.clone(), Value::String(v.clone())))
                     .collect();
-                match event(m, &rec) {
-                    Ok(l) => lines.push(l),
-                    Err(e) => errors.push(format!("row {}: {e}", i + 2)),
-                }
+                out.add(&format!("row {}", i + 2), event(m, &rec));
             }
         }
         "jsonl" => {
@@ -200,18 +276,16 @@ pub fn convert(
                 .enumerate()
                 .filter(|(_, l)| !l.trim().is_empty())
             {
-                match serde_json::from_str::<Value>(l) {
-                    Ok(Value::Object(rec)) => match event(m, &rec) {
-                        Ok(line) => lines.push(line),
-                        Err(e) => errors.push(format!("line {}: {e}", i + 1)),
-                    },
-                    _ => errors.push(format!("line {}: not a JSON object", i + 1)),
-                }
+                let given = match serde_json::from_str::<Value>(l) {
+                    Ok(Value::Object(rec)) => event(m, &rec),
+                    _ => Err("not a JSON object".to_owned()),
+                };
+                out.add(&format!("line {}", i + 1), given);
             }
         }
         other => return Err(format!("`{other}`: the format is csv or jsonl")),
     }
-    Ok((lines, errors))
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -229,8 +303,12 @@ mod tests {
             "event=event_name,distinct_id=user_id,timestamp=time,url=page_url,referrer=ref",
         )
         .unwrap();
-        let (lines, errors) = convert(text, "csv", &m).unwrap();
-        assert_eq!(lines.len(), 2);
+        let Converted {
+            lines,
+            errors,
+            no_offset,
+        } = convert(text, "csv", &m).unwrap();
+        assert_eq!((lines.len(), no_offset), (2, 0));
         assert_eq!(errors, vec!["row 4: no `event_name`".to_owned()]);
         let a: Value = serde_json::from_str(&lines[0]).unwrap();
         assert_eq!(a["event"], "page_view");
@@ -249,7 +327,7 @@ mod tests {
     fn maps_json_lines_with_their_own_names() {
         let text = "{\"name\":\"click\",\"uid\":\"u1\",\"ts\":1732350000123,\"button\":\"buy\"}\nnot json\n";
         let m = mapping("event=name,user=uid,time=ts").unwrap();
-        let (lines, errors) = convert(text, "jsonl", &m).unwrap();
+        let Converted { lines, errors, .. } = convert(text, "jsonl", &m).unwrap();
         assert_eq!(lines.len(), 1);
         assert_eq!(errors.len(), 1);
         let a: Value = serde_json::from_str(&lines[0]).unwrap();
@@ -257,5 +335,71 @@ mod tests {
         assert_eq!(a["timestamp"], "2024-11-23T08:20:00+00:00");
         assert!(mapping("colour=x").is_err());
         assert!(convert("", "xml", &m).is_err());
+    }
+
+    /// A time is read here, or its row goes as 0.19.0 sent it: the server
+    /// refuses it, and the other rows keep their place in the file.
+    #[test]
+    fn times_are_read_or_left_to_the_server() {
+        let utc = "2024-11-23T08:20:00+00:00";
+        for (raw, read, offset) in [
+            // As it was written, whatever the form of RFC 3339.
+            ("2024-11-23T08:20:00Z", "2024-11-23T08:20:00Z", true),
+            (
+                "2024-11-23T09:20:00.5+01:00",
+                "2024-11-23T09:20:00.5+01:00",
+                true,
+            ),
+            ("1732350000", utc, true),
+            ("1732350000123", utc, true),
+            ("2024-11-23T08:20:00", utc, false),
+            ("2024-11-23 08:20:00", utc, false),
+            ("2024-11-23 08:20", utc, false),
+            ("2024-11-23 08:20:00.000", utc, false),
+            ("2024-11-23 08:20:00 UTC", utc, true),
+            ("2024-11-23 09:20:00+01", utc, true),
+            ("2024-11-23T09:20:00+0100", utc, true),
+            ("2024-11-23 09:20:00 +0100", utc, true),
+            ("2024-11-23", "2024-11-23T00:00:00+00:00", false),
+        ] {
+            assert_eq!(time(raw), Some((read.to_owned(), offset)), "{raw}");
+        }
+        for raw in [
+            "yesterday",
+            "11/23/2024",
+            "2024-02-30 10:00:00",
+            "2024-11-23 08:20:00 PST",
+            "99999999999999999",
+        ] {
+            assert_eq!(time(raw), None, "{raw}");
+        }
+        let text = "event,distinct_id,timestamp\n\
+                    a,u1,2024-11-23 08:20:00\n\
+                    b,u1,23 Nov 2024\n";
+        let c = convert(text, "csv", &Mapping::default()).unwrap();
+        assert_eq!((c.lines.len(), c.no_offset), (2, 1));
+        assert!(c.lines[0].contains(utc), "{}", c.lines[0]);
+        let sent: Value = serde_json::from_str(&c.lines[1]).unwrap();
+        assert_eq!(sent["timestamp"], "23 Nov 2024");
+        assert!(c.errors.is_empty(), "{:?}", c.errors);
+    }
+
+    /// The rows after a stray quote do not vanish into one cell.
+    #[test]
+    fn a_quote_that_is_not_closed_is_an_error() {
+        let head = "event,distinct_id,timestamp\na,\"u1\",1732350000\n";
+        assert_eq!(csv(head).unwrap().len(), 2);
+        for rest in [
+            "a,\"u2,1732350000\na,u3,1732350000\n",
+            // Closed by the first quote of another cell.
+            "a,\"u2,1732350000\na,\"u3\",1732350000\n",
+        ] {
+            let e = convert(&format!("{head}{rest}"), "csv", &Mapping::default())
+                .err()
+                .unwrap();
+            assert!(e.starts_with("row 3, column 2: "), "{e}");
+        }
+        let fine = csv("\"a\",\"b \"\"c\"\"\" ,\"\"\r\n\"d\"").unwrap();
+        assert_eq!(fine, [vec!["a", "b \"c\" ", ""], vec!["d"]]);
     }
 }

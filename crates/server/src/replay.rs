@@ -72,12 +72,17 @@ pub(crate) async fn ingest(
     };
     // Forgotten people stay forgotten: their recordings are dropped too
     // (#230, review of v0.3.0).
-    if state
-        .meta
-        .is_forgotten(&project.id, &chunk.distinct_id)
-        .unwrap_or(false)
-    {
-        return StatusCode::OK.into_response();
+    match state.meta.is_forgotten(&project.id, &chunk.distinct_id) {
+        Ok(false) => {}
+        Ok(true) => return StatusCode::OK.into_response(),
+        // Not known: refused, and sent again later, rather than stored.
+        Err(err) => {
+            tracing::error!(%err, "cannot read the forgotten people");
+            return error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "cannot store recording right now",
+            );
+        }
     }
     let root = state.data_dir.clone();
     let res = tokio::task::spawn_blocking(move || {
@@ -195,9 +200,10 @@ async fn list(
         q.get("sort").map(String::as_str),
         q.get("active").map(String::as_str),
     );
-    let pid = project.clone();
+    let (meta, pid) = (state.meta.clone(), project.clone());
     let listed = tokio::task::spawn_blocking(move || {
-        openlens_replay::list_view(&root, &pid, who.as_deref(), view)
+        let ids = who.map(|w| openlens_engine::commands::explore::ids_of(&meta, &pid, &w));
+        openlens_replay::list_view(&root, &pid, ids.as_deref(), view)
     })
     .await;
     match listed {
@@ -214,18 +220,20 @@ async fn list(
     }
 }
 
-/// The recording as `{"session_id", "distinct_id", "started", "events": [...]}`.
+/// One recording, read off the async workers.
 pub(crate) async fn load(
     state: &AppState,
     project: String,
     session: String,
-) -> Result<Option<(openlens_replay::Info, String)>, openlens_replay::Error> {
+) -> Result<Option<openlens_replay::Loaded>, openlens_replay::Error> {
     let root = state.data_dir.clone();
     tokio::task::spawn_blocking(move || openlens_replay::load(&root, &project, &session))
         .await
         .map_err(|e| openlens_replay::Error::Io(std::io::Error::other(e.to_string())))?
 }
 
+/// The recording as `{"session_id", "distinct_id", "started", "events": [...]}`,
+/// with `"truncated": true` when it is too large to be given whole.
 async fn one(
     State(state): State<AppState>,
     Path((project, session)): Path<(String, String)>,
@@ -235,13 +243,16 @@ async fn one(
         return r;
     }
     match load(&state, project, session.clone()).await {
-        Ok(Some((info, events))) => {
-            let head = json!({
+        Ok(Some(openlens_replay::Loaded { info, events, cut })) => {
+            let mut head = json!({
                 "session_id": session,
                 "distinct_id": info.distinct_id,
                 "started": info.started,
-            })
-            .to_string();
+            });
+            if cut {
+                head["truncated"] = json!(true);
+            }
+            let head = head.to_string();
             // Splice the stored events in without re-parsing them.
             let body = format!(
                 "{},\"events\":{events}}}",

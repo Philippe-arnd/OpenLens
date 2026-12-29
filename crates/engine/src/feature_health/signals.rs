@@ -59,7 +59,7 @@ pub(super) fn signals(m: &Measures, checks: &[TargetCheck]) -> Vec<Signal> {
         (Some(_), None) => "new".to_owned(),
         _ => String::new(),
     };
-    let lost = |x: Unread| m.unread.contains(&x);
+    let lost = |x: Unread| m.lost(x);
     let adoption = if lost(Unread::Adoption) {
         unread("Used by")
     } else {

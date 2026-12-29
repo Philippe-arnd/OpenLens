@@ -2,7 +2,7 @@
 //! page and the API routes, both over the engine's `maintenance.*`
 //! commands. Every change is written to the audit log.
 
-use axum::extract::{Form, Path, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post};
@@ -14,6 +14,7 @@ use openlens_engine::commands::{Caller, Command, Error};
 use serde::Deserialize;
 
 use crate::AppState;
+use crate::commands::ZoneQuery;
 use crate::web::html_page;
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -91,17 +92,20 @@ fn window_id(raw: &str) -> Result<i64, Box<Response>> {
     })
 }
 
-/// `GET /api/projects/{id}/maintenance`: `maintenance.list`.
+/// `GET /api/projects/{id}/maintenance[?tz=]`: `maintenance.list`.
 async fn api_list(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(zone): Query<ZoneQuery>,
 ) -> Response {
     let project = match api_open(&state, &headers, &id).await {
         Ok(p) => p,
         Err(r) => return *r,
     };
-    match cmd::List::run(&state, &Caller::default(), ListInput { project }).await {
+    // Like any read: an unknown zone is UTC.
+    let caller = zone.caller().unwrap_or_default();
+    match cmd::List::run(&state, &caller, ListInput { project }).await {
         Ok(v) => Json(serde_json::json!({ "windows": v })).into_response(),
         Err(e) => api_failed(e),
     }
@@ -119,16 +123,21 @@ struct ScheduleBody {
     announce: bool,
 }
 
-/// `POST /api/projects/{id}/maintenance`: `maintenance.schedule`.
+/// `POST /api/projects/{id}/maintenance[?tz=]`: `maintenance.schedule`.
 async fn api_schedule(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(zone): Query<ZoneQuery>,
     Json(b): Json<ScheduleBody>,
 ) -> Response {
     let project = match api_open(&state, &headers, &id).await {
         Ok(p) => p,
         Err(r) => return *r,
+    };
+    let caller = match zone.caller() {
+        Ok(c) => c,
+        Err(e) => return api_failed(e),
     };
     let input = ScheduleInput {
         project: project.clone(),
@@ -140,7 +149,7 @@ async fn api_schedule(
         announce: b.announce,
         by: crate::privacy::actor(&state, &headers),
     };
-    match cmd::Schedule::run(&state, &Caller::default(), input).await {
+    match cmd::Schedule::run(&state, &caller, input).await {
         Ok(w) => {
             audit(&state, &headers, &project, "maintenance.schedule", &w);
             (StatusCode::CREATED, Json(w)).into_response()
@@ -157,12 +166,13 @@ struct ExtendBody {
     minutes: Option<u32>,
 }
 
-/// `POST /api/projects/{id}/maintenance/{window}/extend`:
+/// `POST /api/projects/{id}/maintenance/{window}/extend[?tz=]`:
 /// `maintenance.extend`.
 async fn api_extend(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((id, window)): Path<(String, String)>,
+    Query(zone): Query<ZoneQuery>,
     Json(b): Json<ExtendBody>,
 ) -> Response {
     let project = match api_open(&state, &headers, &id).await {
@@ -173,13 +183,17 @@ async fn api_extend(
         Ok(w) => w,
         Err(r) => return *r,
     };
+    let caller = match zone.caller() {
+        Ok(c) => c,
+        Err(e) => return api_failed(e),
+    };
     let input = ExtendInput {
         project: project.clone(),
         id,
         end: b.end,
         minutes: b.minutes,
     };
-    match cmd::Extend::run(&state, &Caller::default(), input).await {
+    match cmd::Extend::run(&state, &caller, input).await {
         Ok(w) => {
             audit(&state, &headers, &project, "maintenance.extend", &w);
             Json(w).into_response()

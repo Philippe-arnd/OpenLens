@@ -155,6 +155,28 @@ pub(crate) fn host_path(target: &str) -> Option<(String, &str)> {
     Some((host.to_ascii_lowercase(), path))
 }
 
+/// The server a target is on: its host, lowercase, and its port (ntfy.sh
+/// for a topic name); none when no host can be read.
+fn server(target: &str) -> Option<(String, &str)> {
+    let Some(rest) = target.trim().strip_prefix("https://") else {
+        return Some(("ntfy.sh".into(), "443"));
+    };
+    let host = rest.split(['/', '?', '#', '\\']).next().unwrap_or(rest);
+    let host = host.rsplit('@').next().unwrap_or(host);
+    let (host, port) = match host.rsplit_once(':') {
+        Some((h, "")) => (h, "443"),
+        Some((h, p)) if p.bytes().all(|b| b.is_ascii_digit()) => (h, p),
+        _ => (host, "443"),
+    };
+    (!host.is_empty()).then(|| (host.to_ascii_lowercase(), port))
+}
+
+/// Are two targets on the same server? The secrets given for one are only
+/// ever sent there.
+pub(crate) fn same_server(a: &str, b: &str) -> bool {
+    server(a).is_some_and(|s| Some(s) == server(b))
+}
+
 /// The format a target reads as, from public documentation of each
 /// service's webhook address.
 #[must_use]
@@ -378,6 +400,32 @@ mod tests {
             assert_eq!(detect_format(kind, target), want, "{target}");
         }
         assert_eq!(detect_format(NTFY, "ops-alerts"), NTFY_FORMAT);
+    }
+
+    #[test]
+    fn a_server_is_its_host_and_port_and_nothing_else() {
+        let at = char::from(64);
+        let hook = "https://hooks.example.com/a";
+        for same in [
+            "https://hooks.example.com/b?c=d".to_owned(),
+            "https://HOOKS.example.com:443/a".to_owned(),
+            format!("https://user:pw{at}hooks.example.com/a"),
+        ] {
+            assert!(same_server(hook, &same), "{same}");
+        }
+        for other in [
+            "https://hooks.example.org/a".to_owned(),
+            "https://hooks.example.com:8443/a".to_owned(),
+            "https://hooks.example.com.example.org/a".to_owned(),
+            format!("https://hooks.example.com{at}example.org/a"),
+            format!("https://example.org\\{at}hooks.example.com/a"),
+            format!("https://example.org?{at}hooks.example.com/a"),
+            "ops-alerts".to_owned(),
+            "https:///a".to_owned(),
+        ] {
+            assert!(!same_server(hook, &other), "{other}");
+        }
+        assert!(same_server("ops-alerts", "https://ntfy.sh/other"));
     }
 
     #[test]

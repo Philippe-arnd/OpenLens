@@ -99,6 +99,21 @@ impl FeatureMap {
     }
 }
 
+/// The name of an event at `path` (`success`, `steps`, `churn_event`), as
+/// the app sends it.
+pub(crate) fn check_name(path: String, name: &str, v: &mut Vec<Issue>) {
+    if name.trim().is_empty() || name.len() > 200 {
+        v.push(err(path, "event names are 1-200 characters"));
+    } else if name.trim() != name {
+        v.push(err(
+            path,
+            format!(
+                "no space around an event name: events are stored without it, so none would ever be `{name}`"
+            ),
+        ));
+    }
+}
+
 /// The `events` of every feature: names, properties and the bounds.
 pub(crate) fn validate(m: &FeatureMap, v: &mut Vec<Issue>) {
     let success_of: HashMap<&str, &str> = m

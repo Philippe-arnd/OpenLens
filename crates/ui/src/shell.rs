@@ -114,14 +114,9 @@ pub(crate) const NAV: &[NavGroup] = &[
     },
 ];
 
-/// The section and tab index a page title belongs to. The project's own
-/// name is the board's title.
-fn group_of(title: &str, project: &str) -> Option<&'static NavGroup> {
-    let title = if title == project {
-        "Focus board"
-    } else {
-        title
-    };
+/// The section a page title belongs to. Titles only, never the project's
+/// name: a project may be called "Errors" or "Releases".
+fn group_of(title: &str) -> Option<&'static NavGroup> {
     NAV.iter()
         .find(|g| g.tabs.iter().any(|(_, _, titles)| titles.contains(&title)))
 }
@@ -129,7 +124,7 @@ fn group_of(title: &str, project: &str) -> Option<&'static NavGroup> {
 /// The tabs of the current page's section, when it has more than one.
 /// Plain links with `aria-current`, so the keyboard and no-JS just work.
 fn section_tabs(title: &str, p: &ProjectInfo<'_>) -> Markup {
-    let Some(g) = group_of(title, p.name).filter(|g| g.tabs.len() > 1) else {
+    let Some(g) = group_of(title).filter(|g| g.tabs.len() > 1) else {
         return html! {};
     };
     let items: Vec<(String, &str, bool)> = g
@@ -314,7 +309,7 @@ impl Crumbs {
         };
         c.push(("Projects".to_owned(), Some("/projects".to_owned())));
         c.push((p.name.to_owned(), Some(format!("/p/{}", p.id))));
-        if let Some(g) = group_of(title, p.name) {
+        if let Some(g) = group_of(title) {
             if g.label != "Focus board" {
                 let first = format!("/p/{}{}", p.id, g.tabs[0].0);
                 c.push((g.label.to_owned(), (g.tabs.len() > 1).then_some(first)));
@@ -324,7 +319,7 @@ impl Crumbs {
             {
                 c.push((t.1.to_owned(), None));
             }
-        } else if title != p.name {
+        } else {
             c.push((title.to_owned(), None));
         }
         Self(c)
@@ -552,9 +547,7 @@ fn page(
         @if let Some(p) = project { (section_tabs(title, p)) }
         (instance_tabs(title))
     };
-    let current = project
-        .and_then(|p| group_of(title, p.name))
-        .map(|g| g.label);
+    let current = project.and_then(|_| group_of(title)).map(|g| g.label);
     // A project page is always read by someone signed in; the others ask
     // the request (#843: Projects and Portfolio lost the account menu).
     let signed = project.is_some() || viewer_is_signed();

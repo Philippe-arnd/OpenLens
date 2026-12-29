@@ -233,6 +233,44 @@ async fn a_canary_is_not_the_release_drift_reads() {
     );
 }
 
+/// A shop with a page per product has more addresses than one read lists:
+/// the share covered counts them all, and what is counted in part says so.
+#[tokio::test]
+async fn coverage_counts_every_address_of_a_large_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let mut n = 0;
+    let mut rows = Vec::new();
+    for i in 0..2_200 {
+        let who = format!("u{}", i % 40);
+        let path = if i < 100 {
+            "/search".to_owned()
+        } else {
+            format!("/product/{i}")
+        };
+        let s = format!("s-{who}");
+        rows.push(ev(&mut n, &who, &s, "$pageview", &path, 60, "v1"));
+    }
+    w.append(&rows).unwrap();
+    w.flush().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let m = parse(MAP).map.unwrap();
+    let h = openlens_engine::map_health(&q, "p", &m, &Filters::default())
+        .await
+        .unwrap();
+    assert_eq!(h.interactions, 2_200);
+    assert!(
+        (h.coverage - 100.0 / 2_200.0).abs() < 1e-9,
+        "{}",
+        h.coverage
+    );
+    assert!(
+        h.partial.iter().any(|x| x.contains("`coverage`")),
+        "{:?}",
+        h.partial
+    );
+}
+
 #[tokio::test]
 async fn each_release_keeps_the_map_version_it_shipped_with() {
     let (_d, q) = seeded();

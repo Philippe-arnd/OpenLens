@@ -27,6 +27,7 @@ use crate::feature_health::{
     Unread, read,
 };
 use crate::frictions::Filter;
+use crate::maphealth::route_for;
 use crate::session_digest::Kind;
 
 /// The longest key or environment taken, in bytes.
@@ -163,7 +164,7 @@ impl Command for Health {
                 for g in r
                     .groups
                     .iter()
-                    .filter(|g| g.page.as_ref() == Some(&page.path))
+                    .filter(|g| g.page.as_deref().is_some_and(|x| route_for(x) == page.path))
                 {
                     if matches!(g.kind, Kind::Error | Kind::FailedRequest) {
                         page.errors += 1;
@@ -322,7 +323,9 @@ impl Command for Subtraction {
             .await
             .map_err(|e| match e {
                 crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
-                crate::EngineError::Query(_) => Error::Unavailable(e.to_string()),
+                crate::EngineError::Query(_) | crate::EngineError::Unread(_) => {
+                    Error::Unavailable(e.to_string())
+                }
             })
     }
 }

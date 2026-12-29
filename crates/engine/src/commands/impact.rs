@@ -58,7 +58,9 @@ fn files(paths: &[String]) -> Result<Vec<String>, Error> {
 fn unread(e: &crate::EngineError) -> Error {
     match e {
         crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
-        crate::EngineError::Query(_) => Error::Unavailable(e.to_string()),
+        crate::EngineError::Query(_) | crate::EngineError::Unread(_) => {
+            Error::Unavailable(e.to_string())
+        }
     }
 }
 

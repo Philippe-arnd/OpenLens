@@ -42,7 +42,7 @@ pub const MAX_LATEST: usize = 200;
 pub const GROUP_LATEST: usize = 5;
 /// Most feedbacks and texts read over a period, the newest: feedback is
 /// rare, and a period with more says so ([`FeedbackReport::capped`]).
-pub const MAX_ROWS: usize = 10_000;
+pub const MAX_ROWS: usize = crate::whole::ROWS;
 
 /// How a text's feature was found (#1126).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -325,11 +325,13 @@ pub async fn read_items(
 ) -> Result<(Vec<FeedbackItem>, bool)> {
     let q = &q.with_params(&f.params()?);
     let src = crate::source(map);
-    let mut rows = q.sql(project, &rows_sql(&src, f, days)?).await?.rows;
-    let capped = rows.len() > MAX_ROWS;
-    rows.truncate(MAX_ROWS);
-    let items = rows
+    let r = q.sql(project, &rows_sql(&src, f, days)?).await?;
+    // The engine itself returns MAX_ROWS rows at most, and says so.
+    let capped = crate::whole::cut(&r);
+    let items = r
+        .rows
         .iter()
+        .take(MAX_ROWS)
         .map(|r| item(map, r))
         .filter(|i| !(i.source == Source::MoodCheck && i.text.trim().is_empty()))
         .collect();
@@ -466,6 +468,7 @@ pub async fn feedback_week(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     fn map() -> FeatureMap {
@@ -523,5 +526,26 @@ mod tests {
         count(&mut by, &mut unrated, None);
         assert_eq!(by[3], (4, 1));
         assert_eq!(unrated, 2);
+    }
+
+    /// The rows the engine left out are said: the page shows part of the
+    /// feedbacks, and the themes wait.
+    #[tokio::test]
+    async fn a_period_with_more_than_the_engine_returns_says_so() {
+        use crate::whole::tests::{engine, event};
+        let all: Vec<_> = (0..4)
+            .map(|i| {
+                let mut e = event(&format!("u{i}"), &format!("s{i}"), FEEDBACK);
+                e.properties = r#"{"$rating":4,"$text":"fine"}"#.into();
+                e
+            })
+            .collect();
+        for (max_rows, read, cut) in [(100, 4, false), (3, 3, true)] {
+            let (_dir, q) = engine(&all, max_rows);
+            let (items, capped) = read_items(&q, "p", None, &Filters::default(), 30)
+                .await
+                .unwrap();
+            assert_eq!((items.len(), capped), (read, cut));
+        }
     }
 }

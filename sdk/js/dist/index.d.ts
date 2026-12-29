@@ -99,7 +99,9 @@ export declare function identify(id: string, dims?: Dimensions): void;
 /** Forget the user (call on logout). A no-op while nobody is identified, so
  * calling it on every logged-out page load does not mint a new visitor. */
 export declare function reset(): void;
-/** Grant or withdraw consent at runtime. */
+/** Grant or withdraw consent at runtime. An answer given before `init` is
+ * kept for it. Yes starts what waited for it; no also removes what the SDK
+ * kept in the browser. */
 export declare function setConsent(granted: boolean): void;
 /** Send queued events now. */
 export declare function flush(beacon?: boolean): void;

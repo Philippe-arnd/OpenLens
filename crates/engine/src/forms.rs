@@ -1,7 +1,14 @@
 //! Form analytics (#232): which field makes people give up. From `$field`
 //! (a field left, with time spent and whether it changed) and `$submit`
-//! events, per form and session: starts, submits, abandonment, time to
-//! fill, the last field before giving up, and fields people come back to.
+//! events, per form: starts, submits, abandonment, time to fill, the last
+//! field before giving up, and fields people come back to.
+//!
+//! Everything is counted per fill (D-279): sending the form ends one, and
+//! the next field entered starts another, in the same session or not. A
+//! field left after the form was sent, but entered before (sent with the
+//! Enter key), belongs to the fill that was sent. A form refused by the
+//! server and sent again is two fills: `$submit` does not say which of
+//! them was accepted.
 //!
 //! Above the daily budget the SDK sends `$field` from a sample of sessions
 //! only (#702, D-107), each with the rate as `$sample`: a session counts
@@ -16,18 +23,20 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use crate::whole::{ASK, whole};
-use crate::{Filters, Result, SAMPLE_WEIGHT, source, text};
+use crate::{Filters, Result, SAMPLE_WEIGHT, float, int, source, text};
 
 /// One field of a form.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct FieldStats {
     /// Name (or label).
     pub name: String,
-    /// Sessions that touched it.
+    /// Fills that touched it. The name is from when a session counted
+    /// once, whatever it filled.
     pub sessions: i64,
-    /// Abandoned sessions where it was the last field touched.
+    /// Abandoned fills where it was the last field touched.
     pub last_before_leaving: i64,
-    /// Sessions that came back to it after leaving it (a correction).
+    /// Fills that came back to it after another field (a correction), each
+    /// counted once.
     pub revisited: i64,
     /// Median time spent in it (ms).
     pub median_ms: i64,
@@ -40,11 +49,11 @@ pub struct FormStats {
     pub form: String,
     /// Page it was seen on most.
     pub path: String,
-    /// Sessions that started filling it.
+    /// Fills started.
     pub starts: i64,
-    /// Of them, submitted it.
+    /// Of them, submitted.
     pub submits: i64,
-    /// Median time to fill, for submitted sessions (seconds).
+    /// Median time to fill, for submitted fills (seconds).
     pub median_secs: f64,
     /// Fields, the most abandoned first.
     pub fields: Vec<FieldStats>,
@@ -82,6 +91,8 @@ pub struct Step {
     pub field: Option<String>,
     /// Time in the field (ms).
     pub ms: i64,
+    /// When it was left, or the form submitted (ms since the epoch).
+    pub at: i64,
     /// Page.
     pub path: String,
     /// Sessions this step stands for: `1 / $sample` of a sampled `$field`,
@@ -102,9 +113,9 @@ type Acc = (
 #[must_use]
 pub fn fold(steps: &[Step]) -> Vec<FormStats> {
     #[derive(Default)]
-    struct Visit {
+    struct Fill {
         fields: Vec<(String, i64)>,
-        submitted: bool,
+        submitted: Option<i64>,
         path: String,
         weight: f64,
     }
@@ -115,28 +126,40 @@ pub fn fold(steps: &[Step]) -> Vec<FormStats> {
         submits: f64,
         fields: HashMap<String, [f64; 3]>,
     }
-    let mut visits: BTreeMap<(String, String), Visit> = BTreeMap::new();
+    let mut fills: BTreeMap<(String, String), Vec<Fill>> = BTreeMap::new();
     for s in steps {
-        let v = visits
+        let list = fills
             .entry((s.form.clone(), s.session.clone()))
             .or_default();
-        if v.path.is_empty() {
-            v.path.clone_from(&s.path);
+        // The first fill not submitted yet or, for a field, submitted since
+        // the field was entered; none: another one starts.
+        let entered = s.at - s.ms;
+        let i = list.partition_point(|x| {
+            x.submitted
+                .is_some_and(|at| s.field.is_none() || at < entered)
+        });
+        if i == list.len() {
+            list.push(Fill::default());
+        }
+        let x = &mut list[i];
+        if x.path.is_empty() {
+            x.path.clone_from(&s.path);
         }
         match &s.field {
             Some(f) => {
-                v.fields.push((f.clone(), s.ms));
-                v.weight = v.weight.max(s.weight.max(1.0));
+                x.fields.push((f.clone(), s.ms));
+                x.weight = x.weight.max(s.weight.max(1.0));
             }
-            None => v.submitted = true,
+            None => x.submitted = Some(s.at),
         }
     }
     let mut counts: HashMap<String, Counts> = HashMap::new();
     let mut forms: BTreeMap<String, Acc> = BTreeMap::new();
-    for ((form, session), v) in visits {
-        if v.fields.is_empty() {
-            continue;
-        }
+    let each = fills
+        .iter()
+        .flat_map(|(key, list)| list.iter().map(move |v| (key, v)))
+        .filter(|(_, v)| !v.fields.is_empty());
+    for ((form, session), v) in each {
         let e = forms.entry(form.clone()).or_insert_with(|| {
             (
                 FormStats {
@@ -152,13 +175,15 @@ pub fn fold(steps: &[Step]) -> Vec<FormStats> {
         let c = counts.entry(form.clone()).or_default();
         c.starts += w;
         *e.3.entry(v.path.clone()).or_default() += 1;
-        if v.submitted {
+        if v.submitted.is_some() {
             c.submits += w;
             e.2.push(v.fields.iter().map(|f| f.1).sum());
         } else if e.0.abandoned_session.is_none() {
             e.0.abandoned_session = Some(session.clone());
         }
-        let mut seen: HashMap<&str, usize> = HashMap::new();
+        // Where each field was last touched, and whether this fill already
+        // came back to it.
+        let mut seen: HashMap<&str, (usize, bool)> = HashMap::new();
         for (i, (f, ms)) in v.fields.iter().enumerate() {
             let fs = e.1.entry(f.clone()).or_insert_with(|| {
                 (
@@ -171,15 +196,21 @@ pub fn fold(steps: &[Step]) -> Vec<FormStats> {
             });
             fs.1.push(*ms);
             let fc = c.fields.entry(f.clone()).or_default();
-            match seen.get(f.as_str()) {
+            let back = match seen.get(f.as_str()) {
                 // Back to a field after another one: a correction.
-                Some(prev) if *prev + 1 < i => fc[2] += w,
-                Some(_) => {}
-                None => fc[0] += w,
-            }
-            seen.insert(f.as_str(), i);
+                Some((prev, false)) if *prev + 1 < i => {
+                    fc[2] += w;
+                    true
+                }
+                Some((_, back)) => *back,
+                None => {
+                    fc[0] += w;
+                    false
+                }
+            };
+            seen.insert(f.as_str(), (i, back));
         }
-        if !v.submitted
+        if v.submitted.is_none()
             && let Some((last, _)) = v.fields.last()
         {
             c.fields.entry(last.clone()).or_default()[1] += w;
@@ -222,6 +253,9 @@ pub fn fold(steps: &[Step]) -> Vec<FormStats> {
     out
 }
 
+/// The longest time in a field the SDK sends (ms).
+const MAX_MS: i64 = 3_600_000;
+
 /// Forms of the last 30 days; past what one read returns, on part of the
 /// sessions, whole ([`FormStats::partial`]).
 pub async fn forms(
@@ -237,8 +271,8 @@ pub async fn forms(
         "coalesce(regexp_match(properties, '\"\\$form\":\"([^\"]{1,100})\"')[1], path, '(page)')";
     let sql = format!(
         "SELECT session_id, {form} AS form, regexp_match(properties, '\"\\$field\":\"([^\"]{{1,60}})\"')[1] AS field, \
-         CAST(regexp_match(properties, '\"\\$ms\":([0-9]+)')[1] AS BIGINT) AS ms, event, coalesce(path, '') AS path, \
-         {SAMPLE_WEIGHT} AS w \
+         TRY_CAST(regexp_match(properties, '\"\\$ms\":([0-9]+)')[1] AS BIGINT) AS ms, event, coalesce(path, '') AS path, \
+         date_part('epoch', timestamp) AS left_at, {SAMPLE_WEIGHT} AS w \
          FROM {src} WHERE {w} AND event IN ('$field', '$submit') AND session_id IS NOT NULL \
          ORDER BY session_id, timestamp LIMIT {ASK}"
     );
@@ -256,7 +290,8 @@ pub async fn forms(
                 session: text(r, "session_id")?,
                 form: text(r, "form")?,
                 field,
-                ms: r.get("ms").and_then(serde_json::Value::as_i64).unwrap_or(0),
+                ms: int(r, "ms").min(MAX_MS),
+                at: (float(r, "left_at") * 1000.0).round() as i64,
                 path: text(r, "path").unwrap_or_default(),
                 weight: r
                     .get("w")
@@ -282,6 +317,7 @@ mod tests {
             form: "signup".into(),
             field: field.map(Into::into),
             ms,
+            at: 0,
             path: "/signup".into(),
             weight: 1.0,
         }
@@ -319,6 +355,68 @@ mod tests {
         assert!((f.median_secs - 3.0).abs() < 1e-9);
         assert_eq!(f.path, "/signup");
         assert!(f.abandoned_session.is_some());
+    }
+
+    /// Steps of one session, each `(field, ms in it, second it ended)`.
+    fn day(steps: &[(Option<&str>, i64, i64)]) -> FormStats {
+        let steps: Vec<Step> = steps
+            .iter()
+            .map(|(field, ms, at)| Step {
+                at: at * 1000,
+                ..st("clerk", *field, *ms)
+            })
+            .collect();
+        fold(&steps).remove(0)
+    }
+
+    /// A form filled again and again in one session: each fill has its own
+    /// time and its own end, and filling it again is no correction.
+    #[test]
+    fn a_form_filled_twice_in_a_session_is_two_fills() {
+        let f = day(&[
+            (Some("label"), 10_000, 10),
+            (Some("amount"), 30_000, 40),
+            (None, 0, 41),
+            (Some("label"), 10_000, 60),
+            (Some("amount"), 30_000, 90),
+            (None, 0, 91),
+            (Some("label"), 5_000, 100),
+        ]);
+        assert_eq!((f.starts, f.submits), (3, 2));
+        assert!((f.median_secs - 40.0).abs() < 1e-9, "{f:?}");
+        let label = f.fields.iter().find(|x| x.name == "label").unwrap();
+        assert_eq!((label.sessions, label.last_before_leaving), (3, 1));
+        assert!(f.fields.iter().all(|x| x.revisited == 0), "{f:?}");
+    }
+
+    /// Sent with the Enter key, the field is left after the form is sent:
+    /// it ends that fill and starts none.
+    #[test]
+    fn a_field_left_after_the_form_was_sent_starts_no_fill() {
+        let one = day(&[(None, 0, 5), (Some("email"), 9_000, 9)]);
+        assert_eq!((one.starts, one.submits), (1, 1), "{one:?}");
+        // Sent twice in a row, then the field is left.
+        let twice = day(&[
+            (Some("email"), 2_000, 3),
+            (None, 0, 8),
+            (None, 0, 9),
+            (Some("password"), 7_000, 11),
+        ]);
+        assert_eq!((twice.starts, twice.submits), (1, 1), "{twice:?}");
+        assert!((twice.median_secs - 9.0).abs() < 1e-9);
+    }
+
+    /// Someone who goes back and forth between two fields hesitates once.
+    #[test]
+    fn a_fill_counts_once_among_those_that_came_back() {
+        let back_and_forth = ["email", "phone", "email", "phone", "email"];
+        let steps: Vec<_> = (1..)
+            .zip(back_and_forth)
+            .map(|(at, f)| (Some(f), 500, at))
+            .collect();
+        for x in day(&steps).fields {
+            assert_eq!((x.sessions, x.revisited), (1, 1), "{x:?}");
+        }
     }
 
     /// `$field` sent from a sample of sessions (#702): counts are scaled

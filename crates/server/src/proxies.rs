@@ -3,7 +3,7 @@
 //!
 //! Loopback is always a proxy. Beyond it, `OPENLENS_TRUSTED_PROXIES`
 //! (addresses or CIDR ranges, comma-separated) lists the others; when it
-//! is unset, the networks this host is directly attached to stand in: a
+//! is unset or empty, the networks this host is directly attached to stand in: a
 //! reverse proxy on the same Docker or Compose network (Coolify's Traefik,
 //! a sidecar) is trusted, any other private address is not.
 
@@ -124,9 +124,9 @@ fn attached() -> Vec<Net> {
 fn trusted_nets() -> &'static [Net] {
     static NETS: OnceLock<Vec<Net>> = OnceLock::new();
     NETS.get_or_init(|| {
-        let (nets, from) = match std::env::var("OPENLENS_TRUSTED_PROXIES") {
-            Ok(v) => (listed(&v), "OPENLENS_TRUSTED_PROXIES"),
-            Err(_) => (attached(), "the networks this host is attached to"),
+        let (nets, from) = match crate::env_var("OPENLENS_TRUSTED_PROXIES") {
+            Some(v) => (listed(&v), "OPENLENS_TRUSTED_PROXIES"),
+            None => (attached(), "the networks this host is attached to"),
         };
         let shown: Vec<String> = nets
             .iter()

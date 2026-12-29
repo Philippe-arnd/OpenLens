@@ -236,3 +236,186 @@ async fn an_instance_channel_routed_to_other_projects_does_not_serve_this_one() 
         Err(Error::Invalid(_))
     ));
 }
+
+#[tokio::test]
+async fn a_target_on_another_server_never_takes_the_stored_key_and_headers() {
+    let (h, p) = TestHost::new();
+    let header = || ch::Header {
+        name: "Authorization".into(),
+        value: "Bearer the-stored-one".into(),
+    };
+    let input = AddInput {
+        project: Some(p.id.clone()),
+        target: "https://hooks.example.com/a".into(),
+        key: Some("the-stored-signing-key".into()),
+        headers: Some(vec![header()]),
+        ..AddInput::default()
+    };
+    let c = ch::Add::run(&h, &Caller::default(), input).await.unwrap();
+    let to = |target: &str| ch::UpdateInput {
+        project: Some(p.id.clone()),
+        id: c.id,
+        target: Some(target.into()),
+        ..ch::UpdateInput::default()
+    };
+    let stored = || h.meta().alert_channel(c.id).unwrap().unwrap();
+
+    let moved = ch::Update::run(&h, &Caller::default(), to("https://hooks.example.com/b"))
+        .await
+        .unwrap();
+    assert!(
+        moved.delivery.key_set && moved.delivery.headers.len() == 1,
+        "another path of the same server keeps them"
+    );
+
+    let elsewhere = "https://hooks.example.org/a";
+    let before = stored();
+    let only_the_key = ch::UpdateInput {
+        key: Some("a-new-signing-key".into()),
+        ..to(elsewhere)
+    };
+    let only_the_headers = ch::UpdateInput {
+        headers: Some(Vec::new()),
+        ..to(elsewhere)
+    };
+    for refused in [to(elsewhere), only_the_key, only_the_headers] {
+        let got = ch::Update::run(&h, &Caller::default(), refused).await;
+        assert!(matches!(got, Err(Error::Invalid(_))), "{got:?}");
+        assert_eq!(stored(), before, "nothing is stored");
+    }
+
+    let given_again = ch::UpdateInput {
+        key: Some(String::new()),
+        headers: Some(vec![header()]),
+        ..to(elsewhere)
+    };
+    let c = ch::Update::run(&h, &Caller::default(), given_again)
+        .await
+        .unwrap();
+    assert!(!c.delivery.key_set && c.delivery.headers.len() == 1);
+    assert_eq!(stored().target, elsewhere);
+}
+
+#[tokio::test]
+async fn a_limited_caller_sees_an_instance_channel_without_the_other_projects() {
+    let (h, shop) = TestHost::new();
+    let blog = h.meta().create_project("blog", None).unwrap();
+    let instance = |target: &str, projects: Vec<String>| AddInput {
+        target: target.into(),
+        routing: Some(ch::Routing {
+            projects,
+            ..ch::Routing::default()
+        }),
+        ..AddInput::default()
+    };
+    let everyone = Caller::default();
+    let both = instance(
+        "https://hooks.example.com/both",
+        vec![shop.id.clone(), blog.id.clone()],
+    );
+    let both = ch::Add::run(&h, &everyone, both).await.unwrap().id;
+    let theirs = instance("https://hooks.example.com/blog", vec![blog.id.clone()]);
+    let theirs = ch::Add::run(&h, &everyone, theirs).await.unwrap().id;
+    let failed = ch::Attempt {
+        status: Some(503),
+        error: Some("HTTP 503".into()),
+        ..ch::Attempt::default()
+    };
+    for (project, rule) in [(&shop.id, "down"), (&blog.id, "rule:checkout")] {
+        let msg = ch::Message {
+            project: project.clone(),
+            rule: rule.into(),
+            ..ch::Message::default()
+        };
+        ch::record(h.meta(), both, &msg, 1, &failed);
+    }
+
+    let limited = Caller {
+        projects: Some(vec![shop.id.clone()]),
+        ..Caller::default()
+    };
+    for project in [Some(shop.id.clone()), None] {
+        let l = ch::List::run(&h, &limited, ListInput { project })
+            .await
+            .unwrap();
+        assert!(l.channels.iter().all(|c| c.id != theirs));
+        let c = l.channels.iter().find(|c| c.id == both).unwrap();
+        assert_eq!(c.delivery.routing.projects, std::slice::from_ref(&shop.id));
+        assert_eq!(c.log.len(), 1);
+        assert_eq!(c.log[0].project, shop.id);
+        assert_eq!(
+            c.failed_in_a_row, 2,
+            "how the channel itself does is still said"
+        );
+        let shown = serde_json::to_string(&l).unwrap();
+        assert!(
+            !shown.contains(&blog.id) && !shown.contains("checkout"),
+            "{shown}"
+        );
+    }
+    let all = listed(&h, &shop.id).await;
+    assert!(all.channels.iter().any(|c| c.id == theirs && !c.active));
+    let c = all.channels.iter().find(|c| c.id == both).unwrap();
+    assert_eq!(c.log.len(), 2, "who may see every project sees every line");
+}
+
+#[tokio::test]
+async fn a_project_tests_only_the_instance_channels_that_serve_it() {
+    let (h, shop) = TestHost::new();
+    let blog = h.meta().create_project("blog", None).unwrap();
+    let input = AddInput {
+        target: "https://hooks.example.com/blog".into(),
+        routing: Some(ch::Routing {
+            projects: vec![blog.id.clone()],
+            ..ch::Routing::default()
+        }),
+        ..AddInput::default()
+    };
+    let id = ch::Add::run(&h, &Caller::default(), input)
+        .await
+        .unwrap()
+        .id;
+    let test = |project: &str| ChannelInput {
+        project: Some(project.to_owned()),
+        id,
+    };
+    let refused = ch::Test::run(&h, &Caller::default(), test(&shop.id)).await;
+    assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+    assert!(
+        ch::Test::run(&h, &Caller::default(), test(&blog.id))
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn a_notice_that_nothing_ends_pages_no_incident_tool() {
+    let (h, p) = TestHost::new();
+    for target in ["https://api.opsgenie.com", "https://events.pagerduty.com"] {
+        let input = AddInput {
+            project: Some(p.id.clone()),
+            target: target.into(),
+            key: Some("the-key-of-the-tool".into()),
+            ..AddInput::default()
+        };
+        ch::Add::run(&h, &Caller::default(), input).await.unwrap();
+    }
+    let phone = add(&h, Some(&p.id), "ops-phone").await.unwrap();
+    let to = |rule: &str, resolved: bool| {
+        let msg = ch::Message {
+            project: p.id.clone(),
+            rule: rule.into(),
+            resolved,
+            ..ch::Message::default()
+        };
+        ch::routing::routed(h.meta(), &msg)
+    };
+    for notice in ["maintenance", "announcement", "order:1"] {
+        let ids: Vec<i64> = to(notice, false).iter().map(|c| c.id).collect();
+        assert_eq!(ids, [phone.id], "{notice}");
+        assert_eq!(to(notice, true).len(), 3, "{notice}: its end closes");
+    }
+    for alert in ["down", "cert", "rule:silence", "job:nightly:missed", "test"] {
+        assert_eq!(to(alert, false).len(), 3, "{alert}");
+    }
+}

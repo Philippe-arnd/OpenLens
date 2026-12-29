@@ -30,7 +30,7 @@ fn oops(msg: &str) -> Response {
 
 /// The page shown when a setting cannot be read: it would look unset, and
 /// saving the form would then clear it.
-fn unread(err: &openlens_meta::MetaError) -> Response {
+fn unread(err: &impl std::fmt::Display) -> Response {
     html_page(
         StatusCode::SERVICE_UNAVAILABLE,
         openlens_ui::message("The settings could not be read now", &err.to_string()),
@@ -291,7 +291,7 @@ async fn page_at(
         None,
     )
     .await
-    .map(|b| b.releases.into_iter().map(|r| r.release).collect())
+    .map(|b| b.newest_releases.into_iter().map(|r| r.release).collect())
     .unwrap_or_default();
     let yesterday = {
         let now = chrono::Utc::now() - chrono::Duration::days(1);
@@ -319,7 +319,10 @@ async fn page_at(
     };
     let env_tab = tab == openlens_ui::SettingsTab::Environments;
     let (environments, allow) = if env_tab {
-        let pe = crate::environments::current(&state, &p.id);
+        let pe = match crate::environments::read(&state, &p.id) {
+            Ok(pe) => pe,
+            Err(e) => return unread(&e),
+        };
         if !pe.seeded {
             crate::environments::spawn_seed(&state, &p.id);
         }
@@ -365,9 +368,10 @@ async fn page_at(
     } else {
         None
     };
-    let a = alerts::GetSettings::run(&state, &Caller::default(), project_input(&p.id))
-        .await
-        .unwrap_or_default();
+    let a = match alerts::GetSettings::run(&state, &Caller::default(), project_input(&p.id)).await {
+        Ok(a) => a,
+        Err(e) => return unread(&e),
+    };
     let channels = if tab == openlens_ui::SettingsTab::Alerts {
         // `?confirm=remove&item=<id>`: a channel's removal dialog (#681).
         let pending = openlens_ui::Pending::parse(nq.confirm.as_deref(), nq.item.as_deref());
@@ -619,13 +623,7 @@ pub(crate) async fn delete(
     }
     let st = state.clone();
     let pid = id.clone();
-    match tokio::task::spawn_blocking(move || {
-        let r = crate::purge::purge_project(&st, &pid);
-        crate::icon::forget(&st, &pid);
-        r
-    })
-    .await
-    {
+    match tokio::task::spawn_blocking(move || crate::purge::purge_project(&st, &pid)).await {
         Ok(Ok(_)) => {
             crate::privacy::audit(&state, &headers, Some(&id), "project.delete", "");
             Redirect::to("/projects").into_response()
@@ -669,10 +667,10 @@ pub(crate) struct NewForm {
     name: String,
 }
 
-/// `POST /projects`: a new project (admins and App maintainers, whose
-/// new project joins theirs, #860, D-134), then its settings page. The
-/// UI uses *Connect an app* (#857); this form stays for older pages. A
-/// `timezone` field (an older form) is ignored (D-137).
+/// `POST /projects`: a new project (admins and App maintainers; it joins
+/// the projects of a creator who sees only some, #860, D-134), then its
+/// settings page. The UI uses *Connect an app* (#857); this form stays
+/// for older pages. A `timezone` field (an older form) is ignored (D-137).
 pub(crate) async fn create(
     crate::access::Signed(viewer): crate::access::Signed,
     State(state): State<AppState>,
@@ -688,7 +686,7 @@ pub(crate) async fn create(
             ),
         );
     }
-    let maintainer = viewer.maintainer.then(|| viewer.id.clone());
+    let creator = viewer.id.clone();
     let name = f.name.trim().to_owned();
     if name.is_empty() || name.chars().count() > 80 {
         return oops("The name must be 1-80 characters.");
@@ -696,9 +694,8 @@ pub(crate) async fn create(
     let meta = state.meta.clone();
     match tokio::task::spawn_blocking(move || {
         let p = meta.create_project(&name, None)?;
-        if let Some(m) = maintainer {
-            meta.grant_project_to_user(&m, &p.id)?;
-        }
+        // It joins the projects of whoever has a list, an admin's too.
+        meta.grant_project_to_user(&creator, &p.id)?;
         Ok::<_, openlens_meta::MetaError>(p.id)
     })
     .await
@@ -906,6 +903,7 @@ pub(crate) async fn uptime(
                 state: w.state.to_owned(),
                 components: w.components.join(", "),
                 text: w.text,
+                announced: w.announced,
             })
             .collect(),
         admin: crate::auth::viewer(&state, &headers).is_some_and(|v| v.admin),

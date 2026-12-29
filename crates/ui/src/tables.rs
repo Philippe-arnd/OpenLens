@@ -356,6 +356,7 @@ mod tests {
     fn ev(ts: &str, event: &str) -> EventRow {
         EventRow {
             timestamp: ts.into(),
+            uuid: "e1".into(),
             event: event.into(),
             distinct_id: "u1".into(),
             role: None,
@@ -401,6 +402,19 @@ mod tests {
                 && html.contains("href=\"/p/d/features/billing\"")
         );
         assert!(html.contains("class=\"path\""));
+    }
+
+    /// An id with a slash, `?` or `#` stays one segment of its link, so it
+    /// opens its own page and not another address.
+    #[test]
+    fn an_id_with_a_slash_stays_in_its_segment() {
+        let html = user_cell("d", "tenant/42?a#b").into_string();
+        assert!(
+            html.contains("href=\"/p/d/people/tenant%2F42%3Fa%23b\""),
+            "{html}"
+        );
+        let html = feature_cell("d", Some("a/b")).into_string();
+        assert!(html.contains("href=\"/p/d/features/a%2Fb\""), "{html}");
     }
 
     /// A session id or a time with a space, `&` or `#` stays one value in

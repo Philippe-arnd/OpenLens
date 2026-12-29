@@ -135,15 +135,37 @@ impl Meta {
         })
     }
 
-    /// A project's audit entries since `since` (Unix seconds), oldest first.
+    /// A project's audit entries since `since` (Unix seconds), oldest first:
+    /// the newest 1000.
     pub fn project_audit(&self, project: &str, since: i64) -> Result<Vec<AuditEntry>> {
+        self.project_audit_of(project, since, &[])
+    }
+
+    /// [`Self::project_audit`], only the entries of these actions (none
+    /// given: every action), so that the others never push them out.
+    pub fn project_audit_of(
+        &self,
+        project: &str,
+        since: i64,
+        actions: &[&str],
+    ) -> Result<Vec<AuditEntry>> {
+        // Action names are our own words, without a comma.
+        let only = if actions.is_empty() {
+            String::new()
+        } else {
+            format!(",{},", actions.join(","))
+        };
         self.read(|c| {
             let mut st = c.prepare(
-                "SELECT at, actor, project, action, detail FROM audit WHERE project = ?1 AND at >= ?2 ORDER BY id LIMIT 1000",
+                "SELECT at, actor, project, action, detail FROM audit WHERE project = ?1 AND at >= ?2 \
+                 AND (?3 = '' OR instr(?3, ',' || action || ',') > 0) ORDER BY id DESC LIMIT 1000",
             )?;
-            let rows = st
-                .query_map(params![project, since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+            let mut rows = st
+                .query_map(params![project, since, only], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows.reverse();
             Ok(rows)
         })
     }

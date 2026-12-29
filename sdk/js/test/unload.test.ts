@@ -72,6 +72,25 @@ test("parked requests stay under the cap, oldest first out, and expire", () => {
   assert.equal(takeParked(store, PARK_TTL_MS + 1).length, 0);
 });
 
+test("a recording never takes the place of the events", () => {
+  const store = memStore();
+  const events = { url: "https://h/capture?key=pk", body: "e".repeat(PARK_CAP / 4), at: 1000 };
+  const chunk = (n: number, size: number) => ({ url: "https://h/r?key=pk", body: String(n).repeat(size), at: 1000 + n });
+  park(store, events);
+  park(store, chunk(0, 10));
+  // Larger than the whole room: refused, and nothing else is lost for it.
+  park(store, chunk(1, PARK_CAP + 1));
+  assert.equal((JSON.parse(store.getItem("openlens_unsent") ?? "[]") as unknown[]).length, 2);
+  // The chunks of an outage: the oldest go, the events stay.
+  for (let i = 2; i < 8; i++) park(store, chunk(i, PARK_CAP / 4));
+  const kept = takeParked(store, 2000);
+  assert.equal(kept[0]?.body, events.body);
+  assert.deepEqual(kept.slice(1).map((p) => p.body[0]), ["5", "6", "7"]);
+  // Without a recording, the oldest events make room as before.
+  for (let i = 0; i < 5; i++) park(store, { ...events, at: 1000 + i });
+  assert.deepEqual(takeParked(store, 2000).map((p) => p.at), [1001, 1002, 1003, 1004]);
+});
+
 test("sizes are counted in bytes, not characters", () => {
   assert.ok(bytes("é") > "é".length);
   assert.equal(takeParked({ getItem: () => "not json", setItem: () => {}, removeItem: () => {} }, 0).length, 0);

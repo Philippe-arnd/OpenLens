@@ -11,6 +11,7 @@
 //! content).
 
 use crate::*;
+use openlens_engine::BoardBlock;
 
 /// How a number moved.
 pub(crate) struct Delta {
@@ -187,17 +188,16 @@ fn none_yet() -> Markup {
     html! { "—" }
 }
 
-/// The previous release's row of the releases table, against the
-/// window's release (or the release filter): the Value tile's
-/// comparison, the unit the verdict and the Releases page use.
-fn previous_release<'a>(b: &'a Board, f: &Filters) -> Option<&'a openlens_engine::ReleaseRow> {
-    let current = b
-        .window
-        .as_ref()
-        .and_then(|w| w.release.as_deref())
-        .or(f.release.as_deref())?;
-    let at = b.releases.iter().position(|r| r.release == current)?;
-    b.releases.get(at + 1).filter(|r| r.sessions > 0)
+/// A tile whose block could not be read (D-269): the note at the top of the
+/// board says why.
+fn unread_tile() -> Kpi {
+    Kpi {
+        value: none_yet(),
+        sub: "could not be read now".to_owned(),
+        moved: None,
+        graded: None,
+        more: None,
+    }
 }
 
 /// The Reach line under the active users: known users, the role split
@@ -229,6 +229,9 @@ fn reach_sub(b: &Board, f: &Filters, period: &str) -> String {
 /// answered 5xx over the same window, or that there is none to read;
 /// nothing when the board did not read them.
 fn server_line(b: &Board) -> Option<String> {
+    if b.is_unread(BoardBlock::Server) {
+        return Some("The server requests could not be read now".to_owned());
+    }
     let s = b.server.as_ref()?;
     Some(match s.error_rate() {
         Some(r) => format!("{} of server requests answered 5xx", pct(r)),
@@ -350,8 +353,7 @@ pub(super) fn outcomes(
         },
     };
     // Value (D-165): task completion, else the share of sessions with a
-    // completed task, against the previous release, else the window
-    // before. A share moves in points.
+    // completed task, against the window before. A share moves in points.
     let v = now.value;
     let value = match v.rate {
         _ if now.count == 0 => Kpi {
@@ -374,34 +376,18 @@ pub(super) fn outcomes(
             more: None,
         },
         Some(rate) => {
-            let vs = match previous_release(b, f) {
-                Some(r) => r
-                    .value
-                    .rate
-                    .filter(|_| r.value.completion == v.completion)
-                    .and_then(|then| {
-                        Some((
-                            share_delta(
-                                (v.completed, v.started),
-                                (r.value.completed, r.value.started),
-                                true,
-                            )?,
-                            format!("{}: {}", r.release, pct(then)),
-                        ))
-                    }),
-                None => compared.and_then(|p| {
-                    let then = p.previous.sessions.value;
-                    if then.completion != v.completion {
-                        return None;
-                    }
-                    let d = share_delta(
-                        (v.completed, v.started),
-                        (then.completed, then.started),
-                        true,
-                    )?;
-                    Some((d, against.clone()?))
-                }),
-            };
+            let vs = compared.and_then(|p| {
+                let then = p.previous.sessions.value;
+                if then.completion != v.completion {
+                    return None;
+                }
+                let d = share_delta(
+                    (v.completed, v.started),
+                    (then.completed, then.started),
+                    true,
+                )?;
+                Some((d, against.clone()?))
+            });
             let sub = if v.completion {
                 format!(
                     "{} of {} started tasks completed, {}",
@@ -446,6 +432,7 @@ pub(super) fn outcomes(
                 more: None,
             }
         }
+        None if b.is_unread(BoardBlock::Churn) => unread_tile(),
         None => Kpi {
             value: none_yet(),
             sub: format!(
@@ -486,6 +473,7 @@ pub(super) fn outcomes(
             graded: Some((v.rating.clone(), format!("good ≤ {} s", good / 1000.0))),
             more: None,
         },
+        None if b.is_unread(BoardBlock::Vitals) => unread_tile(),
         None => Kpi {
             value: none_yet(),
             sub: "no measurement in the last 7 days: they arrive when visitors leave a page"
@@ -495,7 +483,9 @@ pub(super) fn outcomes(
             more: None,
         },
     };
-    // Revenue: a sixth tile only when there is revenue.
+    // Revenue: a sixth tile only when there is revenue, or when nobody can
+    // say that there is none.
+    let beside = super::unread_beside(b);
     let money_tile = revenue.and_then(|r| {
         let m = r.totals.first()?;
         let mut sub = format!(
@@ -561,10 +551,14 @@ pub(super) fn outcomes(
                 (kpi_to(&detail_url(pid, "/audience", f), "Active users", reach, tile_curve(b, |d| Some(d.users as f64))))
                 (kpi_to(&detail_url(pid, "/features", f), if v.completion { "Task completion" } else { "Sessions with a completed task" }, value, tile_curve(b, |d| d.value.rate)))
                 // Active accounts in the third place when the app sends
-                // accounts (#1060, the v3 mockup), else the churn rate.
+                // accounts (#1060, the v3 mockup), else the churn rate; both
+                // when the accounts could not be read (D-281).
                 @if let Some(a) = &b.accounts {
                     (kpi_to(&accounts_href, "Active accounts", accounts_tile(a), html! {}))
                 } @else {
+                    @if beside.accounts {
+                        (kpi_to(&accounts_href, "Active accounts", unread_tile(), html! {}))
+                    }
                     (kpi_to(&detail_url(pid, "/churn", f), "Churn rate", retention, html! {}))
                 }
                 (kpi_to(&detail_url(pid, "/errors", f), "Sessions with errors", quality, tile_curve(b, openlens_engine::CurveDay::error_rate)))
@@ -573,7 +567,7 @@ pub(super) fn outcomes(
                     // no_detail: no page of the answers yet; the tile says it all.
                     (kpi_card(None, "How people feel", k, tile_curve(b, openlens_engine::CurveDay::mood_net)))
                 }
-                @if let Some(k) = money_tile {
+                @if let Some(k) = money_tile.or_else(|| beside.revenue.then(unread_tile)) {
                     (kpi_to(&detail_url(pid, "/revenue", f), "Revenue", k, html! {}))
                 }
                 @if let Some(k) = plans_tile {

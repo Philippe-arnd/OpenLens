@@ -18,7 +18,9 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
+use crate::keylist::{among, recoded};
 use crate::relations::{Counts, MAX_PAIRS, MAX_PER_SESSION, Pair, Relation};
+use crate::unavailable::Table;
 use crate::whole::MAX_KEYS;
 use crate::{Filters, Result, USER, USERS, board_people, int, lit, lookups, source, text};
 
@@ -60,7 +62,8 @@ impl MapDays {
     /// events left, and no rollups made with the map in force (#489, D-070).
     pub(crate) async fn unavailable(&self, q: &QueryEngine, project: &str) -> Result<Vec<String>> {
         let from = (self.now - Duration::days(59)).date_naive();
-        crate::unavailable::days(q, project, from, &[&self.person, &self.sessions], self.now).await
+        let others = [Table::session_features(&self.sessions)];
+        crate::unavailable::days(q, project, from, &self.person, &others, self.now).await
     }
 
     /// A table of people rows over the last 60 days: `distinct_id`, `role`
@@ -107,11 +110,17 @@ impl MapDays {
             "SELECT feature, cur, sum(events) AS n, {USERS} AS u \
              FROM {people} GROUP BY feature, cur"
         );
-        let with_success = keys(m, |x| x.success.is_some())?;
+        let with_success: Vec<&str> = m
+            .features
+            .iter()
+            .filter(|x| x.success.is_some())
+            .map(|x| x.key.as_str())
+            .collect();
+        let any_success = !with_success.is_empty();
         let success = format!(
             "SELECT feature, cur, count(DISTINCT CASE WHEN successes > 0 THEN distinct_id END) AS u \
-             FROM {people} WHERE {USER} AND feature IN ({}) GROUP BY feature, cur",
-            with_success.join(", ")
+             FROM {people} WHERE {USER} AND {} GROUP BY feature, cur",
+            among("feature", with_success)?
         );
         let both = |pairs: String| {
             format!(
@@ -134,7 +143,7 @@ impl MapDays {
         };
         let (a, b, c, d) = futures::join!(
             run(Some(by_feature)),
-            run((!with_success.is_empty()).then_some(success)),
+            run(any_success.then_some(success)),
             futures::future::try_join_all(both.into_iter().map(|sql| run(Some(sql)))),
             run(areas),
         );
@@ -197,10 +206,10 @@ impl MapDays {
         m: &FeatureMap,
         f: &Filters,
     ) -> Result<Counts> {
-        let declared = keys(m, |_| true)?;
-        if declared.is_empty() {
+        if m.features.is_empty() {
             return Ok(Counts::default());
         }
+        let declared = among("feature", m.features.iter().map(|x| x.key.as_str()))?;
         let (src, role, task) = (source(Some(m)), lookups(m).0, task(m)?);
         let (skip, rolled) = board_people::split(&self.sessions, self.now, 30, f, &role);
         let mut rows = format!(
@@ -220,12 +229,11 @@ impl MapDays {
             "WITH r AS ({rows}), \
              s AS (SELECT session_id, feature, min(first_ts) AS t, \
                    max(CASE WHEN successes > 0 THEN 1 ELSE 0 END) AS ok \
-                   FROM r WHERE feature IN ({list}) GROUP BY session_id, feature), \
+                   FROM r WHERE {declared} GROUP BY session_id, feature), \
              k AS (SELECT session_id, feature, t, ok FROM \
                    (SELECT session_id, feature, t, ok, \
                     row_number() OVER (PARTITION BY session_id ORDER BY t, feature) AS rk FROM s) x \
-                   WHERE rk <= {MAX_PER_SESSION}) ",
-            list = declared.join(", ")
+                   WHERE rk <= {MAX_PER_SESSION}) "
         );
         let total = format!("{with}SELECT count(DISTINCT session_id) AS n FROM r");
         let per =
@@ -277,12 +285,8 @@ impl MapDays {
 /// them (D-038): the map's success events, or any event with a feature
 /// when it declares none.
 fn task(m: &FeatureMap) -> Result<String> {
-    let list = keys_of(m.features.iter().filter_map(|x| x.success.as_deref()))?;
-    Ok(if list.is_empty() {
-        "feature IS NOT NULL".to_owned()
-    } else {
-        format!("event IN ({})", list.join(", "))
-    })
+    let success = crate::board_sessions::success_features(Some(m), None)?;
+    Ok(success.map_or_else(|| "feature IS NOT NULL".to_owned(), |(_, event)| event))
 }
 
 /// The distinct users per area of the map over the last 30 days of
@@ -292,17 +296,16 @@ fn areas_sql(m: &FeatureMap, people: &str) -> Result<Option<String>> {
     if m.features.iter().all(|x| x.area.is_none()) {
         return Ok(None);
     }
-    let area = |x: &openlens_featuremap::Feature| x.area.clone().unwrap_or_else(|| "(none)".into());
-    let names: std::collections::BTreeSet<String> = m.features.iter().map(area).collect();
-    let mut when = String::new();
-    for name in &names {
-        let of = keys(m, |x| area(x) == *name)?.join(", ");
-        when.push_str(&format!(" WHEN feature IN ({of}) THEN {}", lit(name)?));
-    }
+    let areas: Vec<(&str, &str)> = m
+        .features
+        .iter()
+        .map(|x| (x.key.as_str(), x.area.as_deref().unwrap_or("(none)")))
+        .collect();
     Ok(Some(format!(
         "SELECT area, count(DISTINCT distinct_id) AS n FROM \
-         (SELECT distinct_id, CASE{when} END AS area FROM {people} WHERE cur AND {USER}) a \
-         WHERE area IS NOT NULL GROUP BY area"
+         (SELECT distinct_id, {} AS area FROM {people} WHERE cur AND {USER}) a \
+         WHERE area IS NOT NULL GROUP BY area",
+        recoded("feature", &areas)?
     )))
 }
 
@@ -327,28 +330,6 @@ fn rungs(m: &FeatureMap) -> Result<Vec<String>> {
         }
     }
     Ok(lists)
-}
-
-/// The keys of the map's features that pass `keep`, as SQL literals.
-fn keys(
-    m: &FeatureMap,
-    keep: impl Fn(&openlens_featuremap::Feature) -> bool,
-) -> Result<Vec<String>> {
-    keys_of(
-        m.features
-            .iter()
-            .filter(|x| keep(x))
-            .map(|x| x.key.as_str()),
-    )
-}
-
-/// `values`, deduplicated, as SQL literals.
-fn keys_of<'a>(values: impl Iterator<Item = &'a str>) -> Result<Vec<String>> {
-    values
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .map(lit)
-        .collect()
 }
 
 /// The relations between the map's features (#283, #483), alone: from the

@@ -490,7 +490,7 @@ pub fn compare(
         p.map(|p| p.routes.as_slice()).unwrap_or_default(),
     ));
     if let Some(r) = &c.runtime {
-        checks.push(crate::runtime::check(r, p.and_then(|p| p.runtime.as_ref())));
+        checks.extend(crate::runtime::check(r, p.and_then(|p| p.runtime.as_ref())));
     }
     checks.extend(c.new_errors.iter().take(NEW_ERRORS_LISTED).map(|e| Check {
         kind: "errors",

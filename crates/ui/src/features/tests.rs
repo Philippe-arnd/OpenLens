@@ -107,7 +107,7 @@ fn flag(key: &str, rollout: u8) -> openlens_flags::Flag {
 
 #[test]
 fn a_flag_with_a_higher_rollout_has_a_wider_bar() {
-    let html = flags(&p(), &[flag("narrow", 10), flag("broad", 80)]).into_string();
+    let html = flags(&p(), &[flag("narrow", 10), flag("broad", 80)], true).into_string();
     csp_clean(&html);
     let width = |key: &str| -> f64 {
         let row = html
@@ -123,8 +123,59 @@ fn a_flag_with_a_higher_rollout_has_a_wider_bar() {
 }
 
 #[test]
+fn people_who_can_only_look_get_no_form_on_flags_and_surveys() {
+    let survey = openlens_flags::survey::Survey {
+        key: "useful".into(),
+        question: "How useful was that?".into(),
+        kind: "rating".into(),
+        choices: Vec::new(),
+        trigger: "entry_saved".into(),
+        enabled: true,
+        sample: 10,
+        roles: Vec::new(),
+        target: None,
+    };
+    let sizes = std::collections::BTreeMap::new();
+    let pages = |may_change: bool| {
+        [
+            flags(&p(), &[flag("broad", 80)], may_change).into_string(),
+            flags(&p(), &[], may_change).into_string(),
+            surveys(
+                &p(),
+                std::slice::from_ref(&survey),
+                &[],
+                &sizes,
+                false,
+                may_change,
+            )
+            .into_string(),
+            surveys(&p(), &[], &[], &sizes, false, may_change).into_string(),
+            survey_edit(&p(), Some(&survey), None, None, may_change).into_string(),
+        ]
+    };
+    // What only someone who may change them finds.
+    let write = [
+        "action=\"/p/d/flags",
+        "action=\"/p/d/surveys",
+        "New flag",
+        "New survey",
+        ">Edit<",
+    ];
+    for page in pages(false) {
+        csp_clean(&page);
+        assert!(!write.iter().any(|w| page.contains(w)), "{page}");
+    }
+    for page in pages(true) {
+        assert!(write.iter().any(|w| page.contains(w)), "{page}");
+    }
+    // The state itself still shows.
+    let [table, _, list, ..] = pages(false);
+    assert!(table.contains("80 %") && list.contains("How useful was that?"));
+}
+
+#[test]
 fn the_survey_editor_posts_the_same_fields_with_one_answer_type_checked() {
-    let html = survey_edit(&p(), None, None, None).into_string();
+    let html = survey_edit(&p(), None, None, None, true).into_string();
     csp_clean(&html);
     assert_eq!(
         names(&html, "action=\"/p/d/surveys-edit\""),
@@ -367,7 +418,7 @@ fn the_feature_map_holds_who_uses_what_as_a_table() {
         role: Some(r.into()),
         users,
     };
-    let x = openlens_engine::RoleMatrix {
+    let mut x = openlens_engine::RoleMatrix {
         roles: vec![role("member", 100), role("admin", 10)],
         cells: vec![
             ("member".into(), "reports".into(), 90),
@@ -400,6 +451,12 @@ fn the_feature_map_holds_who_uses_what_as_a_table() {
     let export = &table[row("export")..];
     assert_eq!(export.matches(">—<").count(), 2, "{export}");
     assert!(html.contains("<code>Admin </code> 3 users"), "{html}");
+    assert!(!html.contains(" more"), "{html}");
+    // Many of them: the first ones, and how many others there are.
+    x.gaps = (0..30).map(|i| (format!("raw {i}"), 2)).collect();
+    let many = crate::features::role_matrix("d", &m, &x).into_string();
+    assert_eq!(many.matches("<code>raw ").count(), 12, "{many}");
+    assert!(many.contains(" and 18 more"), "{many}");
     // No role at all: the card says where roles come from.
     let none = crate::features::role_matrix("d", &m, &openlens_engine::RoleMatrix::default())
         .into_string();

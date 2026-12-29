@@ -37,11 +37,36 @@ pub(crate) struct KeyQuery {
     confirm: Option<String>,
 }
 
+/// Run a deletion off the async threads: whether there was something to
+/// delete, or why it is still there.
+async fn deleted(
+    task: impl FnOnce() -> openlens_meta::Result<bool> + Send + 'static,
+) -> Result<bool, String> {
+    tokio::task::spawn_blocking(task)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// The page when the store refused a deletion.
+fn not_deleted(text: &str) -> Response {
+    html_page(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        openlens_ui::message("Not deleted", text),
+    )
+}
+
 fn not_found() -> Response {
     html_page(
         StatusCode::NOT_FOUND,
         openlens_ui::message("Not found", "No such project."),
     )
+}
+
+/// May whoever asks change flags and surveys: an admin or an App
+/// maintainer, as `access::ProjectWire` says of the POSTs.
+fn may_change(state: &AppState, headers: &axum::http::HeaderMap) -> bool {
+    crate::auth::viewer(state, headers).is_some_and(|v| v.can_wire())
 }
 
 /// `GET /p/{id}/flags-edit?key=` (no key: a new flag).
@@ -96,6 +121,7 @@ pub(crate) async fn flag_page(
             None,
             &readout,
             openlens_ui::Confirm::parse(q.confirm.as_deref()),
+            may_change(&state, &headers),
         ),
     )
 }
@@ -215,21 +241,26 @@ pub(crate) async fn flag_save(
     if let Some(e) = err {
         return html_page(
             StatusCode::BAD_REQUEST,
-            openlens_ui::flag_edit(&info, Some(&flag), Some(&e), &[], None),
+            openlens_ui::flag_edit(&info, Some(&flag), Some(&e), &[], None, true),
         );
     }
     if let Err(e) = crate::flags::save(&state, &p.id, &flag).await {
         return html_page(
             StatusCode::BAD_REQUEST,
-            openlens_ui::flag_edit(&info, Some(&flag), Some(&e), &[], None),
+            openlens_ui::flag_edit(&info, Some(&flag), Some(&e), &[], None, true),
         );
     }
+    crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &flag.key);
     if renamed {
         let meta = state.meta.clone();
         let (pid, old) = (p.id.clone(), f.original.clone());
-        let _ = tokio::task::spawn_blocking(move || meta.delete_flag(&pid, &old)).await;
+        if let Err(e) = deleted(move || meta.delete_flag(&pid, &old)).await {
+            return not_deleted(&format!(
+                "The flag is saved as `{}`, but `{}` is still there: {e}",
+                flag.key, f.original
+            ));
+        }
     }
-    crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &flag.key);
     Redirect::to(&format!("/p/{}/flags", p.id)).into_response()
 }
 
@@ -255,14 +286,19 @@ pub(crate) async fn flag_delete(
     }
     let meta = state.meta.clone();
     let pid = id.clone();
-    let _ = tokio::task::spawn_blocking(move || meta.delete_flag(&pid, &key)).await;
-    crate::privacy::audit(&state, &headers, Some(&id), "flag.delete", "");
+    match deleted(move || meta.delete_flag(&pid, &key)).await {
+        Ok(true) => crate::privacy::audit(&state, &headers, Some(&id), "flag.delete", ""),
+        // Already gone: nothing was done.
+        Ok(false) => {}
+        Err(e) => return not_deleted(&format!("The flag is still there: {e}")),
+    }
     Redirect::to(&format!("/p/{id}/flags")).into_response()
 }
 
 /// `GET /p/{id}/surveys-edit?key=` (no key: a new survey).
 pub(crate) async fn survey_page(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<KeyQuery>,
 ) -> Response {
@@ -286,6 +322,7 @@ pub(crate) async fn survey_page(
             current,
             None,
             openlens_ui::Confirm::parse(q.confirm.as_deref()),
+            may_change(&state, &headers),
         ),
     )
 }
@@ -381,21 +418,26 @@ pub(crate) async fn survey_save(
     if let Some(e) = err {
         return html_page(
             StatusCode::BAD_REQUEST,
-            openlens_ui::survey_edit(&info, Some(&s), Some(&e), None),
+            openlens_ui::survey_edit(&info, Some(&s), Some(&e), None, true),
         );
     }
     if let Err(e) = crate::surveys::save(&state, &p.id, &s).await {
         return html_page(
             StatusCode::BAD_REQUEST,
-            openlens_ui::survey_edit(&info, Some(&s), Some(&e), None),
+            openlens_ui::survey_edit(&info, Some(&s), Some(&e), None, true),
         );
     }
+    crate::privacy::audit(&state, &headers, Some(&p.id), "survey.save", &s.key);
     if renamed {
         let meta = state.meta.clone();
         let (pid, old) = (p.id.clone(), f.original.clone());
-        let _ = tokio::task::spawn_blocking(move || meta.delete_survey(&pid, &old)).await;
+        if let Err(e) = deleted(move || meta.delete_survey(&pid, &old)).await {
+            return not_deleted(&format!(
+                "The survey is saved as `{}`, but `{}` is still there: {e}",
+                s.key, f.original
+            ));
+        }
     }
-    crate::privacy::audit(&state, &headers, Some(&p.id), "survey.save", &s.key);
     Redirect::to(&format!("/p/{}/surveys", p.id)).into_response()
 }
 
@@ -416,7 +458,11 @@ pub(crate) async fn survey_delete(
     }
     let meta = state.meta.clone();
     let pid = id.clone();
-    let _ = tokio::task::spawn_blocking(move || meta.delete_survey(&pid, &key)).await;
-    crate::privacy::audit(&state, &headers, Some(&id), "survey.delete", "");
+    match deleted(move || meta.delete_survey(&pid, &key)).await {
+        Ok(true) => crate::privacy::audit(&state, &headers, Some(&id), "survey.delete", ""),
+        // Already gone: nothing was done.
+        Ok(false) => {}
+        Err(e) => return not_deleted(&format!("The survey is still there: {e}")),
+    }
     Redirect::to(&format!("/p/{id}/surveys")).into_response()
 }

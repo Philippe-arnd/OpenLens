@@ -1,11 +1,15 @@
 //! Task durations and resurrected users (docs/kpis.md).
 
+use std::collections::BTreeMap;
+
 use chrono::Datelike;
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
+use serde_json::Value;
 
+use crate::keylist::among;
 use crate::ranges::Range;
-use crate::{Filters, Result, USER, float, int, lit, source_from, text};
+use crate::{Filters, Result, Span, USER, int, lit, source_from, text};
 
 /// Time to complete one feature's tasks, last 30 days.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -20,17 +24,30 @@ pub struct TaskTime {
     pub tasks: i64,
 }
 
+/// The days [`task_times`] covers.
+const DAYS: i64 = 30;
+
+/// The longest a task lasts, in seconds: one that took more was abandoned,
+/// and the success belongs to a later attempt.
+const LONGEST: i64 = 30 * 60;
+
+/// How many days of success events one query of [`task_times`] reads. It
+/// holds them in memory, so a month of a large app's is read in parts: at
+/// once, they took all the memory a small server has for its queries
+/// (D-267).
+const DAYS_AT_ONCE: i64 = 5;
+
+/// Characters of features and success events one query of [`task_times`]
+/// writes out: a query is at most 20,000 characters, and the rest of this
+/// one takes a third of them.
+const NAMES_AT_ONCE: usize = 9_000;
+
 /// A task runs from the first use of a feature to its success event, at
-/// most 30 minutes apart (longer means the task was abandoned and the
-/// success belongs to a later attempt). One query for every declared
-/// feature with a success event.
+/// most [`LONGEST`] apart. The last 30 days, for every declared feature with
+/// a success event.
 ///
-/// The success events are a scan filtered on their names, like the
-/// board's success events (D-051). A feature's other events count only
-/// within 30 minutes before one of the same person's successes, so only
-/// those events have their feature resolved from the map: the others are
-/// dropped first, on their own columns (#452, D-072). The definition and
-/// the numbers are unchanged.
+/// The durations are counted by the second, then added up: the median and
+/// the 90th percentile are those of every task, not estimates.
 pub(crate) async fn task_times(
     q: &QueryEngine,
     project: &str,
@@ -38,68 +55,202 @@ pub(crate) async fn task_times(
     f: &Filters,
     successes: &[(String, String)],
 ) -> Result<Vec<TaskTime>> {
-    let q = &q.with_params(&f.params()?);
     if successes.is_empty() {
         return Ok(Vec::new());
     }
-    let w = f.clause(30)?;
-    let since = (chrono::Utc::now() - chrono::Duration::days(30)).format("%Y-%m-%d");
+    let q = &q.with_params(&f.params()?);
+    let now = chrono::Utc::now();
+    // Per feature, how many tasks took each number of seconds.
+    let mut lasted: BTreeMap<String, BTreeMap<i64, i64>> = BTreeMap::new();
+    let mut reads = Vec::new();
+    for some in parts(successes) {
+        for end in (0..DAYS).step_by(DAYS_AT_ONCE as usize) {
+            let days = Span {
+                start: (end + DAYS_AT_ONCE).min(DAYS) * 86_400,
+                end: end * 86_400,
+            };
+            reads.push(tasks_sql(map, f, some, days, now)?);
+        }
+    }
+    // One after the other: side by side, they would hold a month again.
+    for sql in reads {
+        for r in &q.sql(project, &sql).await?.rows {
+            let Some(feature) = text(r, "feature") else {
+                continue;
+            };
+            let tasks = lasted.entry(feature).or_default();
+            let read = r.get("tasks").and_then(Value::as_array);
+            for (secs, n) in read.into_iter().flatten().filter_map(secs_and_tasks) {
+                *tasks.entry(secs).or_default() += n;
+            }
+        }
+    }
+    Ok(lasted
+        .into_iter()
+        .map(|(feature, tasks)| TaskTime {
+            feature,
+            median_secs: quantile(&tasks, 0.5),
+            p90_secs: quantile(&tasks, 0.9),
+            tasks: tasks.values().sum(),
+        })
+        .collect())
+}
+
+/// `successes` in parts whose names fit in one query: one part, but for a
+/// large map. A feature is in one part, so its tasks are counted once.
+fn parts(successes: &[(String, String)]) -> Vec<&[(String, String)]> {
+    let mut out = Vec::new();
+    let (mut from, mut size) = (0, 0);
+    for (i, (feature, event)) in successes.iter().enumerate() {
+        // `('feature', 'event'), `, a quote in the event written twice.
+        let row = feature.len() + event.len() + event.matches('\'').count() + 10;
+        if i > from && size + row > NAMES_AT_ONCE {
+            out.push(&successes[from..i]);
+            (from, size) = (i, 0);
+        }
+        size += row;
+    }
+    out.push(&successes[from..]);
+    out
+}
+
+/// `90:12`, 12 tasks of 90 seconds, as [`tasks_sql`] writes it.
+fn secs_and_tasks(v: &Value) -> Option<(i64, i64)> {
+    let (secs, n) = v.as_str()?.split_once(':')?;
+    Some((secs.parse().ok()?, n.parse().ok()?))
+}
+
+/// The tasks completed over `days`, one row per `feature`: `tasks` lists how
+/// many took each number of seconds ([`secs_and_tasks`]). A row for each of
+/// these numbers could go over the rows a query returns ([`crate::whole`]).
+///
+/// Resolving the feature of an event from the map is the costly part, so it
+/// is done only for the events of a person near one of their successes
+/// (#452, D-072): the half hour of the success, by the clock, or the one
+/// before it. The exact condition comes last.
+///
+/// In each join, the small side is on the left, which DataFusion holds in
+/// memory. It would swap them for the size it estimates, but it has none
+/// for `half`, which comes out of an `unnest`. As an `EXISTS`, the first
+/// join had two sides of the same estimated size, and held every event of
+/// the month (D-267).
+fn tasks_sql(
+    map: Option<&FeatureMap>,
+    f: &Filters,
+    successes: &[(String, String)],
+    days: Span,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<String> {
     let pairs = successes
         .iter()
         .map(|(k, s)| Ok(format!("({}, {})", lit(k)?, lit(s)?)))
         .collect::<Result<Vec<_>>>()?
         .join(", ");
-    let events = successes
-        .iter()
-        .map(|(_, s)| lit(s))
-        .collect::<Result<Vec<_>>>()?
-        .join(", ");
-    let src = source_from(map, "events");
-    // The events of a person within 30 minutes before one of their
-    // successes, read with their own columns, before the map resolves
-    // their feature.
-    let near = source_from(map, "near");
-    let sql = format!(
+    let success = among("event", successes.iter().map(|(_, s)| s.as_str()))?;
+    // The uses before the first success of these days are read with them.
+    let uses = Span {
+        start: (days.start + LONGEST).min(DAYS * 86_400),
+        ..days
+    };
+    // The role a filter names is the map's, resolved further down.
+    let any_role = Filters {
+        role: None,
+        ..f.clone()
+    };
+    let half_hour =
+        |ts: &str| format!("CAST(floor(date_part('epoch', {ts}) / {LONGEST}) AS BIGINT)");
+    Ok(format!(
         "WITH m AS (SELECT column1 AS feature, column2 AS success FROM (VALUES {pairs})), \
-         s0 AS (SELECT distinct_id, timestamp AS ts, event FROM {src} WHERE {w} AND event IN ({events})), \
-         s AS (SELECT s0.distinct_id, s0.ts, m.feature FROM s0 JOIN m ON s0.event = m.success), \
-         near AS (SELECT x.* FROM events x WHERE x.date >= '{since}' AND EXISTS \
-                  (SELECT 1 FROM s0 WHERE s0.distinct_id = x.distinct_id AND x.timestamp <= s0.ts \
-                   AND x.timestamp >= s0.ts - INTERVAL '30 minutes')), \
-         ev AS (SELECT distinct_id, timestamp, event, feature FROM {near} WHERE {w}), \
-         e AS (SELECT ev.distinct_id, ev.timestamp AS ts, ev.feature FROM ev JOIN m ON ev.feature = m.feature \
+         won AS (SELECT distinct_id, timestamp AS ts, event FROM {src} WHERE {won} AND {success}), \
+         s AS (SELECT won.distinct_id, won.ts, m.feature FROM m JOIN won ON won.event = m.success), \
+         half AS (SELECT DISTINCT distinct_id, slot FROM \
+                  (SELECT distinct_id, unnest(make_array(slot, slot - 1)) AS slot FROM \
+                   (SELECT distinct_id, {won_slot} AS slot FROM won) AS w) AS h), \
+         near AS (SELECT x.* FROM half JOIN (SELECT * FROM events WHERE {stored}) AS x \
+                  ON x.distinct_id = half.distinct_id AND {use_slot} = half.slot), \
+         ev AS (SELECT distinct_id, timestamp, event, feature FROM {near} WHERE {used}), \
+         e AS (SELECT ev.distinct_id, ev.timestamp AS ts, ev.feature FROM m JOIN ev ON ev.feature = m.feature \
                WHERE ev.event <> m.success), \
          t AS (SELECT s.feature, s.distinct_id, s.ts, \
                  date_part('epoch', s.ts) - date_part('epoch', min(e.ts)) AS d \
                FROM s JOIN e ON s.distinct_id = e.distinct_id AND s.feature = e.feature \
-                 AND e.ts <= s.ts AND e.ts >= s.ts - INTERVAL '30 minutes' \
+                 AND e.ts <= s.ts AND e.ts >= s.ts - INTERVAL '{LONGEST} seconds' \
                GROUP BY s.feature, s.distinct_id, s.ts) \
-         SELECT feature, approx_percentile_cont(d, 0.5) AS median, approx_percentile_cont(d, 0.9) AS p90, \
-                count(*) AS tasks FROM t GROUP BY feature"
-    );
-    Ok(q.sql(project, &sql)
-        .await?
-        .rows
-        .iter()
-        .filter_map(|r| {
-            Some(TaskTime {
-                feature: text(r, "feature")?,
-                median_secs: float(r, "median"),
-                p90_secs: float(r, "p90"),
-                tasks: int(r, "tasks"),
-            })
-        })
-        .collect())
+         SELECT feature, array_agg(concat(CAST(secs AS VARCHAR), ':', CAST(n AS VARCHAR))) AS tasks FROM \
+         (SELECT feature, CAST(round(d) AS BIGINT) AS secs, count(*) AS n FROM t GROUP BY 1, 2) AS c \
+         GROUP BY feature",
+        src = source_from(map, "events"),
+        near = source_from(map, "near"),
+        won = f.clause_span(days, now)?,
+        used = f.clause_span(uses, now)?,
+        stored = any_role.clause_span(uses, now)?,
+        won_slot = half_hour("ts"),
+        use_slot = half_hour("x.timestamp"),
+    ))
 }
 
-/// Users active in the last 30 days whose previous active day was more than
-/// `churn` days earlier: they had churned and came back. Visitors who come
-/// back are not users ([`USER`], #1166). `rows` is a table
-/// of the last 90 days with `distinct_id`, `first_ts` and `last_ts`, one row
-/// per person and UTC day at most (the board's people rows, D-040, or
+/// The `q` quantile (0 to 1) of durations, given how many there are of each,
+/// between the two nearest when it falls between them; 0 when there is none.
+fn quantile(durations: &BTreeMap<i64, i64>, q: f64) -> f64 {
+    let at = |rank: f64| {
+        let mut seen = 0;
+        durations
+            .iter()
+            .find(|(_, n)| {
+                seen += **n;
+                seen as f64 > rank
+            })
+            .map_or(0.0, |(secs, _)| *secs as f64)
+    };
+    let last = durations.values().sum::<i64>() - 1;
+    let rank = q * last.max(0) as f64;
+    let (low, high) = (at(rank.floor()), at(rank.ceil()));
+    low + (high - low) * rank.fract()
+}
+
+/// The days [`resurrected`] counts returns over.
+const RETURNS: i64 = 30;
+
+/// How many days [`resurrected`] reads for the churn window `churn`: enough
+/// to be sure that someone who came back in the last [`RETURNS`] days, and
+/// was not there before in the rows, had churned.
+pub(crate) fn days_for_returns(churn: i64) -> i64 {
+    (RETURNS + churn + 1).max(90)
+}
+
+/// Whether `f` keeps a row read [`wherever`], in SQL on its `role` and its
+/// `release`.
+pub(crate) fn kept_by(f: &Filters) -> &'static str {
+    match (f.role.is_some(), f.release.is_some()) {
+        (false, false) => "TRUE",
+        (true, false) => "role = $role",
+        (false, true) => "release = $release",
+        (true, true) => "role = $role AND release = $release",
+    }
+}
+
+/// `f` for any role and any release: whether someone was away does not
+/// depend on the role or the release they come back with ([`kept_by`]).
+pub(crate) fn wherever(f: &Filters) -> Filters {
+    Filters {
+        role: None,
+        release: None,
+        ..f.clone()
+    }
+}
+
+/// Users active in the last [`RETURNS`] days whose previous active day was
+/// more than `churn` days earlier: they had churned and came back. Visitors
+/// who come back are not users ([`USER`], #1166). `rows` is a table
+/// of the last [`days_for_returns`] days for the filters [`wherever`] gives,
+/// with `distinct_id`, `role`, `release`, `first_ts` and `last_ts`, one row
+/// per person and UTC day at least (the board's people rows, D-040, or
 /// [`event_rows`]): a UTC day spans at most two days of the reader's zone,
 /// so a person's active days there are the days of its rows' first and last
 /// events (#452, D-059).
+///
+/// Someone without an earlier day in `rows` came back too when they were
+/// first seen before them, in any environment (D-275).
 pub(crate) async fn resurrected(
     q: &QueryEngine,
     project: &str,
@@ -111,14 +262,22 @@ pub(crate) async fn resurrected(
     let (first, last) = (f.local("first_ts")?, f.local("last_ts")?);
     let today = f.local("now()")?;
     let sql = format!(
-        "WITH r AS (SELECT distinct_id, first_ts, last_ts FROM {rows} WHERE {USER}), \
-         d AS (SELECT DISTINCT distinct_id, day FROM \
-               (SELECT distinct_id, CAST({first} AS DATE) AS day FROM r \
-                UNION ALL SELECT distinct_id, CAST({last} AS DATE) AS day FROM r) x), \
-         g AS (SELECT distinct_id, day, lag(day) OVER (PARTITION BY distinct_id ORDER BY day) AS prev FROM d) \
-         SELECT count(DISTINCT distinct_id) AS n FROM g \
-         WHERE prev IS NOT NULL AND day >= CAST({today} AS DATE) - INTERVAL '30 days' \
-           AND day - prev > {churn}"
+        "WITH r AS (SELECT distinct_id, first_ts, last_ts, \
+                    CASE WHEN {kept} THEN 1 ELSE 0 END AS kept FROM {rows} WHERE {USER}), \
+         d AS (SELECT distinct_id, day, max(kept) AS kept FROM \
+               (SELECT distinct_id, CAST({first} AS DATE) AS day, kept FROM r \
+                UNION ALL SELECT distinct_id, CAST({last} AS DATE) AS day, kept FROM r) x \
+               GROUP BY distinct_id, day), \
+         g AS (SELECT distinct_id, day, kept, \
+               lag(day) OVER (PARTITION BY distinct_id ORDER BY day) AS prev FROM d), \
+         b AS (SELECT distinct_id, prev FROM g \
+               WHERE kept = 1 AND day >= CAST({today} AS DATE) - INTERVAL '{RETURNS} days' \
+                 AND (prev IS NULL OR day - prev > {churn})) \
+         SELECT count(DISTINCT b.distinct_id) AS n \
+         FROM persons p RIGHT JOIN b ON p.person = b.distinct_id \
+         WHERE b.prev IS NOT NULL OR p.first_seen < now() - INTERVAL '{days} days'",
+        kept = kept_by(f),
+        days = days_for_returns(churn),
     );
     Ok(q.sql(project, &sql)
         .await?
@@ -127,12 +286,13 @@ pub(crate) async fn resurrected(
         .map_or(0, |r| int(r, "n")))
 }
 
-/// The events of the last 90 days as [`resurrected`]'s rows, one per event,
-/// for a page that does not read the rollups.
-pub(crate) fn event_rows(src: &str, f: &Filters) -> Result<String> {
+/// The events [`resurrected`] reads as its rows, one per event, for a page
+/// that does not read the rollups.
+pub(crate) fn event_rows(src: &str, f: &Filters, churn: i64) -> Result<String> {
     Ok(format!(
-        "(SELECT distinct_id, timestamp AS first_ts, timestamp AS last_ts FROM {src} WHERE {}) AS r",
-        f.clause(90)?
+        "(SELECT distinct_id, role, release, timestamp AS first_ts, timestamp AS last_ts \
+          FROM {src} WHERE {}) AS r",
+        wherever(f).clause(days_for_returns(churn))?
     ))
 }
 
@@ -143,7 +303,7 @@ pub(crate) fn event_rows(src: &str, f: &Filters) -> Result<String> {
 pub struct RetentionRow {
     /// First day of the cohort week (YYYY-MM-DD).
     pub week: String,
-    /// Users first seen that week.
+    /// Users first seen that week, of those the filters keep since.
     pub users: i64,
     /// Share active in week 1, 2, …, up to the current week.
     pub weeks: Vec<f64>,
@@ -163,46 +323,58 @@ pub(crate) async fn retention(
     let q = &q.with_params(&f.params()?);
     // Weeks start on Monday in the reader's time zone (D-017).
     let first = f.local("least(min(ev.first_ts), min(p.first_seen))")?;
+    let here = f.local("min(ev.first_ts)")?;
     let ts = f.local("act.ts")?;
     let now = f.local("now()")?;
+    let weeks_after = |week: &str| {
+        format!(
+            "CAST(round((date_part('epoch', {week}) - date_part('epoch', fs.cw)) / 604800) AS BIGINT)"
+        )
+    };
     let sql = format!(
         "WITH ev AS (SELECT distinct_id, first_ts, last_ts FROM {rows} WHERE {USER}), \
-         fs AS (SELECT ev.distinct_id, date_trunc('week', {first}) AS cw \
+         fs AS (SELECT ev.distinct_id, date_trunc('week', {first}) AS cw, \
+                  date_trunc('week', {here}) AS hw \
                 FROM ev LEFT JOIN persons p ON ev.distinct_id = p.person GROUP BY ev.distinct_id), \
          act AS (SELECT distinct_id, first_ts AS ts FROM ev UNION ALL SELECT distinct_id, last_ts AS ts FROM ev), \
          a AS (SELECT DISTINCT act.distinct_id, fs.cw, \
-                 CAST(round((date_part('epoch', date_trunc('week', {ts})) - date_part('epoch', fs.cw)) / 604800) AS BIGINT) AS k \
+                 {k} AS k, {k0} AS k0 \
                FROM act JOIN fs ON act.distinct_id = fs.distinct_id \
                WHERE fs.cw >= date_trunc('week', {now}) - INTERVAL '49 days') \
-         SELECT substr(CAST(cw AS VARCHAR), 1, 10) AS week, k, count(*) AS users FROM a GROUP BY cw, k ORDER BY cw, k"
+         SELECT substr(CAST(cw AS VARCHAR), 1, 10) AS week, k, count(*) AS users, \
+           sum(CASE WHEN k = k0 THEN 1 ELSE 0 END) AS starts FROM a GROUP BY cw, k ORDER BY cw, k",
+        k = weeks_after(&format!("date_trunc('week', {ts})")),
+        k0 = weeks_after("fs.hw"),
     );
     let rows = q.sql(project, &sql).await?.rows;
-    // Sorted here too: the ratios need each cohort's size (k = 0) first.
-    let mut cells: Vec<(String, i64, i64)> = rows
-        .iter()
-        .filter_map(|r| Some((text(r, "week")?, int(r, "k"), int(r, "users"))))
-        .collect();
+    let mut cells: Vec<(String, i64, i64)> = Vec::new();
+    // A cohort is everyone in it, each counted on the week of their first
+    // row: under a filter, it can come after the week of their first visit.
+    let mut sizes: BTreeMap<String, i64> = BTreeMap::new();
+    for r in &rows {
+        let Some(week) = text(r, "week") else {
+            continue;
+        };
+        *sizes.entry(week.clone()).or_default() += int(r, "starts");
+        cells.push((week, int(r, "k"), int(r, "users")));
+    }
     cells.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
     let mut out: Vec<RetentionRow> = Vec::new();
     for (week, k, n) in cells {
         if out.last().is_none_or(|x| x.week != week) {
             out.push(RetentionRow {
+                users: sizes.get(&week).copied().unwrap_or(0),
                 week,
-                users: 0,
                 weeks: Vec::new(),
             });
         }
         let Some(row) = out.last_mut() else { continue };
-        match k {
-            0 => row.users = n,
-            1..=7 => {
-                let i = usize::try_from(k).unwrap_or(0);
-                if row.weeks.len() < i {
-                    row.weeks.resize(i, 0.0);
-                }
-                row.weeks[i - 1] = n as f64 / row.users.max(1) as f64;
+        if (1..=7).contains(&k) {
+            let i = usize::try_from(k).unwrap_or(1);
+            if row.weeks.len() < i {
+                row.weeks.resize(i, 0.0);
             }
-            _ => {}
+            row.weeks[i - 1] = n as f64 / row.users.max(1) as f64;
         }
     }
     // A cohort has as many measurable weeks as have started since it began.

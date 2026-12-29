@@ -203,8 +203,9 @@ pub fn acquisition(
     let total: i64 = rows.iter().map(|r| r.users).sum();
     let sum = |g: fn(&openlens_engine::AcquisitionRow) -> i64| rows.iter().map(g).sum::<i64>();
     let share = |part: i64, of: i64| part as f64 / of.max(1) as f64;
-    // The rows come ranked by users: the first brought the most.
-    let first = rows.first();
+    // The one that brought the most users. The rows come by the share that
+    // reached value, so a tie goes to the better one, which is before.
+    let top = rows.iter().rev().max_by_key(|r| r.users);
     // Anonymous visitors never linked are not users (#708): their columns
     // show only when the project has some.
     let visitors = sum(|r| r.visitors);
@@ -217,7 +218,7 @@ pub fn acquisition(
             (plain_tile("Signup rate", html! { (pct(share(signed_up, visitors + signed_up))) },
                 format!("{} signups for {} visitors never linked (a lower bound)", compact(signed_up), compact(visitors))))
         }
-        @if let Some(r) = first {
+        @if let Some(r) = top {
             (plain_tile(&format!("Top {}", dim.to_lowercase()), html! { (r.value) small { (pct(r.value_rate())) } },
                 format!("of its {} users reached value", compact(r.users))))
         }
@@ -338,6 +339,12 @@ pub fn revenue(
             };
             card(id, title, html! {}, body)
         };
+    // The amounts may be older than the rest of the page (D-266): a first
+    // payment may have come since.
+    let counted = html! {
+        @if let Some(at) = b.computed_at { (crate::board::computed_line(at, &f.tz)) }
+        @if let Some(at) = b.long_computed_at { (crate::board::long_line(at, &[], &f.tz)) }
+    };
     layout_in(
         "Revenue",
         Some(p),
@@ -349,17 +356,21 @@ pub fn revenue(
                 @match r {
                     None if subscriptions.is_some() => {}
                     // One explained empty state (#544): which event, with the snippet.
-                    None => section.card.empty aria-labelledby="no-revenue" {
-                        (crate::tables::empty_art())
-                        div {
-                            h2 id="no-revenue" { "No payment recorded yet" }
-                            p { "Revenue comes from a feature's success event that carries an amount in " code { "revenue" } " (or " code { "value" } "), with an optional " code { "currency" } ". Send it from the app when the payment succeeds:" }
-                            pre.copy { code { "openlens.track(\"order_paid\", { revenue: 49, currency: \"EUR\" });" } }
-                            p { "Then declare " code { "order_paid" } " as that feature's success event in the feature map." }
-                            div.actions { a.btn.primary href={ "/p/" (p.id) "/features" } { "Open the feature map" } }
+                    None => {
+                        (counted)
+                        section.card.empty aria-labelledby="no-revenue" {
+                            (crate::tables::empty_art())
+                            div {
+                                h2 id="no-revenue" { "No payment recorded yet" }
+                                p { "Revenue comes from a feature's success event that carries an amount in " code { "revenue" } " (or " code { "value" } "), with an optional " code { "currency" } ". Send it from the app when the payment succeeds:" }
+                                pre.copy { code { "openlens.track(\"order_paid\", { revenue: 49, currency: \"EUR\" });" } }
+                                p { "Then declare " code { "order_paid" } " as that feature's success event in the feature map." }
+                                div.actions { a.btn.primary href={ "/p/" (p.id) "/features" } { "Open the feature map" } }
+                            }
                         }
                     },
                     Some(r) => {
+                        (counted)
                         (key_numbers(html! {
                             @for m in &r.totals {
                                 (plain_tile(&format!("Revenue ({})", m.currency), html! { (money(m.total, &m.currency)) },

@@ -46,7 +46,7 @@ async fn journeys_show_the_common_path_into_a_success() {
     let b = board(&q, "p", &Filters::default(), Some((&map, 1)))
         .await
         .unwrap();
-    let j = b.journeys.first().expect("a journey");
+    let j = b.detail.journeys.first().expect("a journey");
     assert_eq!(j.success, "entry_saved");
     // Places are features, in the order of their first use in the
     // session; a page without a feature is not one (D-059).
@@ -70,13 +70,14 @@ async fn features_sharing_a_success_event_list_each_path_once() {
     let b = board(&q, "p", &Filters::default(), Some((&map, 1)))
         .await
         .unwrap();
-    assert!(!b.journeys.is_empty());
-    let mut keys: Vec<_> = b.journeys.iter().map(|j| (&j.success, &j.path)).collect();
+    let journeys = &b.detail.journeys;
+    assert!(!journeys.is_empty());
+    let mut keys: Vec<_> = journeys.iter().map(|j| (&j.success, &j.path)).collect();
     keys.sort();
     keys.dedup();
-    assert_eq!(keys.len(), b.journeys.len(), "{:?}", b.journeys);
+    assert_eq!(keys.len(), journeys.len(), "{journeys:?}");
     assert!(
-        b.journeys
+        journeys
             .iter()
             .all(|j| j.feature.contains("write") && j.feature.contains("draft"))
     );
@@ -87,7 +88,8 @@ async fn journeys_are_reused_until_they_are_an_hour_old() {
     let (d, q) = journey_dataset();
     let map = parse("features:\n  - key: write\n    name: Write\n    success: entry_saved\n    entry: { routes: ['/entries/new'] }\n").map.unwrap();
     let f = Filters::default();
-    let total = |b: &openlens_engine::Board| b.journeys.iter().map(|j| j.users).sum::<i64>();
+    let total =
+        |b: &openlens_engine::FullBoard| b.detail.journeys.iter().map(|j| j.users).sum::<i64>();
     let first = board(&q, "p", &f, Some((&map, 1))).await.unwrap();
     assert!(total(&first) > 0);
     // Three more users take the same path: the next board reuses the
@@ -184,10 +186,11 @@ async fn each_success_event_keeps_its_own_paths_in_one_query() {
         .await
         .unwrap();
     let of = |ev: &str| {
-        b.journeys
+        b.detail
+            .journeys
             .iter()
             .find(|j| j.success == ev)
-            .unwrap_or_else(|| panic!("a path into {ev}: {:?}", b.journeys))
+            .unwrap_or_else(|| panic!("a path into {ev}: {:?}", b.detail.journeys))
     };
     let (found, saved) = (of("found"), of("entry_saved"));
     assert_eq!(found.feature, "search");

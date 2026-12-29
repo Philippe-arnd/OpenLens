@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use openlens_meta::Meta;
 
-use super::hourly::{comment, keep};
+use super::hourly::{Issue, comment, keep, shipped};
 use super::learning::{attach, read_old};
 use super::measure::weeks;
 use super::record::{Follow, fallback, follow, number_of, on_repo, record, valid_url};
@@ -22,6 +22,8 @@ fn t(baseline: f64, n: i64, up: bool) -> Ticket {
         created: "2026-11-01".into(),
         issue: None,
         closed: None,
+        closed_at: None,
+        dropped: None,
         shipped_in: None,
         outcome: None,
         concluded: None,
@@ -501,17 +503,112 @@ fn a_ticket_recorded_during_the_hourly_pass_is_not_lost() {
     let mut other = draft_on("2026-12-20");
     other.ticket.fp = "other".into();
     record(&meta, &p, other, issue(2), None, today).unwrap();
+    let was = read.clone();
     read.closed = Some("2026-12-10".into());
     read.shipped_in = Some("v2|2026-12-11".into());
-    keep(&meta, &p, &read).unwrap();
+    keep(&meta, &p, &was, &read).unwrap();
     let all = load(&meta, &p);
     assert_eq!(all.len(), 2);
     assert_eq!(all[0].shipped_in.as_deref(), Some("v2|2026-12-11"));
     assert_eq!((&all[1].closed, &all[1].shipped_in), (&None, &None));
     // Recorded on another issue meanwhile: the old one's release is not its.
     record(&meta, &p, draft_on("2026-12-01"), issue(3), None, today).unwrap();
-    keep(&meta, &p, &read).unwrap();
+    keep(&meta, &p, &was, &read).unwrap();
     assert!(load(&meta, &p)[0].shipped_in.is_none());
+}
+
+/// What GitHub answers for an issue.
+fn answer(v: serde_json::Value) -> Issue {
+    Issue::of(&v)
+}
+
+/// D-278: a release seen earlier the same day did not ship what was closed
+/// after it. A ticket with a day only, as 0.19.0 stored it, goes by the day.
+#[test]
+fn a_release_ships_an_issue_closed_before_it_was_seen() {
+    let seen = |at: &str, name: &str| (at.to_owned(), name.to_owned());
+    let releases = [
+        seen("2026-12-11 08:00", "1.5"),
+        seen("2026-12-10 09:00", "1.4"),
+        seen("2026-12-09 09:00", "1.3"),
+    ];
+    let mut k = t(0.1, 1, false);
+    assert!(shipped(&k, &releases).is_none(), "not closed");
+    let closed = serde_json::json!({"state": "closed", "closed_at": "2026-12-10T16:00:00Z"});
+    assert!(answer(closed).write_on(&mut k));
+    assert_eq!(k.closed.as_deref(), Some("2026-12-10"));
+    assert_eq!(shipped(&k, &releases).as_deref(), Some("1.5|2026-12-11"));
+    // The same moment written in another zone.
+    k.closed_at = Some("2026-12-10T10:00:00+02:00".into());
+    assert_eq!(shipped(&k, &releases).as_deref(), Some("1.4|2026-12-10"));
+    k.closed_at = None;
+    assert_eq!(shipped(&k, &releases).as_deref(), Some("1.4|2026-12-10"));
+}
+
+/// D-278: an issue opened again before its release waits, and nothing is
+/// looked for while GitHub does not say whether it is still closed.
+#[test]
+fn an_issue_opened_again_is_not_closed_any_more() {
+    let (meta, p) = store();
+    let at = (7, "https://github.com/o/r/issues/7".to_owned());
+    let was = record(&meta, &p, draft_on("2026-12-01"), at, None, d("2026-12-20")).unwrap();
+    let mut k = was.clone();
+    let closed = serde_json::json!({"state": "closed", "state_reason": "completed", "closed_at": "2026-12-10T16:00:00Z"});
+    assert!(answer(closed).write_on(&mut k));
+    keep(&meta, &p, &was, &k).unwrap();
+    let stored = load(&meta, &p).remove(0);
+    assert!(stored.closed.is_some() && stored.closed_at.is_some());
+
+    let mut unread = stored.clone();
+    assert!(!Issue::Unread.write_on(&mut unread));
+    assert_eq!(unread, stored);
+    assert_eq!(answer(serde_json::json!({"message": "?"})), Issue::Unread);
+    // Closed on a day someone recorded: it goes on without GitHub.
+    unread.closed_at = None;
+    assert!(Issue::Unread.write_on(&mut unread));
+
+    let mut open = stored.clone();
+    let again = serde_json::json!({"state": "open", "state_reason": "reopened", "closed_at": null});
+    assert!(!answer(again).write_on(&mut open));
+    keep(&meta, &p, &stored, &open).unwrap();
+    let stored = load(&meta, &p).remove(0);
+    assert_eq!((stored.closed, stored.closed_at), (None, None));
+}
+
+/// D-278: an issue closed without being done ships nothing, and leaves room
+/// for others. Recorded again, it is followed again.
+#[test]
+fn an_issue_closed_without_being_done_ships_nothing() {
+    let read = |reason: serde_json::Value| {
+        let mut k = t(0.1, 1, false);
+        let v = serde_json::json!({"state": "closed", "state_reason": reason, "closed_at": "2026-12-10T16:00:00Z"});
+        (answer(v).write_on(&mut k), k.dropped)
+    };
+    assert_eq!(read("completed".into()), (true, None));
+    assert_eq!(read(serde_json::Value::Null), (true, None));
+    for reason in ["not_planned", "duplicate"] {
+        assert_eq!(read(reason.into()), (false, Some(reason.to_owned())));
+    }
+    let (meta, p) = store();
+    let all: Vec<Ticket> = (0..MAX_TICKETS)
+        .map(|i| Ticket {
+            fp: if i == 0 { "f".into() } else { format!("o{i}") },
+            issue: Some((1, "https://github.com/o/r/issues/1".into())),
+            closed: Some("2026-12-10".into()),
+            dropped: Some("not_planned".into()),
+            ..t(0.1, 1, false)
+        })
+        .collect();
+    save(&meta, &p, &all);
+    let again = |n: u64, fp: &str| {
+        let mut new = draft_on("2026-12-01");
+        new.ticket.fp = fp.into();
+        let at = (n, format!("https://github.com/o/r/issues/{n}"));
+        record(&meta, &p, new, at, None, d("2026-12-20")).unwrap()
+    };
+    assert_eq!(again(2, "new").issue.unwrap().0, 2);
+    let same = again(1, "f");
+    assert_eq!((same.dropped, same.closed), (None, None));
 }
 
 /// Tickets that cannot be read are not an empty list to write over.

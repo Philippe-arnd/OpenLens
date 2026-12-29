@@ -357,6 +357,9 @@ pub(crate) fn relations(pid: &str, rels: &[openlens_engine::Relation]) -> Markup
     }
 }
 
+/// Raw role values the matrix names; the rest are counted.
+const GAPS: usize = 12;
+
 /// Who uses what (#620; on the board until #618): every feature of the
 /// map against every role, the share of the role's users who used it in
 /// the last 30 days. One hue, darker = more; the share is always printed,
@@ -405,10 +408,11 @@ pub(crate) fn role_matrix(
             }
             @if !x.gaps.is_empty() {
                 p.small { "Raw roles no role matches, last 30 days, counted apart: "
-                    @for (i, (raw, n)) in x.gaps.iter().enumerate() {
+                    @for (i, (raw, n)) in x.gaps.iter().take(GAPS).enumerate() {
                         @if i > 0 { " · " }
                         code { (raw) } " " (compact(*n)) (if *n == 1 { " user" } else { " users" })
                     }
+                    @if x.gaps.len() > GAPS { " and " (x.gaps.len() - GAPS) " more" }
                 }
             }
         }

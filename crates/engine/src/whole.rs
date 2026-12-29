@@ -19,6 +19,30 @@ pub(crate) const ASK: usize = ROWS + 1;
 /// beside the rest of its text (a query is at most 20,000 characters).
 pub(crate) const MAX_KEYS: usize = 12_000;
 
+/// Rows summed inside a read before [`per_part_sql`] ranks them.
+pub(crate) const GROUPS: usize = 100_000;
+
+/// The rows of `sums`, a grouped read with a `part` column (a release),
+/// each part's largest `by` first and `each` of them per part at most. When
+/// they are more than one query returns, every part loses its smallest rows:
+/// none disappears because the others are busier.
+pub(crate) fn per_part_sql(sums: &str, by: &str, each: usize) -> String {
+    format!(
+        "SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY part ORDER BY {by} DESC) AS rk \
+         FROM ({sums}) s) r WHERE rk <= {each} ORDER BY rk, {by} DESC LIMIT {ROWS}"
+    )
+}
+
+/// `column` is one of `names`, bound to `params`: `false` without a name a
+/// query can hold.
+pub(crate) fn among(params: &mut openlens_sqlgen::Params, column: &str, names: &[&str]) -> String {
+    let bound: Vec<String> = names.iter().filter_map(|n| params.bind(n).ok()).collect();
+    if bound.is_empty() {
+        return "false".to_owned();
+    }
+    format!("{column} IN ({})", bound.join(", "))
+}
+
 /// Whether rows are missing from a read made with `LIMIT` [`ASK`].
 pub(crate) fn cut(r: &QueryResult) -> bool {
     r.truncated || r.rows.len() > ROWS

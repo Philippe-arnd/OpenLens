@@ -66,10 +66,12 @@ pub(super) async fn login_password(
         }
     };
     let Some(u) = user else {
+        // An attempt refused before its check is not a failure to audit:
+        // the address's budget bounds the rows it can add.
         if let Some(a) = attempt {
             a.done(false);
+            crate::privacy::audit_as(&state, "anonymous", None, "auth.password_failed", &email);
         }
-        crate::privacy::audit_as(&state, "anonymous", None, "auth.password_failed", &email);
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         return fail(&state);
     };
@@ -135,11 +137,9 @@ pub(super) async fn login(
 /// controls). Returns (SMTP URL, sender, public URL).
 pub(super) fn email_login() -> Option<(String, String, String)> {
     let (smtp, from) = crate::digest::login_mail()?;
-    let base = std::env::var("OPENLENS_PUBLIC_URL")
-        .or_else(|_| std::env::var("SERVICE_URL_OPENLENS"))
-        .ok()
+    let base = crate::fixed_public_url()
         .filter(|u| u.starts_with("https://") || u.starts_with("http://localhost"))?;
-    Some((smtp, from, base.trim_end_matches('/').to_owned()))
+    Some((smtp, from, base))
 }
 
 /// At most one email per address every 10 minutes, and 30 an hour in all.
@@ -417,7 +417,12 @@ pub(super) async fn welcome_create(
                     ..crate::setup::AgentView::default()
                 },
             };
-            let r = crate::setup::render(&state, &headers, &page).await;
+            // The account just made is the instance's first admin.
+            let caller = openlens_engine::commands::Caller {
+                admin: true,
+                ..openlens_engine::commands::Caller::default()
+            };
+            let r = crate::setup::render(&state, &headers, &caller, &page).await;
             crate::users::with_session(&state, &headers, &id, r)
         }
         Err(m) => failed("email", &m),

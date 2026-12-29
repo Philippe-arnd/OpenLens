@@ -3,7 +3,8 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use openlens_engine::{AcquisitionRow, ChurnReport};
+use openlens_engine::churn::Stay;
+use openlens_engine::{AcquisitionRow, ChurnReport, RetentionRow};
 
 fn project() -> ProjectInfo<'static> {
     ProjectInfo {
@@ -43,6 +44,12 @@ fn goal_row(current: f64) -> GoalRow {
         marks: Vec::new(),
         app_outcomes: Vec::new(),
     }
+}
+
+/// The part of `html` from `from` to the next `to` after it.
+fn part<'a>(html: &'a str, from: &str, to: &str) -> &'a str {
+    let rest = &html[html.find(from).unwrap()..];
+    &rest[..rest.find(to).unwrap()]
 }
 
 /// The widths of the progress bars of a page, in order.
@@ -91,6 +98,13 @@ fn goal_progress_bars_grow_with_progress_and_stay_inside_their_track() {
 }
 
 fn churn_page(last_place: Vec<(String, i64, f64, f64)>) -> String {
+    churn_with(last_place, Some(Vec::new()))
+}
+
+fn churn_with(
+    last_place: Vec<(String, i64, f64, f64)>,
+    audiences: Option<Vec<Audience>>,
+) -> String {
     let c = ChurnReport {
         window: 30,
         last_place,
@@ -100,7 +114,7 @@ fn churn_page(last_place: Vec<(String, i64, f64, f64)>) -> String {
         admin: false,
         churn_event: None,
         exit: Vec::new(),
-        audiences: Vec::new(),
+        audiences,
     };
     render(churn(
         &project(),
@@ -109,6 +123,34 @@ fn churn_page(last_place: Vec<(String, i64, f64, f64)>) -> String {
         &c,
         &x,
     ))
+}
+
+/// The chart says to a screen reader what it draws.
+#[test]
+fn the_churn_chart_is_named_after_what_it_counts() {
+    let c = ChurnReport {
+        window: 30,
+        by_week: vec![("2026-11-02".into(), 3), ("2026-11-09".into(), 5)],
+        ..ChurnReport::default()
+    };
+    let x = ChurnExtras {
+        admin: false,
+        churn_event: None,
+        exit: Vec::new(),
+        audiences: Some(Vec::new()),
+    };
+    let html = render(churn(
+        &project(),
+        &Board::default(),
+        &Filters::default(),
+        &c,
+        &x,
+    ));
+    assert!(
+        html.contains("aria-label=\"Users churned per week\""),
+        "{html}"
+    );
+    assert!(!html.contains("Daily active users"), "{html}");
 }
 
 /// #1147 (D-217): the last places are rows with both shares and a session
@@ -127,6 +169,56 @@ fn churn_lists_the_last_places_without_putting_one_forward() {
     for word in ["At risk", "Top reasons", "more than usual"] {
         assert!(!html.contains(word), "{word}: {html}");
     }
+}
+
+/// Win-back flags that could not be read are not flags nobody came back
+/// to, nor no flag.
+#[test]
+fn win_back_flags_that_cannot_be_read_are_said() {
+    let unread = "The win-back flags cannot be read now";
+    assert!(churn_with(Vec::new(), None).contains(unread));
+    let made = Audience {
+        flag: "back".into(),
+        enabled: true,
+        treated: 10,
+        treated_active: 0,
+        held: 2,
+        held_active: 0,
+    };
+    let html = churn_with(Vec::new(), Some(vec![made]));
+    assert!(!html.contains(unread) && html.contains("flags-edit?key=back"));
+    assert!(!churn_page(Vec::new()).contains("in-back flags"));
+}
+
+/// With nobody new to follow, how long users stay is not known: it is not
+/// "over 90 days" (D-275).
+#[test]
+fn a_lifetime_nobody_was_followed_for_is_not_known() {
+    let page = |arrived, median_days| {
+        let c = ChurnReport {
+            users: 40,
+            arrived,
+            median_days,
+            ..ChurnReport::default()
+        };
+        let x = ChurnExtras {
+            admin: false,
+            churn_event: None,
+            exit: Vec::new(),
+            audiences: Some(Vec::new()),
+        };
+        let html = render(churn(
+            &project(),
+            &Board::default(),
+            &Filters::default(),
+            &c,
+            &x,
+        ));
+        ["not known", "over 90 days", "12 days"].map(|said| html.contains(said))
+    };
+    assert_eq!(page(0, None), [true, false, false]);
+    assert_eq!(page(9, None), [false, true, false]);
+    assert_eq!(page(9, Some(12)), [false, false, true]);
 }
 
 /// The reader's limits are said, and a list without one offers neither the
@@ -152,7 +244,7 @@ fn quiet_users_are_listed_by_the_readers_limits() {
             admin: true,
             churn_event: None,
             exit: Vec::new(),
-            audiences: Vec::new(),
+            audiences: Some(Vec::new()),
         };
         render(churn(
             &project(),
@@ -324,6 +416,57 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
     }
 }
 
+/// The rows come by the share that reached value: the top channel is the
+/// one with the most users, not the first row.
+#[test]
+fn the_top_channel_is_the_one_that_brought_the_most_users() {
+    let row = |value: &str, users, reached| AcquisitionRow {
+        value: value.into(),
+        users,
+        reached,
+        ..AcquisitionRow::default()
+    };
+    let top = |rows: &[AcquisitionRow]| {
+        let html = render(acquisition(
+            &project(),
+            &Board::default(),
+            &Filters::default(),
+            rows,
+            "channel",
+            false,
+        ));
+        part(&html, "Top channel", "reached value").to_owned()
+    };
+    let html = top(&[
+        row("newsletter", 2, 2),
+        row("search", 40, 10),
+        row("ads", 40, 5),
+    ]);
+    // On equal users, the one whose users reached value more often.
+    assert!(html.contains("search") && html.contains("25%"), "{html}");
+    assert!(html.contains("of its 40 users"), "{html}");
+}
+
+/// D-266: amounts counted a while ago say when, and so does their absence:
+/// a first payment may have come since.
+#[test]
+fn revenue_says_when_its_amounts_were_counted() {
+    let at = chrono::DateTime::parse_from_rfc3339("2026-12-28T13:05:00Z").unwrap();
+    let paid = openlens_engine::Revenue::default();
+    let dated = |b: &Board, r| {
+        let html = render(revenue(&project(), b, &Filters::default(), r, None));
+        html.contains("Numbers from") && html.contains(">13:05<")
+    };
+    let mut b = Board::default();
+    assert!(!dated(&b, Some(&paid)) && !dated(&b, None));
+    b.long_computed_at = Some(at.with_timezone(&chrono::Utc));
+    assert!(dated(&b, Some(&paid)) && dated(&b, None));
+    // A board kept from before new data: its own hour, for the same reason.
+    b.long_computed_at = None;
+    b.computed_at = Some(at.with_timezone(&chrono::Utc));
+    assert!(dated(&b, Some(&paid)) && dated(&b, None));
+}
+
 /// Without payments, Revenue explains which event to send, with the
 /// snippet as a code block, in one empty state.
 #[test]
@@ -344,39 +487,53 @@ fn revenue_without_payments_shows_the_snippet() {
     );
 }
 
-/// A board with two cohorts, and a churn report with a falling curve.
-fn retention_page() -> (Board, String) {
-    let b = Board {
-        retention: vec![
-            openlens_engine::RetentionRow {
-                week: "2026-10-05".into(),
-                users: 41,
-                weeks: vec![0.61, 0.5, 0.375],
-            },
-            openlens_engine::RetentionRow {
-                week: "2026-10-12".into(),
-                users: 29,
-                weeks: vec![0.24, 0.2],
-            },
-        ],
-        ..Board::default()
-    };
-    let c = ChurnReport {
+/// The page of two cohorts and of a falling survival curve, and the cohorts.
+fn retention_page() -> (Vec<RetentionRow>, String) {
+    let rows = vec![
+        RetentionRow {
+            week: "2026-10-05".into(),
+            users: 41,
+            weeks: vec![0.61, 0.5, 0.375],
+        },
+        RetentionRow {
+            week: "2026-10-12".into(),
+            users: 29,
+            weeks: vec![0.24, 0.2],
+        },
+    ];
+    let stay = Stay {
         window: 14,
         users: 40,
         survival: vec![(0, 1.0), (7, 0.8), (30, 0.45), (60, 0.45), (90, 0.2)],
         median_days: Some(21),
-        ..ChurnReport::default()
     };
     let html = render(retention(
         &project(),
-        &b,
+        &Board::default(),
         &Filters::default(),
-        &c,
+        Some(&rows),
+        Some(&stay),
         None,
         None,
     ));
-    (b, html)
+    (rows, html)
+}
+
+/// #1198: a block that could not be read is said, and the others show.
+#[test]
+fn a_retention_block_that_cannot_be_read_leaves_the_others() {
+    let (rows, stay) = (cohorts(), Stay::default());
+    let page = |cohorts, stay| {
+        let (b, f) = (Board::default(), Filters::default());
+        render(retention(&project(), &b, &f, cohorts, stay, None, None))
+    };
+    let (table, curve) = ("Weekly cohorts, last 8 weeks", "How long they stay");
+    let html = page(None, Some(&stay));
+    assert!(html.contains("The weekly cohorts cannot be read now"));
+    assert!(html.contains(curve) && !html.contains(table), "{html}");
+    let html = page(Some(&rows[..]), None);
+    assert!(html.contains("How long people stay cannot be read now"));
+    assert!(html.contains(table) && !html.contains(curve), "{html}");
 }
 
 /// #1098: the page says the rhythm, or that it is not known and why, and
@@ -404,13 +561,14 @@ fn the_retention_tab_says_the_rhythm_or_why_it_is_not_known() {
             note: app.why.clone().unwrap_or_else(|| "The note.".into()),
             app,
         };
-        let c = ChurnReport::default();
+        let stay = Stay::default();
         let f = Filters::default();
         render(retention(
             &project(),
             &Board::default(),
             &f,
-            &c,
+            Some(&[]),
+            Some(&stay),
             Some(&r),
             None,
         ))
@@ -457,9 +615,19 @@ fn the_retention_tab_shows_who_came_and_who_left() {
         unavailable_days: Vec::new(),
         notes: Vec::new(),
     };
-    let (c, f) = (ChurnReport::default(), Filters::default());
+    let (stay, f) = (Stay::default(), Filters::default());
     let b = Board::default();
-    let page = |s: &Shape| render(retention(&project(), &b, &f, &c, None, Some(s)));
+    let page = |s: &Shape| {
+        render(retention(
+            &project(),
+            &b,
+            &f,
+            Some(&[]),
+            Some(&stay),
+            None,
+            Some(s),
+        ))
+    };
     let html = page(&s);
     assert!(html.contains("More people left than came.") && html.contains("(-2)"));
     assert!(html.contains("2026-12-01 to 2026-12-07"));
@@ -470,15 +638,15 @@ fn the_retention_tab_shows_who_came_and_who_left() {
 
 #[test]
 fn the_retention_tab_shows_the_cohort_numbers_the_board_had() {
-    let (b, html) = retention_page();
+    let (rows, html) = retention_page();
     // The same table, from the same rows, as the board drew it. The body
     // is compared: the column tooltip's id is numbered per render.
-    let alone = cohort_table(&b).into_string();
+    let alone = cohort_table(&rows, "UTC").into_string();
     let body = &alone[alone.find("<tbody>").unwrap()..alone.find("</tbody>").unwrap()];
     assert!(html.contains(body));
     let table = &html[html.find("<table class=\"heat\"").unwrap()..];
     let table = &table[..table.find("</table>").unwrap()];
-    for r in &b.retention {
+    for r in &rows {
         let row = &table[table.find(&r.week).unwrap()..];
         let row = &row[..row.find("</tr>").unwrap()];
         for share in &r.weeks {
@@ -486,6 +654,95 @@ fn the_retention_tab_shows_the_cohort_numbers_the_board_had() {
         }
     }
     assert!(!html.contains(" style="));
+}
+
+/// Three weekly cohorts; the newest is still living its week 1.
+fn cohorts() -> Vec<RetentionRow> {
+    vec![
+        RetentionRow {
+            week: "2026-10-05".into(),
+            users: 41,
+            weeks: vec![0.61, 0.5],
+        },
+        RetentionRow {
+            week: "2026-10-12".into(),
+            users: 29,
+            weeks: vec![0.24, 0.2],
+        },
+        RetentionRow {
+            week: "2026-10-19".into(),
+            users: 12,
+            weeks: vec![0.93],
+        },
+    ]
+}
+
+#[test]
+fn heat_cells_are_shaded_by_tenths() {
+    use crate::board::tenth;
+    assert!(tenth(1.0) > tenth(0.5));
+    assert!(tenth(0.5) > tenth(0.04));
+    let html = cohort_table(&cohorts(), "UTC").into_string();
+    let heat = part(&html, r#"<table class="heat">"#, "</table>");
+    assert!(heat.contains(r#"class="hc p9">93%"#), "{heat}");
+    assert!(heat.contains(r#"class="hc p5">50%"#), "{heat}");
+}
+
+/// The line over the cohorts (#619), on the board until #1198: the two
+/// complete cohorts the engine picked and its tag, not the newest one's
+/// week still running.
+#[test]
+fn the_retention_line_names_two_complete_cohorts_and_which_way_it_went() {
+    let rows = cohorts();
+    let t = openlens_engine::retention_trend(&rows).unwrap();
+    let html = cohort_table(&rows, "UTC").into_string();
+    let line = part(&html, r#"id="coh-h""#, "<table");
+    assert!(
+        line.contains(&pct(t.oldest.1)) && line.contains(&pct(t.newest.1)),
+        "{line}"
+    );
+    let partial = rows.last().unwrap().weeks[0];
+    assert!(!line.contains(&pct(partial)), "{line}");
+    let tag = if t.newest.1 < t.oldest.1 {
+        "Falling"
+    } else {
+        "Rising"
+    };
+    assert!(line.contains(tag), "{line}");
+    // Two cohorts: the line names both, no bars.
+    assert!(!line.contains("spark cohorts"), "{line}");
+    // Too few complete cohorts: the line says why, without numbers.
+    let html = cohort_table(&rows[2..], "UTC").into_string();
+    let line = part(&html, r#"id="coh-h""#, "<table");
+    assert!(
+        line.contains("Not enough complete cohorts") && !line.contains('%'),
+        "{line}"
+    );
+}
+
+#[test]
+fn the_retention_line_draws_every_complete_cohort_once_there_are_three() {
+    let row = |week: &str, w1: f64| RetentionRow {
+        week: week.into(),
+        users: 20,
+        weeks: vec![w1, 0.1],
+    };
+    let mut rows = vec![
+        row("2026-10-05", 0.6),
+        row("2026-10-12", 0.5),
+        row("2026-10-19", 0.4),
+        row("2026-10-26", 0.3),
+    ];
+    // The newest cohort is still in its week 1: not drawn.
+    rows.push(RetentionRow {
+        week: "2026-11-02".into(),
+        users: 9,
+        weeks: vec![0.9],
+    });
+    let html = cohort_table(&rows, "UTC").into_string();
+    let bars = part(&html, r#"<svg class="spark cohorts""#, "</svg>");
+    assert_eq!(bars.matches("<rect").count(), 4, "{bars}");
+    assert!(!bars.contains(&pct(0.9)), "{bars}");
 }
 
 #[test]

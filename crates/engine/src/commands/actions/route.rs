@@ -2,6 +2,7 @@
 //! are (#771, D-121, D-253).
 
 use super::Finding;
+use crate::release_git::segment;
 use crate::routes::RouteStat;
 use crate::routes::drift::{BEFORE_FROM_DAYS, BEFORE_TO_DAYS, Drift, RECENT_DAYS};
 use crate::shares::words;
@@ -81,7 +82,7 @@ pub fn from_drift(pid: &str, env: &str, d: &Drift) -> Finding {
             x.ms, x.time
         ));
         if let Some(sid) = x.session_id.as_ref().filter(|_| x.replay) {
-            links.push(format!("/p/{pid}/replays/{sid}"));
+            links.push(format!("/p/{pid}/replays/{}", segment(sid)));
         }
     }
     evidence.push(stores_line(r, b));

@@ -18,7 +18,7 @@ use crate::board_verdict::LatestRelease;
 use crate::commands::in_flight::Stage;
 use crate::findings::{self, Finding, Kind, Priority};
 use crate::releases::PRODUCTION;
-use crate::{Board, ReleaseRow};
+use crate::{Board, ReleaseMarker};
 
 /// What a page says when the findings could not be read.
 pub const UNREAD: &str = "The findings could not be read now";
@@ -143,7 +143,7 @@ impl Analysed {
 
     /// Say what changed since each finding was written: the newest of
     /// `releases` (of `environment`, first seen in `tz`).
-    pub fn set_changed(&mut self, releases: &[ReleaseRow], environment: &str, tz: &str) {
+    pub fn set_changed(&mut self, releases: &[ReleaseMarker], environment: &str, tz: &str) {
         let seen: Vec<(String, String)> = releases
             .iter()
             .filter(|r| !r.first_seen.is_empty())
@@ -269,13 +269,15 @@ impl Board {
     /// changed since each: they are newer than a kept board.
     pub fn read_findings(&mut self, meta: &Meta, project: &str, environment: &str, tz: &str) {
         self.analysed = read(meta, project, environment);
-        self.analysed.set_changed(&self.releases, environment, tz);
+        self.analysed
+            .set_changed(&self.newest_releases, environment, tz);
     }
 
     /// What a share link shows of the findings ([`Analysed::for_share`]),
     /// the one on the newest release and those on the tickets in flight
     /// included; and, as in a shared digest, the accounts counted, never
-    /// named, and the frictions without the element.
+    /// named, the frictions without the element, and no page of the app
+    /// (D-281).
     pub fn share_findings(&mut self) {
         self.analysed.for_share();
         for t in &mut self.in_flight.tickets {
@@ -289,6 +291,11 @@ impl Board {
         }
         for g in self.frictions.iter_mut().flatten() {
             g.element = None;
+            g.page = None;
+            g.page_note = None;
+        }
+        if let Some(v) = &mut self.visitors {
+            v.pages.clear();
         }
         if let Some(LatestRelease::Compared(r)) = &mut self.latest_release
             && let Some(mut f) = r.finding.clone()
@@ -363,6 +370,29 @@ pub(crate) mod tests {
         assert!(json.contains("regressed"), "{json}");
         let line = a.line(at("2026-12-27T12:00:00Z"));
         assert_eq!(line, "Last analysis: 27 Dec 2026 (today)");
+    }
+
+    /// D-281: how many came and from where, not which pages the app has.
+    #[test]
+    fn a_shared_board_carries_no_entry_page() {
+        use crate::visitors::{VisitorRow, Visitors};
+        let row = |value: &str| VisitorRow {
+            value: value.into(),
+            ..VisitorRow::default()
+        };
+        let mut b = Board {
+            visitors: Some(Visitors {
+                sessions: 3,
+                pages: vec![row("/internal/margins")],
+                channels: vec![row("search")],
+                ..Visitors::default()
+            }),
+            ..Board::default()
+        };
+        b.share_findings();
+        let json = serde_json::to_string(&b).unwrap_or_default();
+        assert!(json.contains("search"), "{json}");
+        assert!(!json.contains("/internal"), "{json}");
     }
 
     #[test]

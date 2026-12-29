@@ -149,3 +149,42 @@ async fn two_rounds_never_ask_one_target_at_the_same_time() {
     openlens_server::alert_tick(&h.state, MINUTE).await;
     assert!(ASKED.load(Ordering::SeqCst) > before);
 }
+
+/// An outage does not outlive its check: with the app address removed, or
+/// the *down* alert off, nothing would ever say that it is over. Nobody saw
+/// the app come back either, so no message says so.
+#[tokio::test]
+async fn an_outage_ends_quietly_when_its_check_is_removed() {
+    for (setting, value) in [
+        ("app_url", ""),
+        ("alerts", r#"{"down":false,"health_path":"/ping"}"#),
+    ] {
+        let mut h = harness();
+        openlens_server::probe_for_tests(&mut h.state, |_| down());
+        let p = app(&h, "gone");
+        let m = h.state.meta.clone();
+        let channel = m
+            .add_alert_channel(&openlens_meta::AlertChannel {
+                id: 0,
+                project: p.clone(),
+                kind: "webhook".into(),
+                target: "https://127.0.0.1/hook".into(),
+                label: String::new(),
+                created_at: 0,
+                config: String::new(),
+            })
+            .unwrap();
+        for _ in 0..2 {
+            openlens_server::alert_tick(&h.state, MINUTE).await;
+        }
+        let (id, _, _) = m.open_incident(&p, "down").unwrap().unwrap();
+        m.incident_notified(id, chrono::Utc::now().timestamp())
+            .unwrap();
+        openlens_server::alert_tick(&h.state, MINUTE).await;
+        assert!(is_down(&h, &p), "still checked, still down");
+        m.set_project_setting(&p, setting, value).unwrap();
+        openlens_server::alert_tick(&h.state, MINUTE).await;
+        assert!(!is_down(&h, &p), "{setting}");
+        assert!(m.alert_deliveries(channel).unwrap().is_empty(), "{setting}");
+    }
+}

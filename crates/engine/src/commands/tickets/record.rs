@@ -135,15 +135,18 @@ fn closing_day(closed: &str, created: &str, today: NaiveDate) -> Option<String> 
     (from <= c && c <= today.succ_opt()?).then(|| c.min(today).format("%Y-%m-%d").to_string())
 }
 
-/// Tickets still followed: one with a conclusion no longer counts toward
-/// [`MAX_TICKETS`].
+/// Tickets still followed: one with a conclusion, or whose issue was closed
+/// without being done, no longer counts toward [`MAX_TICKETS`].
 fn followed(all: &[Ticket]) -> usize {
-    all.iter().filter(|t| t.outcome.is_none()).count()
+    all.iter()
+        .filter(|t| t.outcome.is_none() && t.dropped.is_none())
+        .count()
 }
 
 /// Record the issue filed for a drafted finding, or update the one still
 /// followed for it (its address, number, flag and closing day). A new
-/// address or closing day forgets the release found for the old one.
+/// address or closing day forgets the release found for the old one. An
+/// issue closed without being done is followed again (D-278).
 pub(super) fn record(
     meta: &Meta,
     project: &str,
@@ -189,12 +192,19 @@ fn put(
                 // Another issue: what was found for the old one is gone.
                 t.shipped_in = None;
                 t.closed = None;
+                t.closed_at = None;
+                t.dropped = None;
+            }
+            if t.dropped.take().is_some() {
+                t.closed = None;
+                t.closed_at = None;
             }
             if let Some(c) = closed
                 && t.closed.as_ref() != Some(&c)
             {
                 t.shipped_in = None;
                 t.closed = Some(c);
+                t.closed_at = None;
             }
             t.issue = Some(issue);
             if d.ticket.flag.is_some() {
@@ -220,6 +230,8 @@ fn put(
             }
             t.issue = Some(issue);
             t.closed = closed;
+            t.closed_at = None;
+            t.dropped = None;
             t.shipped_in = None;
             t.outcome = None;
             t.concluded = None;

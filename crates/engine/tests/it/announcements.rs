@@ -90,6 +90,28 @@ fn updates_come_back_in_the_order_they_were_posted_and_resolved_ends_it() {
 }
 
 #[test]
+fn an_announcement_posted_as_resolved_is_over() {
+    let now = chrono::Utc::now().timestamp();
+    let mut i = input("Payments were down");
+    i.level = Some("outage".into());
+    i.state = Some("resolved".into());
+    i.start = Some((now - 7200).to_string());
+    let (f, first) = new_fields(&i, "UTC", now).unwrap();
+    assert_eq!(first.unwrap().0, "resolved");
+    assert_eq!(f.level, "resolved");
+    assert!(f.ends_at.is_some_and(|e| e <= now), "{:?}", f.ends_at);
+    // The end the person gave stays.
+    i.end = Some((now - 3600).to_string());
+    let (f, _) = new_fields(&i, "UTC", now).unwrap();
+    assert_eq!(f.ends_at, Some(now - 3600));
+    // Any other state leaves it going on.
+    i.end = None;
+    i.state = Some("monitoring".into());
+    let (f, _) = new_fields(&i, "UTC", now).unwrap();
+    assert!(f.level == "outage" && f.ends_at.is_none());
+}
+
+#[test]
 fn the_public_read_drops_what_ended_more_than_90_days_ago() {
     let m = Meta::in_memory().unwrap();
     let now = chrono::Utc::now().timestamp();

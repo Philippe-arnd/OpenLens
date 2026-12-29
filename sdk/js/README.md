@@ -37,12 +37,12 @@ Framework recipes (Next.js, Nuxt, SvelteKit, Astro, Remix), strict CSP and ad-bl
 
 - **Page views**, including SPA route changes (History API and `#/` hash routes) and back/forward-cache restores. Prerendered pages count only once they are shown.
 - **Clicks** on interactive elements, including inside web components (open shadow roots). `$feature` comes from the nearest `data-feature` attribute, inside or around the component, and 3 quick clicks set a `$rage` flag.
-- **Form submits**, also inside web components. Input values are never captured.
-- **Sessions:** a new one after 30 minutes of inactivity or a UTC day change. Tabs of the same app share the visitor and the session.
+- **Form submits**, also inside web components, with the form's name and never its text. Input values are never captured, nor is the text of an element that holds a text area, a list or an editable part, or is inside one.
+- **Sessions:** a new one after 30 minutes of inactivity, a UTC day change, a `reset()`, or an `identify` that names another user than the one before. Tabs of the same app share the visitor and the session. An error or a failed request never extends one: after 30 minutes without a click, a touch, a key, the mouse wheel or an event of the app, what the page does on its own is sent without a session.
 - **Errors** (`$error`): uncaught errors and unhandled rejections, one per session and fingerprint (message and first stack frame). The same error again in the session is only counted: the count goes out with the next batch, or on page hide, as one more `$error` with `$repeat: true` and `$repeats` (#703).
-- **Web Vitals** (`$vital`): LCP, INP, CLS, FCP and TTFB, each rated good, needs-improvement or poor. Each also says where it comes from, without any text: the element (a short CSS selector, `$el`), LCP's element type, resource path and four parts (`$el_type`, `$res`, `$ttfb`, `$load_delay`, `$load_time`, `$render_delay`), INP's interaction type and three parts (`$input`, `$input_delay`, `$processing`, `$presentation`), and the device class (`$device`). Elements under `data-openlens-ignore` are not named; under `data-openlens-mask`, only their tag names are sent.
+- **Web Vitals** (`$vital`): LCP, INP, CLS, FCP and TTFB, each rated good, needs-improvement or poor. They belong to the page that was loaded, also when the visitor leaves from another one. Each also says where it comes from, without any text: the element (a short CSS selector, `$el`), LCP's element type, resource path and four parts (`$el_type`, `$res`, `$ttfb`, `$load_delay`, `$load_time`, `$render_delay`), INP's interaction type and three parts (`$input`, `$input_delay`, `$processing`, `$presentation`), and the device class (`$device`). Elements under `data-openlens-ignore` are not named; under `data-openlens-mask`, only their tag names are sent.
 - **Failed requests** (`$request_failed`): fetch/XHR 5xx and network errors, sent as path and status only, one per session, method, path and status, then a count as for errors.
-- **Scroll depth** (`$scroll`) and **form fields** (`$field`, a field left: its name, time spent and whether it changed, never the value).
+- **Scroll depth** (`$scroll`: of the window or, in an app with a fixed layout, of the part that scrolls under the middle of the window; 100 when nothing scrolls) and **form fields** (`$field`, a field left: its name, time spent and whether it changed, never the value).
 - **A daily budget** (#702, D-107): above about 2,000 active users a day, only a sample of sessions sends `$vital`, `$scroll` and `$field` and the position of clicks (`$x`, `$y`, `$vw`). The server gives the share with the flags (`sample_rate`), the SDK draws once per session (all tabs agree), and each sampled event carries the share as `$sample`, so counts can be scaled back up. Page views, clicks, submits, features, identify, surveys, errors, failed requests and custom events are never sampled.
 - **Environment** (`$environment`), detected from the hostname:
   - localhost → `development`;
@@ -60,28 +60,31 @@ Framework recipes (Next.js, Nuxt, SvelteKit, Astro, Remix), strict CSP and ad-bl
 | --- | --- |
 | `init(config)` | Start. Config: `host`, `key`, `release?`, `environment?`, `autocapture?`, `consent?` (`"granted"`, `"pending"` or `"denied"`), `replay?` |
 | `identify(id, { role, account, plan, seats, internal })` | Name the user and the dimensions the board slices by. Links the anonymous visit before login. `internal: true` marks the team's own accounts, which the board leaves out by default. `seats` is the number of seats the account pays, when it pays per seat. Safe to call on every page load: `$identify` is sent when it links an anonymous visit, when the id or a trait changed, and otherwise at most once a day. |
-| `track(event, props?)` | A custom event, such as a feature's success moment |
+| `track(event, props?)` | A custom event, such as a feature's success moment. A property JSON cannot write (a BigInt, an object that holds itself) is left out. |
 | `feature(key, props?)` | Mark the use of a feature without a DOM element |
 | `feedback(text, { feature?, rating? })` | What the user says: a free text (1,000 characters kept), optionally about a feature key and with a rating from 1 to 5. Shown on the feature's page; the text is removed after 90 days. |
 | `search(query, { results })` | A search in your app and how many results it gave. The text is sent only when it found nothing, and removed after 90 days. Call it once per search, not at each key press. |
 | `import { aiOutcome }`: `aiOutcome(feature, outcome, { promptVersion?, model?, id? })` | What a person did with an answer of an AI feature: `shown`, `accepted`, `edited`, `rejected`, `retried` or `abandoned`. Labels only, never the prompt or the answer. From a script tag, `openlens.track("$ai_outcome", { feature, outcome, prompt_version, model, interaction })`. |
-| `isEnabled(flagKey)` | Feature flag. Synchronous: the last answer is cached. |
-| `reset()` | Forget the user (logout) |
-| `setConsent(granted)` | Grant or withdraw consent at runtime |
+| `isEnabled(flagKey)` | Feature flag. Synchronous: the last answer is cached, and false before the first one. |
+| `reset()` | Forget the user (logout): the next events are those of a new visitor, in a new session. An `identify` with another user's id does the same first. |
+| `setConsent(granted)` | The visitor's answer, at any time, also before `init`. `true` starts the capture and sends what was held; `false` stops it and removes what the SDK kept in the browser. Before an answer, use `consent: "pending"`, not `setConsent(false)`. |
 | `flush()` | Send queued events now |
 
-Flags are fetched at init and after an `identify` that sends `$identify`. The active flags travel with every event as `$flags`.
+Flags are fetched at init, after an `identify` that sends `$identify` and after `reset()`, and only once consent is granted. The active flags travel with every event as `$flags`.
 
 ## Privacy
 
-- Do Not Track and Global Privacy Control are respected: nothing is sent.
+- Do Not Track and Global Privacy Control are respected: nothing is sent, even after `setConsent(true)`.
 - Page URLs are sent without their query string and fragment, except `utm_*`, `ref` and `gclid`.
-- `consent: "pending"` holds events until `setConsent(true)` is called.
+- A click on a link says where it leads (`$href`) without query string and fragment, and only for a page: the target of a `mailto:` or `tel:` link is not sent. The first page view says which site the visitor comes from, never the page.
+- `consent: "pending"` holds events in the page until `setConsent(true)` is called: nothing is written to the browser, and the server is asked for nothing, not even the flags.
+- `setConsent(false)` removes what the SDK kept in the browser: the ids, the traits, the flags, the surveys answered and the unsent requests. The other open tabs stop too. A yes in the same page puts everything back; on a later page, it is a new visitor.
 - A link from one of the project's hosts to another (landing page to app, both in the host rules) carries the anonymous id as `_ol=<id>`, added at the click only, for an anonymous visitor with consent; the other host adopts it when it has no history of that visitor and removes it from the address bar. No cookie; never in cookieless mode.
 - `data-openlens-ignore`: nothing in that subtree is captured.
 - **Session replay** is on by default. Once the page is idle and consent is granted, the recorder (`/r.js`, rrweb under MIT) loads from your OpenLens server.
 - Not every session is recorded: the server sets a rate for about 300 recordings a day. A session left out keeps its last minute or two in memory and sends it only after an error or a rage click, then records the rest of the session.
-- Every input value and every text is masked in replays; `data-openlens-unmask` shows the text of a subtree (menus, labels).
+- Every input value and every text is masked in replays, in the attributes too (`title`, `alt`, `placeholder`, `aria-label`…); `data-openlens-unmask` shows the text of a subtree (menus, labels). The addresses of links, forms and embedded documents are never recorded, and the page's own address loses its query string and its fragment, except a hash route.
+- What a replay records as it is, because the page cannot be drawn or its elements named without it: `id`, `class`, `name`, `type`, `role`, `style`, stylesheets, sizes, the addresses of images and media (with their query string), and the shapes and colours of SVG drawings. Any other attribute (`data-*`, `onclick`, `hx-*`, those of a custom element) is masked unless it holds one short word (`data-state="open"`: at most 40 characters without a space, and 6 digits). If your app puts personal data there, use `data-openlens-block` on that part.
 - `data-openlens-mask` masks text, both in replays and in the `$text`/`$href` of clicks. Outside `data-feature`, a click text with an `@` or more than 6 digits in a row is not sent.
 - An automated browser (`navigator.webdriver`) sends `$agent` with its events: in production, its sessions are counted apart from people (#1094). A click on a control with no accessible name sends `$unnamed`, a short CSS selector without any text.
 - Clicks carry the element's author label as `$label`: its `aria-label` or `title`, or those of its nearest labelled ancestor within 3 levels, cut to 60 characters, never with an `@` or more than 6 digits in a row. It is sent even under a bare `data-openlens-mask`, since the app's authors write it. If your app puts user data in `title` or `aria-label`, use `data-openlens-mask="all"` (masks as before and drops `$label` too) or `data-openlens-ignore` on that part.

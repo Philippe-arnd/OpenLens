@@ -40,24 +40,24 @@ What the job sets:
 
 - **One allocation at a time:** an update without canaries stops the old allocation before it places the new one, since two processes must never write the same data.
 - **Reverted by Nomad:** if the new allocation does not pass its `/healthz` check, the deployment fails and Nomad goes back to the last healthy version of the job (`auto_revert`).
-- **A long first start:** a new version first copies the data to `backups/upgrade/` before it listens, so the deployment waits up to 20 minutes and the check does not restart the task in its first 15.
+- **A long first start:** a new version first copies the data to `backups/upgrade/` before it answers, so the deployment waits up to 20 minutes and the check does not restart the task in its first 15.
 - **Memory:** `memory = 1024` (MB), which covers about 4 M events in 90 days ([requirements](README.md#requirements)). OpenLens reads the limit and sizes its query memory to it.
 
 Optional settings go in the task's `env` block ([the list](README.md#optional-settings-d-016)). Keep secrets such as `OPENLENS_SMTP_URL` out of the job file: put them in Nomad Variables (`nomad var put nomad/jobs/openlens OPENLENS_SMTP_URL=...`) and add a `template` block with `env = true` that reads them with `nomadVar`.
 
 ## Updates
 
-The job follows a channel: a minor such as `:0.6` (patches only) or `:latest`, never `:edge`. Nomad does not look at a tag again by itself, so `openlens-nomad-update` asks GHCR for the digest behind the channel and runs the job on that digest. The same digest is no change: nothing restarts. A new one is a new version of the job, which Nomad rolls out and reverts on failure. With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) installed, it checks the image signature first ([Verify what you run](README.md#verify-what-you-run)). It needs `curl`, `jq` and the `nomad` CLI with a token allowed to run the job (`NOMAD_ADDR`, `NOMAD_TOKEN`).
+The job follows a channel: `:latest`, or a minor such as `:0.19` (patches only, and no security fix once the next minor is out), never `:edge`. Nomad looks at the tag again only when it starts the task, so `openlens-nomad-update` asks GHCR for the digest behind the channel and runs the job on that digest. The same digest is no change: nothing restarts. A new one is a new version of the job, which Nomad rolls out and reverts on failure. On a digest, a task that restarts never changes version. With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) installed, it checks the image signature first ([Verify what you run](README.md#verify-what-you-run)). It needs `curl`, `jq` and the `nomad` CLI with a token allowed to run the job (`NOMAD_ADDR`, `NOMAD_TOKEN`).
 
 ```sh
 sudo curl -fsSL -o /usr/local/bin/openlens-nomad-update \
   https://raw.githubusercontent.com/Philippe-arnd/OpenLens/main/deploy/nomad/openlens-nomad-update
 sudo chmod 755 /usr/local/bin/openlens-nomad-update
 # crontab -e, daily at 04:17; the -var options are passed to `nomad job run`:
-17 4 * * * /usr/local/bin/openlens-nomad-update /srv/nomad/openlens.nomad.hcl 0.6 -var public_url=https://analytics.example.com
+17 4 * * * /usr/local/bin/openlens-nomad-update /srv/nomad/openlens.nomad.hcl latest -var public_url=https://analytics.example.com
 ```
 
-It waits for the deployment and exits with an error when Nomad reverted it, so cron mails you. A reverted digest is remembered in `.openlens-failed-digests` next to the job file, and later runs wait for the next image.
+It waits for the deployment of the job version it submitted and exits with an error when that one failed and Nomad reverted it, so cron mails you. The digest that failed is remembered in `.openlens-failed-digests` next to the job file, and later runs wait for the next image.
 
 ### Roll back
 

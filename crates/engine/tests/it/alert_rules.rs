@@ -549,3 +549,17 @@ async fn a_wait_and_planned_maintenance_hold_the_message() {
     tick(&h, &p, Utc::now() + Duration::minutes(1)).await;
     assert!(h.sent().is_empty(), "a planned outage is not announced");
 }
+
+#[tokio::test]
+async fn a_null_state_never_turns_a_rule_into_a_draft() {
+    let (h, p) = TestHost::new();
+    let fields = json!({"condition": "nothing", "window_minutes": 60});
+    let made = set(&h, &p, "silence", fields).await.unwrap();
+    assert_eq!(made.rule.state, State::Active);
+    let every_field = json!({"state": null, "window_minutes": 120});
+    let r = set(&h, &p, "silence", every_field.clone()).await;
+    assert!(matches!(r, Err(Error::Invalid(_))), "{r:?}");
+    let kept = view(&h, &p, "silence").await.rule;
+    assert_eq!((kept.state, kept.window_minutes), (State::Active, 60));
+    assert!(set(&h, &p, "new", every_field).await.is_err());
+}

@@ -15,22 +15,28 @@ use openlens_storage::{FlushPolicy, Writer, count_rows};
 use tower::ServiceExt;
 
 mod access;
+mod accounts;
 mod agent_views;
 mod agent_visitors;
 mod agents;
 mod ai_outcomes;
+mod ai_settings;
 mod alert_channels;
 mod alert_rules;
 mod allowlist;
 mod announcements;
 mod approvals;
+mod ask;
 mod assets;
 mod auth;
 mod board_cache;
 mod board_jobs;
+mod change_trail;
 mod check_ins;
 mod decisions_inbox;
+mod digest_mail;
 mod environments;
+mod event_pages;
 mod evidence;
 mod feature_health;
 mod features;
@@ -80,11 +86,14 @@ mod time_zone;
 mod token_owners;
 mod totp;
 mod tracking_plan;
+mod transfer;
 mod unhappy;
 mod unread;
 mod users;
+mod verify_features;
 mod voice;
 mod welcome_account;
+mod write_errors;
 
 struct Harness {
     _dir: tempfile::TempDir,

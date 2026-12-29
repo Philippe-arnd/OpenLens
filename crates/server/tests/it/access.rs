@@ -440,7 +440,7 @@ async fn sign_out_everywhere_refuses_every_earlier_cookie() {
     // The generation is stored, so a restart keeps the old cookies out.
     assert_eq!(
         openlens_server::tokens::session_generation(&h.state.meta),
-        1
+        Ok(1)
     );
     // The admin token still works.
     assert!(login_cookie(&h).await.starts_with("ol_session="));
@@ -463,8 +463,9 @@ async fn new_data_in_another_project_keeps_this_board_cached() {
     h.state.boards.bump("default");
     assert_eq!(get(&h, uri, None, true).await.status(), StatusCode::OK);
     // The recomputation runs in the background; under the whole suite's
-    // load it can take seconds, so wait up to 10 s for it.
-    for _ in 0..500 {
+    // load it can take seconds, and a board that was slow rests before it
+    // (D-264), so wait up to a minute for it.
+    for _ in 0..3000 {
         if h.state.boards.computed() > computed {
             break;
         }

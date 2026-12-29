@@ -7,6 +7,10 @@ use super::*;
 pub struct EventRow {
     /// When.
     pub timestamp: String,
+    /// Its id: where the next page starts ([`EventQuery::before_id`]).
+    /// Empty in [`person_events`], which has no pages.
+    #[serde(skip)]
+    pub uuid: String,
     /// Event name.
     pub event: String,
     /// User.
@@ -21,38 +25,6 @@ pub struct EventRow {
     pub release: Option<String>,
     /// Session (links to its replay).
     pub session_id: Option<String>,
-}
-
-/// The last sessions of churned users whose last event was at `place` (a
-/// feature or page, as a `last_place` comparison names it), newest first, with the time
-/// of that last event: what to watch to see why they left.
-pub async fn churned_sessions(
-    q: &QueryEngine,
-    project: &str,
-    map: Option<&FeatureMap>,
-    f: &Filters,
-    place: &str,
-) -> Result<Vec<(String, String)>> {
-    let mut params = f.params()?;
-    let place = crate::bind(&mut params, place)?;
-    let q = &q.with_params(&params);
-    let src = source(map);
-    let churn = map.map_or(14, |m| i64::from(m.churn_days()));
-    let base = insights::cohort_base(&src, &f.clause(90)?, churn);
-    let sql = format!(
-        "{base}, churned AS (SELECT distinct_id, last_seen FROM cohort WHERE retained = 0) \
-         SELECT e.session_id AS sid, CAST(e.timestamp AS VARCHAR) AS ts FROM ev e \
-         JOIN churned ch ON e.distinct_id = ch.distinct_id AND e.timestamp = ch.last_seen \
-         WHERE coalesce(e.feature, e.path) = {} AND e.session_id IS NOT NULL \
-         ORDER BY e.timestamp DESC LIMIT 200",
-        place
-    );
-    Ok(q.sql(project, &sql)
-        .await?
-        .rows
-        .iter()
-        .filter_map(|r| Some((text(r, "sid")?, text(r, "ts")?)))
-        .collect())
 }
 
 /// One value of a KPI breakdown.

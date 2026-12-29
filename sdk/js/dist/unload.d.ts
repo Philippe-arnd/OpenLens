@@ -26,18 +26,17 @@ export interface Parked {
 }
 /** Bytes a leaving page may still send, below the browsers' ~64 KB. */
 export declare const UNLOAD_BUDGET = 60000;
-/** Most bytes kept for the next visit; the oldest go first. */
+/** Most bytes kept for the next visit. */
 export declare const PARK_CAP = 256000;
 /** How long a parked request is worth sending. */
 export declare const PARK_TTL_MS: number;
 /** Size in bytes on the wire (UTF-8), not in characters. */
 export declare function bytes(s: string): number;
-/** Keep `item` for the next visit, within [`PARK_CAP`] bytes. */
+/** Keep `item` for the next visit, within [`PARK_CAP`] bytes: the chunks of
+ * a recording (`/r`) make room for the events, and the oldest go first. */
 export declare function park(store: Store, item: Parked): void;
 /** The parked requests still worth sending, removed from the store. */
 export declare function takeParked(store: Store, now: number): Parked[];
-/** Forget every parked request (consent withdrawn). */
-export declare function clearParked(store: Store): void;
 /** How a leaving page sends a request: with the budget it has left. */
 export interface Sender {
     /** `navigator.sendBeacon`-like: true when the browser took it. */

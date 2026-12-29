@@ -42,7 +42,7 @@ pub fn events(
 ) -> Markup {
     let sort = eq.sort.as_deref().unwrap_or("time");
     let days = eq.days.unwrap_or(30);
-    let later_page = eq.before.is_some() || eq.skip > 0;
+    let later_page = eq.before.is_some();
     let first = events_url(p.id, f, eq, "");
     let active: Vec<(&str, &str, String)> = [
         (
@@ -208,6 +208,7 @@ mod tests {
     fn row(ts: &str) -> EventRow {
         EventRow {
             timestamp: ts.into(),
+            uuid: "e1".into(),
             event: "$error".into(),
             distinct_id: "u1".into(),
             role: None,
@@ -264,7 +265,7 @@ mod tests {
             "role=admin",
             "family=error",
             "person=u%201",
-            "path=/billing",
+            "path=%2Fbilling",
             "days=7",
         ] {
             assert!(first.contains(kept), "{kept} in {first}");

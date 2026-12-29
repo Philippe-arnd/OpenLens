@@ -10,6 +10,11 @@
 //! (today, yesterday, the day the window starts in, a day not rolled up
 //! yet, or one rolled with another map). Days never overlap, so a person
 //! is counted once.
+//!
+//! The blocks that count people per day of the reader's zone (the daily
+//! active series, the features' active days, the daily curves) read the
+//! same days, in every zone, through [`People::days_in`] (#1197, D-262).
+//! The release states do so too, through [`on_local_days`] (D-267).
 
 use chrono::{DateTime, NaiveDate, Offset, TimeZone, Utc};
 
@@ -67,6 +72,69 @@ impl People<'_> {
              FROM person_day WHERE {w}) AS people"
         ))
     }
+
+    /// A table of who was there on each day of the reader's zone over
+    /// `span`: `distinct_id`, `feature` (with `by_feature`), `day`
+    /// (`YYYY-MM-DD`) and `events`, which adds up over the span, not per
+    /// day.
+    ///
+    /// It starts from one row per person and UTC day, chosen as in
+    /// [`People::rows_in`], and put on its local days by [`on_local_days`].
+    pub(crate) fn days_in(&self, f: &Filters, span: Span, by_feature: bool) -> Result<String> {
+        let (skip, rolled) = split_span(&self.rolled, self.now, span, f, &self.role);
+        let feature = if by_feature { ", feature" } else { "" };
+        let mut rows = format!(
+            "SELECT distinct_id{feature}, date AS day, count(*) AS events, \
+             min(timestamp) AS first_ts, max(timestamp) AS last_ts \
+             FROM {src} WHERE {w}{skip} GROUP BY distinct_id{feature}, date",
+            src = self.src,
+            w = f.clause_span(span, self.now)?,
+        );
+        if let Some(w) = rolled {
+            rows.push_str(&format!(
+                " UNION ALL SELECT person AS distinct_id{feature}, date AS day, events, \
+                 first_ts, last_ts FROM person_day WHERE {w}"
+            ));
+        }
+        let ago = |secs| (self.now - Duration::seconds(secs)).date_naive();
+        let keys = format!("distinct_id{feature}");
+        on_local_days(f, (ago(span.start), ago(span.end)), &keys, &rows)
+    }
+}
+
+/// The table `days` of who was there on each day of the reader's zone:
+/// `keys`, `day` (`YYYY-MM-DD`), `events`, which adds up over the days
+/// `from` to `to` (UTC) the rows cover, not per day, and `first_ts`, a time
+/// the person was there that day. `rows` selects `keys`, `day` (a UTC day),
+/// `events`, `first_ts` and `last_ts`, one row or more per person and UTC
+/// day.
+///
+/// A UTC day touches at most two days of a zone, one after the other, so
+/// the row's events are on the day of its first one, on the day of its last
+/// one, or on both: it counts on these days and no other. Its events are all
+/// put on the first, to count once (D-262). `first_ts` is the first event of
+/// the row on the first day, and the last one on the second, the only event
+/// known there (D-267): the first moment of a day is exact in UTC.
+pub(crate) fn on_local_days(
+    f: &Filters,
+    (from, to): (NaiveDate, NaiveDate),
+    keys: &str,
+    rows: &str,
+) -> Result<String> {
+    if utc_days(&f.tz, from, to) {
+        return Ok(format!("({rows}) AS days"));
+    }
+    let (first, last) = (f.local("first_ts")?, f.local("last_ts")?);
+    Ok(format!(
+        "(SELECT {keys}, CAST(day AS VARCHAR) AS day, \
+         CASE WHEN day = first_day THEN events ELSE 0 END AS events, \
+         CASE WHEN day = first_day THEN first_ts ELSE last_ts END AS first_ts FROM \
+         (SELECT {keys}, events, first_ts, last_ts, first_day, \
+          unnest(make_array(first_day, nullif(last_day, first_day))) AS day FROM \
+          (SELECT {keys}, events, first_ts, last_ts, CAST({first} AS DATE) AS first_day, \
+           CAST({last} AS DATE) AS last_day FROM ({rows}) AS r) AS d) AS u \
+         WHERE day IS NOT NULL) AS days"
+    ))
 }
 
 /// The closed days a per-day rollup `table` (`person_day`, `session_day`)
@@ -211,9 +279,10 @@ pub(crate) fn split_span(
 
 /// Whether every day from `from` to `to` starts and ends on a UTC
 /// midnight in the zone `tz`, so its days are the UTC days of the rollup
-/// (D-040). A zone with an offset, or a day with a change of offset, is
-/// not: a block that groups by day then stays on the events.
-pub(crate) fn utc_days(tz: &str, from: NaiveDate, to: NaiveDate) -> bool {
+/// (D-040): a row's day is then its `date`, with nothing to work out
+/// ([`on_local_days`]). A zone with an offset, or a day with a change of
+/// offset, is not.
+fn utc_days(tz: &str, from: NaiveDate, to: NaiveDate) -> bool {
     if tz == "UTC" {
         return true;
     }
@@ -302,5 +371,72 @@ mod tests {
         ));
         assert!(!utc_days("Europe/Paris", from, to));
         assert!(!utc_days("not a zone", from, to));
+    }
+
+    /// What [`on_local_days`] rests on (D-262). It is a property of the
+    /// zones' rules, which change with `chrono-tz`: a day an hour short that
+    /// starts just after a UTC midnight, or a clock set back over a midnight
+    /// already passed, would break it.
+    #[test]
+    fn a_utc_day_touches_at_most_two_days_of_any_zone_one_after_the_other() {
+        let (from, to) = (day("2025-01-01"), day("2029-01-01"));
+        let days: Vec<NaiveDate> = from.iter_days().take_while(|d| *d < to).collect();
+        let midnight = |d: NaiveDate| d.and_time(chrono::NaiveTime::MIN);
+        for zone in &chrono_tz::TZ_VARIANTS {
+            let offsets: Vec<_> = days
+                .iter()
+                .map(|d| zone.offset_from_utc_datetime(&midnight(*d)).fix())
+                .collect();
+            // Where the offset stays the same, 24 hours are two days at
+            // most. Where the clock changes, look at every minute.
+            for i in (1..days.len()).filter(|i| offsets[*i] != offsets[i - 1]) {
+                let changed = days[i - 1];
+                let mut local: Vec<NaiveDate> = (0..24 * 60)
+                    .map(|m| midnight(changed) + Duration::minutes(m))
+                    .map(|t| zone.from_utc_datetime(&t).date_naive())
+                    .collect();
+                local.dedup();
+                assert!(
+                    local.len() <= 2 && local.is_sorted(),
+                    "{zone}, {changed}: {local:?}"
+                );
+            }
+        }
+    }
+
+    /// A query is at most 20,000 characters, and a large map's expression
+    /// takes most of them (#1184). In every zone the rows are written once,
+    /// and over the longest range they leave the map as much as the other
+    /// reads do.
+    #[test]
+    fn the_rows_are_written_once_and_leave_room_for_a_large_map() {
+        let now = day("2026-12-29").and_time(chrono::NaiveTime::MIN).and_utc();
+        let days = crate::board_range::MAX_RANGE_DAYS;
+        let first = (now - Duration::days(days)).date_naive();
+        let last = openlens_query::last_closed(now);
+        let people = People {
+            src: "(SELECT the_map FROM events) AS events",
+            role: "role".into(),
+            task: "feature IS NOT NULL",
+            rolled: first.iter_days().take_while(|d| *d <= last).collect(),
+            now,
+        };
+        for tz in ["UTC", "Europe/Paris", "America/Argentina/ComodRivadavia"] {
+            let f = Filters {
+                tz: tz.into(),
+                role: Some("staff".into()),
+                release: Some("v2".into()),
+                ..Filters::default()
+            };
+            let sql = people.days_in(&f, Span::days(days), true).unwrap();
+            assert_eq!(sql.matches(people.src).count(), 1, "{tz}: {sql}");
+            assert_eq!(sql.matches("FROM person_day").count(), 1, "{tz}: {sql}");
+            // 500 are for the block that reads these rows.
+            assert!(
+                sql.len() + crate::whole::MAX_KEYS <= 20_000 - 500,
+                "{tz}: {} characters",
+                sql.len()
+            );
+        }
     }
 }

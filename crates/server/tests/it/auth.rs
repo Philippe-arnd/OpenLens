@@ -261,7 +261,8 @@ async fn the_token_holder_creates_an_account_then_signs_in_with_a_password() {
     .await;
     assert_eq!(s, StatusCode::SEE_OTHER);
     let first = first.expect("signed in as the account");
-    assert!(first.contains(".ann-at-example-com."), "{first}");
+    let ann = h.state.meta.users().unwrap().remove(0).id;
+    assert!(first.contains(&format!(".{ann}.")), "{first}");
     // The login page now leads with the password, the token folded below.
     let page = body_text(get(&h, "/login", None, false).await).await;
     assert!(page.contains("action=\"/login/password\"") && page.contains("Use the admin token"));
@@ -476,6 +477,37 @@ async fn wrong_current_passwords_are_slowed_down_and_audited() {
     assert!(n >= 4, "{n} failures audited");
 }
 
+/// Without an email the link is the owner's: a role or a project list
+/// with none is refused, not left out.
+#[tokio::test]
+async fn a_login_link_for_nobody_takes_no_role_and_no_projects() {
+    let h = harness();
+    for (body, status) in [
+        (
+            r#"{"role":"viewer","projects":["default"]}"#,
+            StatusCode::BAD_REQUEST,
+        ),
+        (r#"{"role":"viewer"}"#, StatusCode::BAD_REQUEST),
+        (
+            r#"{"email":null,"projects":["default"]}"#,
+            StatusCode::BAD_REQUEST,
+        ),
+        ("{}", StatusCode::OK),
+    ] {
+        let resp = router(h.state.clone())
+            .oneshot(
+                Request::post("/api/login-links")
+                    .header("authorization", "Bearer adm_test")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), status, "{body}");
+    }
+}
+
 /// A new link for someone who already has an account keeps their access:
 /// a role or project list left out is not reset to the defaults.
 #[tokio::test]
@@ -519,6 +551,9 @@ async fn a_new_login_link_keeps_the_access_a_user_has() {
     link(serde_json::json!({"email": "a@example.com", "role": "admin"})).await;
     let again = link(serde_json::json!({"email": "a@example.com"})).await;
     assert_eq!(again["user"]["role"], "admin", "role kept");
+    // Another admin, so this one may be made a viewer.
+    link(serde_json::json!({"email": format!("boss{}example.com", '\u{40}'), "role": "admin"}))
+        .await;
     let changed = link(serde_json::json!({"email": "a@example.com", "role": "viewer"})).await;
     assert_eq!(
         changed["user"]["role"], "viewer",
@@ -761,4 +796,62 @@ async fn wrong_admin_tokens_use_up_the_address_failure_budget() {
     );
     let audit = h.state.meta.audit_log(50).unwrap();
     assert!(audit.iter().any(|e| e.3 == "auth.admin_token_failed"));
+}
+
+#[tokio::test]
+async fn wrong_tokens_on_the_pages_and_mcp_use_up_the_same_budget() {
+    let h = harness();
+    let ask = |ip: &'static str, uri: &'static str, token: &'static str| {
+        let req = if uri == "/mcp" {
+            Request::post(uri)
+        } else {
+            Request::get(uri)
+        };
+        let req = req.header("authorization", format!("Bearer {token}"));
+        let h = &h;
+        async move {
+            from(
+                h,
+                ip,
+                req,
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}",
+            )
+            .await
+        }
+    };
+    for (ip, uri, wrong) in [
+        ("198.51.100.50", "/p/default", "wrong-token"),
+        ("198.51.100.51", "/users", "wrong-token"),
+        ("198.51.100.52", "/mcp", "wrong-token"),
+        ("198.51.100.53", "/mcp", "olt_wrong"),
+    ] {
+        let mut fails = 0;
+        while ask(ip, uri, wrong).await != StatusCode::TOO_MANY_REQUESTS {
+            fails += 1;
+            assert!(fails < 1000, "wrong tokens on {uri} are never limited");
+        }
+        assert_eq!(
+            bearer_from(&h, ip, "adm_test").await,
+            StatusCode::TOO_MANY_REQUESTS,
+            "one budget with the API: {uri}"
+        );
+    }
+    // The right token on a page costs nothing.
+    let ip = "198.51.100.54";
+    for _ in 0..40 {
+        assert_eq!(ask(ip, "/users", "adm_test").await, StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn a_refused_password_attempt_is_not_audited() {
+    let h = harness();
+    let ip = "198.51.100.60";
+    while bearer_from(&h, ip, "wrong-token").await != StatusCode::TOO_MANY_REQUESTS {}
+    let req = Request::post("/login/password")
+        .header("content-type", "application/x-www-form-urlencoded");
+    let status = from(&h, ip, req, "email=x%40example.com&password=nope").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let audit = h.state.meta.audit_log(50).unwrap();
+    assert!(!audit.iter().any(|e| e.3 == "auth.password_failed"));
 }

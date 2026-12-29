@@ -12,6 +12,7 @@
 //! Every input is bounded: maps up to [`MAX_MAP_BYTES`], ids and file names
 //! restricted to a path-safe alphabet.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -61,12 +62,17 @@ struct Raw {
     #[serde(default)]
     names: Vec<String>,
     #[serde(default)]
-    mappings: String,
+    mappings: Option<String>,
+    #[serde(default)]
+    sections: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "sourceRoot")]
     source_root: Option<String>,
 }
 
-/// One mapped segment: generated column → original position.
+/// The source of a segment that has none: code the bundler wrote itself.
+const NO_SOURCE: u32 = u32::MAX;
+
+/// One segment: generated column → original position, or [`NO_SOURCE`].
 #[derive(Debug, Clone, Copy)]
 struct Seg {
     col: u32,
@@ -129,6 +135,14 @@ impl SourceMap {
         if raw.version != 3 {
             return Err(Error::Invalid("version must be 3"));
         }
+        if raw.sections.is_some() {
+            return Err(Error::Invalid(
+                "indexed maps (with `sections`) are not supported",
+            ));
+        }
+        let Some(mappings) = raw.mappings else {
+            return Err(Error::Invalid("no `mappings`"));
+        };
         let root = raw.source_root.unwrap_or_default();
         let sources = raw
             .sources
@@ -145,7 +159,7 @@ impl SourceMap {
         let (mut src, mut line, mut ocol, mut name) = (0i64, 0i64, 0i64, 0i64);
         let mut lines = Vec::new();
         let mut nums = Vec::with_capacity(5);
-        for gen_line in raw.mappings.split(';') {
+        for gen_line in mappings.split(';') {
             let mut col = 0i64;
             let mut segs = Vec::new();
             for seg in gen_line.split(',').filter(|s| !s.is_empty()) {
@@ -154,8 +168,18 @@ impl SourceMap {
                 if col < 0 {
                     return Err(Error::Invalid("negative column"));
                 }
+                let ok = |v: i64| u32::try_from(v).ok();
+                let gen_col = ok(col).ok_or(Error::Invalid("negative column"))?;
                 if nums.len() < 4 {
-                    continue; // a segment with no original position
+                    // It ends the segment before it.
+                    segs.push(Seg {
+                        col: gen_col,
+                        src: NO_SOURCE,
+                        line: 0,
+                        ocol: 0,
+                        name: None,
+                    });
+                    continue;
                 }
                 src += nums[1];
                 line += nums[2];
@@ -166,16 +190,16 @@ impl SourceMap {
                 } else {
                     None
                 };
-                let ok = |v: i64| u32::try_from(v).ok();
                 segs.push(Seg {
-                    col: ok(col).ok_or(Error::Invalid("negative column"))?,
+                    col: gen_col,
                     src: ok(src).ok_or(Error::Invalid("bad source index"))?,
                     line: ok(line).ok_or(Error::Invalid("negative line"))?,
                     ocol: ok(ocol).ok_or(Error::Invalid("negative column"))?,
                     name: n.and_then(ok),
                 });
             }
-            segs.sort_by_key(|s| s.col);
+            // At the same column, the one with a source is found.
+            segs.sort_by_key(|s| (s.col, s.src != NO_SOURCE));
             lines.push(segs);
         }
         Ok(Self {
@@ -186,7 +210,8 @@ impl SourceMap {
     }
 
     /// The original position of a generated 1-based `line` and `column`
-    /// (as browsers print them in stack traces).
+    /// (as browsers print them in stack traces). None in code that comes
+    /// from no source.
     pub fn lookup(&self, line: u32, column: u32) -> Option<Original> {
         let segs = self.lines.get(line.checked_sub(1)? as usize)?;
         let col = column.saturating_sub(1);
@@ -194,8 +219,8 @@ impl SourceMap {
         let s = segs.get(i.checked_sub(1)?)?;
         Some(Original {
             source: self.sources.get(s.src as usize)?.clone(),
-            line: s.line + 1,
-            column: s.ocol + 1,
+            line: s.line.saturating_add(1),
+            column: s.ocol.saturating_add(1),
             name: s.name.and_then(|n| self.names.get(n as usize).cloned()),
         })
     }
@@ -267,10 +292,15 @@ pub fn frames(stack: &str) -> Vec<Frame> {
         .take(50)
         .filter_map(|l| {
             let l = l.trim();
-            let l = l.strip_prefix("at ").unwrap_or(l);
+            let v8 = l.strip_prefix("at ");
+            let l = v8.unwrap_or(l);
             let (function, loc) = if let Some((f, rest)) = l.rsplit_once(" (") {
                 (Some(f.trim()), rest.trim_end_matches(')'))
-            } else if let Some((f, rest)) = l.split_once('@') {
+            } else if v8.is_none()
+                && let Some((f, rest)) = l.split_once('@')
+                // A bare URL (Safari) may hold an `@` too.
+                && !f.contains("://")
+            {
                 ((!f.is_empty()).then_some(f), rest)
             } else {
                 (None, l)
@@ -290,14 +320,56 @@ pub fn frames(stack: &str) -> Vec<Frame> {
         .collect()
 }
 
-/// Resolve the first frame of `stack` that has a stored map for `release`.
-pub fn resolve(root: &Path, project: &str, release: &str, stack: &str) -> Option<Original> {
-    frames(stack).iter().find_map(|f| {
-        load(root, project, release, &f.bundle)
-            .ok()
-            .flatten()
-            .and_then(|m| m.lookup(f.line, f.column))
-    })
+/// A line and a column of a bundle.
+type Place = (u32, u32);
+
+/// For each `(release, stack)`, the position of its first frame that a
+/// stored map of the release resolves. A map is read when a frame needs it,
+/// once for all the stacks, and one at a time is in memory.
+pub fn resolve(
+    root: &Path,
+    project: &str,
+    stacks: &[Option<(&str, &str)>],
+) -> Vec<Option<Original>> {
+    let parsed: Vec<(&str, Vec<Frame>)> = stacks
+        .iter()
+        .map(|s| {
+            s.map_or(("", Vec::new()), |(release, stack)| {
+                (release, frames(stack))
+            })
+        })
+        .collect();
+    // The places asked of each map.
+    let mut asked: HashMap<(&str, &str), HashSet<Place>> = HashMap::new();
+    for (release, frames) in &parsed {
+        for f in frames {
+            asked
+                .entry((*release, f.bundle.as_str()))
+                .or_default()
+                .insert((f.line, f.column));
+        }
+    }
+    let mut read: HashMap<(&str, &str), HashMap<Place, Original>> = HashMap::new();
+    parsed
+        .iter()
+        .map(|(release, frames)| {
+            frames.iter().find_map(|f| {
+                let key = (*release, f.bundle.as_str());
+                read.entry(key)
+                    .or_insert_with(|| {
+                        let map = load(root, project, release, &f.bundle).ok().flatten();
+                        let places = asked.get(&key).into_iter().flatten();
+                        places
+                            .filter_map(|&(line, col)| {
+                                Some(((line, col), map.as_ref()?.lookup(line, col)?))
+                            })
+                            .collect()
+                    })
+                    .get(&(f.line, f.column))
+                    .cloned()
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -358,15 +430,88 @@ mod tests {
         assert!(store(d.path(), "p", "v1", "..", MAP).is_err());
         store(d.path(), "p", "v1", "app.js", MAP).unwrap();
         let stack = "Error: boom\n    at f (https://x/app.js:1:12)";
-        let o = resolve(d.path(), "p", "v1", stack).unwrap();
+        let at = |release| resolve(d.path(), "p", &[Some((release, stack))]).remove(0);
+        let o = at("v1").unwrap();
         assert_eq!(
             (o.source.as_str(), o.line, o.name.as_deref()),
             ("a.ts", 3, Some("boom"))
         );
-        assert!(
-            resolve(d.path(), "p", "v2", stack).is_none(),
-            "maps are per release"
+        assert!(at("v2").is_none(), "maps are per release");
+    }
+
+    #[test]
+    fn many_stacks_resolve_each_to_their_first_mapped_frame() {
+        let d = tempfile::tempdir().unwrap();
+        store(d.path(), "p", "v1", "app.js", MAP).unwrap();
+        store(
+            d.path(),
+            "p",
+            "v2",
+            "app.js",
+            &MAP.replace("a.ts", "new.ts"),
+        )
+        .unwrap();
+        let stacks = [
+            // No map for the first bundle, no such line, then a position.
+            Some((
+                "v1",
+                "at f (https://x/lib.js:1:1)\nat g (https://x/app.js:9:9)\nat h (https://x/app.js:2:5)",
+            )),
+            None,
+            Some((
+                "v2",
+                "at f (https://x/app.js:1:1)\nat g (https://x/app.js:2:5)",
+            )),
+            Some(("v1", "at f (https://x/app.js:9:1)")),
+        ];
+        let got: Vec<Option<(String, u32)>> = resolve(d.path(), "p", &stacks)
+            .into_iter()
+            .map(|o| o.map(|o| (o.source, o.line)))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                Some(("b.ts".to_owned(), 10)),
+                None,
+                Some(("new.ts".to_owned(), 1)),
+                None
+            ]
         );
+    }
+
+    #[test]
+    fn code_without_a_source_has_no_position() {
+        // The first line of MAP, then "K" = [5]: from col 15 on, no source.
+        let map = MAP.replace("AAAA,UAEIA;", "AAAA,UAEIA,K;");
+        let m = SourceMap::parse(&map).unwrap();
+        assert_eq!(m.lookup(1, 15).unwrap().line, 3, "just before it");
+        assert!(m.lookup(1, 16).is_none());
+        assert!(m.lookup(1, 400).is_none());
+        // The next line counts on from the last source, as without it.
+        assert_eq!(m.lookup(2, 5).unwrap().source, "b.ts");
+    }
+
+    #[test]
+    fn a_map_that_would_resolve_nothing_is_refused() {
+        let why = |text| SourceMap::parse(text).unwrap_err().to_string();
+        assert!(why(r#"{"version":3}"#).contains("mappings"));
+        let indexed = r#"{"version":3,"sections":[{"offset":{"line":0,"column":0},"map":{}}]}"#;
+        assert!(why(indexed).contains("indexed"));
+        // An empty file has an empty map.
+        assert!(SourceMap::parse(r#"{"version":3,"sources":[],"mappings":""}"#).is_ok());
+    }
+
+    #[test]
+    fn an_at_sign_in_a_url_is_not_a_function_name() {
+        let stack = "at https://cdn.example.com/npm/foo@1.2/x.js:1:20\nhttps://cdn.example.com/npm/foo@1.2/x.js:1:20\npay@https://cdn.example.com/npm/foo@1.2/x.js:1:20";
+        let names: Vec<Option<String>> = frames(stack)
+            .into_iter()
+            .map(|f| {
+                assert_eq!((f.bundle.as_str(), f.line, f.column), ("x.js", 1, 20));
+                f.function
+            })
+            .collect();
+        assert_eq!(names, [None, None, Some("pay".to_owned())]);
     }
 
     #[test]

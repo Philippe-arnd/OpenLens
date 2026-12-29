@@ -153,6 +153,19 @@ fn challenge(verifier: &str) -> String {
     b64url(&sha2::Sha256::digest(verifier.as_bytes()))
 }
 
+/// `endpoint` with `query` added: some providers publish one that has a
+/// query of its own.
+fn with_query(endpoint: &str, query: &str) -> String {
+    let sep = if !endpoint.contains('?') {
+        "?"
+    } else if endpoint.ends_with(['?', '&']) {
+        ""
+    } else {
+        "&"
+    };
+    format!("{endpoint}{sep}{query}")
+}
+
 fn page(status: StatusCode, title: &str, text: &str) -> Response {
     crate::web::html_page(status, openlens_ui::message(title, text))
 }
@@ -182,14 +195,14 @@ pub(crate) async fn start(State(state): State<AppState>, headers: HeaderMap) -> 
     let payload = format!("{st}.{nonce}.{verifier}.{exp}");
     let sig = auth::sign(&state.session_key, &format!("oidc:{payload}"));
     let redirect_uri = format!("{}/oidc/callback", crate::public_url(&headers));
-    let url = format!(
-        "{}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={st}&nonce={nonce}&code_challenge={}&code_challenge_method=S256",
-        d.authorization_endpoint,
+    let query = format!(
+        "response_type=code&client_id={}&redirect_uri={}&scope={}&state={st}&nonce={nonce}&code_challenge={}&code_challenge_method=S256",
         openlens_ui::url_enc(&cfg.client_id),
         openlens_ui::url_enc(&redirect_uri),
         openlens_ui::url_enc("openid email"),
         challenge(&verifier),
     );
+    let url = with_query(&d.authorization_endpoint, &query);
     let secure = crate::public_url(&headers).starts_with("https://");
     let cookie = format!(
         "{COOKIE}={payload}.{sig}; Path=/oidc; HttpOnly; SameSite=Lax; Max-Age={FLOW_SECS}{}",
@@ -409,6 +422,20 @@ mod tests {
             challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
+    }
+
+    #[test]
+    fn the_providers_own_query_is_kept() {
+        for (endpoint, url) in [
+            ("https://id.example/auth", "https://id.example/auth?a=1"),
+            (
+                "https://id.example/auth?p=signin",
+                "https://id.example/auth?p=signin&a=1",
+            ),
+            ("https://id.example/auth?", "https://id.example/auth?a=1"),
+        ] {
+            assert_eq!(with_query(endpoint, "a=1"), url);
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 {
   description = "OpenLens, self-hosted product analytics";
 
-  # Rust 1.88 or newer.
+  # Rust 1.89 or newer.
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
 
   outputs =

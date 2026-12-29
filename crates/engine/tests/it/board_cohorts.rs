@@ -9,7 +9,7 @@
 //! counts.
 
 use chrono::{Duration, Utc};
-use openlens_engine::{Board, Filters, board, rollups::day_features};
+use openlens_engine::{Filters, FullBoard, board, rollups::day_features};
 use openlens_event::Event;
 use openlens_featuremap::{FeatureMap, parse};
 use openlens_query::{Limits, QueryEngine};
@@ -128,12 +128,13 @@ fn seed() -> tempfile::TempDir {
     dir
 }
 
-/// Roll up every closed day, as the server does.
+/// Roll up every closed day, as the server does. Returns them, oldest first.
 async fn roll_up(root: &std::path::Path) -> Vec<chrono::NaiveDate> {
     let q = QueryEngine::new(root, Limits::default());
     let m = map();
     let features = day_features(Some((&m, 1)));
-    let days = rollup::missing(root, "p", Utc::now()).unwrap();
+    let mut days = rollup::missing(root, "p", Utc::now()).unwrap();
+    days.sort();
     assert!(days.len() >= 20, "most of the data is on closed days");
     for d in &days {
         let label = d.format("%Y-%m-%d").to_string();
@@ -144,7 +145,8 @@ async fn roll_up(root: &std::path::Path) -> Vec<chrono::NaiveDate> {
 }
 
 /// The cohort blocks of a board, in a stable order.
-fn cohorts(b: &Board) -> String {
+fn cohorts(b: &FullBoard) -> String {
+    let d = &b.detail;
     let mut compared: Vec<String> = b
         .comparisons()
         .iter()
@@ -159,7 +161,7 @@ fn cohorts(b: &Board) -> String {
     completed.sort();
     format!(
         "readiness {}\nresurrected {}\nretention {:?}\njourneys {:?}\ncompared {compared:?}\ncompleted {completed:?}",
-        b.readiness.judged_users, b.users.resurrected, b.retention, b.journeys
+        d.readiness.judged_users, d.resurrected, d.retention, d.journeys
     )
 }
 

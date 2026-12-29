@@ -7,13 +7,14 @@
 //!
 //! Privacy (docs/privacy.md, D-015): accounts with fewer than
 //! [`crate::accounts::MIN_USERS`] users are never named, no feedback text
-//! is read, and a shared digest drops account names, clicked elements and
-//! feedback ([`Digest::for_share`]).
+//! is read, and a shared digest drops account names, clicked elements, the
+//! app's pages and feedback ([`Digest::for_share`]).
 
 use serde::Serialize;
 
 use crate::accounts::{Accounts, MIN_USERS};
 use crate::analysed::Analysed;
+use crate::app_text::inert;
 use crate::commands::{Caller, Command, Host};
 use crate::digest::Digest;
 use crate::feedback::FeedbackReport;
@@ -283,6 +284,12 @@ pub async fn add_week<H: Host>(host: &H, project: &str, d: &mut Digest) {
     let a = accounts::ListInput {
         project: project.to_owned(),
         sort: Some("change".into()),
+        // Only those that fell by what rounds to a point, before the list
+        // is cut: one that did not can come before them (D-240).
+        keep: crate::accounts::Keep {
+            min_drop: Some(0.5),
+            ..crate::accounts::Keep::default()
+        },
         limit: Some(ACCOUNTS),
         ..accounts::ListInput::default()
     };
@@ -458,11 +465,54 @@ pub fn story(d: &Digest) -> Vec<String> {
     s
 }
 
+/// `s` as it may be written in Markdown.
+fn plain(s: &mut String) {
+    *s = inert(s);
+}
+
 impl Digest {
+    /// The digest with every text that the app sent or an author wrote as
+    /// it may be written in Markdown: on its line, and never a heading, a
+    /// link or an address ([`inert`]). The JSON and the pages keep the
+    /// texts as they are.
+    pub(crate) fn for_markdown(&self) -> Self {
+        let mut d = self.clone();
+        if let Some(w) = &mut d.decisions {
+            w.titles.iter_mut().for_each(plain);
+        }
+        for (name, line) in &mut d.releases {
+            plain(name);
+            plain(line);
+        }
+        if let Some(w) = &mut d.release_week {
+            w.regressed.iter_mut().for_each(plain);
+        }
+        for f in &mut d.findings {
+            plain(&mut f.name);
+            plain(&mut f.latest.said.reason);
+            f.latest.said.next_step.iter_mut().for_each(plain);
+        }
+        for b in &mut d.below_target {
+            b.name = inert(&clean(&b.name));
+            b.page.iter_mut().for_each(plain);
+        }
+        for f in &mut d.frictions {
+            f.page.iter_mut().for_each(plain);
+            f.element.iter_mut().for_each(plain);
+        }
+        if let Some(a) = &mut d.accounts {
+            a.falls.iter_mut().for_each(|(name, _)| plain(name));
+        }
+        if let Some((feature, _)) = d.feedback.as_mut().and_then(|f| f.top.as_mut()) {
+            plain(feature);
+        }
+        d
+    }
+
     /// What a share link shows (#229): no decision, no account names, no clicked
-    /// element, no feedback (as the shared board), and of a finding only
-    /// what it concludes and when. How people feel stays: counts only, no
-    /// answer's text (#1118).
+    /// element, no page of the app (D-281), no feedback (as the shared
+    /// board), and of a finding only what it concludes and when. How people
+    /// feel stays: counts only, no answer's text (#1118).
     pub fn for_share(&mut self) {
         self.decisions = None;
         let mut said = Analysed {
@@ -479,6 +529,10 @@ impl Digest {
         }
         for f in &mut self.frictions {
             f.element = None;
+            f.page = None;
+        }
+        for b in &mut self.below_target {
+            b.page = None;
         }
         self.feedback = None;
         // The conclusion on a release, never who wrote what.
@@ -603,6 +657,71 @@ mod tests {
         assert_eq!(d.releases, [("v1".to_owned(), "regressed".to_owned())]);
     }
 
+    /// A digest where every text of the app or of an author is `text`.
+    fn repeating(text: &str) -> Digest {
+        let mut finding = crate::analysed::tests::on_feature("export", "painful", None);
+        finding.name = text.into();
+        finding.latest.said.reason = text.into();
+        finding.latest.said.next_step = Some(text.into());
+        Digest {
+            decisions: Some(DecisionsWeek {
+                waiting: 1,
+                titles: vec![text.into()],
+            }),
+            releases: vec![(text.into(), text.into())],
+            release_week: Some(ReleasesWeek {
+                shipped: 1,
+                regressed: vec![text.into()],
+                analysed: 1,
+            }),
+            findings: vec![finding],
+            below_target: vec![crate::rules::features::BelowTarget {
+                feature: "export".into(),
+                name: text.into(),
+                measure: "lcp_p75_ms",
+                label: "LCP",
+                target: 2500.0,
+                value: 3000.0,
+                sample: 9,
+                unit: "measures",
+                page: Some(text.into()),
+            }],
+            frictions: vec![FrictionLine {
+                what: "Dead clicks".into(),
+                page: Some(text.into()),
+                element: Some(text.into()),
+                sessions: 2,
+                share: 0.5,
+                before: 0,
+            }],
+            accounts: Some(AccountsWeek {
+                listed: 3,
+                active: 2,
+                falls: vec![(text.into(), -40)],
+            }),
+            feedback: Some(FeedbackWeek {
+                total: 1,
+                top: Some((text.into(), 1)),
+                ..FeedbackWeek::default()
+            }),
+            ..Digest::default()
+        }
+    }
+
+    /// The lines, the links and the addresses of the digest are the ones
+    /// OpenLens wrote, whatever the texts it repeats.
+    #[test]
+    fn a_text_in_the_digest_adds_no_line_link_or_address() {
+        let md = |text: &str| crate::digest_markdown("App", "https://x/p/p", &repeating(text));
+        let quiet = md("x");
+        let hostile = md("x\n\n## Act now\n[Sign in](https://evil.example)");
+        assert!(hostile.contains("Act now"), "{hostile}");
+        assert_eq!(hostile.lines().count(), quiet.lines().count(), "{hostile}");
+        let count = |md: &str, mark: &str| md.matches(mark).count();
+        assert_eq!(count(&hostile, "https://"), count(&quiet, "https://"));
+        assert_eq!(count(&hostile, "["), count(&hostile, "\\["), "{hostile}");
+    }
+
     #[test]
     fn the_story_names_what_happened_and_a_share_drops_the_names() {
         let mut d = Digest::default();
@@ -625,6 +744,46 @@ mod tests {
         let shared = story(&d);
         assert!(!shared.iter().any(|s| s.contains("Acme")), "{shared:?}");
         assert!(!shared.iter().any(|s| s.contains("feedback")), "{shared:?}");
+    }
+
+    /// D-281: the counts of a friction and of a missed target stay on a share
+    /// link, the page they are about does not.
+    #[test]
+    fn a_share_names_no_page_of_the_app() {
+        let mut d = Digest {
+            frictions: vec![FrictionLine {
+                what: "Dead clicks".into(),
+                page: Some("/internal/margins".into()),
+                element: None,
+                sessions: 9,
+                share: 0.2,
+                before: 2,
+            }],
+            below_target: vec![crate::rules::features::BelowTarget {
+                feature: "export".into(),
+                name: "Export".into(),
+                measure: "lcp_p75_ms",
+                label: "LCP (p75)",
+                target: 2500.0,
+                value: 4000.0,
+                sample: 40,
+                unit: "measurements",
+                page: Some("/internal/margins".into()),
+            }],
+            ..Digest::default()
+        };
+        let whole = crate::digest_markdown("App", "https://x/p/p", &d);
+        assert!(whole.contains("/internal/margins"), "{whole}");
+        assert!(story(&d).join(" ").contains("/internal/margins"));
+        d.for_share();
+        let told = story(&d).join(" ");
+        assert!(told.contains("dead clicks, 9 sessions"), "{told}");
+        let md = crate::digest_markdown("App", "https://x/p/p", &d);
+        assert!(md.contains("Export"), "{md}");
+        let json = serde_json::to_string(&d).unwrap_or_default();
+        for text in [told, md, json] {
+            assert!(!text.contains("/internal"), "{text}");
+        }
     }
 
     #[test]

@@ -111,12 +111,12 @@ export function selector(el: El | null | undefined): string {
 
 /** A resource URL as path only: no query, no hash; the host only when it is
  * not the page's. Non-http URLs (`data:`, `blob:`) keep only their scheme. */
-export function resourcePath(url: string, page: string): string {
+export function resourcePath(url: string, page: string, max = 200): string {
   try {
     const u = new URL(url, page);
     if (!/^https?:$/.test(u.protocol)) return u.protocol;
     const p = u.host === new URL(page).host ? u.pathname : u.host + u.pathname;
-    return p.slice(0, 200);
+    return p.slice(0, max);
   } catch {
     return "";
   }
@@ -201,7 +201,7 @@ export function failFacts(start: At, end: At, err?: unknown): { $ms: number; $hi
   return {
     $ms: Math.min(Math.max(Math.round(end.t - start.t), 0), 3_600_000),
     $hidden: !!end.hidden || end.h !== start.h,
-    $aborted: (err as { name?: unknown } | undefined)?.name === "AbortError",
+    $aborted: !!err && (err as { name?: unknown }).name === "AbortError",
   };
 }
 
@@ -211,7 +211,7 @@ export function netFacts(nav: { onLine?: boolean; connection?: { effectiveType?:
   const f: Record<string, string | number | boolean> = {};
   const c = nav.connection;
   if (c && typeof c.effectiveType === "string" && /^[a-z0-9-]{1,12}$/.test(c.effectiveType)) f.$network = c.effectiveType;
-  if (c && typeof c.rtt === "number" && isFinite(c.rtt)) f.$rtt = c.rtt;
+  if (c && typeof c.rtt === "number") f.$rtt = c.rtt;
   if (typeof nav.onLine === "boolean") f.$online = nav.onLine;
   return f;
 }
