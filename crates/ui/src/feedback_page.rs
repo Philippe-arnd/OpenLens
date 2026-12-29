@@ -375,6 +375,7 @@ mod tests {
         let page = feedback_page(&demo(), Some(&r), &names, "UTC", None, Some(&on)).into_string();
         assert!(page.contains("Turn off") && page.contains("qwen3"));
         assert!(page.contains("Last pass: 2026-12-22") && page.contains("answer was refused"));
+        assert!(page.contains("/p/d/feedback/sent"));
         // Unread, they are neither on nor off.
         let unread = Status {
             unread: true,
@@ -384,6 +385,5 @@ mod tests {
             feedback_page(&demo(), Some(&r), &names, "UTC", None, Some(&unread)).into_string();
         assert!(page.contains("could not be read now"), "{page}");
         assert!(!page.contains("Turn on") && !page.contains("Turn off"));
-        assert!(page.contains("/p/d/feedback/sent"));
     }
 }
