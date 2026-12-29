@@ -221,13 +221,15 @@ impl Meta {
                 .is_some_and(|at| (now - at.with_timezone(&Utc)).num_seconds() < 60);
             let same = client.is_none() || client == t.last_client.as_deref();
             if !(recent && same) {
-                self.with(|c| {
+                // The token is good even when this cannot be written: a full
+                // disk must not stop whoever holds it from reading.
+                let _ = self.with(|c| {
                     c.execute(
                         "UPDATE api_tokens SET last_used = ?2, last_client = COALESCE(?3, last_client) WHERE hash = ?1",
                         params![hash, now.to_rfc3339(), client],
                     )?;
                     Ok(())
-                })?;
+                });
             }
         }
         Ok(found)
@@ -450,6 +452,16 @@ fn bounded(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The disk is full: a token still says who holds it.
+    #[test]
+    fn a_token_whose_last_use_cannot_be_written_works() {
+        let m = Meta::in_memory().unwrap();
+        let (_, plain) = m.create_api_token("read", None, "x", OWNER).unwrap();
+        m.with(|c| Ok(c.execute_batch("PRAGMA query_only = 1")?))
+            .unwrap();
+        assert!(m.api_token(&plain, None).unwrap().is_some());
+    }
 
     /// A token made before owners existed (#807): it keeps working as
     /// stored, and an admin may assign it within the owner's bounds.
