@@ -3,7 +3,7 @@
 //! the GNU tools, bash, git, jq and python3.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 #[test]
 fn the_shell_tests_pass() {
@@ -15,9 +15,22 @@ fn the_shell_tests_pass() {
         .collect();
     tests.sort();
     assert!(!tests.is_empty(), "no test in {}", dir.display());
+    // All at once: each has a temporary directory of its own.
+    let running: Vec<_> = tests
+        .iter()
+        .map(|t| {
+            Command::new("bash")
+                .arg(t)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
     let mut failed = String::new();
-    for t in &tests {
-        let out = Command::new("bash").arg(t).output().unwrap();
+    for (t, child) in tests.iter().zip(running) {
+        let out = child.wait_with_output().unwrap();
         if !out.status.success() {
             failed.push_str(&format!(
                 "{} ({}):\n{}{}\n",

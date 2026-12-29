@@ -374,7 +374,12 @@ def traffic(server, minutes):
 
 def disk(data):
     out = subprocess.run([str(BIN / "xtask"), "disk-use", str(data)], stdout=subprocess.PIPE, text=True, check=True)
-    return json.loads(out.stdout)
+    # Each day has one file per daily table, named after it. Some tables are
+    # read by no page (#1227): this is what they take.
+    tables = collections.Counter()
+    for f in (data / "rollups").rglob("*.parquet"):
+        tables[f.stem] += f.stat().st_size
+    return json.loads(out.stdout) | {"daily_tables": dict(tables)}
 
 
 def seen_limits(server):
