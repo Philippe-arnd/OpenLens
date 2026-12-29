@@ -60,6 +60,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Browser SDK** (#1277): with two tabs in the detailed mode, a logout in one just before it turns anonymous is a logout in the other too. The other tab still counted as somebody signed in, and going back to the detailed mode there found the person again.
 - **An alert on a feature no longer ends when the feature map cannot be read for a moment** (#1277). The rule took it for a feature that had left the map, said that all was well, then alerted again at the next check.
 - **Changing a rule after its pause ended no longer announces its alert twice** (#1277). Making it urgent, or changing how long it waits, closed the open incident without a word, and the next check opened it again.
+- **The cost of the features says when the releases cannot be read** (#1277). It said that no release was recorded, or counted fewer changed files than there were.
 <!-- 0.21 end -->
 
 ### Added

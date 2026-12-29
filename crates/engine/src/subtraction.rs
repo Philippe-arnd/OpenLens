@@ -76,6 +76,8 @@ pub struct Releases {
     pub matched: Vec<Vec<(String, i64)>>,
     /// Why the newest release not matched is not, when none is.
     pub unmatched: Option<String>,
+    /// The releases, or what one of them changed, could not be read.
+    pub unread: bool,
 }
 
 /// How to retire a feature as a measured change.
@@ -317,6 +319,9 @@ fn effort_of(f: &Feature, r: &Releases) -> Effort {
 
 /// Why no feature's effort is known, when none is.
 fn effort_unknown(r: &Releases, env: &str) -> Option<String> {
+    if r.unread {
+        return Some("the releases could not be read now: try again in a moment".to_owned());
+    }
     if !r.linked {
         return Some("no GitHub repository is linked, so the files each release changed are not read: an instance admin links the app's repository on the Tickets page".to_owned());
     }
@@ -562,7 +567,13 @@ fn releases<H: Host>(host: &H, project: &str, env: &str, now: DateTime<Utc>) -> 
     let meta = host.meta();
     let since = now.timestamp() - EFFORT_DAYS * 86_400;
     let mut names: Vec<String> = Vec::new();
-    for d in meta.deploys(project, since).unwrap_or_default() {
+    let Ok(deploys) = meta.deploys(project, since) else {
+        return Releases {
+            unread: true,
+            ..Releases::default()
+        };
+    };
+    for d in deploys {
         if d.environment != env {
             continue;
         }
@@ -591,7 +602,8 @@ fn releases<H: Host>(host: &H, project: &str, env: &str, now: DateTime<Utc>) -> 
                     "the map in force for them declares no `paths`: have the app's agents add them".to_owned()
                 });
             }
-            Ok(None) | Err(_) => {
+            Err(_) => out.unread = true,
+            Ok(None) => {
                 out.unmatched.get_or_insert_with(|| {
                     "their changed files are read from GitHub and matched every hour".to_owned()
                 });
