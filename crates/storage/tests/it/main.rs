@@ -188,11 +188,13 @@ fn retention_drops_days_older_than_the_window_only() {
         ev("p", now),
         ev("p", now - Duration::days(keep)),
         ev("p", now - Duration::days(drop)),
+        // A clock far from the truth.
+        ev("p", Utc.with_ymd_and_hms(-5947, 1, 1, 0, 0, 0).unwrap()),
     ])
     .unwrap();
     w.flush().unwrap();
-    assert_eq!(count_rows(dir.path(), "p").unwrap(), 3);
-    assert_eq!(openlens_storage::prune(dir.path(), "p", now).unwrap(), 1);
+    assert_eq!(count_rows(dir.path(), "p").unwrap(), 4);
+    assert_eq!(openlens_storage::prune(dir.path(), "p", now).unwrap(), 2);
     assert_eq!(count_rows(dir.path(), "p").unwrap(), 2);
     assert_eq!(openlens_storage::prune(dir.path(), "p", now).unwrap(), 0);
     assert_eq!(

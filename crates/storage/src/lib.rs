@@ -769,20 +769,12 @@ pub const EVENT_RETENTION_DAYS: i64 = 400;
 pub fn prune(root: &Path, project: &str, now: DateTime<Utc>) -> Result<usize> {
     let pdir = project_dir(root, project)?;
     let first = (now - chrono::Duration::days(EVENT_RETENTION_DAYS)).date_naive();
-    let cutoff = format!("date={}", first.format("%Y-%m-%d"));
     let mut removed = 0;
     if pdir.is_dir() {
         for entry in fs::read_dir(&pdir)? {
             let path = entry?.path();
-            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            // `date=YYYY-MM-DD` sorts like the date it names.
-            if path.is_dir()
-                && name.starts_with("date=")
-                && name.len() == 15
-                && name < cutoff.as_str()
-            {
+            // The day as a date: a year before 0 has a sign in its name.
+            if path.is_dir() && segments::day_of(&path).is_some_and(|day| day < first) {
                 fs::remove_dir_all(&path)?;
                 removed += 1;
             }
