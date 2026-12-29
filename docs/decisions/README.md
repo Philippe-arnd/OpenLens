@@ -62,7 +62,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-045](D-045.md) | 2026-11-26 | The self-healing routine opens pull requests; a person merges them | accepted |
 | [D-046](D-046.md) | 2026-11-26 | The scale benchmark rolls up its days before measuring, with the map stored first | accepted |
 | [D-047](D-047.md) | 2026-11-27 | The board's sessions and releases combine `session_day` for closed days with the events for the rest | accepted |
-| [D-049](D-049.md) | 2026-11-26 | Release states from the share of daily users; time in staging from the name or the build fingerprint | amended by [D-194](D-194.md) |
+| [D-049](D-049.md) | 2026-11-26 | Release states from the share of daily users; time in staging from the name or the build fingerprint | amended by [D-194](D-194.md) and [D-315](D-315.md) |
 | [D-050](D-050.md) | 2026-11-26 | Self-hosting part 2: install.sh delegates to openlens-update, no in-binary updater, Nomad pinned by digest, NixOS built from source | accepted |
 | [D-051](D-051.md) | 2026-11-27 | The board holds no copy of the events: success events and Web Vitals are bounded scans, and boards are no longer capped at two | amended by [D-261](D-261.md) |
 | [D-053](D-053.md) | 2026-11-26 | A per-project deploy hook: one secret URL, formats told apart by shape, deploys tied to releases by name, commit or time | accepted |
@@ -272,3 +272,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-293](D-293.md) | 2026-12-29 | A write-ahead log that the disk refused to write or sync is replaced by one with the same events, and nothing is acknowledged before; a flush writes every day it can and tries the others again alone; only their project's erasures and imports stop; the server starts all the same | accepted |
 | [D-295](D-295.md) | 2026-12-29 | Anonymous by default, detailed by choice: an anonymous person sends no id and no trait, only that they are signed in; figures of a day count anonymous and detailed users together, figures that follow people count detailed users only and say so; amends D-150, D-191 | accepted |
 | [D-314](D-314.md) | 2026-12-29 | The people who left a feature unfinished, asked by a follow-up question without a step, are read from the daily tables for the days that are over; amends D-279 | accepted |
+| [D-315](D-315.md) | 2026-12-29 | A list of releases that is too long keeps those most people came with: half of its 500 places, and 100 per day behind the states; the other places go to the latest ones; amends D-049 | accepted |
