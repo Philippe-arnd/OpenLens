@@ -695,8 +695,16 @@ function listen(): void {
     return;
   }
   tabs.onmessage = (e) => {
-    const [on, said, theirs, live] = e.data as [boolean?, Config["consent"]?, string?, boolean?];
+    const [on, said, theirs, live, starts] = e.data as [boolean?, Config["consent"]?, string?, boolean?, boolean?];
+    // Stopped by the change, which emptied the browser, and not by a no.
+    const back = paused === 1 && live;
     if (on === !anonymous) {
+      if (back) {
+        paused = 0;
+        consent = "granted";
+      }
+      // Nobody chose anything: what was done here in detail is still sent.
+      if (starts && said !== "denied") flush();
       if (!on) {
         // Who is there now is what that tab says, not what this one knew.
         who = undefined;
@@ -705,15 +713,15 @@ function listen(): void {
       change(on);
     }
     if (said === "denied") pause(2);
-    else if (said ? paused : live && paused === 1) answer(true);
+    else if (paused && (said || back)) answer(true);
   };
 }
 
 /** Tell the other open tabs the mode, if it was set, and what the visitor
- * `said`, if they did. `live`: this tab measures, so those that the change
- * has stopped go on; how a page starts is no yes for the others. */
-function tell(on?: boolean, said?: Config["consent"], live = consent === "granted"): void {
-  if (tabs) tabs.postMessage([on, said, on === false && JSON.stringify(state), live]);
+ * `said`, if they did. `live`: those that the change has stopped go on; how a
+ * page `starts` is no yes for the others. */
+function tell(on?: boolean, said?: Config["consent"], live = consent === "granted", starts?: boolean): void {
+  if (tabs) tabs.postMessage([on, said, on === false && JSON.stringify(state), live, starts]);
 }
 
 /** Another tab emptied the browser, or said no: nothing is captured, sent or
@@ -1224,7 +1232,8 @@ export function init(config: Config): void {
     // Whatever is not the one word that allows more.
     const nameless = mode !== "detailed";
     if (nameless) turn(true);
-    tell(nameless || undefined, said === consent ? said : undefined);
+    // It stopped the others only if there was something to take away.
+    tell(nameless || undefined, said === consent ? said : undefined, consent !== "denied" && state.last > 0, true);
   }
   arrive();
   if (consent === "denied") return;

@@ -346,6 +346,42 @@ test("a no wins over the mode, here and in the other tabs", async () => {
   b.sdk.shutdown();
 });
 
+test("a page that starts costs the other tabs nothing of what they did not send", async () => {
+  // The browser tells the removal before or after the tabs tell the mode.
+  for (const first of ["storage", "mode"]) {
+    const a = await open();
+    a.sdk.init(DETAILED);
+    a.sdk.identify("user-1");
+    a.sdk.track("unsent");
+    // The app reads the choice after `init`, on every page.
+    const b = await open({ kept: a.kept });
+    b.sdk.init(ANONYMOUS);
+    const emptied = () => a.fire("storage", undefined, { key: KEY, newValue: null });
+    if (first === "storage") emptied();
+    await settled();
+    if (first === "mode") emptied();
+    b.sdk.setMode("detailed");
+    await settled();
+    a.sdk.track("after");
+    const sent = await a.events();
+    assert.deepEqual(names(sent), ["$pageview", "$identify", "unsent", "after"], first);
+    assert.deepEqual(sent.slice(1).map((e) => e.distinct_id), ["user-1", "user-1", "user-1"], first);
+    a.sdk.shutdown();
+    b.sdk.shutdown();
+  }
+  // It starts with the visitor's no: nothing more leaves the others.
+  const a = await open();
+  a.sdk.init(DETAILED);
+  a.sdk.track("unsent");
+  const b = await open({ kept: a.kept });
+  b.sdk.setConsent(false);
+  b.sdk.init(ANONYMOUS);
+  await settled();
+  assert.deepEqual(await a.events(), []);
+  a.sdk.shutdown();
+  b.sdk.shutdown();
+});
+
 test("a tab stopped by a no waits for a yes, not for a page that starts", async () => {
   for (const config of [ANONYMOUS, DETAILED]) {
     const a = await open();
