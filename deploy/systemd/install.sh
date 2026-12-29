@@ -3,10 +3,10 @@
 # update an existing install. Guide: docs/deploy/systemd.md.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Philippe-arnd/OpenLens/main/deploy/systemd/install.sh \
-#     | sudo OPENLENS_PUBLIC_URL=https://analytics.example.com sh -s -- 0.6
+#     | sudo OPENLENS_PUBLIC_URL=https://analytics.example.com sh
 #
-# CHANNEL is `latest` or a minor such as `0.6` (patches of that minor only).
-# Without it, the minor of the newest stable release.
+# With `sh -s -- CHANNEL` instead of `sh`: `latest`, or a minor X.Y (patches
+# of that minor only). Without it, the minor of the newest stable release.
 #
 # 1. Checks the machine: root, systemd, Linux x86_64 or aarch64 with glibc,
 #    and the tools openlens-update needs (curl, jq, gh 2.49+ for the build
@@ -24,7 +24,8 @@
 #    and prints where to find the first start's owner link.
 #
 # Running it again updates the files and the release; the data, the env file
-# and the user stay.
+# and the user stay, and so does an openlens.service that you changed. With
+# another channel, it replaces the timer of the one before.
 set -eu
 
 REPO=Philippe-arnd/OpenLens
@@ -104,11 +105,56 @@ install_files() {
       || { rm -rf "$work"; die "cannot download $f of $1"; }
   done
   install -m 755 "$work/openlens-update" /usr/local/sbin/openlens-update
-  for f in openlens.service openlens-update@.service openlens-update@.timer; do
+  for f in openlens-update@.service openlens-update@.timer; do
     install -m 644 "$work/$f" "$UNITS/$f"
   done
+  install_unit "$work/openlens.service"
   rm -rf "$work"
   systemctl daemon-reload
+}
+
+# Install the service $1 of the release, unless the one in place was changed
+# by the admin: an address or a data directory set there would be lost, and
+# the server would start on an empty one. The release's file is also kept in
+# $ROOT: the next run compares with it.
+install_unit() {
+  install -d -m 755 "$ROOT"
+  if [ -e "$UNITS/openlens.service" ] && ! cmp -s "$UNITS/openlens.service" "$1" && ! shipped "$UNITS/openlens.service"; then
+    kept_unit=yes
+  else
+    kept_unit=no
+    install -m 644 "$1" "$UNITS/openlens.service"
+  fi
+  install -m 644 "$1" "$ROOT/openlens.service"
+}
+
+# True when $1 is the service of a release as it came: the one installed last,
+# or one of the two of 0.6 to 0.19.0, which left no copy in $ROOT.
+shipped() {
+  cmp -s "$1" "$ROOT/openlens.service" && return 0
+  case "$(sha256sum < "$1")" in
+    47c8784cbf86ef9896b4f05254712559aab9d61ec7349e7bdb0c9f6784b53db0* | \
+      dee26926347ed6f90f96702eadbec00836add88e7db9f84a38dd19ced5293918*) return 0 ;;
+  esac
+  return 1
+}
+
+# One channel at a time: the timer of another one would go on updating.
+stop_other_timers() {
+  for link in "$UNITS"/timers.target.wants/openlens-update@*.timer; do
+    timer=${link##*/}
+    if [ ! -L "$link" ] || [ "$timer" = "openlens-update@$1.timer" ]; then continue; fi
+    if systemctl disable --now "$timer"; then
+      log "stopped $timer: the channel is now $1"
+    else
+      log "cannot stop $timer, which goes on updating: systemctl disable --now $timer"
+    fi
+  done
+}
+
+# One value of the unit's Environment=, drop-ins included.
+unit_env() {
+  systemctl show -p Environment --value openlens.service | tr ' ' '\n' | sed -n "s/^$1=//p" | tail -n 1
 }
 
 create_user_and_env() {
@@ -139,15 +185,19 @@ create_user_and_env() {
 first_start() {
   systemctl enable openlens.service
   systemctl restart openlens.service
+  port=$(unit_env OPENLENS_ADDR)
+  port=${port##*:}
+  port=${port:-8686}
+  data=$(unit_env OPENLENS_DATA_DIR)
   i=0
-  until OPENLENS_ADDR=127.0.0.1:8686 "$ROOT/current/openlens" healthcheck 2> /dev/null; do
+  until OPENLENS_ADDR=127.0.0.1:$port "$ROOT/current/openlens" healthcheck 2> /dev/null; do
     systemctl is-failed --quiet openlens.service && die "openlens failed to start: journalctl -u openlens"
     i=$((i + 1))
-    [ "$i" -lt 450 ] || die "openlens did not answer on 127.0.0.1:8686 within 15 minutes: journalctl -u openlens"
+    [ "$i" -lt 450 ] || die "openlens did not answer on 127.0.0.1:$port within 15 minutes: journalctl -u openlens"
     sleep 2
   done
-  log "OpenLens is running on 127.0.0.1:8686; put your HTTPS reverse proxy in front (docs/deploy/docker.md#https-and-reverse-proxy)"
-  log "owner link of a new install (single use, valid 1 hour): sudo cat /var/lib/openlens/owner-link.txt"
+  log "OpenLens is running on 127.0.0.1:$port; put your HTTPS reverse proxy in front (docs/deploy/docker.md#https-and-reverse-proxy)"
+  log "owner link of a new install (single use, valid 1 hour): sudo cat ${data:-/var/lib/openlens}/owner-link.txt"
 }
 
 main() {
@@ -159,7 +209,7 @@ main() {
     channel=$(printf '%s\n' "${newest#v}" | cut -d. -f1-2)
   fi
   printf '%s\n' "$channel" | grep -Eqx 'latest|[0-9]+\.[0-9]+' \
-    || die "usage: install.sh [latest|X.Y] (for example 0.6)"
+    || die "usage: install.sh [latest|X.Y]"
 
   tag=$(resolve_tag "$channel") || die "cannot read the releases from GitHub"
   [ -n "$tag" ] || die "no stable release in channel $channel"
@@ -176,12 +226,17 @@ main() {
   /usr/local/sbin/openlens-update "$channel"
 
   systemctl enable --now "openlens-update@$channel.timer"
+  stop_other_timers "$channel"
   log "daily updates on channel $channel: systemctl list-timers 'openlens-update*'"
   if [ "$fresh" = yes ]; then
     first_start
   else
     systemctl enable openlens.service
-    log "updated; OpenLens keeps its data in /var/lib/openlens"
+    log "updated; the data, the settings and the user are as before"
+  fi
+  if [ "$kept_unit" = yes ]; then
+    log "$UNITS/openlens.service was changed here, so it was kept; the one of $tag is $ROOT/openlens.service."
+    log "To take it: put your changes in a drop-in (systemctl edit openlens), delete $UNITS/openlens.service and run this again"
   fi
 }
 
