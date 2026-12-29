@@ -940,7 +940,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "PATCH",
         "/api/users/{id}",
         "admin",
-        "Change a user's name, email, role, projects, zone or sign-in, all or nothing.",
+        "Change a user's name, email, role, projects, zone or sign-in, all or nothing. `unlink_sign_in: true` forgets the account at the sign-in provider that is linked to them and ends their sessions: the next sign-in with their email links the one it comes from.",
     ),
     ("DELETE", "/api/users/{id}", "admin", "Remove a user."),
     ("GET", "/api/openapi.json", "none", "This document."),

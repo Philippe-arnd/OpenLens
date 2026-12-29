@@ -218,6 +218,14 @@ fn oidc_subject_is_bound_on_first_sign_in_and_checked_after() {
         !m.bind_oidc_subject("no-such-user", "https://idp.example", "sub-1")
             .unwrap()
     );
+    // Once unlinked, the next account to sign in is bound, and only that one.
+    assert!(m.unlink_oidc(&u.id, 7).unwrap());
+    assert_eq!(m.signed_out_at(&u.id).unwrap(), Some(7));
+    assert!(!m.unlink_oidc(&u.id, 8).unwrap(), "nothing left to unlink");
+    for (sub, bound) in [("sub-2", true), ("sub-1", false)] {
+        let at = m.bind_oidc_subject(&u.id, "https://idp.example", sub);
+        assert_eq!(at.unwrap(), bound, "{sub}");
+    }
 }
 
 #[test]

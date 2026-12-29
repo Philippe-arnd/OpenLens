@@ -82,6 +82,9 @@ pub struct UserChange<'a> {
     pub disabled: Option<bool>,
     /// The time zone, blank to clear it; `None` leaves it.
     pub timezone: Option<&'a str>,
+    /// Unlink their account at the provider at this time
+    /// ([`Meta::unlink_oidc`]); `None` leaves it.
+    pub unlink_at: Option<i64>,
 }
 
 impl Meta {
@@ -308,6 +311,7 @@ impl Meta {
                 projects,
                 disabled: None,
                 timezone: None,
+                unlink_at: None,
             },
         )
     }
@@ -347,6 +351,9 @@ impl Meta {
             }
             if let Some(zone) = zone {
                 set_zone_in(&tx, id, zone)?;
+            }
+            if let Some(at) = u.unlink_at {
+                unlink_in(&tx, id, at)?;
             }
             let user = tx
                 .query_row(&format!("{USER_SELECT} WHERE id = ?1"), [id], user_from_row)
@@ -438,6 +445,14 @@ impl Meta {
         })
     }
 
+    /// Forget the account at the provider that the user signs in with
+    /// ([`Self::bind_oidc_subject`]) and end their sessions at `at` (unix
+    /// seconds): the next sign-in with their email binds the one it comes from.
+    /// `false` when there was none.
+    pub fn unlink_oidc(&self, id: &str, at: i64) -> Result<bool> {
+        self.with(|c| unlink_in(c, id, at))
+    }
+
     /// When the user's newest unused login link expires (Unix seconds), if
     /// one is pending: an invitation still open.
     pub fn pending_link(&self, id: &str) -> Result<Option<i64>> {
@@ -486,6 +501,15 @@ fn set_disabled_in(c: &Connection, id: &str, disabled: bool) -> Result<bool> {
     Ok(c.execute(
         "UPDATE users SET disabled = ?2 WHERE id = ?1",
         params![id, i64::from(disabled)],
+    )? == 1)
+}
+
+/// [`Meta::unlink_oidc`], on the caller's connection.
+fn unlink_in(c: &Connection, id: &str, at: i64) -> Result<bool> {
+    Ok(c.execute(
+        "UPDATE users SET oidc_iss = NULL, oidc_sub = NULL, signed_out_at = ?2 \
+         WHERE id = ?1 AND (oidc_iss IS NOT NULL OR oidc_sub IS NOT NULL)",
+        params![id, at],
     )? == 1)
 }
 
