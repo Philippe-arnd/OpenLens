@@ -660,8 +660,6 @@ mod tests {
             staged_as: None,
             deployed_at: None,
             deploy: None,
-            verdict: None,
-            reasons: Vec::new(),
             finding: Some(crate::findings::tests::on_release(
                 release, conclusion, None,
             )),

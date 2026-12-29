@@ -416,7 +416,6 @@ async fn a_release_that_changes_export_lists_it_as_touched_and_compares_it_first
     assert!(at("export") < at("checkout"));
     assert!(first.label.contains("changed in this release"), "{first:?}");
     assert!(first.interval.is_some_and(|(_, hi)| hi < 0.0), "{first:?}");
-    assert!(r.verdict.is_none(), "numbers, no word");
 
     // A later pass matches and calls nothing again.
     let calls = h.calls();

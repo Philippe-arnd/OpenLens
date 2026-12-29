@@ -265,8 +265,6 @@ pub struct LatestCompared {
     pub environment: String,
     /// What it is compared with.
     pub previous_release: Option<String>,
-    /// **Deprecated** (#1145, removed in 0.20): the finding's conclusion.
-    pub verdict: Option<String>,
     /// What the owner or their agent concluded on it (#1144).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finding: Option<Finding>,
@@ -406,7 +404,6 @@ pub async fn latest(
         release: r.release.clone(),
         environment: environment.to_owned(),
         previous_release: r.previous_release.clone(),
-        verdict: r.verdict.clone(),
         finding: r.finding.clone(),
         layers: crate::board_verdict::layers(r),
         backend: !r.current.routes.is_empty(),
