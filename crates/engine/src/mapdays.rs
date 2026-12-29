@@ -10,9 +10,12 @@
 //! - Session rows (`session_feature_day`, D-054): one per session and
 //!   feature, with the first use and the successes, over 30 days; the
 //!   relations are added up in SQL from them, with no cap on sessions.
+//!   A feature's health reads the sessions of one feature, over 60 days
+//!   split at 30.
 //!
 //! The split, merge and step order suggestions, drift, coverage and the
-//! pages, errors, sessions and flags of a feature still read the events.
+//! pages, errors, sessions and flags of a feature's page still read the
+//! events.
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use openlens_featuremap::FeatureMap;
@@ -72,6 +75,18 @@ impl MapDays {
         crate::unavailable::days(q, project, from, &self.person, &others, self.now).await
     }
 
+    /// The clock of these rows, as SQL: the instant that splits the 60 days
+    /// in two.
+    pub(crate) fn cut(&self) -> String {
+        crate::before(self.now, 30 * 86_400)
+    }
+
+    /// The WHERE clause of `f` over the same 60 days, for what no daily
+    /// table holds.
+    pub(crate) fn clause(&self, f: &Filters) -> Result<String> {
+        f.clause_at(60, self.now)
+    }
+
     /// A table of people rows over the last 60 days: `distinct_id`, `who`
     /// (what to count people by: the id, or with anonymous users the person
     /// on that day, D-322), `role` (canonical), `feature`, `events`, `successes` and `cur` (the row is
@@ -106,6 +121,34 @@ impl MapDays {
              {role} AS role, feature, events, successes, date > '{edge}' AS cur FROM person_day WHERE {w}) AS people",
             edge = edge.format("%Y-%m-%d"),
         ))
+    }
+
+    /// A table of the sessions that used the feature `key` over the same 60
+    /// days, one row or more per session: `session_id`, `last_ts` (its last
+    /// use of it in the row) and `cur` (the row is in the last 30 days). A
+    /// closed day comes from `session_feature_day`, but for the day the 30
+    /// days start in, as in [`MapDays::people`].
+    pub(crate) fn sessions_of(&self, m: &FeatureMap, f: &Filters, key: &str) -> Result<String> {
+        let (src, role, k) = (source(Some(m)), lookups(m).0, lit(key)?);
+        let edge = (self.now - Duration::days(30)).date_naive();
+        let rolled = self.sessions.iter().copied().filter(|d| *d != edge);
+        let rolled: Vec<NaiveDate> = rolled.collect();
+        let (skip, rolled) = board_people::split(&rolled, self.now, 60, f, &role);
+        let cur = format!("timestamp >= {}", self.cut());
+        let mut rows = format!(
+            "SELECT session_id, max(timestamp) AS last_ts, {cur} AS cur FROM {src} \
+             WHERE {w}{skip} AND feature = {k} AND session_id IS NOT NULL \
+             GROUP BY session_id, {cur}",
+            w = self.clause(f)?,
+        );
+        if let Some(w) = rolled {
+            rows.push_str(&format!(
+                " UNION ALL SELECT session_id, last_ts, date > '{}' AS cur \
+                 FROM session_feature_day WHERE {w} AND feature = {k}",
+                edge.format("%Y-%m-%d")
+            ));
+        }
+        Ok(format!("({rows}) AS used_in"))
     }
 
     /// The numbers [`crate::maphealth::assess`] takes per feature: uses (on

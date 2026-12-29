@@ -650,7 +650,13 @@ async fn addresses_that_differ_by_an_id_are_one_page() {
     assert_eq!((speed.len(), speed[0].samples), (1, 20));
     assert_eq!(total.map(|t| t.1), Some(20));
     let paths = [pages[0].0.clone()];
-    let errors = read::errors(&q, "p", "events", &f, "orders", &paths)
+    let map = openlens_featuremap::parse(
+        "features:\n  - key: orders\n    name: Orders\n    entry: { routes: ['/orders/*'] }\n",
+    )
+    .map
+    .unwrap();
+    let days = crate::mapdays::MapDays::load(&q, "p", None).await.unwrap();
+    let errors = read::errors(&q, "p", &map, &days, &f, "orders", &paths)
         .await
         .unwrap();
     assert_eq!((errors.sessions, errors.with_errors), (20, 20));
