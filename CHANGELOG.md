@@ -76,6 +76,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The deploy hook URL is not rotated when OpenLens cannot tell whether there is one** (#1277). It could be, without the word to type.
 - **A new alert rule is refused when the rules cannot be read** (#1277), as its short name may be another rule's. And undoing a change that OpenLens cannot read is refused: it undid the latest one.
 - ***Get started* of an App maintainer or a viewer says when their projects cannot be read** (#1277). They were left out, or the page said that none was shared.
+- **A text in a CSV export stays a text in a spreadsheet** (#1277), in more cases.
 <!-- 0.21 end -->
 
 ### Added

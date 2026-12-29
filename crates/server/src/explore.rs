@@ -294,21 +294,25 @@ pub(crate) async fn sql_run(
     }
 }
 
-/// A result as CSV (RFC 4180 quoting; texts that a spreadsheet would run
-/// as a formula are prefixed with `'`).
-pub(crate) fn csv(res: &openlens_query::QueryResult) -> String {
-    let cell = |s: &str| {
-        let s = if s.starts_with(['=', '+', '-', '@']) {
-            format!("'{s}")
-        } else {
-            s.to_owned()
-        };
-        if s.contains([',', '"', '\n', '\r']) {
-            format!("\"{}\"", s.replace('"', "\"\""))
-        } else {
-            s
-        }
+/// A text as a CSV cell (RFC 4180 quoting). One that a spreadsheet would run
+/// as a formula is prefixed with `'`, also behind a leading tab or carriage
+/// return, which some of them skip.
+fn csv_cell(s: &str) -> String {
+    let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{s}")
+    } else {
+        s.to_owned()
     };
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s
+    }
+}
+
+/// A result as CSV, its texts through [`csv_cell`].
+pub(crate) fn csv(res: &openlens_query::QueryResult) -> String {
+    let cell = csv_cell;
     let mut out = res
         .columns
         .iter()

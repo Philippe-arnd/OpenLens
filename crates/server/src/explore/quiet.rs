@@ -76,18 +76,7 @@ pub(crate) async fn quiet_export(
             "application/json",
         ),
         "quiet.csv" => {
-            let cell = |s: &str| {
-                let s = if s.starts_with(['=', '+', '-', '@']) {
-                    format!("'{s}")
-                } else {
-                    s.to_owned()
-                };
-                if s.contains([',', '"', '\n', '\r']) {
-                    format!("\"{}\"", s.replace('"', "\"\""))
-                } else {
-                    s
-                }
-            };
+            let cell = super::csv_cell;
             let mut s =
                 String::from("distinct_id,role,last_day,idle_days,recent_days,before_days\n");
             for a in &c.quiet {
@@ -192,5 +181,17 @@ pub(crate) async fn api_churn(
         Ok(c) => axum::Json(c).into_response(),
         Err(Error::NotFound) => crate::apierr::json(StatusCode::NOT_FOUND, "unknown project"),
         Err(e) => crate::apierr::json(StatusCode::BAD_REQUEST, e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_formula_behind_a_tab_or_a_carriage_return_is_text() {
+        let cell = super::super::csv_cell;
+        assert_eq!(cell("=1+1"), "'=1+1");
+        assert_eq!(cell("\t=1+1"), "'\t=1+1");
+        assert_eq!(cell("\r=1+1"), "\"'\r=1+1\"");
+        assert_eq!(cell("ana"), "ana");
     }
 }
