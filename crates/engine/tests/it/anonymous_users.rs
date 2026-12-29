@@ -443,6 +443,58 @@ async fn a_rule_counts_the_users_of_an_average_day() {
     assert_eq!(check.value, Some(6.0), "{check:?}");
 }
 
+/// The visitors of a channel are those of an average day, without the one who
+/// signed in the same day, and the signup rate stays made from all of them.
+#[tokio::test]
+async fn the_visitors_of_a_channel_are_those_of_an_average_day() {
+    let mut evs = Vec::new();
+    for day in 0..3 {
+        // Each day three visitors, of whom the third signs in as the first
+        // of two anonymous users.
+        let browsers = day * 1_000;
+        let ids = [
+            (VISITOR, 1),
+            (VISITOR, 2),
+            (VISITOR, 3),
+            (USER, 3),
+            (USER, 4),
+        ]
+        .map(|(kind, n)| id(kind, browsers + n));
+        let mut today: Vec<Event> = (ids.iter().map(String::as_str))
+            .chain(["user-0"])
+            .map(|who| {
+                let session = format!("s-{who}-{day}");
+                ev(
+                    who,
+                    "$pageview",
+                    &session,
+                    1,
+                    "/",
+                    r#"{"$channel":"search"}"#,
+                )
+            })
+            .collect();
+        within_a_second(&mut today, day);
+        for e in &mut today {
+            e.uuid = format!("{}-{day}", e.uuid);
+        }
+        evs.extend(today);
+    }
+    let host = host(&evs).await;
+    let f = Filters::default();
+    let touch = openlens_engine::Touch::First;
+    let rows = openlens_engine::acquisition(&host.query, "p", None, &f, "channel", touch)
+        .await
+        .unwrap();
+    let [row] = rows.as_slice() else {
+        panic!("one channel: {rows:?}");
+    };
+    assert_eq!((row.value.as_str(), row.users), ("search", 1), "{row:?}");
+    assert_eq!((row.visitors, row.visitor_days), (2, 6), "{row:?}");
+    assert_eq!(row.signed_up, 1, "{row:?}");
+    assert!((row.signup_rate - 1.0 / 7.0).abs() < 1e-9, "{row:?}");
+}
+
 /// A host of the project `shop`, which holds `evs` and has anonymous users
 /// when `mode` says so.
 async fn shop(evs: &[Event], mode: bool) -> (TestHost, openlens_meta::Project) {

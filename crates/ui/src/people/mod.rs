@@ -210,12 +210,13 @@ pub fn acquisition(
     // show only when the project has some.
     let visitors = sum(|r| r.visitors);
     let signed_up = sum(|r| r.signed_up);
+    let signup_rate = share(signed_up, sum(|r| r.visitor_days) + signed_up);
     let tiles = html! {
         (plain_tile("Users acquired", html! { (compact(total)) }, format!("by {touch} touch, last 90 days")))
         (plain_tile("Reached value", html! { (pct(share(sum(|r| r.reached), total))) }, "reached a success event".to_owned()))
         (plain_tile("Came back", html! { (pct(share(sum(|r| r.returned), total))) }, "active on two days or more".to_owned()))
         @if visitors > 0 {
-            (plain_tile("Signup rate", html! { (pct(share(signed_up, visitors + signed_up))) },
+            (plain_tile("Signup rate", html! { (pct(signup_rate)) },
                 format!("{} signups for {} visitors never linked (a lower bound)", compact(signed_up), compact(visitors))))
         }
         @if let Some(r) = top {

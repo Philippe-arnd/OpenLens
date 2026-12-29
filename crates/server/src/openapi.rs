@@ -710,7 +710,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/acquisition",
         "read",
-        "Users, never-linked visitors, signups and signup rate per channel, source, campaign or referrer (`by`), first or last touch (`touch`).",
+        "Users, never-linked visitors, signups and signup rate per channel, source, campaign or referrer (`by`), first or last touch (`touch`). In an app with people measured anonymously, `visitors` is those of an average day, and somebody signed in anonymously is in no column.",
     ),
     (
         "GET",
