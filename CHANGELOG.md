@@ -390,6 +390,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A full disk no longer fills up with unfinished files**, one at each try to write.
 - **Someone erased stays erased, however long a folder could not be written** (#1227, D-301). When the disk refused a day for more than two days, the events waiting for it could bring the person back.
 - **An erasure deletes the Ask conversations that name the person** (#1227, D-303). They were kept for up to 30 days.
+- **An erasure takes the person out of the flags' lists of users** (#1235), with the ids linked to them, when they leave and when they withdraw. A flag whose list becomes empty that way is switched off, because an empty list is everyone. The audit log names the flag, not the person.
 - **Two first parts of one recording at the same instant are both kept** (#1227), and what a deletion of a recording left when it stopped at its last file goes with the next erasure.
 - **A token works while the disk is full** (#1227): it was refused when its last use could not be written.
 - **One export of a person at a time, also when the one before took too long** (#1227): it still held its rows in memory.

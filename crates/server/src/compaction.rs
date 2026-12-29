@@ -4,7 +4,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use chrono::{DateTime, Utc};
-use openlens_meta::Forgotten;
+use openlens_meta::{FOR_EVER, Forgotten};
 use openlens_storage::rollup;
 
 use crate::{AppState, capacity, feedback, privacy, purge, stored_urls};
@@ -79,6 +79,13 @@ fn rewritten_without(state: &AppState, id: &str, people: &Forgotten) -> bool {
     }
     if let Err(err) = openlens_replay::erase(root, id, people) {
         failed(err.to_string(), "erasure of recordings re-apply failed");
+    }
+    // A flag saved meanwhile, or by an older version, may still list someone
+    // who left. Someone who withdrew can be listed again.
+    let left = people.iter().filter(|(_, until)| **until == FOR_EVER);
+    let left = left.map(|(who, _)| who.clone()).collect();
+    if let Err(err) = privacy::leave_flags(state, id, &left, "OpenLens (erasure)") {
+        failed(err, "erasure from the flags failed");
     }
     if rollup::generation() != before {
         privacy::erased(state, id);
@@ -161,6 +168,27 @@ mod tests {
             .unwrap();
         assert!(!openlens_replay::exists(dir.path(), &project, "ann"));
         assert!(openlens_replay::exists(dir.path(), &project, "bob"));
+    }
+
+    /// A flag may have been saved with someone who had left. Someone who
+    /// withdrew may accept again, and be listed again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_pass_takes_those_who_left_out_of_the_flags() {
+        let dir = tempfile::tempdir().unwrap();
+        let day = "2026-03-17".parse().unwrap();
+        let (state, project) = crate::jobs_tests::server_with(dir.path(), &[day]).await;
+        let meta = &state.meta;
+        meta.forget(&project, &["ann".to_owned()]).unwrap();
+        meta.forget_until(&project, &["bob".to_owned()], 1).unwrap();
+        let flag = r#"{"key":"f","enabled":true,"rollout":100,"users":["ann","bob"]}"#;
+        meta.save_flag(&project, "f", flag).unwrap();
+        let (st, id) = (state.clone(), project.clone());
+        tokio::task::spawn_blocking(move || super::one(&st, &id, chrono::Utc::now()))
+            .await
+            .unwrap();
+        let flags = openlens_engine::commands::flags::read(meta, &project).unwrap();
+        assert!(flags[0].enabled);
+        assert_eq!(flags[0].users, ["bob"]);
     }
 
     /// A day that cannot be written keeps its events in the write-ahead log
