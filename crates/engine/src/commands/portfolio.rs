@@ -173,6 +173,10 @@ pub struct Row {
     pub computing: bool,
     /// How old the board read is, in seconds.
     pub board_age_secs: Option<u64>,
+    /// How old its visitors of the last 30 days are, in seconds, when they
+    /// were counted before the board, over a minute ago (D-266).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visitors_age_secs: Option<u64>,
     /// How long the board took to compute last time, in seconds (rounded
     /// up), when it was computed before.
     pub last_compute_secs: Option<u64>,
@@ -252,12 +256,18 @@ pub fn row(
     if let Some((b, _)) = board {
         a.set_changed(&b.newest_releases, PRODUCTION, tz);
     }
+    let visitors_age = board
+        .and_then(|(b, _)| b.long_computed_at)
+        .map(|at| chrono::Utc::now().signed_duration_since(at).num_seconds());
     Row {
         project: p.id.clone(),
         name: p.name.clone(),
         board_url: format!("/p/{}", p.id),
         computing: board.is_none(),
         board_age_secs: board.map(|(_, age)| age.as_secs()),
+        visitors_age_secs: visitors_age
+            .filter(|s| *s >= 60)
+            .and_then(|s| u64::try_from(s).ok()),
         last_compute_secs: cached.took.map(secs),
         outcomes: board.map(|(b, _)| Outcomes::of(b)),
         latest_release: board
@@ -315,6 +325,7 @@ mod tests {
             board_url: format!("/p/{name}"),
             computing: false,
             board_age_secs: Some(1),
+            visitors_age_secs: None,
             last_compute_secs: Some(1),
             outcomes: Some(Outcomes {
                 reach,

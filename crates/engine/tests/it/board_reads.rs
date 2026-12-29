@@ -6,7 +6,7 @@
 //! measured on a shared runner would show that it stopped being true.
 
 use chrono::NaiveDate;
-use openlens_engine::{Window, board_detail, board_reusing, rollups::day_features};
+use openlens_engine::{Long, Window, board_detail, board_reusing, rollups::day_features};
 use openlens_featuremap::FeatureMap;
 use openlens_query::{QueryReads, Reads};
 use openlens_storage::rollup;
@@ -206,7 +206,8 @@ async fn a_board_reads_closed_days_from_the_daily_tables() {
             ..Filters::default()
         };
         let m = Some((&map, 1));
-        let b = board_reusing(&q, "p", &f, m, None).await.unwrap();
+        let long = Long::of(&q, "p", &f, Some(1)).await;
+        let b = board_reusing(&q, "p", &f, m, None, &long).await.unwrap();
         home.extend(reads.take());
         board_detail(&q, "p", &f, m, &b).await.unwrap();
         parts.extend(reads.take());

@@ -104,6 +104,7 @@ pub mod inforce;
 mod insights;
 /// The lifecycle: visitor → account → activated → paid → retained (#708, D-111).
 pub mod lifecycle;
+mod long;
 /// Planned maintenance windows (#563, D-076).
 pub mod maintenance;
 mod mapdays;
@@ -204,6 +205,7 @@ pub use feature_signals::{FeatureRow, Signal};
 pub use flows::{Flow, FlowLink, FlowQuery, flows};
 pub use inforce::{History, MapAt};
 pub use insights::{CohortStats, FlagCohort, Funnel, FunnelStep, Journey, Readiness};
+pub use long::Long;
 pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};
 pub use pages::{
@@ -744,6 +746,12 @@ pub struct Board {
     /// None: they are live.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub computed_at: Option<chrono::DateTime<Utc>>,
+    /// When the oldest of its long numbers was counted (D-266), when that is
+    /// over a minute ago and before the rest: `users.mau`, `users.known`,
+    /// `users.anonymous`, `visitors` and `accounts`, and the revenue shown
+    /// with it. None: they are as recent as the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub long_computed_at: Option<chrono::DateTime<Utc>>,
     /// Closed UTC days the board reads that it cannot count (#489, D-070):
     /// their events are gone (cold tier, retention) and their rollups were
     /// not made with the map in force, so they count nobody. Oldest first.

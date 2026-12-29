@@ -282,7 +282,8 @@ impl Host for Mixed {
         f: &Filters,
         m: Option<(&FeatureMap, i64)>,
     ) -> openlens_engine::Result<Board> {
-        openlens_engine::board_reusing(&self.query, project, f, m, None).await
+        let long = openlens_engine::Long::of(&self.query, project, f, m.map(|m| m.1)).await;
+        openlens_engine::board_reusing(&self.query, project, f, m, None, &long).await
     }
     fn changes(&self, _: &str, _: &[(String, String)], _: i64) -> Vec<Change> {
         Vec::new()

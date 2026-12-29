@@ -106,7 +106,10 @@ fn row(r: &Row) -> Markup {
             @match &r.outcomes {
                 Some(o) => {
                     td.num { (compact(o.reach)) }
-                    td.num { (compact(o.visitors)) }
+                    td.num {
+                        (compact(o.visitors))
+                        @if let Some(s) = r.visitors_age_secs { br; span.muted.small { (age(s)) } }
+                    }
                     td.num { (rate(o.value.map(|v| html! { (pct(v)) }), o.not_enough_data.as_deref())) }
                     td.num { (share(o.retention)) }
                     td.num { (rate(o.quality.map(|v| html! { (pct(v)) }), o.not_enough_data.as_deref())) }
@@ -178,6 +181,7 @@ mod tests {
             board_url: format!("/p/{name}"),
             computing: !kept,
             board_age_secs: kept.then_some(120),
+            visitors_age_secs: None,
             last_compute_secs: Some(3),
             outcomes: kept.then(|| Outcomes {
                 reach: 42,
