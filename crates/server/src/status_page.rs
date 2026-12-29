@@ -235,7 +235,10 @@ pub(crate) fn badge_parts(v: &Public, window: &str) -> Option<(String, String, &
         return None;
     }
     let a = v.availability(window);
-    let value = a.map_or_else(|| "no data".to_owned(), |a| format!("{:.2}%", a * 100.0));
+    let value = a.map_or_else(
+        || "no data".to_owned(),
+        |a| format!("{}%", openlens_engine::shares::availability(a, 2)),
+    );
     // One colour whatever the number (D-253): the page has no target to hold
     // it to. Grey without data.
     let fill = a.map_or_else(|| colour("unknown"), |_| MEASURED);

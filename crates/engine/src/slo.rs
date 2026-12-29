@@ -651,7 +651,7 @@ pub async fn alert_pass<H: Host>(host: &H, p: &Project, s: &Settings, now: DateT
         let goal = format!("{:.3}%", target * 100.0);
         let avail = slo.availability.map_or_else(
             || "not measured".to_owned(),
-            |a| format!("{:.3}%", a * 100.0),
+            |a| format!("{}%", crate::shares::availability(a, 3)),
         );
         let cause = format!(
             "{env}: {} down over 30 days, the {goal} target allows {}; availability {avail}",

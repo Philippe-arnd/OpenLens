@@ -69,6 +69,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A recording too large to be played whole says that it is its beginning** (#1277). It ended early without a word.
 - **Recordings that cannot be read say so** (#1277), on the page of a recording and behind *Watch one* on the Churn page. Both said that nothing was recorded.
 - **A recording older than the latest 200 opens again** (#1277). The list of one person, the errors and the events link to it, and its page said that there was no recording. The *Replays* tab of a feature, the click map over the page and *Watch one* find these recordings too.
+- **An availability no longer reads 100% when there was down time** (#1277, D-372): it reads 99.99% instead, and never 0% when there was some up time. This goes for the Uptime page, the public status page and its badge, and the *budget spent* alert
 <!-- 0.21 end -->
 
 ### Added
