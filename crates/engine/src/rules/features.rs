@@ -26,6 +26,7 @@ use serde::Serialize;
 use super::read::{Ask, Got, Grid, Slot, within};
 use super::{Condition, Measure};
 use crate::feature_health::{MAX_PAGES, targets};
+use crate::maphealth::ROUTE_SQL;
 use crate::session_over::SESSION_OVER_SECS;
 use crate::{EngineError, Result, before, bind, float, int, text};
 
@@ -217,12 +218,16 @@ async fn rows(
         .map(|k| bind(&mut params, k))
         .collect::<Result<Vec<_>>>()?
         .join(", ");
-    // The most used pages of each feature, as feature health takes them.
+    // The most used pages of each feature, as feature health takes them:
+    // the addresses of one route are one page.
     let pages = format!(
-        "seen AS (SELECT part, feature, path, count(*) AS n FROM e \
-           WHERE feature IN ({list}) AND path IS NOT NULL GROUP BY part, feature, path), \
-         pages AS (SELECT part, feature, path FROM (SELECT part, feature, path, \
-           row_number() OVER (PARTITION BY part, feature ORDER BY n DESC, path) AS rk FROM seen) AS r \
+        "seen AS (SELECT part, feature, page, sum(n) AS n FROM \
+           (SELECT part, feature, {ROUTE_SQL} AS page, n FROM \
+             (SELECT part, feature, path, count(*) AS n FROM e \
+              WHERE feature IN ({list}) AND path IS NOT NULL GROUP BY part, feature, path) AS a) AS b \
+           GROUP BY part, feature, page), \
+         pages AS (SELECT part, feature, page FROM (SELECT part, feature, page, \
+           row_number() OVER (PARTITION BY part, feature ORDER BY n DESC, page) AS rk FROM seen) AS r \
            WHERE rk <= {MAX_PAGES})"
     );
     let sql = match m {
@@ -253,9 +258,10 @@ async fn rows(
                WHERE feature IN ({list}) AND session_id IS NOT NULL), \
              bad AS (SELECT part, feature, session_id FROM e \
                  WHERE event = '$error' AND feature IN ({list}) AND session_id IS NOT NULL \
-               UNION SELECT e.part, p.feature, e.session_id FROM e \
-                 JOIN pages AS p ON e.part = p.part AND e.path = p.path \
-                 WHERE e.event = '$error' AND e.session_id IS NOT NULL) \
+               UNION SELECT x.part, p.feature, x.session_id FROM \
+                 (SELECT part, session_id, {ROUTE_SQL} AS page FROM e \
+                  WHERE event = '$error' AND session_id IS NOT NULL) AS x \
+                 JOIN pages AS p ON x.part = p.part AND x.page = p.page) \
              SELECT u.part AS part, u.feature AS feature, count(*) AS s, \
                count(*) - count(b.session_id) AS v FROM used AS u \
              LEFT JOIN bad AS b ON u.part = b.part AND u.feature = b.feature \
@@ -270,12 +276,12 @@ async fn rows(
         ),
         _ => format!(
             "WITH e AS ({e}), {pages} \
-             SELECT p.part AS part, p.feature AS feature, p.path AS page, \
+             SELECT p.part AS part, p.feature AS feature, p.page AS page, \
                approx_percentile_cont(v.x, 0.75) AS v, count(*) AS s \
-             FROM (SELECT part, path, vital_value AS x FROM e WHERE event = '$vital' \
+             FROM (SELECT part, {ROUTE_SQL} AS page, vital_value AS x FROM e WHERE event = '$vital' \
                AND vital_name = '{}' AND vital_value IS NOT NULL AND {}) AS v \
-             JOIN pages AS p ON v.part = p.part AND v.path = p.path \
-             GROUP BY p.part, p.feature, p.path",
+             JOIN pages AS p ON v.part = p.part AND v.page = p.page \
+             GROUP BY p.part, p.feature, p.page",
             if m == Measure::FeatureInp {
                 "INP"
             } else {

@@ -136,3 +136,23 @@ async fn controls_without_a_name_are_listed_with_who_clicked_them() {
     );
     assert_eq!((c.clicks, c.agent_clicks, c.sessions), (3, 1, 3));
 }
+
+/// The same button of ten orders is one control to name, not ten.
+#[tokio::test]
+async fn a_control_is_one_whatever_the_id_in_its_address() {
+    let icon = r#"{"$tag":"button","$unnamed":"nav > button.close"}"#;
+    let evs: Vec<Event> = (0..10)
+        .map(|i| {
+            let (s, path) = (format!("s{i}"), format!("/orders/{i}"));
+            ev("u1", "$click", &s, 20, &path, icon)
+        })
+        .collect();
+    let (_d, q) = store(&evs);
+    let v = read(&q, "p", None, 30, Utc::now()).await.unwrap();
+    let told: Vec<_> = v
+        .unnamed_controls
+        .iter()
+        .map(|c| (c.path.as_str(), c.clicks))
+        .collect();
+    assert_eq!(told, [("/orders/:id", 10)]);
+}

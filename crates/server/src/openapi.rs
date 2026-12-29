@@ -818,7 +818,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/features/{key}/health",
         "read",
-        "A feature's health in numbers (#1062, #1147), no verdict: `summary` (who uses it, and how many of its targets it meets), `missed` (each target of the map it misses, with its value and sample), `facts` (its success event, the sessions with an error on its pages, its first friction, its slowest page with the cause, its ratings, each with its sample), `unchecked` (what could not be read), `signals` (the tiles), `targets` (met, missed or unchecked, with the 95% interval of a share), and `pages`, `roles` and `frictions`. Use, errors, speed and feedback over the last 30 days against the 30 before, frictions over the last 14 days. `env` picks the environment (production by default).",
+        "A feature's health in numbers (#1062, #1147), no verdict: `summary` (who uses it, and how many of its targets it meets), `missed` (each target of the map it misses, with its value and sample), `facts` (its success event, the sessions with an error on its pages, its first friction, its slowest page with the cause, its ratings, each with its sample), `unchecked` (what could not be read), `signals` (the tiles), `targets` (met, missed or unchecked, with the 95% interval of a share), and `pages` (a page is a route: `/orders/:id` for every order), `roles` and `frictions`. Use, errors, speed and feedback over the last 30 days against the 30 before, frictions over the last 14 days. `env` picks the environment (production by default).",
     ),
     (
         "GET",

@@ -26,6 +26,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::candidates::{Candidate, Group as Side};
+use crate::maphealth::route_for;
 use crate::session_digest::{Kind, Moment, clock};
 
 pub(crate) mod derive;
@@ -231,9 +232,9 @@ pub(crate) struct Session {
 pub(crate) struct Filter {
     /// Only moments on this feature.
     pub feature: Option<String>,
-    /// With `feature`, its pages (#1062): every moment on one of them
-    /// counts too, not only the clicks naming the feature (the digest
-    /// gives a feature to clicks only).
+    /// With `feature`, its pages (#1062), as routes ([`route_for`]): every
+    /// moment on one of them counts too, not only the clicks naming the
+    /// feature (the digest gives a feature to clicks only).
     pub pages: Vec<String>,
     /// Only moments on this page.
     pub path: Option<String>,
@@ -347,7 +348,7 @@ impl Filter {
 
     /// Is `page` one of the feature's pages?
     fn feature_page(&self, page: Option<&String>) -> bool {
-        page.is_some_and(|p| self.pages.contains(p))
+        !self.pages.is_empty() && page.is_some_and(|p| self.pages.contains(&route_for(p)))
     }
 
     fn spot(&self, s: &Spot) -> bool {

@@ -616,3 +616,39 @@ fn without_its_pages_its_errors_and_its_speed_are_not_checked() {
         assert_eq!((s.value.as_str(), s.tone), ("—", "muted"));
     }
 }
+
+/// `/orders/1` and `/orders/2` are one page: all its visits count in its
+/// speed and its errors, not those of the 8 orders seen the most.
+#[tokio::test]
+async fn addresses_that_differ_by_an_id_are_one_page() {
+    let order = |i: usize| Some(format!("/orders/{i}"));
+    let mut all = on("orders", "/orders", "production", 20);
+    for (event, props) in [
+        ("$vital", r#"{"$name":"LCP","$value":3000}"#),
+        ("$error", r#"{"$message":"boom"}"#),
+    ] {
+        for mut e in on("orders", event, "production", 20) {
+            e.event = event.into();
+            e.feature = None;
+            e.properties = props.into();
+            all.push(e);
+        }
+    }
+    for (i, e) in all.iter_mut().enumerate() {
+        e.path = order(i % 20);
+    }
+    let (_dir, q) = crate::whole::tests::engine(&all, 100);
+    let f = crate::Filters::default();
+    let pages = read::pages(&q, "p", "events", &f, "orders", false)
+        .await
+        .unwrap();
+    assert_eq!(pages, [("/orders/:id".to_owned(), 20)]);
+    let (speed, total) = read::speed(&q, "p", "events", &f, &pages).await.unwrap();
+    assert_eq!((speed.len(), speed[0].samples), (1, 20));
+    assert_eq!(total.map(|t| t.1), Some(20));
+    let paths = [pages[0].0.clone()];
+    let errors = read::errors(&q, "p", "events", &f, "orders", &paths)
+        .await
+        .unwrap();
+    assert_eq!((errors.sessions, errors.with_errors), (20, 20));
+}

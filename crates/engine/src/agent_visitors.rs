@@ -18,6 +18,7 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 pub use crate::environments::AGENT_ENVIRONMENT;
+use crate::maphealth::ROUTE_SQL;
 use crate::{Filters, Result, Span, TaskValue, before, int, text};
 
 /// The property naming the agent of a session: the host of a verified
@@ -63,7 +64,7 @@ pub struct AgentRow {
 /// reader, cannot tell what it does.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UnnamedControl {
-    /// The page's path.
+    /// The page's route: `/orders/:id` for every order.
     pub path: String,
     /// A short CSS selector: tags, ids and classes the authors wrote.
     pub element: String,
@@ -179,23 +180,23 @@ async fn unnamed_controls(
     let since = (now - chrono::Duration::days(days)).format("%Y-%m-%d");
     let production = openlens_event::DEFAULT_ENVIRONMENT;
     let sql = format!(
-        "SELECT path, element, count(*) AS clicks, count(DISTINCT session_id) AS sessions, \
+        "SELECT page, element, count(*) AS clicks, count(DISTINCT session_id) AS sessions, \
          sum(CASE WHEN environment = '{AGENT_ENVIRONMENT}' THEN 1 ELSE 0 END) AS agent_clicks, \
          sum(CASE WHEN click_rage THEN 1 ELSE 0 END) AS rage_clicks FROM \
-         (SELECT coalesce(path, '') AS path, session_id, environment, click_rage, \
+         (SELECT coalesce({ROUTE_SQL}, '') AS page, session_id, environment, click_rage, \
                  regexp_match(properties, '\"\\$unnamed\":\"([^\"\\\\]{{1,120}})\"')[1] AS element \
           FROM events WHERE date >= '{since}' AND timestamp >= {from} \
           AND environment IN ('{production}', '{AGENT_ENVIRONMENT}') AND event = '$click' \
           AND NOT is_internal(distinct_id) AND properties LIKE '%\"$unnamed\"%') c \
-         WHERE element IS NOT NULL GROUP BY path, element \
-         ORDER BY clicks DESC, path, element LIMIT {MAX_CONTROLS}",
+         WHERE element IS NOT NULL GROUP BY page, element \
+         ORDER BY clicks DESC, page, element LIMIT {MAX_CONTROLS}",
         from = before(now, days * 86_400),
     );
     let r = q.sql(project, &sql).await?;
     Ok(r.rows
         .iter()
         .map(|r| UnnamedControl {
-            path: text(r, "path").unwrap_or_default(),
+            path: text(r, "page").unwrap_or_default(),
             element: text(r, "element").unwrap_or_default(),
             clicks: int(r, "clicks"),
             agent_clicks: int(r, "agent_clicks"),
