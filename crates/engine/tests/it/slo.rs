@@ -3,7 +3,7 @@
 //! check are neither up nor down; planned maintenance is left out.
 
 use chrono::{DateTime, Utc};
-use openlens_engine::commands::alerts::Settings;
+use openlens_engine::commands::alerts::{GetSettings, ProjectInput, Settings};
 use openlens_engine::commands::uptime::{SetTarget, TargetInput, close_days};
 use openlens_engine::commands::{Caller, Command, Error, Host};
 use openlens_engine::slo::{self, Report, WindowFigure};
@@ -227,4 +227,18 @@ async fn a_target_is_bounded() {
     };
     assert!(SetTarget::run(&h, &Caller::default(), input).await.is_err());
     assert!(slo::targets(h.meta(), &p.id).is_empty());
+}
+
+/// Settings that cannot be read are an error: shown as the defaults, the
+/// next save would store them over the real ones.
+#[tokio::test]
+async fn settings_that_cannot_be_read_are_not_the_defaults() {
+    let (h, p) = TestHost::new();
+    h.meta().lose_table_for_tests("settings").unwrap();
+    let input = ProjectInput {
+        project: p.id.clone(),
+    };
+    let got = GetSettings::run(&h, &Caller::default(), input).await;
+    assert!(matches!(got, Err(Error::Storage(_))));
+    assert!(slo::set_target(h.meta(), &p.id, "staging", Some(0.99)).is_err());
 }

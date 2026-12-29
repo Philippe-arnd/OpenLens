@@ -30,7 +30,7 @@ fn oops(msg: &str) -> Response {
 
 /// The page shown when a setting cannot be read: it would look unset, and
 /// saving the form would then clear it.
-fn unread(err: &openlens_meta::MetaError) -> Response {
+fn unread(err: &impl std::fmt::Display) -> Response {
     html_page(
         StatusCode::SERVICE_UNAVAILABLE,
         openlens_ui::message("The settings could not be read now", &err.to_string()),
@@ -368,9 +368,10 @@ async fn page_at(
     } else {
         None
     };
-    let a = alerts::GetSettings::run(&state, &Caller::default(), project_input(&p.id))
-        .await
-        .unwrap_or_default();
+    let a = match alerts::GetSettings::run(&state, &Caller::default(), project_input(&p.id)).await {
+        Ok(a) => a,
+        Err(e) => return unread(&e),
+    };
     let channels = if tab == openlens_ui::SettingsTab::Alerts {
         // `?confirm=remove&item=<id>`: a channel's removal dialog (#681).
         let pending = openlens_ui::Pending::parse(nq.confirm.as_deref(), nq.item.as_deref());
