@@ -236,8 +236,15 @@ pub(crate) async fn journeys(
     let key = format!("{anyone} {f:?} {successes:?}");
     let now = Box::pin(journeys_now(q, project, firsts, sf, f, successes));
     let kept = q.kept();
-    let j = kept.get(project, "journeys", key, |_| JOURNEYS_FOR, now);
-    Ok(j.await?.value)
+    // `firsts` names the days that had a daily table at its `now`.
+    let keep = |_| {
+        if kept.forgotten_since(project, firsts.now) {
+            std::time::Duration::ZERO
+        } else {
+            JOURNEYS_FOR
+        }
+    };
+    Ok(kept.get(project, "journeys", key, keep, now).await?.value)
 }
 
 /// How long computed journeys are reused.
