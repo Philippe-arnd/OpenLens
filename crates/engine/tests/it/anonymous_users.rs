@@ -22,7 +22,7 @@ use super::users_rule::{
     Kind, Mixed, in_an_experiment, map, mixed, people, search_health, surfaces,
 };
 
-const VISITOR: &str = "ck_";
+pub(super) const VISITOR: &str = "ck_";
 pub(super) const USER: &str = "cku_";
 
 /// The id of the browser `n` for one day.
@@ -517,7 +517,7 @@ async fn live_counts_once_who_stays_past_midnight() {
 
 /// A host of the project `shop`, which holds `evs` and has anonymous users
 /// when `mode` says so.
-async fn shop(evs: &[Event], mode: bool) -> (TestHost, openlens_meta::Project) {
+pub(super) async fn shop(evs: &[Event], mode: bool) -> (TestHost, openlens_meta::Project) {
     let (mut h, p) = TestHost::new();
     let mut evs = evs.to_vec();
     for e in &mut evs {

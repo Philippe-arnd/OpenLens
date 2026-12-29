@@ -25,15 +25,17 @@ fn always_finding(pid: &str, key: &str) -> String {
 
 /// A feature's users in the window against the days before: "↑ 6%",
 /// "Same", "2× more", "New"; nothing to compare with without a window. A
-/// count has no range, so it has an arrow and no colour (D-253).
-fn change(users: Option<(i64, i64)>) -> Markup {
-    let Some((now, before)) = users else {
+/// count has no range, so it has an arrow and no colour (D-253). With anonymous
+/// users, the change is made before the averages are rounded (D-322).
+fn change(users: Option<&FeatureCurve>) -> Markup {
+    let Some(c) = users else {
         return html! { span.muted { "—" } };
     };
+    let (now, before) = (c.now, c.before);
     let text = if before <= 0 {
         if now > 0 { "New" } else { "—" }.to_owned()
     } else {
-        let r = now as f64 / before as f64;
+        let r = c.change.map_or(now as f64 / before as f64, |c| 1.0 + c);
         let d = (r - 1.0) * 100.0;
         if r >= 2.0 {
             format!("{r:.0}× more")
@@ -135,7 +137,7 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
                                             (super::charts::bar_with(adoption, &format!("{} · {}", pct(adoption), compact(x.users))))
                                         }
                                         td { (curve(b, c)) }
-                                        td.num { (change(c.map(|c| (c.now, c.before)))) }
+                                        td.num { (change(c)) }
                                         td {
                                             @if let Some(s) = signals.first() {
                                                 span class={ "tag tone-" (s.tone) } { (s.label) }

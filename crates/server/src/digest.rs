@@ -332,9 +332,12 @@ type Row = (
 
 /// The active users of `digests`, for a subject: of the week, or of a day of
 /// it with anonymous users (D-322). Nothing when some projects count one and
-/// some the other: their sum is neither.
+/// some the other: their sum is neither. The averages are added up before
+/// they are rounded: three projects with half a user a day each have two, and
+/// not three.
 fn active(digests: &[&openlens_engine::Digest]) -> String {
-    let users: i64 = digests.iter().map(|d| d.users.now).sum();
+    let each = |d: &&openlens_engine::Digest| d.users.average.unwrap_or(d.users.now as f64);
+    let users = openlens_engine::population::whole(digests.iter().map(each).sum());
     let daily = digests.iter().filter(|d| d.population.is_some()).count();
     match daily {
         0 => format!(" ({users} active users)"),
@@ -547,6 +550,27 @@ mod tests {
         let (subject, _) = letter(&rows[1..], "https://x").unwrap();
         assert!(subject.contains("Blog"));
         assert!(letter(&[], "https://x").is_none());
+    }
+
+    /// Three apps with 3 or 4 users a week are three half users a day: 2 in
+    /// all, and not the 3 that their rounded averages add up to.
+    #[test]
+    fn the_subject_adds_up_the_averages_before_they_are_rounded() {
+        let row = || {
+            let mut d = openlens_engine::Digest::default();
+            (d.users.now, d.users.average) = (1, Some(0.5));
+            d.population = Some(openlens_engine::population::Population {
+                people: Some(0),
+                share_of_daily_users: None,
+                note: String::new(),
+            });
+            (project("Shop"), Some((d, String::new())))
+        };
+        let (subject, _) = letter(&[row(), row(), row()], "https://x").unwrap();
+        assert_eq!(
+            subject,
+            "Your week across 3 projects (2 active users a day)"
+        );
     }
 
     /// With anonymous users, the number of the week is one of a day (D-322):

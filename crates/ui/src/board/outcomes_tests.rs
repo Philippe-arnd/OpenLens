@@ -298,6 +298,7 @@ fn a_share_link_tells_nothing_about_one_or_two_people() {
             visitors: 20,
             bounces: 6,
             signed_up: 1,
+            ..Default::default()
         }],
     });
     b.in_flight.goals = vec![goal("Stickiness (DAU ÷ MAU)"), goal("Monthly active users")];
@@ -337,4 +338,21 @@ fn a_share_link_tells_nothing_about_one_or_two_people() {
         }
         assert!(!html.contains(why), "{html}");
     }
+}
+
+/// With anonymous users, 1.43 users a day then 1.57 are shown as 1 and 2:
+/// 10% more, and not 100%.
+#[test]
+fn reach_moves_as_its_averages_did_before_they_were_rounded() {
+    let mut b = full();
+    let w = b.window.as_mut().unwrap();
+    (w.current.users, w.previous.users) = (2, 1);
+    let moved = |b: &Board| outcome(&page(b), "Active users").to_owned();
+    assert!(moved(&b).contains("+100%"), "{}", moved(&b));
+    b.window.as_mut().unwrap().users_change = Some(0.1);
+    let reach = moved(&b);
+    assert!(
+        reach.contains("+10%") && !reach.contains("+100%"),
+        "{reach}"
+    );
 }

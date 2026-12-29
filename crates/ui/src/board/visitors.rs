@@ -45,6 +45,7 @@ pub(super) fn visitors(b: &Board) -> Markup {
     let period = super::period(b, "in the last 30 days");
     let bounce = v.bounces as f64 / v.sessions.max(1) as f64;
     let signups = !super::few_people(b);
+    let average = b.population.is_some();
     let channels = table(
         "visit-channels",
         "Channels",
@@ -72,7 +73,12 @@ pub(super) fn visitors(b: &Board) -> Markup {
                 "An anonymous session is one sent before login. "
                 @if shared() { "Its channel is that of its first page view. " }
                 @else { "Its entry page is its first page view, its channel that page's landing. " }
-                @if signups { "Signup rate: visitors linked by identify to an account created in the period ÷ visitors, a lower bound (a signup on another device leaves no link). " }
+                @if average { "Visitors are those of an average day. " }
+                @if signups {
+                    "Signup rate: visitors linked by identify to an account created in the period ÷ visitors"
+                    @if average { " of all its days, each counted once a day" }
+                    ", a lower bound (a signup on another device leaves no link). "
+                }
                 "Top 10"
                 @if !shared() { " each" }
                 "."
@@ -97,6 +103,7 @@ mod tests {
             visitors: 20,
             bounces: 6,
             signed_up: 2,
+            ..VisitorRow::default()
         };
         let b = Board {
             visitors: Some(Visitors {
@@ -120,5 +127,39 @@ mod tests {
         for gone in ["/internal", "visit-pages", "ntry page"] {
             assert!(!shared.contains(gone), "{gone}: {shared}");
         }
+    }
+
+    /// With anonymous users, the block says that its visitors are those of an
+    /// average day, and its signup rate is the one made from the days: 2 of
+    /// 40, and not 2 of the 4 of a day.
+    #[test]
+    fn the_block_says_that_its_visitors_are_those_of_an_average_day() {
+        let row = VisitorRow {
+            value: "search".into(),
+            sessions: 40,
+            visitors: 4,
+            signed_up: 2,
+            signup_rate: Some(0.05),
+            ..VisitorRow::default()
+        };
+        let mut b = Board {
+            visitors: Some(Visitors {
+                sessions: 40,
+                channels: vec![row],
+                ..Visitors::default()
+            }),
+            ..full()
+        };
+        let said = "Visitors are those of an average day.";
+        assert!(!page(&b).contains(said));
+        b.population = Some(openlens_engine::population::Population {
+            people: Some(5),
+            share_of_daily_users: None,
+            note: String::new(),
+        });
+        let html = page(&b);
+        assert!(html.contains(said), "{html}");
+        assert!(html.contains("each counted once a day"), "{html}");
+        assert!(html.contains(r#"title="2 signed up">5.0%<"#), "{html}");
     }
 }

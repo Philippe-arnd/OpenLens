@@ -70,6 +70,11 @@ pub struct BoardWindow {
     pub current: Period,
     /// The same length just before the window.
     pub previous: Period,
+    /// The relative change of the users between the two, with anonymous users
+    /// only: both numbers are then averages rounded to whole people, and it is
+    /// made before that (D-322).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub users_change: Option<f64>,
     /// The environment's releases a window can be asked since, newest
     /// first (`releases.list`): the board page's picker (D-060).
     pub releases: Vec<String>,

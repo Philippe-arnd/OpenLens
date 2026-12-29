@@ -150,6 +150,7 @@ fn note_of(rest: &str, general: String) -> String {
         }
         ["tickets", _, "measure"] => format!("{general} {COMPARED}"),
         ["insights"] => format!("{general} {DAYS}"),
+        ["acquisition"] => format!("{general} {}", openlens_engine::SIGNED_IN_ANONYMOUSLY),
         _ => general,
     }
 }
@@ -257,6 +258,14 @@ mod tests {
         for rest in ["evidence/chart", "tickets", "releases/compare"] {
             assert_eq!(of(rest), "An average.", "{rest}");
         }
+    }
+
+    /// Acquisition has no column for the people signed in anonymously: its
+    /// note says so.
+    #[test]
+    fn the_note_of_acquisition_says_whom_it_leaves_out() {
+        let note = note_of("acquisition", "An average.".to_owned());
+        assert!(note.starts_with("An average. People signed in anonymously are neither users"));
     }
 
     #[test]
