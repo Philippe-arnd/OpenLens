@@ -220,10 +220,7 @@ pub async fn feature_context(
             .rows
             .iter()
             .map(|x| FeatureError {
-                // A JSON string body: undo its escapes.
-                message: text(x, "msg")
-                    .map(|m| serde_json::from_str(&format!("\"{m}\"")).unwrap_or(m))
-                    .unwrap_or_default(),
+                message: text(x, "msg").map(crate::unescaped).unwrap_or_default(),
                 count: int(x, "n"),
                 users: int(x, "u"),
                 last_session: text(x, "last_session"),

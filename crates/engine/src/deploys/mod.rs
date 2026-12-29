@@ -5,11 +5,11 @@
 //! - [`finish`] checks and bounds what a notification says before it is
 //!   recorded.
 //! - [`link`] ties each recorded deploy to a release of its environment:
-//!   by name; else by commit (one of the release name and the commit is a
-//!   prefix of the other, at least 7 characters, as the Node SDK names a
-//!   release after the commit, D-044); else, for a succeeded deploy that
-//!   names neither, the first release first seen in the environment in
-//!   the [`LINK_WINDOW_SECS`] after it.
+//!   by name; else, when no release has that name, by commit (one of the
+//!   release name and the commit is a prefix of the other, at least 7
+//!   characters, as the Node SDK names a release after the commit, D-044);
+//!   else, for a succeeded deploy that names neither, the first release
+//!   first seen in the environment in the [`LINK_WINDOW_SECS`] after it.
 
 use std::collections::HashMap;
 
@@ -179,17 +179,17 @@ pub fn link(deploys: &[Deploy], seen: &[Seen]) -> Vec<Option<String>> {
         .iter()
         .map(|d| {
             let rs = by_env.get(d.environment.as_str())?;
-            if let Some(name) = &d.release {
-                return rs
-                    .iter()
-                    .find(|s| &s.release == name)
-                    .map(|s| s.release.clone());
-            }
-            if let Some(c) = &d.commit {
-                return rs
-                    .iter()
-                    .find(|s| same_commit(&s.release, c))
-                    .map(|s| s.release.clone());
+            if d.release.is_some() || d.commit.is_some() {
+                let first = |is: &dyn Fn(&str) -> bool| {
+                    let mut names = rs.iter().map(|s| s.release.as_str());
+                    names.find(|r| is(r)).map(str::to_owned)
+                };
+                let named = d.release.as_ref().and_then(|n| first(&|r| r == n));
+                return named.or_else(|| {
+                    d.commit
+                        .as_ref()
+                        .and_then(|c| first(&|r| same_commit(r, c)))
+                });
             }
             if d.status != Status::Succeeded.as_str() {
                 return None;
@@ -291,6 +291,22 @@ mod tests {
             d("production", Some("v9"), None, Status::Failed, 100),
             // Too short to be a commit of that release.
             d("production", None, Some("012345"), Status::Succeeded, 100),
+            // No release has that name, one has that commit.
+            d(
+                "production",
+                Some("v1.4.0"),
+                Some("0123456789abcdef0123"),
+                Status::Succeeded,
+                4_000,
+            ),
+            // Neither is known: never the first release that follows.
+            d(
+                "production",
+                Some("v1.5.0"),
+                Some("fedcba9876543210"),
+                Status::Succeeded,
+                8_990,
+            ),
         ];
         let l = link(&deploys, &seen);
         assert_eq!(l[0].as_deref(), Some("v1.2.0"));
@@ -300,6 +316,8 @@ mod tests {
         assert_eq!(l[4], None);
         assert_eq!(l[5], None);
         assert_eq!(l[6], None);
+        assert_eq!(l[7].as_deref(), Some("0123456789ab"));
+        assert_eq!(l[8], None);
     }
 
     #[test]

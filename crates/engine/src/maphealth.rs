@@ -244,6 +244,12 @@ pub fn route_for(path: &str) -> String {
     if r.is_empty() { "/".into() } else { r }
 }
 
+/// [`route_for`] of the column `path` (an address that starts with `/`),
+/// in SQL. The slashes are doubled so that two ids in a row both match.
+pub(crate) const ROUTE_SQL: &str = "CASE WHEN path IS NOT NULL THEN coalesce(nullif(\
+     regexp_replace(replace(regexp_replace(concat(replace(path, '/', '//'), '/'), \
+     '/([0-9]+|[0-9a-fA-F-]{16,})/', '/:id/', 'g'), '//', '/'), '/+$', ''), ''), '/') END";
+
 /// A key for a new feature from a route: `/billing/:id/invoices` → `billing-invoices`.
 pub(crate) fn key_for(route: &str) -> String {
     let k: Vec<String> = route

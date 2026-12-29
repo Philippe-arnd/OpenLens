@@ -176,6 +176,40 @@ fn a_clean_map_has_nothing_to_report() {
     assert!(r.low < 0.4 && 0.4 < r.high, "{r:?}");
 }
 
+/// The addresses of a page are grouped the same way in SQL and in Rust.
+#[tokio::test]
+async fn a_route_reads_the_same_in_sql() {
+    let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    let paths = [
+        "/",
+        "/billing/42/invoices/",
+        "/a/12/34",
+        "/a//b",
+        "/42",
+        "/v2/orders",
+        "/deadbeef",
+        &format!("/d/{id}//"),
+        &format!("/{id}/edit"),
+    ];
+    let mut events: Vec<_> = paths
+        .iter()
+        .map(|p| {
+            let mut e = crate::whole::tests::event("u", p, "$pageview");
+            e.path = Some((*p).to_owned());
+            e
+        })
+        .collect();
+    events.push(crate::whole::tests::event("u", "none", "$pageview"));
+    let (_dir, q) = crate::whole::tests::engine(&events, 100);
+    let sql = format!("SELECT path, {ROUTE_SQL} AS route FROM events");
+    let rows = q.sql("p", &sql).await.unwrap().rows;
+    assert_eq!(rows.len(), events.len());
+    for r in &rows {
+        let path = crate::text(r, "path");
+        assert_eq!(crate::text(r, "route"), path.as_deref().map(route_for));
+    }
+}
+
 #[test]
 fn routes_and_keys_are_suggested_from_paths() {
     assert_eq!(route_for("/billing/42/invoices/"), "/billing/:id/invoices");

@@ -1,5 +1,5 @@
 //! What a release's comparison reads (#522, #1145, D-210): the numbers of
-//! every release of one environment, in a few grouped queries, and those
+//! the releases of one environment, in a few grouped queries, and those
 //! of what the release is compared with ([`Against`]): the days before its
 //! first event (`verdict_read/period.rs`: one query per family), or
 //! another release. The caller chooses; nothing here widens a period or
@@ -39,6 +39,7 @@ use crate::goals::Goal;
 use crate::releases::Release;
 use crate::session_over::still;
 use crate::verdict::{self, BASELINE_DAYS, Baseline, FeatureUse, NewError, Report, Side, VitalP75};
+use crate::whole::among;
 use crate::{Filters, OCCURRENCES, Result, Span, float, int, lit, lookups, source, text};
 
 mod period;
@@ -82,22 +83,29 @@ fn tasks(map: Option<(&FeatureMap, i64)>) -> Result<(Vec<(String, String)>, Stri
 /// `count(DISTINCT s.uid)` is then the users of the sessions `s`.
 pub(crate) const SESSION_USER: &str = "min(CASE WHEN is_user(distinct_id) THEN distinct_id END)";
 
-/// The numbers of each release of `environment` over the last `days` days
-/// (at most 90), by release name.
+/// The numbers of release `this` and of `others` in `environment` over the
+/// last `days` days (at most 90), by release name. What grows with the
+/// number of releases (error groups, features, routes, hosts) is read for
+/// those only: over every release of the period, a new one is the first a
+/// cut read leaves out.
 async fn sides(
     q: &QueryEngine,
     project: &str,
     environment: &str,
     map: Option<(&FeatureMap, i64)>,
-    now: DateTime<Utc>,
-    days: i64,
+    (now, days): (DateTime<Utc>, i64),
+    (this, others): (&str, &[&str]),
 ) -> Result<HashMap<String, Side>> {
     let days = days.clamp(1, DAYS);
     let f = Filters {
         environment: environment.to_owned(),
         ..Filters::default()
     };
-    let q = &q.with_params(&f.params()?);
+    let mut params = f.params()?;
+    let compared = [&[this][..], others].concat();
+    let first_in = among(&mut params, "g.release", &compared);
+    let used_in = among(&mut params, "release", &compared);
+    let q = &q.with_params(&params);
     let src = source(map.map(|(m, _)| m));
     let role = map.map_or_else(|| "role".to_owned(), |(m, _)| lookups(m).0);
     let (successes, task) = tasks(map)?;
@@ -139,7 +147,7 @@ async fn sides(
          fr AS (SELECT fp, first_value(release ORDER BY timestamp) AS rel FROM g GROUP BY fp) \
          SELECT g.release AS release, g.fp AS fp, min(g.msg) AS sample, \
          count(DISTINCT CASE WHEN is_user(g.distinct_id) THEN g.distinct_id END) AS users, sum(g.occ) AS n, max(g.srv) AS server \
-         FROM g JOIN fr ON g.fp = fr.fp AND g.release = fr.rel \
+         FROM g JOIN fr ON g.fp = fr.fp AND g.release = fr.rel WHERE {first_in} \
          GROUP BY g.release, g.fp ORDER BY users DESC, n DESC LIMIT {MAX_ROWS}"
     );
     let vitals_sql = format!(
@@ -171,7 +179,7 @@ async fn sides(
             "SELECT release, feature, count(*) AS sessions, \
              sum(CASE WHEN ok > 0 THEN 1 ELSE 0 END) AS succeeded \
              FROM (SELECT release, session_id, feature, sum(ok) AS ok FROM ({rows}) r \
-                   WHERE release IS NOT NULL GROUP BY release, session_id, feature \
+                   WHERE {used_in} GROUP BY release, session_id, feature \
                    HAVING max(still) = 0) s \
              GROUP BY release, feature ORDER BY sessions DESC LIMIT {MAX_ROWS}"
         ))
@@ -198,9 +206,16 @@ async fn sides(
         q.sql(project, &errors_sql),
         q.sql(project, &vitals_sql),
         features_fut,
-        crate::routes::by_release(q, project, environment, &since, map.map(|(m, _)| m)),
+        crate::routes::by_release(
+            q,
+            project,
+            environment,
+            &since,
+            map.map(|(m, _)| m),
+            (this, others)
+        ),
         crate::runtime::by_release(q, project, environment, &since),
-        crate::dependencies::by_release(q, project, environment, &since),
+        crate::dependencies::by_release(q, project, environment, &since, &compared),
         q.sql(project, &mood_sql),
     );
     let mut out: HashMap<String, Side> = HashMap::new();
@@ -474,7 +489,21 @@ async fn compare_at(
         return Ok(None);
     };
     let audience = crate::audience::read(q, project, now).await?;
-    let per_release = sides(q, project, environment, map, now, days).await?;
+    // The releases it is compared with: the one named, or those that ran in
+    // the days before.
+    let before = |d: i64| start - Duration::days(d.clamp(1, MAX_BASELINE_DAYS));
+    let others: Vec<&str> = match against {
+        Against::Release(name) => vec![name.as_str()],
+        Against::Days(d) => ours
+            .iter()
+            .enumerate()
+            .take(at)
+            .filter(|(k, _)| ours.get(k + 1).is_none_or(|(next, _)| *next > before(*d)))
+            .map(|(_, (_, r))| r.release.as_str())
+            .collect(),
+    };
+    let compared = (this.release.as_str(), others.as_slice());
+    let per_release = sides(q, project, environment, map, (now, days), compared).await?;
     let side_of = |name: &str| {
         per_release.get(name).cloned().unwrap_or_else(|| Side {
             release: name.to_owned(),
@@ -499,18 +528,12 @@ async fn compare_at(
         }
         Against::Days(d) => {
             let d = (*d).clamp(1, MAX_BASELINE_DAYS);
-            let from = start - Duration::days(d);
+            let from = before(d);
             let mut side = period::read(q, project, environment, map, now, (from, start)).await?;
             side.release = format!("the {d} days before");
             // Server routes, runtime and outgoing dependencies are
             // measured per release: from the releases that ran then.
-            let ran: Vec<Side> = ours
-                .iter()
-                .enumerate()
-                .take(at)
-                .filter(|(k, _)| ours.get(k + 1).is_none_or(|(next, _)| *next > from))
-                .map(|(_, (_, r))| side_of(&r.release))
-                .collect();
+            let ran: Vec<Side> = others.iter().copied().map(&side_of).collect();
             verdict::server_side(&mut side, &ran);
             let local = |t: DateTime<Utc>| crate::releases::local(t.timestamp() as f64, tz);
             let baseline = Baseline {

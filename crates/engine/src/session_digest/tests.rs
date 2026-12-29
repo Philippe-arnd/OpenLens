@@ -695,3 +695,79 @@ fn a_search_with_no_result_and_a_help_click_are_moments() {
     }
     assert_eq!(b.markers.len(), 2, "{:?}", b.markers);
 }
+
+/// Three clicks on a button that does nothing are one dead click, under
+/// the name the SDK sent: none is left over under its selector.
+#[test]
+fn repeated_dead_clicks_are_one_moment() {
+    let clicks = [2_000, 2_700, 3_400];
+    let mut events = vec![meta(0), snapshot(10)];
+    events.extend(clicks.map(|t| click(t, 12)));
+    events.push(mouse_move(6_000));
+    let sent = clicks.map(|t| clicked(t, "Save", false));
+    let b = build(&recording(events), &sent, None, None, LINK);
+    let dead = of(&b, Kind::DeadClick);
+    assert_eq!(dead.len(), 1, "{:?}", b.moments);
+    assert_eq!(
+        (dead[0].label.as_deref(), dead[0].count),
+        (Some("Save"), Some(3))
+    );
+    assert!(of(&b, Kind::Click).is_empty(), "{:?}", b.moments);
+
+    // The page answers the first click only: the next ones are dead, still
+    // one moment.
+    let mut events = vec![meta(0), snapshot(10)];
+    events.extend(clicks.map(|t| click(t, 12)));
+    events.extend([mutation(2_100), mouse_move(6_000)]);
+    let b = build(&recording(events), &sent, None, None, LINK);
+    assert_eq!(of(&b, Kind::DeadClick).len(), 1, "{:?}", b.moments);
+    assert!(of(&b, Kind::Click).is_empty(), "{:?}", b.moments);
+}
+
+/// A read cut at the engine's rows goes on with the sessions it did not
+/// hold whole: a busy batch loses no event of its last sessions.
+#[tokio::test]
+async fn a_busy_batch_reads_every_session_whole() {
+    use crate::whole::tests::{engine, event};
+    let all: Vec<_> = (0..3)
+        .flat_map(|s| {
+            (0..4).map(move |i| {
+                let mut e = event("u", &format!("s{s}"), "$pageview");
+                e.uuid = format!("{s}-{i}");
+                e.path = Some(format!("/p{i}"));
+                e.timestamp += Duration::seconds(i);
+                e
+            })
+        })
+        .collect();
+    let ids: Vec<String> = ["s2", "s0", "s1", "s9"].map(str::to_owned).into();
+    let help = crate::searches::help_sql(None);
+    let now = Utc::now();
+    // With 3 rows, a session fills a read alone: its first events, and the
+    // next sessions are still read.
+    for (max_rows, each) in [(100, 4), (5, 4), (3, 3)] {
+        let (_dir, q) = engine(&all, max_rows);
+        let src = crate::source(None);
+        let got = tracked_many(&q, "p", &src, &ids, now, now, &help)
+            .await
+            .unwrap();
+        let read: Vec<usize> = got.values().map(Vec::len).collect();
+        assert_eq!(read, [each; 3], "{max_rows} rows a read: {got:?}");
+        assert_eq!(got["s2"][0].path.as_deref(), Some("/p0"));
+    }
+}
+
+/// A number no SDK sends is no number: the session is still read.
+#[tokio::test]
+async fn a_number_out_of_range_never_fails_the_read() {
+    use crate::whole::tests::{engine, event};
+    let mut e = event("u", "s1", "$request_failed");
+    e.properties = json!({ "$status": u64::MAX, "$depth": u64::MAX }).to_string();
+    let (_dir, q) = engine(&[e], 100);
+    let (src, help) = (crate::source(None), crate::searches::help_sql(None));
+    let got = tracked(&q, "p", &src, "s1", Utc::now(), &help)
+        .await
+        .unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].status, got[0].depth), (None, None));
+}

@@ -854,3 +854,20 @@ fn a_feature_keeps_every_moment_on_its_pages_and_counts_who_struggled() {
     env.in_environment = Some(["s1".to_owned()].into_iter().collect());
     assert_eq!(count(&all, &env).kept, 1);
 }
+
+/// A feature's pages are routes: a moment on any order is on its page.
+#[test]
+fn a_feature_keeps_the_moments_on_every_address_of_its_route() {
+    let on = |id: &str, page: &str| {
+        let spots = vec![spot(Kind::Correction, page, "Postcode")];
+        session(id, "ann", &[page], spots)
+    };
+    let all = [on("s1", "/orders/7"), on("s2", "/orders/8/edit")];
+    let f = Filter {
+        feature: Some("orders".into()),
+        pages: vec!["/orders/:id".into()],
+        ..Filter::default()
+    };
+    let c = count(&all, &f);
+    assert_eq!((c.kept, c.seen, c.touched), (2, 1, 1));
+}

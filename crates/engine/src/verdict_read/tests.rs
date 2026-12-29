@@ -196,7 +196,7 @@ async fn a_release_counts_identified_people_as_users() {
     w.append(&all).unwrap();
     w.flush().unwrap();
     let q = QueryEngine::new(dir.path(), Limits::default());
-    let s = sides(&q, "p", "production", None, Utc::now(), 2)
+    let s = sides(&q, "p", "production", None, (Utc::now(), 2), ("v1", &[]))
         .await
         .unwrap();
     let v1 = s.get("v1").unwrap();
@@ -393,7 +393,9 @@ async fn a_task_still_open_is_not_counted_as_not_completed() {
     w.flush().unwrap();
     let q = QueryEngine::new(dir.path(), Limits::default());
     let map = Some((&map, 1));
-    let of_release = sides(&q, "p", "production", map, now, 2).await.unwrap();
+    let of_release = sides(&q, "p", "production", map, (now, 2), ("v2", &[]))
+        .await
+        .unwrap();
     let days = (now - Duration::days(1), now);
     let of_days = period::read(&q, "p", "production", map, now, days)
         .await
@@ -405,11 +407,69 @@ async fn a_task_still_open_is_not_counted_as_not_completed() {
     }
     // Without a success event, the share with a completed task leaves the
     // open sessions out too, and only that share (D-252).
-    let of_release = sides(&q, "p", "production", None, now, 2).await.unwrap();
+    let of_release = sides(&q, "p", "production", None, (now, 2), ("v2", &[]))
+        .await
+        .unwrap();
     let of_days = period::read(&q, "p", "production", None, now, days)
         .await
         .unwrap();
     for side in [of_release.get("v2").unwrap(), &of_days] {
         assert_eq!((side.sessions, side.value().started), (5, 3), "{side:?}");
     }
+}
+
+/// A release that just came out keeps its routes, its hosts and its new
+/// errors beside older and busier releases, however many they are.
+#[tokio::test]
+async fn busier_releases_never_hide_what_a_new_one_does() {
+    let busy = ["alpha", "beta", "gamma", "delta"];
+    let words = [
+        "login", "search", "export", "upload", "invite", "settings", "billing", "report",
+    ];
+    let mut all = Vec::new();
+    let mut add = |release: &str, word: &str, count: i64, users: &[&str]| {
+        let mut event = |user: &str, name: &str, props: serde_json::Value| {
+            let mut e = crate::whole::tests::event(user, release, name);
+            e.uuid = format!("{release}-{word}-{user}-{name}");
+            e.release = Some(release.into());
+            e.properties = props.to_string();
+            all.push(e);
+        };
+        let mut props = serde_json::json!({
+            "http.request.method": "GET", "http.response.status_code": 200,
+            "count": count, "sum": 1, "max": 0.05, "bucket_counts": [count],
+        });
+        props["http.route"] = format!("/api/{word}").into();
+        event("$server", "$request_stats", props.clone());
+        props["server.address"] = format!("{word}.example.com").into();
+        event("$server", "$client_stats", props);
+        for user in users {
+            let message = format!("{release} {word} failed");
+            event(user, "$error", serde_json::json!({ "$message": message }));
+        }
+    };
+    for release in busy {
+        for word in words {
+            add(release, word, 1_000, &["ann", "bob"]);
+        }
+    }
+    add("omega", "login", 3, &["ann"]);
+    let (_dir, q) = crate::whole::tests::engine(&all, 20);
+    for others in [&busy[..1], &busy[..]] {
+        let compared = ("omega", others);
+        let s = sides(&q, "p", "production", None, (Utc::now(), 2), compared)
+            .await
+            .unwrap();
+        let new = s.get("omega").unwrap();
+        assert_eq!((new.routes.len(), new.dependencies.len()), (1, 1));
+        assert_eq!(new.routes[0].requests, 3);
+        // The busiest of each of the others are there too.
+        assert!(others.iter().all(|r| !s[*r].routes.is_empty()), "{s:?}");
+    }
+    let compared = ("omega", &busy[..1]);
+    let s = sides(&q, "p", "production", None, (Utc::now(), 2), compared)
+        .await
+        .unwrap();
+    assert_eq!(s["omega"].new_errors.len(), 1);
+    assert_eq!(s["alpha"].new_errors.len(), words.len());
 }

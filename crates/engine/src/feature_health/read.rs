@@ -14,6 +14,7 @@ use super::{
     Completion, DAYS, Errors, MAX_PAGES, MAX_ROLES, PageHealth, RoleUse, SlowCause, Use, rate,
     slow_cause,
 };
+use crate::maphealth::ROUTE_SQL;
 use crate::ttfb::{Sample, TtfbBreakdown};
 use crate::vital_parts::PHASES;
 use crate::{Filters, Result, USER, float, int, text};
@@ -32,8 +33,10 @@ fn list(pages: &[String]) -> Result<Option<String>> {
     Ok(Some(v.join(", ")))
 }
 
-/// The pages of feature `key`, most events first, at most [`MAX_PAGES`];
-/// with `every_env`, over every environment (`frictions.list` without
+/// The pages of feature `key`, most events first, at most [`MAX_PAGES`].
+/// A page is a route, as the map writes them (`/orders/:id`): the addresses
+/// that differ by an id are one page, or 8 orders would stand for them all.
+/// With `every_env`, over every environment (`frictions.list` without
 /// one counts them all), else over the filters' environment.
 pub(crate) async fn pages(
     q: &QueryEngine,
@@ -57,14 +60,15 @@ pub(crate) async fn pages(
     };
     let k = crate::lit(key)?;
     let sql = format!(
-        "SELECT path, count(*) AS n FROM {src} WHERE {w} AND feature = {k} AND path IS NOT NULL \
-         GROUP BY path ORDER BY n DESC, path LIMIT {MAX_PAGES}"
+        "SELECT page, sum(n) AS events FROM (SELECT {ROUTE_SQL} AS page, n FROM \
+           (SELECT path, count(*) AS n FROM {src} WHERE {w} AND feature = {k} AND path IS NOT NULL \
+            GROUP BY path) a) r GROUP BY page ORDER BY events DESC, page LIMIT {MAX_PAGES}"
     );
     Ok(q.sql(project, &sql)
         .await?
         .rows
         .iter()
-        .filter_map(|r| Some((text(r, "path")?, int(r, "n"))))
+        .filter_map(|r| Some((text(r, "page")?, int(r, "events"))))
         .collect())
 }
 
@@ -147,9 +151,9 @@ pub(crate) async fn completion(
     })
 }
 
-/// The sessions that used it, and those with an error on its pages (or an
-/// error naming it), now and before. An error elsewhere in the session
-/// does not count: it is not the feature's.
+/// The sessions that used it, and those with an error on `pages`, its
+/// routes (or an error naming it), now and before. An error elsewhere in
+/// the session does not count: it is not the feature's.
 pub(crate) async fn errors(
     q: &QueryEngine,
     project: &str,
@@ -161,7 +165,7 @@ pub(crate) async fn errors(
     let q = q.with_params(&f.params()?);
     let (w, k, cut) = (f.clause(2 * DAYS)?, crate::lit(key)?, cut());
     let on = match list(pages)? {
-        Some(l) => format!("(feature = {k} OR path IN ({l}))"),
+        Some(l) => format!("(feature = {k} OR {ROUTE_SQL} IN ({l}))"),
         None => format!("feature = {k}"),
     };
     let split = format!(
@@ -237,9 +241,9 @@ fn part(r: &Map<String, Value>, k: &str) -> Option<f64> {
         .filter(|v| v.is_finite() && *v >= 0.0)
 }
 
-/// The speed of each page (LCP p75, last [`DAYS`] days) with the cause
-/// of a slow one and its INP p75 (#1078), and the LCP p75 over all of
-/// them with its measurements.
+/// The speed of each of `pages`, its routes (LCP p75, last [`DAYS`] days),
+/// with the cause of a slow one and its INP p75 (#1078), and the LCP p75
+/// over all of them with its measurements. Every address of a route counts.
 pub(crate) async fn speed(
     q: &QueryEngine,
     project: &str,
@@ -265,21 +269,21 @@ pub(crate) async fn speed(
         .map(|p| format!(", sum(CASE WHEN v > {good} THEN {k} END) AS {k}", k = p.key))
         .collect();
     let base = format!(
-        "SELECT path, vital_value AS v{parts} FROM {src} WHERE {w} AND event = '$vital' \
-         AND vital_name = 'LCP' AND vital_value IS NOT NULL AND {} AND path IN ({l})",
+        "SELECT {ROUTE_SQL} AS page, vital_value AS v{parts} FROM {src} WHERE {w} AND event = '$vital' \
+         AND vital_name = 'LCP' AND vital_value IS NOT NULL AND {} AND {ROUTE_SQL} IN ({l})",
         crate::vitals::waited()
     );
     let per_page = format!(
-        "SELECT path, approx_percentile_cont(v, 0.75) AS p75, count(*) AS n, \
+        "SELECT page, approx_percentile_cont(v, 0.75) AS p75, count(*) AS n, \
          count(CASE WHEN v > {good} AND ttfb IS NOT NULL THEN 1 END) AS timed{sums} \
-         FROM ({base}) x GROUP BY path"
+         FROM ({base}) x GROUP BY page"
     );
     let all =
         format!("SELECT approx_percentile_cont(v, 0.75) AS p75, count(*) AS n FROM ({base}) x");
     let inp = format!(
-        "SELECT path, approx_percentile_cont(v, 0.75) AS p75, count(*) AS n FROM \
-         (SELECT path, vital_value AS v FROM {src} WHERE {w} AND event = '$vital' \
-         AND vital_name = 'INP' AND vital_value IS NOT NULL AND path IN ({l})) x GROUP BY path"
+        "SELECT page, approx_percentile_cont(v, 0.75) AS p75, count(*) AS n FROM \
+         (SELECT {ROUTE_SQL} AS page, vital_value AS v FROM {src} WHERE {w} AND event = '$vital' \
+         AND vital_name = 'INP' AND vital_value IS NOT NULL AND {ROUTE_SQL} IN ({l})) x GROUP BY page"
     );
     let (rows, total, inp) = futures::join!(
         q.sql(project, &per_page),
@@ -291,7 +295,7 @@ pub(crate) async fn speed(
     let inp: BTreeMap<String, (f64, i64)> = inp?
         .rows
         .iter()
-        .filter_map(|r| Some((text(r, "path")?, (part(r, "p75")?, int(r, "n")))))
+        .filter_map(|r| Some((text(r, "page")?, (part(r, "p75")?, int(r, "n")))))
         .collect();
     let total = total?
         .rows
@@ -302,7 +306,7 @@ pub(crate) async fn speed(
     // The part of LCP that weighs most in each page's slow measurements.
     let mut measured: BTreeMap<String, Lcp> = BTreeMap::new();
     for r in &rows {
-        let (Some(path), Some(p75)) = (text(r, "path"), part(r, "p75")) else {
+        let (Some(path), Some(p75)) = (text(r, "page"), part(r, "p75")) else {
             continue;
         };
         let timed = int(r, "timed");
@@ -375,29 +379,29 @@ pub(crate) async fn speed(
     Ok((out, total))
 }
 
-/// The slow first bytes of `paths`, last [`DAYS`] days, as TTFB's
+/// The slow first bytes of `pages` (routes), last [`DAYS`] days, as TTFB's
 /// breakdown per page (#958).
 async fn first_bytes(
     q: &QueryEngine,
     project: &str,
     src: &str,
     w: &str,
-    paths: &[String],
+    pages: &[String],
 ) -> Result<BTreeMap<String, TtfbBreakdown>> {
-    let Some(l) = list(paths)? else {
+    let Some(l) = list(pages)? else {
         return Ok(BTreeMap::new());
     };
     let good = crate::vitals_guide("TTFB").map_or(800.0, |g| g.good);
     let sql = format!(
-        "SELECT path, vital_value AS v, ttfb_wait AS wait, ttfb_dns AS dns, ttfb_connect AS connect, \
+        "SELECT {ROUTE_SQL} AS page, vital_value AS v, ttfb_wait AS wait, ttfb_dns AS dns, ttfb_connect AS connect, \
          ttfb_server AS server, net_rtt AS rtt, net_type AS network \
          FROM {src} WHERE {w} AND event = '$vital' AND vital_name = 'TTFB' AND vital_value > {good} \
-         AND path IN ({l}) LIMIT {}",
+         AND {ROUTE_SQL} IN ({l}) LIMIT {}",
         crate::ttfb::MAX_SAMPLES
     );
     let mut by: BTreeMap<String, Vec<Sample>> = BTreeMap::new();
     for r in &q.sql(project, &sql).await?.rows {
-        let (Some(path), Some(ttfb)) = (text(r, "path"), part(r, "v")) else {
+        let (Some(path), Some(ttfb)) = (text(r, "page"), part(r, "v")) else {
             continue;
         };
         by.entry(path.clone()).or_default().push(Sample {

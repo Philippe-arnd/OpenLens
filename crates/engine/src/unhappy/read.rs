@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::Utc;
 use openlens_event::names::MOOD;
 use openlens_meta::Project;
 use openlens_query::QueryEngine;
@@ -20,8 +19,6 @@ use crate::{Filters, INTERACTION, int, text};
 
 /// The frictions of a recording that are compared.
 const FRICTIONS: [Kind; 4] = [Kind::DeadClick, Kind::Rage, Kind::UTurn, Kind::Correction];
-/// Recordings whose events one query reads.
-const BATCH: usize = 25;
 /// The most different things met read, those met in the most sessions
 /// first: one row each, however many sessions met it.
 const MAX_THINGS: usize = 10_000;
@@ -215,34 +212,13 @@ async fn recorded<H: Host>(
     let at = |id: &str| by_id.get(id).map_or(0, |a| a.at_ms);
     list.sort_by_key(|s| std::cmp::Reverse(at(s.session_id.as_str())));
     list.truncate(frictions::MAX_SCAN);
-    let (r, pid) = (root.clone(), p.id.clone());
+    let (r, pid) = (root, p.id.clone());
     let (mut sessions, missing) =
         joined(tokio::task::spawn_blocking(move || derive::cached(&r, &pid, list, version)).await)?;
-    if !missing.is_empty() {
-        let mut events = BTreeMap::new();
-        for batch in missing.chunks(BATCH) {
-            let names: Vec<String> = batch.iter().map(|s| s.session_id.clone()).collect();
-            let (Some(lo), Some(hi)) = (
-                batch.iter().map(|s| s.started).min(),
-                batch.iter().map(|s| s.started).max(),
-            ) else {
-                continue;
-            };
-            let got =
-                crate::session_digest::tracked_many(host.query(), &p.id, src, &names, lo, hi, help)
-                    .await
-                    .map_err(|e| Error::Unavailable(e.to_string()))?;
-            events.extend(got);
-        }
-        let (r, pid, now) = (root, p.id.clone(), Utc::now());
-        let (more, _) = joined(
-            tokio::task::spawn_blocking(move || {
-                derive::derive_all(&r, &pid, &missing, &events, version, now)
-            })
-            .await,
-        )?;
-        sessions.extend(more);
-    }
+    let (more, _) =
+        crate::commands::frictions::derive_missing(host, &p.id, (src, help), version, &missing)
+            .await?;
+    sessions.extend(more);
 
     let mut ids = BTreeSet::new();
     let mut met: BTreeMap<String, Met> = BTreeMap::new();
@@ -308,7 +284,7 @@ mod tests {
         use openlens_storage::{FlushPolicy, Writer};
         let dir = tempfile::tempdir().unwrap();
         let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
-        let ts = Utc::now() - chrono::Duration::hours(1);
+        let ts = chrono::Utc::now() - chrono::Duration::hours(1);
         let event = |i: i64, name: &str, minute: i64, properties: &str| openlens_event::Event {
             uuid: format!("{name}-{i}"),
             project: "p".into(),

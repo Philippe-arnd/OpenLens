@@ -435,7 +435,7 @@ mod tests {
         fs::create_dir(into.path().join(".2026-01-01T00-00-00Z.partial")).unwrap();
         fs::write(into.path().join(".2026-01-01T00-00-00Z.tar.gz.tmp"), b"x").unwrap();
         fs::write(into.path().join(".keep-me.tar.gz.tmp"), b"x").unwrap();
-        assert_eq!(copies(into.path()).unwrap(), [good.clone()]);
+        assert_eq!(copies(into.path()).unwrap(), std::slice::from_ref(&good));
 
         let soon = now + chrono::Duration::hours(1);
         rotate(src.path(), into.path(), 2, soon).unwrap();
