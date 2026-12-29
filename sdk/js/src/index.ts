@@ -586,7 +586,7 @@ export function reset(): void {
   who = undefined;
   if (!cfg || !(state.uid || state.user)) return;
   // Nor is that user found again by a yes or by the detailed mode.
-  delete removed[storageKey()];
+  for (const name of ["", "_flags", "_variants"]) delete removed[storageKey() + name];
   flush();
   state = { ...fresh(), last: Date.now() };
   save();

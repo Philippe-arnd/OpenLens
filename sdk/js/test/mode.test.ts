@@ -210,6 +210,15 @@ test("nobody is found again after a logout in the anonymous mode", async () => {
     assert.equal(JSON.parse(p.kept[KEY]!).uid, undefined);
     p.sdk.shutdown();
   }
+  // Nor the flags, when the server gives no others.
+  const theirs = await open({ kept: from0191(), answer: (url) => (url.includes("/flags?") ? new Response("", { status: 503 }) : undefined) });
+  theirs.sdk.init(ANONYMOUS);
+  theirs.sdk.identify("user-1");
+  theirs.sdk.reset();
+  theirs.sdk.setMode("detailed");
+  await theirs.events();
+  assert.equal(theirs.kept[`${KEY}_flags`], undefined);
+  theirs.sdk.shutdown();
   // A visitor nobody signed in stays the same one, though some apps call
   // `reset` on every page without a login.
   const kept = storage({ [KEY]: '{"anon":"a-1","dims":{},"sid":"s-1","last":1}' });
