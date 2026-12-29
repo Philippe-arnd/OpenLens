@@ -46,6 +46,9 @@ pub(super) async fn import(
         Ok(p) => p,
         Err(r) => return *r,
     };
+    if let Some(r) = crate::capture::disk_full(&state) {
+        return r;
+    }
     if given(&body).count() > IMPORT_MAX_LINES {
         return err(
             StatusCode::PAYLOAD_TOO_LARGE,
