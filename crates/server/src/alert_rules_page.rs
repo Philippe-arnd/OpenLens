@@ -91,8 +91,8 @@ async fn page(
     let list = ListInput {
         project: p.id.clone(),
     };
-    let (rules, declined) = match cmd::List::run(&state, &caller, list).await {
-        Ok(r) => (r.rules, r.declined),
+    let (rules, unreadable, declined) = match cmd::List::run(&state, &caller, list).await {
+        Ok(r) => (r.rules, r.unreadable, r.declined),
         Err(e) => return oops(&e),
     };
     // Each rule's own changes, then those of the rules removed.
@@ -128,6 +128,7 @@ async fn page(
     let tz = crate::auth::tz_for(&state, &headers);
     let view = RulesPage {
         rules: &rules,
+        unreadable: &unreadable,
         changes: &changes,
         drafts: drafts.as_ref(),
         declined: declined.as_ref(),

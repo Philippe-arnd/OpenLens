@@ -4,6 +4,7 @@
 //! value before, so the owner sees it and goes back in one call. The
 //! adapters write the audit entry and say who acts (`by`).
 
+use openlens_meta::Meta;
 use openlens_meta::alert_rules::{AlertRuleChange, NewChange};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -56,6 +57,10 @@ pub struct RuleView {
 pub struct Rules {
     /// The rules, by key.
     pub rules: Vec<RuleView>,
+    /// The keys of those that cannot be read: nothing checks them, so they
+    /// warn of nothing (D-327).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unreadable: Vec<String>,
     /// The most rules a project may have.
     pub max: usize,
     /// The project said that it wants no rule (`rules.decline`).
@@ -101,7 +106,17 @@ fn store(e: openlens_meta::MetaError) -> Error {
     Error::Storage(e.to_string())
 }
 
-/// The rules of a project, by key, at `now`.
+/// The keys of the rules of a project that cannot be read.
+///
+/// # Errors
+/// The store.
+pub fn unreadable(meta: &Meta, project: &str) -> Result<Vec<String>, Error> {
+    let mut all = meta.alert_rules(project).map_err(store)?;
+    all.retain(|r| Rule::parse(&r.json).is_none());
+    Ok(all.into_iter().map(|r| r.key).collect())
+}
+
+/// The rules of a project that can be read, by key, at `now`.
 ///
 /// # Errors
 /// The store.
@@ -163,7 +178,12 @@ fn stored<H: Host>(host: &H, project: &str, key: &str) -> Result<Option<(Rule, S
         .map(|r| {
             Rule::parse(&r.json)
                 .map(|x| (x, r.json))
-                .ok_or_else(|| Error::Storage("the stored rule cannot be read".into()))
+                .ok_or_else(|| {
+                    Error::Storage(
+                        "the stored rule cannot be read, and nothing checks it: remove it, then set it again"
+                            .into(),
+                    )
+                })
         })
         .transpose()
 }
@@ -299,6 +319,7 @@ impl Command for List {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         Ok(Rules {
             rules: list(host, &p.id, chrono::Utc::now().timestamp())?,
+            unreadable: unreadable(host.meta(), &p.id)?,
             max: MAX_RULES,
             declined: declined(host.meta(), &p.id),
         })
@@ -514,7 +535,13 @@ impl Command for Remove {
 
     async fn run<H: Host>(host: &H, _: &Caller, input: RemoveInput) -> Result<(), Error> {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
-        let before = stored(host, &p.id, &input.key)?.ok_or_else(|| unknown(&input.key))?;
+        let all = host.meta().alert_rules(&p.id).map_err(store)?;
+        // One that cannot be read too: the history keeps what was stored.
+        let before = all
+            .into_iter()
+            .find(|r| r.key == input.key)
+            .map(|r| (Rule::parse(&r.json).unwrap_or_default(), r.json))
+            .ok_or_else(|| unknown(&input.key))?;
         let act = Act::new(&input.by, &input.reason, "remove")?;
         change(host, &p.id, &input.key, Some(&before), None, &act)
     }

@@ -228,7 +228,7 @@ fn rule(meta: &Meta, project: &str, key: &str) -> Result<Option<Rule>, Error> {
 /// Why the order cannot act now, whatever is measured.
 fn blocked(rule: Option<&Rule>, o: &StandingOrder, now: i64) -> Option<&'static str> {
     match rule {
-        None => Some("its alert rule is gone"),
+        None => Some("its alert rule is gone, or cannot be read"),
         Some(r) if r.state_at(now) != RuleState::Active => Some("its alert rule is not active"),
         Some(r) if seen(r).ok().as_deref() != Some(o.rule_seen.as_str()) => {
             Some("its alert rule changed since an admin allowed it: switch on a new order")
