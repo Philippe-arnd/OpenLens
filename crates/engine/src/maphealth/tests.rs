@@ -95,6 +95,19 @@ fn planted_defects_are_all_found_with_fixes() {
     assert_eq!((old.status, old.prev_uses), ("dead", 12));
 }
 
+/// More addresses than the list holds: the share covered is of them all.
+#[test]
+fn coverage_is_of_every_page_and_click_when_the_list_was_cut() {
+    let m = openlens_featuremap::parse(MAP).map.unwrap();
+    let mut u = usage();
+    u.interactions = Some((4000, 1000));
+    let h = assess(&m, &u);
+    assert_eq!(h.interactions, 4000);
+    assert!((h.coverage - 0.25).abs() < 1e-9, "{}", h.coverage);
+    let billing = h.findings.iter().find(|f| f.kind == "coverage").unwrap();
+    assert_eq!(billing.numbers.of, Some(4000));
+}
+
 /// No limit hides a number (D-253): the same defects on a handful of uses
 /// are listed too, and no finding is worse than a warning.
 #[test]

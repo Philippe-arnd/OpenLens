@@ -31,6 +31,10 @@ const MAX_FINDINGS: usize = 50;
 const MAX_ROUTES: usize = 10;
 /// Author labels listed in a `fallback` finding.
 const FALLBACK_LABELS: usize = 5;
+/// Addresses read for the findings on pages at most, the most used first.
+const MAX_PATHS: usize = 2_000;
+/// Features and author labels read for the `fallback` findings at most.
+const MAX_LABELS: usize = 500;
 
 /// The counts behind a finding (D-253).
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -212,7 +216,7 @@ pub struct MapHealth {
     /// Candidates not listed ([`crate::mapshape::MAX_PER_KIND`] per kind).
     pub candidates_left_out: usize,
     /// What was measured on part of the 30 days only, in words (#1184):
-    /// more sessions than one read returns.
+    /// more sessions, or more addresses, than one read returns.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub partial: Vec<String>,
     /// Days of the 60 read that count nobody (#489, D-070), oldest first.
@@ -268,8 +272,12 @@ pub struct Usage {
     pub by_feature: Vec<(Option<String>, bool, i64, i64)>,
     /// (feature, current period, users who reached its success event).
     pub success: Vec<(String, bool, i64)>,
-    /// Pages and clicks, last 30 days: (path, events, feature resolved).
+    /// Pages and clicks, last 30 days: (path, events, feature resolved),
+    /// the most used first.
     pub paths: Vec<(String, i64, bool)>,
+    /// Every page and click of the 30 days, and those that resolve to a
+    /// feature; `None`: `paths` holds them all.
+    pub interactions: Option<(i64, i64)>,
     /// Raw `feature` values sent by the app (`data-feature`), with events.
     pub tagged: Vec<(String, i64)>,
     /// (feature, one it `requires`, users of both), last 30 days.
@@ -523,13 +531,13 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
     findings.extend(tracked.into_iter().map(|(_, f)| f));
     out.declared_events = crate::tracking::declared(m, &u.tracking);
     // Coverage and unmapped pages.
-    let total: i64 = u.paths.iter().map(|(_, n, _)| n).sum();
-    let mapped: i64 = u
-        .paths
-        .iter()
-        .filter(|(_, _, f)| *f)
-        .map(|(_, n, _)| n)
-        .sum();
+    let (total, mapped) = u.interactions.unwrap_or_else(|| {
+        u.paths
+            .iter()
+            .fold((0_i64, 0_i64), |(all, mapped), (_, n, f)| {
+                (all + n, mapped + if *f { *n } else { 0 })
+            })
+    });
     out.interactions = total;
     out.coverage = if total > 0 {
         mapped as f64 / total as f64
@@ -828,10 +836,11 @@ async fn measure(
 ) -> Result<MapHealth> {
     let src = source(Some(m));
     let w30 = f.clause(30)?;
+    let on_pages =
+        format!("FROM {src} WHERE {w30} AND event IN ('$pageview', '$click') AND path IS NOT NULL");
     let paths = format!(
-        "SELECT path, feature IS NOT NULL AS mapped, count(*) AS n FROM {src} \
-         WHERE {w30} AND event IN ('$pageview', '$click') AND path IS NOT NULL \
-         GROUP BY path, feature IS NOT NULL ORDER BY n DESC LIMIT 2000"
+        "SELECT path, feature IS NOT NULL AS mapped, count(*) AS n {on_pages} \
+         GROUP BY path, feature IS NOT NULL ORDER BY n DESC LIMIT {MAX_PATHS}"
     );
     let tagged = format!(
         "SELECT feature, count(*) AS n FROM events WHERE {w30} AND feature IS NOT NULL \
@@ -843,7 +852,7 @@ async fn measure(
     let fallback = format!(
         "SELECT feature, label, count(*) AS n FROM (SELECT feature, {} AS label FROM {src} \
          WHERE {w7} AND event = '$click' AND {own} IS NULL AND feature IS NOT NULL) c \
-         GROUP BY feature, label ORDER BY n DESC LIMIT 500",
+         GROUP BY feature, label ORDER BY n DESC LIMIT {MAX_LABELS}",
         crate::pages::AUTHOR_LABEL
     );
     let mut u = Usage::default();
@@ -854,7 +863,13 @@ async fn measure(
         days.usage(q, project, m, f, &mut u)
     );
     people?;
-    for r in &fb?.rows {
+    let fb = fb?.rows;
+    if fb.len() >= MAX_LABELS {
+        u.partial.push(format!(
+            "`fallback` counts the clicks of the {MAX_LABELS} buttons used most, not all of them"
+        ));
+    }
+    for r in &fb {
         if let Some(k) = text(r, "feature") {
             u.fallback.push((k, text(r, "label"), int(r, "n")));
         }
@@ -867,6 +882,18 @@ async fn measure(
                 .unwrap_or(false);
             u.paths.push((p, int(r, "n"), mapped));
         }
+    }
+    // More addresses than the list holds, as when they carry ids: what the
+    // map covers is counted on all of them.
+    if u.paths.len() >= MAX_PATHS {
+        let all = format!(
+            "SELECT count(*) AS n, count(CASE WHEN feature IS NOT NULL THEN 1 END) AS mapped {on_pages}"
+        );
+        let all = q.sql(project, &all).await?.rows;
+        u.interactions = all.first().map(|r| (int(r, "n"), int(r, "mapped")));
+        u.partial.push(format!(
+            "the findings on pages (`coverage`, `overlap`) count the {MAX_PATHS} addresses used most in the last 30 days, not all of them; the share covered counts them all"
+        ));
     }
     for r in &c?.rows {
         if let Some(k) = text(r, "feature") {
@@ -900,6 +927,12 @@ async fn measure(
         ));
     }
     (u.sessions, u.drift, u.relations, u.audience) = (sessions, d?, Some(rel?), who?);
+    if u.drift.paths.len() >= crate::drift::MAX_PATHS {
+        u.partial.push(format!(
+            "`drift` counts the {} addresses used most in the current release, not all of them",
+            crate::drift::MAX_PATHS
+        ));
+    }
     let release = u.drift.release.clone().zip(u.drift.since);
     u.tracking = crate::tracking::load(q, project, m, f, release).await?;
     let mut h = assess(m, &u);

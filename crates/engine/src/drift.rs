@@ -17,7 +17,7 @@ use crate::maphealth::{Finding, Numbers, key_for, route_for};
 use crate::{Filters, Result, int, source, text};
 
 /// Paths of the newest release read at most.
-const MAX_PATHS: usize = 2000;
+pub(crate) const MAX_PATHS: usize = 2000;
 /// Earlier paths read at most: past it, nothing is called new.
 const MAX_EARLIER: usize = 20_000;
 /// Drift findings kept, the most used routes first.
