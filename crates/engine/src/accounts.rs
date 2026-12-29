@@ -15,8 +15,9 @@ use chrono::{DateTime, NaiveDate, Utc};
 use openlens_query::QueryEngine;
 use serde::{Deserialize, Serialize};
 
+use crate::population::FOLLOWED;
 use crate::ranges::{Range, at_least, at_most, change};
-use crate::{Filters, INTERACTION, Result, USER, before, int, text};
+use crate::{Filters, INTERACTION, Result, before, int, text};
 
 /// Days of the period; the 30 before it are the comparison.
 pub const DAYS: i64 = 30;
@@ -332,7 +333,7 @@ pub fn assemble(
 }
 
 /// The activity per account over the last 60 days in `f`'s environment
-/// (interactions of users, [`USER`], with an `account`, the team's own
+/// (interactions of users, [`crate::USER`], with an `account`, the team's own
 /// left out), and whether the read was cut. With `only`, that
 /// account alone (a person's page, #1063): the same rules, one row.
 pub async fn activity(
@@ -372,7 +373,7 @@ pub async fn activity(
                       max(CASE WHEN timestamp >= {t14} AND timestamp < {t7} THEN 1 ELSE 0 END) AS w2, \
                       max(timestamp) AS last_ts \
                FROM events WHERE {w} AND account IS NOT NULL AND account <> '' \
-               AND {USER} AND {INTERACTION} \
+               AND {FOLLOWED} AND {INTERACTION} \
                GROUP BY account, distinct_id) u \
          GROUP BY account"
     );

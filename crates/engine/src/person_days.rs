@@ -8,7 +8,8 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
-use crate::{Filters, INTERACTION, Result, USER, board_people, lookups, source};
+use crate::population::FOLLOWED;
+use crate::{Filters, INTERACTION, Result, board_people, lookups, source};
 
 /// Where the days of a project are read from.
 pub(crate) struct PersonDays {
@@ -58,7 +59,7 @@ impl PersonDays {
     pub(crate) fn account_rows(&self, f: &Filters, back: i64, only: &str) -> Result<String> {
         Ok(format!(
             "SELECT distinct_id, account, role, feature, {day} AS day FROM {src} \
-             WHERE {w} AND {USER} AND {INTERACTION} AND account IS NOT NULL \
+             WHERE {w} AND {FOLLOWED} AND {INTERACTION} AND account IS NOT NULL \
              AND account <> ''{only} \
              GROUP BY distinct_id, account, role, feature, date",
             day = epoch_day("min(timestamp)"),
@@ -74,7 +75,7 @@ impl PersonDays {
         let (skip, rolled) = board_people::split(&self.rolled, self.now, back, f, &self.role);
         let mut sql = format!(
             "SELECT distinct_id, role, feature, {day} AS day FROM {src} \
-             WHERE {w} AND {USER} AND {INTERACTION}{skip} \
+             WHERE {w} AND {FOLLOWED} AND {INTERACTION}{skip} \
              GROUP BY distinct_id, role, feature, date",
             day = epoch_day("min(timestamp)"),
             src = self.src,
@@ -85,7 +86,7 @@ impl PersonDays {
                 " UNION ALL SELECT distinct_id, role, feature, day FROM \
                  (SELECT person AS distinct_id, {role} AS role, feature, {day} AS day \
                   FROM person_day WHERE {w} AND first_interaction_ts IS NOT NULL) p \
-                 WHERE {USER}",
+                 WHERE {FOLLOWED}",
                 role = self.role,
                 day = epoch_day("first_interaction_ts"),
             ));
