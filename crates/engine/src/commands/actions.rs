@@ -253,6 +253,10 @@ pub struct Action {
     pub ticket: Option<TicketLink>,
     /// The dismissal, while it lasts.
     pub dismissed: Option<Dismissal>,
+    /// After a decision only: it is stored, and this could not be kept
+    /// beside it, with why. A decision that failed is an error instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unkept: Option<String>,
 }
 
 /// What `actions.next` gives.
@@ -414,7 +418,22 @@ fn action(
             .and_then(|t| t.dismissed.clone())
             .filter(|_| state == State::Dismissed),
         finding,
+        unkept: None,
     }
+}
+
+/// What a stored decision could not keep beside it ([`Action::unkept`]):
+/// the decision holds, so this is no error of it (#1277).
+fn unkept(memory: Result<(), Error>, prediction: Result<(), Error>) -> Option<String> {
+    let of = |what: &str, r: Result<(), Error>| r.err().map(|e| format!("{what} ({e})."));
+    let lost: Vec<String> = [
+        of("The product memory could not keep the decision", memory),
+        of("What you expect of it could not be kept", prediction),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!lost.is_empty()).then(|| lost.join(" "))
 }
 
 /// Every action of a project, once each and in order: the author's
@@ -745,7 +764,7 @@ impl Command for Approve {
     async fn run<H: Host>(host: &H, _: &Caller, input: ApproveInput) -> Result<Action, Error> {
         let p = project(host, &input.project).await?;
         let Everything { all, .. } = everything(host, &p).await?;
-        let a = find(all, &input.id)?;
+        let mut a = find(all, &input.id)?;
         let read = input.seen.as_deref();
         seen::same(read, &a.mark)?;
         let expected = predictions::ready(
@@ -756,7 +775,8 @@ impl Command for Approve {
             input.prediction.as_ref(),
         )?;
         if matches!(a.state, State::Approved | State::Shipped | State::Learned) {
-            predictions::keep(host.meta(), &p.id, expected.as_ref())?;
+            let kept = predictions::keep(host.meta(), &p.id, expected.as_ref());
+            a.unkept = unkept(Ok(()), kept);
             return Ok(a);
         }
         let (was, t) = change(host, &p.id, &a, |t| {
@@ -769,7 +789,7 @@ impl Command for Approve {
         })?;
         let k = tickets::load(host.meta(), &p.id);
         let recorded = tickets_by_fp(&k).get(a.id.as_str()).copied();
-        let out = action(
+        let mut out = action(
             a.id.clone(),
             a.finding.clone(),
             a.current,
@@ -777,9 +797,11 @@ impl Command for Approve {
             recorded,
             today(),
         );
-        learnings::journal(host, &p, &was, &out, Choice::Approved, "").await?;
+        // It is approved from here on, whatever fails.
+        let memory = learnings::journal(host, &p, &was, &out, Choice::Approved, "").await;
         // Last: a refused approval keeps no prediction.
-        predictions::keep(host.meta(), &p.id, expected.as_ref())?;
+        let kept = predictions::keep(host.meta(), &p.id, expected.as_ref());
+        out.unkept = unkept(memory, kept);
         Ok(out)
     }
 }
@@ -834,7 +856,7 @@ impl Command for Dismiss {
         })?;
         let k = tickets::load(host.meta(), &p.id);
         let ticket = tickets_by_fp(&k).get(a.id.as_str()).copied().cloned();
-        let out = action(
+        let mut out = action(
             a.id.clone(),
             a.finding.clone(),
             a.current,
@@ -842,7 +864,8 @@ impl Command for Dismiss {
             ticket.as_ref(),
             today,
         );
-        learnings::journal(host, &p, &was, &out, Choice::Dismissed, &reason).await?;
+        let memory = learnings::journal(host, &p, &was, &out, Choice::Dismissed, &reason).await;
+        out.unkept = unkept(memory, Ok(()));
         Ok(out)
     }
 }

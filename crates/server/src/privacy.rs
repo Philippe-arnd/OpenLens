@@ -711,12 +711,22 @@ pub(crate) async fn export(
     r
 }
 
+/// What the audit log says when it cannot be read: it does not look like a
+/// log where nothing happened (#1277).
+const AUDIT_UNREAD: &str = "The audit log could not be read now";
+
 /// `GET /audit` (admins).
 pub(crate) async fn audit_page(_: crate::access::Admin, State(state): State<AppState>) -> Response {
-    let rows: Vec<(String, String, Option<String>, String, String)> = state
-        .meta
-        .audit_log(500)
-        .unwrap_or_default()
+    let log = match state.meta.audit_log(500) {
+        Ok(log) => log,
+        Err(e) => {
+            return html_page(
+                StatusCode::SERVICE_UNAVAILABLE,
+                openlens_ui::message(AUDIT_UNREAD, &e.to_string()),
+            );
+        }
+    };
+    let rows: Vec<(String, String, Option<String>, String, String)> = log
         .into_iter()
         .map(|(at, a, p, act, d)| {
             let when = chrono::DateTime::from_timestamp(at, 0).map_or_else(String::new, |t| {
@@ -733,10 +743,14 @@ pub(crate) async fn api_audit(State(state): State<AppState>, headers: HeaderMap)
     if !auth::has_bearer(&state, &headers) {
         return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
-    let rows: Vec<_> = state
-        .meta
-        .audit_log(1000)
-        .unwrap_or_default()
+    let log = match state.meta.audit_log(1000) {
+        Ok(log) => log,
+        Err(e) => {
+            let why = format!("{AUDIT_UNREAD}: {e}");
+            return crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, why);
+        }
+    };
+    let rows: Vec<_> = log
         .into_iter()
         .map(|(at, actor, project, action, detail)| json!({ "at": at, "actor": actor, "project": project, "action": action, "detail": detail }))
         .collect();

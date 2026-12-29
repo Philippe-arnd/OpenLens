@@ -52,6 +52,23 @@ fn undecided(id: &str, title: &str, e: &Error) -> Response {
     )
 }
 
+/// After a decision that is stored: the list, or a page that says what could
+/// not be kept beside it. It never reads as a decision that failed (#1277).
+fn decided(id: &str, a: &cmd::Action) -> Response {
+    let list = format!("/p/{id}/actions");
+    let Some(lost) = &a.unkept else {
+        return Redirect::to(&list).into_response();
+    };
+    tracing::warn!(project = id, %lost, "a decision is stored, not all that goes with it");
+    let body = maud::html! {
+        "Your decision is saved: nothing to do again. " (lost) " " a href=(list) { "Back to Next actions" }
+    };
+    html_page(
+        StatusCode::OK,
+        openlens_ui::message_html("Saved, but not everything was kept", body),
+    )
+}
+
 /// `GET /p/{id}/actions`: the decisions waiting, then the others.
 pub(crate) async fn page(
     crate::access::Signed(v): crate::access::Signed,
@@ -110,7 +127,7 @@ pub(crate) async fn approve(
                 "action.approve",
                 &a.finding.title,
             );
-            Redirect::to(&format!("/p/{id}/actions")).into_response()
+            decided(&id, &a)
         }
         Err(e) => undecided(&id, "Can't approve it", &e),
     }
@@ -144,7 +161,7 @@ pub(crate) async fn ask_more(
             let note = a.asked.as_ref().map_or("", |q| q.note.as_str());
             let detail = format!("{}: {note}", a.finding.title);
             crate::privacy::audit(&state, &headers, Some(&id), "action.ask_more", &detail);
-            Redirect::to(&format!("/p/{id}/actions")).into_response()
+            decided(&id, &a)
         }
         Err(e) => undecided(&id, "Can't ask for more", &e),
     }
@@ -177,7 +194,7 @@ pub(crate) async fn dismiss(
             let reason = a.dismissed.as_ref().map_or("", |d| d.reason.as_str());
             let detail = format!("{}: {reason}", a.finding.title);
             crate::privacy::audit(&state, &headers, Some(&id), "action.dismiss", &detail);
-            Redirect::to(&format!("/p/{id}/actions")).into_response()
+            decided(&id, &a)
         }
         Err(e) => undecided(&id, "Can't dismiss it", &e),
     }

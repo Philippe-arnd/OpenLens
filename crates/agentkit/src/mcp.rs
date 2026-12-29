@@ -328,7 +328,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "flags",
                 effect: Effect::ReadOnly,
-                description: "The project's feature flags (key, enabled, rollout %, target roles and accounts, property rules, variants).",
+                description: "The project's feature flags (key, enabled, rollout %, target roles and accounts, property rules, variants), each with the `mark` of what it says now.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
@@ -342,7 +342,8 @@ impl<A: Api> OpenLensTools<A> {
                     "roles":{"description":"Only users with one of these roles (default: every role)","type":"array","items":{"type":"string"}},
                     "accounts":{"description":"Only users of these accounts (default: every account)","type":"array","items":{"type":"string"}},
                     "description":{"description":"What the flag guards, for the team","type":"string"},
-                    "rules":{"type":"array","items":{"type":"string"},"description":"Property rules, all must match: 'plan in pro, team', 'country not in FR' (any identify() property; a user without it is out)"}
+                    "rules":{"type":"array","items":{"type":"string"},"description":"Property rules, all must match: 'plan in pro, team', 'country not in FR'; values with a comma go in a JSON list after a colon, 'account in: [\"Acme, Inc\"]' (any identify() property; a user without it is out)"},
+                    "seen":{"description":"The `mark` of the flag you read in `flags`: when somebody changed it since, nothing is saved and the answer says so (default: the flag as it is now)","type":"string"}
                 })),"required":["key"]}),
             },
             ToolSpec {
@@ -820,7 +821,14 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 // An existing flag: `flags.update` changes only what was
                 // passed and keeps variants, users and holdout (#665).
                 let mut change = serde_json::Map::new();
-                for k in ["enabled", "rollout", "roles", "accounts", "description"] {
+                for k in [
+                    "enabled",
+                    "rollout",
+                    "roles",
+                    "accounts",
+                    "description",
+                    "seen",
+                ] {
                     if let Some(v) = args.get(k) {
                         change.insert(k.into(), v.clone());
                     }
@@ -841,6 +849,8 @@ impl<A: Api> Tools for OpenLensTools<A> {
                     "accounts": args.get("accounts").cloned().unwrap_or_else(|| json!([])),
                     "description": s(args, "description").unwrap_or_default(),
                     "rules": rules.unwrap_or_default(),
+                    // Not in the place of one created meanwhile (D-351).
+                    "seen": s(args, "seen").unwrap_or_else(|| "none".into()),
                 });
                 let (st, v) = c.call("PUT", &path, Some(Body::Json(body)))?;
                 ok_or(st, v)

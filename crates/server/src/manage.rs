@@ -5,6 +5,7 @@
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use openlens_engine::commands::flags as flags_cmd;
 use openlens_flags::Flag;
 use openlens_flags::survey::{Survey, Target};
 use serde::Deserialize;
@@ -150,6 +151,9 @@ pub(crate) struct FlagForm {
     /// Control group share, 0-50 (#269).
     #[serde(default)]
     holdout: Option<u8>,
+    /// The mark of the flag the form was filled with (D-351).
+    #[serde(default)]
+    seen: String,
 }
 
 /// `control:50, short:50` → variants (empty: none).
@@ -223,13 +227,22 @@ pub(crate) async fn flag_save(
         Err(e) => return crate::flags::unread(&e),
     };
     // The user list comes from the churn page (#269): keep it on edit.
-    if let Some(old) = existing.iter().find(|x| x.key == f.original) {
+    let old = existing.iter().find(|x| x.key == f.original);
+    if let Some(old) = old {
         flag.users.clone_from(&old.users);
     }
+    // Without a mark (a page opened before the upgrade), the flag as it is
+    // now: its users were just read from it.
+    let seen = match f.seen.trim() {
+        "" => old.map_or_else(|| flags_cmd::NO_FLAG.to_owned(), flags_cmd::mark),
+        seen => seen.to_owned(),
+    };
     flag.holdout = f.holdout.unwrap_or(0);
     let renamed = !f.original.is_empty() && f.original != flag.key;
     let err = if (f.original.is_empty() || renamed) && existing.iter().any(|x| x.key == flag.key) {
         Some(format!("A flag `{}` already exists.", flag.key))
+    } else if let Err(e) = flags_cmd::same(Some(&seen), old) {
+        Some(e.to_string())
     } else {
         variant_err.or_else(|| flag.validate().err())
     };
@@ -238,17 +251,28 @@ pub(crate) async fn flag_save(
         name: &p.name,
         key: &p.api_key,
     };
+    let refused = |why: &str| {
+        let r = openlens_ui::FlagRefused {
+            why,
+            original: &f.original,
+            seen: &seen,
+        };
+        html_page(
+            StatusCode::BAD_REQUEST,
+            openlens_ui::flag_edit(&info, Some(&flag), Some(&r), &[], None, true),
+        )
+    };
     if let Some(e) = err {
-        return html_page(
-            StatusCode::BAD_REQUEST,
-            openlens_ui::flag_edit(&info, Some(&flag), Some(&e), &[], None, true),
-        );
+        return refused(&e);
     }
-    if let Err(e) = crate::flags::save(&state, &p.id, &flag).await {
-        return html_page(
-            StatusCode::BAD_REQUEST,
-            openlens_ui::flag_edit(&info, Some(&flag), Some(&e), &[], None, true),
-        );
+    // Under another key, it must not take the place of a flag there.
+    let made_from = if renamed {
+        flags_cmd::NO_FLAG
+    } else {
+        seen.as_str()
+    };
+    if let Err(e) = crate::flags::save(&state, &p.id, &flag, Some(made_from)).await {
+        return refused(&e);
     }
     crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &flag.key);
     if renamed {
@@ -305,7 +329,10 @@ pub(crate) async fn survey_page(
     let Some(p) = project(&state, &id).await else {
         return not_found();
     };
-    let all = crate::surveys::load(&state, &p.id).await;
+    let all = match crate::surveys::read(&state, &p.id).await {
+        Ok(s) => s,
+        Err(e) => return crate::surveys::unread(&e),
+    };
     let current = q
         .key
         .as_deref()
@@ -397,7 +424,10 @@ pub(crate) async fn survey_save(
                 .map(|x| x.parse().unwrap_or(0)),
         }),
     };
-    let existing = crate::surveys::load(&state, &p.id).await;
+    let existing = match crate::surveys::read(&state, &p.id).await {
+        Ok(s) => s,
+        Err(e) => return crate::surveys::unread(&e),
+    };
     let was = if f.original.is_empty() {
         s.key.clone()
     } else {

@@ -119,3 +119,34 @@ async fn ask_for_more_reaches_the_agent_and_its_answer_comes_back() {
     let log = format!("{:?}", h.state.meta.audit_log(20).unwrap());
     assert!(log.contains("action.ask_more"));
 }
+
+/// Approved while the product memory cannot be written: the page says that
+/// it is saved. It said "Can't approve it" (#1277).
+#[tokio::test]
+async fn an_approval_that_is_stored_is_not_called_a_failure() {
+    let h = harness();
+    let said = r#"{"conclusion":"problem","reason":"Half of them leave.","priority":"high"}"#;
+    let app = FindingSubject {
+        kind: "app",
+        subject: "",
+        environment: "production",
+        alone: false,
+    };
+    let version = FindingVersion {
+        at: chrono::Utc::now().timestamp(),
+        author: "weekly review".into(),
+        json: said.into(),
+    };
+    let meta = &h.state.meta;
+    meta.record_finding("default", app, &version).unwrap();
+    let id = openlens_engine::commands::actions::id_of("default", "finding", "1");
+    let admin = login_cookie(&h).await;
+    meta.lose_table_for_tests("decisions").unwrap();
+    let approve = format!("/p/default/actions/{id}/approve");
+    let (s, html) = post_form_body(&h, &approve, &admin, "seen=").await;
+    assert_eq!(s, StatusCode::OK, "{html}");
+    assert!(html.contains("Your decision is saved"), "{html}");
+    assert!(html.contains(PAGE) && !html.contains("Can't approve"));
+    let log = format!("{:?}", meta.audit_log(20).unwrap());
+    assert!(log.contains("action.approve"), "{log}");
+}

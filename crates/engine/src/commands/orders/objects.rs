@@ -92,9 +92,12 @@ pub(super) fn switch(
     let gone = || Error::Invalid(format!("`{target}` is gone"));
     match reaction {
         Reaction::FlagOff => {
-            let mut f = flag(meta, project, target)?.ok_or_else(gone)?;
-            f.enabled = on;
-            flags::save(meta, project, &f).map_err(Error::Storage)
+            // As it is stored now: a change made meanwhile is kept.
+            let switched = flags::change(meta, project, target, None, |now| {
+                let f = now.ok_or_else(gone)?;
+                Ok(Flag { enabled: on, ..f })
+            });
+            switched.map(drop)
         }
         Reaction::SurveyPause => {
             let mut s = survey(meta, project, target)?.ok_or_else(gone)?;

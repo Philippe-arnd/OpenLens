@@ -158,6 +158,10 @@ pub struct FeedbackReport {
     pub groups: Vec<FeedbackGroup>,
     /// The period held more than [`MAX_ROWS`]: the oldest were left out.
     pub capped: bool,
+    /// The themes could not be read: a group without any may have some.
+    /// Only for a caller who may read the texts.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub themes_unread: bool,
     /// How many comparisons the themes' `behaviour` holds, and the false
     /// discovery cutoff of their p-values (D-109, D-253): information, it
     /// hides nothing. None without a comparison.

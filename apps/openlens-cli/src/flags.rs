@@ -50,6 +50,7 @@ pub(crate) fn run(c: &Client, action: &FlagsCmd) -> Result<bool, String> {
             accounts,
             description,
             rules,
+            seen,
         } => {
             let parsed = rules
                 .iter()
@@ -63,6 +64,7 @@ pub(crate) fn run(c: &Client, action: &FlagsCmd) -> Result<bool, String> {
                 ("accounts", list(accounts.as_deref())),
                 ("description", description.as_deref().map(Value::from)),
                 ("rules", (!rules.is_empty()).then(|| json!(parsed))),
+                ("seen", seen.as_deref().map(Value::from)),
             ]);
             let path = format!(
                 "/api/projects/{}/flags/{}",
@@ -77,6 +79,8 @@ pub(crate) fn run(c: &Client, action: &FlagsCmd) -> Result<bool, String> {
                 let mut flag = json!({
                     "key": key, "enabled": true, "rollout": 0, "roles": [],
                     "accounts": [], "description": "", "rules": [],
+                    // Not in the place of one created meanwhile (D-351).
+                    "seen": "none",
                 });
                 for (k, v) in change {
                     flag[k.as_str()] = v;
@@ -221,6 +225,10 @@ mod tests {
                     "rules": [openlens_flags::Rule::parse("plan in pro").unwrap()] }),
             ),
             (
+                vec!["--on", "--seen", "0a1b2c"],
+                json!({ "enabled": true, "seen": "0a1b2c" }),
+            ),
+            (
                 vec!["--roles", "", "--accounts", "", "--rule", ""],
                 json!({ "roles": [], "accounts": [], "rules": [] }),
             ),
@@ -242,7 +250,7 @@ mod tests {
         assert_eq!(
             seen[1].2,
             json!({ "key": "new-editor", "enabled": true, "rollout": 10, "roles": [],
-                "accounts": [], "description": "", "rules": [] })
+                "accounts": [], "description": "", "rules": [], "seen": "none" })
         );
         // Another refusal is said, and creates nothing.
         let unknown = (404, json!({ "error": "unknown project" }));

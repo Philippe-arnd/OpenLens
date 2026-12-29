@@ -355,7 +355,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/feedback",
         "read",
-        "What users said (`$feedback`, and the mood check's texts after Not great) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great`, the latest texts (newest first, `limit` 1 to 200, default 20) with their rating, date, feature, how it was found (`found`: `named`, `page` or `words`), `source` and who sent them, `recorded` (what agents recorded, second-hand: in no other count or mean), and `groups`: every feature's counts and latest texts, the texts without a feature last, with its `themes` while a project admin has them on (#1127), each with its people's `behaviour` against the feature's other users (#1128: both counts, the `difference`, its 95% `interval` and its `p`; `behaviour_tests` counts the comparisons). Texts are removed after 90 days; the ratings stay.",
+        "What users said (`$feedback`, and the mood check's texts after Not great) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great`, the latest texts (newest first, `limit` 1 to 200, default 20) with their rating, date, feature, how it was found (`found`: `named`, `page` or `words`), `source` and who sent them, `recorded` (what agents recorded, second-hand: in no other count or mean), and `groups`: every feature's counts and latest texts, the texts without a feature last, with its `themes` while a project admin has them on (#1127; `themes_unread` is true when they could not be read), each with its people's `behaviour` against the feature's other users (#1128: both counts, the `difference`, its 95% `interval` and its `p`; `behaviour_tests` counts the comparisons). Texts are removed after 90 days; the ratings stay.",
     ),
     (
         "GET",
@@ -397,13 +397,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/flags",
         "read",
-        "Feature flags.",
+        "Feature flags, each with the `mark` of what it says now.",
     ),
     (
         "PUT",
         "/api/projects/{project}/flags/{key}",
         "write",
-        "Create or change a flag.",
+        "Create or replace a flag. `seen`: the `mark` of the flag you read (`none` for a new one); when it says something else by now, nothing is saved.",
     ),
     (
         "DELETE",
@@ -415,7 +415,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "PATCH",
         "/api/projects/{project}/flags/{key}",
         "write",
-        "Change the given fields of an existing flag (`enabled`, `rollout` 0-100, `description`, `roles`, `accounts`, `rules`); every field left out keeps its value.",
+        "Change the given fields of an existing flag (`enabled`, `rollout` 0-100, `description`, `roles`, `accounts`, `rules`); every field left out keeps its value. `seen`: the `mark` of the flag you read; when it changed since, nothing is saved.",
     ),
     (
         "DELETE",
@@ -752,7 +752,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/surveys",
         "read",
-        "Micro-surveys.",
+        "Micro-surveys and their answers (`results`). When the answers cannot be read, `results` is left out and `results_unread` says why.",
     ),
     (
         "PUT",

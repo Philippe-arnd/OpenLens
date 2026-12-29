@@ -85,9 +85,12 @@ impl Command for List {
         // The themes the model made (#1127): only with the texts.
         let themes = caller
             .detail
-            .then(|| crate::feedback_themes::load(host.meta(), &p.id))
+            .then(|| crate::feedback_themes::read(host.meta(), &p.id));
+        let themes_unread = matches!(themes, Some(Err(_)));
+        let themes = themes
+            .and_then(Result::ok)
             .filter(|s| !s.features.is_empty());
-        feedback::feedback(
+        let report = feedback::feedback(
             host.query(),
             &p.id,
             map.as_ref(),
@@ -102,6 +105,10 @@ impl Command for List {
         .map_err(|e| match e {
             crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
             _ => Error::Unavailable(e.to_string()),
+        })?;
+        Ok(FeedbackReport {
+            themes_unread,
+            ..report
         })
     }
 }

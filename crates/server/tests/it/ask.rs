@@ -156,3 +156,107 @@ async fn the_model_knows_that_an_anonymous_user_has_a_key_for_each_day() {
         assert_eq!(asked.contains("another user_key every UTC day"), told);
     }
 }
+
+/// The model calls these tools, each with its arguments.
+fn calls(all: &[(&str, serde_json::Value)]) -> (StatusCode, serde_json::Value) {
+    let calls: Vec<serde_json::Value> = all
+        .iter()
+        .enumerate()
+        .map(|(i, (name, args))| {
+            serde_json::json!({ "id": format!("c{i}"), "type": "function",
+                "function": { "name": name, "arguments": args.to_string() } })
+        })
+        .collect();
+    let said = serde_json::json!({
+        "choices": [{ "finish_reason": "tool_calls", "message": { "tool_calls": calls } }],
+        "usage": { "prompt_tokens": 9, "completion_tokens": 1 },
+    });
+    (StatusCode::OK, said)
+}
+
+/// The changes the page offers to apply, by their token.
+fn offered(page: &str) -> Vec<String> {
+    page.split("name=\"token\" value=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next().map(str::to_owned))
+        .collect()
+}
+
+async fn put_flag(h: &Harness, key: &str, rollout: u8) {
+    let flag = serde_json::json!({ "key": key, "enabled": true, "rollout": rollout });
+    let uri = format!("/api/projects/default/flags/{key}");
+    let (s, v) = crate::team::api_as(h, "PUT", &uri, "adm_test", &flag.to_string()).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+}
+
+/// The rollout of a flag as it is stored.
+fn rollout(h: &Harness, key: &str) -> u64 {
+    let all = h.state.meta.flags("default").unwrap();
+    all.iter()
+        .map(|f| serde_json::from_str::<serde_json::Value>(f).unwrap())
+        .find(|f| f["key"] == key)
+        .and_then(|f| f["rollout"].as_u64())
+        .unwrap()
+}
+
+/// The proposal was read at 10%: confirmed later, it does not undo what
+/// somebody did to the flag meanwhile (D-351).
+#[tokio::test]
+async fn a_proposal_on_a_flag_that_changed_since_is_refused() {
+    let h = harness();
+    put_flag(&h, "editor", 10).await;
+    let propose = serde_json::json!({ "key": "editor", "rollout": 100 });
+    let m = model(vec![calls(&[("propose_flag", propose)]), says("Done.", 5)]).await;
+    m.go.add_permits(2);
+    let owner = ask_with(&h, &m).await;
+    let s = post_form(&h, "/p/default/ask", &owner, QUESTION).await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    let page = body_text(get(&h, "/p/default/ask", Some(&owner), false).await).await;
+    let tokens = offered(&page);
+    assert_eq!(tokens.len(), 1, "{page}");
+
+    put_flag(&h, "editor", 0).await;
+    let confirm = format!("token={}", tokens[0]);
+    let s = post_form(&h, "/p/default/ask/confirm", &owner, &confirm).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(rollout(&h, "editor"), 0, "their change stays");
+    let page = body_text(get(&h, "/p/default/ask", Some(&owner), false).await).await;
+    assert!(
+        page.contains("The flag changed since you read it"),
+        "{page}"
+    );
+}
+
+/// Two changes proposed in one question are both there to confirm, each on
+/// its own (#1277).
+#[tokio::test]
+async fn every_change_a_question_proposes_can_be_confirmed() {
+    let h = harness();
+    put_flag(&h, "editor", 10).await;
+    put_flag(&h, "search", 10).await;
+    let propose = |key: &str| {
+        let args = serde_json::json!({ "key": key, "rollout": 100 });
+        ("propose_flag", args)
+    };
+    // The same one twice is offered once.
+    let both = calls(&[propose("editor"), propose("search"), propose("editor")]);
+    let m = model(vec![both, says("Done.", 5)]).await;
+    m.go.add_permits(2);
+    let owner = ask_with(&h, &m).await;
+    let s = post_form(&h, "/p/default/ask", &owner, QUESTION).await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    let page = body_text(get(&h, "/p/default/ask", Some(&owner), false).await).await;
+    let tokens = offered(&page);
+    assert_eq!(tokens.len(), 2, "{page}");
+
+    for (token, left, now) in [(&tokens[0], 1, (100, 10)), (&tokens[1], 0, (100, 100))] {
+        let confirm = format!("token={token}");
+        let s = post_form(&h, "/p/default/ask/confirm", &owner, &confirm).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!((rollout(&h, "editor"), rollout(&h, "search")), now);
+        let page = body_text(get(&h, "/p/default/ask", Some(&owner), false).await).await;
+        assert_eq!(offered(&page).len(), left, "{page}");
+    }
+    let page = body_text(get(&h, "/p/default/ask", Some(&owner), false).await).await;
+    assert_eq!(page.matches("✓ Applied").count(), 2, "{page}");
+}

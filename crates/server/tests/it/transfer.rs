@@ -492,6 +492,23 @@ async fn a_persons_export_says_what_it_could_not_read() {
     assert_eq!(r.status(), StatusCode::OK);
 }
 
+/// The flags a person had are stored with each event, so their export has
+/// them.
+#[tokio::test]
+async fn a_persons_export_has_the_flags_of_their_events() {
+    let h = harness();
+    let seen = serde_json::json!({"event": "$pageview", "distinct_id": "ana", "session_id": "s1",
+        "properties": {"$pathname": "/", "$flags": "new-editor"}});
+    let body = serde_json::json!({ "key": h.key, "batch": [seen] }).to_string();
+    let (s, _) = post(&h, "/capture", body.into_bytes(), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let r = get(&h, "/p/default/people/ana/export.json", Some(&owner), false).await;
+    let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    assert_eq!(v["events"][0]["flags"], "new-editor", "{v}");
+}
+
 /// An erasure that cannot find the linked ids drops what the person sends
 /// from then on and keeps what links them, so that the next one is complete.
 #[tokio::test]

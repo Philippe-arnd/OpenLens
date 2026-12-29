@@ -619,6 +619,10 @@ async fn exit_answers(
     }
     crate::surveys::results(state, project)
         .await
+        .unwrap_or_else(|err| {
+            tracing::warn!(project, %err, "the answers of the exit survey could not be read");
+            Vec::new()
+        })
         .into_iter()
         .filter(|r| keys.contains(&r.key))
         .collect()

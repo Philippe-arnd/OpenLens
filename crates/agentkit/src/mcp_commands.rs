@@ -294,7 +294,8 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             input_schema: json!({"type":"object","properties":with(json!({
                 "key":{"description":"The flag's key, from `flags`","type":"string"},
                 "enabled":{"description":"Switch it on (true) or off (false)","type":"boolean"},
-                "rollout":{"description":"Share of matching users who get it, 0 to 100 %","type":"integer","minimum":0,"maximum":100}
+                "rollout":{"description":"Share of matching users who get it, 0 to 100 %","type":"integer","minimum":0,"maximum":100},
+                "seen":{"description":"The `mark` of the flag you read in `flags`: when somebody changed it since, nothing is saved and the answer says so (default: the flag as it is now)","type":"string"}
             })),"required":["key"]}),
         },
         ToolSpec {
@@ -602,6 +603,9 @@ fn update_flag(c: &dyn Api, args: &Value) -> Result<Value, String> {
     }
     if body.is_empty() {
         return Err("give enabled, rollout or both".into());
+    }
+    if let Some(seen) = args.get("seen").and_then(Value::as_str) {
+        body.insert("seen".into(), json!(seen));
     }
     let path = at(args, &format!("/flags/{}", enc(&key)));
     send(c, "PATCH", &path, Some(Value::Object(body)))

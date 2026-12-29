@@ -143,13 +143,13 @@ fn people_who_can_only_look_get_no_form_on_flags_and_surveys() {
             surveys(
                 &p(),
                 std::slice::from_ref(&survey),
-                &[],
+                Ok(&[]),
                 &sizes,
                 false,
                 may_change,
             )
             .into_string(),
-            surveys(&p(), &[], &[], &sizes, false, may_change).into_string(),
+            surveys(&p(), &[], Ok(&[]), &sizes, false, may_change).into_string(),
             survey_edit(&p(), Some(&survey), None, None, may_change).into_string(),
         ]
     };

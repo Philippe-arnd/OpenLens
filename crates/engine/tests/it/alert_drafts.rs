@@ -257,3 +257,21 @@ async fn a_value_is_tried_on_the_history_which_is_bounded() {
     assert!(r.firings.len() <= replay::MAX_LISTED);
     assert_eq!(r.times, 28);
 }
+
+/// Targets that cannot be read are not none: the budget is still proposed,
+/// and the draft says that nothing watches it now (#1277).
+#[tokio::test]
+async fn unreadable_targets_do_not_drop_the_budget_draft() {
+    let (h, p) = TestHost::new();
+    store(&h, &office_weeks());
+    let budget = async || {
+        let d = propose(&h, &p, Some("error-budget"), chrono_tz::UTC, at(END)).await;
+        d.drafts.into_iter().next()
+    };
+    assert!(budget().await.is_none(), "no target, no draft");
+    h.meta()
+        .set_project_setting(&p.id, "uptime_targets", "{\"cut")
+        .unwrap();
+    let d = budget().await.unwrap();
+    assert_eq!(d.evidence, openlens_engine::slo::TARGETS_UNREAD);
+}

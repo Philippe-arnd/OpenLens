@@ -163,3 +163,80 @@ async fn settings_that_cannot_be_read_do_not_look_unset() {
         assert!(body_text(r).await.contains("could not be read now"));
     }
 }
+
+/// An audit log that cannot be read is not one where nothing happened.
+#[tokio::test]
+async fn an_audit_log_that_cannot_be_read_is_an_error() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let page = async |h: &Harness| get(h, "/audit", Some(&owner), false).await;
+    let api = async |h: &Harness| get(h, "/api/audit", None, true).await;
+    assert_eq!(page(&h).await.status(), StatusCode::OK);
+    assert_eq!(api(&h).await.status(), StatusCode::OK);
+    h.state.meta.lose_table_for_tests("audit").unwrap();
+    for r in [page(&h).await, api(&h).await] {
+        assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let said = body_text(r).await;
+        assert!(said.contains("audit log could not be read now"), "{said}");
+    }
+}
+
+/// Surveys that cannot be read are not a project without any, and nothing
+/// is saved over them.
+#[tokio::test]
+async fn surveys_that_cannot_be_read_are_an_error() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    h.state.meta.lose_table_for_tests("surveys").unwrap();
+    for page in ["/p/default/surveys", "/p/default/surveys-edit?key=nps"] {
+        let r = get(&h, page, Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE, "{page}");
+        assert!(body_text(r).await.contains("could not be read now"));
+    }
+    let new = "key=nps&question=Useful%3F&kind=rating&trigger=saved&sample=10";
+    for (uri, form) in [
+        ("/p/default/surveys-edit", new),
+        ("/p/default/surveys/nps", "sample=5"),
+    ] {
+        let (s, html) = post_form_body(&h, uri, &owner, form).await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{uri}: {html}");
+    }
+    let all = "/api/projects/default/surveys";
+    let one = "/api/projects/default/surveys/nps";
+    let survey = r#"{"key":"nps","question":"Useful?","kind":"rating","trigger":"saved","enabled":true,"sample":10}"#;
+    for (method, uri, body) in [("GET", all, ""), ("PUT", one, survey)] {
+        let (s, v) = crate::team::api_as(&h, method, uri, "adm_test", body).await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{method}: {v}");
+        assert!(v.get("surveys").is_none(), "{v}");
+    }
+}
+
+/// Without their answers, the surveys still show, and the answers are said
+/// to be unread instead of none.
+#[tokio::test]
+async fn answers_that_cannot_be_read_do_not_look_like_no_answer() {
+    let mut h = harness();
+    let owner = login_cookie(&h).await;
+    let uri = "/api/projects/default/surveys/nps";
+    let survey = r#"{"key":"nps","question":"Useful?","kind":"rating","trigger":"saved","enabled":true,"sample":10}"#;
+    let (s, v) = crate::team::api_as(&h, "PUT", uri, "adm_test", survey).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let html = async |h: &Harness| {
+        let r = get(h, "/p/default/surveys", Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        body_text(r).await
+    };
+    assert!(html(&h).await.contains("0 answers"));
+    h.state.query = h.state.query.failing_for_tests(&["AND event = '$survey'"]);
+    let page = html(&h).await;
+    assert!(page.contains("The answers could not be read now") && page.contains("Useful?"));
+    assert!(!page.contains("0 answers"), "{page}");
+    let r = get(&h, "/api/projects/default/surveys", None, true).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    assert_eq!(v["surveys"][0]["key"], "nps");
+    assert!(
+        v.get("results").is_none() && v["results_unread"].is_string(),
+        "{v}"
+    );
+}

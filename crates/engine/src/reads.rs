@@ -155,7 +155,7 @@ pub async fn person_events(
         .join(", ");
     let sql = format!(
         "SELECT uuid, event, distinct_id, session_id, CAST(timestamp AS VARCHAR) AS timestamp, url, path, feature, \
-         role, account, plan, environment, release, properties FROM raw_events WHERE distinct_id IN ({list}) ORDER BY timestamp"
+         role, account, plan, environment, release, flags, properties FROM raw_events WHERE distinct_id IN ({list}) ORDER BY timestamp"
     );
     q.with_params(&params).sql(project, &sql).await
 }

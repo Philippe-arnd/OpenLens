@@ -178,6 +178,39 @@ impl Meta {
         })
     }
 
+    /// Read a flag's definition, change it and store it, with no other write
+    /// in between. `edit` gets the JSON now (none: no such flag) and gives
+    /// the one to store, with what the caller wants back; its error stores
+    /// nothing. It runs under the writer lock: it must not call the store.
+    pub fn edit_flag<T, E>(
+        &self,
+        project: &str,
+        key: &str,
+        edit: impl FnOnce(Option<String>) -> std::result::Result<(String, T), E>,
+    ) -> Result<std::result::Result<T, E>> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            let now: Option<String> = tx
+                .query_row(
+                    "SELECT json FROM flags WHERE project = ?1 AND key = ?2",
+                    params![project, key],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let (json, out) = match edit(now) {
+                Ok(x) => x,
+                Err(e) => return Ok(Err(e)),
+            };
+            tx.execute(
+                "INSERT INTO flags (project, key, json, updated_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (project, key) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at",
+                params![project, key, json, Utc::now().to_rfc3339()],
+            )?;
+            tx.commit()?;
+            Ok(Ok(out))
+        })
+    }
+
     /// Delete a flag; true when it existed.
     pub fn delete_flag(&self, project: &str, key: &str) -> Result<bool> {
         self.with(|c| {

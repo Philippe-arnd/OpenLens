@@ -12,7 +12,7 @@ use std::time::{Duration as Clock, Instant};
 
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Timelike, Utc};
 use openlens_featuremap::{Feature, FeatureMap};
-use openlens_meta::Project;
+use openlens_meta::{MetaError, Project};
 use serde::Serialize;
 
 use super::hours::{DAYS as WEEK, Hours};
@@ -185,7 +185,8 @@ async fn plans<H: Host>(host: &H, p: &Project, map: Option<&FeatureMap>) -> Vec<
         });
     }
     out.extend(targets(features));
-    if crate::slo::target(host.meta(), &p.id, crate::maintenance::PRODUCTION).is_some() {
+    // Unread is not without a target: the draft says it ([`propose`]).
+    if !matches!(production_target(host, p), Ok(None)) {
         out.push(Plan {
             key: "error-budget".into(),
             rule: Rule {
@@ -197,6 +198,11 @@ async fn plans<H: Host>(host: &H, p: &Project, map: Option<&FeatureMap>) -> Vec<
     }
     distinct(&mut out);
     out
+}
+
+/// The availability target of production, or why it cannot be read.
+fn production_target<H: Host>(host: &H, p: &Project) -> Result<Option<f64>, MetaError> {
+    crate::slo::read_target(host.meta(), &p.id, crate::maintenance::PRODUCTION)
 }
 
 /// One rule per target the map sets (#1112): the owner's own bar, over a
@@ -498,11 +504,15 @@ pub async fn propose<H: Host>(
         }
         let (evidence, replay) = if rule.measure == Measure::ErrorBudget {
             // How early to be warned is a choice, whatever the history.
-            let c = budget(host.meta(), &p.id, &rule, now);
-            let told = format!(
-                "Production has an availability target; now: {}. Choose how many days ahead to be told.",
-                c.text
-            );
+            let told = if production_target(host, p).is_err() {
+                crate::slo::TARGETS_UNREAD.to_owned()
+            } else {
+                let c = budget(host.meta(), &p.id, &rule, now);
+                format!(
+                    "Production has an availability target; now: {}. Choose how many days ahead to be told.",
+                    c.text
+                )
+            };
             (told, replay::replay(host, p, &rule, tz, now).await)
         } else if rule.measure.by_feature() {
             against_target(host, p, map.as_ref(), &rule, tz, now).await

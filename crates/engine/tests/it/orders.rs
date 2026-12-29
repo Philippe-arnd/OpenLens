@@ -30,7 +30,7 @@ fn flag(h: &TestHost, p: &Project, key: &str, enabled: bool) {
         "key": key, "enabled": enabled, "rollout": 50, "accounts": ["acme"]
     }))
     .unwrap();
-    flags::save(h.meta(), &p.id, &f).unwrap();
+    flags::save(h.meta(), &p.id, &f, None).unwrap();
 }
 
 fn is_on(h: &TestHost, p: &Project, key: &str) -> bool {

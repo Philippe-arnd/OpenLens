@@ -9,7 +9,7 @@ use openlens_meta::Meta;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Access, Caller, Command, Error, Host};
+use super::{Access, Caller, Command, Error, Host, short_hash};
 
 /// The project's flags, by key; unreadable rows are left out.
 ///
@@ -33,12 +33,70 @@ pub fn load(meta: &Meta, project: &str) -> Vec<Flag> {
     read(meta, project).unwrap_or_default()
 }
 
-/// Check and store one flag: why it was refused or not stored.
-pub fn save(meta: &Meta, project: &str, f: &Flag) -> Result<(), String> {
-    f.validate()?;
-    let json = serde_json::to_string(f).map_err(|e| e.to_string())?;
-    meta.save_flag(project, &f.key, &json)
-        .map_err(|e| e.to_string())
+/// The mark of a flag that does not exist: who creates one sends it, so as
+/// not to replace the one somebody else created meanwhile.
+pub const NO_FLAG: &str = "none";
+
+/// The mark of what a flag says (D-351): `flags.list` gives it with each
+/// flag, and a change sends back the one of the flag it was made on.
+#[must_use]
+pub fn mark(f: &Flag) -> String {
+    short_hash(&serde_json::to_string(f).unwrap_or_default())
+}
+
+/// Refuse a change made on something else than what the flag says `now`. A
+/// caller that sends no mark, as those from before 0.21, changes the flag
+/// as it is.
+///
+/// # Errors
+/// [`Error::Invalid`], for the person.
+pub fn same(seen: Option<&str>, now: Option<&Flag>) -> Result<(), Error> {
+    let Some(seen) = seen.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    let is = now.map_or_else(|| NO_FLAG.to_owned(), mark);
+    if seen == is {
+        return Ok(());
+    }
+    Err(Error::Invalid(if seen == NO_FLAG {
+        "Somebody created this flag meanwhile, so nothing was saved. Read it, then change it."
+            .into()
+    } else {
+        "The flag changed since you read it, so nothing was saved. Read it again, then change it."
+            .into()
+    }))
+}
+
+/// Change the flag `key` as it is stored now, with no other change in
+/// between: `edit` gets it (none when there is no such flag that can be
+/// read) and gives the one to check and store. `seen`: as in [`same`].
+pub(crate) fn change(
+    meta: &Meta,
+    project: &str,
+    key: &str,
+    seen: Option<&str>,
+    edit: impl FnOnce(Option<Flag>) -> Result<Flag, Error>,
+) -> Result<Flag, Error> {
+    let edited = |json: Option<String>| -> Result<(String, Flag), Error> {
+        let now: Option<Flag> = json.and_then(|j| serde_json::from_str(&j).ok());
+        same(seen, now.as_ref())?;
+        let f = edit(now)?;
+        f.validate().map_err(Error::Invalid)?;
+        let json = serde_json::to_string(&f).map_err(|e| Error::Storage(e.to_string()))?;
+        Ok((json, f))
+    };
+    meta.edit_flag(project, key, edited)
+        .map_err(|e| Error::Storage(e.to_string()))?
+}
+
+/// Check and store one flag, whole, in the place of the one there is.
+/// `seen`: the mark of the flag it was made from, [`NO_FLAG`] for a new
+/// one, or none.
+///
+/// # Errors
+/// Why it was refused or not stored.
+pub fn save(meta: &Meta, project: &str, f: &Flag, seen: Option<&str>) -> Result<(), Error> {
+    change(meta, project, &f.key, seen, |_| Ok(f.clone())).map(drop)
 }
 
 /// A flag whose list of users lost someone who is erased.
@@ -97,17 +155,37 @@ pub struct ListInput {
     pub project: String,
 }
 
-/// `flags.list`: the project's flags.
+/// A flag as it is listed.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Listed {
+    /// The flag.
+    #[serde(flatten)]
+    pub flag: Flag,
+    /// The mark of what it says: a change sends it back as `seen` (D-351).
+    pub mark: String,
+}
+
+impl From<Flag> for Listed {
+    fn from(flag: Flag) -> Self {
+        Self {
+            mark: mark(&flag),
+            flag,
+        }
+    }
+}
+
+/// `flags.list`: the project's flags, each with its mark.
 pub struct List;
 
 impl Command for List {
     const NAME: &'static str = "flags.list";
     const ACCESS: Access = Access::Read;
     type Input = ListInput;
-    type Output = Vec<Flag>;
+    type Output = Vec<Listed>;
 
-    async fn run<H: Host>(host: &H, _: &Caller, input: ListInput) -> Result<Vec<Flag>, Error> {
-        read(host.meta(), &input.project)
+    async fn run<H: Host>(host: &H, _: &Caller, input: ListInput) -> Result<Vec<Listed>, Error> {
+        let all = read(host.meta(), &input.project)?;
+        Ok(all.into_iter().map(Listed::from).collect())
     }
 }
 
@@ -136,12 +214,17 @@ pub struct UpdateInput {
     /// Property rules, all must match; unchanged when absent.
     #[serde(default)]
     pub rules: Option<Vec<Rule>>,
+    /// The mark of the flag they read ([`Listed::mark`]): refused when it
+    /// changed since. None changes the flag as it is now.
+    #[serde(default)]
+    pub seen: Option<String>,
 }
 
 /// `flags.update`: change the given fields of an existing flag. Every
 /// field left out keeps its value, including those this input cannot
 /// set (variants, users, holdout), so widening a rollout never drops an
-/// experiment's control group (#665).
+/// experiment's control group (#665). A flag that changed since the caller
+/// read it is [`Error::Invalid`] (D-351).
 pub struct Update;
 
 impl Command for Update {
@@ -151,25 +234,24 @@ impl Command for Update {
     type Output = Flag;
 
     async fn run<H: Host>(host: &H, _: &Caller, input: UpdateInput) -> Result<Flag, Error> {
-        let mut f = load(host.meta(), &input.project)
-            .into_iter()
-            .find(|x| x.key == input.key)
-            .ok_or_else(|| Error::Invalid("The flag is gone.".into()))?;
-        f.enabled = input.enabled.unwrap_or(f.enabled);
-        f.rollout = input.rollout.unwrap_or(f.rollout);
-        if let Some(d) = input.description {
-            f.description = d;
-        }
-        if let Some(r) = input.roles {
-            f.roles = r;
-        }
-        if let Some(a) = input.accounts {
-            f.accounts = a;
-        }
-        if let Some(r) = input.rules {
-            f.rules = r;
-        }
-        save(host.meta(), &input.project, &f).map_err(Error::Invalid)?;
-        Ok(f)
+        let seen = input.seen.as_deref();
+        change(host.meta(), &input.project, &input.key, seen, |now| {
+            let mut f = now.ok_or_else(|| Error::Invalid("The flag is gone.".into()))?;
+            f.enabled = input.enabled.unwrap_or(f.enabled);
+            f.rollout = input.rollout.unwrap_or(f.rollout);
+            if let Some(d) = input.description {
+                f.description = d;
+            }
+            if let Some(r) = input.roles {
+                f.roles = r;
+            }
+            if let Some(a) = input.accounts {
+                f.accounts = a;
+            }
+            if let Some(r) = input.rules {
+                f.rules = r;
+            }
+            Ok(f)
+        })
     }
 }

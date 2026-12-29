@@ -30,6 +30,19 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 <!-- 0.21 end -->
 
+### Fixed
+- **The export of a person has the feature flags of each event** (#1277). They are stored with the event and were left out.
+- **A flag rule whose value holds a comma stays the same when the flag is edited** (#1277, D-350). Saving the flag's page turned `Acme, Inc` into two values. Such values are now written as a list after a colon: `account in: ["Acme, Inc"]`, in the page, in `--rule` and in `set_flag`. Rules written before keep their meaning.
+- **Two people who change the same flag no longer undo each other's change** (#1277, D-351). Each flag has a `mark`, and a change sends it back as `seen`: when the flag changed since, nothing is saved, and the dashboard, the API, `openlens-cli flags set --seen` and the agent tools say so. A caller that sends no `seen` works as before.
+- **A flag change that Ask proposed is refused when the flag changed since** (#1277, D-351). Confirming it wrote back what the assistant had read. It also changes only what it proposed: the rollout, the switch, or both.
+- **Ask offers every change that one answer proposes** (#1277). When it proposed two, only the last one could be confirmed.
+- **The audit log says when it cannot be read** (#1277). The page and `GET /api/audit` answer 503 instead of an empty log.
+- **Surveys that cannot be read say so** (#1277). The page and the API answered an empty list, and a survey could then be saved over the one that was there. When only the answers cannot be read, the page says it, and the API gives `results_unread` instead of an empty `results`.
+- **The feedback themes say when they cannot be read** (#1277). The page showed them as off, with a button to turn them on, and the daily pass could take them for none and group every text again. The API and the `feedback` tool give `themes_unread`.
+- **Availability targets that cannot be read no longer drop an alert** (#1277). The upgrade from the alerts of before the rules (D-204) keeps the draft of the error budget, and the proposed rules hold it too and say that nothing watches the targets now.
+- **Approving a next action no longer says "Can't approve it" when it was approved** (#1277). When the product memory or the expected result cannot be kept, the page says that the decision is saved and what was not kept. Asking for more and dismissing do the same.
+- **A goal is refused when the limit of its guardrail is not a number** (#1277). `1,5` was taken for no limit, so the goal watched the suggested one without a word. An empty limit is still the suggested one.
+
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.
   - In the anonymous mode the browser keeps nothing, no session is recorded, and `identify` sends no id and no trait: only that somebody is signed in. What an older version kept in the browser is removed.

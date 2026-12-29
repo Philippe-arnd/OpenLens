@@ -397,31 +397,33 @@ async fn run_tool(
                 let input = flags_cmd::ListInput {
                     project: p.id.clone(),
                 };
-                let flags = flags_cmd::List::run(state, &caller, input)
-                    .await
-                    .unwrap_or_default();
-                let Some(old) = flags.iter().find(|x| x.key == key) else {
+                let flags = match flags_cmd::List::run(state, &caller, input).await {
+                    Ok(f) => f,
+                    Err(e) => return (failed(&e), None),
+                };
+                let Some(listed) = flags.iter().find(|x| x.flag.key == key) else {
                     return (format!("no flag `{key}`"), None);
                 };
-                let enabled = c
-                    .args
-                    .get("enabled")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(old.enabled);
-                let rollout = c
-                    .args
-                    .get("rollout")
-                    .and_then(Value::as_u64)
-                    .map_or(old.rollout, |r| u8::try_from(r.min(100)).unwrap_or(100));
+                let old = &listed.flag;
+                let enabled = c.args.get("enabled").and_then(Value::as_bool);
+                let rollout = c.args.get("rollout").and_then(Value::as_u64);
+                let rollout = rollout.map(|r| u8::try_from(r.min(100)).unwrap_or(100));
+                if enabled.is_none() && rollout.is_none() {
+                    return ("give enabled, rollout or both".into(), None);
+                }
+                let on = |x: bool| if x { "on" } else { "off" };
                 (
                     format!(
                         "Flag {key}: {} → {}, rollout {}% → {}%",
-                        if old.enabled { "on" } else { "off" },
-                        if enabled { "on" } else { "off" },
+                        on(old.enabled),
+                        on(enabled.unwrap_or(old.enabled)),
                         old.rollout,
-                        rollout
+                        rollout.unwrap_or(old.rollout)
                     ),
-                    json!({ "kind": "flag", "key": key, "enabled": enabled, "rollout": rollout }),
+                    // Only what is proposed, and the flag it was made on
+                    // (D-351).
+                    json!({ "kind": "flag", "key": key, "enabled": enabled,
+                        "rollout": rollout, "seen": listed.mark }),
                 )
             };
             let token = crate::short_hash(&format!(
@@ -518,7 +520,7 @@ pub(crate) async fn answer(
     }
     msgs.push(Msg::User(q));
     let mut evidence: Vec<(String, String)> = Vec::new();
-    let mut pending = None;
+    let mut proposed: Vec<(String, String)> = Vec::new();
     let (mut tokens, mut cached) = (0i64, 0i64);
     let mut text = String::new();
     let mut stopped = None;
@@ -565,7 +567,10 @@ pub(crate) async fn answer(
             let (out, ev) = Box::pin(run_tool(state, p, user, admin, c)).await;
             match ev {
                 Some((label, d)) if label.starts_with("pending:") => {
-                    pending = Some((label.trim_start_matches("pending:").to_owned(), d));
+                    // The same change twice is one to confirm.
+                    if !proposed.iter().any(|x| x.1 == d) {
+                        proposed.push((label.trim_start_matches("pending:").to_owned(), d));
+                    }
                 }
                 Some(e) if !evidence.contains(&e) => evidence.push(e),
                 Some(_) => {}
@@ -579,6 +584,7 @@ pub(crate) async fn answer(
         });
         msgs.push(Msg::Results(results));
     }
+    let mut proposed = proposed.into_iter();
     let turn = Turn {
         at: chrono::Utc::now().to_rfc3339(),
         question: question.chars().take(2000).collect(),
@@ -586,7 +592,8 @@ pub(crate) async fn answer(
         evidence,
         tokens,
         cached,
-        pending,
+        pending: proposed.next(),
+        more_pending: proposed.collect(),
     };
     crate::privacy::audit_as(
         state,
@@ -779,6 +786,7 @@ pub(crate) async fn apply(
                 key: key.to_owned(),
                 enabled: a["enabled"].as_bool(),
                 rollout: a["rollout"].as_u64().and_then(|r| u8::try_from(r).ok()),
+                seen: a["seen"].as_str().map(str::to_owned),
                 ..Default::default()
             };
             flags_cmd::Update::run(state, &Caller::default(), input)
@@ -817,11 +825,10 @@ pub(crate) async fn confirm(
     };
     let res = apply(&state, &p.id, &v.id, &f.token).await;
     let noted = change_history(&state, &p.id, &v.id, |turns| {
-        let t = turns
+        let (t, done) = turns
             .iter_mut()
             .rev()
-            .find(|t| t.pending.as_ref().is_some_and(|x| x.0 == f.token))?;
-        let done = t.pending.take().map(|x| x.1).unwrap_or_default();
+            .find_map(|t| t.take_proposal(&f.token).map(|done| (t, done)))?;
         match &res {
             Ok(m) => t.answer.push_str(&format!("\n\n✓ Applied: {done}. {m}")),
             Err(e) => t.answer.push_str(&format!("\n\n✗ Not applied: {e}")),
