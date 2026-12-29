@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { keepDrawn, pictureOf, takesKey } from "../src/player-rules";
+import { keepDrawn, needsFocus, pictureOf, takesKey } from "../src/player-rules";
 
 test("a key typed in a field, or Space on a button, is not the player's", () => {
   for (const key of [" ", "j", "k", "l", "z", "ArrowLeft"]) {
@@ -16,6 +16,11 @@ test("a key typed in a field, or Space on a button, is not the player's", () => 
   }
   assert.ok(takesKey({ tagName: "BUTTON" }, " "));
   assert.ok(!takesKey({ tagName: "BUTTON" }, "j"));
+});
+
+test("a key that types a character needs the focus in the player", () => {
+  for (const key of ["j", "k", "l", "z", "+", "-"]) assert.ok(needsFocus(key), key);
+  for (const key of [" ", "ArrowLeft", "ArrowRight"]) assert.ok(!needsFocus(key), key);
 });
 
 const T = 1_000_000;

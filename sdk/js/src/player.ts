@@ -20,7 +20,7 @@
 import { Replayer } from "rrweb";
 
 import { type Ev, type Gap, gapAt, gaps, idleLabel, toActive, toReal } from "./gaps";
-import { keepDrawn, pictureOf, takesKey } from "./player-rules";
+import { keepDrawn, needsFocus, pictureOf, takesKey } from "./player-rules";
 
 const root = document.getElementById("ol-player");
 const src = root?.dataset.src;
@@ -75,10 +75,12 @@ async function main(): Promise<void> {
   const info = el("p", { class: "ol-info", "aria-live": "polite" });
   const legend = el("ul", { class: "ol-legend", "aria-label": "Event types" });
   const log = el("ol", { class: "ol-log", "aria-label": "Events in this session" });
-  const help = el("p", { class: "ol-help" }, "Space play/pause · J/L ±10 s · ←/→ ±5 s · +/− speed · click an event to jump to it");
+  const help = el("p", { class: "ol-help" }, "Space play/pause · ←/→ ±5 s · after a click in the player: J/L ±10 s, K play/pause, +/− speed, Z actual size · click an event to jump to it");
   const main = el("div", { class: "ol-main" });
   main.append(stage, bar, info, legend, help);
   root.replaceChildren(main, log);
+  // A click anywhere in the player gives it the focus, and so its letter keys.
+  root.tabIndex = -1;
   const say = (text: string) => main.prepend(el("p", { class: "ol-info", role: "status" }, text));
 
   if (data.truncated) say("This recording is too large to be played whole: this is its beginning.");
@@ -158,6 +160,7 @@ async function main(): Promise<void> {
   addEventListener("keydown", (e) => {
     // The click map is one picture: the keys stay the page's.
     if (root.dataset.heatmap || e.ctrlKey || e.metaKey || e.altKey || takesKey(e.target as HTMLElement, e.key)) return;
+    if (needsFocus(e.key) && !root.contains(e.target as Node)) return;
     const opts = [...speed.options].map((o) => o.value);
     const i = opts.indexOf(speed.value);
     const keys: Record<string, () => void> = {

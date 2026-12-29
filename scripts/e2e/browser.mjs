@@ -180,8 +180,16 @@ if (admin) {
       process.exit(1);
     }
     if (name === "desktop") {
+      // A letter is the player's only while the focus is in it (WCAG 2.1.4).
+      const seek = p.locator("#ol-player input[type=range]");
       await p.keyboard.press("l");
-      const t = await p.locator("#ol-player input[type=range]").inputValue();
+      if (Number(await seek.inputValue()) > 0) {
+        console.error("player: L moved it without the focus");
+        process.exit(1);
+      }
+      await seek.focus();
+      await p.keyboard.press("l");
+      const t = await seek.inputValue();
       if (Number(t) <= 0) {
         console.error("player: L did not jump forward");
         process.exit(1);

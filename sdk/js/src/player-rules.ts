@@ -23,6 +23,13 @@ export function takesKey(t: Focused, key: string): boolean {
   return t.tagName === "TEXTAREA" || t.tagName === "SELECT" || !!t.isContentEditable;
 }
 
+/** Does this key work only while the focus is in the player? One that types
+ * a character does (WCAG 2.1.4): somebody who speaks to their computer
+ * sends letters to the page. Space and the arrows work on the whole page. */
+export function needsFocus(key: string): boolean {
+  return key.length === 1 && key !== " ";
+}
+
 /** Time a page gets to draw itself before its picture is taken, ms. */
 const SETTLE_MS = 800;
 
