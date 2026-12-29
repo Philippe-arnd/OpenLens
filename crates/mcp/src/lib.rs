@@ -10,6 +10,8 @@ use std::io::{BufRead, Read, Write};
 
 use serde_json::{Value, json};
 
+mod args;
+
 /// Protocol version this server speaks.
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Largest accepted request line, in bytes.
@@ -54,7 +56,8 @@ pub struct ToolSpec {
     pub effect: Effect,
     /// What it does, for the agent.
     pub description: &'static str,
-    /// JSON Schema of the arguments.
+    /// JSON Schema of the arguments. [`handle`] checks the types of a
+    /// call against it before the tool runs.
     pub input_schema: Value,
 }
 
@@ -154,17 +157,16 @@ pub fn handle(tools: &dyn Tools, name: &str, version: &str, req: &Value) -> Opti
                 .get("name")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            if !tools.list().iter().any(|t| t.name == tool) {
+            let Some(spec) = tools.list().into_iter().find(|t| t.name == tool) else {
                 let message = tools
                     .unavailable(tool)
                     .unwrap_or_else(|| format!("unknown tool `{tool}`"));
                 return Some(error(&id, -32602, &message));
-            }
-            let args = params
-                .get("arguments")
-                .cloned()
-                .unwrap_or_else(|| json!({}));
-            let (text, is_error) = match tools.call(tool, &args) {
+            };
+            let given = params.get("arguments").cloned().unwrap_or_default();
+            let answer =
+                args::read(&spec.input_schema, given).and_then(|args| tools.call(tool, &args));
+            let (text, is_error) = match answer {
                 Ok(v) => (envelope(&bounded_text(v)), false),
                 Err(e) => (envelope(&bounded_error(&e)), true),
             };
@@ -656,6 +658,46 @@ mod tests {
         assert!(text.contains("too large"), "{text}");
         let text = call_text(json!({ "fail": "<".repeat(MAX_RESULT_BYTES) }));
         assert!(text.len() <= MAX_RESULT_BYTES, "{}", text.len());
+    }
+
+    /// A call of the wrong type is a tool error the agent can read, and
+    /// the tool never runs.
+    #[test]
+    fn a_call_of_the_wrong_type_never_reaches_the_tool() {
+        struct Typed(std::sync::Mutex<Vec<Value>>);
+        impl Tools for Typed {
+            fn list(&self) -> Vec<ToolSpec> {
+                vec![ToolSpec {
+                    name: "set",
+                    effect: Effect::Destructive,
+                    description: "set",
+                    input_schema: json!({"type": "object", "properties": {"on": {"type": "boolean"}}}),
+                }]
+            }
+            fn call(&self, _: &str, args: &Value) -> Result<Value, String> {
+                self.0.lock().unwrap().push(args.clone());
+                Ok(Value::Null)
+            }
+        }
+        let tools = Typed(std::sync::Mutex::new(Vec::new()));
+        let call = |params: Value| {
+            let req = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":params});
+            handle(&tools, "t", "0", &req).unwrap()["result"].clone()
+        };
+        let refused = call(json!({"name": "set", "arguments": {"on": ["yes"]}}));
+        assert_eq!(refused["isError"], true, "{refused}");
+        let text = refused["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("`on` must be boolean"), "{text}");
+        assert!(tools.0.lock().unwrap().is_empty(), "the tool ran");
+        for params in [
+            json!({"name": "set", "arguments": {"on": "false"}}),
+            json!({"name": "set", "arguments": null}),
+            json!({"name": "set"}),
+        ] {
+            assert_eq!(call(params)["isError"], false);
+        }
+        let ran = tools.0.lock().unwrap().clone();
+        assert_eq!(ran, [json!({"on": false}), json!({}), json!({})]);
     }
 
     #[test]

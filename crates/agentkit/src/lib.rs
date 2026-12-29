@@ -34,6 +34,8 @@ mod agent_kit_tests;
 mod mcp_declared;
 #[cfg(test)]
 mod mcp_parity;
+#[cfg(test)]
+mod mcp_typed;
 
 pub use agent_kit::keep_it_running;
 pub use lint::lint;
