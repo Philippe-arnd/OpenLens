@@ -29,8 +29,10 @@ use crate::{
 
 mod late;
 mod made_with;
+mod paths;
 pub use late::forget_for_import;
 pub use made_with::{mark, outdated};
+pub(crate) use paths::clean_paths;
 
 /// The rollup tree's version (see the module docs before changing it).
 pub const ROLLUP_VERSION: u32 = 1;

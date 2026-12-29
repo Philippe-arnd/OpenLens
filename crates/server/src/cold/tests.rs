@@ -466,11 +466,13 @@ impl Tier {
     fn new() -> Self {
         let (url, store) = fake_store();
         let today = NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
+        let meta = openlens_meta::Meta::in_memory().unwrap();
+        crate::stored_urls::set_done(&meta, "p").unwrap();
         Self {
             dir: tempfile::tempdir().unwrap(),
             cfg: cfg(url),
             store,
-            meta: openlens_meta::Meta::in_memory().unwrap(),
+            meta,
             today,
             old: today - chrono::Duration::days(COLD_AFTER_DAYS + 5),
         }
@@ -740,6 +742,30 @@ fn a_cold_day_with_older_versions_is_put_in_order() {
     assert_eq!(put_in_order(&t.cfg, t.root(), &t.meta).unwrap(), 0, "once");
     t.restore().unwrap();
     assert_eq!(t.rows(), 1, "ann once, bob gone");
+}
+
+/// A day that 0.19.1 moved holds the paths as clients sent them (D-302).
+#[test]
+fn a_cold_day_loses_the_query_strings_of_its_paths() {
+    let t = Tier::new();
+    let mut sent = event(t.old, "ann", 1);
+    sent.path = Some("/reset?token=abc".into());
+    put_events(t.root(), &[sent]);
+    put_rollup(t.root(), t.old);
+    t.sync().unwrap();
+    assert_eq!(t.offload(), 1);
+    let text = fs::read_to_string(t.marker()).unwrap();
+    fs::write(t.marker(), text.replace(SETTLED, "settled")).unwrap();
+    let before = on_s3(&t.store, t.old);
+
+    assert_eq!(put_in_order(&t.cfg, t.root(), &t.meta).unwrap(), 1);
+    assert_eq!(put_in_order(&t.cfg, t.root(), &t.meta).unwrap(), 0, "once");
+    let left = on_s3(&t.store, t.old);
+    assert!(left.len() == 1 && left.is_disjoint(&before), "{left:?}");
+    bring_back(&t.cfg, t.root(), "p", t.old).unwrap();
+    assert_eq!(t.rows(), 1);
+    let again = openlens_storage::clean_urls_of(t.root(), "p", t.old).unwrap();
+    assert_eq!(again, 0, "nothing left to clean");
 }
 
 #[test]

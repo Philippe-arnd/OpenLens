@@ -30,7 +30,7 @@ mod typed;
 mod unfinished;
 mod wal;
 pub use disk::{COST_DAYS, DiskUse, disk_use, tree_bytes};
-pub use erasure::{People, clean_urls, erase, erase_day};
+pub use erasure::{People, clean_urls, clean_urls_of, erase, erase_day};
 use pending::Logs;
 pub use pending::{Pending, Written};
 use recent::{Recent, event_key};

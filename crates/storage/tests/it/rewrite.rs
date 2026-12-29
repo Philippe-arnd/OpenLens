@@ -218,6 +218,51 @@ fn a_damaged_day_does_not_stop_the_erasure_of_the_others() {
     assert!(count_rows(root, "p").unwrap() <= 1);
 }
 
+/// The addresses stored before capture cleaned them hold what it drops now
+/// (#290, D-302). A file with nothing to clean is not written again.
+#[test]
+fn stored_addresses_lose_what_capture_drops() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let t = Utc.with_ymd_and_hms(2026, 11, 20, 9, 0, 0).unwrap();
+    let page = |url: Option<&str>, path: Option<&str>| {
+        let mut e = ev("p", t);
+        (e.url, e.path) = (url.map(str::to_owned), path.map(str::to_owned));
+        e
+    };
+    let (mut w, _) = Writer::open(root, FlushPolicy::default()).unwrap();
+    w.append(&[
+        page(
+            Some("https://app.test/reset?token=abc&utm_source=mail#top"),
+            Some("/reset?token=abc#top"),
+        ),
+        page(Some("https://app.test/"), Some("/")),
+        page(None, Some("?token=abc")),
+    ])
+    .unwrap();
+    w.flush().unwrap();
+    assert!(clean_urls(root, "p").unwrap() > 0);
+    let all = rows(&only_file(root));
+    let texts = |name: &str| {
+        let column = all.column_by_name(name).unwrap();
+        let column = column.as_any().downcast_ref::<StringArray>().unwrap();
+        let mut texts: Vec<Option<String>> = column.iter().map(|t| t.map(str::to_owned)).collect();
+        texts.sort();
+        texts
+    };
+    let some = |text: &str| Some(text.to_owned());
+    let urls = [
+        None,
+        some("https://app.test/"),
+        some("https://app.test/reset?utm_source=mail"),
+    ];
+    assert_eq!(texts("url"), urls);
+    assert_eq!(texts("path"), [None, some("/"), some("/reset")]);
+    let before = contents(root);
+    assert_eq!(clean_urls(root, "p").unwrap(), 0);
+    assert!(contents(root) == before);
+}
+
 /// What a crash cut short holds people's rows, and an erasure looks into
 /// whole files only: the next start deletes it.
 #[test]

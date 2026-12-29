@@ -1,5 +1,5 @@
-//! Erasing people from a project's files, and cleaning the page URLs
-//! stored in them. Moved out of lib.rs as is (#307).
+//! Erasing people from a project's files, and cleaning the page addresses
+//! stored in them.
 
 use std::collections::HashMap;
 use std::fs;
@@ -12,7 +12,7 @@ use arrow::array::{
 use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
-use crate::rewrite::{rewrite_day, rewrite_files_of};
+use crate::rewrite::rewrite_files_of;
 use crate::{Result, project_dir, rollup, segments};
 
 /// The people to erase, each with the moment (microseconds since the Unix
@@ -155,60 +155,98 @@ fn without_people(b: &RecordBatch, people: &People) -> Result<(RecordBatch, usiz
     Ok((arrow::compute::filter_record_batch(b, &keep)?, gone))
 }
 
-/// Clean the page URL of every stored event with
-/// [`openlens_event::clean_url`] (#290): files written before URLs were
-/// cleaned at capture still hold query strings. Returns the number of
-/// URLs changed. Same preconditions as [`erase`].
+/// The columns that hold the address of a page, and how capture cleans each.
+const ADDRESSES: [(&str, fn(&str) -> String); 2] = [
+    ("url", openlens_event::clean_url),
+    ("path", openlens_event::clean_path),
+];
+
+/// Clean the page addresses of a project's stored events as capture does
+/// now (#290, D-302): files written before that still hold query strings.
+/// So do the paths of the daily tables, which outlive the events. A day that
+/// fails does not keep the others from it. Returns the number of addresses
+/// and tables changed. Same preconditions as [`erase`].
+///
+/// # Errors
+/// When a day or a table cannot be read or written: it keeps what it had.
 pub fn clean_urls(root: &Path, project: &str) -> Result<usize> {
-    rewrite_files(root, project, |b| {
-        let Some((idx, col)) = b.schema().index_of("url").ok().and_then(|i| {
-            b.column(i)
-                .as_any()
-                .downcast_ref::<arrow::array::StringArray>()
-                .map(|c| (i, c.clone()))
-        }) else {
-            return Ok((b.clone(), 0));
-        };
-        let mut changed = 0;
-        let cleaned: arrow::array::StringArray = col
-            .iter()
-            .map(|v| {
-                v.map(|u| {
-                    let c = openlens_event::clean_url(u);
-                    if c != u {
-                        changed += 1;
-                    }
-                    c
-                })
-            })
-            .collect();
-        if changed == 0 {
-            return Ok((b.clone(), 0));
+    let pdir = project_dir(root, project)?;
+    let (mut changed, mut failed) = (0, None);
+    let mut count = |done: Result<usize>| match done {
+        Ok(n) => changed += n,
+        Err(err) => failed = failed.take().or(Some(err)),
+    };
+    if pdir.is_dir() {
+        for date in fs::read_dir(&pdir)? {
+            let date = date?.path();
+            if date.is_dir() {
+                count(clean_dir(&date));
+            }
         }
-        let mut cols = b.columns().to_vec();
-        cols[idx] = Arc::new(cleaned) as ArrayRef;
-        Ok((RecordBatch::try_new(b.schema(), cols)?, changed))
-    })
+    }
+    count(rollup::clean_paths(root, project));
+    if changed > 0 || failed.is_some() {
+        // A table computed with the addresses of before must not be written.
+        rollup::bump();
+    }
+    failed.map_or(Ok(changed), Err)
 }
 
-/// Rewrite each day file of a project through `f`, which returns the new
-/// batch and how many rows it changed. A file is rewritten only when
-/// something changed, and deleted when nothing is left. Returns the total.
-fn rewrite_files(
-    root: &Path,
-    project: &str,
-    mut f: impl FnMut(&RecordBatch) -> Result<(RecordBatch, usize)>,
-) -> Result<usize> {
-    let pdir = project_dir(root, project)?;
-    if !pdir.is_dir() {
-        return Ok(0);
-    }
-    let mut total = 0;
-    for date in fs::read_dir(&pdir)? {
-        let date = date?.path();
-        if date.is_dir() {
-            total += rewrite_day(&date, &mut f)?;
+/// [`clean_urls`] for the events of one day only (a day brought back from
+/// the cold tier).
+///
+/// # Errors
+/// When the day cannot be read or written.
+pub fn clean_urls_of(root: &Path, project: &str, day: chrono::NaiveDate) -> Result<usize> {
+    let dir = project_dir(root, project)?.join(format!("date={}", day.format("%Y-%m-%d")));
+    if dir.is_dir() { clean_dir(&dir) } else { Ok(0) }
+}
+
+fn clean_dir(date: &Path) -> Result<usize> {
+    let cleaned = |b: &RecordBatch| -> Result<(RecordBatch, usize)> {
+        let (mut b, mut changed) = (b.clone(), 0);
+        for (name, clean) in ADDRESSES {
+            let (new, n) = clean_column(&b, name, clean)?;
+            (b, changed) = (new, changed + n);
         }
+        Ok((b, changed))
+    };
+    let dirty = |file: &Path| {
+        any(file, &ADDRESSES.map(|(name, _)| name), |b| {
+            // What cannot be cleaned says why when the file is rewritten.
+            cleaned(b).map_or(true, |(_, n)| n > 0)
+        })
+    };
+    rewrite_files_of(date, dirty, &mut |b: &RecordBatch| cleaned(b))
+}
+
+/// `b` with `clean` applied to its text column `name`, and how many rows
+/// that changed. A text with nothing left is no text, as at capture.
+pub(crate) fn clean_column(
+    b: &RecordBatch,
+    name: &str,
+    clean: fn(&str) -> String,
+) -> Result<(RecordBatch, usize)> {
+    let column = b.schema().index_of(name).ok().and_then(|i| {
+        let texts: &StringArray = b.column(i).as_any().downcast_ref()?;
+        Some((i, texts))
+    });
+    let Some((idx, texts)) = column else {
+        return Ok((b.clone(), 0));
+    };
+    let mut changed = 0;
+    let cleaned: StringArray = texts
+        .iter()
+        .map(|text| {
+            let new = clean(text?);
+            changed += usize::from(Some(new.as_str()) != text);
+            Some(new).filter(|t| !t.is_empty())
+        })
+        .collect();
+    if changed == 0 {
+        return Ok((b.clone(), 0));
     }
-    Ok(total)
+    let mut cols = b.columns().to_vec();
+    cols[idx] = Arc::new(cleaned) as ArrayRef;
+    Ok((RecordBatch::try_new(b.schema(), cols)?, changed))
 }
