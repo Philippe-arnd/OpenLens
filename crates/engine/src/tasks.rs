@@ -208,14 +208,49 @@ fn quantile(durations: &BTreeMap<i64, i64>, q: f64) -> f64 {
     low + (high - low) * rank.fract()
 }
 
-/// Users active in the last 30 days whose previous active day was more than
-/// `churn` days earlier: they had churned and came back. Visitors who come
-/// back are not users ([`USER`], #1166). `rows` is a table
-/// of the last 90 days with `distinct_id`, `first_ts` and `last_ts`, one row
-/// per person and UTC day at most (the board's people rows, D-040, or
+/// The days [`resurrected`] counts returns over.
+const RETURNS: i64 = 30;
+
+/// How many days [`resurrected`] reads for the churn window `churn`: enough
+/// to be sure that someone who came back in the last [`RETURNS`] days, and
+/// was not there before in the rows, had churned.
+pub(crate) fn days_for_returns(churn: i64) -> i64 {
+    (RETURNS + churn + 1).max(90)
+}
+
+/// Whether `f` keeps a row read [`wherever`], in SQL on its `role` and its
+/// `release`.
+pub(crate) fn kept_by(f: &Filters) -> &'static str {
+    match (f.role.is_some(), f.release.is_some()) {
+        (false, false) => "TRUE",
+        (true, false) => "role = $role",
+        (false, true) => "release = $release",
+        (true, true) => "role = $role AND release = $release",
+    }
+}
+
+/// `f` for any role and any release: whether someone was away does not
+/// depend on the role or the release they come back with ([`kept_by`]).
+pub(crate) fn wherever(f: &Filters) -> Filters {
+    Filters {
+        role: None,
+        release: None,
+        ..f.clone()
+    }
+}
+
+/// Users active in the last [`RETURNS`] days whose previous active day was
+/// more than `churn` days earlier: they had churned and came back. Visitors
+/// who come back are not users ([`USER`], #1166). `rows` is a table
+/// of the last [`days_for_returns`] days for the filters [`wherever`] gives,
+/// with `distinct_id`, `role`, `release`, `first_ts` and `last_ts`, one row
+/// per person and UTC day at least (the board's people rows, D-040, or
 /// [`event_rows`]): a UTC day spans at most two days of the reader's zone,
 /// so a person's active days there are the days of its rows' first and last
 /// events (#452, D-059).
+///
+/// Someone without an earlier day in `rows` came back too when they were
+/// first seen before them, in any environment (D-275).
 pub(crate) async fn resurrected(
     q: &QueryEngine,
     project: &str,
@@ -227,14 +262,22 @@ pub(crate) async fn resurrected(
     let (first, last) = (f.local("first_ts")?, f.local("last_ts")?);
     let today = f.local("now()")?;
     let sql = format!(
-        "WITH r AS (SELECT distinct_id, first_ts, last_ts FROM {rows} WHERE {USER}), \
-         d AS (SELECT DISTINCT distinct_id, day FROM \
-               (SELECT distinct_id, CAST({first} AS DATE) AS day FROM r \
-                UNION ALL SELECT distinct_id, CAST({last} AS DATE) AS day FROM r) x), \
-         g AS (SELECT distinct_id, day, lag(day) OVER (PARTITION BY distinct_id ORDER BY day) AS prev FROM d) \
-         SELECT count(DISTINCT distinct_id) AS n FROM g \
-         WHERE prev IS NOT NULL AND day >= CAST({today} AS DATE) - INTERVAL '30 days' \
-           AND day - prev > {churn}"
+        "WITH r AS (SELECT distinct_id, first_ts, last_ts, \
+                    CASE WHEN {kept} THEN 1 ELSE 0 END AS kept FROM {rows} WHERE {USER}), \
+         d AS (SELECT distinct_id, day, max(kept) AS kept FROM \
+               (SELECT distinct_id, CAST({first} AS DATE) AS day, kept FROM r \
+                UNION ALL SELECT distinct_id, CAST({last} AS DATE) AS day, kept FROM r) x \
+               GROUP BY distinct_id, day), \
+         g AS (SELECT distinct_id, day, kept, \
+               lag(day) OVER (PARTITION BY distinct_id ORDER BY day) AS prev FROM d), \
+         b AS (SELECT distinct_id, prev FROM g \
+               WHERE kept = 1 AND day >= CAST({today} AS DATE) - INTERVAL '{RETURNS} days' \
+                 AND (prev IS NULL OR day - prev > {churn})) \
+         SELECT count(DISTINCT b.distinct_id) AS n \
+         FROM persons p RIGHT JOIN b ON p.person = b.distinct_id \
+         WHERE b.prev IS NOT NULL OR p.first_seen < now() - INTERVAL '{days} days'",
+        kept = kept_by(f),
+        days = days_for_returns(churn),
     );
     Ok(q.sql(project, &sql)
         .await?
@@ -243,12 +286,13 @@ pub(crate) async fn resurrected(
         .map_or(0, |r| int(r, "n")))
 }
 
-/// The events of the last 90 days as [`resurrected`]'s rows, one per event,
-/// for a page that does not read the rollups.
-pub(crate) fn event_rows(src: &str, f: &Filters) -> Result<String> {
+/// The events [`resurrected`] reads as its rows, one per event, for a page
+/// that does not read the rollups.
+pub(crate) fn event_rows(src: &str, f: &Filters, churn: i64) -> Result<String> {
     Ok(format!(
-        "(SELECT distinct_id, timestamp AS first_ts, timestamp AS last_ts FROM {src} WHERE {}) AS r",
-        f.clause(90)?
+        "(SELECT distinct_id, role, release, timestamp AS first_ts, timestamp AS last_ts \
+          FROM {src} WHERE {}) AS r",
+        wherever(f).clause(days_for_returns(churn))?
     ))
 }
 

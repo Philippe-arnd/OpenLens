@@ -103,8 +103,11 @@ pub async fn board_detail(
         .read
         .map_or_else(|| (Utc::now(), None), |r| (r.now, r.window));
     let period = window.unwrap_or_else(|| Span::days(30));
-    // As far back as the 90 days of the comparisons, or the window.
-    let back = (period.start / 86_400 + 2).max(90);
+    let churn = m.map_or(14, |m| i64::from(m.churn_days()));
+    let returns = tasks::days_for_returns(churn);
+    // As far back as the 90 days of the comparisons, the window, or a churn
+    // window over two months.
+    let back = (period.start / 86_400 + 2).max(returns);
     let (rolled_people, rolled_sessions, rolled_features) = futures::try_join!(
         board_people::rolled_days_back(q, project, "person_day", version, now, back),
         board_people::rolled_days(q, project, "session_day", version, now),
@@ -177,7 +180,7 @@ pub async fn board_detail(
                 .collect()
         })
         .unwrap_or_default();
-    let churn = m.map_or(14, |m| i64::from(m.churn_days()));
+    let away = people.rows(&tasks::wherever(f), returns)?;
     let conversion = home.plans.as_ref().and_then(|p| p.conversion.as_ref());
     let (
         (readiness, mut compared),
@@ -195,7 +198,7 @@ pub async fn board_detail(
         paths_to_success(q, project, f, map),
         insights::funnels(q, project, &src, f, &funnel_defs),
         tasks::task_times(q, project, m, f, &successes),
-        tasks::resurrected(q, project, &rows.people90, f, churn),
+        tasks::resurrected(q, project, &away, f, churn),
         tasks::retention(q, project, &rows.people90, f),
         // Who converts (#1149): nothing without plans in the map.
         crate::plans::converted(q, project, f, m, &rows.people90, conversion),

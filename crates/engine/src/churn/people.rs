@@ -33,9 +33,32 @@ struct Scope {
     c: i64,
     /// Whether an event cancels, when the map has a `churn_event`.
     cancel: Option<String>,
+    /// What tells who came back ([`crate::tasks::resurrected`]): any role and
+    /// release over these days, and whether the filters keep a row.
+    away: i64,
+    wherever: String,
+    kept: &'static str,
 }
 
 impl Scope {
+    fn of(map: Option<&FeatureMap>, f: &Filters) -> Result<Self> {
+        let c = map.map_or(14, |m| i64::from(m.churn_days()));
+        let away = crate::tasks::days_for_returns(c);
+        Ok(Self {
+            src: source(map),
+            w: f.clause(90)?,
+            today: Utc::now().date_naive(),
+            c,
+            cancel: map
+                .and_then(|m| m.churn_event.as_deref())
+                .map(|ev| crate::lit(ev).map(|ev| format!("event = {ev}")))
+                .transpose()?,
+            away,
+            wherever: crate::tasks::wherever(f).clause(away)?,
+            kept: crate::tasks::kept_by(f),
+        })
+    }
+
     fn ago(&self, days: i64) -> NaiveDate {
         self.today - Duration::days(days)
     }
@@ -99,46 +122,51 @@ impl Scope {
         )
     }
 
-    /// One row per user and active day: `gap`, the days since the one
-    /// before (none for the first), and the day's release and feature.
-    fn days(&self) -> String {
+    /// The days between two active days of a user, and how often.
+    fn gaps(&self) -> String {
         format!(
-            "SELECT d.*, CAST(date AS DATE) - CAST(lag(date) OVER \
-             (PARTITION BY distinct_id ORDER BY date) AS DATE) AS gap FROM \
-             (SELECT distinct_id, date, max(release) AS rel, min(feature) AS feat FROM {src} \
-              WHERE {w} AND {USER} AND {INTERACTION} GROUP BY distinct_id, date) d",
+            "SELECT gap, count(*) AS n FROM \
+             (SELECT CAST(date AS DATE) - CAST(lag(date) OVER \
+              (PARTITION BY distinct_id ORDER BY date) AS DATE) AS gap FROM \
+              (SELECT distinct_id, date FROM {src} \
+               WHERE {w} AND {USER} AND {INTERACTION} GROUP BY distinct_id, date) d) g \
+             WHERE gap IS NOT NULL GROUP BY gap ORDER BY gap",
             src = self.src,
             w = self.w,
         )
     }
 
-    fn gaps(&self) -> String {
-        format!(
-            "SELECT gap, count(*) AS n FROM ({days}) g WHERE gap IS NOT NULL \
-             GROUP BY gap ORDER BY gap",
-            days = self.days()
-        )
-    }
-
     /// The users whose last return after a gap longer than the churn
     /// window is in the last 30 days: per release of that day, per feature
-    /// of that day, and all of them, with their active days since.
+    /// of that day, and all of them, with their active days since. Who came
+    /// back is told as in [`crate::tasks::resurrected`].
     fn back(&self) -> String {
         format!(
-            "WITH b AS (SELECT distinct_id, count(*) AS days, \
+            "WITH d AS (SELECT distinct_id, date, max(CASE WHEN {kept} THEN 1 ELSE 0 END) AS kept, \
+               max(CASE WHEN {kept} THEN release END) AS rel, \
+               min(CASE WHEN {kept} THEN feature END) AS feat FROM {src} \
+               WHERE {wherever} AND {USER} AND {INTERACTION} GROUP BY distinct_id, date), \
+             g AS (SELECT d.*, lag(date) OVER (PARTITION BY distinct_id ORDER BY date) AS prev FROM d), \
+             h AS (SELECT g.*, max(CASE WHEN kept = 1 AND date >= '{since}' \
+                 AND (CAST(date AS DATE) - CAST(prev AS DATE) > {c} \
+                      OR (prev IS NULL AND p.first_seen < now() - INTERVAL '{away} days')) \
+                 THEN date END) OVER (PARTITION BY distinct_id) AS back \
+               FROM persons p RIGHT JOIN g ON p.person = g.distinct_id), \
+             b AS (SELECT distinct_id, count(*) AS days, \
                max(CASE WHEN date = back THEN coalesce(rel, '(none)') END) AS rel, \
-               max(CASE WHEN date = back THEN coalesce(feat, '(page)') END) AS feat FROM \
-               (SELECT g.*, max(CASE WHEN gap > {c} AND date >= '{since}' THEN date END) \
-                OVER (PARTITION BY distinct_id) AS back FROM ({days}) g) h \
-               WHERE date >= back GROUP BY distinct_id) \
+               max(CASE WHEN date = back THEN coalesce(feat, '(page)') END) AS feat FROM h \
+               WHERE kept = 1 AND date >= back GROUP BY distinct_id) \
              SELECT rel, feat, n, days FROM (SELECT s.*, row_number() OVER \
                (PARTITION BY rel IS NULL, feat IS NULL ORDER BY n DESC, rel, feat) AS rk FROM \
                (SELECT rel, feat, count(*) AS n, sum(days) AS days FROM b \
                 GROUP BY GROUPING SETS ((rel), (feat), ())) s) k \
              WHERE rk <= {BACK} ORDER BY n DESC, rel, feat",
+            kept = self.kept,
+            src = self.src,
+            wherever = self.wherever,
             c = self.c,
             since = self.ago(30),
-            days = self.days(),
+            away = self.away,
         )
     }
 
@@ -244,19 +272,9 @@ pub async fn churn(
     quiet: Quiet,
 ) -> Result<ChurnReport> {
     let q = &q.with_params(&f.params()?);
-    let c = map.map_or(14, |m| i64::from(m.churn_days()));
-    let today = Utc::now().date_naive();
-    let s = Scope {
-        src: source(map),
-        w: f.clause(90)?,
-        today,
-        c,
-        cancel: map
-            .and_then(|m| m.churn_event.as_deref())
-            .map(|ev| crate::lit(ev).map(|ev| format!("event = {ev}")))
-            .transpose()?,
-    };
-    let active_rows = crate::tasks::event_rows(&s.src, f)?;
+    let s = Scope::of(map, f)?;
+    let (c, today) = (s.c, s.today);
+    let active_rows = crate::tasks::event_rows(&s.src, f, c)?;
     let run = |sql: String| async move { q.sql(project, &sql).await };
     let (lives, listed, gaps, back, resurrected) = futures::join!(
         run(s.lives()),
