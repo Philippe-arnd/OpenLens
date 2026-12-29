@@ -126,7 +126,13 @@ async fn the_person_level_box_shows_what_is_stored() {
 #[tokio::test]
 async fn a_change_that_was_not_stored_is_an_error_and_not_audited() {
     let h = harness();
-    let owner = login_cookie(&h).await;
+    // Not the owner: without the settings, nothing says when they last
+    // signed out, so their session is refused (`sessions.rs`).
+    let boss = serde_json::json!({
+        "email": format!("boss{}example.com", '\u{40}'),
+        "role": "admin",
+    });
+    let admin = invite(&h, boss).await;
     h.state.meta.lose_table_for_tests("settings").unwrap();
     for form in [
         "action=forget",
@@ -134,12 +140,12 @@ async fn a_change_that_was_not_stored_is_an_error_and_not_audited() {
         "action=save&preset=custom&provider=openai-compatible&base_url=http://127.0.0.1:9/v1&model=m1&key=k",
         "action=save&preset=ollama&base_url=http://127.0.0.1:9/v1&key=k",
     ] {
-        let (s, page) = save(&h, &owner, form).await;
+        let (s, page) = save(&h, &admin, form).await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{form}");
         assert!(page.contains("could not be saved now"), "{form}: {page}");
         assert!(!page.contains("no such table"), "{form}");
     }
-    let s = post_form(&h, "/p/default/ask/privacy", &owner, "person_level=on").await;
+    let s = post_form(&h, "/p/default/ask/privacy", &admin, "person_level=on").await;
     assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
     let log = h.state.meta.audit_log(100).unwrap();
     assert!(
