@@ -63,13 +63,9 @@ async fn recorded_sessions(
     let loaded = crate::load_map(state, &p.id).await;
     let src = openlens_engine::source(loaded.as_ref().map(|(m, _)| m));
     let sessions = openlens_engine::sessions_on_path(&state.query, &p.id, &src, f, path).await;
-    let (root, pid) = (state.data_dir.clone(), p.id.clone());
-    let recorded: std::collections::HashSet<String> =
-        match tokio::task::spawn_blocking(move || openlens_replay::list(&root, &pid, None)).await {
-            Ok(Ok(l)) => l.into_iter().map(|r| r.session_id).collect(),
-            _ => Default::default(),
-        };
     let mut sessions = sessions.unwrap_or_default();
+    let ids = sessions.iter().cloned().collect();
+    let recorded = crate::replay::recorded(state, &p.id, ids).await;
     sessions.retain(|s| recorded.contains(s));
     sessions
 }

@@ -6,6 +6,21 @@ fn s(v: &[(&str, f64)]) -> Vec<(String, f64)> {
     v.iter().map(|(d, x)| ((*d).to_owned(), *x)).collect()
 }
 
+/// The label says the same as the key, for every KPI a goal can have.
+#[test]
+fn a_label_says_whether_its_kpi_is_a_share() {
+    let of_features = [
+        "success:checkout",
+        "feature_adoption:checkout",
+        "not_great:checkout",
+    ];
+    for kpi in KPIS.iter().map(|k| k.0).chain(of_features) {
+        let (label, _, share) = kpi_info(kpi);
+        assert_eq!(label_is_share(&label), share, "{label}");
+    }
+    assert!(!label_is_share("A KPI of an older version"));
+}
+
 #[test]
 fn suggests_a_reachable_step() {
     // Errors (down is better): baseline = median of the last 3 = 0.10;

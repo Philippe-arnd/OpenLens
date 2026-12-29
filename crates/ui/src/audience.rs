@@ -3,6 +3,7 @@
 //! `people` (#550).
 
 use super::*;
+use openlens_engine::shares::availability;
 
 /// Feature flow (#224): a Sankey of how sessions move between features,
 /// drawn in SVG on the server, with a table view. `asked`: the view; `paths`:
@@ -274,7 +275,7 @@ pub struct UptimeView<'a> {
 fn day_title(d: &openlens_engine::commands::uptime::Day) -> String {
     match (&d.stats, d.availability) {
         (Some(s), Some(a)) => {
-            let mut t = format!("{} (UTC): {:.2}% available", d.day, a * 100.0);
+            let mut t = format!("{} (UTC): {}% available", d.day, availability(a, 2));
             if s.incidents > 0 {
                 let n = s.incidents;
                 let mins = s.down_seconds / 60;
@@ -357,9 +358,9 @@ pub fn uptime(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
             @if !v.days.is_empty() {
                 section.card.wide {
                     h2 { (icon("pulse")) "Last 90 days" }
-                    (crate::uptime_views::day_bars(&days, &|k| v.days.get(k).map(day_title), &format!("Daily availability over {} days; {}", v.days.len(), v.days_avail.map_or_else(|| if v.days_measured > 0 { "measuring".to_owned() } else { "not checked yet".to_owned() }, |a| format!("{:.2}% available", a * 100.0)))))
+                    (crate::uptime_views::day_bars(&days, &|k| v.days.get(k).map(day_title), &format!("Daily availability over {} days; {}", v.days.len(), v.days_avail.map_or_else(|| if v.days_measured > 0 { "measuring".to_owned() } else { "not checked yet".to_owned() }, |a| format!("{}% available", availability(a, 2))))))
                     p.muted.small {
-                        @if let Some(a) = v.days_avail { strong { (format!("{:.2}%", a * 100.0)) } " available over the days checked. " }
+                        @if let Some(a) = v.days_avail { strong { (availability(a, 2)) "%" } " available over the days checked. " }
                         @else if v.days_measured > 0 { "Measuring: " (openlens_engine::maintenance::length(v.days_measured)) " checked so far, too little for a figure. " }
                     }
                     (crate::uptime_views::down_days(&days))

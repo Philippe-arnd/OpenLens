@@ -52,6 +52,7 @@ pub(crate) fn incident_kind(rule: &str) -> &'static str {
     match rule {
         "traffic" => "traffic stopped",
         "down" => "down",
+        "cert" | "cert_expired" => "certificate",
         r if r.starts_with("budget_") || (r.starts_with("env:") && r.contains(":budget_")) => {
             "error budget"
         }
@@ -276,6 +277,14 @@ mod tests {
     }
 
     #[test]
+    fn a_certificate_is_not_a_regression() {
+        let regression = incident_kind("guardrail:bounce_rate");
+        for rule in ["cert", "cert_expired"] {
+            assert_ne!(incident_kind(rule), regression, "{rule}");
+        }
+    }
+
+    #[test]
     fn ask_off_is_one_empty_state_with_set_up_for_admins_only() {
         let p = ProjectInfo {
             id: "d",
@@ -293,6 +302,7 @@ mod tests {
                 budget: 1,
                 admin,
                 person_level: false,
+                tz: "UTC",
             }))
         };
         let (admin, viewer) = (page(true), page(false));
@@ -306,6 +316,38 @@ mod tests {
         }
         assert!(admin.contains("Set up AI"));
         assert!(!viewer.contains("Set up AI"));
+    }
+
+    /// Just before midnight UTC is the next day in Paris.
+    #[test]
+    fn a_question_has_the_time_of_the_reader() {
+        let turn: crate::AskTurn = serde_json::from_value(serde_json::json!({
+            "at": "2026-11-01T23:30:00.5+00:00",
+            "question": "How many users?",
+            "answer": "Five.",
+        }))
+        .unwrap();
+        let p = ProjectInfo {
+            id: "d",
+            name: "D",
+            key: "k",
+        };
+        let page = |tz: &str| {
+            render(crate::ask(&AskView {
+                p: &p,
+                on: Some("ollama · m1".into()),
+                turns: std::slice::from_ref(&turn),
+                from: None,
+                error: None,
+                used: 0,
+                budget: 1,
+                admin: false,
+                person_level: false,
+                tz,
+            }))
+        };
+        assert!(page("UTC").contains("2026-11-01 23:30"));
+        assert!(page("Europe/Paris").contains("2026-11-02 00:30"));
     }
 
     /// The box shows what is stored: unticked while it was on, a Save
@@ -328,6 +370,7 @@ mod tests {
                 budget: 1,
                 admin: true,
                 person_level,
+                tz: "UTC",
             }));
             let at = html.find("name=\"person_level\"").unwrap();
             html[at..].split('>').next().unwrap().to_owned()

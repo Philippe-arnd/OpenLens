@@ -444,15 +444,8 @@ pub(crate) async fn feature_or_download(
     }
     // The latest sessions that used it, kept when they have a recording.
     let recorded: std::collections::HashSet<String> = if tab == "replays" {
-        let (root, pid) = (state.data_dir.clone(), p.id.clone());
-        tokio::task::spawn_blocking(move || openlens_replay::list(&root, &pid, None))
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|r| r.session_id)
-            .collect()
+        let ids = ctx.sessions.iter().map(|x| x.session_id.clone()).collect();
+        crate::replay::recorded(&state, &p.id, ids).await
     } else {
         Default::default()
     };

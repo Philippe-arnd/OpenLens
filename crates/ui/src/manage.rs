@@ -62,7 +62,7 @@ pub fn flags(p: &ProjectInfo<'_>, flags: &[openlens_flags::Flag], may_change: bo
                         tr {
                             th scope="row" { a href={ "/p/" (p.id) "/flags-edit?key=" (url_enc(&f.key)) } title=(if may_change { "Edit" } else { "Open" }) { code { (f.key) } } @if !f.description.is_empty() { br; span.muted.small { (f.description) } } }
                             td.small { @if f.roles.is_empty() { "every role" } @else { (f.roles.join(", ")) }
-                                @if !f.accounts.is_empty() { br; span.muted { "+ " (f.accounts.len()) " accounts" } }
+                                @if !f.accounts.is_empty() { br; span.muted { "+ " (f.accounts.len()) (if f.accounts.len() == 1 { " account" } else { " accounts" }) } }
                                 @for r in &f.rules { br; code { (r) } } }
                             td.rollout {
                                 (rollout_bar(f.rollout))
@@ -567,7 +567,7 @@ pub fn errors(
                     body: html! { @for (i, g) in groups.iter().enumerate() {
                         tr {
                             th scope="row" {
-                                span.ev.ev-error title="Error" { (icon("alert")) span.sr-only { "Error: " } (g.sample.get(..160).unwrap_or(&g.sample)) }
+                                span.ev.ev-error title="Error" { (icon("alert")) span.sr-only { "Error: " } (g.sample.chars().take(160).collect::<String>()) }
                                 " " (origin_tag(g.server))
                                 br;
                                 @if g.server { (linked_sessions(p.id, g)) br; }
@@ -747,7 +747,7 @@ pub fn replays(
         html! {
             tr {
                 td.when.muted { (time) }
-                td { a.mono href={ "/p/" (p.id) "/replays?u=" (url_enc(&r.distinct_id)) } title="Only this user's recordings" { (r.distinct_id) } }
+                td { a.mono href=(crate::replay_story::list_href(p.id, Some(&r.distinct_id), view)) title="Only this user's recordings" { (r.distinct_id) } }
                 // Counted once derived (D-155); a row not derived yet is left blank.
                 td.tallies { @if let Some(t) = tallies.get(&r.session_id) { (crate::replay_story::tally_tags(t)) } }
                 td.num { @match r.active_secs {
@@ -798,7 +798,7 @@ pub fn replays(
                 button type="submit" { "Show" }
             }
             @if let Some(w) = who {
-                p.active-filters { "Only " strong { (w) } a href={ "/p/" (p.id) "/replays" } aria-label="Show everyone" { "Show everyone ×" } }
+                p.active-filters { "Only " strong { (w) } a href=(crate::replay_story::list_href(p.id, None, view)) aria-label="Show everyone" { "Show everyone ×" } }
             }
             @if list.is_empty() {
                 @if min_minutes > 0 {
@@ -815,7 +815,7 @@ pub fn replays(
                     head: html! {},
                     cols: &cols,
                     body,
-                    foot: crate::tables::pager(&format!("{} recordings · times in {}", list.len(), tz_label(tz)), &[]),
+                    foot: crate::tables::pager(&format!("{} recording{} · times in {}", list.len(), if list.len() == 1 { "" } else { "s" }, tz_label(tz)), &[]),
                 }
                 .render())
             }
@@ -846,17 +846,19 @@ fn rate_reason(r: &openlens_engine::ReplayRate) -> String {
 }
 
 /// The replay player page. The player script (rrweb Replayer, MIT) is the
-/// only script the dashboard serves (D-011).
+/// only script the dashboard serves (D-011). `comments` is none when they
+/// cannot be read.
 pub fn player(
     p: &ProjectInfo<'_>,
     session: &str,
     at: Option<&str>,
     t: Option<u64>,
-    comments: &[openlens_meta::ReplayComment],
+    comments: Option<&[openlens_meta::ReplayComment]>,
     viewer: RowActions<'_>,
     view: &crate::ReplayView<'_>,
 ) -> Markup {
     use crate::replay_story as story;
+    let (unread, comments) = (comments.is_none(), comments.unwrap_or_default());
     let who = view
         .recordings
         .iter()
@@ -901,15 +903,16 @@ pub fn player(
             (story::same_error(p, view))
             section.card.wide.comments {
                 h2.violet { (icon("idea")) "Comments" span.muted.small { " · pinned to a moment" } }
-                @if comments.is_empty() { p.muted.small { "None yet. Pause where something happens and say what you see." } }
+                @if unread { p.muted.small { "The comments cannot be read right now." } }
+                @else if comments.is_empty() { p.muted.small { "None yet. Pause where something happens and say what you see." } }
                 @else {
                     ol.comment-list {
                         @for c in comments {
                             li id={ "c" (c.id) } {
-                                a.ol-c-at href={ (base) "?t=" (c.at_ms) "#c" (c.id) } { (duration(c.at_ms as f64 / 1000.0)) }
+                                a.ol-c-at href={ (base) "?t=" (c.at_ms) "#c" (c.id) } data-t=(c.at_ms) { (duration(c.at_ms as f64 / 1000.0)) }
                                 " "
                                 span.comment-body { (c.body) }
-                                span.muted.small { " — " (c.author) " · " (c.created_at.get(..10).unwrap_or(&c.created_at)) }
+                                span.muted.small { " — " (c.author) " · " (local_time(&c.created_at, view.tz, false)) }
                                 @if may_delete(c) {
                                     " "
                                     a.btn.ghost href=(crate::detail::confirm_item_href(&base, Confirm::Delete, &c.id.to_string())) aria-label="Delete this comment" { "Delete…" }
@@ -936,6 +939,45 @@ pub fn player(
 
 #[cfg(test)]
 mod tests {
+    /// Just before midnight UTC is the next day in Paris.
+    #[test]
+    fn a_comment_has_the_day_of_the_reader() {
+        let c = openlens_meta::ReplayComment {
+            id: 1,
+            session: "s1".into(),
+            at_ms: 0,
+            user_id: "owner".into(),
+            author: "owner".into(),
+            body: "Here".into(),
+            created_at: "2026-11-01T23:30:00.5+00:00".into(),
+        };
+        let page = |tz: &str, comments: Option<&[openlens_meta::ReplayComment]>| {
+            let view = crate::ReplayView {
+                recordings: &[],
+                digest: Err("not read"),
+                tz,
+            };
+            let p = crate::ProjectInfo {
+                id: "d",
+                name: "D",
+                key: "k",
+            };
+            let viewer = crate::RowActions {
+                me: None,
+                pending: None,
+            };
+            super::player(&p, "s1", None, None, comments, viewer, &view).into_string()
+        };
+        let one = Some(std::slice::from_ref(&c));
+        assert!(page("UTC", one).contains("2026-11-01"));
+        // The player writes its own clock from it.
+        assert!(page("UTC", one).contains("data-t=\"0\""));
+        assert!(page("Europe/Paris", one).contains("2026-11-02"));
+        // Comments that cannot be read are not "none".
+        assert!(page("UTC", Some(&[])).contains("None yet"));
+        assert!(!page("UTC", None).contains("None yet"));
+    }
+
     #[test]
     fn the_rate_reason_names_the_budget_in_force() {
         let floor = openlens_engine::replay_rate::DAILY_BUDGET;

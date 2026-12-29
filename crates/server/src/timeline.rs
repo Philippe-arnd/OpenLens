@@ -78,13 +78,7 @@ pub(crate) fn collect(
         });
     }
     for (rule, start, end, cause, _) in state.meta.incidents(project, since)? {
-        let what = match rule.as_str() {
-            "down" => "App down",
-            "traffic" => "Traffic stopped",
-            r if r.starts_with("error:") => "New error",
-            r if r.starts_with("rule:") => "Alert rule",
-            _ => "Regression",
-        };
+        let what = incident_words(&rule);
         let mins = (end.unwrap_or(now.timestamp()) - start).max(0) / 60;
         let text = format!(
             "{what}: {}{}",
@@ -317,5 +311,39 @@ pub(crate) async fn api_add(
     {
         Ok(n) => (StatusCode::CREATED, Json(json!({ "id": n, "day": day }))).into_response(),
         Err(e) => crate::apierr::json(StatusCode::BAD_REQUEST, e.to_string()),
+    }
+}
+
+/// What an incident rule is, at the start of its entry.
+fn incident_words(rule: &str) -> &'static str {
+    match rule {
+        "down" => "App down",
+        "traffic" => "Traffic stopped",
+        "cert" | "cert_expired" => "Certificate",
+        r if r.starts_with("error:") => "New error",
+        r if r.starts_with("rule:") => "Alert rule",
+        r if r.starts_with("budget_") => "Error budget",
+        r if r.starts_with("job:") => "Job",
+        r if r.starts_with("env:") => "Environment check",
+        _ => "Regression",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::incident_words;
+
+    #[test]
+    fn only_a_guardrail_is_a_regression() {
+        let regression = incident_words("guardrail:bounce_rate");
+        for rule in [
+            "cert",
+            "cert_expired",
+            "budget_spent",
+            "job:nightly:failed",
+            "env:staging:down",
+        ] {
+            assert_ne!(incident_words(rule), regression, "{rule}");
+        }
     }
 }

@@ -347,6 +347,29 @@ fn the_export_form_shows_to_admins_only() {
     assert!(html.contains("Admins explore and export the data."));
 }
 
+/// Just before midnight UTC is the next day in Paris.
+#[test]
+fn a_link_expires_at_a_time_of_the_reader() {
+    let end = chrono::DateTime::parse_from_rfc3339("2026-11-01T23:30:00Z").unwrap();
+    let mut v = view(SettingsTab::Sharing);
+    v.shares = vec![openlens_meta::ShareLink {
+        id: "l1".into(),
+        project: "p1".into(),
+        scope: "board".into(),
+        environment: "production".into(),
+        release: None,
+        embed: None,
+        expires_at: Some(end.timestamp()),
+        created_at: 0,
+        created_by: "owner".into(),
+    }];
+    let paris = project_settings(&P, &v).into_string();
+    assert!(paris.contains("2026-11-02 00:30 (Paris)"), "{paris}");
+    v.timezone = "UTC";
+    let utc = project_settings(&P, &v).into_string();
+    assert!(utc.contains("2026-11-01 23:30 (UTC)"), "{utc}");
+}
+
 #[test]
 fn the_two_option_choices_keep_one_checked_radio() {
     // Sharing's "What" and an environment check's alert level.

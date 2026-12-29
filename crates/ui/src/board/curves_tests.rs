@@ -197,3 +197,36 @@ fn a_day_alone_is_drawn_as_a_dot() {
     assert_eq!(small(&[Some(1.0), Some(2.0), Some(3.0)]), 1);
     assert_eq!(small(&[Some(1.0), None, Some(2.0), None, Some(3.0)]), 3);
 }
+
+/// The labels of an axis are the values of its lines: as far apart as the
+/// lines are, whatever the step.
+#[test]
+fn the_labels_of_an_axis_are_evenly_spaced() {
+    // 5, 10, 1 and 0.1 percent of the sessions have an error.
+    for (sessions, errored) in [(20, 1), (20, 2), (100, 1), (1000, 1)] {
+        let mut b = full();
+        let mut c = curves(5);
+        for d in &mut c.series {
+            d.sessions = sessions;
+            d.errored = errored;
+        }
+        b.curves = Some(c);
+        let card = charts::trends("p1", &b, &[]).into_string();
+        let chart = card.split(r#"<svg class="tchart""#).nth(2).unwrap();
+        let chart = &chart[..chart.find("</svg>").unwrap()];
+        let labels: Vec<f64> = chart
+            .split(r#"<text x="36""#)
+            .skip(1)
+            .map(|t| {
+                let text = &t[t.find('>').unwrap() + 1..t.find('<').unwrap()];
+                text.trim_end_matches('%').parse().unwrap()
+            })
+            .collect();
+        assert!(labels.len() > 2, "{chart}");
+        let step = labels[1] - labels[0];
+        assert!(step > 0.0, "{labels:?}");
+        for w in labels.windows(2) {
+            assert!((w[1] - w[0] - step).abs() < 1e-9, "{labels:?}");
+        }
+    }
+}

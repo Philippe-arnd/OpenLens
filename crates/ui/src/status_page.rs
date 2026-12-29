@@ -13,6 +13,7 @@ use openlens_engine::commands::status_page::{
 };
 
 use super::*;
+use openlens_engine::shares::availability;
 
 /// A time as the page shows it: `27 Nov 2026, 14:02 UTC`.
 pub(crate) fn at(t: i64) -> String {
@@ -78,12 +79,12 @@ fn last_check(c: &PublicComponent, now: i64) -> String {
 }
 
 fn pct(a: Option<f64>) -> String {
-    a.map_or_else(|| "—".to_owned(), |a| format!("{:.2}%", a * 100.0))
+    a.map_or_else(|| "—".to_owned(), |a| format!("{}%", availability(a, 2)))
 }
 
 fn day_title(d: &PublicDay) -> String {
     match d.availability {
-        Some(a) => format!("{} (UTC): {:.2}% available", d.day, a * 100.0),
+        Some(a) => format!("{} (UTC): {}% available", d.day, availability(a, 2)),
         None if d.state != "none" => format!("{} (UTC): still measuring", d.day),
         None => format!("{} (UTC): not checked", d.day),
     }

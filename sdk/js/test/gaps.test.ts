@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { IDLE_MS, gapAt, gaps, idleLabel, toActive, toReal, type Ev } from "../src/gaps";
+import { clockAt, fmt, IDLE_MS, gapAt, gaps, idleLabel, toActive, toReal, type Ev } from "../src/gaps";
 
 const MIN = 60_000;
 const input = (t: number): Ev => ({ type: 3, timestamp: t, data: { source: 2 } });
@@ -48,6 +48,16 @@ test("overlapping gaps merge and the mapping goes both ways", () => {
   assert.equal(gs.length, 1);
   for (const a of [0, 500, 1500, 2500]) assert.equal(toActive(gs, toReal(gs, a)), a);
   assert.ok(toActive(gs, 3_722_000) < 5000);
+});
+
+test("a moment after an idle hour reads the time of the player's clock", () => {
+  const hour = 60 * MIN;
+  const events: Ev[] = [snapshot(0), input(5_000), input(5_000 + hour), input(9_000 + hour)];
+  const gs = gaps(events);
+  const real = 9_000 + hour;
+  assert.equal(clockAt(gs, real), fmt(real - hour));
+  // Before the first gap the two clocks agree.
+  assert.equal(clockAt(gs, 4_000), fmt(4_000));
 });
 
 test("idle labels read in minutes and hours", () => {

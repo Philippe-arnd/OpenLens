@@ -101,13 +101,13 @@ pub(super) fn section(r: &Recurring) -> Markup {
             section.card.pad.stack aria-labelledby=(id) {
                 div.section-head {
                     h2 id=(id) { "Recurring revenue (" (c.currency) ")" }
-                    span.muted.small { (money(c.now, &c.currency)) " a month · " (compact(c.accounts)) " accounts" }
+                    span.muted.small { (money(c.now, &c.currency)) " a month · " (compact(c.accounts)) (if c.accounts == 1 { " account" } else { " accounts" }) }
                 }
                 (months(c))
                 @if !c.by_account.is_empty() { (accounts(c)) }
-                @if c.more > 0 { p.muted.small { (compact(i64::try_from(c.more).unwrap_or(i64::MAX))) " more accounts not listed." } }
+                @if c.more > 0 { p.muted.small { (compact(i64::try_from(c.more).unwrap_or(i64::MAX))) (if c.more == 1 { " more account" } else { " more accounts" }) " not listed." } }
                 @if c.small.accounts > 0 {
-                    p.muted.small { (compact(c.small.accounts)) " accounts with fewer than 3 known users, together: " (money(c.small.now, &c.currency)) " a month." }
+                    p.muted.small { (compact(c.small.accounts)) (if c.small.accounts == 1 { " account" } else { " accounts" }) " with fewer than 3 known users, together: " (money(c.small.now, &c.currency)) " a month." }
                 }
             }
         }
@@ -161,5 +161,11 @@ mod tests {
             "{html}"
         );
         assert!(!html.contains(" style="), "{html}");
+        // One account is not "1 accounts".
+        assert!(html.contains("2 accounts"), "{html}");
+        let mut one = r;
+        one.currencies[0].accounts = 1;
+        let html = section(&one).into_string();
+        assert!(html.contains("1 account<"), "{html}");
     }
 }

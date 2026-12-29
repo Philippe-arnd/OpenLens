@@ -23,6 +23,13 @@ export function takesKey(t: Focused, key: string): boolean {
   return t.tagName === "TEXTAREA" || t.tagName === "SELECT" || !!t.isContentEditable;
 }
 
+/** Does this key work only while the focus is in the player? One that types
+ * a character does (WCAG 2.1.4): somebody who speaks to their computer
+ * sends letters to the page. Space and the arrows work on the whole page. */
+export function needsFocus(key: string): boolean {
+  return key.length === 1 && key !== " ";
+}
+
 /** Time a page gets to draw itself before its picture is taken, ms. */
 const SETTLE_MS = 800;
 
@@ -52,4 +59,43 @@ export function pictureOf(events: readonly Ev[], path: string): number | undefin
     if (!best || stay > best.stay) best = { t: p.t, stay };
   }
   return best && Math.max(0, best.t + best.stay - (events[0]?.timestamp ?? 0));
+}
+
+/** An element as a recording holds it. */
+interface Drawn {
+  attributes?: Record<string, unknown> | null;
+  childNodes?: unknown;
+}
+
+/** Attributes with no use in a picture: the page inside a frame is recorded
+ * apart, and a header is for a page that runs. */
+const UNUSED = new Set(["srcdoc", "http-equiv"]);
+
+function trim(attributes: unknown): void {
+  if (typeof attributes !== "object" || attributes === null) return;
+  const a = attributes as Record<string, unknown>;
+  for (const name of Object.keys(a)) {
+    const n = name.toLowerCase();
+    const sheet = n === "rel" && /^\s*(alternate\s+)?stylesheet\s*$/i.test(String(a[name]));
+    if (UNUSED.has(n) || (n === "rel" && !sheet)) delete a[name];
+  }
+}
+
+/** Keep of each recorded page what draws it: of its links, the style
+ * sheets. Changes `events` in place. */
+export function keepDrawn(events: readonly Ev[]): void {
+  for (const e of events) {
+    const d = e?.data as { node?: unknown; adds?: unknown; attributes?: unknown } | null | undefined;
+    if (!d || (e.type !== 2 && e.type !== 3)) continue;
+    const todo: unknown[] = [d.node];
+    if (Array.isArray(d.adds)) for (const x of d.adds) todo.push((x as { node?: unknown } | null)?.node);
+    if (Array.isArray(d.attributes)) for (const x of d.attributes) trim((x as { attributes?: unknown } | null)?.attributes);
+    // A list, not a recursion: a page can be nested very deep.
+    while (todo.length) {
+      const n = todo.pop() as Drawn | null | undefined;
+      if (typeof n !== "object" || n === null) continue;
+      trim(n.attributes);
+      if (Array.isArray(n.childNodes)) for (const c of n.childNodes) todo.push(c);
+    }
+  }
 }

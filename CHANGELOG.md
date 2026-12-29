@@ -90,6 +90,24 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A new alert rule is refused when the rules cannot be read** (#1277), as its short name may be another rule's. And undoing a change that OpenLens cannot read is refused: it undid the latest one.
 - ***Get started* of an App maintainer or a viewer says when their projects cannot be read** (#1277). They were left out, or the page said that none was shared.
 - **A text in a CSV export stays a text in a spreadsheet** (#1277), in more cases.
+- **The labels of a curve's axis on the board** (#1277) are the values of its lines. A share that goes up to 10% showed 0, 2, 5, 8 and 10% for lines at 0, 2.5, 5, 7.5 and 10%.
+- **A certificate that expires is no longer called a regression** (#1277) on the Uptime page and on the board. On the timeline, neither are an error budget, a job and the check of an environment.
+- **The date of a comment on a recording** (#1277) is in your time zone, with its time. It was the day in UTC.
+- **The times of your questions to Ask** (#1277) are in your time zone. They were in UTC, without a word.
+- **The links of the *Replays* list** (#1277), to the recordings of one person and back to everyone, keep its order and its shortest active time.
+- **The click map over a recorded page** (#1277) no longer shows the controls of the player, and the keys scroll the page again. Space and the arrows played the recording under the map.
+- **The recording player with a screen reader or the keyboard** (#1277): the position is read as a time, not as milliseconds, the frame of the recorded page has a name, and Tab no longer goes through the links and fields of that page.
+- **A recording that cannot be played says so** (#1277). A failed read or a broken recording left *Loading the recording…* for ever, and events or clicks that could not be read were left out without a word.
+- **A recording too large to be played whole says that it is its beginning** (#1277). It ended early without a word.
+- **Recordings that cannot be read say so** (#1277), on the page of a recording and behind *Watch one* on the Churn page. Both said that nothing was recorded.
+- **A recording older than the latest 200 opens again** (#1277). The list of one person, the errors and the events link to it, and its page said that there was no recording. The *Replays* tab of a feature, the click map over the page and *Watch one* find these recordings too.
+- **An availability no longer reads 100% when there was down time** (#1277, D-372): it reads 99.99% instead, and never 0% when there was some up time. This goes for the Uptime page, the public status page and its badge, and the *budget spent* alert
+- **The letter keys of the replay player work only when the focus is in it** (#1277): J, K, L, Z, + and − no longer act when they are typed or spoken elsewhere on the page. Click in the player first; the help line says so. Space and the arrows work as before
+- **The times beside a recording are those of its player** (#1277): *What happened* and the comments now leave out idle time, as the seek bar does. Links to a moment, old ones too, still open at the same place
+- **Past objectives write their shares in percent** (#1277): `25% (target 50%)`, no longer `0.250 (target 0.500)`
+- **Comments of a recording that cannot be read say so** (#1277), no longer *None yet*
+- **The Events page keeps the period of the link that opened it** (#1277): *Apply* no longer changes 14 days into 24 hours
+- **A share link says when it expires, to the minute, in the reader's time zone** (#1277), no longer a day in UTC
 <!-- 0.21 end -->
 
 ### Added

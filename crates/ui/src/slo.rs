@@ -53,7 +53,8 @@ fn span_words(label: &str) -> &'static str {
 /// little is measured.
 pub(crate) fn figure_number(w: &WindowFigure) -> Option<String> {
     let digits: usize = if w.fully_measured { 3 } else { 2 };
-    w.availability.map(|a| format!("{:.digits$}", a * 100.0))
+    w.availability
+        .map(|a| openlens_engine::shares::availability(a, digits))
 }
 
 /// "measuring, X of 24 h" while the window has some measured time but
@@ -69,7 +70,10 @@ pub(crate) fn measuring(w: &WindowFigure) -> Option<String> {
 }
 
 fn percent(a: Option<f64>, digits: usize) -> String {
-    a.map_or_else(|| "—".into(), |a| format!("{:.digits$}%", a * 100.0))
+    a.map_or_else(
+        || "—".into(),
+        |a| format!("{}%", openlens_engine::shares::availability(a, digits)),
+    )
 }
 
 fn burn(b: Option<f64>) -> String {

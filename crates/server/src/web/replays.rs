@@ -121,11 +121,16 @@ pub(super) async fn replays_page(
                 &rate,
             ),
         ),
-        _ => html(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            openlens_ui::message("Can't show that", "Recordings cannot be read right now."),
-        ),
+        _ => cannot_read(),
     }
+}
+
+/// A failed read is not "no recording".
+fn cannot_read() -> Response {
+    html(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        openlens_ui::message("Can't show that", "Recordings cannot be read right now."),
+    )
 }
 
 /// The player page is the only dashboard page that runs a script: its own
@@ -178,11 +183,18 @@ pub(super) async fn player_page(
         return not_found();
     }
     let root = state.data_dir.clone();
-    let pid = p.id.clone();
-    let recordings =
-        tokio::task::spawn_blocking(move || openlens_replay::list(&root, &pid, None)).await;
+    let (pid, sid) = (p.id.clone(), session.clone());
+    // The latest ones, and this one however old it is.
+    let recordings = tokio::task::spawn_blocking(move || {
+        let mut found = openlens_replay::list(&root, &pid, None)?;
+        if !found.iter().any(|r| r.session_id == sid) {
+            found.extend(openlens_replay::one(&root, &pid, &sid)?);
+        }
+        Ok::<_, openlens_replay::Error>(found)
+    })
+    .await;
     let Ok(Ok(recordings)) = recordings else {
-        return not_found();
+        return cannot_read();
     };
     if !recordings.iter().any(|r| r.session_id == session) {
         return not_found();
@@ -208,7 +220,7 @@ pub(super) async fn player_page(
         tokio::task::spawn_blocking(move || meta.replay_comments(&pid, &sid)),
         openlens_engine::commands::replays::Digest::run(&state, &caller, input)
     );
-    let comments = comments.ok().and_then(Result::ok).unwrap_or_default();
+    let comments = comments.ok().and_then(Result::ok);
     // Only the engine's curated refusals reach the reader; the rest (store
     // and query internals) goes to the log.
     let why = match &digest {
@@ -229,7 +241,7 @@ pub(super) async fn player_page(
             &session,
             at.as_deref(),
             q.t,
-            &comments,
+            comments.as_deref(),
             openlens_ui::RowActions {
                 me,
                 pending: pending.as_ref(),
@@ -254,11 +266,18 @@ pub(super) async fn replay_events(
                 (header::CONTENT_TYPE, "application/json"),
                 (header::CACHE_CONTROL, "no-store"),
             ],
-            format!("{{\"events\":{}}}", recording.events),
+            events_body(&recording.events, recording.cut),
         )
             .into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// What the player reads: the events, and whether they are only the
+/// beginning of a recording too large to be given whole.
+fn events_body(events: &str, cut: bool) -> String {
+    let cut = if cut { "\"truncated\":true," } else { "" };
+    format!("{{{cut}\"events\":{events}}}")
 }
 
 /// The session's OpenLens events (page views, clicks, submits, errors,
@@ -317,7 +336,7 @@ pub(super) async fn watch_churned(
         {
             let root = state.data_dir.clone();
             let pid = p.id.clone();
-            tokio::task::spawn_blocking(move || openlens_replay::list(&root, &pid, None))
+            tokio::task::spawn_blocking(move || openlens_replay::list_all(&root, &pid))
         }
     );
     // What could not be read is not a session without a recording.
@@ -352,5 +371,20 @@ pub(super) async fn watch_churned(
                 "None of the sessions that churned there was recorded. Replays fill in as new sessions come in.",
             ),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    #[test]
+    fn the_player_is_told_when_it_has_only_the_beginning() {
+        let body = |cut| -> serde_json::Value {
+            serde_json::from_str(&super::events_body(r#"[{"type":4}]"#, cut)).unwrap()
+        };
+        assert_eq!(body(true)["truncated"], true);
+        assert!(body(false).get("truncated").is_none());
+        assert_eq!(body(true)["events"], body(false)["events"]);
     }
 }

@@ -42,7 +42,7 @@ Each headline rate has its **95% range** (D-240): `<rate>_range`, with `low` and
 - **Limit:** it takes the counted things as independent. The sessions of one person are not quite, so a range on sessions is a little too narrow.
 - **Rankings:** a list ordered by a rate, or by the fall of one, is ordered on the careful end of the range: accounts, and the key actions of the board. 2 out of 2 never comes before 80 out of 100. Lists ordered by a count (features, roles, pages) keep their order.
 
-**Rounding:** a share is written with one decimal under 10% and above 99%, none in between, and reads `0%` or `100%` only when it is exactly that (else `<0.1%`, `>99.9%`). A target reads as it was set, a value just short of it gets the decimals that show it, availability has its own decimals, and API fields are not rounded.
+**Rounding:** a share is written with one decimal under 10% and above 99%, none in between, and reads `0%` or `100%` only when it is exactly that (else `<0.1%`, `>99.9%`). A target reads as it was set, a value just short of it gets the decimals that show it, availability has two or three decimals and reads `100.00%` only without any down time and `0.00%` only without any up time (D-372), and API fields are not rounded.
 
 ## What OpenLens sees
 

@@ -629,7 +629,7 @@ fn sharing(v: &SettingsView<'_>, base: &str) -> Markup {
                         tbody { @for l in &v.shares {
                             tr {
                                 td { (l.scope) } td.small { (l.release.as_deref().unwrap_or("all")) } td.small { (l.embed.as_deref().unwrap_or("no")) }
-                                td.small { @match l.expires_at { Some(t) => (chrono::DateTime::from_timestamp(t, 0).map_or_else(String::new, |d| d.format("%Y-%m-%d").to_string())), None => "never" } }
+                                td.small { @match l.expires_at { Some(t) => (chrono::DateTime::from_timestamp(t, 0).map_or_else(String::new, |d| format!("{} ({})", crate::local_time(&d.to_rfc3339(), v.timezone, false), crate::tz_label(v.timezone)))), None => "never" } }
                                 td.small { (l.created_by) }
                                 td { a.btn.ghost href=(crate::detail::confirm_item_href(&page, Confirm::Revoke, &l.id)) { "Revoke…" } }
                             }

@@ -146,7 +146,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-142](D-142.md) | 2026-12-04 | Signing out ends every session of that person; sessions keep a fixed 30 days | accepted |
 | [D-143](D-143.md) | 2026-12-04 | The replay player loads nothing from another host | accepted |
 | [D-144](D-144.md) | 2026-12-04 | The first start's owner link goes to a private file, not to the log | accepted |
-| [D-145](D-145.md) | 2026-12-04 | The Uptime page shows one availability: time up over time measured, from half the window | accepted |
+| [D-145](D-145.md) | 2026-12-04 | The Uptime page shows one availability: time up over time measured, from half the window | amended by [D-372](D-372.md) |
 | [D-146](D-146.md) | 2026-12-04 | The Python and Ruby SDKs are published as openlens-obs, like the npm packages | accepted |
 | [D-147](D-147.md) | 2026-12-04 | The instance status page shows each app's icon, and links a section to its app only when the admin chooses to | amended by [D-197](D-197.md) |
 | [D-148](D-148.md) | 2026-12-04 | `person_day` gains interaction columns; a table that gains columns is rolled up again, and the board's churn line reads it | amended by [D-271](D-271.md) |
@@ -324,3 +324,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-369](D-369.md) | 2026-12-29 | The limit of 5 people in Ask counts the people with a daily id as many as on an average day; amends D-292 | accepted |
 | [D-370](D-370.md) | 2026-12-29 | `meta.db` is written again once, at the first start of 0.21 after the copy, without what older versions deleted from it; a failure never stops the start | accepted |
 | [D-371](D-371.md) | 2026-12-30 | A page sent before its content has its filter bar from the start; the lists that need a query come with the content; amends D-073 | accepted |
+| [D-372](D-372.md) | 2026-12-30 | An availability reads 100% only without any down time, and 0% only without any up time; amends D-145 | accepted |

@@ -297,16 +297,12 @@ fn chart(m: &Metric, c: &Curves, rel: &[(usize, Vec<&str>)], names: &Names) -> M
         }
     };
     let y = |v: f64| YB - v / ymax * (YB - YT);
-    let tick = |v: f64| {
-        let d = if step >= 1.0 {
-            0
-        } else if step >= 0.1 {
-            1
-        } else {
-            2
-        };
-        format!("{v:.d$}{}", if m.decimals == 0 { "" } else { m.unit })
-    };
+    // The decimals the step needs: 2.5 has one, 0.25 has two.
+    let d = [1.0, 10.0, 100.0, 1000.0]
+        .iter()
+        .position(|k| (step * k - (step * k).round()).abs() < 1e-6)
+        .unwrap_or(4);
+    let tick = |v: f64| format!("{v:.d$}{}", if m.decimals == 0 { "" } else { m.unit });
     let days: Vec<&str> = c.current().iter().map(|d| d.day.as_str()).collect();
     let long = n > 7;
     let every = n.div_ceil(7);

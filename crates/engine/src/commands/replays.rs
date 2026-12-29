@@ -163,9 +163,8 @@ impl Command for Digest {
         );
         let built = session_digest::build(&rec, &events, input.from, input.to, &replay);
         let now = Utc::now();
-        // Other sessions with the same error: only among the recordings
-        // the player opens (the latest `openlens_replay::LIST_LIMIT`), and
-        // only when this session met an error.
+        // Other sessions with the same error: only among the latest
+        // recordings (`openlens_replay::LIST_LIMIT`), and only when this session met an error.
         let errored = built.counts.get(&Kind::Error).copied().unwrap_or(0) > 0;
         let recorded = if errored {
             let (root, pid) = (host.data_dir().to_path_buf(), p.id.clone());

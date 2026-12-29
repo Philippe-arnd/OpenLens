@@ -60,6 +60,50 @@ fn bar_widths(html: &str) -> Vec<f64> {
         .collect()
 }
 
+/// A past objective keeps its final values as numbers: a share is written
+/// as one, a duration is not.
+#[test]
+fn a_past_objective_writes_its_shares_in_percent() {
+    let results = ["bounce_rate", "avg_secs"].map(|kpi| {
+        let label = openlens_engine::goals::kpi_info(kpi).0;
+        (kpi.to_owned(), label, Some(0.25), 0.5, true)
+    });
+    let past = openlens_engine::commands::goals::ObjectiveRow {
+        objective: openlens_engine::goals::Objective {
+            id: "o1".into(),
+            title: "Calmer pages".into(),
+            goals: Vec::new(),
+            start: "2026-01-01".into(),
+            end: "2026-03-31".into(),
+            archived: Some(openlens_engine::goals::Archived {
+                at: "2026-04-01".into(),
+                achieved: true,
+                results: results.to_vec(),
+            }),
+        },
+        status: "reached".into(),
+        good: true,
+        bad: false,
+        results: Vec::new(),
+    };
+    let html = render(goals(
+        &project(),
+        &[],
+        &[],
+        &[past],
+        &[],
+        "2027-01-01",
+        crate::RowActions::default(),
+    ));
+    let line = |kpi: &str| {
+        let label = openlens_engine::goals::kpi_info(kpi).0;
+        part(&html, &format!("{label}: "), "✓").to_owned()
+    };
+    let share = line("bounce_rate");
+    assert!(share.contains("25%") && share.contains("50%"), "{share}");
+    assert!(!line("avg_secs").contains('%'), "{html}");
+}
+
 #[test]
 fn goal_progress_bars_grow_with_progress_and_stay_inside_their_track() {
     // Below the baseline, on the way, at the target, past it.

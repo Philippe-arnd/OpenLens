@@ -639,6 +639,7 @@ fn view(
     state: &AppState,
     p: &openlens_meta::Project,
     v: &auth::Viewer,
+    tz: &str,
     from: Option<String>,
     error: Option<String>,
 ) -> Response {
@@ -670,6 +671,7 @@ fn view(
             budget: budget(),
             admin: v.admin,
             person_level: ask_cmd::person_level(state, &p.id),
+            tz,
         }),
     )
 }
@@ -688,7 +690,8 @@ pub(crate) async fn page(
         );
     };
     let from = came_from(&headers, &p.id);
-    view(&state, &p, &v, from, None)
+    let tz = auth::tz_for(&state, &headers);
+    view(&state, &p, &v, &tz, from, None)
 }
 
 #[derive(Deserialize)]
@@ -705,6 +708,7 @@ pub(crate) struct AskForm {
 pub(crate) async fn ask(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Form(f): Form<AskForm>,
 ) -> Response {
@@ -714,12 +718,14 @@ pub(crate) async fn ask(
             openlens_ui::message("Not found", "No such project."),
         );
     };
+    let tz = auth::tz_for(&state, &headers);
     let q = f.question.trim();
     if q.is_empty() || q.len() > 2000 {
         return view(
             &state,
             &p,
             &v,
+            &tz,
             None,
             Some("Ask a question (up to 2000 characters).".into()),
         );
@@ -738,7 +744,7 @@ pub(crate) async fn ask(
     .await
     {
         Ok(_) => Redirect::to(&format!("/p/{}/ask#last", p.id)).into_response(),
-        Err(e) => view(&state, &p, &v, None, Some(e)),
+        Err(e) => view(&state, &p, &v, &tz, None, Some(e)),
     }
 }
 
@@ -846,7 +852,10 @@ pub(crate) async fn confirm(
     }
     match res {
         Ok(_) => Redirect::to(&format!("/p/{}/ask#last", p.id)).into_response(),
-        Err(e) => view(&state, &p, &v, None, Some(e)),
+        Err(e) => {
+            let tz = auth::tz_for(&state, &headers);
+            view(&state, &p, &v, &tz, None, Some(e))
+        }
     }
 }
 

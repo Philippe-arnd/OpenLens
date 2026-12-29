@@ -19,16 +19,11 @@
  */
 import { Replayer } from "rrweb";
 
-import { type Ev, type Gap, gapAt, gaps, idleLabel, toActive, toReal } from "./gaps";
-import { pictureOf, takesKey } from "./player-rules";
+import { clockAt, type Ev, fmt, type Gap, gapAt, gaps, idleLabel, toActive, toReal } from "./gaps";
+import { keepDrawn, needsFocus, pictureOf, takesKey } from "./player-rules";
 
 const root = document.getElementById("ol-player");
 const src = root?.dataset.src;
-
-function fmt(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, text = ""): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -39,12 +34,11 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
 
 async function main(): Promise<void> {
   if (!root || !src) return;
-  const r = await fetch(src, { credentials: "same-origin" });
-  if (!r.ok) {
+  const data = await read<{ events?: unknown[]; truncated?: boolean }>(src);
+  if (!data) {
     root.textContent = "This recording cannot be loaded.";
     return;
   }
-  const data = (await r.json()) as { events?: unknown[] };
   const events = (data.events ?? []) as ConstructorParameters<typeof Replayer>[0];
   if (events.length < 2) {
     root.textContent = "This recording is still empty: it fills in as the session goes on.";
@@ -76,12 +70,22 @@ async function main(): Promise<void> {
   const info = el("p", { class: "ol-info", "aria-live": "polite" });
   const legend = el("ul", { class: "ol-legend", "aria-label": "Event types" });
   const log = el("ol", { class: "ol-log", "aria-label": "Events in this session" });
-  const help = el("p", { class: "ol-help" }, "Space play/pause · J/L ±10 s · ←/→ ±5 s · +/− speed · click an event to jump to it");
+  const help = el("p", { class: "ol-help" }, "Space play/pause · ←/→ ±5 s · after a click in the player: J/L ±10 s, K play/pause, +/− speed, Z actual size · click an event to jump to it");
   const main = el("div", { class: "ol-main" });
   main.append(stage, bar, info, legend, help);
   root.replaceChildren(main, log);
+  // A click anywhere in the player gives it the focus, and so its letter keys.
+  root.tabIndex = -1;
+  const say = (text: string) => main.prepend(el("p", { class: "ol-info", role: "status" }, text));
 
+  if (data.truncated) say("This recording is too large to be played whole: this is its beginning.");
+
+  keepDrawn(events as unknown as Ev[]);
   const rep = new Replayer(events, { root: stage, skipInactive: true, mouseTail: false, showWarning: false });
+  // Named, and out of the Tab order: its links and fields do nothing.
+  const recorded = stage.querySelector("iframe");
+  recorded?.setAttribute("title", "The recorded page");
+  recorded?.setAttribute("tabindex", "-1");
   const total = rep.getMetaData().totalTime;
   const idle = gaps(events as unknown as Ev[]);
   // Real offset -> position on the seek bar (active time).
@@ -95,6 +99,11 @@ async function main(): Promise<void> {
   const story = document.getElementById("ol-story");
   const steps = [...(story?.querySelectorAll<HTMLAnchorElement>("a[data-t]") ?? [])].map((a) => ({ t: Number(a.dataset.t) || 0, a }));
   let step0: HTMLAnchorElement | undefined;
+  // The panel and the comments under the player read the time its clock
+  // reads; their links keep the real offset.
+  for (const a of document.querySelectorAll<HTMLElement>("#ol-story a[data-t], a.ol-c-at[data-t]")) {
+    (a.querySelector(".at") ?? a).textContent = clockAt(idle, Number(a.dataset.t) || 0);
+  }
   const show = () => {
     let t = rep.getCurrentTime();
     const gap = playing ? gapAt(idle, t) : undefined;
@@ -104,6 +113,7 @@ async function main(): Promise<void> {
       rep.play(t);
     }
     seek.value = String(pos(t));
+    seek.setAttribute("aria-valuetext", `${fmt(pos(t))} of ${fmt(span)}`);
     time.textContent = `${fmt(pos(t))} / ${fmt(span)}`;
     // The event list follows the playhead.
     const now = [...items].reverse().find((x) => x.t <= t + 250)?.li;
@@ -148,7 +158,9 @@ async function main(): Promise<void> {
   };
   speed.addEventListener("change", () => setSpeed(speed.value));
   addEventListener("keydown", (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || takesKey(e.target as HTMLElement, e.key)) return;
+    // The click map is one picture: the keys stay the page's.
+    if (root.dataset.heatmap || e.ctrlKey || e.metaKey || e.altKey || takesKey(e.target as HTMLElement, e.key)) return;
+    if (needsFocus(e.key) && !root.contains(e.target as Node)) return;
     const opts = [...speed.options].map((o) => o.value);
     const i = opts.indexOf(speed.value);
     const keys: Record<string, () => void> = {
@@ -211,14 +223,17 @@ async function main(): Promise<void> {
 
   // data-at is a UTC timestamp ("2026-11-22 01:22:01.1"): start 3 s before it.
   if (root.dataset.heatmap) {
-    await heatmapMode(rep, stage, bar, picture, root.dataset.heatmap, fit);
+    help.hidden = true;
+    await heatmapMode(rep, stage, bar, picture, root.dataset.heatmap, fit, say);
     return;
   }
 
   const first0 = (events[0] as { timestamp: number }).timestamp;
   const sc: Scale = { total, span, pos };
   if (root.dataset.timeline) {
-    items = await timeline(root.dataset.timeline, first0, sc, marks, legend, log, (t) => go(t - 1000));
+    const told = await timeline(root.dataset.timeline, first0, sc, marks, legend, log, (t) => go(t - 1000));
+    if (!told) say("The events of this session cannot be read now: the bar and the list do not show them.");
+    items = told ?? [];
   }
   frictions(root.dataset.frictions, sc, marks, legend, (t) => go(t - 1000));
   for (const x of steps) {
@@ -338,7 +353,18 @@ function idleMarks(gs: readonly Gap[], sc: Scale, marks: HTMLElement, jump: (t: 
 /** Session events this long before the recording are not in it. */
 const EARLIER_MS = 10_000;
 
-/** Markers on the seek bar, a legend, and the list of events. */
+/** The JSON at `url`; undefined when it cannot be read. */
+async function read<T>(url: string): Promise<T | undefined> {
+  try {
+    const r = await fetch(url, { credentials: "same-origin" });
+    return r.ok ? ((await r.json()) as T) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Markers on the seek bar, a legend, and the list of events; undefined
+ * when the events cannot be read. */
 async function timeline(
   url: string,
   first: number,
@@ -347,10 +373,9 @@ async function timeline(
   legend: HTMLElement,
   log: HTMLElement,
   jump: (t: number) => void,
-): Promise<{ t: number; li: HTMLLIElement }[]> {
-  const r = await fetch(url, { credentials: "same-origin" }).catch(() => null);
-  if (!r?.ok) return [];
-  const data = (await r.json()) as { events?: Mark[] };
+): Promise<{ t: number; li: HTMLLIElement }[] | undefined> {
+  const data = await read<{ events?: Mark[] }>(url);
+  if (!data) return undefined;
   const seen = new Set<string>();
   const out: { t: number; li: HTMLLIElement }[] = [];
   for (const m of data.events ?? []) {
@@ -467,12 +492,15 @@ async function heatmapMode(
   picture: number,
   url: string,
   fit: () => void,
+  say: (text: string) => void,
 ): Promise<void> {
   bar.hidden = true;
   rep.pause(picture);
-  const r = await fetch(url, { credentials: "same-origin" });
-  if (!r.ok) return;
-  const data = (await r.json()) as ClickMapJson;
+  const data = await read<ClickMapJson>(url);
+  if (!data) {
+    say("The clicks of this page cannot be read now.");
+    return;
+  }
   await new Promise((done) => setTimeout(done, 300));
   const frame = stage.querySelector("iframe");
   const wrapper = stage.querySelector<HTMLElement>(".replayer-wrapper");
@@ -504,4 +532,7 @@ async function heatmapMode(
   fit();
 }
 
-void main();
+// A recording that rrweb cannot play says so, instead of loading for ever.
+main().catch(() => {
+  if (root) root.textContent = "This recording cannot be played.";
+});

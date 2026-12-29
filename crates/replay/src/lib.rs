@@ -382,38 +382,51 @@ pub fn list_all(root: &Path, project: &str) -> Result<Vec<Summary>> {
 fn summaries(dir: &Path, who: Option<&[String]>) -> Result<Vec<Summary>> {
     let mut out = Vec::new();
     for (session, path) in sessions(dir)? {
-        let Ok(raw) = fs::read(path.join("info.json")) else {
-            continue;
-        };
-        let Ok(info) = serde_json::from_slice::<Info>(&raw) else {
-            continue;
-        };
-        if who.is_some_and(|ids| !ids.contains(&info.distinct_id)) {
-            continue;
-        }
-        let chunks = match chunk_files(&path) {
-            Ok(chunks) => chunks,
-            Err(e) if gone(&e) => continue,
-            Err(e) => return Err(e),
-        };
-        let Some(last) = chunks.iter().map(|c| c.3).max() else {
-            continue;
-        };
-        out.push(Summary {
-            session_id: session,
-            distinct_id: info.distinct_id,
-            started: info.started,
-            updated: DateTime::<Utc>::from(last),
-            chunks: chunks.len(),
-            bytes: chunks.iter().map(|c| c.2).sum(),
-            active_secs: info
-                .active
-                .filter(|(_, n)| *n == chunks.len())
-                .map(|(s, _)| s),
-        });
+        out.extend(summary(session, &path, who)?);
     }
     out.sort_by_key(|s| std::cmp::Reverse(s.updated));
     Ok(out)
+}
+
+/// One recording as [`list`] shows it, also when it is too old for its
+/// cap; none when there is none.
+pub fn one(root: &Path, project: &str, session: &str) -> Result<Option<Summary>> {
+    let path = session_dir(root, project, session)?;
+    summary(session.to_owned(), &path, None)
+}
+
+/// The recording at `path`; none when it is gone, unfinished, or of
+/// nobody in `who`.
+fn summary(session: String, path: &Path, who: Option<&[String]>) -> Result<Option<Summary>> {
+    let Ok(raw) = fs::read(path.join("info.json")) else {
+        return Ok(None);
+    };
+    let Ok(info) = serde_json::from_slice::<Info>(&raw) else {
+        return Ok(None);
+    };
+    if who.is_some_and(|ids| !ids.contains(&info.distinct_id)) {
+        return Ok(None);
+    }
+    let chunks = match chunk_files(path) {
+        Ok(chunks) => chunks,
+        Err(e) if gone(&e) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let Some(last) = chunks.iter().map(|c| c.3).max() else {
+        return Ok(None);
+    };
+    Ok(Some(Summary {
+        session_id: session,
+        distinct_id: info.distinct_id,
+        started: info.started,
+        updated: DateTime::<Utc>::from(last),
+        chunks: chunks.len(),
+        bytes: chunks.iter().map(|c| c.2).sum(),
+        active_secs: info
+            .active
+            .filter(|(_, n)| *n == chunks.len())
+            .map(|(s, _)| s),
+    }))
 }
 
 /// The suffix of a file the engine derives from a recording (#961).

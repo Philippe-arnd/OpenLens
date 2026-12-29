@@ -346,7 +346,7 @@ pub fn goals(
                                     strong { (o.objective.title) } " "
                                     span class=(goal_tone(a.achieved, !a.achieved)) { (if a.achieved { "achieved" } else { "missed" }) }
                                     span.muted { " · " (o.objective.start) " – " (o.objective.end) }
-                                    @for (_, label, v, t, ok) in &a.results { br; (label) ": " (v.map_or_else(|| "—".into(), |x| format!("{x:.3}"))) " (target " (format!("{t:.3}")) ") " (if *ok { "✓" } else { "✗" }) }
+                                    @for (_, label, v, t, ok) in &a.results { @let share = openlens_engine::goals::label_is_share(label); br; (label) ": " (v.map_or_else(|| "—".into(), |x| kpi_beside(x, *t, share))) " (target " (kpi_limit(*t, share)) ") " (if *ok { "✓" } else { "✗" }) }
                                 }
                             }
                         } }

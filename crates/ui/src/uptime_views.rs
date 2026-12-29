@@ -6,6 +6,7 @@
 use maud::{Markup, html};
 use openlens_engine::commands::status_page::PublicDay;
 use openlens_engine::maintenance::length;
+use openlens_engine::shares::availability;
 use openlens_engine::slo::views::{Month, RANGES, ResponsePoint, ResponseTimes, SLOT_SECS, Slot};
 
 /// A whole day, in seconds.
@@ -123,7 +124,7 @@ pub(crate) fn down_days(days: &[PublicDay]) -> Markup {
                     li {
                         (date_words(&d.day)) ": "
                         @match d.availability {
-                            Some(a) => (format!("{:.2}% available, ", a * 100.0)),
+                            Some(a) => { (availability(a, 2)) "% available, " }
                             None => "still measuring, ",
                         }
                         (length(d.down_seconds)) " down"
@@ -349,7 +350,7 @@ pub(crate) fn calendar(months: &[Month]) -> Markup {
             @for m in months.iter().rev() {
                 @let name = chrono::NaiveDate::parse_from_str(&format!("{}-01", m.month), "%Y-%m-%d")
                     .map_or_else(|_| m.month.clone(), |d| d.format("%b %Y").to_string());
-                @let figure = m.availability.map_or_else(|| "—".to_owned(), |a| format!("{:.2}%", a * 100.0));
+                @let figure = m.availability.map_or_else(|| "—".to_owned(), |a| format!("{}%", availability(a, 2)));
                 @let says = month_words(m);
                 @let drawn: Vec<Bar> = m.days.iter().map(|d| {
                     let down = (d.down_seconds > 0).then(|| format!("{}: {} down", d.day, length(d.down_seconds)));
