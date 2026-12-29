@@ -283,10 +283,12 @@ async fn the_share_of_a_release_is_the_same_in_every_zone() {
     }
 }
 
-/// What someone used on another day is not known for an anonymous user: the
-/// finding on a feature that requires another one says that it is of one day.
+/// What someone used on another day is not known for an anonymous user, so a
+/// feature that requires another one has no finding while everybody is
+/// anonymous (D-340). The same people measured in detail have one.
+/// `a_step_done_once_is_not_skipped_by_who_came_back` has both kinds.
 #[tokio::test]
-async fn a_required_feature_not_used_the_same_day_is_said_so() {
+async fn a_required_feature_has_no_finding_when_nobody_can_be_followed() {
     let evs = four_a_day(|_| Kind {
         came: 4,
         used: 4,
@@ -297,18 +299,21 @@ async fn a_required_feature_not_used_the_same_day_is_said_so() {
     let mut m = map();
     m.features[0].requires = vec!["export".into()];
     for (q, said) in [
-        (&in_the_mode.query, "on an average day, 4 of the 4 users"),
-        (&without, "40 of 40 users"),
+        (&in_the_mode.query, None),
+        (&without, Some("40 of 40 users")),
     ] {
         let h = openlens_engine::map_health(q, "p", &m, &Filters::default())
             .await
             .unwrap();
-        let f = h.findings.iter().find(|f| f.kind == "requires").unwrap();
-        assert!(f.evidence.starts_with(said), "{f:?}");
-        assert_eq!(
-            f.evidence.ends_with("in the same 30 days"),
-            said.starts_with("40"),
-            "{f:?}"
-        );
+        let of_ladder = h.ladder.iter().map(|r| (r.from_users, r.skipped));
+        let of_ladder: Vec<_> = of_ladder.collect();
+        let f = h.findings.iter().find(|f| f.kind == "requires");
+        assert_eq!(f.is_some(), said.is_some(), "{f:?}");
+        if let (Some(f), Some(said)) = (f, said) {
+            assert!(f.evidence.starts_with(said), "{f:?}");
+            assert!(f.evidence.ends_with("in the same 30 days"), "{f:?}");
+        } else {
+            assert_eq!(of_ladder, [(0, 0)], "nobody is in the ladder");
+        }
     }
 }
