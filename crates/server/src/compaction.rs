@@ -77,8 +77,8 @@ fn rewritten_without(state: &AppState, id: &str, people: &Forgotten) -> bool {
     if let Err(err) = openlens_storage::erase(root, id, people) {
         failed(err.to_string(), "erasure re-apply failed");
     }
-    if let Err(err) = openlens_replay::erase(root, id, people) {
-        failed(err.to_string(), "erasure of recordings re-apply failed");
+    if let Err(err) = privacy::erase_recordings(state, id, people) {
+        failed(err, "erasure of recordings re-apply failed");
     }
     // A flag saved meanwhile, or by an older version, may still list someone
     // who left. Someone who withdrew can be listed again.

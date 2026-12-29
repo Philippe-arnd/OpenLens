@@ -341,3 +341,26 @@ async fn a_flag_does_not_keep_someone_who_is_erased() {
     let (theirs, withdrawn) = (off("theirs"), off("withdrawn"));
     assert_eq!(said, ["both", "both", theirs.as_str(), withdrawn.as_str()]);
 }
+
+/// What the team wrote on a recording goes with it.
+#[tokio::test]
+async fn the_comments_on_a_recording_go_with_it() {
+    let h = harness();
+    let token = erase_token(&h).await;
+    let meta = &h.state.meta;
+    let now = chrono::Utc::now();
+    let chunk = serde_json::value::RawValue::from_string("[]".into()).unwrap();
+    for (session, who) in [("s-ana", "ana"), ("s-bo", "bo")] {
+        openlens_replay::append(&h.state.data_dir, "default", session, who, 0, &chunk, now)
+            .unwrap();
+        for at in [0, 1_500] {
+            meta.add_replay_comment("default", session, at, "owner", "owner", "Look here")
+                .unwrap();
+        }
+    }
+    let path = "/api/projects/default/people/ana/forget";
+    let (s, v) = api_as(&h, "DELETE", path, &token, "").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let left = meta.replay_comment_counts("default").unwrap();
+    assert_eq!(left, [("s-bo".to_owned(), 2)]);
+}

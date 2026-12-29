@@ -184,11 +184,23 @@ fn erase_files(state: &AppState, project: &str) -> Result<(usize, usize), String
         .forgotten_since(project, 0)
         .map_err(|e| e.to_string())?;
     let events = openlens_storage::erase(&state.data_dir, project, &all);
-    let replays = openlens_replay::erase(&state.data_dir, project, &all);
-    Ok((
-        events.map_err(|e| e.to_string())?,
-        replays.map_err(|e| e.to_string())?,
-    ))
+    let replays = erase_recordings(state, project, &all);
+    Ok((events.map_err(|e| e.to_string())?, replays?))
+}
+
+/// The recordings of `people` deleted ([`openlens_replay::erase`]), each with
+/// the comments pinned to it: how many. The caller holds the maintenance
+/// lock.
+pub(crate) fn erase_recordings(
+    state: &AppState,
+    project: &str,
+    people: &openlens_meta::Forgotten,
+) -> Result<usize, String> {
+    openlens_replay::erase(&state.data_dir, project, people, |session| {
+        let done = state.meta.delete_replay_comments(project, session);
+        done.map(drop).map_err(|e| e.to_string())
+    })
+    .map_err(|e| e.to_string())
 }
 
 /// Events of `project` were erased, or moved to another environment, or its
