@@ -214,6 +214,43 @@ async fn a_pro_plan_user_is_paid_when_the_map_declares_plans() {
     );
 }
 
+/// Split by plan, a person who changed plan is in the group of their last
+/// one, the plan that says whether they pay.
+#[tokio::test]
+async fn a_person_who_changed_plan_is_in_the_group_of_the_last_one() {
+    let mut evs = Vec::new();
+    for (who, before, now) in [("stopped", "pro", "free"), ("payer", "pro", "pro")] {
+        let s = format!("s-{who}");
+        for (event, mins, plan) in [("$identify", 60, before), ("$pageview", 59, now)] {
+            let mut e = ev(who, event, &s, mins, "/", "{}");
+            e.plan = Some(plan.into());
+            evs.push(e);
+        }
+    }
+    let (_dir, q) = store(&evs);
+    let map = openlens_featuremap::parse(&openlens_testkit::plans_feature_map())
+        .map
+        .unwrap();
+    let l = lifecycle(&q, "p", Some((&map, 1)), &Filters::default(), By::Plan)
+        .await
+        .unwrap();
+    let of = |plan: &str, key: &str| {
+        l.groups
+            .iter()
+            .find(|g| g.value == plan)
+            .and_then(|g| g.stages.iter().find(|s| s.key == key))
+            .map(|s| s.people)
+    };
+    assert_eq!(
+        (of("free", "account"), of("free", "paid")),
+        (Some(1), Some(0))
+    );
+    assert_eq!(
+        (of("pro", "account"), of("pro", "paid")),
+        (Some(1), Some(1))
+    );
+}
+
 /// `who`'s `$identify` `mins_ago` with an account created `days` ago.
 fn created(who: &str, days: i64, mins_ago: i64) -> Event {
     let at = (Utc::now() - Duration::days(days)).to_rfc3339();
