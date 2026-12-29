@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 use openlens_mcp::{Effect, ToolSpec, Tools};
 use serde_json::{Value, json};
 
+use crate::mcp_commands::{get, send};
 use crate::mcp_profile::Profile;
 use crate::mcp_schema::with;
+use crate::mcp_steps::Steps;
 use crate::{Api, Body, SqlRows};
 
 /// The MCP tools, over any [`Api`] (the CLI's HTTP client, a test fake).
@@ -632,54 +634,50 @@ impl<A: Api> Tools for OpenLensTools<A> {
             }
             "manage_environments" => {
                 let p = project(args);
+                let base = format!("/api/projects/{p}/environments");
+                let yes = |k: &str| args.get(k).and_then(Value::as_bool);
                 let change = crate::mcp_environments::environment_change(args)?;
+                let mut steps = Steps::default();
                 // The re-labelling a new rule ran (#802).
                 let mut rule_relabel = None;
                 if let Some(body) = change {
-                    let (st, v) = c.call(
-                        "PATCH",
-                        &format!("/api/projects/{p}"),
-                        Some(Body::Json(body)),
-                    )?;
-                    rule_relabel = ok_or(st, v)?.get("relabel").cloned();
+                    let set = send(c, "PATCH", &format!("/api/projects/{p}"), Some(body));
+                    let v = steps.change("the rules, aliases and checks", set)?;
+                    rule_relabel = v.get("relabel").cloned();
                 }
                 // Re-labelling: a dry run unless the agent says otherwise.
                 let relabelled = match s(args, "relabel") {
                     Some(host) => {
-                        let mut body = json!({
-                            "host": host,
-                            "dry_run": args.get("dry_run").and_then(Value::as_bool).unwrap_or(true),
-                        });
+                        let dry = yes("dry_run").unwrap_or(true);
+                        let mut body = json!({ "host": host, "dry_run": dry });
                         if let Some(d) = args.get("days").and_then(Value::as_i64) {
                             body["days"] = json!(d);
                         }
-                        let (st, v) = c.call(
-                            "POST",
-                            &format!("/api/projects/{p}/environments"),
-                            Some(Body::Json(body)),
-                        )?;
-                        Some(ok_or(st, v)?)
+                        let moved = send(c, "POST", &base, Some(body));
+                        Some(if dry {
+                            steps.read(moved)?
+                        } else {
+                            steps.change("relabel", moved)?
+                        })
                     }
                     None => None,
                 };
                 // The allow-list: a preview unless the agent confirms.
                 let allowed = match args.get("allow").and_then(Value::as_array) {
                     Some(hosts) => {
-                        let body = json!({
-                            "hosts": hosts,
-                            "confirm": args.get("confirm").and_then(Value::as_bool).unwrap_or(false),
-                        });
-                        let (st, v) = c.call(
-                            "POST",
-                            &format!("/api/projects/{p}/environments/allow"),
-                            Some(Body::Json(body)),
-                        )?;
-                        Some(ok_or(st, v)?)
+                        let confirm = yes("confirm").unwrap_or(false);
+                        let body = json!({ "hosts": hosts, "confirm": confirm });
+                        let path = format!("/api/projects/{p}/environments/allow");
+                        let saved = send(c, "POST", &path, Some(body));
+                        Some(if confirm {
+                            steps.change("allow", saved)?
+                        } else {
+                            steps.read(saved)?
+                        })
                     }
                     None => None,
                 };
-                let (st, v) = c.call("GET", &format!("/api/projects/{p}/environments"), None)?;
-                let mut v = ok_or(st, v)?;
+                let mut v = steps.read(get(c, &base))?;
                 if let Some(r) = relabelled.or(rule_relabel) {
                     v["relabel"] = r;
                 }

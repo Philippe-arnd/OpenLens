@@ -172,3 +172,61 @@ fn a_token_is_never_made_wider_than_asked() {
         assert!(error.contains("projects must be"), "{args}: {error}");
     }
 }
+
+/// Every argument is read before the first change: a corrected call sent
+/// again does not add the channel twice.
+#[test]
+fn set_alerts_changes_nothing_when_one_argument_is_missing() {
+    let add = json!({"target": "ops-alerts"});
+    for wrong in [
+        json!({"add_channel": add, "update_channel": {}}),
+        json!({"add_channel": add, "update_channel": {"label": "x"}, "down": true}),
+        json!({"add_channel": add, "remove_channel": "the first"}),
+        json!({"add_channel": add, "test_channel": {}}),
+        json!({"add_channel": add, "inherit": "maybe"}),
+    ] {
+        let (asked, error) = call("set_alerts", &wrong);
+        assert!(error.is_some(), "{wrong}");
+        assert!(asked.is_empty(), "{wrong}: {asked:?}");
+    }
+}
+
+/// The error of a later change says which ones were made.
+#[test]
+fn a_call_that_stops_half_way_says_what_it_did() {
+    let done = |refuses: &'static str, tool: &str, args: &Value| {
+        let (asked, error) = call_with(refuses, tool, args);
+        let error = error.unwrap();
+        assert!(error.contains("not today"), "{error}");
+        assert!(asked.len() > 1, "{asked:?}");
+        error.split_once("Already done").map(|(_, d)| d.to_owned())
+    };
+    let said = done(
+        "PUT /api/projects/app/alerts",
+        "set_alerts",
+        &json!({"project": "app", "add_channel": {"target": "ops-alerts"}, "down_wait": 5}),
+    );
+    assert!(said.is_some_and(|d| d.contains("add_channel (id 7)")));
+    let said = done(
+        "DELETE /api/projects/app/jobs/nightly",
+        "set_jobs",
+        &json!({"project": "app", "in_availability": true, "remove": "nightly"}),
+    );
+    assert!(said.is_some_and(|d| d.contains("in_availability")));
+    let moved = json!({"project": "app", "host": "app.example.com", "env": "production",
+        "relabel": "old.example.com", "dry_run": false});
+    let said = done(
+        "POST /api/projects/app/environments",
+        "manage_environments",
+        &moved,
+    );
+    assert!(said.is_some_and(|d| d.contains("rules")));
+    // A preview is no change: nothing to say but the error.
+    let (_, error) = call_with(
+        "POST /api/projects/app/environments/allow",
+        "manage_environments",
+        &json!({"project": "app", "relabel": "old.example.com", "allow": ["app.example.com"]}),
+    );
+    let error = error.unwrap();
+    assert!(!error.contains("Already done"), "{error}");
+}

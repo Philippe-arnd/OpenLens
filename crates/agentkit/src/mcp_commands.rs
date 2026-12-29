@@ -572,22 +572,20 @@ fn set_jobs(c: &dyn Api, args: &Value) -> Result<Value, String> {
     if on.is_none() && remove.is_none() {
         return Err("give in_availability, remove or both".into());
     }
+    let mut steps = crate::mcp_steps::Steps::default();
     let availability = match on {
-        Some(on) => send(
-            c,
-            "PUT",
-            &at(args, "/jobs/availability"),
-            Some(json!({ "on": on })),
-        )?,
+        Some(on) => {
+            let path = at(args, "/jobs/availability");
+            let set = send(c, "PUT", &path, Some(json!({ "on": on })));
+            steps.change("in_availability", set)?
+        }
         None => Value::Null,
     };
     let removed = match remove {
-        Some(slug) => send(
-            c,
-            "DELETE",
-            &at(args, &format!("/jobs/{}", enc(&slug))),
-            None,
-        )?,
+        Some(slug) => {
+            let path = at(args, &format!("/jobs/{}", enc(&slug)));
+            steps.change("remove", send(c, "DELETE", &path, None))?
+        }
         None => Value::Null,
     };
     Ok(json!({ "availability": availability, "removed": removed }))
