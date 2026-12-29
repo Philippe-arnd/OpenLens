@@ -107,6 +107,11 @@ def shown(v, unit):
     return f"{number} {unit}".rstrip()
 
 
+def table_size(tables, name):
+    size, total = tables.get(name, 0), sum(tables.values())
+    return f"{size / 1e6:,.1f} MB ({100 * size / total:.0f} %)" if total else "not measured"
+
+
 def met(v, limit):
     return isinstance(v, (int, float)) and v <= limit
 
@@ -188,6 +193,16 @@ def main():
         + (f", {' / '.join(f'{m:g}' for m in minutes)} min" if minutes else "")
         + ". One run says little on shared machines: read it over several weeks."
     )
+
+    if any(get(d, "disk", "daily_tables") for d in results):
+        print("\n### Daily tables on the disk\n")
+        row(["", *(size_name(d["asked_events"]) for d in results)])
+        row(["---", *("---:" for _ in results)])
+        tables = [get(d, "disk", "daily_tables") or {} for d in results]
+        names = {name for t in tables for name in t}
+        for name in sorted(names, key=lambda name: -tables[-1].get(name, 0)):
+            row([f"`{name}`", *(table_size(t, name) for t in tables)])
+        row(["All", *(f"{sum(t.values()) / 1e6:,.1f} MB" for t in tables)])
 
     # The columns weigh about the same at every size: the largest one shown.
     events = get(results[-1], "disk", "events") or {}
