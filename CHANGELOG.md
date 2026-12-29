@@ -386,6 +386,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **An erasure says when it is done** (#1235): the answer has `done`, and one that did not finish has `Retry-After`. The same call finishes it, and it is in the audit log also when it took longer than the caller waited.
 - **The paths stored before 0.19.1 lose their query string** (#1227, D-302), as those captured since: in the events, on S3 and in the daily tables. It is done once, by itself, after the update, and **cannot be undone**.
 - **The temporary files of large queries are in the data directory** (#1227), under `query-tmp`, and are deleted at each start. They take 8 GB at most. They were in the temporary directory of the system, where a crash left them.
+- **A query that you or an agent write is refused when it has over 200 operators in a row, 100 tables or 100 `UNION`s** (the SQL page, the `sql` tool, the API and Ask). The answer says what to write instead: `x IN ('a', 'b')`, not a long chain of `OR`.
 
 ### Fixed
 - Node SDK: `null` in place of an optional argument is as nothing given. `identify(id, null)` and `aiOutcome` threw into the app, and `captureException(err, null)` lost the error. `checkIn` without a name no longer makes a job called `undefined`.

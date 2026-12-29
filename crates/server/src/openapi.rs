@@ -67,7 +67,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/sql",
         "read",
-        "Run read-only SQL on `events`. At most 10,000 rows: `truncated` is true when the query has more.",
+        "Run read-only SQL on `events`. At most 10,000 rows: `truncated` is true when the query has more. A query of over 200 operators in a row, 100 tables or 100 `UNION`s is refused: write `x IN ('a', 'b')`, not a long chain of `OR`.",
     ),
     (
         "GET",
