@@ -338,6 +338,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ### Fixed
 - **A page no longer waits for the server's own work** (#1227, D-310). On a small server, a board computed again, the alerts or a daily table could take both of the places that queries have. One is now always left to the pages.
 - **Goals cost much less to follow** (#1227, D-311). Every hour, a project with a goal had its whole board computed. The server now reads only the numbers that its goals and guardrails need, with the same values.
+- **One project no longer pushes out the numbers kept for the others** (#1227, D-312). A token that asked for many filters could have the slow numbers of every project counted again. The project that keeps the most now makes room itself.
 - **A disk error loses no event and stores none twice** (D-293). A batch that a full disk refused could take the first event of the next one with it, and an event could be acknowledged although the disk had not kept it. The write-ahead log is now replaced after such an error, and nothing is acknowledged before the new one is on disk.
 - **A project folder that cannot be written no longer holds back the others.** Their events were stored again every ten seconds, or not at all. Only the events of that day wait now, and the log names the day. The imports, the erasures and the backups of the others go on.
 - **The server starts after a crash that cut its log inside an accented character.** It refused to until someone edited the file.
