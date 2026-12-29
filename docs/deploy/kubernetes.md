@@ -31,6 +31,7 @@ No value is required. The common ones:
 | `image.tag` | the chart's release | to pin or test another release |
 | `autoUpdate.enabled`, `autoUpdate.schedule` | off, `47 4 * * *` | hands-off updates within a channel (step 6) |
 | `adminToken.existingSecret` | generated | to bring your own token Secret |
+| `nodeSelector`, `tolerations`, `affinity` | none | to choose the node; the backup and update jobs follow |
 | `extraEnvFrom` | none | optional features (step 5) |
 
 **Plain manifests** (no Helm): every release attaches them, rendered from its chart and pinned to its image: `kubectl apply -n openlens -f https://github.com/Philippe-arnd/OpenLens/releases/latest/download/openlens-k8s.yaml` (or `releases/download/vX.Y.Z/openlens-k8s.yaml` for a given release). **Kustomize:** `deploy/k8s/base` is the same base, and `deploy/k8s/example` shows an overlay with a namespace, a pinned image and an Ingress on your host (the `components/ingress` component). Set its `newTag` to the [latest release](https://github.com/Philippe-arnd/OpenLens/releases/latest): the copy on `main` is not moved at each release.

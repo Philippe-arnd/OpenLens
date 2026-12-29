@@ -86,6 +86,7 @@ autoUpdate:
   enabled: false
   schedule: "47 4 * * *"
 
+# Where OpenLens runs, and the jobs above with it.
 nodeSelector: {}
 tolerations: []
 affinity: {}
