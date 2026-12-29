@@ -141,7 +141,36 @@ async fn the_heatmap_is_drawn_over_a_recording_that_shows_the_page() {
     let url = "/p/default/heatmap?path=%2Fpricing";
     let map = body(get(&h, url, Some(&cookie), false).await).await;
     let overlay = "/p/default/heatmap/overlay?path=%2Fpricing";
-    assert!(map.contains(&format!("href=\"{overlay}\"")), "{map}");
+    let link = format!("href=\"{overlay}&amp;env=production\"");
+    assert!(map.contains(&link), "{map}");
     let shown = body(get(&h, overlay, Some(&cookie), false).await).await;
     assert!(shown.contains("/replays/shows-it/events.json"), "{shown}");
+}
+
+/// The heatmap follows the filters of the page it is opened from: it showed
+/// production whatever that page showed.
+#[tokio::test]
+async fn the_heatmap_is_that_of_the_environment_asked_for() {
+    let h = harness();
+    let click = |env: &str, n: usize| {
+        let one = serde_json::json!({"event": "$click", "distinct_id": "u1",
+            "properties": {"$environment": env, "$pathname": "/pricing", "$x": 0.5, "$y": 300, "$vw": 1280}});
+        vec![one; n]
+    };
+    let batch = [click("production", 3), click("staging", 1)].concat();
+    let sent = serde_json::json!({"key": h.key, "batch": batch}).to_string();
+    let (s, _) = post(&h, "/capture", sent.into_bytes(), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let cookie = login_cookie(&h).await;
+    for (env, clicks) in [("production", 3), ("staging", 1)] {
+        let query = format!("?path=%2Fpricing&env={env}");
+        let uri = format!("/p/default/heatmap.json{query}");
+        let map = body(get(&h, &uri, Some(&cookie), false).await).await;
+        let map: serde_json::Value = serde_json::from_str(&map).unwrap();
+        assert_eq!(map["map"]["clicks"], clicks, "{env}: {map}");
+        let uri = format!("/p/default/heatmap{query}");
+        let page = body(get(&h, &uri, Some(&cookie), false).await).await;
+        assert!(page.contains(&format!("<strong>{env}</strong>")), "{page}");
+    }
 }

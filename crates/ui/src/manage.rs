@@ -332,9 +332,9 @@ pub fn survey_edit(
 /// Friction groups listed on the Pages page, the most widespread first.
 const STRUGGLE_ROWS: usize = 8;
 
-/// The heatmap of one page.
-pub(crate) fn heatmap_href(pid: &str, path: &str) -> String {
-    format!("/p/{pid}/heatmap?path={}", url_enc(path))
+/// The heatmap of one page, with the filters of the page that links to it.
+pub(crate) fn heatmap_href(pid: &str, path: &str, f: &Filters) -> String {
+    crate::explore::filtered_href(pid, "/heatmap", f, &[("path", path)])
 }
 
 /// Per-page hotspots (#548: one table): views as a bar, scroll depth, the
@@ -456,7 +456,7 @@ pub fn pages(
                                 }
                             }
                             }
-                            td { a.btn.sm href=(heatmap_href(p.id, &pg.path)) { (icon("spark")) "Heatmap" } }
+                            td { a.btn.sm href=(heatmap_href(p.id, &pg.path, f)) { (icon("spark")) "Heatmap" } }
                         }
                     } },
                     foot: html! {

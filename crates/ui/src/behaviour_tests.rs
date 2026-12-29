@@ -121,7 +121,8 @@ fn pages_rows_link_to_their_heatmap_and_more_views_draw_a_wider_bar() {
     .into_string();
     clean(&html);
     for pg in &list {
-        let href = format!("href=\"{}\"", crate::manage::heatmap_href("d", &pg.path));
+        let href = crate::manage::heatmap_href("d", &pg.path, &Filters::default());
+        let href = format!("href=\"{}\"", href.replace('&', "&amp;"));
         assert_eq!(html.matches(&href).count(), 1, "{href}");
     }
     let w = bar_widths(&html);
@@ -142,7 +143,13 @@ fn a_heatmap_without_recording_ranks_the_labels_in_click_order() {
         clicks: 12,
         viewport: 1280,
     };
-    let view = |mode| HeatmapView { mode, pages: &list };
+    let (bar, filters) = (Board::default(), Filters::default());
+    let view = |mode| HeatmapView {
+        mode,
+        pages: &list,
+        bar: &bar,
+        filters: &filters,
+    };
     let html = heatmap(&demo(), &map, None, &view("clicks")).into_string();
     clean(&html);
     let ranked = part(&html, "class=\"ranked-bars\"", "</ol>");
@@ -184,6 +191,8 @@ fn a_heatmap_without_recording_ranks_the_labels_in_click_order() {
         &HeatmapView {
             mode: "scroll",
             pages: &bare,
+            bar: &bar,
+            filters: &filters,
         },
     )
     .into_string();
@@ -207,6 +216,8 @@ fn the_heatmap_is_a_behaviour_tab_current_on_its_page_and_has_an_empty_state() {
         &HeatmapView {
             mode: "clicks",
             pages: &[],
+            bar: &Board::default(),
+            filters: &Filters::default(),
         },
     )
     .into_string();
@@ -507,4 +518,49 @@ fn pages_leave_out_the_columns_no_row_fills() {
     assert!(!html.contains("received yet"), "{html}");
     let body = part(&html, "<tbody>", "</tbody>");
     assert_eq!(body.matches("<td").count(), 2 * 8, "{body}");
+}
+
+/// The heatmap is that of the page it is opened from: every link of it keeps
+/// the filters, and it says which environment it shows.
+#[test]
+fn a_heatmap_keeps_the_filters_and_names_its_environment() {
+    let f = Filters {
+        environment: "staging".into(),
+        role: Some("admin".into()),
+        ..Filters::default()
+    };
+    let list = [page("/pricing", 10, vec![hot("Buy", 9, 2)])];
+    let map = ClickMap {
+        path: "/pricing".into(),
+        cells: vec![(10, 4, 9, 2)],
+        clicks: 9,
+        viewport: 1280,
+    };
+    let view = HeatmapView {
+        mode: "rage",
+        pages: &list,
+        bar: &Board::default(),
+        filters: &f,
+    };
+    let kept = "?path=%2Fpricing&amp;env=staging&amp;role=admin";
+    let html = heatmap(&demo(), &map, None, &view).into_string();
+    let main = &html[html.find("<main").unwrap()..];
+    assert!(main.contains("<strong>staging</strong>"), "{main}");
+    assert!(main.contains(&format!("/p/d/heatmap{kept}&amp;mode=scroll")));
+    // The page picker and the filter bar keep the rest.
+    let picker = part(main, "aria-label=\"Pick a page\"", "</form>");
+    assert!(picker.contains(r#"name="env" value="staging""#), "{picker}");
+    let bar = part(&html, "aria-label=\"Role\"", "</form>");
+    for own in [
+        r#"name="path" value="/pricing""#,
+        r#"name="mode" value="rage""#,
+    ] {
+        assert!(bar.contains(own), "{own}: {bar}");
+    }
+    let over = heatmap_overlay(&demo(), "/pricing", "s1", &f).into_string();
+    assert!(over.contains(&format!("/p/d/heatmap.json{kept}")), "{over}");
+    assert!(over.contains("<strong>staging</strong>"), "{over}");
+    // The Pages page leads there with its own filters.
+    let from = pages(&demo(), &Board::default(), &list, Some(&[]), None, None, &f);
+    assert!(from.into_string().contains(&format!("/p/d/heatmap{kept}")));
 }

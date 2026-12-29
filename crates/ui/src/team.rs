@@ -90,6 +90,10 @@ pub struct HeatmapView<'a> {
     /// The most viewed pages: the picker's suggestions, and this page's
     /// most clicked labels and scroll depth when it is one of them.
     pub pages: &'a [openlens_engine::PageStats],
+    /// The lists of the filter bar.
+    pub bar: &'a Board,
+    /// The filters of the map.
+    pub filters: &'a Filters,
 }
 
 /// The click map as SVG dots, every click or the rage clicks only.
@@ -185,7 +189,16 @@ pub fn heatmap(
         "scroll" if has_scroll => "scroll",
         _ => "clicks",
     };
-    let base = crate::manage::heatmap_href(p.id, &map.path);
+    let f = v.filters;
+    let base = crate::manage::heatmap_href(p.id, &map.path, f);
+    // The page and the mode stay when a filter changes.
+    let mut own = Vec::new();
+    if !map.path.is_empty() {
+        own.push(("path", map.path.as_str()));
+    }
+    if mode != "clicks" {
+        own.push(("mode", mode));
+    }
     let mut modes = vec![("clicks", "Clicks")];
     if has_rage {
         modes.push(("rage", "Rage clicks"));
@@ -194,16 +207,17 @@ pub fn heatmap(
         modes.push(("scroll", "Scroll depth"));
     }
     let no_labels = html! { p.muted.small { "Clicked elements and scroll depth are kept for the most viewed pages; this page is not one of them." } };
-    layout(
+    layout_in(
         "Heatmap",
         Some(p),
+        crate::components::context_bar_kept(p.id, v.bar, f, "/heatmap", &own, false),
         html! {
             div.heading { div {
                 h1 { "Heatmap" }
                 @if map.path.is_empty() {
-                    p.muted { "No page viewed in the last 30 days." }
+                    p.muted { "No page viewed in the last 30 days, " strong { (f.environment) } "." }
                 } @else {
-                    p.muted { span.mono { (map.path) } " · " (compact(map.clicks)) " clicks with a position, last 30 days · median screen " (vw) " px wide" }
+                    p.muted { span.mono { (map.path) } " · " strong { (f.environment) } " · " (compact(map.clicks)) " clicks with a position, last 30 days · median screen " (vw) " px wide" }
                 }
             } }
             form.card.refine method="get" action={ "/p/" (p.id) "/heatmap" } aria-label="Pick a page" {
@@ -212,6 +226,9 @@ pub fn heatmap(
                 }
                 datalist #heat-pages { @for pg in v.pages { option value=(pg.path) {} } }
                 @if mode != "clicks" { input type="hidden" name="mode" value=(mode); }
+                @for (k, x) in crate::components::kept_filters(f, crate::components::Ctx::Period, &[]) {
+                    input type="hidden" name=(k) value=(x);
+                }
                 button.primary type="submit" { "Show" }
             }
             @if map.path.is_empty() {
@@ -275,21 +292,27 @@ pub fn heatmap(
     )
 }
 
+/// Where the heatmap of `path` is drawn over a recorded visit, with the
+/// filters of the map.
+pub fn heatmap_overlay_href(pid: &str, path: &str, f: &Filters) -> String {
+    crate::explore::filtered_href(pid, "/heatmap/overlay", f, &[("path", path)])
+}
+
 /// The heatmap drawn over a recorded visit of the page (player page).
-pub fn heatmap_overlay(p: &ProjectInfo<'_>, path: &str, session: &str) -> Markup {
+pub fn heatmap_overlay(p: &ProjectInfo<'_>, path: &str, session: &str, f: &Filters) -> Markup {
     layout(
         "Heatmap",
         Some(p),
         html! {
             div.heading { div {
                 h1 { "Click heatmap" }
-                p.muted { span.mono { (path) } " · drawn over a recorded visit of this page (text is masked as recorded)" }
+                p.muted { span.mono { (path) } " · " strong { (f.environment) } " · drawn over a recorded visit of this page (text is masked as recorded)" }
             } }
             link rel="stylesheet" href=(crate::player_css_href());
             section.card.wide {
                 div #ol-player
                     data-src={ "/p/" (p.id) "/replays/" (url_enc(session)) "/events.json" }
-                    data-heatmap={ "/p/" (p.id) "/heatmap.json?path=" (url_enc(path)) }
+                    data-heatmap=(crate::explore::filtered_href(p.id, "/heatmap.json", f, &[("path", path)]))
                     data-path=(path) {
                     p.muted { "Loading the page…" }
                 }

@@ -70,6 +70,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The *Pages* page says when the Web Vitals cannot be read** (#1277). It said that there were no measurements yet.
 - ***Watch one*, on *People › Churn*, keeps the filters of the page** (#1277). From staging it opened a session of production, or said that none was recorded. It also says when the sessions or the recordings cannot be read.
 - **A slow page has its filters from the start** (#1277, D-371): the board, *Errors*, *Audience*, *Feature flow* and *Retention* show the environment and the other filters while they are computed. When one took more than half a second, it had no filters at all, even once it was there.
+- **The heatmap follows the filters of the page it is opened from** (#1277). From *Pages* on staging, it showed the clicks of production without saying so. The page, the map over a recording and their links now keep the filters, say which environment they show, and the page has the filter bar.
 <!-- 0.21 end -->
 
 ### Added
