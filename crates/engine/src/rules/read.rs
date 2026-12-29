@@ -554,12 +554,7 @@ pub(crate) async fn new_errors(
          SELECT fp, min(msg) AS sample, CAST(min(timestamp) AS VARCHAR) AS first_seen, \
          {users} AS users FROM g GROUP BY fp HAVING min(timestamp) >= {since} \
          ORDER BY users DESC, fp LIMIT {MAX_ERRORS}",
-        users = per_day_between(
-            "count(DISTINCT uid)",
-            now,
-            "min(timestamp)",
-            "max(timestamp)"
-        ),
+        users = per_day_between("count(DISTINCT uid)", "min(timestamp)", "max(timestamp)"),
         since = before(from, 0),
     );
     Ok(rows_of(&q.sql(project, &sql).await?.rows))
@@ -855,7 +850,6 @@ pub(crate) async fn first_errors(
          FROM g JOIN f ON g.fp = f.fp GROUP BY f.fp, f.sample, f.first ORDER BY users DESC LIMIT 1000",
         users = per_day_between(
             &format!("count(DISTINCT CASE WHEN {soon} THEN g.uid END)"),
-            now,
             "f.first",
             &format!("max(CASE WHEN {soon} THEN g.timestamp END)")
         ),

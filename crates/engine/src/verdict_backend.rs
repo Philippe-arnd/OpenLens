@@ -329,7 +329,6 @@ async fn route_errors(
          FROM g GROUP BY fp, efp ORDER BY users DESC, n DESC LIMIT 500",
         users = crate::population::per_day_between(
             "count(DISTINCT who)",
-            chrono::Utc::now(),
             "min(timestamp)",
             "max(timestamp)"
         ),

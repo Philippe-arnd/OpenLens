@@ -68,16 +68,10 @@ pub(crate) fn per_day(n: &str, span: Span) -> String {
     format!("per_day({n}, {}, {})", span.start, span.end)
 }
 
-/// [`per_day`] over the days from the time `first` to the time `last`, both
+/// [`per_day`] over every day from the time `first` to the time `last`, both
 /// read by the query.
-pub(crate) fn per_day_between(n: &str, now: DateTime<Utc>, first: &str, last: &str) -> String {
-    let ago = |t: &str| {
-        format!(
-            "{} - CAST(date_part('epoch', {t}) AS BIGINT)",
-            now.timestamp()
-        )
-    };
-    format!("per_day({n}, {}, {})", ago(first), ago(last))
+pub(crate) fn per_day_between(n: &str, first: &str, last: &str) -> String {
+    format!("per_day_between({n}, {first}, {last})")
 }
 
 /// The users of a day, from rows with their UTC `day` and `distinct_id`: the

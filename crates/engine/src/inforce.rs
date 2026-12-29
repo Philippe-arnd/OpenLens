@@ -235,8 +235,7 @@ pub(crate) async fn releases(
     );
     let def = current.features.iter().find(|x| x.key == key);
     // With anonymous users, the average of the days the release used it.
-    let now = Utc::now();
-    let in_use = |n: &str| per_day_between(n, now, "min(timestamp)", "max(timestamp)");
+    let in_use = |n: &str| per_day_between(n, "min(timestamp)", "max(timestamp)");
     let mut out = Vec::new();
     // Version (or None for the current map) → the releases it counts.
     let mut by_version: BTreeMap<Option<i64>, Vec<usize>> = BTreeMap::new();

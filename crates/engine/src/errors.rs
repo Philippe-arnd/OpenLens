@@ -249,8 +249,7 @@ pub async fn error_groups_of(
         Origin::Server => " HAVING max(srv) = 1",
     };
     // With anonymous users, the average of the days the error came (D-322).
-    let now = chrono::Utc::now();
-    let people = |first: &str, last: &str| per_day_between("count(DISTINCT who)", now, first, last);
+    let people = |first: &str, last: &str| per_day_between("count(DISTINCT who)", first, last);
     let users = people("min(timestamp)", "max(timestamp)");
     let groups_sql = format!(
         "{base} SELECT fp, min(msg) AS sample, sum(occ) AS n, {users} AS users, \

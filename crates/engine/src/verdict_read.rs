@@ -135,7 +135,7 @@ async fn sides(
                sum(errors) AS errors, sum(tasks) AS tasks, {still} AS still \
                FROM {rows} WHERE release IS NOT NULL GROUP BY release, session_id) s \
          GROUP BY s.release ORDER BY sessions DESC LIMIT {MAX_ROWS}",
-        users = per_day_between("count(DISTINCT s.uid)", now, "min(s.t0)", "max(s.t0)"),
+        users = per_day_between("count(DISTINCT s.uid)", "min(s.t0)", "max(s.t0)"),
         still = still("last_ts", now),
         rows = sessions.rows(&f, Span::days(days))?
     );
@@ -152,7 +152,6 @@ async fn sides(
          GROUP BY g.release, g.fp ORDER BY users DESC, n DESC LIMIT {MAX_ROWS}",
         hit = per_day_between(
             "count(DISTINCT CASE WHEN is_user(g.distinct_id) THEN on_day(g.distinct_id, g.timestamp) END)",
-            now,
             "min(g.timestamp)",
             "max(g.timestamp)"
         ),

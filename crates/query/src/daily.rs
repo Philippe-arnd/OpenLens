@@ -5,9 +5,10 @@
 //! can say how many people came in a week: only how many came each day. Once
 //! a project received such an id, its numbers of people over several days are
 //! the average of their days, for everybody: a person counts once a day
-//! ([`ON_DAY`]), and the sum is divided by the days ([`PER_DAY`]). For any
-//! other project both functions are replaced by their first argument when the
-//! query is planned: its queries and its numbers stay what they were.
+//! ([`ON_DAY`]), and the sum is divided by the days ([`PER_DAY`],
+//! [`PER_DAY_BETWEEN`]). For any other project these functions are replaced
+//! by their first argument when the query is planned: its queries and its
+//! numbers stay what they were.
 
 use std::sync::Arc;
 
@@ -23,8 +24,10 @@ use openlens_event::daily_id;
 
 /// The SQL name of the key of one person on one day.
 const ON_DAY: &str = "on_day";
-/// The SQL name of the average of the days.
+/// The SQL name of the average of the days of a window.
 const PER_DAY: &str = "per_day";
+/// The SQL name of the average of the days from one time to another.
+const PER_DAY_BETWEEN: &str = "per_day_between";
 /// Seconds of a day.
 const DAY: i64 = 86_400;
 
@@ -83,6 +86,20 @@ impl Daily {
             n
         }
     }
+
+    /// [`Self::mean`] over every UTC day from the time `first` to the time
+    /// `last`, both included and in seconds since 1970: what an error or a
+    /// release was seen on, however late on the first day and early on the
+    /// last.
+    #[must_use]
+    pub fn mean_between(self, n: i64, first: i64, last: i64) -> i64 {
+        self.mean_of_days(n, first.div_euclid(DAY), last.div_euclid(DAY))
+    }
+
+    fn mean_of_days(self, n: i64, first: i64, last: i64) -> i64 {
+        let Some(start) = self.first else { return n };
+        average(n, last.saturating_sub(first.max(start)).saturating_add(1))
+    }
 }
 
 /// `n` over `days`, to the nearest, and at least 1 when `n` is.
@@ -110,6 +127,12 @@ pub(crate) fn on_day_udf(daily: Daily) -> ScalarUDF {
 /// `end` seconds ago, as [`Daily::mean`] shows them.
 pub(crate) fn per_day_udf(daily: Daily) -> ScalarUDF {
     ScalarUDF::new_from_impl(OnlyDaily::new(PER_DAY, 3, DataType::Int64, daily))
+}
+
+/// `per_day_between(n, first, last)`: `n` people counted once a day from the
+/// time `first` to the time `last`, as [`Daily::mean_between`] shows them.
+pub(crate) fn per_day_between_udf(daily: Daily) -> ScalarUDF {
+    ScalarUDF::new_from_impl(OnlyDaily::new(PER_DAY_BETWEEN, 3, DataType::Int64, daily))
 }
 
 /// A function that is its first argument, unless the project has anonymous
@@ -175,6 +198,8 @@ impl ScalarUDFImpl for OnlyDaily {
             arrays.swap_remove(0)
         } else if self.name == ON_DAY {
             Arc::new(keys(&arrays)?)
+        } else if self.name == PER_DAY_BETWEEN {
+            Arc::new(means_between(&arrays, self.daily)?)
         } else {
             Arc::new(means(&arrays, self.daily)?)
         };
@@ -225,6 +250,26 @@ fn means(args: &[ArrayRef], daily: Daily) -> Result<Int64Array> {
     Ok((0..n.len()).map(mean).collect())
 }
 
+fn means_between(args: &[ArrayRef], daily: Daily) -> Result<Int64Array> {
+    let (n, first, last) = (
+        arg(args, 0, &DataType::Int64)?,
+        arg(args, 1, &DataType::Date32)?,
+        arg(args, 2, &DataType::Date32)?,
+    );
+    let (n, first, last) = (
+        n.as_primitive::<Int64Type>(),
+        first.as_primitive::<Date32Type>(),
+        last.as_primitive::<Date32Type>(),
+    );
+    let mean = |i: usize| {
+        (n.is_valid(i) && first.is_valid(i) && last.is_valid(i)).then(|| {
+            let (first, last) = (i64::from(first.value(i)), i64::from(last.value(i)));
+            daily.mean_of_days(n.value(i), first, last)
+        })
+    };
+    Ok((0..n.len()).map(mean).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,5 +306,17 @@ mod tests {
         let each = Daily::new(None, Some(0));
         assert!(!each.on());
         assert_eq!(each.mean(42, 7 * DAY, 0), 42);
+    }
+
+    #[test]
+    fn every_day_between_two_times_counts_whole() {
+        let from = |day: i64| Daily::new(Some(day * DAY), None);
+        // Late on day 10 to early on day 12: 10 people on each of 3 days.
+        let (first, last) = (10 * DAY + DAY - 60, 12 * DAY + 60);
+        assert_eq!(from(5).mean_between(30, first, last), 10);
+        assert_eq!(from(5).mean_between(30, first, first + 30), 30, "one day");
+        // The first anonymous user came on day 11.
+        assert_eq!(from(11).mean_between(30, first, last), 15);
+        assert_eq!(Daily::default().mean_between(30, first, last), 30);
     }
 }

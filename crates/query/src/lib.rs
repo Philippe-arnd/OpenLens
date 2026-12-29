@@ -510,6 +510,7 @@ impl QueryEngine {
         ctx.register_udf(internal::is_user_udf(identity.users));
         ctx.register_udf(daily::on_day_udf(identity.daily));
         ctx.register_udf(daily::per_day_udf(identity.daily));
+        ctx.register_udf(daily::per_day_between_udf(identity.daily));
         // Registered even when empty, so a query naming it (the lifecycle's
         // linked visits, #708) reads no rows instead of failing.
         ctx.register_table("person_aliases", identity.aliases)

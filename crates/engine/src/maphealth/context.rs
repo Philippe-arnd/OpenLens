@@ -144,7 +144,6 @@ pub async fn feature_context(
          GROUP BY 1 ORDER BY u DESC, n DESC LIMIT 10",
         people = per_day_between(
             &format!("count(DISTINCT on_day(nullif(distinct_id, '{SERVER_ID}'), timestamp))"),
-            chrono::Utc::now(),
             "min(timestamp)",
             "max(timestamp)"
         ),

@@ -83,9 +83,7 @@ pub async fn breakdown(
     }
     // A release is measured over its own days, everything else over the 30.
     let average = |n: &str| match col {
-        "release" => {
-            crate::population::per_day_between(n, Utc::now(), "min(timestamp)", "max(timestamp)")
-        }
+        "release" => crate::population::per_day_between(n, "min(timestamp)", "max(timestamp)"),
         _ => crate::population::per_day(n, Span::days(30)),
     };
     let users = average(&crate::population::user_days("timestamp", ""));

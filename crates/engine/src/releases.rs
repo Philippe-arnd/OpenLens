@@ -546,8 +546,7 @@ pub async fn traffic(
         .iter()
         .map(|row| {
             let (first, last) = (float(row, "first"), float(row, "last"));
-            let ago = |t: f64| now.timestamp() - t as i64;
-            let people = |n: i64| counted.mean(n, ago(first), ago(last));
+            let people = |n: i64| counted.mean_between(n, first as i64, last as i64);
             Total {
                 environment: text(row, "environment").unwrap_or_default(),
                 release: text(row, "release").unwrap_or_default(),

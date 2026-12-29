@@ -315,8 +315,7 @@ impl SessionRows<'_> {
         let share = |x: &str| format!("CAST({} AS DOUBLE) / {}", once(x), once("sessions"));
         // With anonymous users, the average of the days the release was in
         // use (D-322).
-        let in_use =
-            |n: &str| crate::population::per_day_between(n, self.now, "min(first)", "max(last)");
+        let in_use = |n: &str| crate::population::per_day_between(n, "min(first)", "max(last)");
         let releases = format!(
             "SELECT release, CAST(min(first) AS VARCHAR) AS first_seen, min(first) AS first_at, \
              {users} AS users, {visitors} AS visitors, {sessions} AS sessions, \
@@ -396,8 +395,9 @@ pub(crate) fn feature_rows(
     feature_rows_of(src, role, rolled, now, f, days, None)
 }
 
-/// [`feature_rows`] for the people `who` only (a `SELECT distinct_id …`),
-/// filtered before grouping, on the events and the rollup alike (#748).
+/// [`feature_rows`] for the people `who` only (a `SELECT on_day(distinct_id,
+/// …) …`), filtered before grouping, on the events and the rollup alike
+/// (#748).
 pub(crate) fn feature_rows_of(
     src: &str,
     role: &str,
@@ -412,8 +412,8 @@ pub(crate) fn feature_rows_of(
         || (String::new(), String::new()),
         |w| {
             (
-                format!(" AND distinct_id IN ({w})"),
-                format!(" AND person IN ({w})"),
+                format!(" AND on_day(distinct_id, timestamp) IN ({w})"),
+                format!(" AND on_day(person, first_ts) IN ({w})"),
             )
         },
     );

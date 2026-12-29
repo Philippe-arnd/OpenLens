@@ -148,7 +148,7 @@ fn ten_days() -> Vec<Event> {
         Kind {
             came: 5,
             used: 5,
-            done: 1,
+            done: 2,
         },
         Kind {
             came: 4,
@@ -184,7 +184,7 @@ async fn several_days_are_the_average_of_the_days() {
     let (rolled, _) = rolled_copy(dir.path()).await;
     for (from, dir) in [("events", dir), ("daily tables", rolled)] {
         let host = host_on(dir, &evs).await;
-        surfaces(&host).await.are(6, 6, 2, 9);
+        surfaces(&host).await.are(6, 6, 3, 9);
 
         let (q, m, f) = (&host.query, map(), Filters::default());
         let b = board(q, "p", &f, Some((&m, 1))).await.unwrap();
