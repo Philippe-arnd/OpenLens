@@ -171,6 +171,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Changed
 - **A board opened outside UTC reads fewer events** (#1197, D-262): daily active people, features and the daily curves come from the daily rollups in every time zone, as they did in UTC. The numbers do not change. A long date range outside UTC no longer asks for confirmation once its days are rolled up.
+- **The board's anonymous traffic no longer reads the events of closed days** (#1207, D-268), nor the same events twice: it comes from the daily rollups, which now say how each session started. The numbers do not change. After the upgrade, the server completes the rollups of the days it keeps in the background, and until then those days are read as before. The first page of a session leaves the rollups with the day's events, after 400 days.
 - **An instance admin sets a project's GitHub repository** (D-254), because every project shares the GitHub token. `PUT /api/projects/{id}/tickets/target`, the MCP tool `set_ticket_target` and the form on the Tickets page now need an admin of every project. An agent asks for it instead: `request_approval` with `tickets.target`. A repository already set keeps working.
 - **A proposal made with a `read` token replaces nothing** (D-255). A `write` token may replace it, and only a `write` token can answer when a person asked for more about a next action.
 - **Many new errors at once send a few messages, not one each**: a rule on new errors tells the 5 that most people met one by one, then one message counts the others.

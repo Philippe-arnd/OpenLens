@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-265). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-268). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -55,7 +55,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-038](D-038.md) | 2026-11-26 | A daily per-person rollup, keyed by the person's id as text, features resolved when the day closes | amended by [D-148](D-148.md) |
 | [D-039](D-039.md) | 2026-11-26 | Error, acquisition and friction facts are typed columns too, with a version on every row | accepted |
 | [D-040](D-040.md) | 2026-11-27 | The board's people blocks combine `person_day` for closed days with the events for the rest | amended by [D-262](D-262.md) |
-| [D-041](D-041.md) | 2026-11-26 | A daily per-session rollup, re-assembled across midnight on reading | accepted |
+| [D-041](D-041.md) | 2026-11-26 | A daily per-session rollup, re-assembled across midnight on reading | amended by [D-268](D-268.md) |
 | [D-042](D-042.md) | 2026-11-26 | Commands live in the engine, with a registry and an access level each | accepted |
 | [D-043](D-043.md) | 2026-11-26 | A host allow-list that cannot lock out ingestion | accepted |
 | [D-044](D-044.md) | 2026-11-26 | Automatic release names from a build fingerprint, kept in a small table; stored events are not renamed | accepted |
@@ -112,7 +112,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-108](D-108.md) | 2026-11-28 | Ticket verdicts: the flag's cohorts when there is one, else a control chart of the weekly series; inside normal variation is inconclusive | amended by [D-166](D-166.md), [D-200](D-200.md) and [D-211](D-211.md) |
 | [D-109](D-109.md) | 2026-11-28 | Insight cards: Benjamini–Hochberg at a 5% false discovery rate within each card family | amended by [D-200](D-200.md), [D-218](D-218.md) and [D-253](D-253.md) |
 | [D-110](D-110.md) | 2026-11-28 | Health checks are not route stats; runtime stats every 10 minutes | accepted |
-| [D-111](D-111.md) | 2026-11-28 | Signup date, the lifecycle and the Visitors block | amended by [D-159](D-159.md), [D-250](D-250.md) |
+| [D-111](D-111.md) | 2026-11-28 | Signup date, the lifecycle and the Visitors block | amended by [D-159](D-159.md), [D-250](D-250.md), [D-268](D-268.md) |
 | [D-112](D-112.md) | 2026-11-28 | One visitor across the project's own hosts: the anonymous id in a link, own hosts are internal | accepted |
 | [D-113](D-113.md) | 2026-11-28 | Plans in the feature map: dated plan history, upgrades and downgrades, and conversion drivers, shown only for apps that declare plans | accepted |
 | [D-114](D-114.md) | 2026-11-28 | Next actions: one ranked queue of findings with a state, proposed by agents, approved by a person | amended by [D-166](D-166.md), [D-200](D-200.md), [D-211](D-211.md), [D-212](D-212.md), [D-236](D-236.md) and [D-255](D-255.md) |
@@ -244,3 +244,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-263](D-263.md) | 2026-12-29 | The home page computes only what it shows: the comparisons, the weekly cohorts, the releases table, the journeys, the funnels and the task times are computed when something asks for the whole board, then kept beside it; amends D-055, D-064, D-161 | accepted |
 | [D-264](D-264.md) | 2026-12-29 | A board that is heavy to compute rests for 4 times as long as it took, is served meanwhile and gives the time of its numbers; background work no longer keeps a board warm; an erasure empties what is kept at once; amends D-072 | accepted |
 | [D-265](D-265.md) | 2026-12-28 | OpenLens aims to hold an app of 30,000 daily active users (68 M events in 90 days) on 1 vCPU and 1 GB, with exact numbers; a weekly test measures it, and the promise at 4 M events stays until it holds; amends D-097 | accepted |
+| [D-268](D-268.md) | 2026-12-29 | `session_day` says how a session started (the stored id of its first event, its first page view), and the board's anonymous traffic reads it for closed days; each kept day is rolled up once more for that table; amends D-041, D-111 | accepted |
