@@ -236,6 +236,9 @@ pub struct Caches {
     pub(crate) handbook: Bounded<String, std::sync::Arc<openlens_engine::handbook::Read>>,
     /// The handbook reads running now, so each starts once.
     pub(crate) handbook_reading: Bounded<String, ()>,
+    /// The MCP messages being answered now, at most
+    /// [`crate::mcp_http::MAX_CALLS`].
+    pub(crate) mcp_calls: std::sync::Arc<tokio::sync::Semaphore>,
 }
 
 impl Default for Caches {
@@ -287,6 +290,7 @@ impl Default for Caches {
             ),
             handbook: Bounded::new(1_000, 60 * MIN),
             handbook_reading: Bounded::new(1_000, 30 * MIN),
+            mcp_calls: std::sync::Arc::new(tokio::sync::Semaphore::new(crate::mcp_http::MAX_CALLS)),
         }
     }
 }

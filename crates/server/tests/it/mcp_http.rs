@@ -284,3 +284,76 @@ async fn mcp_lists_the_tokens_the_api_lists_and_follows_the_owner() {
     let (s, _) = rpc(&h, "/mcp", &hers, None, init).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
 }
+
+/// The links in an answer are those of the address the client uses, not of
+/// the hop behind the proxy.
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_link_to_the_address_the_proxy_gives() {
+    let h = harness();
+    let (_, write) = h
+        .state
+        .meta
+        .create_api_token("write", None, "agent", openlens_meta::OWNER)
+        .unwrap();
+    let call = msg(
+        1,
+        "tools/call",
+        serde_json::json!({"name": "init", "arguments": {"name": "Shop"}}),
+    );
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::post("/mcp")
+                .header("authorization", format!("Bearer {write}"))
+                .header("host", "inner:8686")
+                .header("x-forwarded-host", "lens.example")
+                .header("x-forwarded-proto", "https")
+                .body(Body::from(call))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    assert_eq!(
+        result_json(&v)["guide"],
+        "https://lens.example/agents.md",
+        "{v}"
+    );
+}
+
+/// More calls at once than the blocking pool has threads: each needs a
+/// second thread to finish, and they all do.
+#[test]
+fn many_calls_at_once_are_all_answered() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(40)
+        .enable_all()
+        .build()
+        .unwrap();
+    let done = rt.block_on(async {
+        let h = harness();
+        let (_, read) = h
+            .state
+            .meta
+            .create_api_token("read", None, "agent", openlens_meta::OWNER)
+            .unwrap();
+        let call = msg(
+            1,
+            "tools/call",
+            serde_json::json!({"name": "projects", "arguments": {}}),
+        );
+        let mut calls = tokio::task::JoinSet::new();
+        for _ in 0..100 {
+            let app = router(h.state.clone());
+            let req = Request::post("/mcp")
+                .header("authorization", format!("Bearer {read}"))
+                .body(Body::from(call.clone()))
+                .unwrap();
+            calls.spawn(async move { app.oneshot(req).await.unwrap().status() });
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(60), calls.join_all()).await
+    });
+    rt.shutdown_background();
+    let done = done.expect("the calls wait for each other");
+    assert!(done.iter().all(|s| *s == StatusCode::OK), "{done:?}");
+}

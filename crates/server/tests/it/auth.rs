@@ -762,3 +762,61 @@ async fn wrong_admin_tokens_use_up_the_address_failure_budget() {
     let audit = h.state.meta.audit_log(50).unwrap();
     assert!(audit.iter().any(|e| e.3 == "auth.admin_token_failed"));
 }
+
+#[tokio::test]
+async fn wrong_tokens_on_the_pages_and_mcp_use_up_the_same_budget() {
+    let h = harness();
+    let ask = |ip: &'static str, uri: &'static str, token: &'static str| {
+        let req = if uri == "/mcp" {
+            Request::post(uri)
+        } else {
+            Request::get(uri)
+        };
+        let req = req.header("authorization", format!("Bearer {token}"));
+        let h = &h;
+        async move {
+            from(
+                h,
+                ip,
+                req,
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}",
+            )
+            .await
+        }
+    };
+    for (ip, uri, wrong) in [
+        ("198.51.100.50", "/p/default", "wrong-token"),
+        ("198.51.100.51", "/users", "wrong-token"),
+        ("198.51.100.52", "/mcp", "wrong-token"),
+        ("198.51.100.53", "/mcp", "olt_wrong"),
+    ] {
+        let mut fails = 0;
+        while ask(ip, uri, wrong).await != StatusCode::TOO_MANY_REQUESTS {
+            fails += 1;
+            assert!(fails < 1000, "wrong tokens on {uri} are never limited");
+        }
+        assert_eq!(
+            bearer_from(&h, ip, "adm_test").await,
+            StatusCode::TOO_MANY_REQUESTS,
+            "one budget with the API: {uri}"
+        );
+    }
+    // The right token on a page costs nothing.
+    let ip = "198.51.100.54";
+    for _ in 0..40 {
+        assert_eq!(ask(ip, "/users", "adm_test").await, StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn a_refused_password_attempt_is_not_audited() {
+    let h = harness();
+    let ip = "198.51.100.60";
+    while bearer_from(&h, ip, "wrong-token").await != StatusCode::TOO_MANY_REQUESTS {}
+    let req = Request::post("/login/password")
+        .header("content-type", "application/x-www-form-urlencoded");
+    let status = from(&h, ip, req, "email=x%40example.com&password=nope").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let audit = h.state.meta.audit_log(50).unwrap();
+    assert!(!audit.iter().any(|e| e.3 == "auth.password_failed"));
+}
