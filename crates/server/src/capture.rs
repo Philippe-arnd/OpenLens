@@ -230,6 +230,24 @@ pub(crate) fn client_ip(peer: &Peer, headers: &HeaderMap) -> Option<String> {
     }
 }
 
+/// Take the events of forgotten people out of `events` (#230). An error
+/// when `forgotten` cannot say: the batch is refused then, and sent again
+/// later, rather than stored.
+fn drop_forgotten(
+    events: &mut Vec<openlens_event::Event>,
+    forgotten: impl Fn(&str, &str) -> Result<bool, openlens_meta::MetaError>,
+) -> Result<(), String> {
+    let mut failed = None;
+    events.retain(|e| match forgotten(&e.project, &e.distinct_id) {
+        Ok(yes) => !yes,
+        Err(err) => {
+            failed = Some(err.to_string());
+            false
+        }
+    });
+    failed.map_or(Ok(()), Err)
+}
+
 /// Whether this client sent too many requests (checked before any parsing).
 pub(crate) fn ip_limited(state: &AppState, peer: &Peer, headers: &HeaderMap) -> bool {
     let Some(ip) = client_ip(peer, headers) else {
@@ -489,11 +507,7 @@ pub(crate) async fn capture(
     let stored = tokio::task::spawn_blocking(move || -> Result<usize, String> {
         // Forgotten people stay forgotten (#230): a metadata read, so off
         // the async workers (#676).
-        events.retain(|e| {
-            !st.meta
-                .is_forgotten(&e.project, &e.distinct_id)
-                .unwrap_or(false)
-        });
+        drop_forgotten(&mut events, |p, id| st.meta.is_forgotten(p, id))?;
         let accepted = events.len();
         Metrics::add(&m.events_accepted, accepted as u64);
         // Automatic release names from the build fingerprint (#495).
@@ -593,6 +607,27 @@ mod tests {
         // Not an address: the proxy's, so its clients share one budget.
         assert_eq!(client(&["unknown"]).as_deref(), Some("127.0.0.1"));
         assert_eq!(client(&[]), None, "direct local traffic");
+    }
+
+    /// When the store cannot say who was forgotten, the batch is refused.
+    #[test]
+    fn a_batch_is_refused_when_the_forgotten_people_cannot_be_read() {
+        let raw = |who: &str| openlens_event::RawEvent {
+            event: "note_saved".into(),
+            distinct_id: Some(who.into()),
+            ..Default::default()
+        };
+        let batch = openlens_event::CaptureBatch {
+            batch: vec![raw("ana"), raw("bo")],
+            ..Default::default()
+        };
+        let mut events = openlens_event::normalize_batch("p", batch, chrono::Utc::now())
+            .unwrap()
+            .events;
+        super::drop_forgotten(&mut events, |_, id| Ok(id == "ana")).unwrap();
+        assert_eq!(events.len(), 1);
+        let down = |_: &str, _: &str| Err(openlens_meta::MetaError::Invalid("down"));
+        assert!(super::drop_forgotten(&mut events, down).is_err());
     }
 
     #[test]

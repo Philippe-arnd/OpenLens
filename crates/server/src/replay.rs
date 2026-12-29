@@ -72,12 +72,17 @@ pub(crate) async fn ingest(
     };
     // Forgotten people stay forgotten: their recordings are dropped too
     // (#230, review of v0.3.0).
-    if state
-        .meta
-        .is_forgotten(&project.id, &chunk.distinct_id)
-        .unwrap_or(false)
-    {
-        return StatusCode::OK.into_response();
+    match state.meta.is_forgotten(&project.id, &chunk.distinct_id) {
+        Ok(false) => {}
+        Ok(true) => return StatusCode::OK.into_response(),
+        // Not known: refused, and sent again later, rather than stored.
+        Err(err) => {
+            tracing::error!(%err, "cannot read the forgotten people");
+            return error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "cannot store recording right now",
+            );
+        }
     }
     let root = state.data_dir.clone();
     let res = tokio::task::spawn_blocking(move || {
