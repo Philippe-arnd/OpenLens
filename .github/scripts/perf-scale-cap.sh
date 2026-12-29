@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # One memory cap of the `scale` job of perf.yml (#321, #460): the board of
 # the generated app, computed cold three times (each after a restart) and
-# warm, with the server's peak memory, under a cgroup v2 memory.max.
+# warm, with the server's peak memory, then every page of the project
+# (scripts/perf/pages.py), under a cgroup v2 memory.max.
 #
 # Usage: perf-scale-cap.sh CAP      CAP: 1G, 512M... or nocap
 # Env:   EVENTS, PROFILE; GEN, the generated dir (data/, map.yaml,
 #        gen.json), which is never written to: the server runs on a copy;
 #        BIN, the dir of the perf binaries; GEN_SECONDS (empty when the
 #        data came from the cache) and CACHED (true or false).
-# Writes out/CAP/: scale.json, diag.txt, queries.txt, server.log.
+# Writes out/CAP/: scale.json, diag.txt, queries.txt, server.log, and
+# server-pages.log, the log of the server that the pages were read from.
 set -euo pipefail
 CAP="$1"
+PERF="$PWD/scripts/perf"
 MEMORY=""
 [ "$CAP" != nocap ] && MEMORY="$CAP"
 CG=/sys/fs/cgroup/openlens
@@ -31,6 +34,7 @@ if [ -n "$MEMORY" ]; then
   echo 0 | sudo tee "$CG/memory.swap.max" > /dev/null || true
 fi
 PID=""
+LOG=server.log
 trap 'if [ -n "$PID" ]; then kill "$PID" 2> /dev/null || true; fi' EXIT
 start() {
   # Each query with its time (the query layer logs it at debug), so a slow
@@ -39,7 +43,7 @@ start() {
     # $BASHPID read before the pipe: inside it, it names the pipe's own subshell.
     if [ -n "$MEMORY" ]; then self=$BASHPID; echo "$self" | sudo tee "$CG/cgroup.procs" > /dev/null; fi
     exec env RUST_LOG=info,openlens_query=debug OPENLENS_DATA_DIR="$D" OPENLENS_ADDR=127.0.0.1:18741 OPENLENS_ADMIN_TOKEN=perf_admin_token_of_at_least_32_chars "$BIN/openlens"
-  ) >> server.log 2>&1 &
+  ) >> "$LOG" 2>&1 &
   PID=$!
   for _ in $(seq 120); do curl -sf 127.0.0.1:18741/healthz > /dev/null && break; sleep 1; done
 }
@@ -100,27 +104,34 @@ role=$(curl -s -o /dev/null -w '%{time_total}' -H "cookie: $C" "127.0.0.1:18741/
 concurrent_max=$(sort -n concurrent.txt | tail -1)
 disk=$(du -sm "$D" | cut -f1)
 kill "$PID"; wait "$PID" || true; PID=""
-rm -rf "$D"
 printf '%s\n' "${runs[@]}" > runs.jsonl
 python3 - "${GEN_SECONDS:-}" "$role" "$disk" "$concurrent_max" "$MEMORY" "$PROFILE" "$CACHED" "${idles[*]}" "$GEN/gen.json" <<'PY' > scale.json
-import json, sys
+import json, re, sys
 gen, role, disk, conc, mem, profile, cached, idles, gen_json = sys.argv[1:]
 runs = [json.loads(l) for l in open("runs.jsonl") if l.strip()]
 g = json.load(open(gen_json))
 board_ms = []
+# The default board that each of the three starts computed ahead (#1183).
+default_ms, starting = [], False
 for line in open("server.log", errors="replace"):
-    if "board computed" in line:
-        import re
-        m = re.search(r"ms=(\d+)", re.sub(r"\x1b\[[0-9;]*m", "", line))
-        if m:
-            board_ms.append(int(m.group(1)))
+    line = re.sub(r"\x1b\[[0-9;]*m", "", line)
+    if "openlens listening" in line:
+        starting = True
+    m = re.search(r"board computed .*?ms=(\d+)", line)
+    if m:
+        board_ms.append(int(m.group(1)))
+        if starting and "role: None" in line and "window: Rolling" in line:
+            default_ms.append(int(m.group(1)))
+            starting = False
 # bench-gen also writes the rollups of closed days (D-046): report that
 # time apart, so generation times stay comparable. From the cache, both
 # are those of the run that generated the data, in "generator".
 rolled = float(g.get("rollup_seconds") or 0)
 cached = cached == "true"
+cpu = re.search(r"^model name\s*:\s*(.+)$", open("/proc/cpuinfo").read(), re.M)
 print(json.dumps({
     "generator": g, "profile": profile or "default",
+    "processor": cpu.group(1) if cpu else None,
     "memory_cap": mem or None,
     "generate_seconds": None if cached or not gen else int(gen),
     "cached": cached,
@@ -131,6 +142,7 @@ print(json.dumps({
     # default board may be computed ahead after start, so the page's
     # "cold" time can be a cache hit; these are the real compute times.
     "board_compute_ms": board_ms,
+    "default_board_ms": default_ms,
     "board_compute_ms_p50": sorted(board_ms)[len(board_ms) // 2] if board_ms else None,
     "board_compute_ms_max": max(board_ms) if board_ms else None,
     "peak_rss_mb_max": max((r["peak_rss_mb"] for r in runs), default=None),
@@ -153,3 +165,18 @@ print(f"| {p50 if p50 is not None else '?'} / {mx if mx is not None else '?'} ms
 PY2
 { echo "## Board at scale: $EVENTS events, cap ${MEMORY:-none}"; echo; cat headline.md; echo; echo '```json'; cat scale.json; echo '```'; echo '```'; cat diag.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 rm -f headline.md
+# Every page of the project, cold then warm (#1183). Last, on a server of its
+# own: the figures above stay those of the board, and are written already.
+LOG=server-pages.log
+start
+idle
+python3 "$PERF/pages.py" 18741 "$PID" pages.json >> "$GITHUB_STEP_SUMMARY"
+python3 - <<'PY3'
+import json
+d = json.load(open("scale.json"))
+d["pages"] = json.load(open("pages.json"))
+json.dump(d, open("scale.json", "w"), indent=2)
+PY3
+rm -f pages.json
+kill "$PID" || true; wait "$PID" || true; PID=""
+rm -rf "$D"

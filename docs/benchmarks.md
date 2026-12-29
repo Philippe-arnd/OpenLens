@@ -20,16 +20,18 @@ Numbers to keep OpenLens honest about "lean". Re-run them when ingestion, storag
 
 ## Footprint targets (D-097)
 
-What one small server promises for **4 M events in 90 days**, with no setting, measured every night by `perf.yml` (the `scale` job runs 4 M events, realistic profile, under a 1 GiB cap):
+What one small server promises for **4 M events in 90 days**, with no setting. `perf.yml` measures it every night: the `scale` job runs 4 M events, realistic profile, under a 1 GiB cap. A **promise** is what you can count on. An **alarm** is a level of our own, tighter than the promise: no good night has crossed it, so the nightly fails when two runs in a row do (D-317).
 
-| Target | Limit |
-| --- | --- |
-| Peak memory | ≤ 900 MB (the query pool is 45 % of the limit, at most 768 MiB on any host) |
-| Board opened | ≤ 1 s (the default board is computed ahead, D-072) |
-| Board computed | ≤ 8 s (D-156) |
-| One filtered board | ≤ 3 s |
-| Capture p99 while boards are read | ≤ 50 ms |
-| Capacity | ≥ 20,000 events/s |
+| Target | Promise | Alarm |
+| --- | --- | --- |
+| Peak memory | ≤ 900 MB (the query pool is 45 % of the limit, at most 768 MiB on any host) | > 650 MB |
+| Board opened | ≤ 1 s (the default board is computed ahead, D-072) | none |
+| Board computed | ≤ 8 s (D-156) | > 7 s, the median of the default board after three starts |
+| Capture p99 while boards are read | ≤ 50 ms | > 50 ms |
+| Capacity | ≥ 20,000 events/s | < 60,000 events/s on a 4-vCPU runner |
+| Failed requests | none | one, at once |
+
+**One filtered board** is a goal, not a promise: ≤ 3 s. It took 3.4 s on the median night of December 2026, and met the goal on 8 nights of 24. The nightly shows it, and warns when it takes longer than the default board of the same run.
 
 Since D-072 the page's "cold" load is a cache hit (about 1 ms): what costs is computing the board, which the `scale` summary reports first (`board_compute_ms`). Since D-263 that is what the home page shows; the rest of the board is computed on demand, and the log times it apart (`board parts computed`). Measured on 2026-11-26 under 1 GiB ([run 45855092155](https://github.com/Philippe-arnd/OpenLens/actions/runs/45855092155)):
 
@@ -242,7 +244,20 @@ Measured on 2026-11-24 (perf build, `ubuntu-latest`, 4 vCPU and not pinned, so o
 
 At this size the 90-day window was 16 times the snapshot cap of the time (4 M rows), so every board query read the Parquet files: this was the slow path, not the snapshot (D-023). The snapshot is gone since D-051, and these numbers predate the rollups; the `scale` job measures them again.
 
-**Every night** (#314): `perf.yml` runs the perf build on demo data, one minute of ingestion and one minute with `--with-board`, and keeps the JSON as an artifact. `scripts/perf/compare.py` checks it two ways. **Targets** are fixed: at least 20,000 events/s, capture p99 under 50 ms while boards are read, no failed request. A failed request fails the run at once; a timing target fails it only when the previous run on `main` missed it too, since one noisy night on a shared runner is not a regression (#896). **Trend** is the change against the average of the last 7 runs on `main`, failed or not, so the average follows the code instead of freezing on the last green nights (#578); a metric more than 20 % worse comments on one issue without failing. The same night runs the `scale` job at 4 M events (realistic profile, 1 GiB cap); its summary leads with the board's real compute time (the page's cold time is a cache hit since D-072) and the peak memory. `scripts/perf/scale_targets.py` compares that run with the footprint targets above and warns on a miss, without failing yet (#748).
+**Every night** (#314, #1183): `perf.yml` compares `main` with the last stable release. Hosted runners do not all have the same processor: one commit read 99,000 events/s on one night and 170,000 on another. So both run on the same machine, in the same perf build, one at a time: release, `main`, release, `main`, release, `main`. Each of the six turns starts on a fresh copy of the demo data, and has 20 s of ingestion, then 20 s with `--with-board`. A value is the median of three turns. The same night runs the `scale` job at 4 M events (realistic profile, 1 GiB cap), which then loads every page of the project twice.
+
+`scripts/perf/nightly_report.py` writes the summary of the run:
+
+| Part | What it does |
+| --- | --- |
+| **Alarms** | The levels of [Footprint targets](#footprint-targets-d-097). A failed request, or a value that is missing, fails the run at once. The others fail it when the run before on `main` missed the same level: one night alone says as much about the machine as about the code (#896). An alarm opens one issue, or comments on the open one |
+| **Beside the last release** | The two medians and their difference. It warns when `main` takes in 10 % fewer events, or serves 15 % fewer pages. It never fails (D-318) |
+| **The last runs on main** | One line per run, with its processor. Nothing is concluded from one night to another |
+| **The ten slowest pages** | Of the project at 4 M events, one cold and one warm load each. No level is set |
+
+`perf.json` keeps every turn, the two p99.9 included, and the model of the processor. Its `series` changes when the load or the method does, and two series are not compared. Series 2 started on 2026-12-29: one event in 25 of the load is an `$error`, so the masking of secrets is timed too.
+
+**How much the machine alone changes:** `gh workflow run perf.yml --ref main -f same_binary=true` runs `main` on both sides. The levels of 10 % and 15 % come from the spread between nights on the same kind of runner. Seven such runs confirm or correct them, and the summary keeps the count.
 
 **Every week** (#1194): `perf.yml` looks for the largest app one small server holds (#1193): not how many events a second it takes in, but how large an app it serves all day, boards included. Each size (17, 34 and 68 M events over 90 days, `persona` profile) has its own job, with the server alone in a cgroup of **1 vCPU and 1 GB** (`cpu.max` and `memory.max`, as a container limit). `scripts/perf/small_server.py` takes it through a server's day:
 
@@ -252,7 +267,7 @@ At this size the 90-day window was 16 times the snapshot cap of the time (4 M ro
 
 A server that dies is started again for the next step, as a container is, and the summary says when it died.
 
-The summary starts with one line, the largest size held: it meets every target of #1193, and so does every smaller size. Then come each size beside its targets, and the bytes on disk per event and per column (`cargo xtask disk-use DATA_DIR`, which reads the Parquet footers and counts apart the copy an upgrade keeps). It warns and never fails on a missed target. Read it over several weeks, never on one run: the runners are shared.
+The summary starts with one line, the largest size held: it meets every target of #1193, and so does every smaller size. Then come each size beside its targets, the bytes of each daily table, and the bytes on disk per event and per column (`cargo xtask disk-use DATA_DIR`, which reads the Parquet footers and counts apart the copy an upgrade keeps). It warns and never fails on a missed target. Read it over several weeks, never on one run: the runners are shared.
 
 | Number | How it is measured |
 | --- | --- |
@@ -263,4 +278,4 @@ The summary starts with one line, the largest size held: it meets every target o
 
 By hand, on any branch: `gh workflow run perf.yml --ref BRANCH -f small_server=68000000` (one size, or several separated by commas), which runs nothing of the nightly. `-f steady_minutes=2` is only for checking the test itself.
 
-**Ingestion while the dashboard is read** (#344): add `--with-board PROJECT` to compute that project's board in a loop on two more connections. Give it a session in `OPENLENS_BENCH_COOKIE` (for example `ol_session=…`, from the `set-cookie` of `curl -i -XPOST $URL/login -d token=$TOKEN`). The JSON gains a `board` entry (pages computed, p50 and max), and the bench warns when the capture p99 goes above 50 ms. Delete the data dir and the `perf` build afterwards: see the disk rule in `docs/development.md`.
+**Ingestion while the dashboard is read** (#344): add `--with-board PROJECT` to compute that project's board in a loop on two more connections. Give it a session in `OPENLENS_BENCH_COOKIE` (for example `ol_session=…`, from the `set-cookie` of `curl -i -XPOST $URL/login -d token=$TOKEN`). The JSON gains a `board` entry (pages computed, p50 and max in microseconds), and the bench warns when the capture p99 goes above 50 ms. Delete the data dir and the `perf` build afterwards: see the disk rule in `docs/development.md`.
