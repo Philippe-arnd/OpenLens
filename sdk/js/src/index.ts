@@ -110,6 +110,8 @@ let consent: Config["consent"];
 /** The last `identify` whose event has not left, for a visitor who accepts
  * later: in memory only. */
 let who: [string, Dimensions] | undefined;
+/** Stopped by a no in another tab: a yes there starts this one again. */
+let paused = false;
 let timer: ReturnType<typeof setInterval> | undefined;
 let lastPath = "";
 let activeFlags: string[] = [];
@@ -554,6 +556,7 @@ export function reset(): void {
  * kept in the browser. */
 export function setConsent(granted: boolean): void {
   const before = consent;
+  paused = false;
   if (cfg && refuses()) granted = false;
   consent = granted ? "granted" : "denied";
   if (!cfg) return;
@@ -570,6 +573,15 @@ export function setConsent(granted: boolean): void {
     flush();
   }
   // The recorder stops and empties its buffer (#327), or starts afresh.
+  wake();
+}
+
+/** The visitor said no in another tab, which emptied the browser: nothing
+ * is captured, sent or written back here either, until a yes. */
+function pause(): void {
+  if (consent !== "granted") return;
+  consent = "denied";
+  paused = true;
   wake();
 }
 
@@ -773,6 +785,8 @@ function autocapture(): void {
   // Back/forward cache: the page is shown again without loading.
   addEventListener("pageshow", (e) => {
     if (e.persisted) {
+      // A no since then was not heard here.
+      if (deviceStore() && !kept("")) pause();
       lastPath = "";
       pageview();
     }
@@ -1081,6 +1095,13 @@ function start(): void {
     addEventListener("visibilitychange", () => (gone() ? flush(true) : unloadBudget.reset()));
     addEventListener("pagehide", () => flush(true));
     addEventListener("pageshow", () => unloadBudget.reset());
+    // Only a no removes the state: a logout stores another one, and an app
+    // that clears the whole storage names no key.
+    addEventListener("storage", (e) => {
+      if (e.key !== storageKey()) return;
+      if (!e.newValue) pause();
+      else if (paused) setConsent(true);
+    });
   } else if (auto && sawPage) pageview();
   if (consent !== "granted") return;
   loadFlags();

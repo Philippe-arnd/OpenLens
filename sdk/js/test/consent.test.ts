@@ -176,6 +176,61 @@ test("a survey answered before a no is not asked again after the yes", async () 
   p.sdk.shutdown();
 });
 
+test("a no in one tab stops the others, and a yes there starts them again", async () => {
+  const KEY = "openlens_pk_t";
+  const a = await open();
+  a.sdk.init(CONFIG);
+  const b = await open({ kept: a.kept });
+  b.sdk.init(AUTO);
+  const [view] = await b.events("$pageview");
+  // Neither a cleared storage nor a logout is a no.
+  b.fire("storage", undefined, { key: null, newValue: null });
+  b.fire("storage", undefined, { key: KEY, newValue: b.kept[KEY] });
+  b.sdk.track("before");
+  assert.equal((await b.events("before")).length, 1);
+
+  a.sdk.setConsent(false);
+  b.fire("storage", undefined, { key: KEY, newValue: null });
+  const sent = b.requests.length;
+  b.sdk.track("refused");
+  b.sdk.identify("user-1");
+  b.fire("pagehide");
+  await settled();
+  assert.deepEqual(Object.keys(b.kept), [], "nothing is written back");
+  assert.equal(b.requests.length, sent);
+
+  a.sdk.setConsent(true);
+  b.fire("storage", undefined, { key: KEY, newValue: b.kept[KEY] });
+  b.sdk.track("again");
+  const [again] = await b.events("again");
+  assert.equal(again?.distinct_id, "user-1");
+  assert.equal(again?.session_id, view?.session_id);
+  assert.deepEqual(await b.events("refused"), []);
+  assert.equal((await b.events("$pageview")).length, 1, "the page was not opened again");
+
+  // A no given in this tab waits for a yes given in this tab.
+  b.sdk.setConsent(false);
+  b.fire("storage", undefined, { key: KEY, newValue: "{}" });
+  b.sdk.track("still_refused");
+  assert.deepEqual(await b.events("still_refused"), []);
+  a.sdk.shutdown();
+  b.sdk.shutdown();
+});
+
+test("a page shown again by the back button heard no answer meanwhile", async () => {
+  const p = await open();
+  p.sdk.init(AUTO);
+  await p.events();
+  // The next page of the same tab said no, which emptied the browser.
+  delete p.kept.openlens_pk_t;
+  p.fire("pageshow", undefined, { persisted: true });
+  p.sdk.track("back");
+  assert.deepEqual(await p.events("back"), []);
+  assert.equal((await p.events("$pageview")).length, 1);
+  assert.equal(p.kept.openlens_pk_t, undefined);
+  p.sdk.shutdown();
+});
+
 test("the recorder hears both answers", async () => {
   const p = await open();
   p.sdk.init({ ...CONFIG, replay: true });
