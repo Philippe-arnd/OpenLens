@@ -10,8 +10,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 NIXPKGS=(
-  b6018f87da91d19d0ab4cf979885689b469cdd41 # nixos-25.11, 2026-12-29
-  c0e0185d28c3e3e945c9a937dc59cc1f7ea5c684 # nixos-26.11, 2026-12-29
+  b6018f87da91d19d0ab4cf979885689b469cdd41 # nixos-25.11, its last commit (2026-06-30)
+  c0e0185d28c3e3e945c9a937dc59cc1f7ea5c684 # nixos-26.11 (2026-12-28)
 )
 needs=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
 
