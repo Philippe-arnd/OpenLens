@@ -854,21 +854,28 @@ function autocapture(): void {
   if (origFetch) {
     const f = origFetch;
     window.fetch = function (input: RequestInfo | URL, init?: RequestInit) {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      const method = init?.method || (input instanceof Request ? input.method : "GET");
+      let url = "";
+      let method = "GET";
       let trace: string | undefined;
-      if (!own(url) && traced(url)) {
-        try {
-          const h = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+      let ours = true;
+      try {
+        // A request, of this page or of a frame, else an address, as the
+        // browser reads it.
+        const r = input as Partial<Request>;
+        url = r.url || String(input);
+        method = (init && init.method) || r.method || method;
+        ours = own(url);
+        if (!ours && traced(url)) {
+          const h = new Headers((init && init.headers) || r.headers);
           trace = linkHeaders((k) => h.get(k), (k, v) => h.set(k, v));
           init = { ...init, headers: h };
-        } catch {
-          // leave the request as the app wrote it
         }
+      } catch {
+        // leave the request as the app wrote it
       }
       const start = at();
       const p = f.call(window, input, init);
-      if (!own(url)) {
+      if (!ours) {
         p.then(
           (r) => r.status >= 500 && failed(method, url, r.status, trace, start),
           (e) => failed(method, url, 0, trace, start, e),
@@ -877,6 +884,9 @@ function autocapture(): void {
       return p;
     } as typeof fetch;
   }
+  // An object can be opened again for each request: it is heard once, for
+  // the request it was last opened for.
+  const ends = new WeakMap<XMLHttpRequest, (err: unknown) => void>();
   const open = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) {
     const u = String(url);
@@ -892,10 +902,17 @@ function autocapture(): void {
         }
       }
       const start = at();
-      let aborted: unknown;
-      this.addEventListener("abort", () => (aborted = { name: "AbortError" }));
-      this.addEventListener("loadend", () => {
-        if (this.status >= 500 || this.status === 0) failed(method, u, this.status, trace, start, aborted);
+      if (!ends.has(this)) {
+        let err: unknown;
+        this.addEventListener("abort", () => (err = { name: "AbortError" }));
+        this.addEventListener("loadend", () => {
+          ends.get(this)!(err);
+          err = undefined;
+        });
+      }
+      ends.set(this, (err) => {
+        // Opened again by the app's own `load` handler: it has no status yet.
+        if (this.readyState > 3 && (this.status >= 500 || !this.status)) failed(method, u, this.status, trace, start, err);
       });
     }
     return r;
