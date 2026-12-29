@@ -584,6 +584,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Merging the files of a day takes a bounded memory whatever the size of its events** (#1227). It waited for 64,000 events before it wrote them, which is 4 GB when each has 64 kB of properties. It now also writes after 64 MB.
 
 ### Security
+- **Every server SDK reads the subscription token as it reads the erase token**: without the spaces or the line break around it, and a token that no HTTP header can carry is refused before anything is sent. The message says which option is wrong, never its value. In the Node and Go SDKs, the client object no longer holds the token where printing it shows it: `client.token` is gone from Node.
+- **An erasure reads the person's id as an event does**, without the spaces around it, and a recording is kept under that same id. A recording whose id is empty or over 200 bytes is refused, as such an event already was.
+- **A copy of the metadata leaves out what lasts for one day.** After a backup is put back, a visitor measured without an id counts as a new one for the rest of that day.
 - **Ask's SQL without person-level detail checks every part of a query** (D-292): people and sessions can only be counted, functions give numbers or times, and a `FILTER` that keeps 1 to 4 people leaves its row out. An error no longer quotes the value of a row.
 - **Replays mask every attribute they do not know** (D-289): any attribute that is not in the list of the decision is masked unless it holds one short word. Text written directly in a web component's shadow root is masked when it changes too, and a part marked `data-openlens-block` or `data-openlens-mask` stays so inside its shadow roots.
 - **Error texts of the server SDKs no longer name the user**: they give the path and the status, never the query.
