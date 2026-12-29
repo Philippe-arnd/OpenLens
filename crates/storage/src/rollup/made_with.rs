@@ -127,7 +127,7 @@ mod tests {
 
     use arrow::array::{ArrayRef, Int64Array, StringArray, new_null_array};
 
-    use super::super::{empty, erase, forget_starts, generation, schema_of, write};
+    use super::super::{empty, erase, erasures, forget_starts, schema_of, write};
     use super::*;
     use crate::write_parquet_as;
 

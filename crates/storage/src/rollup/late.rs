@@ -87,7 +87,7 @@ pub fn forget_for_import(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{empty, generation, lacking, mark, outdated, write};
+    use super::super::{empty, erasures, lacking, mark, outdated, write};
     use super::*;
 
     /// The last closed day is then 18 March 2026.
