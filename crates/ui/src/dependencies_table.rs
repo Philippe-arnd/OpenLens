@@ -21,6 +21,8 @@ pub struct ErrorsBackend<'a> {
     pub dependencies: Option<&'a Dependencies>,
     /// The browser's failed requests, the interrupted ones apart (#971).
     pub failed: Option<&'a openlens_engine::FailedRequests>,
+    /// What could not be read, in words: the page says it.
+    pub unread: &'a [&'a str],
 }
 
 fn row(x: &Dependency, previous: Option<&str>) -> Markup {

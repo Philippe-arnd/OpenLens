@@ -412,3 +412,24 @@ async fn a_timeline_without_its_releases_says_so() {
     );
     assert!(page.contains("New prices"), "{page}");
 }
+
+/// What is beside the errors and cannot be read is named on their page.
+#[tokio::test]
+async fn the_errors_page_names_what_it_could_not_read() {
+    let mut h = harness();
+    let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let html = async |h: &Harness| {
+        let r = get(h, "/p/default/errors", Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        body_text(r).await
+    };
+    assert!(!html(&h).await.contains("Could not be read now"));
+    let broken = ["event = '$request_failed') x", " AS host, sum("];
+    h.state.query = h.state.query.failing_for_tests(&broken);
+    let page = html(&h).await;
+    let said = "Could not be read now: failed requests, dependencies.";
+    assert!(page.contains(said), "{page}");
+}

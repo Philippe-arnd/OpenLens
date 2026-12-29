@@ -701,6 +701,24 @@ async fn errors_content(
         ),
         openlens_engine::failed_requests(&state.query, &p.id, &src, &f)
     );
+    // The errors still show without what is beside them, and the page says it.
+    let mut unread = Vec::new();
+    for (what, err) in [
+        (
+            "failed requests",
+            failed.as_ref().err().map(ToString::to_string),
+        ),
+        (
+            "server routes",
+            routes.as_ref().err().map(ToString::to_string),
+        ),
+        ("dependencies", deps.as_ref().err().map(ToString::to_string)),
+    ] {
+        if let Some(err) = err {
+            tracing::warn!(project = %p.id, %err, "{what} not read");
+            unread.push(what);
+        }
+    }
     match (b, groups) {
         (Ok(mut b), Ok(mut g)) => {
             crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
@@ -719,6 +737,7 @@ async fn errors_content(
                         routes: routes.ok().as_ref(),
                         dependencies: deps.ok().as_ref(),
                         failed: failed.ok().as_ref(),
+                        unread: &unread,
                     },
                 ),
             )

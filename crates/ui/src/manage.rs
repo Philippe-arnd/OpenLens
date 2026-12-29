@@ -597,6 +597,9 @@ pub fn errors(
                 }
                 .render())
             }
+            @if !backend.unread.is_empty() {
+                p.alert role="alert" { "Could not be read now: " (backend.unread.join(", ")) "." }
+            }
             @if let Some(r) = backend.failed.filter(|r| origin != Origin::Server && r.failed + r.interrupted > 0) {
                 (failed_requests(r, &f.tz))
             }
