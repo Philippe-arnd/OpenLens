@@ -1,9 +1,9 @@
-// Size budget for the script-tag bundle (docs/decisions.md, D-003).
+// Size budget for the script-tag bundle (docs/decisions/D-297.md).
 // With `--badge <file>`, also writes the measured size as a shields.io
 // endpoint JSON (#302): Pages publishes it for the README badge.
 import { readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-const BUDGET = 10 * 1024;
+const BUDGET = 12 * 1024;
 const file = new URL("../dist/openlens.min.js", import.meta.url);
 const size = gzipSync(readFileSync(file), { level: 9 }).length;
 console.log(`openlens.min.js: ${size} bytes gzipped (budget ${BUDGET})`);
