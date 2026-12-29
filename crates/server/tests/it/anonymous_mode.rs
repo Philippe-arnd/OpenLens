@@ -357,7 +357,9 @@ async fn every_answer_with_numbers_of_people_says_whom_they_count() {
         if !ok {
             continue;
         }
-        if v["population"] == said {
+        // The digest comes with its text, and says it beside its numbers.
+        let numbers = if rest == "digest" { &v[rest] } else { &v };
+        if numbers["population"] == said {
             with.push(rest);
         } else {
             without.push(rest);
