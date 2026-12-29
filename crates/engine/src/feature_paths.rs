@@ -26,6 +26,10 @@ pub struct RoleMatrix {
     pub roles: Vec<RoleUsers>,
     /// (role, feature, users).
     pub cells: Vec<(String, String, i64)>,
+    /// (role, feature, share): of the role's users, those who used the
+    /// feature, 0 to 1. Made from the days when people are counted by the
+    /// day, never from the rounded averages (D-322).
+    pub shares: Vec<(String, String, f64)>,
     /// Raw role values the map does not name, with their users.
     pub gaps: Vec<(String, i64)>,
 }
@@ -154,16 +158,21 @@ pub async fn role_matrix(
     let month = Span::days(30);
     let roles_sql = crate::board::roles_sql(&format!("{rows} WHERE {USER}"), month);
     let cells_sql = format!(
-        "SELECT role, feature, {users} AS users FROM {rows} \
+        "SELECT role, feature, {users} AS users, {days} AS days FROM {rows} \
          WHERE role IS NOT NULL AND feature IS NOT NULL AND {USER} GROUP BY role, feature",
         users = crate::population::people_over("day", month),
+        days = crate::population::people_days("day"),
     );
     let (roles, cells) =
         futures::try_join!(q.sql(project, &roles_sql), q.sql(project, &cells_sql))?;
     let mut out = RoleMatrix::default();
+    let mut role_days = std::collections::HashMap::new();
     for r in &roles.rows {
         let role = text(r, "role");
         let users = int(r, "users");
+        if let Some(role) = &role {
+            role_days.insert(role.clone(), int(r, "days"));
+        }
         match role.as_deref().and_then(|v| v.strip_prefix("unmatched:")) {
             Some(raw) => out.gaps.push((raw.to_owned(), users)),
             None => out.roles.push(RoleUsers { role, users }),
@@ -173,6 +182,16 @@ pub async fn role_matrix(
         .rows
         .iter()
         .filter_map(|r| Some((text(r, "role")?, text(r, "feature")?, int(r, "users"))))
+        .collect();
+    out.shares = cells
+        .rows
+        .iter()
+        .filter_map(|r| {
+            let (role, feature) = (text(r, "role")?, text(r, "feature")?);
+            let of = role_days.get(&role).copied().filter(|n| *n > 0)?;
+            let share = (int(r, "days") as f64 / of as f64).min(1.0);
+            Some((role, feature, share))
+        })
         .collect();
     Ok(out)
 }

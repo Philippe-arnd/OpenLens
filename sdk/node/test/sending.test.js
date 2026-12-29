@@ -359,3 +359,51 @@ test("the error of a wrong host does not quote the user", async () => {
   assert.ok(!/user-42|acme/.test(`${errors[0].message} ${errors[0].cause?.input} ${errors[0].input}`));
   await ol.shutdown();
 });
+
+test("an async function of the app that fails does not end the process", async () => {
+  const code = `import { OpenLens } from ${JSON.stringify(new URL("../src/index.js", import.meta.url).href)};
+    import { EventEmitter } from "node:events";
+    const late = async () => { throw new Error("app"); };
+    const sent = [];
+    const fetch = async (_url, init) => { sent.push(...JSON.parse(init.body).batch); return new Response("{}", { status: sent.length > 9 ? 200 : 500 }); };
+    const ol = new OpenLens({ host: "http://x", key: "k", fetch, onError: late });
+    const res = Object.assign(new EventEmitter(), { statusCode: 200, headersSent: true, getHeader: () => "text/html" });
+    const req = { method: "GET", url: "/a", headers: {} };
+    ol.express({ user: late, label: late, route: late })(req, res, () => {});
+    res.emit("finish");
+    ol.expressErrors()(new Error("boom"), req, res, () => {});
+    await ol.flush();
+    await new Promise((go) => setTimeout(go, 20));
+    const [error] = sent.filter((e) => e.event === "$error");
+    console.log(error.distinct_id);
+    process.exit(0);`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
+  let out = "", err = "";
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (err += d));
+  assert.equal(await new Promise((done) => child.on("close", done)), 0, err);
+  assert.equal(out.trim(), "$server");
+});
+
+test("null in place of what is optional is as nothing given", async () => {
+  const urls = [];
+  const { ol, requests, errors } = client(() => 200, {
+    fetch: async (url, init) => {
+      urls.push(url);
+      if (init.body) requests.push(JSON.parse(init.body).batch);
+      return new Response('{"accepted":1,"flags":["f"]}');
+    },
+  });
+  ol.capture("u1", "a", null);
+  ol.identify("u1", null);
+  ol.aiOutcome("u1", "chat", "kept", null);
+  ol.captureException(new Error("x"), null);
+  assert.equal(await ol.isEnabled("f", "u1", null), true);
+  assert.equal(await ol.checkIn("job", null), true);
+  // No name: refused by the server, and never a job called "undefined".
+  await ol.checkIn(undefined);
+  await ol.flush();
+  assert.deepEqual(names(requests[0]), ["a", "$identify", "$ai_outcome", "$error"]);
+  assert.deepEqual(urls.filter((u) => u.includes("check-in")), ["http://x/check-in/job", "http://x/check-in/"]);
+  assert.deepEqual(errors, []);
+});

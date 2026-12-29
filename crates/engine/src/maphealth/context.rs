@@ -92,6 +92,9 @@ pub struct FeatureFlag {
     pub flag: String,
     /// Users of the feature with it on.
     pub users: i64,
+    /// Their share of the users of the feature, 0 to 1, made from the days
+    /// when people are counted by the day; none without a user.
+    pub share: Option<f64>,
     /// Of whom reached the success event.
     pub success_users: i64,
     /// Their share, 0 to 1, made from the days when people are counted by
@@ -176,9 +179,11 @@ pub async fn feature_context(
         q.sql(project, &flags)
     );
     let area = def.as_ref().and_then(|d| d.area.clone());
+    let own = health.features.iter().find(|x| x.key == key).cloned();
+    let user_days = own.as_ref().map_or(0, |h| h.user_days);
     Ok(Some(FeatureContext {
         app_outcomes: crate::outcomes::of_feature(m, &key),
-        health: health.features.iter().find(|x| x.key == key).cloned(),
+        health: own,
         findings: health
             .findings
             .iter()
@@ -257,6 +262,8 @@ pub async fn feature_context(
                 Some(FeatureFlag {
                     flag: text(x, "flag")?,
                     users: int(x, "u"),
+                    share: (user_days > 0)
+                        .then(|| (int(x, "used") as f64 / user_days as f64).min(1.0)),
                     success_users: int(x, "s"),
                     success_rate: succ.as_ref().and_then(|_| rate(x)),
                 })

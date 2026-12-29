@@ -94,10 +94,10 @@ An app can measure everybody anonymously and in detail only the people who choos
 - **On a share link**, while fewer than 3 people share detailed usage, or when their number cannot be read, the numbers that come from them alone are left out, and the note says so. The team still sees them.
 - **From when to when:** from the first event of somebody signed in and anonymous, robots left out, until the last 16 weeks hold none (D-323). OpenLens looks every hour, then each person counts once again over several days. After a trial, an admin does not have to wait: find the ids with `SELECT DISTINCT distinct_id FROM events WHERE distinct_id LIKE 'cku_%'`, and erase each one (`DELETE /api/projects/{project}/people/{id}/forget`).
 - **Who is not a user:** a visitor who is not signed in, and an anonymous member of your team, whose browser does not say that they are signed in. Someone who signs in during the day counts once, as a user.
-- **Days are UTC days**, for every reader. *Active users today* is the fuller of today and yesterday.
+- **Days are UTC days**, for every reader. *Active users today* is the fuller of today and yesterday, and an alert rule on people over 24 hours counts the same way.
 - **A funnel, a path to a success and an experiment** follow someone for one day.
 - **Not known for anonymous people:** role, account, plan, recordings, and everything in the third row. People behind one address with the same browser count as one, so an office is counted low.
-- **`evidence_compare` and `evidence_budget`** take an anonymous person as another one each day: `people` is higher than the people behind it, and a range can be a little too narrow.
+- **`evidence_compare`, `evidence_budget` and `measure_ticket`** take an anonymous person as another one each day: `people` is higher than the people behind it, and a range can be a little too narrow. Their `note` says so.
 - **When the first one arrives**, visitors stop being users if nobody was ever identified, and WAU, MAU, reach and the users of a release fall once, since they become numbers of a day.
 
 ## Performance

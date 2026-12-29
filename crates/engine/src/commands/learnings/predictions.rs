@@ -281,7 +281,7 @@ impl Judged {
         let tickets = if rows.is_empty() {
             Vec::new()
         } else {
-            tickets::load(meta, project)
+            tickets::read(meta, project)?
         };
         let seen = rows
             .iter()
@@ -434,7 +434,7 @@ pub(crate) fn ready(
             "prediction: a finding already concludes this ticket. Close it before you predict a new attempt.".into(),
         ));
     }
-    let last = tickets::load(meta, project)
+    let last = tickets::read(meta, project)?
         .into_iter()
         .rev()
         .find(|t| t.fp == fp);

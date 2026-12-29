@@ -147,6 +147,19 @@ async fn a_spent_budget_has_no_days_left_to_announce() {
         assert_eq!(c.outcome, Outcome::Firing, "{c:?}");
         assert_eq!(c.value.is_none(), spent, "{c:?}");
         assert_eq!(c.text.contains("already spent"), spent, "{c:?}");
+
+        // Targets that cannot be read are not an app without a target,
+        // which would end the incident: nothing is known.
+        m.set_project_setting(&p.id, "uptime_targets", "{").unwrap();
+        let later = at(now + 300);
+        crate::alert_rules::tick(&h, &p, later).await;
+        let c = crate::alert_rules::view(&h, &p, "budget").await.check;
+        let c = c.unwrap();
+        assert_eq!(c.outcome, Outcome::NotRead, "{c:?}");
+        assert!(c.text.contains("cannot be read"), "{c:?}");
+        assert!(m.open_incident(&p.id, "rule:budget").unwrap().is_some());
+        let r = slo::report(m, &p.id, "production", "UTC", later).unwrap();
+        assert!(r.slo.is_none() && r.target_unread.is_some());
     }
 }
 
