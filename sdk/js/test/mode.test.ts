@@ -358,12 +358,14 @@ test("a mode chosen before the answer or before init holds", async () => {
   assert.equal((await early.events("x"))[0]?.distinct_id, "$cookieless_user");
   early.sdk.shutdown();
 
-  // A word nobody knows allows nothing more.
-  const typo = await open();
-  typo.sdk.init({ ...AUTO, mode: "Detailed" as "detailed" });
-  typo.sdk.track("x");
-  assert.equal((await typo.events("x"))[0]?.distinct_id, "$cookieless");
-  typo.sdk.shutdown();
+  // A word nobody knows allows nothing more, nor does `data-mode=""`.
+  for (const mode of ["Detailed", ""]) {
+    const typo = await open();
+    typo.sdk.init({ ...AUTO, mode: mode as "detailed" });
+    typo.sdk.track("x");
+    assert.equal((await typo.events("x"))[0]?.distinct_id, "$cookieless", mode);
+    typo.sdk.shutdown();
+  }
 });
 
 test("an app without a mode opens no channel and works as before", async () => {

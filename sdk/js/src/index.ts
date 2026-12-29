@@ -1209,8 +1209,8 @@ export function init(config: Config): void {
   replayRate = validRate(kept("_rate"));
   sampleRate = validRate(kept("_srate"));
   if (refused) move();
-  mode = mode || config.mode;
-  if (mode) {
+  mode = mode ?? config.mode;
+  if (mode != null) {
     listen();
     // Whatever is not the one word that allows more.
     if (mode !== "detailed") {
