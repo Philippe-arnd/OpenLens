@@ -55,6 +55,9 @@ pub const MAX_TARGET: f64 = 0.99999;
 pub const MAX_TARGETS: usize = 20;
 /// The project setting that keeps the targets.
 const SETTING: &str = "uptime_targets";
+/// What is said when the targets cannot be read: that is not a project
+/// without targets.
+pub const TARGETS_UNREAD: &str = "The availability targets cannot be read, so no error budget is watched and no alert goes out when one is spent.";
 const DAY: i64 = 86_400;
 /// An availability is given once at least this share of its window
 /// (planned maintenance left out) is measured (D-145).
@@ -159,6 +162,10 @@ pub struct Report {
     pub windows: Vec<WindowFigure>,
     /// The SLO, when the project set a target for this environment.
     pub slo: Option<Slo>,
+    /// Why nobody knows whether it did ([`TARGETS_UNREAD`]): the targets
+    /// cannot be read. None otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_unread: Option<&'static str>,
 }
 
 // ----- Targets -----
@@ -183,7 +190,12 @@ pub(crate) fn read_targets(meta: &Meta, project: &str) -> Result<BTreeMap<String
 /// The target of `env`, if set.
 #[must_use]
 pub fn target(meta: &Meta, project: &str, env: &str) -> Option<f64> {
-    targets(meta, project).get(env).copied()
+    read_target(meta, project, env).ok().flatten()
+}
+
+/// [`target`]; an error when it cannot be read, as [`read_targets`].
+pub(crate) fn read_target(meta: &Meta, project: &str, env: &str) -> Result<Option<f64>, MetaError> {
+    Ok(read_targets(meta, project)?.get(env).copied())
 }
 
 fn valid_target(t: f64) -> bool {
@@ -571,10 +583,13 @@ pub fn report(
     .into_iter()
     .map(|(label, a, b)| data.figure(label, a, b).0)
     .collect();
+    let target = read_target(meta, project, environment);
+    let target_unread = target.is_err().then_some(TARGETS_UNREAD);
     Ok(Report {
         environment: environment.to_owned(),
         windows,
-        slo: target(meta, project, environment).map(|target| data.slo(target, t)),
+        slo: target.ok().flatten().map(|target| data.slo(target, t)),
+        target_unread,
     })
 }
 

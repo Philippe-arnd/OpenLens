@@ -429,7 +429,9 @@ async fn reach_of(
             Reach::Unknown => {}
         }
     }
-    split.not_received_users = users.len() as i64;
+    // Beside the users of the failed requests: counted as they are.
+    let daily = q.daily(project).await.unwrap_or_default();
+    split.not_received_users = Span::days(30).mean(daily.of_all(), users.len() as i64);
     split.unknown = (failed - split.received - split.not_received).max(0);
     let recent = read::recent(q, project, "$env", traced, &verdicts)
         .await

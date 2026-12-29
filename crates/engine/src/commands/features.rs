@@ -265,7 +265,7 @@ impl Command for Handbook {
             return Err(no_map());
         };
         let health = host.handbook_health(&p.id, &env, version).await;
-        let tickets = super::tickets::load(host.meta(), &p.id);
+        let tickets = super::tickets::read(host.meta(), &p.id)?;
         let history = crate::inforce::History::load(host.meta(), &p.id, &env);
         let users = host.meta().users().unwrap_or_default();
         let findings = crate::analysed::on_features(host.meta(), &p.id, chrono::Utc::now());
@@ -430,7 +430,7 @@ impl Command for Brief {
             });
             read.extend(futures::future::join_all(runs).await);
         }
-        let tickets = super::tickets::load(host.meta(), &p.id);
+        let tickets = super::tickets::read(host.meta(), &p.id)?;
         let history = crate::inforce::History::load(host.meta(), &p.id, &env);
         let goals = super::goals::stored(host.meta(), &p.id);
         let goals_unread = goals.is_err();
