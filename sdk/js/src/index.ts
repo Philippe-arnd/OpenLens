@@ -290,7 +290,7 @@ function touch(at = Date.now()): void {
   save();
 }
 
-/** The last click or key in this page, in ms. */
+/** The last click, key or scroll in this page, in ms. */
 let input = 0;
 
 /** When someone last used the app, as far as this tab knows. */
@@ -794,8 +794,7 @@ function autocapture(): void {
     }
   });
   const seen = () => (input = Date.now());
-  on("pointerdown", seen);
-  on("keydown", seen);
+  for (const type of ["pointerdown", "keydown", "wheel", "scroll"]) on(type, seen);
   on("scroll", () => (maxScroll = Math.max(maxScroll, depth(0))));
   let hides = 0;
   on("visibilitychange", () => {
@@ -986,7 +985,7 @@ function once(event: string, key: string, props: Props, own: Props = {}): void {
   if (consent === "denied") return;
   refresh();
   // A page fails without anyone there (a dashboard that polls all night):
-  // that never extends a session past the last click, key or page view.
+  // that never extends a session past the last click, key, scroll or event.
   const sid = idle() ? undefined : (touch(used()), state.sid);
   if (!repeats.first(event, key, sid, props)) return;
   enqueue(event, sid, { ...props, ...own });
