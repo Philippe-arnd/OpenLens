@@ -22,6 +22,10 @@ use crate::ranges::Range;
 /// board) and the latest releases. The pages that read nothing else from
 /// the board (Errors, Pages, Events, Audience, Forms…) call this instead of
 /// computing the whole board.
+///
+/// Closed days come from `person_day`, whatever the map they were rolled
+/// with: it keeps the release and the role as the app sent them, and the map
+/// in force names the role here (D-267).
 pub async fn filter_options(
     q: &QueryEngine,
     project: &str,
@@ -29,19 +33,31 @@ pub async fn filter_options(
     map: Option<&FeatureMap>,
 ) -> Result<Board> {
     let q = &q.with_params(&f.params()?);
-    let src = source(map);
+    let now = chrono::Utc::now();
+    let (src, role) = (source(map), board_detail::role_of(map));
+    let rolled = crate::releases::rolled_days(q, project, now).await?;
+    let any_role = Filters {
+        role: None,
+        ..f.clone()
+    };
+    let (skip, from_rollup) =
+        board_people::split_span(&rolled, now, Span::days(30), &any_role, &role);
+    let mut people = format!(
+        "SELECT distinct_id, role FROM {src} WHERE {w}{skip}",
+        w = any_role.clause_at(30, now)?
+    );
+    if let Some(w) = from_rollup {
+        people.push_str(&format!(
+            " UNION ALL SELECT person AS distinct_id, {role} AS role FROM person_day WHERE {w}"
+        ));
+    }
     let roles_sql = format!(
-        "SELECT role, {USERS} AS users FROM {src} WHERE {} \
-         GROUP BY role ORDER BY users DESC LIMIT 12",
-        Filters {
-            role: None,
-            ..f.clone()
-        }
-        .clause(30)?
+        "SELECT role, {USERS} AS users FROM ({people}) AS people \
+         GROUP BY role ORDER BY users DESC LIMIT 12"
     );
     let (roles, releases, stored) = futures::join!(
         q.sql(project, &roles_sql),
-        newest_releases(q, project, f, &src),
+        newest_releases(q, project, f, &src, &role, &rolled),
         q.raw_summary(project),
     );
     let mut b = Board {
@@ -54,28 +70,24 @@ pub async fn filter_options(
     Ok(b)
 }
 
-/// The newest releases seen over 90 days, whatever the release filter:
-/// closed days with `person_day` rows come from the rollup (#748), the rest
-/// from the events. With a role filter, the rollup's raw roles would need
-/// the map in force, so the events are read.
+/// The newest releases seen over 90 days, whatever the release filter: the
+/// `rolled` closed days come from `person_day` (#748), the rest from the
+/// events. `role` maps the rollup's raw role to the canonical one.
 async fn newest_releases(
     q: &QueryEngine,
     project: &str,
     f: &Filters,
     src: &str,
+    role: &str,
+    rolled: &[chrono::NaiveDate],
 ) -> Result<Vec<ReleaseMarker>> {
     let any_release = Filters {
         release: None,
         ..f.clone()
     };
     let now = chrono::Utc::now();
-    let rolled = if any_release.role.is_none() {
-        crate::releases::rolled_days(q, project, now).await?
-    } else {
-        Vec::new()
-    };
     let (skip, from_rollup) =
-        board_people::split_span(&rolled, now, Span::days(90), &any_release, "role");
+        board_people::split_span(rolled, now, Span::days(90), &any_release, role);
     let w = any_release.clause_at(90, now)?;
     let mut seen = format!(
         "SELECT release, min(timestamp) AS first FROM {src} \
@@ -296,11 +308,19 @@ pub async fn board_reusing(
     );
     let vitals_sql = vitals::p75_sql(&src, &w7);
     // People are users, as the active users they are a share of; uses and
-    // success events count actions, on all traffic (#1165, D-192).
+    // success events count actions, on all traffic (#1165, D-192). Each
+    // person is put on one row per feature, then counted: the people and the
+    // days that two `count(DISTINCT …)` hold for a feature have to fit in
+    // memory, and those of a large app did not (D-267).
     let features_sql = format!(
-        "SELECT feature AS key, sum(events) AS uses, {USERS} AS users, \
-         count(DISTINCT CASE WHEN {USER} THEN concat(distinct_id, '|', day) END) AS user_days \
-         FROM {p_features} WHERE feature IS NOT NULL GROUP BY feature ORDER BY users DESC, uses DESC LIMIT 12"
+        "SELECT feature AS key, sum(uses) AS uses, \
+         sum(CASE WHEN {USER} THEN 1 ELSE 0 END) AS users, \
+         sum(CASE WHEN {USER} THEN days ELSE 0 END) AS user_days FROM \
+         (SELECT feature, distinct_id, sum(uses) AS uses, count(*) AS days FROM \
+          (SELECT feature, distinct_id, day, sum(events) AS uses FROM {p_features} \
+           WHERE feature IS NOT NULL GROUP BY feature, distinct_id, day) AS d \
+          GROUP BY feature, distinct_id) AS p \
+         GROUP BY feature ORDER BY users DESC, uses DESC LIMIT 12"
     );
     // A role only visitors carry keeps its row, with no user: the filter
     // bar offers it.
@@ -313,7 +333,10 @@ pub async fn board_reusing(
     let newest = async {
         match &win {
             Some(w) => Ok(w.newest.clone()),
-            None => newest_releases(q, project, f, &src).await,
+            None => {
+                let rolled = crate::releases::rolled_days(q, project, now).await?;
+                newest_releases(q, project, f, &src, &people.role, &rolled).await
+            }
         }
     };
     // The lifecycle and the anonymous traffic of the window (#708, #709):

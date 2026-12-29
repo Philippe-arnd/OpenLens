@@ -540,38 +540,52 @@ async fn the_release_lifecycle_reads_closed_days_from_person_day_with_the_same_n
     assert_eq!(lifecycle(root, "Europe/Paris").await, paris);
 }
 
-/// The filter bar's latest releases (Errors, Pages, Events), newest first.
-async fn filter_releases(root: &std::path::Path, f: &Filters) -> String {
+/// The filter bar (Errors, Pages, Events): its latest releases, newest
+/// first, then its roles.
+async fn filter_bar(root: &std::path::Path, f: &Filters) -> String {
     let q = QueryEngine::new(root, Limits::default());
     let b = openlens_engine::filter_options(&q, "p", f, None)
         .await
         .unwrap();
-    let rows: Vec<String> = b
-        .newest_releases
+    let releases = b.newest_releases.iter();
+    let mut roles: Vec<String> = b
+        .roles
         .iter()
+        .map(|r| format!("{:?} {}", r.role, r.users))
+        .collect();
+    // Roles with as many people come in any order.
+    roles.sort();
+    let mut rows: Vec<String> = releases
         .map(|r| format!("{} {}", r.release, r.first_seen))
         .collect();
+    rows.append(&mut roles);
     rows.join("\n")
 }
 
 #[tokio::test]
 #[ignore = "heavy: rolls up every closed day; run by `cargo xtask ci --heavy` (nightly, release tags)"]
-async fn the_filter_bar_releases_read_closed_days_from_person_day_with_the_same_numbers() {
+async fn the_filter_bar_reads_closed_days_from_person_day_with_the_same_numbers() {
     let dir = seed();
     let root = dir.path();
     let staging = Filters {
         environment: "staging".into(),
         ..Filters::default()
     };
-    let (all, stage) = (
-        filter_releases(root, &Filters::default()).await,
-        filter_releases(root, &staging).await,
+    let members = Filters {
+        role: Some("member".into()),
+        ..Filters::default()
+    };
+    let (all, stage, of_members) = (
+        filter_bar(root, &Filters::default()).await,
+        filter_bar(root, &staging).await,
+        filter_bar(root, &members).await,
     );
-    assert!(all.contains('v'), "{all}");
+    assert!(all.contains('v') && all.contains("member"), "{all}");
     let rolled = roll_up(root, 1).await;
     // A rolled day without its events still counts: it is read from the
-    // rollup (#748).
+    // rollup (#748), for one role too (D-267).
     drop_events(root, rolled[rolled.len() - 5]);
-    assert_eq!(filter_releases(root, &Filters::default()).await, all);
-    assert_eq!(filter_releases(root, &staging).await, stage);
+    assert_eq!(filter_bar(root, &Filters::default()).await, all);
+    assert_eq!(filter_bar(root, &staging).await, stage);
+    assert_eq!(filter_bar(root, &members).await, of_members);
 }
