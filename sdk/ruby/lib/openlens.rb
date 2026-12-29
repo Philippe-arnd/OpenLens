@@ -3,7 +3,8 @@
 # OpenLens server SDK for Ruby: a thin client over the HTTP API.
 #
 # Standard library only. Events are queued and sent in batches from a
-# background thread; errors never raise into the app (they go to on_error).
+# background thread, started by the first event of each process; errors never
+# raise into the app (they go to on_error).
 #
 #   ol = OpenLens::Client.new(host: "https://lens.example.com", key: "pk_...", release: "v1.4.2")
 #   ol.identify("42", role: "owner", account: "acme")
@@ -13,6 +14,7 @@
 #
 # Server errors: ol.capture_exception(e) in a rescue, or ol.capture_uncaught
 # once at start-up for crashes.
+require "date"
 require "json"
 require "net/http"
 require "rbconfig"
@@ -31,6 +33,13 @@ module OpenLens
                    RENDER_GIT_COMMIT HEROKU_SLUG_COMMIT].freeze
   # At most this many errors with one message per minute.
   MAX_SAME_ERROR = 5
+  # Events kept while the server is away: past it, the oldest go.
+  MAX_QUEUE = 5000
+  # Most events and bytes in one request: the server takes 1,000 and 1 MiB.
+  MAX_BATCH = 500
+  MAX_BODY = 900_000
+  # Deepest lists and hashes sent: the server refuses a whole body past 128.
+  MAX_DEPTH = 100
   TRACEPARENT = /\A([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}\z/.freeze
   TRACE_ID = /\A[0-9a-f]{32}\z/.freeze
   SESSION_ID = /\A[A-Za-z0-9_-]{1,100}\z/.freeze
@@ -79,6 +88,48 @@ module OpenLens
     nil
   end
 
+  # A date and time as RFC 3339, the only form the server reads.
+  def self.moment(value)
+    return "#{value.iso8601}T00:00:00Z" if value.is_a?(Date) && !value.is_a?(DateTime)
+
+    value.respond_to?(:iso8601) ? value.iso8601 : value.to_s
+  end
+
+  # The value as JSON can hold it: a date in RFC 3339, another type as its own
+  # to_json gives it (its text by default). Raises for what has no such form:
+  # not a finite number, a list that contains itself or is too deep.
+  def self.plain(value, inside = [])
+    case value
+    when nil, true, false then value
+    when Integer
+      raise ArgumentError, "too large" if value.bit_length > 1023
+
+      value
+    when Float
+      raise ArgumentError, "not a finite number" unless value.finite?
+
+      value
+    when String, Symbol then text(value.to_s)
+    when Hash, Array
+      raise ArgumentError, "too deep" if inside.size == MAX_DEPTH || inside.any? { |outer| outer.equal?(value) }
+
+      within = inside + [value]
+      return value.map { |v| plain(v, within) } if value.is_a?(Array)
+
+      value.to_h { |k, v| [text(k.to_s), plain(v, within)] }
+    else
+      value.respond_to?(:iso8601) ? value.iso8601 : plain(JSON.parse(JSON.generate(value)), inside + [value])
+    end
+  end
+
+  # The text in UTF-8, what cannot be read in it replaced: one bad character
+  # would make JSON, or the server, refuse every event sent with it.
+  def self.text(value)
+    return value.dup.force_encoding(Encoding::UTF_8).scrub if value.encoding == Encoding::BINARY
+
+    value.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub
+  end
+
   class Client
     def initialize(host:, key:, release: nil, environment: nil, flush_at: 50,
                    flush_interval: 5.0, timeout: 5.0, on_error: nil, token: nil, project: "default")
@@ -94,22 +145,13 @@ module OpenLens
       @release = release || OpenLens.detect_release(ENV)
       @environment = environment || ENV.fetch("OPENLENS_ENVIRONMENT", "production")
       @flush_at = flush_at
+      @flush_interval = flush_interval
       @timeout = timeout
       @on_error = on_error || ->(_e) {}
-      @queue = []
       @seen_minute = -1
       @seen_errors = {}
       @lock = Mutex.new
-      @stopped = false
-      @stop_lock = Mutex.new
-      @stop_cv = ConditionVariable.new
-      @thread = Thread.new do
-        loop do
-          break if wait_for_stop(flush_interval)
-
-          flush
-        end
-      end
+      reset
     end
 
     # Record an event for a user.
@@ -145,7 +187,7 @@ module OpenLens
       sid = session_id if session_id.is_a?(String) && session_id.match?(SESSION_ID)
       push(distinct_id || SERVER_ID, "$error", props, sid)
     rescue StandardError => e
-      @on_error.call(e)
+      report(e)
     end
 
     # Report the exception that ends the process (not exit or Ctrl-C), send
@@ -163,22 +205,36 @@ module OpenLens
     private def push(distinct_id, event, properties, session_id)
       return if distinct_id.to_s.empty? || event.to_s.empty?
 
-      props = { "$lib" => "ruby", "$environment" => @environment }
-      props["$release"] = @release if @release
-      props.merge!(properties.transform_keys(&:to_s)) if properties
+      props = { "$lib" => "ruby", "$environment" => OpenLens.text(@environment.to_s) }
+      props["$release"] = OpenLens.text(@release.to_s) if @release
+      # Copied now: the app may change its lists before they are sent.
+      (properties || {}).each do |k, v|
+        props[OpenLens.text(k.to_s)] = OpenLens.plain(v)
+      rescue StandardError
+        report(ArgumentError.new("OpenLens: property #{k} of #{event} left out: it cannot be written as JSON"))
+      end
       item = {
-        "event" => event.to_s,
-        "distinct_id" => distinct_id.to_s,
+        "event" => OpenLens.text(event.to_s),
+        "distinct_id" => OpenLens.text(distinct_id.to_s),
         "uuid" => SecureRandom.uuid,
         "timestamp" => now,
         "properties" => props
       }
       item["session_id"] = session_id if session_id
-      full = @lock.synchronize do
+      failed = @lock.synchronize do
+        after_fork
         @queue << item
-        @queue.size >= @flush_at
+        bound
+        error = @thread ? nil : start
+        if @queue.size >= @flush_at && !@failing
+          @woken = true
+          @signal.broadcast
+        end
+        error
       end
-      flush if full
+      report(failed) if failed
+    rescue StandardError => e
+      report(e)
     end
 
     # Mark a use of a feature (a task start).
@@ -202,7 +258,7 @@ module OpenLens
     # seats: is how many the account pays.
     def identify(distinct_id, role: nil, account: nil, plan: nil, created_at: nil, seats: nil)
       p = { "$role" => role, "$account" => account, "$plan" => plan }.compact
-      p["$created_at"] = created_at.respond_to?(:iso8601) ? created_at.iso8601 : created_at.to_s if created_at
+      p["$created_at"] = OpenLens.moment(created_at) if created_at
       p["$seats"] = seats.to_i if seats
       capture(distinct_id, "$identify", p)
     end
@@ -214,14 +270,15 @@ module OpenLens
       properties.first(20).each do |k, v|
         q["p.#{k.to_s.downcase}"] = v.to_s unless v.nil? || v.to_s.empty?
       end
-      uri = URI("#{@host}/flags?#{URI.encode_www_form(q)}")
-      res = http(uri) { |h| h.get(uri.request_uri) }
+      # Apart from the query: the error of a wrong host quotes its URI.
+      uri = URI("#{@host}/flags")
+      res = http(uri) { |h| h.get("#{uri.path}?#{URI.encode_www_form(q)}") }
       raise "OpenLens: flags returned #{res.code}" unless res.code.to_i < 300
 
       flags = JSON.parse(res.body)["flags"]
       flags.is_a?(Array) && flags.include?(flag)
     rescue StandardError => e
-      @on_error.call(e)
+      report(e)
       false
     end
 
@@ -238,10 +295,10 @@ module OpenLens
       res = http(uri) { |h| h.post(uri.request_uri, "", "content-type" => "text/plain", "x-openlens-key" => @key) }
       return true if res.code.to_i < 300
 
-      @on_error.call(RuntimeError.new("OpenLens: check-in returned #{res.code}"))
+      report(RuntimeError.new("OpenLens: check-in returned #{res.code}"))
       false
     rescue StandardError => e
-      @on_error.call(e)
+      report(e)
       false
     end
 
@@ -257,7 +314,7 @@ module OpenLens
 
       body = { "account" => account, "subscription" => subscription, "plan" => plan, "amount" => amount,
                "currency" => currency, "interval" => interval, "status" => status, "seats" => seats,
-               "at" => at.respond_to?(:iso8601) ? at.iso8601 : at, "environment" => @environment }.compact
+               "at" => at && OpenLens.moment(at), "environment" => @environment }.compact
       uri = URI("#{@host}/api/projects/#{URI.encode_www_form_component(@project.to_s)}/subscriptions")
       res = http(uri) do |h|
         h.post(uri.request_uri, JSON.generate(body),
@@ -265,43 +322,174 @@ module OpenLens
       end
       return true if res.code.to_i < 300
 
-      @on_error.call(RuntimeError.new("OpenLens: subscription returned #{res.code}"))
+      report(RuntimeError.new("OpenLens: subscription returned #{res.code}"))
       false
     rescue StandardError => e
-      @on_error.call(e)
+      report(e)
       false
     end
 
-    # Send queued events now.
+    # Send queued events now, once the request being sent has ended.
     def flush
-      batch = @lock.synchronize do
-        b = @queue
-        @queue = []
-        b
-      end
-      return if batch.empty?
-
-      uri = URI("#{@host}/capture")
-      body = JSON.generate("sent_at" => now, "batch" => batch)
-      res = http(uri) do |h|
-        h.post(uri.request_uri, body, "content-type" => "application/json", "x-openlens-key" => @key)
-      end
-      @on_error.call(RuntimeError.new("OpenLens: capture returned #{res.code}")) unless res.code.to_i < 300
-    rescue StandardError => e
-      @on_error.call(e)
+      deliver
     end
 
-    # Flush and stop the background thread (call on exit).
+    # Send what is left and stop the background thread (call on exit). When
+    # the server does not answer, it gives up after about two timeouts.
     def shutdown
-      @stop_lock.synchronize do
-        @stopped = true
-        @stop_cv.signal
+      @deadline = clock + @timeout
+      thread = @lock.synchronize do
+        after_fork
+        running = @thread
+        @thread = nil
+        @signal.broadcast
+        running
       end
-      @thread.join(@timeout)
-      flush
+      thread&.join(@timeout)
+      deliver
+      @deadline = Float::INFINITY
+      left = @queue.size
+      report(RuntimeError.new("OpenLens: #{left} events not sent before the shutdown")) if left.positive? && !@failing
     end
 
     private
+
+    # An empty queue and no thread: a new client, or a forked process.
+    def reset
+      @pid = Process.pid
+      @queue = []
+      @dropped = 0 # by the full queue, since the last report
+      # The background thread, as long as it is this one; nil: the next event
+      # starts one.
+      @thread = nil
+      @signal = ConditionVariable.new
+      @woken = false
+      # The last request failed and its events are queued again: the thread
+      # tries again at its interval, a full queue does not wake it.
+      @failing = false
+      @send_lock = Mutex.new # one request at a time
+      @deadline = Float::INFINITY # when shutdown stops starting requests
+    end
+
+    # A forked worker (Puma with preload_app!) has none of its parent's
+    # threads, and its parent sends the events it had queued. Under @lock.
+    def after_fork
+      reset if @pid != Process.pid
+    end
+
+    # Keep the latest MAX_QUEUE events. Under @lock.
+    def bound
+      over = @queue.size - MAX_QUEUE
+      return unless over.positive?
+
+      @queue.shift(over)
+      @dropped += over
+    end
+
+    # Start the background thread; the error when it cannot. Under @lock.
+    def start
+      @thread = Thread.new { run }
+      nil
+    rescue StandardError => e
+      @thread = nil
+      e
+    end
+
+    def run
+      loop do
+        mine = @lock.synchronize do
+          @signal.wait(@lock, @flush_interval) if !@woken && @thread.equal?(Thread.current)
+          @woken = false
+          @thread.equal?(Thread.current)
+        end
+        break unless mine
+
+        deliver
+      end
+    end
+
+    # Send the events queued now, in as many requests as they need. When the
+    # server is away (no answer, 429, 5xx) they are queued again, with the
+    # same uuids, so none counts twice; what it refuses is dropped.
+    def deliver
+      @lock.synchronize { after_fork }
+      return if @send_lock.owned? # on_error called flush: it would fail and report again
+
+      @send_lock.synchronize do
+        left = @queue.size
+        while left.positive? && clock < @deadline
+          batch = @lock.synchronize { @queue.shift([left, MAX_BATCH].min) }
+          break if batch.empty?
+
+          lines = encode(batch)
+          left -= lines.size
+          put_back(batch.drop(lines.size))
+          @failing = !post(lines)
+          if @failing
+            put_back(batch.first(lines.size))
+            break
+          end
+        end
+        dropped = @lock.synchronize do
+          count = @dropped
+          @dropped = 0
+          count
+        end
+        report(RuntimeError.new("OpenLens: #{dropped} events dropped, the oldest of a full queue")) if dropped.positive?
+      end
+    rescue StandardError => e
+      report(e)
+    end
+
+    # The first events of the batch as JSON, as many as one body takes.
+    def encode(batch)
+      lines = []
+      size = 0
+      batch.each do |item|
+        line = JSON.generate(item, max_nesting: 0) # bounded by OpenLens.plain
+        size += line.bytesize + 1
+        break if !lines.empty? && size > MAX_BODY
+
+        lines << line
+      end
+      lines
+    end
+
+    def put_back(items)
+      return if items.empty?
+
+      @lock.synchronize do
+        @queue.unshift(*items)
+        bound
+      end
+    end
+
+    # Send one batch; false when the server is away and may take it later.
+    def post(lines)
+      uri = URI("#{@host}/capture")
+      body = "{\"sent_at\":\"#{now}\",\"batch\":[#{lines.join(",")}]}"
+      res = http(uri) do |h|
+        h.post(uri.request_uri, body, "content-type" => "application/json", "x-openlens-key" => @key)
+      end
+      code = res.code.to_i
+      return true if code < 300
+
+      report(RuntimeError.new("OpenLens: capture returned #{code}"))
+      code != 429 && code < 500
+    rescue StandardError => e
+      report(e)
+      false
+    end
+
+    def report(error)
+      @on_error.call(error)
+    rescue StandardError
+      nil # the app's own handler failed
+    end
+
+    def clock
+      Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    end
 
     # The same exception object is reported once.
     def reported?(err)
@@ -332,19 +520,10 @@ module OpenLens
       Time.now.utc.iso8601(3)
     end
 
-    # Waits up to `seconds` for shutdown; true once it was asked. A condition
-    # variable, not Queue#pop(timeout:): before Ruby 3.2 that call raises
-    # ThreadError on an empty queue, which killed the flush thread.
-    def wait_for_stop(seconds)
-      @stop_lock.synchronize do
-        @stop_cv.wait(@stop_lock, seconds) unless @stopped
-        @stopped
-      end
-    end
-
     def http(uri, &block)
       Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https",
-                                          open_timeout: @timeout, read_timeout: @timeout, &block)
+                                          open_timeout: @timeout, read_timeout: @timeout,
+                                          write_timeout: @timeout, &block)
     end
   end
 end

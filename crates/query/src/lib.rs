@@ -783,6 +783,7 @@ impl QueryEngine {
                     self.reads.as_ref().map(|r| (r, sql)),
                 )
                 .await
+                .map_err(aggregate::without_values)
             }),
         )
         .await

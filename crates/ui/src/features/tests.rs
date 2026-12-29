@@ -418,7 +418,7 @@ fn the_feature_map_holds_who_uses_what_as_a_table() {
         role: Some(r.into()),
         users,
     };
-    let x = openlens_engine::RoleMatrix {
+    let mut x = openlens_engine::RoleMatrix {
         roles: vec![role("member", 100), role("admin", 10)],
         cells: vec![
             ("member".into(), "reports".into(), 90),
@@ -451,6 +451,12 @@ fn the_feature_map_holds_who_uses_what_as_a_table() {
     let export = &table[row("export")..];
     assert_eq!(export.matches(">—<").count(), 2, "{export}");
     assert!(html.contains("<code>Admin </code> 3 users"), "{html}");
+    assert!(!html.contains(" more"), "{html}");
+    // Many of them: the first ones, and how many others there are.
+    x.gaps = (0..30).map(|i| (format!("raw {i}"), 2)).collect();
+    let many = crate::features::role_matrix("d", &m, &x).into_string();
+    assert_eq!(many.matches("<code>raw ").count(), 12, "{many}");
+    assert!(many.contains(" and 18 more"), "{many}");
     // No role at all: the card says where roles come from.
     let none = crate::features::role_matrix("d", &m, &openlens_engine::RoleMatrix::default())
         .into_string();

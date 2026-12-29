@@ -284,6 +284,12 @@ pub async fn add_week<H: Host>(host: &H, project: &str, d: &mut Digest) {
     let a = accounts::ListInput {
         project: project.to_owned(),
         sort: Some("change".into()),
+        // Only those that fell by what rounds to a point, before the list
+        // is cut: one that did not can come before them (D-240).
+        keep: crate::accounts::Keep {
+            min_drop: Some(0.5),
+            ..crate::accounts::Keep::default()
+        },
         limit: Some(ACCOUNTS),
         ..accounts::ListInput::default()
     };

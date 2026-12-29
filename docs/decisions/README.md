@@ -35,7 +35,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-018](D-018.md) | 2026-11-22 | Times follow the reader, the project's zone is the default | amended by [D-137](D-137.md) |
 | [D-019](D-019.md) | 2026-11-23 | An explicit cancel event, optional, in the feature map | amended by [D-275](D-275.md) |
 | [D-020](D-020.md) | 2026-11-23 | Ask runs server-side, without a script, and only proposes changes | accepted |
-| [D-021](D-021.md) | 2026-11-23 | Ask's SQL without person-level detail runs on an aggregate-only view | accepted |
+| [D-021](D-021.md) | 2026-11-23 | Ask's SQL without person-level detail runs on an aggregate-only view | amended by [D-292](D-292.md) |
 | [D-022](D-022.md) | 2026-11-24 | Ingestion limits follow the connection, and stop on a full disk | accepted |
 | [D-023](D-023.md) | 2026-11-24 | The board's snapshot cap stays at 4 M rows; larger apps wait for daily rollups | accepted |
 | [D-024](D-024.md) | 2026-11-24 | What a beta release promises | accepted |
@@ -121,7 +121,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-117](D-117.md) | 2026-11-28 | Account health: fixed windows and thresholds, small accounts grouped, shown on People › Audience | amended by [D-216](D-216.md) and [D-250](D-250.md) |
 | [D-118](D-118.md) | 2026-11-28 | The portfolio reads kept boards, and the digest across projects follows its order | amended by [D-212](D-212.md) |
 | [D-119](D-119.md) | 2026-11-28 | Goals on business outcomes, each offered only when its data exists; the lifecycle's paid stage reads the plans | amended by [D-251](D-251.md) |
-| [D-120](D-120.md) | 2026-11-28 | Node SDK: RegExp routes get a template, and one optional `route` function names the rest | accepted |
+| [D-120](D-120.md) | 2026-11-28 | Node SDK: RegExp routes get a template, and one optional `route` function names the rest | amended by [D-290](D-290.md) |
 | [D-121](D-121.md) | 2026-11-29 | Next actions: a route slowing down over weeks, compared week to week across releases | amended by [D-253](D-253.md) |
 | [D-122](D-122.md) | 2026-11-29 | Data-store time per route: per kind, from the Node SDK, `pg` first | accepted |
 | [D-123](D-123.md) | 2026-11-29 | MCP over Streamable HTTP at `/mcp`: JSON answers, API tokens only, no file access | accepted |
@@ -264,7 +264,9 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-283](D-283.md) | 2026-12-29 | A tool call is checked against the types its tool declares before the tool runs; a tool that makes several changes reads all its arguments first and says which changes were made when a later one fails; `verify` and `propose_action` are not announced as read-only | accepted |
 | [D-284](D-284.md) | 2026-12-29 | One server per data directory: a second one does not start, and only `openlens` without an argument starts one; going back to an older version deletes no upgrade copy, and the copies are named after the version they come from | accepted |
 | [D-285](D-285.md) | 2026-12-29 | What the cold tier does when S3, the disk and the markers disagree: a backup put back, a day without its daily tables, a key that cannot delete; amends D-031, D-270 | accepted |
-| [D-288](D-288.md) | 2026-12-29 | In the browser, everything waits for the visitor's yes: with consent pending nothing is kept nor asked of the server, flags included; `setConsent(false)` removes what the SDK had kept, an answer given before `init` counts, and Do Not Track and Global Privacy Control win over a yes | accepted |
+| [D-288](D-288.md) | 2026-12-29 | In the browser, everything waits for the visitor's yes: with consent pending nothing is kept nor asked of the server, flags included; `setConsent(false)` removes what the SDK had kept and stops the other open tabs, a yes in the same page puts it back, an answer given before `init` counts, and Do Not Track and Global Privacy Control win over a yes | accepted |
 | [D-289](D-289.md) | 2026-12-29 | A recording masks the texts, the link addresses and the values held in attributes, and names its pages without their query string; the heatmap overlay draws over no other page | accepted |
+| [D-290](D-290.md) | 2026-12-29 | The server SDKs keep, up to a bound, the events that a server that is away did not take and send them again with the same ids; the caller never waits, one bad value costs its property, and mounted routers are named by their template; amends D-120 | accepted |
 | [D-291](D-291.md) | 2026-12-29 | Recipes taken from `main` follow `:latest`; the Nix package reads its version from the tag of its archive; no updater tries a failed image twice, and a rollback deletes nothing before its replacement is complete | accepted |
+| [D-292](D-292.md) | 2026-12-29 | Ask's aggregate-only SQL counts the keys and gives numbers or times: no key in any other expression, no text or list from a function, no subquery, and a `FILTER` that keeps 1 to 4 people leaves the row out; amends D-021 | accepted |
 | [D-293](D-293.md) | 2026-12-29 | A write-ahead log that the disk refused to write or sync is replaced by one with the same events, and nothing is acknowledged before; a flush writes every day it can and tries the others again alone; only their project's erasures and imports stop; the server starts all the same | accepted |

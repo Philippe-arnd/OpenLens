@@ -264,7 +264,13 @@ pub(crate) fn period(b: &Board, fixed: &str) -> String {
     let Some(w) = &b.window else {
         return fixed.to_owned();
     };
-    let mut c = w.label.chars();
+    inside(&w.label)
+}
+
+/// `words` as they read inside a sentence: the first letter in lower case,
+/// the rest (a release's name) as it is.
+fn inside(words: &str) -> String {
+    let mut c = words.chars();
     c.next()
         .map_or_else(String::new, |first| first.to_lowercase().chain(c).collect())
 }

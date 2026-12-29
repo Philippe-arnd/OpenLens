@@ -495,6 +495,107 @@ async fn a_day_with_neither_its_events_nor_a_matching_rollup_is_named() {
     assert_eq!(h.unavailable_days, want);
 }
 
+/// A page view at half past midnight UTC, `back` days ago.
+fn view(back: i64, path: &str, session: Option<&str>) -> Event {
+    let day = Utc::now().date_naive() - Duration::days(back);
+    let ts = day.and_hms_opt(0, 30, 0).unwrap().and_utc();
+    Event {
+        uuid: format!("view-{back}"),
+        project: "p".into(),
+        event: "$pageview".into(),
+        distinct_id: "m1".into(),
+        session_id: session.map(Into::into),
+        timestamp: ts,
+        received_at: ts,
+        url: None,
+        path: Some(path.into()),
+        feature: None,
+        role: Some("member".into()),
+        account: None,
+        plan: None,
+        environment: "production".into(),
+        release: Some("v1".into()),
+        flags: None,
+        properties: "{}".into(),
+    }
+}
+
+/// Make the tables named in `wanted` (all of them when it is `None`) of
+/// `day` with the map `version`.
+async fn make(
+    root: &std::path::Path,
+    day: chrono::NaiveDate,
+    wanted: Option<&[&str]>,
+    version: i64,
+) {
+    let q = QueryEngine::new(root, Limits::default());
+    let m = map(version);
+    let features = day_features(Some((&m, version)));
+    let label = day.format("%Y-%m-%d").to_string();
+    let batches = q.rollup_day("p", &label, wanted, &features).await.unwrap();
+    assert!(rollup::write(root, "p", day, rollup::generation(), &batches).unwrap());
+}
+
+/// The days the board and the map page say they cannot count, with the
+/// map `version` in force.
+async fn named(root: &std::path::Path, version: i64) -> [Vec<String>; 2] {
+    let q = QueryEngine::new(root, Limits::default());
+    let m = map(version);
+    let f = Filters::default();
+    let b = board(&q, "p", &f, Some((&m, version))).await.unwrap();
+    let h = openlens_engine::map_health_in(&q, "p", &m, Some(version), &f)
+        .await
+        .unwrap();
+    [b.home.unavailable_days, h.unavailable_days]
+}
+
+/// A table with nothing to hold for a day is there and has no row. Such a
+/// day lost nothing when its events went: it is not named.
+#[tokio::test]
+async fn a_day_whose_tables_had_nothing_to_hold_is_not_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    // A use of a feature outside any session, as a server sends them, then
+    // a session that used no feature.
+    let (mut w, _) = Writer::open(root, FlushPolicy::default()).unwrap();
+    w.append(&[view(10, "/search", None), view(9, "/", Some("s"))])
+        .unwrap();
+    w.flush().unwrap();
+    for back in [10, 9] {
+        let day = Utc::now().date_naive() - Duration::days(back);
+        make(root, day, None, 1).await;
+        drop_events(root, day);
+    }
+    assert_eq!(named(root, 1).await, [Vec::<String>::new(), Vec::new()]);
+    // With another map in force, both days are lost.
+    assert_eq!(named(root, 2).await.map(|days| days.len()), [2, 2]);
+}
+
+/// Task completion reads `session_feature_day` (D-165). A day that has it
+/// with an older map, and its other tables with the one in force, counts no
+/// task: it is named.
+#[tokio::test]
+async fn a_day_without_its_tasks_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (mut w, _) = Writer::open(root, FlushPolicy::default()).unwrap();
+    w.append(&[
+        view(10, "/search", Some("s1")),
+        view(9, "/search", Some("s2")),
+    ])
+    .unwrap();
+    w.flush().unwrap();
+    let day = |back: i64| Utc::now().date_naive() - Duration::days(back);
+    for back in [10, 9] {
+        make(root, day(back), None, 2).await;
+    }
+    make(root, day(10), Some(&["session_feature_day"]), 1).await;
+    drop_events(root, day(10));
+    drop_events(root, day(9));
+    let want = vec![day(10).format("%Y-%m-%d").to_string()];
+    assert_eq!(named(root, 2).await, [want.clone(), want]);
+}
+
 /// The release lifecycle of every environment, in a stable order.
 async fn lifecycle(root: &std::path::Path, tz: &str) -> String {
     let q = QueryEngine::new(root, Limits::default());

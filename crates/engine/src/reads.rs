@@ -170,7 +170,7 @@ pub async fn day_events(q: &QueryEngine, project: &str, date: &str) -> Result<Qu
     }
     let sql = format!(
         "SELECT uuid, event, distinct_id, session_id, CAST(timestamp AS VARCHAR) AS timestamp, url, path, feature, \
-         role, account, plan, environment, release, properties FROM events WHERE date = '{date}' ORDER BY timestamp"
+         role, account, plan, environment, release, flags, properties FROM events WHERE date = '{date}' ORDER BY timestamp"
     );
     Ok(q.sql(project, &sql).await?)
 }

@@ -170,36 +170,44 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
-- **`identify` with another user than the one before starts a new session**, and so a new recording.
-- **Errors and failed requests no longer extend a session**: in a tab nobody has used for 30 minutes they are counted in no session, so the long sessions of idle tabs get shorter.
+- **To check when you upgrade from 0.19.0.** Most installs have nothing to do. The entries below say more.
+  - **An update script on your server** is not replaced by a release, and this one corrects it: install it again before you upgrade ([docs/deploy](docs/deploy/README.md)). For systemd, run `install.sh` again. For Docker Compose and Nomad, download `openlens-compose-update` or `openlens-nomad-update` again.
+  - **An update of your own** that starts the new server before it stops the old one no longer works: stop the old one first.
+  - **A copy to S3** needs a key that can list and delete objects.
+  - **Scripts, CI jobs and agents**: `openlens-cli` `import`, `export`, `release` and `sourcemaps` fail in cases that passed in silence, and the API, the MCP tools and a feature map push refuse some values that they took.
+  - **The GitHub repository of a project** is now set by an admin of every project.
+  - **Express apps** with a router mounted on a parameter get new route names once they take the new Node SDK: change the alert rules and the features that name an old one. Python apps under uWSGI need `enable-threads`.
+  - **Tokens and keys**: check that each API token has the projects you meant, and give a new AI key if you changed its provider or address before without one. Apps that call `subscription()` from PHP, Python or Go: read the entry on redirects under *Security*.
+  - **Some numbers move** because they were wrong: sessions of idle tabs, forms, frictions, deploys and their failures, experiments, goals on `success:<feature>`, the median lifetime and the retention of apps older than 90 days, users per release, CLS and INP.
+- **Express routes under a mounted router have new names** (D-290): `/orgs/:org/users/:id` instead of one route per organisation, and errors count on the same route as successes. An alert rule or a feature that names an old route needs the new name.
+- **Python SDK under uWSGI needs `enable-threads`**: a full queue is no longer sent from the request.
+- **In the browser SDK, `identify` with another user than the one before starts a new session**, and so a new recording.
+- **Errors and failed requests no longer extend a session**, in cookieless mode too: in a tab nobody has used for 30 minutes they are counted in no session, so the long sessions of idle tabs get shorter.
 - **With `consent: "pending"`, flags wait for the answer** (D-288): `isEnabled` and `variant` give the last answer kept in the browser, or false, until the visitor accepts.
-- **The CapRover, Unraid and Nomad recipes and the commands of the guides follow `:latest`** instead of `:0.6` (D-291). An existing install keeps its channel; a minor gets no security fix once the next one is out.
+- **The CapRover, Unraid and Nomad recipes and the commands of the guides follow `:latest`** instead of `:0.6` (D-291). An existing install keeps its channel; a minor gets no security fix once the next one is out. If yours still follows `:0.6`, move it to `:latest`.
 - **The Kubernetes guide says to bring your own token Secret with Argo CD** (`adminToken.existingSecret`): without it, each sync made a new token.
-- **An S3 key that cannot delete ends each hourly pass at the first refusal**, and the log says why (D-285).
 - **Web Vitals count the best page loads**: a page where nothing moves reports a CLS of 0, and a visit of fast interactions reports its first one. The p75 of CLS and INP falls once an app loads the new SDK, with no change in the app.
 - **Placeholders and the labels of submit buttons read as stars in replays**, unless the app marks them `data-openlens-unmask` (D-289).
 - **Capture, recordings and imports answer 503 while the server cannot read who was erased**, instead of storing something about an erased person.
-- **One full export runs at a time on a server**: another one waits up to 60 seconds, then gets a 503 to try again later. A day that is on S3 only answers 409.
-- **A user whose last project was deleted sees no project.** If you go back to 0.19.0, give these users a project before you save their page there: that version reads an empty list as every project.
+- **Exports run one at a time on a server**, a day's or a person's: the next one waits up to 60 seconds, then gets a 503 to try again later. One whose client stops reading for a minute is cut.
 - **`openlens-cli flags set` and `surveys set` change only the options given** (D-282): `--on` and `--off` are the switch, so a flag that is off stays off when its rollout changes. An empty value clears a list.
-- **An import refuses an event whose time is missing or cannot be read** (D-282), line by line, instead of storing it as today. Capture is unchanged.
+- **An import refuses an event whose time is missing or cannot be read** (D-282), line by line, instead of storing it as today, and a user line whose `created_at` or `last_seen_at` cannot be read. Capture is unchanged. Events that 0.19.0 stored on the day of the import stay there: `openlens-cli import` sends times without an offset as UTC now, so the same file is not recognised as already imported, and its events are added on the right days.
 - **MCP calls are checked against the types their tool declares** before the tool runs (D-283). What says the same thing is converted, such as `"0.5"` for a number; a number with decimals for a text, such as `release: 1.4`, is refused.
 - **`verify` and `propose_action` are no longer announced as read-only**, so an MCP client may ask before it runs them.
-- **A feature map push refuses** a `*` inside a segment, spaces or control characters around event names, and more than 30 steps. Maps already stored are still read.
+- **A feature map push refuses** a `*` inside a segment of a route (`/files/*.pdf`), spaces around event names or control characters in them, and more than 30 steps in one feature. Maps already stored are still read.
 - **A source map without `mappings`, or an indexed one (`sections`), is refused at upload** with the reason; `openlens-cli sourcemaps` then exits non-zero.
 - **Building from source needs Rust 1.89.**
 - **PagerDuty and Opsgenie get alerts only** (D-277): planned maintenance, announcements and what a standing order did open no incident there, and a test checks the key without paging anyone.
 - **Forms are counted per fill** (D-279), not per session. For a form filled several times in a session, starts, submits and field counts go up; the time to fill and *Came back to it* go down.
 - **A page of a feature is its route** (D-279): `/orders/1` and `/orders/2` are one page. The speed, the errors and the targets of such features now rest on all their visits, so an alert rule on them may open or close at its first check.
 - **`releases` with `env` lists the release notes of that environment only**, and `instance_status_page.set` can be requested only with a token for every project.
-- **The S3 copy follows the disk** (D-270): files replaced here, and the days of a deleted project, are deleted there within the hour. The S3 key must be able to list and delete objects.
-- **The S3 destination cannot be removed or moved while days of events are on S3 only.** Bring them back first.
+- **The S3 copy follows the disk** (D-270, D-285): files replaced here are deleted there within the hour, so the S3 key must be able to list and delete objects. With one that cannot delete, days are still sent, but erased people stay on S3, some old days stay on the disk, and the log says why. Files that 0.19.0 replaced stay on S3 until the 400-day retention when the cold tier is off, and can hold people erased since. To remove them sooner, send the copy to a new bucket, then delete the old one.
+- **The Storage page refuses to remove or move the S3 destination while days of events are on S3 only**, and says how to bring them back. A destination set by the environment is not checked.
 - **`PATCH /api/users/{id}` stores the whole change or nothing.** On a user's page, `*` means every project, and a member with no project left keeps none until you name some.
-- **Exports run one at a time**: the next one waits up to a minute.
 - **An empty `OPENLENS_PUBLIC_URL`, `OPENLENS_TRUSTED_PROXIES` or `OPENLENS_ALERT_TO` counts as not set.** To trust the loopback address only, set `OPENLENS_TRUSTED_PROXIES=127.0.0.1`.
 - **A board opened outside UTC reads fewer events** (#1197, D-262): daily active people, features and the daily curves come from the daily rollups in every time zone, as they did in UTC. The numbers do not change. A long date range outside UTC no longer asks for confirmation once its days are rolled up.
 - **The board's anonymous traffic no longer reads the events of closed days** (#1207, D-268), nor the same events twice: it comes from the daily rollups, which now say how each session started. The numbers do not change. After the upgrade, the server completes the rollups of the days it keeps in the background, and until then those days are read as before. The first page of a session leaves the rollups with the day's events, after 400 days.
-- **Releases, the filter bar and People › Retention read fewer events** (#1216, D-267): the release states, the delivery card, the roles and releases of the filter bar and the survival curve come from the daily rollups, in every time zone. The numbers do not change. Outside UTC, the time a release shipped can be a later moment of its day. People › Retention also reads the rhythm of the app once instead of twice, and has two minutes per query instead of 15 seconds, so a large app no longer loses a block of it.
+- **Releases, the filter bar and People › Retention read fewer events** (#1216, D-267): the release states, the delivery card, the roles and releases of the filter bar and the survival curve come from the daily rollups, in every time zone. The numbers do not change. Outside UTC, the time a release shipped can be a later moment of its day. People › Retention also reads the rhythm of the app once instead of twice, and has two minutes per query instead of 15 seconds, so a large app no longer loses a block of it. What changes in the numbers of Delivery comes from the corrections named below.
 - **The time a task takes is exact** (#1216, D-267): its median and its 90th percentile are those of every task, to the second. They were estimates, so they can change a little.
 - **An instance admin sets a project's GitHub repository** (D-254), because every project shares the GitHub token. `PUT /api/projects/{id}/tickets/target`, the MCP tool `set_ticket_target` and the form on the Tickets page now need an admin of every project. An agent asks for it instead: `request_approval` with `tickets.target`. A repository already set keeps working.
 - **A proposal made with a `read` token replaces nothing** (D-255). A `write` token may replace it, and only a `write` token can answer when a person asked for more about a next action.
@@ -213,6 +221,24 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A board that is heavy to compute is computed less often** (#1199, D-264): it rests for 4 times as long as it took, five minutes at most, and the kept one is served meanwhile. When its numbers are over a minute old and newer events are not in them yet, the page gives their time and the API gives `computed_at`. A board that takes 2.5 s or less follows every batch of new data, as before.
 - **Without a goal nor an objective, the target that the home page suggests is computed once a day** (#1199, D-263), and no longer every hour.
 - **The numbers that take long to count are counted less often** (#1199, D-266): the active people of the last 30 days, the known users, the visitors, the revenue, the active accounts and the states of the releases are kept for 100 times as long as they took, one hour at most. A release never seen before still shows with the next board. Once they are over a minute old, the page names them and gives their time, the API gives `long_computed_at`, and the portfolio says how old its visitors are. They stay exact, and those that take 100 ms or less follow every batch of new data, as before.
+- **One server per data directory** (D-284): a second one, or `openlens --version` in a running container, took over the first one's write-ahead log. A second server no longer starts, so an update must stop the old one first, as every guide does. `--help` and `--version` answer, and an unknown argument is refused.
+- **`openlens-cli export` refuses a reversed or impossible range** and keeps the previous file when it fails.
+- **Frictions of busy apps are complete**: a batch of long recordings lost the clicks and errors of its last sessions, and that result was kept. Every recording is read again once, so the first reading after the upgrade is slower. Rage clicks, errors and U-turns can go up; several clicks on one dead element are now one.
+- **Deploys**: a Flux chart test, chart pull or removal is not one, so on Flux deploy frequency goes down and the change failure rate can go up. A deploy whose name matches no release is tied by its commit, and fails when that release does.
+- **A goal takes one guardrail per KPI**: two limits on the same KPI hid the breach.
+- **An alert rule sent with `state: null` is refused** instead of becoming a draft.
+- **Goals on `success:<feature>`**: the weekly trend counts users only, as the value does. On an app with anonymous visitors, the trend, the suggested target and the projection move.
+- **Experiments**: an arm counts what each person did from their first event with the variant, not over the whole 30 days (D-280). Value rate, error rate and sessions move.
+- **The board API still answers when its longest part fails** (#1206, D-276). When the retention, the releases table, the journeys and the other parts that only the API gives could not be computed, `GET /api/projects/{id}/board` was an error. It now gives everything else and names these parts in `unread`, as one block, `detail`.
+- **Long-time customers no longer look like new users** (D-275). In an app older than 90 days, Churn and Retention took the first of the 90 days for the first day of everyone who was already there. The median lifetime, the survival curve, *When they leave*, the new users, the features tried in the first 14 days, the release of arrival and the roles now count only the users whose first visit ever is in these 90 days, so these numbers change after the upgrade. The churn rate does not. `churn` gives how many users that is (`arrived`), and with none the median lifetime is *not known*.
+- **Delivery no longer blames the wrong deploy**: a rollback after a failed deploy restores that deploy, and the one before it, which users never left, is not a failure any more. From traffic, a release already there on the first day read is not a change of the period (D-275): two of them could look like a rollback.
+- **`/flags` answers 503 when the server cannot read the flags** (#1186), or the project, its surveys or its feature map. Without the flags it answered an empty list, and browsers then dropped those they had stored.
+- **The Node SDK gives up on a server that does not answer**: every call fails after 5 seconds, as in the other SDKs, so `isEnabled`, `subscription` and `shutdown` no longer hold the app. The `timeout` option, in milliseconds, changes it.
+- **`openlens-cli import` fails when nothing was imported** (#1187): it exits 1 when every line was refused or unreadable, and `rejected` counts all the refused lines. The server no longer remembers such a chunk as already imported. Importing again a file that was already taken still succeeds.
+- **`openlens-cli release` always reports the release it recorded** (#1187): `--wait` tries again after a network error or a 5xx until its deadline. A failed wait or unreadable source maps are said in the report, with a non-zero exit.
+- **The systemd and NixOS services write their temporary files on the disk** (#1216). Where `/tmp` is kept in memory, the files of a heavy query counted in the memory limit of the service. An existing systemd service needs the new unit, or `Environment=TMPDIR=/var/tmp` in a drop-in.
+- **A disabled member cannot be invited or given a sign-in link** until you enable their sign-in. The link was made before, but opened nothing.
+- **The port opens before the data is ready**: during the copy made before an upgrade, only `/healthz` says when OpenLens answers. Use it instead of a TCP check.
 - **Tickets**: *From* says in words what a ticket comes from, and *Shipped in* links to the release.
 - **One way to write a share**: 3.1%, 38%, 99.4%. One decimal under 10% and above 99%, none in between, and never "100%" for a share that is not whole, on every page, email, ticket and sentence. API fields stay unrounded, and availability keeps its own decimals.
 - **Breaking: the board, the next actions, the digest and the portfolio show your findings, not OpenLens's** (#1148, D-212). OpenLens no longer picks what matters. Each place gives its numbers, then the findings you or your agent recorded, in your words and by the priority you gave, with when the app was last analysed and by whom, or *Not analysed yet*. Ask your agent to analyse the app and to use `record_finding`: until then the board shows measures only.
@@ -309,6 +335,19 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **The board reads every feature and role of the map**, not the first twelve: a feature in use is no longer given as unused, and a goal on its success rate has a value.
+- **A day without any session is no longer named as not available** once its events are gone, and a day whose completed tasks cannot be read is now named.
+- **The *Active accounts* tile and the weekly digest name the accounts that lost active users**, even when larger stable ones come first.
+- **The Trends card calls a past period by its own dates or release**, also for screen readers, instead of "Last N days, today so far", and draws a dot for a day with no value beside it.
+- **The line of unused features** no longer disappears, or names a feature that the map expects to be quiet, depending on the map's order.
+- **Recordings no longer push out the events kept for the next visit** when a page closes with more to send than the browser allows, and a recording that lost a part during a long outage goes on with a new picture.
+- **Server events survive a restart of OpenLens** (D-290): the Node, Python, Go, Ruby and PHP SDKs keep the events of a batch that got no answer, a 429 or a 5xx, and send them again without counting them twice. Up to 5,000 are kept (1,000 in PHP).
+- **One bad value no longer loses a whole batch** of a server SDK: a property that JSON cannot hold (a `BigInt`, a `Decimal`, NaN, a value that contains itself) is converted, or left out and reported, and the other events are sent.
+- **The server SDKs no longer hold a request**: in Python, Ruby and Go a full queue is sent from the background. Forked workers (gunicorn `--preload`, Celery, Puma) send their own events on time.
+- **`shutdown()` sends what is left**, requests already running included, and gives up after about two timeouts.
+- **Node SDK**: `capture()` works on Node 18, the types know `properties` and `route`, and requests the client gave up on are counted.
+- **PHP SDK**: an exception reported and then thrown again counts once.
+- **Python and Ruby SDKs**: an account's creation date without a time zone is read as UTC instead of being ignored.
 - **Accepting after a refusal starts the whole capture at once**, not only the replay.
 - **A logout in one tab is a logout in the others.** The next user no longer gets the flags or traits of the one before, and a cookieless logout no longer makes a new visitor.
 - **A property that JSON cannot write** (a BigInt, an object that holds itself) no longer stops the capture of the browser SDK: it is left out.
@@ -319,31 +358,24 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Nomad and Docker Swarm**: an update that was rolled back is reported as such and not tried again every day. For Swarm, `openlens-swarm-update` replaces the daily `docker stack deploy`.
 - **NixOS**: the package has the version of its release instead of 0.12.0, so an upgrade copies the data first and *Update available* is right.
 - **Kubernetes**: a new version has 15 minutes to copy its data before it answers (it had 2), so the upgrade of a large volume no longer restarts for ever. The backup and update jobs follow `nodeSelector` and `tolerations`; on a dedicated node, no backup ran.
-- **Releases**: the notes no longer depend on the length of `[Unreleased]`, and the upgrade check and the release summary fail when they cannot read a part.
-- **Old days on S3 no longer get stuck** (D-285): after a backup is put back, when an erasure removed their daily tables, or when the S3 key cannot delete, erasures and exports go on and the disk does not fill up. An export no longer holds people forgotten since a day moved to S3.
-- **An export whose client stops reading no longer blocks the others**: after a minute it is cut with an error, and the next export runs.
+- **Old days on S3** (D-285): after a backup is put back, a day whose files changed on S3 no longer stays on the disk for good, and an erasure no longer loses the daily tables of a day. A day that comes back for an export is without the people forgotten since it moved to S3.
 - **A busy metadata store no longer makes a good API token look revoked**: `/mcp` and the API answer 503 instead of 401, and the address is not locked out.
-- **The daily AI budget counts every call to the model**, also when the page was closed or timed out before the answer. A question that takes more than 110 seconds says so.
-- **An erasure that cannot read the linked anonymous ids drops what the person sends from then on**, and says to run it again. Before, it did nothing and their new events kept coming in.
-- **A person's page reads less**: the ids of their events, which it does not show, are no longer read over 90 days.
-- **Replays**: the end of a recording is no longer sent under the id of the next user who signs in, a session that starts after a pause has its own draw, a chunk that meets a restart or a network failure is sent again, and consent given again on the same page starts from a fresh picture.
+- **The daily AI budget counts every answer of the model**, also when the page that asked was closed or had timed out. A question that takes more than 110 seconds says so.
+- **Replays**: the end of a recording is no longer sent under the id of the next user who signs in, a session that starts after a pause is sampled on its own, a chunk that meets a restart or a network failure is sent again, and consent given again on the same page starts from a fresh picture.
 - **The heatmap is drawn over its own page**, single-page apps and hash routes included, or says that the recording has no picture of it.
 - **Typing a comment under a replay** no longer moves the player or loses letters.
-- **On a feature map with several hundred features, the goals and the flow of the sessions are shown again** (#1184): their queries were too long and were refused.
-- **One server per data directory** (D-284): a second one, or `openlens --version` in a running container, took over the first one's write-ahead log. `--help` and `--version` now answer, and an unknown argument is refused.
 - **Going back to an older version keeps the copy made before the upgrade** (D-284). Copies are named after the version they come from.
 - **An admin token or project key that ends with a newline works.**
-- **A person's page, their replays and their erasure include the recordings made before they signed in.**
+- **A person's page and their replays include the recordings made before they signed in.**
 - **One recording deleted during the read no longer makes the Replays page fail.**
 - **A feature map route with an accent or a special character no longer breaks the project's queries**, and map health, outcomes and `verify` match routes as the board does.
 - **A page view with a long query string is stored** instead of refused.
 - **Invitation events keep a release or an account that contains `@`**, such as `web@1.4.2`.
 - **Errors**: code with no source shows no unrelated source line, and an `@` in a frame's address is read correctly.
 - **The control group of a flag leaves out the accounts that always have it.**
-- **A file imported by 0.19.0 and sent again is recognised**, also when some of its lines come back in a later chunk, and a file of large events can be imported.
+- **A file of large events can be imported**: `openlens-cli import` cuts it into requests that the server takes.
 - **`openlens-cli import --format`** reads ISO 8601 times without an offset as UTC and says how many; a quote that is not closed is an error.
-- **A file made by `openlens-cli export` is imported whole**: pages, people, environment, release and properties. An imported event without a page no longer counts as a visit of the home page.
-- **`openlens-cli export` refuses a reversed or impossible range** and keeps the previous file when it fails.
+- **A file made by `openlens-cli export` keeps its pages, people, environment, release, feature flags and properties when it is imported.** A file exported by 0.19.0 holds no flags. An imported event without a page no longer counts as a visit of the home page.
 - **`--tz` applies to the times of `maintenance schedule`, `maintenance extend`, `announce post` and `announce edit`.**
 - **Source maps apply to a release whose name has a `/`, a space or a `:`**; two different maps with one file name are reported, not overwritten.
 - **A login or proxy page is an error for the CLI**, not an empty answer, and uploads have more time.
@@ -352,59 +384,53 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **`set_alerts`, `set_jobs` and `manage_environments` say what was done** when a later change fails, and `set_alerts` checks its channel arguments first.
 - **`verify` counts former keys and success events**, and says when it could not count everything; `features lint` says when it read only the first 20,000 files.
 - **`openlens-cli login-link --email` without `--role` keeps the role the person has.**
-- **Frictions of busy apps are complete**: a batch of long recordings lost the clicks and errors of its last sessions, and that result was kept. Every recording is read again once, so the first reading after the upgrade is slower. Rage clicks, errors and U-turns can go up; several clicks on one dead element are now one.
 - **The report of a new release is no longer cut by older, busier ones**: its routes, outgoing hosts, new errors and features are read for the releases compared only.
 - **One event with an impossible number no longer fails a whole report** (routes, dependencies, release comparison, forms, audience, session digests).
 - **Error groups show their own roles, releases, places and sessions**: a very frequent error could empty those of the others.
 - **A flow that starts at a feature counts only the successes that follow it.**
-- **The *left a task unfinished* cohort no longer holds people who finished** (D-279).
+- **The *left a task unfinished* cohort no longer holds people who finished** (D-279). Name a `step` to ask people who succeeded once and then gave up.
 - **A feature whose pages could not be read says so**, instead of 0 errors and a target met.
-- **Deploys**: a Flux chart test, chart pull or removal is not one, and a deploy whose name matches no release is tied by its commit. For those projects, deploy frequency goes down and the change failure rate goes up.
 - **The false discovery cutoff of `insights` counts every comparison made**: above 2,000 comparisons it was too generous.
 - **Feedback over 10,000 in a period is said to be partial**, and free-text survey answers read as they were written, without `\"` and `\n`.
-- **An expired certificate is reported at once**, and its warning no longer ends with "is back".
+- **An expired certificate is reported within two hours**, not a day later, and its warning no longer ends with "is back".
 - **An app that fails on its health route stays down**: the daily search no longer switches to the home page.
-- **A goal takes one guardrail per KPI**: two limits on the same KPI hid the breach.
 - **The status page shows an outage however many other alerts fire**, and an announcement posted as resolved is over.
-- **An alert rule sent with `state: null` is refused** instead of becoming a draft.
 - **A maintenance window is marked announced only when a channel took the message**, or will.
-- **Approval requests say what they do now**: turning a page off is no longer shown as keeping it off, and the card names the address a link publishes. A storage error no longer deletes a request.
-- **A ticket ships in the right release** (D-278): the first one after its issue was closed, to the minute, among all those of 90 days. A reopened issue waits again, and one closed as not planned or duplicate ships nothing.
+- **Approval requests say what they do now**: turning a page off is no longer shown as keeping it off, and the card of the instance's status page names the addresses its links publish. A storage error no longer deletes a request.
+- **A ticket on GitHub ships in the first release after its issue was closed** (D-278), to the minute, among all those of 90 days. A reopened issue waits again. One closed as not planned or duplicate ships nothing: if you reopen it later, record the ticket again. Tickets already tied to a release keep it.
 - **Win-back flags**: a failed read is said, no longer shown as 0 active users, and lists of thousands of people are counted.
 - **Findings on production releases are written back to GitHub** however often another environment deploys.
-- **Ids with a slash**: a person, session or feature whose id holds a `/` opens its own page, export and deletion.
-- **Filters**: a role, release or environment the board does not list stays selected when another filter changes. Feature flow keeps its view.
+- **Ids with a slash**: a person whose id holds a `/` opens their own page, export and deletion.
+- **Filters**: on a phone, a role, release or environment the board does not list stays selected when another filter changes. Feature flow keeps its view.
 - **The board says when its revenue or its active accounts could not be read** (D-281), instead of leaving the tile out.
 - **No form that the server refuses**: viewers read Flags and Surveys without their forms.
 - **Ask and Tickets show what is stored**: the person-level box is ticked when it is allowed, and the GitHub token shows as stored before a repository is set.
 - **Acquisition**: the top channel is the one that brought the most users.
 - **Alert rules on failed requests**: the team's own network problems are no longer taken off the customers' count, so a rule fires when it should.
 - **Revenue goals**: a currency that brought nothing (a trial, an old cancelled subscription, a free order) no longer refuses the goal as "several currencies".
-- **Goals on `success:<feature>`**: the weekly trend counts users only, as the value does. On an app with anonymous visitors, the trend, the suggested target and the projection move.
 - **Lifecycle by plan**: a person who changed plan is in the group of their last plan, not of the last one by name.
-- **Experiments**: an arm counts what each person did from their first event with the variant, not over the whole 30 days (D-280). Value rate, error rate and sessions move.
 - **Map health counts every address**, not the 2,000 used most. On an app with more, the number of pages and clicks goes up and the share covered usually goes down; `partial` says which findings are measured on a part.
 - **Releases**: restarts a day are no longer shown as 0.0 before they are known.
 - **Feature page**: `$server` is no longer counted among the people an error hit.
 - **Subtraction review**: it says when the revenue could not be read (`revenue_unread`), instead of showing none.
 - **The S3 copy and the cold days keep every event, once**: a day that comes back from S3 has no old version of its files, files of any size are read back and sent, listings of more than 1,000 objects are read whole, and events that arrive while a day moves are kept.
-  - A day that fails no longer stops the copy of the others, and a new destination gets every closed day again. When S3 does not list all of a day, reading it back fails and the day stays marked as on S3.
-- **Backups are whole or absent**: one that stops halfway is removed and never replaces an older one, a folder that cannot be read is an error, and archives take long file names and files over 8 GiB.
+  - A day that fails no longer stops the copy of the others, and a new destination gets every closed day that is still on the disk. When S3 does not list all of a day, reading it back fails and the day stays marked as on S3.
+- **Backups are whole or absent**: one that stops halfway is removed (`openlens backup <dest-dir>` leaves it and says that it failed) and never replaces an older one, a folder that cannot be read is an error, and archives take long file names and files over 8 GiB.
   - A scheduled backup that failed, or whose hour the server was down, is tried again every hour, with one email. One made by hand no longer cancels the next scheduled one.
-- **An import can be sent again, also as a longer export of the same data** (D-274): a chunk counts as imported once its events are stored, and an event without a `uuid` gets one from its content.
+- **An import can be sent again, also as a longer export of the same data** (D-274): a chunk counts as imported once its events are stored, and an event without a `uuid` gets one from its content. A longer version of a file that 0.19.0 imported still counts the events of its last chunk (5,000 lines at most) once more. If your own script posts to `/import` and the same event really happened twice, give each its `uuid`, or `"repeat": 1` on the later one: two identical events count once, also in two requests.
 - **Older data no longer replaces a person's current role, account, plan and last visit.**
-- **A person's export is whole or refused**, and exporting a day that is on S3 only says so instead of giving an empty file.
-- **Ask works with OpenAI's current models**, and its preset no longer picks a model that cannot answer. If you chose the OpenAI preset before, save it again with the model fields empty.
+- **A person's export is whole or refused**, and exporting a day that is on S3 only answers 409 instead of an empty file.
+- **Ask works with OpenAI's current models**, and its preset no longer picks a model that cannot answer. If you chose the OpenAI preset before, save it again with the model fields empty. An answer can use up to 8,000 tokens instead of 2,000 (still 2,000 on your own model server), so one question can take more of the daily budget.
   - An answer that was cut or refused says so. *Test*, the feedback themes and the last step of a long question no longer fail with "the provider answered 400".
   - It reads SQL results right: 1200.4 is no longer read as 12, and a column with no value in the first row is there. The daily token budget counts questions asked at the same time.
 - **Settings that cannot be read are an error**: environments and alerts no longer look empty or default, and are not saved over. Replacing the host rules through the API keeps the aliases, hidden environments, monitors and allowed hosts.
 - **A form whose write failed says so** instead of "Saved" or "Removed": storage, backups, AI, GitHub token, feedback themes, flags and surveys.
-- **The weekly digest is tried again when the mail server does not answer**, six times at most, and only for those who did not get it. A project whose week could not be computed is named.
+- **The weekly digest is tried again when the mail server does not answer**, six tries in all over about five hours, and only for those who did not get it. A project whose week could not be computed is named.
 - **An incident ends when its check is switched off** or its address, target or goal is removed, without a message. A late retry no longer announces an incident that is over.
 - **Flag and survey changes made through the API, MCP or the list pages are in the audit log** and on the timeline, which keeps its newest changes on a busy project.
 - **The Events page reaches every event**, including those of the same second and past 2,000 rows.
 - **A crash in a background task no longer stops it until a restart**, and a board job that crashes is shown as failed.
-- **Deleting a project removes it from the lists of users and API tokens**, and a new project of the same name starts from nothing.
+- **Deleting a project removes it from the lists of users and API tokens**, and a new project of the same name starts from nothing. A user or a token left with none sees no project. A project deleted before this version stays in these lists: check **Team** and the API tokens before you use its name again. If you go back to 0.19.0, give such a user a project before you save their page there: that version saves an empty list as every project.
 - **Invitations**: one no longer demotes the last admin, an email that a member gave up can be invited again, and an admin limited to some projects can open the project they create.
 - **`/mcp` answers many calls at once**, and its links use the public address behind a proxy.
 - **Slow requests over OTLP**: with cumulative histograms, one slow request no longer sets the maximum of every later window.
@@ -414,34 +440,26 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **No report is cut at 10,000 rows without a word** (#1184). Weekly active users, stickiness, adoption and success per feature, Churn, Revenue and Map health now count every person and payment. In an app large enough to pass 10,000 rows, they were computed on part of them, so these numbers can change after the upgrade.
   - Forms, Feature flow and the feature map's candidates leave out sessions read in part, and say when they are measured on part of the sessions (`partial`).
   - Releases and Delivery say from which day on they read when the oldest days are missing (`read_from`).
-- **A very large day gets its daily rollups** (#1196, D-261). Its nine tables shared the 15 seconds of one query, so a day that needed more never got any, and every board read its events again. Each table now has two minutes of its own and is kept as soon as it is ready. One that fails no longer stops the others, nor the days after it, and a board opened meanwhile waits for one table instead of a whole day.
+- **A very large day gets its daily rollups** (#1196, D-261). Its nine tables shared the 15 seconds of one query, so a day that needed more never got any, and every board read its events again. Each table now has two minutes of its own and is kept as soon as it is ready. One that fails no longer stops the others, seven days that always fail no longer hold back the later ones, and a board opened meanwhile waits for one table instead of a whole day.
 - **The board of a large app no longer fails for lack of memory** (#1216, D-267). With 17 M events in 90 days on a server of 1 GB, it was never computed. Its heaviest queries now keep much less in memory, each has two minutes instead of 15 seconds (a whole board five), and one that still runs out of memory runs again alone.
-- **One block that fails no longer takes the whole board with it** (#1206, D-269). When the Web Vitals, the daily curves or another card runs out of time or memory, the page shows everything else, names what is missing and says why. The API lists it in `unread`, without its key, so it never reads as empty. The goals, the tickets, the findings and `kpi_report` still refuse such a board, and it is computed again after a rest.
-- **The board API still answers when its longest part fails** (#1206, D-276). When the retention, the releases table, the journeys and the other parts that only the API gives could not be computed, `GET /api/projects/{id}/board` was an error. It now gives everything else and names these parts in `unread`, as one block, `detail`.
+- **One block that fails no longer takes the whole board with it** (#1206, D-269). When the Web Vitals, the daily curves or another card runs out of time or memory, the page shows everything else, names what is missing and says why. Without the people, the sessions, the features or the roles, there is still no board. The API lists it in `unread`, without its key, so it never reads as empty. The goals, the tickets, the findings and `kpi_report` still refuse such a board, and it is computed again after a rest.
 - **The board is fast again soon after a change of the feature map** (#1212, D-271). The daily rollups made with the former map were never made again, so after each push the board read the events of every closed day until they left its window. The server now makes them again in the background, the newest days first: about an hour for 90 days. The numbers do not change.
-- **A large feature map can be read again** (#1193). From about 450 features, or fewer with long names, map health, the relations between features, the task durations, the lifecycle, a flag's variants and the impact of a change answered `query is too long`. A map of 500 features, the most it may hold, now gives them all.
-- **Events that arrive late are counted** (#1215, D-272). Events that came once their day was rolled up, more than a day after it ended, were stored but never reached the daily rollups, so the board missed them for good. The numbers now count an import at once: the board reads its days from their events until they are rolled up again, about two hours for 90 days. The numbers kept for up to an hour, such as the leaving rate, are counted again too. The events of an SDK that was offline count within a day.
-- **Long-time customers no longer look like new users** (D-275). In an app older than 90 days, Churn and Retention took the first of the 90 days for the first day of everyone who was already there. The median lifetime, the survival curve, *When they leave*, the new users, the features tried in the first 14 days, the release of arrival and the roles now count only the users whose first visit ever is in these 90 days, so these numbers change after the upgrade. The churn rate does not. `churn` gives how many users that is (`arrived`), and with none the median lifetime is *not known*.
+- **A large feature map can be read again** (#1193). From about 450 features, or fewer with long names, map health, the relations between features, the task durations, the lifecycle, a flag's variants, the impact of a change, the goals and the flow of the sessions (#1184) answered `query is too long`. A map of 500 features, the most it may hold, now gives them all.
+- **Events that arrive late are counted** (#1215, D-272). Events that came once their day was rolled up, more than a day after it ended, were stored but never reached the daily rollups, so the board missed them for good. The numbers now count an import at once: the board reads its days from their events until they are rolled up again, about two hours for 90 days. The numbers kept for up to an hour, such as the leaving rate, are counted again too. The events of an SDK that was offline count within a day, for the last 30 days. What came late before the upgrade, imports included, is caught up for these 30 days only. Events imported into a day that is on S3 only are stored, but not counted on the board.
 - **Someone who comes back after months away is counted as back** (D-275). They were left out after more than 90 days away, so with `churn_after_days` at 90 or more nobody ever came back. With a role or release filter, a user who only changed role or release no longer counts as back.
 - **Weekly retention no longer passes 100%**: with a filter, a cohort left out the people who came under it after the week of their first visit, and still counted their returns.
-- **Delivery no longer blames the wrong deploy**: a rollback after a failed deploy restores that deploy, and the one before it, which users never left, is not a failure any more. From traffic, a release already there on the first day read is not a change of the period (D-275): two of them could look like a rollback.
 - **The flags compared are those in use**: the five seen last, then the most used. They were the first five by name, retired ones included.
 - **Watch one, on Churn, opens a session of the users the page counts**: those who cancelled and those who arrived long ago or lately are there too, and an error after the last visit no longer hides it.
-- **`/flags` answers 503 when the server cannot read the flags** (#1186), or the project, its surveys or its feature map. It answered an empty list, and browsers then dropped the flags they had stored.
 - **What could not be read is said, not shown as none** (#1186): the goals, tickets and flags in flight, the goals in the digest, the portfolio, Ask and the change brief, the settings page, and the approval requests across projects.
 - **A share link no longer says it expired when the server could not read it** (#1186), and a shared page with an unread part is not kept.
-- **The Node SDK gives up on a server that does not answer**: every call fails after 5 seconds, as in the other SDKs, so `isEnabled`, `subscription` and `shutdown` no longer hold the app. The `timeout` option, in milliseconds, changes it.
 - **The Node, Go and Ruby SDKs report a flag check that the server refuses** to the error handler (#1186). The flag is still off.
-- **`openlens-cli import` fails when nothing was imported** (#1187): it exits 1 when every line was refused or unreadable, and `rejected` counts all the refused lines. The server no longer remembers such a chunk as already imported. Importing again a file that was already taken still succeeds.
-- **`openlens-cli release` always reports the release it recorded** (#1187): `--wait` tries again after a network error or a 5xx until its deadline. A failed wait or unreadable source maps are said in the report, with a non-zero exit.
 - **A default board that fails is no longer tried again every 10 seconds**, which kept the server busy (D-072). It waits four times as long as the failed attempt ran, at least a minute. Opening the page still computes it at once.
-- **A busy day of events is no longer held whole in memory** (#1195) when old click details are trimmed, a person is erased, addresses are cleaned or the day's files are merged: each goes through the day in small batches, and a file with nothing to change is not written again. Two events with the same id but different names are now both kept when files are merged.
+- **A busy day of events is no longer held whole in memory** (#1195) when old click details are trimmed, a person is erased or addresses are cleaned: each goes through the day in small batches. Merging the day's files keeps fewer ids in memory. Two events with the same id but different names are now both kept when files are merged.
 - **What a crash left half written is deleted at the next start** (#1195). These files held people's rows, and an erasure did not look into them.
 - **A project whose files crash a background job no longer stops that job for the others** (#1196).
-- **The systemd and NixOS services write their temporary files on the disk** (#1216). Where `/tmp` is kept in memory, the files of a heavy query counted in the memory limit of the service. An existing systemd service needs the new unit, or `Environment=TMPDIR=/var/tmp` in a drop-in.
 - **A server nobody looks at computed boards for a quarter of every hour** (#1199, D-264): the hourly check of the goals counted as someone looking at the board.
 - **After an erasure, the boards computed before it go at once** (#1199, D-264), long boards finished in the background included. They could still be served for a few seconds, or up to an hour for a long board.
-- **After an erasure, no number counted before it is shown again** (#1199, D-266), wherever it was kept: the pages behind share links, the handbook, the journeys, the leaving rate, the comparison of the newest release, Ask's brief and what it last sent. They could still count the person for some minutes, and Ask for days.
+- **After an erasure, no number counted before it is shown again** (#1199, D-266), wherever it was kept: the pages behind share links, the handbook, the journeys, the leaving rate, the comparison of the newest release, Ask's brief and what it last sent. They could still count the person for up to an hour, and Ask for days.
 - **A win-back flag lists the users the report shows** (#1188): the API and the MCP tools `churn` and `create_winback_flag` follow `env`, `role` and `release`.
 - **An issue closed today is recorded when the agent's day is ahead of UTC** (#1188, D-259). It was refused as a day in the future.
 - **A malformed body or query under `/api` answers `{code, message}` in JSON** (#1188), with the same status, and no longer quotes the value sent.
@@ -449,7 +467,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Ask always reads a feature's health** (#1189): a long feature or Web Vitals result leaves out whole list items and says how many, instead of being cut in the middle.
 - **Ask runs at most 8 tool calls per question** (#1189): only the rounds were limited before.
 - **CLI commands encode every id and key in their addresses** (#1187): the project, a user, a session, a flag or a survey, so a mistyped one cannot change the address.
-- **The 68 M event benchmark gave failed boards as results.** The default board does not finish at that size: `docs/benchmarks.md` now says so, and why.
+- **The 68 M event benchmark gave failed boards as results.** The default board did not finish at that size: `docs/benchmarks.md` now says so, and why. This version has not been measured there.
 - **An import the server could not store is taken again**: a chunk was marked as imported before it was stored, so after a failure `openlens-cli import` skipped it as already done and its events were lost. A refused line is now counted from the start of the file.
 - **`openlens-cli export` writes days of any size**: a day over 16 MB, or 30 seconds, stopped the whole export.
 - **Ask no longer tells the model which person's page you came from**: only the name of the screen is sent, never the person's id nor the page's search. A feature's errors go without their session id, and a question that fails counts the tokens it used.
@@ -500,35 +518,36 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - Footer links are underlined, so the *Security update available* notice (red) stays distinguishable from the footer text in the dark theme (WCAG 2.2 AA, axe `link-in-text-block`) (#957).
 
 ### Security
+- **Ask's SQL without person-level detail checks every part of a query** (D-292): people and sessions can only be counted, functions give numbers or times, and a `FILTER` that keeps 1 to 4 people leaves its row out. An error no longer quotes the value of a row.
+- **Replays mask every attribute they do not know** (D-289): any attribute that is not in the list of the decision is masked unless it holds one short word. Text written directly in a web component's shadow root is masked when it changes too, and a part marked `data-openlens-block` or `data-openlens-mask` stays so inside its shadow roots.
+- **Error texts of the server SDKs no longer name the user**: they give the path and the status, never the query.
 - **Consent holds from the first moment** (D-288): with `consent: "pending"`, the browser SDK writes nothing to the device and asks the server for nothing until the visitor accepts. After a no, `identify` keeps and sends nothing. A no given before `init` counts, and Do Not Track, Global Privacy Control and robots win over a yes.
-- **A no leaves nothing behind**: `setConsent(false)` removes the ids, traits, flags and unsent requests that the SDK kept in the browser. A later yes starts a new visitor.
-- **Clicks and submits hold nothing a person typed**: a submit no longer sends the form's text, nor a click the text around a text area, a list or an editable part. Mail and phone links are not sent, and only the site of the referrer is.
-- **The public site shows release notes as text and http(s) links only.**
-- **Replays keep neither the query string of the page's address nor the text of attributes** (D-289): `title`, `alt`, `placeholder`, `aria-label`, link and form addresses, and the values of hidden fields and choices are masked too. The recorder comes from the server, so apps get this without a change. Recordings made before the upgrade are not rewritten; they expire after 30 days.
-- **A login link with a role or projects but no email is refused** (API, MCP, CLI), and `create_token` refuses a list of projects that it cannot read.
+- **A no leaves nothing behind**: `setConsent(false)` removes the ids, traits, flags and unsent requests that the SDK kept in the browser, and stops the other open tabs. A yes in the same page puts them back; once the page is left, a yes starts a new visitor.
+- **Clicks and submits hold nothing a person typed**: a submit no longer sends the form's text, nor a click the text around or inside a text area, a list or an editable part. Links in an editable part, mail links and phone links are not sent, and only the site of the referrer is.
+- **Replays keep neither the query string of the page's address nor the text of attributes** (D-289): `title`, `alt`, `placeholder`, `aria-label`, link and form addresses, the values of hidden fields and choices, and the app's own `data-*`, `x-*` and `wire:*` values longer than one short word are masked too. A style that selects on one of these can look different in a replay. The recorder comes from the server, so apps get this without a change. Recordings made before the upgrade are not rewritten; they expire after 30 days.
+- **A login link with a role or projects but no email is refused** (API, MCP, CLI), and `create_token` refuses a list of projects that it cannot read. Check in **Settings → API tokens** that each token has the projects you meant.
 - **An erasure fails, instead of reporting success**, when a recording could not be deleted or its owner could not be read.
-- **In errors, a value under a secret's name is masked whatever its type**, up to its real closing quote, and `$pathname` loses its query string on the server for every client.
-- **The work of one replay, one errors page and one MCP answer is bounded**: 256 MB of text per recording, each source map read once, 50 KB per tool result as sent.
-- **The CLI refuses plain HTTP to a public IPv6 address.**
-- **An alert channel moved to another server asks for its key and headers again**, and the secrets in its address are masked everywhere, approval requests included.
+- **More secrets are masked in errors** (D-189), and `$pathname` loses its query string on the server for every client. Errors stored before the upgrade are not rewritten.
+- **The server bounds the work of one replay, one errors page and one MCP answer.** Of a recording with more than 256 MB of text, only the beginning is read.
+- **The CLI refuses plain HTTP to a public IPv6 address.** If you used one, revoke that token and create a new one.
+- **An alert channel moved to another server asks for its key and headers again**, and the secrets in its address are masked everywhere.
 - **Someone limited to some projects sees those projects only** in the instance alert channels, and `setup.status` gives the administrator's email and the names of tokens to instance admins only.
-- **Text sent by an app cannot add lines, links or instructions** to a drafted ticket or the weekly digest.
+- **Text sent by an app stays data** in a drafted ticket and in the weekly digest.
 - **A share link names no page of the app** (D-281): a shared board or digest keeps its channels and counts, without entry pages or the page of a friction.
-- **An erasure reaches every copy that OpenLens reads**: the days on S3, the linked anonymous ids, or nothing is erased and the page says so. An import refuses lines about an erased person.
-- **Deleting a project also deletes its S3 days and its icon** (D-270).
-- **Accounts** (D-273): a new account gets an id never used before, a password reset ends the sign-in links made earlier, and creating a member's link is written to the audit log.
+- **An erasure reaches the S3 copy of every day within the hour** (D-270). When the anonymous ids linked to the person cannot be read, nothing is erased yet, what the person sends from then on is dropped, and the page asks to run the erasure again: before, it said *Forgotten* and left the events of those ids. An import refuses lines about an erased person.
+- **Deleting a project also deletes its icon and, within the hour, its events and daily rollups on S3** (D-270). For a project deleted before the upgrade, delete `events/project=<id>/` and `rollups/v1/project=<id>/` in the bucket yourself, under your prefix if you set one.
+- **Accounts** (D-273): a new account gets an id never used before, a password reset ends the sign-in links made earlier, and creating a member's link is written to the audit log. An id is no longer made from the email: a script that built it reads it from the API instead. Existing users keep theirs.
 - **A session is refused while the server cannot confirm that it is still valid.**
-- **The limit on wrong tokens per address covers the pages and `/mcp`** as well as the API. Behind a proxy, the client address is the last one the proxy wrote.
-- **A stored AI key is used only with the address it was saved for**: another provider or base URL asks for its own key. If you changed provider before without giving a new key, replace the key of the first one.
+- **The limit on wrong tokens per address holds wherever a token is read.** Behind a proxy, the client address is the last one the proxy wrote.
+- **A stored AI key is used only with the address it was saved for**: another provider or base URL asks for its own key. If you changed either before without giving a new key, replace the key of the first one.
 - **The secret and session key files are never replaced when they cannot be read**, and a backup archive is readable by the server's user only.
 - **Every answer carries the security headers**, error pages and redirects included.
 
 - **The PHP, Python and Go SDKs send the subscription token to no other address**: a redirect answered to `subscription()` is now an error, given to the error handler. Give the server's final address as the host. If your configured host answered with a redirect to another host, or to plain `http`, revoke that token and create a new one.
 - **A shared board shows less of what is private**, as a shared digest already did (D-212): not the text of clicked elements, nor the reason or the author of a finding on a ticket in flight, nor the name of an account (*Active accounts* only counts them).
 - **A feedback theme that loses a text to an erasure is removed** even when no AI model is set any more (D-184).
-- **Words that come from the app make no mention and no named link** in Slack, Discord, Teams, Google Chat, Mattermost and Telegram alerts.
-- **Masking the secrets of an error takes a time that follows its length**, whatever the text holds. A value cut by the start of a key block is now masked too, also after `Bearer` or `Basic` (D-189).
-- **The icon fetcher, the uptime probe and the alert webhooks refuse more private addresses**: those behind a network's own IPv6 to IPv4 translation.
+- **Alerts in Slack, Discord, Teams, Google Chat, Mattermost and Telegram handle the words that come from the app more safely.**
+- **The icon fetcher, the uptime probe and the alert webhooks refuse more private addresses.**
 - **Standing orders say who can start them** (D-234): an app's public key is enough to send the events a rule reads, so put in an order only what may safely be switched off.
 - **Secrets in captured errors are masked before they are stored** (#1161, D-189): private keys, signed tokens, tokens with a known prefix, `Bearer` and `Basic` credentials, passwords in an address, card numbers and the value after a name such as `password` or `api_key` become `[masked]` in an `$error`, whichever SDK sent it. The rest of the message and the stack positions stay. Errors already stored are not rewritten.
 - `serde_json` 1.0.157 and `lettre` 0.11.26 (RUSTSEC-2026-0649, -0650, -0659, -0665 to -0669): among them, a deeply nested JSON body could overflow the stack while parsing, and line breaks in SMTP arguments or header names could inject commands or headers into the emails OpenLens sends (#957).

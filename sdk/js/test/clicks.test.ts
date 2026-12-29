@@ -48,6 +48,33 @@ test("what a person typed or can choose is no label of a click", async () => {
   assert.equal((await captured("click", "$click", el("label", {}, "I agree", el("input", { type: "checkbox" })))).$text, "I agree");
 });
 
+test("a link in a text being written gives neither its words nor its address", async () => {
+  const link = el("a", { href: "https://example.com/private" }, "private");
+  el("div", { contenteditable: "true" }, el("p", {}, link));
+  const p = await captured("click", "$click", link);
+  assert.equal(p.$tag, "a");
+  assert.ok(!JSON.stringify(p).includes("private"), JSON.stringify(p));
+});
+
+test("a field without a name takes the words of its label, never what it holds", async () => {
+  for (const [tag, type, expected] of [
+    ["input", "text", "Your note"],
+    ["textarea", "textarea", "textarea"],
+    ["select", "select-one", "select-one"],
+  ] as const) {
+    const field = el(tag, {}, ...(tag === "input" ? [] : ["private"]));
+    const form = el("form", { name: "note" }, el("label", {}, "Your note", field));
+    Object.assign(field, { form, labels: form.children, type, value: "" });
+    const p = await open();
+    p.sdk.init({ ...CONFIG, autocapture: true });
+    p.fire("focusin", field);
+    p.fire("focusout", field);
+    const [left] = await p.events("$field");
+    assert.equal(left?.properties.$field, expected);
+    p.sdk.shutdown();
+  }
+});
+
 test("a form with a field named id is described by its own attributes", async () => {
   const field = el("input", { type: "hidden", name: "id" });
   field.react = { of: field };

@@ -6,6 +6,8 @@ export interface Dimensions {
   created_at?: string | Date;
   /** The seats the account pays. `identify` only. */
   seats?: number;
+  /** What the flag's rules read, 20 at most, never stored. `isEnabled` only. */
+  properties?: Record<string, string | number | boolean | null | undefined>;
 }
 export interface Options {
   host: string;
@@ -111,8 +113,10 @@ export declare class OpenLens {
    * `express()` request, their time and the wait for a free connection (kind `postgresql`).
    * Only measures; calling it again on the same pool does nothing. */
   instrumentPg(pool: unknown): void;
-  /** Express middleware: route stats, runtime health and `req.openlens`. `user` reads the signed-in user's id for server errors, never for exemplars. */
-  express(opts?: { user?: (req: any) => string | undefined | null }): (req: any, res: any, next: (err?: unknown) => void) => void;
+  /** Express middleware: route stats, runtime health and `req.openlens`. `user` reads the signed-in user's id for
+   * server errors, never for exemplars. `route` names a request that no route template covers (static files), with a
+   * template (`"/assets/*"`), never a URL. */
+  express(opts?: { user?: (req: any) => string | undefined | null; route?: (req: any) => string | undefined | null }): (req: any, res: any, next: (err?: unknown) => void) => void;
   /** Express error handler: reports the error, then `next(err)`. */
   expressErrors(): (err: unknown, req: any, res: any, next: (err?: unknown) => void) => void;
   /** Job check-in at the end of a cron or background job; false on any error, never throws. */
@@ -121,6 +125,7 @@ export declare class OpenLens {
   subscription(change: Subscription): Promise<boolean>;
   /** Send queued events now; `all` also sends the stats of the open window. */
   flush(all?: boolean): Promise<void>;
+  /** Send everything and stop; gives up after two `timeout`s at most. */
   shutdown(): Promise<void>;
 }
 export declare function requestContext(headers: Record<string, string | string[] | undefined>): RequestContext;

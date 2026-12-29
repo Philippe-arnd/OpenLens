@@ -11,6 +11,7 @@ use openlens_featuremap::parse;
 use openlens_query::{Limits, QueryEngine};
 use openlens_storage::{FlushPolicy, Writer};
 
+mod accounts;
 mod agent_visitors;
 mod alert_channels;
 mod alert_drafts;

@@ -36,7 +36,7 @@ import { record } from "rrweb";
 import { IDLE_MS } from "./gaps";
 import { pageAddress } from "./route";
 import { type Item, chunks, size, trim } from "./sampling";
-import { type El, type RecEvent, mask, scrub } from "./scrub";
+import { BLOCKED, type El, type RecEvent, mask, scrub } from "./scrub";
 
 export interface Bridge {
   host: string;
@@ -83,6 +83,9 @@ const BUFFER_CHARS = 1_000_000;
 const RETRIES = 6;
 /** Most characters of chunks waiting to be sent again. */
 const UNSENT_CHARS = 1_000_000;
+/** Most of them handed over as the page goes away: half of what the core
+ * SDK keeps for the next visit, so its events keep their place there. */
+const LEAVING_CHARS = 128_000;
 /** What counts as input. */
 const INPUTS = ["mousemove", "mousedown", "pointerdown", "keydown", "wheel", "scroll", "touchstart"];
 
@@ -123,13 +126,19 @@ export function start(b: Bridge, rr: Recorder = record): void {
     }
   };
 
-  // Chunks to send again, oldest first, with the tries each has left.
+  // Chunks to send again, with the tries each has left.
   let unsent: { body: string; left: number }[] = [];
+  // Is a chunk lost? What follows it cannot be drawn without a new picture.
+  let lost = false;
   const hold = (body: string, left: number) => {
-    if (!left || !b.allowed()) return;
-    unsent.push({ body, left: left - 1 });
+    if (!b.allowed()) return;
+    if (left) unsent.push({ body, left: left - 1 });
+    else lost = true;
     let n = unsent.reduce((sum, x) => sum + x.body.length, 0);
-    while (unsent.length > 1 && n > UNSENT_CHARS) n -= unsent.shift()?.body.length ?? 0;
+    while (unsent.length > 1 && n > UNSENT_CHARS) {
+      n -= unsent.shift()?.body.length ?? 0;
+      lost = true;
+    }
   };
 
   /** Send a chunk; `left` tries remain if the server cannot take it now. */
@@ -140,7 +149,14 @@ export function start(b: Bridge, rr: Recorder = record): void {
       post(url, { method: "POST", body: payload, keepalive, headers: { "content-type": "text/plain" } }).then(
         // The same answers as the events' queue: a chunk that is refused
         // (too large, not valid) would be refused again.
-        (r) => (r.status >= 500 || r.status === 429 ? hold(body, left) : then?.()),
+        (r) => {
+          if (r.status >= 500 || r.status === 429) return hold(body, left);
+          if (lost && r.status < 400) {
+            lost = false;
+            if (stop) rr.takeFullSnapshot(true);
+          }
+          then?.();
+        },
         () => hold(body, left),
       );
     if (!unloading && typeof CompressionStream !== "undefined") {
@@ -270,7 +286,7 @@ export function start(b: Bridge, rr: Recorder = record): void {
       // data-openlens-unmask (data-openlens-mask inside it still wins).
       maskTextSelector: "*",
       maskTextFn: mask,
-      blockSelector: "[data-openlens-block],[data-openlens-ignore]",
+      blockSelector: BLOCKED,
       slimDOMOptions: "all",
       recordCanvas: false,
       collectFonts: false,
@@ -330,9 +346,15 @@ export function start(b: Bridge, rr: Recorder = record): void {
     flush(true);
     // The last chance of the chunks that wait: what does not fit the
     // budget is parked for the next visit.
-    if (!b.unload || !b.allowed()) return;
-    for (const u of unsent) b.unload(url, u.body);
-    unsent = [];
+    const { unload } = b;
+    if (!unload || !b.allowed()) return;
+    let room = LEAVING_CHARS;
+    unsent = unsent.filter(({ body }) => {
+      if (body.length > room) return true;
+      room -= body.length;
+      unload(url, body);
+      return false;
+    });
   });
 }
 

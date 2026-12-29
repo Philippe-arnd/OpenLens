@@ -39,6 +39,34 @@ pub(crate) fn visitor(salt: &str, project: &str, ip: &str, ua: &str) -> String {
     format!("ck_{}", &hex::encode(h)[..20])
 }
 
+fn in_session(e: &openlens_event::Event) -> bool {
+    e.session_id.as_deref() == Some(PLACEHOLDER)
+}
+
+/// The session of visitor `id` for a batch received at `t` (Unix seconds):
+/// the open one, or a new one after [`SESSION_GAP`]. None when no event of
+/// the batch belongs to a session: what a page does on its own in a tab
+/// nobody uses does not keep one open.
+fn session(
+    open: &crate::cache::Bounded<String, (String, i64)>,
+    events: &[openlens_event::Event],
+    id: &str,
+    t: i64,
+) -> Option<String> {
+    if !events.iter().any(in_session) {
+        return None;
+    }
+    open.update(id.to_owned(), |e| {
+        let mut e = e.unwrap_or_else(|| (format!("cks_{}", random_hex(8)), t));
+        if t - e.1 > SESSION_GAP {
+            e.0 = format!("cks_{}", random_hex(8));
+        }
+        e.1 = t;
+        let sid = e.0.clone();
+        (Some(e), sid)
+    })
+}
+
 /// Replace the placeholders of cookieless events (no-op otherwise).
 pub(crate) fn resolve(
     state: &crate::AppState,
@@ -46,9 +74,7 @@ pub(crate) fn resolve(
     peer: &crate::capture::Peer,
     headers: &HeaderMap,
 ) {
-    let marked = |e: &openlens_event::Event| {
-        e.distinct_id == PLACEHOLDER || e.session_id.as_deref() == Some(PLACEHOLDER)
-    };
+    let marked = |e: &openlens_event::Event| e.distinct_id == PLACEHOLDER || in_session(e);
     if !events.iter().any(marked) {
         return;
     }
@@ -66,24 +92,13 @@ pub(crate) fn resolve(
         Some(ip) => visitor(&salt(&state.meta, &today), &project, &ip.to_string(), ua),
         None => format!("ck_{}", random_hex(10)),
     };
-    let t = now.timestamp();
-    let Some(sid) = state.caches.cookieless.update(id.clone(), |e| {
-        let mut e = e.unwrap_or_else(|| (format!("cks_{}", random_hex(8)), t));
-        if t - e.1 > SESSION_GAP {
-            e.0 = format!("cks_{}", random_hex(8));
-        }
-        e.1 = t;
-        let sid = e.0.clone();
-        (Some(e), sid)
-    }) else {
-        return;
-    };
+    let sid = session(&state.caches.cookieless, events, &id, now.timestamp());
     for e in events.iter_mut() {
         if e.distinct_id == PLACEHOLDER {
             e.distinct_id.clone_from(&id);
         }
-        if e.session_id.as_deref() == Some(PLACEHOLDER) {
-            e.session_id = Some(sid.clone());
+        if in_session(e) {
+            e.session_id.clone_from(&sid);
         }
         // The daily id must never become a durable link to a login.
         if e.event == "$identify"
@@ -102,6 +117,30 @@ pub(crate) fn resolve(
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
+
+    #[test]
+    fn events_without_a_session_do_not_keep_one_open() {
+        let open = crate::cache::Bounded::new(10, std::time::Duration::from_secs(60));
+        let event = |sid: Option<&str>| {
+            let mut e = crate::jobs_tests::view("p", chrono::NaiveDate::default());
+            e.session_id = sid.map(str::to_owned);
+            e
+        };
+        let (used, alone) = (event(Some(super::PLACEHOLDER)), event(None));
+        let at = |minute: i64, batch: &[openlens_event::Event]| {
+            super::session(&open, batch, "ck_1", minute * 60)
+        };
+        let first = at(0, std::slice::from_ref(&used));
+        assert!(first.is_some());
+        let batch = [alone.clone(), used.clone()];
+        assert_eq!(at(20, &batch), first, "one event of the session renews it");
+        assert_eq!(at(45, std::slice::from_ref(&alone)), None);
+        let later = at(51, &[used]);
+        assert!(
+            later.is_some() && later != first,
+            "31 minutes after the last use"
+        );
+    }
 
     #[test]
     fn the_visitor_id_changes_with_the_day_salt() {
