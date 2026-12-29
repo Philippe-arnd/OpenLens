@@ -8,8 +8,9 @@ use openlens_query::QueryEngine;
 use serde_json::Value;
 
 use crate::keylist::among;
+use crate::population::FOLLOWED;
 use crate::ranges::Range;
-use crate::{Filters, Result, Span, USER, int, lit, source_from, text};
+use crate::{Filters, Result, Span, int, lit, source_from, text};
 
 /// Time to complete one feature's tasks, last 30 days.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -241,7 +242,7 @@ pub(crate) fn wherever(f: &Filters) -> Filters {
 
 /// Users active in the last [`RETURNS`] days whose previous active day was
 /// more than `churn` days earlier: they had churned and came back. Visitors
-/// who come back are not users ([`USER`], #1166). `rows` is a table
+/// who come back are not users ([`crate::USER`], #1166). `rows` is a table
 /// of the last [`days_for_returns`] days for the filters [`wherever`] gives,
 /// with `distinct_id`, `role`, `release`, `first_ts` and `last_ts`, one row
 /// per person and UTC day at least (the board's people rows, D-040, or
@@ -263,7 +264,7 @@ pub(crate) async fn resurrected(
     let today = f.local("now()")?;
     let sql = format!(
         "WITH r AS (SELECT distinct_id, first_ts, last_ts, \
-                    CASE WHEN {kept} THEN 1 ELSE 0 END AS kept FROM {rows} WHERE {USER}), \
+                    CASE WHEN {kept} THEN 1 ELSE 0 END AS kept FROM {rows} WHERE {FOLLOWED}), \
          d AS (SELECT distinct_id, day, max(kept) AS kept FROM \
                (SELECT distinct_id, CAST({first} AS DATE) AS day, kept FROM r \
                 UNION ALL SELECT distinct_id, CAST({last} AS DATE) AS day, kept FROM r) x \
@@ -336,7 +337,7 @@ pub(crate) async fn retention(
     let sql = format!(
         "WITH u AS (SELECT distinct_id, min(first_ts) AS seen, \
                   bit_or((1 << ({first})) | (1 << ({last}))) AS weeks \
-                FROM {rows} WHERE {USER} GROUP BY distinct_id), \
+                FROM {rows} WHERE {FOLLOWED} GROUP BY distinct_id), \
          fs AS (SELECT {came} AS came, u.weeks AS weeks \
                 FROM u LEFT JOIN persons p ON u.distinct_id = p.person), \
          a AS (SELECT date_trunc('week', came) AS cw, weeks >> ({cohort}) AS since FROM fs \

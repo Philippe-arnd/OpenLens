@@ -128,7 +128,8 @@ async fn answered(
 /// What each answered session's events met before its answer, by
 /// subject: error groups, failed requests the visitor did not interrupt,
 /// Web Vitals rated poor (per vital and feature, else page) and features
-/// used.
+/// used. The answers come first in the join: it holds that side in memory,
+/// and not the events.
 async fn met(
     q: &QueryEngine,
     project: &str,
@@ -141,13 +142,13 @@ async fn met(
         "WITH {a}, \
          m AS (SELECT a.sid, e.event, e.feature, e.path, e.msg, e.source, e.vital_name, \
                       e.vital_rating, e.intr, e.properties \
-               FROM (SELECT session_id, timestamp, event, feature, path, error_message AS msg, \
+               FROM a JOIN (SELECT session_id, timestamp, event, feature, path, error_message AS msg, \
                             error_source AS source, vital_name, vital_rating, {INTERRUPTED} AS intr, \
                             properties FROM {src} \
                      WHERE {w} AND session_id IS NOT NULL \
                      AND (event IN ('$error', '$request_failed', '$vital') \
                           OR ({INTERACTION} AND feature IS NOT NULL))) e \
-               JOIN a ON e.session_id = a.sid WHERE e.timestamp <= a.answered_at) \
+               ON e.session_id = a.sid WHERE e.timestamp <= a.answered_at) \
          SELECT kind, what, min(sample) AS sample, array_agg(DISTINCT CAST(sid AS VARCHAR)) AS sids, \
              count(DISTINCT sid) AS n FROM \
            (SELECT sid, \

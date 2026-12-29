@@ -13,7 +13,8 @@
 
 use serde::Serialize;
 
-use crate::{Filters, OCCURRENCES, Result, int, text};
+use crate::population::{per_day, per_day_between};
+use crate::{Filters, OCCURRENCES, Result, Span, int, text};
 use openlens_query::QueryEngine;
 
 /// One group of errors.
@@ -235,7 +236,8 @@ pub async fn error_groups_of(
     let q = &q.with_params(&f.params()?);
     let w = f.clause(30)?;
     let base = format!(
-        "WITH e AS (SELECT nullif(distinct_id, '{SERVER_ID}') AS uid, session_id, timestamp, role, release, \
+        "WITH e AS (SELECT nullif(distinct_id, '{SERVER_ID}') AS uid, \
+           on_day(nullif(distinct_id, '{SERVER_ID}'), timestamp) AS who, session_id, timestamp, role, release, \
            coalesce(feature, path) AS place, error_message AS msg, error_source AS source, error_stack AS stack, \
            {SERVER_ERROR} AS srv, {TRACE_ID} AS trace, {OCCURRENCES} AS occ \
            FROM {src} WHERE {w} AND event = '$error'), \
@@ -246,8 +248,11 @@ pub async fn error_groups_of(
         Origin::Browser => " HAVING max(srv) = 0",
         Origin::Server => " HAVING max(srv) = 1",
     };
+    // With anonymous users, the average of the days the error came (D-322).
+    let people = |first: &str, last: &str| per_day_between("count(DISTINCT who)", first, last);
+    let users = people("min(timestamp)", "max(timestamp)");
     let groups_sql = format!(
-        "{base} SELECT fp, min(msg) AS sample, sum(occ) AS n, count(DISTINCT uid) AS users, \
+        "{base} SELECT fp, min(msg) AS sample, sum(occ) AS n, {users} AS users, \
          count(DISTINCT session_id) AS sessions, CAST(min(timestamp) AS VARCHAR) AS first_seen, \
          CAST(max(timestamp) AS VARCHAR) AS last_seen, \
          last_value(session_id ORDER BY timestamp) AS last_session, \
@@ -259,15 +264,18 @@ pub async fn error_groups_of(
     // those groups, ranked in SQL: a page with ids in its address makes
     // more places than a query returns rows.
     let dims_sql = format!(
-        "{base}, t AS (SELECT fp, count(DISTINCT uid) AS users, count(DISTINCT session_id) AS sessions, sum(occ) AS n \
+        "{base}, t AS (SELECT fp, {users} AS users, count(DISTINCT session_id) AS sessions, sum(occ) AS n, \
+           min(timestamp) AS first, max(timestamp) AS last \
            FROM g GROUP BY fp{having} ORDER BY users DESC, sessions DESC, n DESC, fp LIMIT 20), \
          d AS (SELECT g.fp AS fp, x.dim AS dim, CASE WHEN x.dim = 'role' THEN coalesce(g.role, 'not identified') \
-           WHEN x.dim = 'release' THEN coalesce(g.release, 'untagged') ELSE coalesce(g.place, '?') END AS v, g.uid AS uid \
+           WHEN x.dim = 'release' THEN coalesce(g.release, 'untagged') ELSE coalesce(g.place, '?') END AS v, \
+           g.who AS who, t.first AS first, t.last AS last \
            FROM g JOIN t ON g.fp = t.fp CROSS JOIN (VALUES ('role'), ('release'), ('place')) AS x(dim)), \
-         c AS (SELECT fp, dim, v, count(DISTINCT uid) AS users FROM d GROUP BY fp, dim, v) \
+         c AS (SELECT fp, dim, v, {of_group} AS users FROM d GROUP BY fp, dim, v) \
          SELECT fp, dim, v, users FROM \
          (SELECT *, row_number() OVER (PARTITION BY fp, dim ORDER BY users DESC, v) AS rk FROM c) r \
-         WHERE rk <= 3 ORDER BY fp, dim, rk"
+         WHERE rk <= 3 ORDER BY fp, dim, rk",
+        of_group = people("max(first)", "max(last)"),
     );
     // A server error's browser sessions: the one it was sent with, else
     // the session of the failed request with its trace id. Bounded: the
@@ -346,11 +354,16 @@ pub async fn failed_requests(
     let w = f.clause(30)?;
     let sql = format!(
         "SELECT sum(CASE WHEN NOT i THEN occ ELSE 0 END) AS failed, \
-                count(DISTINCT CASE WHEN NOT i THEN uid END) AS failed_users, \
+                {failed} AS failed_users, \
                 sum(CASE WHEN i THEN occ ELSE 0 END) AS interrupted, \
-                count(DISTINCT CASE WHEN i THEN uid END) AS interrupted_users \
-         FROM (SELECT nullif(distinct_id, '{SERVER_ID}') AS uid, {INTERRUPTED} AS i, {OCCURRENCES} AS occ \
-               FROM {src} WHERE {w} AND event = '$request_failed') x"
+                {interrupted} AS interrupted_users \
+         FROM (SELECT on_day(nullif(distinct_id, '{SERVER_ID}'), timestamp) AS uid, {INTERRUPTED} AS i, {OCCURRENCES} AS occ \
+               FROM {src} WHERE {w} AND event = '$request_failed') x",
+        failed = per_day(
+            "count(DISTINCT CASE WHEN NOT i THEN uid END)",
+            Span::days(30)
+        ),
+        interrupted = per_day("count(DISTINCT CASE WHEN i THEN uid END)", Span::days(30)),
     );
     let (rows, traced) = futures::join!(
         q.sql(project, &sql),

@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 pub mod ai;
+pub mod daily_id;
 pub mod facts;
 pub mod feedback;
 pub mod invite;

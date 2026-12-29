@@ -169,8 +169,9 @@ fn erase_files(state: &AppState, project: &str) -> Result<(usize, usize), String
     ))
 }
 
-/// Events of `project` were erased, or moved to another environment: nothing
-/// computed before now is shown again (D-264, D-266).
+/// Events of `project` were erased, or moved to another environment, or its
+/// people are counted another way from now on (D-322): nothing computed
+/// before now is shown again (D-264, D-266).
 pub(crate) fn erased(state: &AppState, project: &str) {
     // In this order: a board that starts once the project is marked finds no
     // number from before, and nor does what is made of that board ([`keep`]).

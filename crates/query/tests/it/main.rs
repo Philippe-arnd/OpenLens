@@ -9,6 +9,7 @@ use openlens_query::{Limits, QueryEngine};
 use openlens_storage::{FlushPolicy, Writer};
 
 mod compacted;
+mod daily;
 mod person_day;
 mod reads;
 mod replaced;

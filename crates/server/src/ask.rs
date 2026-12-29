@@ -181,6 +181,9 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
             b.users.dau, b.users.wau, b.users.mau, b.users.stickiness, b.sessions.count,
             words(b.sessions.bounce_rate), words(b.sessions.error_rate)
         ));
+        if let Some(p) = &b.population {
+            s.push_str(&format!("{}\n", p.note));
+        }
         if !b.detail.releases.is_empty() {
             s.push_str("releases (newest first): release\tusers\tsessions\terror rate\tbounce\n");
             for r in b.detail.releases.iter().take(3) {

@@ -49,6 +49,11 @@ pub struct Outcomes {
     /// The window the numbers cover: [`OUTCOMES_WINDOW`] (retention keeps
     /// the churn window of the Churn page).
     pub window: String,
+    /// Whom `reach`, `visitors` and `retention` stand for, when some users
+    /// are measured anonymously (D-322): the first two are then of an
+    /// average day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub population: Option<crate::population::Population>,
     /// Reach: the users of the last 7 days. Users are the people
     /// identified, unless the project never identified anyone (#950,
     /// D-150). 0 only when nobody came.
@@ -96,6 +101,7 @@ impl Outcomes {
             (!any).then(|| format!("not enough data: no session in the {OUTCOMES_WINDOW}"));
         Self {
             window: OUTCOMES_WINDOW.to_owned(),
+            population: b.population.clone(),
             reach: b.users.wau,
             visitors: b.users.mau + b.users.anonymous,
             sessions: s.count,

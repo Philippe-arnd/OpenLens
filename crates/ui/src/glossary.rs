@@ -34,7 +34,7 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Active users",
-        "Distinct identified users with at least one event over the board's period: the last 7 days by default (a release or a date range when picked), or the last 30 days on a shared board or one release. Known users: identified users seen in the last 90 days. Today, so far: users with an event today. Robots and, unless ticked, the team are left out.",
+        "Distinct identified users with at least one event over the board's period: the last 7 days by default (a release or a date range when picked), or the last 30 days on a shared board or one release. Known users: identified users seen in the last 90 days. Today, so far: users with an event today. Robots and, unless ticked, the team are left out. When some users are measured anonymously, the number of a period is the average of its days.",
     ),
     (
         "Stickiness",

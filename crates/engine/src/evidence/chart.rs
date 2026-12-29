@@ -5,7 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{Duration, NaiveDate};
+use chrono::{Duration, NaiveDate, NaiveTime, Utc};
+use openlens_query::Daily;
 use serde::Serialize;
 
 use super::{Days, Measure, OLDEST_DAYS, Scope, per_day, since, today, units};
@@ -279,15 +280,22 @@ pub fn draw(s: &Scope<'_>, r: &Request, data: &[Period], first: i64) -> Chart {
     }
 }
 
-/// The users active in each period of `period` days since `from`.
-async fn active_users(s: &Scope<'_>, from: NaiveDate, period: i64) -> Result<BTreeMap<i64, f64>> {
+/// The users active in each period of `period` days since `from`; with
+/// anonymous users, the average of its days (`daily`, D-322).
+async fn active_users(
+    s: &Scope<'_>,
+    from: NaiveDate,
+    period: i64,
+    daily: Daily,
+) -> Result<BTreeMap<i64, f64>> {
     let own = match s.feature {
         Some(k) => format!(" AND feature = {}", crate::lit(k)?),
         None => String::new(),
     };
     let sql = format!(
         "SELECT substr(CAST(date_bin(INTERVAL '{period} days', CAST(d AS TIMESTAMP), \
-         TIMESTAMP '{}T00:00:00') AS VARCHAR), 1, 10) AS wk, count(DISTINCT distinct_id) AS n \
+         TIMESTAMP '{}T00:00:00') AS VARCHAR), 1, 10) AS wk, \
+         count(DISTINCT on_day(distinct_id, d)) AS n \
          FROM (SELECT {day} AS d, distinct_id FROM {src} WHERE {w} AND {user}{own}) x \
          WHERE d >= '{from}' GROUP BY 1 LIMIT 1000",
         monday(),
@@ -297,13 +305,20 @@ async fn active_users(s: &Scope<'_>, from: NaiveDate, period: i64) -> Result<BTr
         user = crate::USER,
     );
     let q = s.q.with_params(&s.f.params()?);
+    let now = Utc::now().naive_utc();
+    let average = |at: i64, n: f64| {
+        let days = days(at, period);
+        let ago = |d: NaiveDate| (now - d.and_time(NaiveTime::MIN)).num_seconds();
+        n / daily.days(ago(days.from), ago(days.to + Duration::days(1))) as f64
+    };
     Ok(q.sql(s.project, &sql)
         .await?
         .rows
         .iter()
         .filter_map(|r| {
             let d = NaiveDate::parse_from_str(&text(r, "wk")?, "%Y-%m-%d").ok()?;
-            Some((position(d, period), float(r, "n")))
+            let at = position(d, period);
+            Some((at, average(at, float(r, "n"))))
         })
         .collect())
 }
@@ -313,6 +328,15 @@ async fn active_users(s: &Scope<'_>, from: NaiveDate, period: i64) -> Result<BTr
 /// # Errors
 /// When the periods cannot be charted, or the events cannot be read.
 pub async fn read(s: &Scope<'_>, r: &Request) -> Result<Chart> {
+    // The days of people are those of UTC with anonymous users.
+    let (daily, f) = match r.series {
+        Series::ActiveUsers => {
+            let daily = s.q.daily(s.project).await?;
+            (daily, s.f.on_days_of(daily))
+        }
+        Series::Share(_) => (Daily::default(), s.f.clone()),
+    };
+    let s = &Scope { f: &f, ..*s };
     let (start, first, last) = plan(r, today(s.f)).map_err(EngineError::InvalidFilter)?;
     let from = days(start, r.period_days).from;
     let data: Vec<Period> = match r.series {
@@ -332,7 +356,7 @@ pub async fn read(s: &Scope<'_>, r: &Request) -> Result<Chart> {
                 .collect()
         }
         Series::ActiveUsers => {
-            let per = active_users(s, from, r.period_days).await?;
+            let per = active_users(s, from, r.period_days, daily).await?;
             // The app's first period may have started late: it counts only
             // when the app was there before the chart.
             let seen = per.keys().next().copied().unwrap_or(last + 1);
@@ -345,7 +369,11 @@ pub async fn read(s: &Scope<'_>, r: &Request) -> Result<Chart> {
                 .collect()
         }
     };
-    Ok(draw(s, r, &data, first))
+    let mut chart = draw(s, r, &data, first);
+    if daily.on() {
+        chart.label = "users active on an average day of the period";
+    }
+    Ok(chart)
 }
 
 #[cfg(test)]
