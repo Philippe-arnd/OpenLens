@@ -34,7 +34,8 @@ When an uptime check gets no answer, the server tells an app that is down from i
 
 ## On the visitor's device
 
-- **By default**, the SDK keeps in the browser's `localStorage` (no cookie): an anonymous id, the session id and its last activity (and whether that session is recorded, and whether it sends the sampled events of D-107), what `identify` was given (user id, role, account, plan, and the properties flag rules target) with a hash of it and the day it was last sent, the active flags and variants, and which surveys were answered. When the page closes with more to send than the browser allows, the unsent requests (events and replay chunks) are kept there too, for at most 24 hours and 256 KB, and sent on the next visit (#433); withdrawing consent deletes them. Some regulators treat `localStorage` like a cookie: ask for consent where that applies, and the SDK respects it.
+- **By default**, the SDK keeps in the browser's `localStorage` (no cookie): an anonymous id, the session id and its last activity (and whether that session is recorded, and whether it sends the sampled events of D-107), what `identify` was given (user id, role, account, plan, and the properties flag rules target) with a hash of it and the day it was last sent, the active flags and variants, and which surveys were answered. When the page closes with more to send than the browser allows, the unsent requests (events and replay chunks) are kept there too, for at most 24 hours and 256 KB, and sent on the next visit (#433). Some regulators treat `localStorage` like a cookie: ask for consent where that applies, and the SDK respects it.
+- **Consent** (D-288). With `consent: "pending"`, nothing is written to the device and nothing is sent until the visitor accepts, the request for the flags included; events wait in the page's memory and go with it if no answer comes. When the visitor refuses (`setConsent(false)`), the SDK stops and removes everything above from the device; accepting later starts a new visitor.
 - **Between the app's own hosts** (a landing page on `www.example.com`, the app on `app.example.com`, both in the project's host rules), the anonymous id travels in the address of the link the visitor follows, as `_ol=<random id>`, added only at the click, only for an anonymous visitor with consent (#710, D-112). The SDK on the other host adopts it if that visitor has no history there yet and removes it from the address bar at once. No cookie is set; the id is the random one the SDK already sends with every event, and it is never stored in a page URL. Never in cookieless mode, never without consent.
 - **With `data-cookieless`**, it stores nothing on the device (see *Cookieless mode* below).
 
@@ -94,7 +95,7 @@ Feedback themes (off until an admin turns them on for a project, #1127, D-184) s
 
 Some EU regulators exempt audience measurement from consent when it stores nothing on the device, keeps no person-level trail and records no session. With OpenLens, that is the cookieless mode below with replay off: `<script src=".../c.js" data-key="pk_…" data-cookieless data-replay="off">`. Whether it applies to you is for your DPO or lawyer to decide; this page is not legal advice.
 
-The SDK also sends nothing when the browser sends Do Not Track or Global Privacy Control.
+The SDK also sends nothing when the browser sends Do Not Track or Global Privacy Control, whatever the app answers for the visitor.
 
 ## Cookieless mode
 

@@ -81,15 +81,6 @@ export function takeParked(store: Store, now: number): Parked[] {
   return list;
 }
 
-/** Forget every parked request (consent withdrawn). */
-export function clearParked(store: Store): void {
-  try {
-    store.removeItem(KEY);
-  } catch {
-    // ignore
-  }
-}
-
 /** How a leaving page sends a request: with the budget it has left. */
 export interface Sender {
   /** `navigator.sendBeacon`-like: true when the browser took it. */

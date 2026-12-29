@@ -14,7 +14,7 @@ import type { Bridge } from "./replay";
 import { Rage } from "./rage";
 import { Repeats, errorKey } from "./repeats";
 import { type Decision, type Draw, decide, drawEvents, sample, validRate } from "./sampling";
-import { type Sender, type Store, UnloadBudget, clearParked, park, takeParked } from "./unload";
+import { type Sender, type Store, UnloadBudget, park, takeParked } from "./unload";
 import { mayAdopt, takeAnon, validSisters, withAnon } from "./link";
 import { type MoodBridge, due } from "./mood-rules";
 import { type AiAnswer, type AiOutcome, aiProps, searchProps } from "./signals";
@@ -104,7 +104,10 @@ const MAX_QUEUE = 500;
 let cfg: Config | undefined;
 let state: State;
 let queue: Props[] = [];
-let consent: Config["consent"] = "granted";
+/** What the visitor answered, or how `init` starts; unset before both. */
+let consent: Config["consent"];
+/** The last `identify`, for a visitor who accepts later: in memory only. */
+let who: [string, Dimensions] | undefined;
 let timer: ReturnType<typeof setInterval> | undefined;
 let lastPath = "";
 let activeFlags: string[] = [];
@@ -164,12 +167,27 @@ function kept<T>(name: string): T | null {
 }
 
 /** Keep `value` in the browser under `name`; in memory only when storage is
- * blocked or full, and in cookieless mode. */
+ * blocked or full, in cookieless mode, and until the visitor accepts. */
 function keep(name: string, value: unknown): void {
   try {
-    if (!cfg!.cookieless) localStorage.setItem(storageKey() + name, JSON.stringify(value));
+    deviceStore()?.setItem(storageKey() + name, JSON.stringify(value));
   } catch {
     // Storage blocked or full: keep going in memory.
+  }
+}
+
+/** The visitor refused: nothing of the SDK stays in the browser (the state,
+ * the flags, the surveys answered, what was parked for the next visit), and
+ * a later yes starts as a new visitor. */
+function forget(): void {
+  state = fresh();
+  flagsAsked++;
+  try {
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith(storageKey()) || /^openlens_(unsent$|rseq_)/.test(k)) localStorage.removeItem(k);
+    }
+  } catch {
+    // Storage blocked: nothing was kept.
   }
 }
 
@@ -183,6 +201,10 @@ function fresh(): State {
  * state, or a user who logged out there would come back here. An older one
  * is what a full storage could not replace: this tab keeps its own. */
 function refresh(): void {
+  if (consent === "granted") load();
+}
+
+function load(): void {
   const s = kept<State>("");
   if (s?.dims && s.last >= state.last) state = s;
 }
@@ -193,9 +215,16 @@ function route(): string {
   return hash ? location.pathname.replace(/\/$/, "") + hash[1] : location.pathname;
 }
 
-/** Crawlers and monitoring robots that run JavaScript are not visitors. */
-function isBot(): boolean {
-  return /bot\b|crawler|spider|slurp|facebookexternalhit|lighthouse|pingdom|uptime|prerender/i.test(navigator.userAgent || "");
+/** Never captured, whatever the app says: a browser that asks not to be
+ * tracked (Do Not Track, Global Privacy Control), and the crawlers and
+ * monitoring robots that run JavaScript. */
+function refuses(): boolean {
+  const n = navigator as Navigator & { globalPrivacyControl?: boolean };
+  return (
+    n.doNotTrack === "1" ||
+    n.globalPrivacyControl === true ||
+    /bot\b|crawler|spider|slurp|facebookexternalhit|lighthouse|pingdom|uptime|prerender/i.test(n.userAgent)
+  );
 }
 
 function save(): void {
@@ -323,6 +352,8 @@ function startMood(after: unknown): void {
  * the team (#1131). */
 function maybeSurvey(event: string): void {
   if (surveyOpen || window.__openlensMood?.open || consent !== "granted" || !cfg || state.dims.internal) return;
+  // Storage blocked: once per user could not be kept.
+  if (!cfg.cookieless && !deviceStore()) return;
   const s = activeSurveys.find((x) => x.trigger === event && !asked.has(x.key) && !kept(`_survey_${x.key}`));
   if (!s) return;
   surveyOpen = true;
@@ -378,7 +409,7 @@ let flagsAsked = 0;
 
 /** Fetch the flags that are on for the current user. */
 function loadFlags(): void {
-  if (!cfg || !origFetch) return;
+  if (!cfg || !origFetch || consent !== "granted") return;
   const q = new URLSearchParams({ key: cfg.key, distinct_id: state.uid || state.anon });
   for (const k of DIMS) if (state.dims[k]) q.set(k, state.dims[k]!);
   for (const [k, v] of Object.entries(state.dims.properties || {}).slice(0, 20)) {
@@ -433,6 +464,8 @@ function createdAt(v: string | Date | undefined): string | undefined {
  * otherwise (#702, D-107): apps call this on every page load. */
 export function identify(id: string, dims: Dimensions = {}): void {
   if (!cfg || !id) return;
+  who = [id, dims];
+  if (consent === "denied") return;
   refresh();
   const anon = state.uid ? undefined : state.anon;
   const { created_at, seats, ...traits } = dims;
@@ -443,11 +476,8 @@ export function identify(id: string, dims: Dimensions = {}): void {
   const h = fnv(state.uid + JSON.stringify(state.dims) + (created || "") + (seats ?? ""));
   const day = new Date().toISOString().slice(0, 10);
   const same = !anon && h === state.ih && day === state.iday;
-  // Without consent nothing is sent: nothing to remember either.
-  if (!same && consent !== "denied") {
-    state.ih = h;
-    state.iday = day;
-  }
+  state.ih = h;
+  state.iday = day;
   save();
   if (same) return;
   const props: Props = anon ? { $anon_distinct_id: anon } : {};
@@ -460,6 +490,7 @@ export function identify(id: string, dims: Dimensions = {}): void {
 /** Forget the user (call on logout). A no-op while nobody is identified, so
  * calling it on every logged-out page load does not mint a new visitor. */
 export function reset(): void {
+  who = undefined;
   if (!cfg || !state.uid) return;
   flush();
   state = { ...fresh(), last: Date.now() };
@@ -471,25 +502,24 @@ export function reset(): void {
   loadFlags();
 }
 
-/** Grant or withdraw consent at runtime. */
+/** Grant or withdraw consent at runtime. An answer given before `init` is
+ * kept for it. Yes starts what waited for it; no also removes what the SDK
+ * kept in the browser. */
 export function setConsent(granted: boolean): void {
+  const before = consent;
+  if (cfg && refuses()) granted = false;
   consent = granted ? "granted" : "denied";
+  if (!cfg) return;
   if (!granted) {
     queue = [];
+    lastPath = "";
     repeats.clear();
     // The recorder empties its buffer (#327).
     window.__openlensReplay?.wake?.();
-    // Forget what was parked for the next visit (#433). Not through
-    // deviceStore(): consent is already withdrawn here.
-    if (cfg && !cfg.cookieless) {
-      try {
-        clearParked(localStorage);
-      } catch {
-        // storage blocked: nothing was parked
-      }
-    }
+    forget();
   }
   else {
+    if (before !== "granted") start();
     flush();
     if (cfg?.replay !== false && !cfg?.cookieless) startReplay();
   }
@@ -515,7 +545,7 @@ export function flush(beacon = false): void {
   // Offline or server unavailable: keep the events for the next flush (same
   // uuids), so a network blip loses nothing.
   const retry = () => {
-    queue = batch.concat(queue).slice(-MAX_QUEUE);
+    if (consent === "granted") queue = batch.concat(queue).slice(-MAX_QUEUE);
   };
   post(url, body, body.length < 60000, retry);
 }
@@ -524,7 +554,7 @@ let origFetch: typeof fetch | undefined;
 
 /** POST `body`; `failed` when the server is away or asks to come back.
  * text/plain keeps it a "simple" request: no CORS preflight. */
-function post(url: string, body: string, keepalive: boolean, failed: () => void): void {
+function post(url: string, body: string, keepalive: boolean, failed: () => unknown): void {
   if (origFetch)
     origFetch(url, { method: "POST", body, keepalive, headers: { "content-type": "text/plain" } }).then(
       (r) => (r.status >= 500 || r.status === 429) && failed(),
@@ -564,7 +594,7 @@ function resendParked(): void {
   if (!s || !cfg) return;
   for (const p of takeParked(s, Date.now())) {
     if (!p.url.startsWith(`${cfg.host}/`)) continue;
-    post(p.url, p.body, false, () => park(s, p));
+    post(p.url, p.body, false, () => consent === "granted" && park(s, p));
   }
 }
 
@@ -582,7 +612,7 @@ function reportScroll(): void {
 
 function pageview(): void {
   const path = route();
-  if (path === lastPath) return;
+  if (path === lastPath || consent === "denied") return;
   if (lastPath) reportScroll();
   const first = lastPath === "";
   lastPath = path;
@@ -919,10 +949,10 @@ function linkOut(e: Event): void {
 export function init(config: Config): void {
   if (cfg || typeof window === "undefined") return;
   if (!config.host || !config.key) return;
-  const gpc = (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true;
-  if (navigator.doNotTrack === "1" || gpc || config.consent === "denied") consent = "denied";
-  else consent = config.consent ?? "granted";
   cfg = { ...config, host: config.host.replace(/\/$/, ""), release: config.release || detectRelease() };
+  // The visitor's answer wins over how the app starts; a no wins over all.
+  const refused = consent === "denied";
+  consent = refused || config.consent === "denied" || refuses() ? "denied" : consent || config.consent || "granted";
   try {
     build = buildFingerprint(pageAssets(), location.origin, config.host);
   } catch {
@@ -930,33 +960,44 @@ export function init(config: Config): void {
   }
   origFetch = window.fetch && window.fetch.bind(window);
   state = fresh();
-  refresh();
+  load();
   activeFlags = kept("_flags") || [];
   activeVariants = kept("_variants") || {};
   replayRate = validRate(kept("_rate"));
   sampleRate = validRate(kept("_srate"));
-  if (isBot()) consent = "denied";
+  if (refused) forget();
   arrive();
   if (consent === "denied") return;
-  if (!config.cookieless) {
+  start();
+  if (config.replay !== false && !config.cookieless && consent === "granted") startReplay();
+}
+
+/** Capture: at `init`, or once a visitor who had refused accepts. What is
+ * kept in the browser or asked of the server waits for a yes. */
+function start(): void {
+  const auto = cfg!.autocapture !== false;
+  if (!timer) {
     document.addEventListener("click", linkOut, true);
     document.addEventListener("auxclick", linkOut, true);
-  }
+    // A prerendered page (speculation rules) is not a visit until it is shown.
+    const doc = document as Document & { prerendering?: boolean };
+    if (auto) {
+      if (doc.prerendering) document.addEventListener("prerenderingchange", autocapture, { once: true });
+      else autocapture();
+    }
+    timer = setInterval(() => flush(), 5000);
+    addEventListener("visibilitychange", () =>
+      document.visibilityState === "hidden" ? flush(true) : unloadBudget.reset(),
+    );
+    addEventListener("pagehide", () => flush(true));
+    addEventListener("pageshow", () => unloadBudget.reset());
+  } else if (auto && sawPage) pageview();
+  if (consent !== "granted") return;
+  refresh();
+  save();
   loadFlags();
-  // A prerendered page (speculation rules) is not a visit until it is shown.
-  const doc = document as Document & { prerendering?: boolean };
-  if (config.autocapture !== false) {
-    if (doc.prerendering) document.addEventListener("prerenderingchange", autocapture, { once: true });
-    else autocapture();
-  }
   resendParked();
-  if (config.replay !== false && !config.cookieless && consent === "granted") startReplay();
-  timer = setInterval(() => flush(), 5000);
-  addEventListener("visibilitychange", () =>
-    document.visibilityState === "hidden" ? flush(true) : unloadBudget.reset(),
-  );
-  addEventListener("pagehide", () => flush(true));
-  addEventListener("pageshow", () => unloadBudget.reset());
+  if (who) identify(...who);
 }
 
 /** Load the replay recorder once the page is idle (it is a separate, larger bundle). */

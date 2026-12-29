@@ -65,18 +65,19 @@ Framework recipes (Next.js, Nuxt, SvelteKit, Astro, Remix), strict CSP and ad-bl
 | `feedback(text, { feature?, rating? })` | What the user says: a free text (1,000 characters kept), optionally about a feature key and with a rating from 1 to 5. Shown on the feature's page; the text is removed after 90 days. |
 | `search(query, { results })` | A search in your app and how many results it gave. The text is sent only when it found nothing, and removed after 90 days. Call it once per search, not at each key press. |
 | `import { aiOutcome }`: `aiOutcome(feature, outcome, { promptVersion?, model?, id? })` | What a person did with an answer of an AI feature: `shown`, `accepted`, `edited`, `rejected`, `retried` or `abandoned`. Labels only, never the prompt or the answer. From a script tag, `openlens.track("$ai_outcome", { feature, outcome, prompt_version, model, interaction })`. |
-| `isEnabled(flagKey)` | Feature flag. Synchronous: the last answer is cached. |
+| `isEnabled(flagKey)` | Feature flag. Synchronous: the last answer is cached, and false before the first one. |
 | `reset()` | Forget the user (logout) |
-| `setConsent(granted)` | Grant or withdraw consent at runtime |
+| `setConsent(granted)` | The visitor's answer, at any time, also before `init`. `true` starts the capture and sends what was held; `false` stops it and removes what the SDK kept in the browser. Before an answer, use `consent: "pending"`, not `setConsent(false)`. |
 | `flush()` | Send queued events now |
 
-Flags are fetched at init and after an `identify` that sends `$identify`. The active flags travel with every event as `$flags`.
+Flags are fetched at init, after an `identify` that sends `$identify` and after `reset()`, and only once consent is granted. The active flags travel with every event as `$flags`.
 
 ## Privacy
 
-- Do Not Track and Global Privacy Control are respected: nothing is sent.
+- Do Not Track and Global Privacy Control are respected: nothing is sent, even after `setConsent(true)`.
 - Page URLs are sent without their query string and fragment, except `utm_*`, `ref` and `gclid`.
-- `consent: "pending"` holds events until `setConsent(true)` is called.
+- `consent: "pending"` holds events in the page until `setConsent(true)` is called: nothing is written to the browser, and the server is asked for nothing, not even the flags.
+- `setConsent(false)` removes what the SDK kept in the browser: the ids, the traits, the flags, the surveys answered and the unsent requests. If the visitor accepts later, it is as a new visitor.
 - A link from one of the project's hosts to another (landing page to app, both in the host rules) carries the anonymous id as `_ol=<id>`, added at the click only, for an anonymous visitor with consent; the other host adopts it when it has no history of that visitor and removes it from the address bar. No cookie; never in cookieless mode.
 - `data-openlens-ignore`: nothing in that subtree is captured.
 - **Session replay** is on by default. Once the page is idle and consent is granted, the recorder (`/r.js`, rrweb under MIT) loads from your OpenLens server.

@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-284). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-288). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -263,3 +263,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-282](D-282.md) | 2026-12-29 | An import refuses an event whose time it cannot read, and knows the chunks of 0.19.0; `flags set` changes only what is given | accepted |
 | [D-283](D-283.md) | 2026-12-29 | A tool call is checked against the types its tool declares before the tool runs; a tool that makes several changes reads all its arguments first and says which changes were made when a later one fails; `verify` and `propose_action` are not announced as read-only | accepted |
 | [D-284](D-284.md) | 2026-12-29 | One server per data directory: a second one does not start, and only `openlens` without an argument starts one; going back to an older version deletes no upgrade copy, and the copies are named after the version they come from | accepted |
+| [D-288](D-288.md) | 2026-12-29 | In the browser, everything waits for the visitor's yes: with consent pending nothing is kept nor asked of the server, flags included; `setConsent(false)` removes what the SDK had kept, an answer given before `init` counts, and Do Not Track and Global Privacy Control win over a yes | accepted |
