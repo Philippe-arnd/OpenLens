@@ -101,7 +101,10 @@ fn switch(p: &ProjectInfo<'_>, s: &Status) -> Markup {
     html! {
         section.card.wide aria-labelledby="themes" {
             h2 id="themes" { (icon("spark")) "Themes" }
-            @if s.on {
+            @if s.unread {
+                // Neither on nor off: no button, which would say the other.
+                p.alert role="alert" { "The themes and their switch could not be read now. Try again." }
+            } @else if s.on {
                 @match &s.model {
                     Some(m) => { p { "On. Once a day, the new texts of each feature with " (MIN_TEXTS) " texts or more go to the AI model " code { (m) } ", which groups them into themes." } }
                     None => { p { "On, but no AI model is set, so nothing is grouped. An owner sets one in Settings → AI." } }
@@ -367,10 +370,20 @@ mod tests {
             model: Some("qwen3".into()),
             day: "2026-12-22".into(),
             note: Some("Export: the model's answer was refused.".into()),
+            ..Status::default()
         };
         let page = feedback_page(&demo(), Some(&r), &names, "UTC", None, Some(&on)).into_string();
         assert!(page.contains("Turn off") && page.contains("qwen3"));
         assert!(page.contains("Last pass: 2026-12-22") && page.contains("answer was refused"));
+        // Unread, they are neither on nor off.
+        let unread = Status {
+            unread: true,
+            ..Status::default()
+        };
+        let page =
+            feedback_page(&demo(), Some(&r), &names, "UTC", None, Some(&unread)).into_string();
+        assert!(page.contains("could not be read now"), "{page}");
+        assert!(!page.contains("Turn on") && !page.contains("Turn off"));
         assert!(page.contains("/p/d/feedback/sent"));
     }
 }

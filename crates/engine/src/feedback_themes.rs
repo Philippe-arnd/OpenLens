@@ -119,25 +119,41 @@ pub struct Status {
     pub day: String,
     /// Why the last pass left something undone.
     pub note: Option<String>,
+    /// The switch or the themes could not be read: the rest says nothing.
+    pub unread: bool,
 }
 
-/// The themes are on for `project`.
+/// The themes are on for `project`; a switch that cannot be read is off:
+/// no text is sent on a doubt.
 #[must_use]
 pub fn is_on(meta: &Meta, project: &str) -> bool {
-    meta.project_setting(project, SWITCH)
-        .ok()
-        .flatten()
-        .is_some_and(|v| v == "on")
+    switched(meta, project).unwrap_or_default()
 }
 
-/// The project's themes; none stored reads as empty.
-#[must_use]
-pub fn load(meta: &Meta, project: &str) -> Store {
-    meta.project_setting(project, STORE)
-        .ok()
-        .flatten()
+/// Whether the themes are on for `project`.
+///
+/// # Errors
+/// Why the store could not be read.
+pub fn switched(meta: &Meta, project: &str) -> std::result::Result<bool, String> {
+    let kept = meta
+        .project_setting(project, SWITCH)
+        .map_err(|e| e.to_string())?;
+    Ok(kept.is_some_and(|v| v == "on"))
+}
+
+/// The project's themes; none stored reads as empty, and so does what is
+/// not themes: the next pass makes them again from the texts.
+///
+/// # Errors
+/// Why the store could not be read. It is not an empty one: a pass would
+/// group every text again and write over the themes there.
+pub fn read(meta: &Meta, project: &str) -> std::result::Result<Store, String> {
+    let kept = meta
+        .project_setting(project, STORE)
+        .map_err(|e| e.to_string())?;
+    Ok(kept
         .and_then(|j| serde_json::from_str(&j).ok())
-        .unwrap_or_default()
+        .unwrap_or_default())
 }
 
 /// Store the project's themes.
