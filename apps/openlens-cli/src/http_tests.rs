@@ -163,6 +163,38 @@ fn the_zone_is_sent_once() {
     assert_eq!(c.url("PUT", set), format!("http://localhost:1{set}"));
 }
 
+/// The page of a proxy or of a sign-in is no answer of the API.
+#[test]
+fn a_page_instead_of_json_is_an_error() {
+    let page = || Some((200, "<!doctype html><title>Sign in</title>".to_owned()));
+    let guide = Some((200, "# Connecting an app".to_owned()));
+    let refused = Some((502, "Bad gateway".to_owned()));
+    let (c, _) = scripted(vec![page(), page(), guide, refused]);
+    let e = c.sql("p", "SELECT 1").unwrap_err();
+    assert!(e.contains("not JSON"), "{e}");
+    assert!(c.call("GET", "/agents.md", None).is_err());
+    let (_, text) = c.call("GET", "/agents.md", None).unwrap();
+    assert_eq!(text, "# Connecting an app");
+    let (status, text) = c.call("GET", "/api/setup", None).unwrap();
+    assert_eq!((status, text.as_str()), (502, Some("Bad gateway")));
+}
+
+/// Sending a file takes longer than asking a question.
+#[test]
+fn an_upload_has_more_time_than_another_call() {
+    let done = || Some((200, "{}".to_owned()));
+    let (mut c, _) = scripted(vec![done(), done()]);
+    // Too short for any call that keeps the usual limit.
+    c.agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_nanos(1)))
+        .build()
+        .new_agent();
+    let map = Some(super::Body::Text("{}".to_owned()));
+    c.call("PUT", "/api/map", map).unwrap();
+    let chunk = Some(super::Body::Raw("{}".to_owned()));
+    c.call("POST", "/api/chunk", chunk).unwrap();
+}
+
 #[test]
 fn plain_http_only_stays_inside() {
     for ok in [

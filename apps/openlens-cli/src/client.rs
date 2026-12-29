@@ -7,6 +7,13 @@ use std::time::Duration;
 use openlens_agentkit::{Api, Body, query_value};
 use serde_json::Value;
 
+/// How long a call may take, its answer included.
+const TIMEOUT: Duration = Duration::from_secs(30);
+/// The same for a call that sends a file: a source map, a chunk of an
+/// import. The server gives up after two minutes and says why: a little
+/// longer, so that its answer is read.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(150);
+
 /// Plain HTTP is accepted only where the token never crosses the internet:
 /// this machine, and addresses that only resolve inside a private network
 /// or a cluster (a Kubernetes Service name, `*.svc`, `*.cluster.local`,
@@ -71,7 +78,7 @@ impl Client {
         }
         let token = token.ok_or("missing --token (or OPENLENS_TOKEN)")?;
         let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(std::time::Duration::from_secs(30)))
+            .timeout_global(Some(TIMEOUT))
             .http_status_as_error(false)
             .build()
             .new_agent();
@@ -182,12 +189,18 @@ impl Client {
                 .put(&url)
                 .header("authorization", &auth)
                 .header("x-openlens-client", &who)
+                .config()
+                .timeout_global(Some(UPLOAD_TIMEOUT))
+                .build()
                 .send(t.as_bytes()),
             (_, Some(Body::Raw(t))) => self
                 .agent
                 .post(&url)
                 .header("authorization", &auth)
                 .header("x-openlens-client", &who)
+                .config()
+                .timeout_global(Some(UPLOAD_TIMEOUT))
+                .build()
                 .send(t.as_bytes()),
             _ => self
                 .agent
@@ -204,13 +217,25 @@ impl Client {
             .limit(16 * 1024 * 1024)
             .read_to_string()
             .map_err(|e| e.to_string())?;
-        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
-        Ok((status, value))
+        match serde_json::from_str(&text) {
+            Ok(v) => Ok((status, v)),
+            Err(_) if (200..300).contains(&status) && !is_guide(path, &text) => Err(format!(
+                "{url} answered (HTTP {status}) with something that is not JSON: is there a login \
+                 page or a proxy in front of the server?"
+            )),
+            Err(_) => Ok((status, Value::String(text))),
+        }
     }
 
     pub(crate) fn sql(&self, project: &str, query: &str) -> Result<Vec<Value>, String> {
         Api::sql(self, &query_value(project), query)
     }
+}
+
+/// Whether `text`, the answer to `path`, is the agent guide: the only one in
+/// Markdown.
+fn is_guide(path: &str, text: &str) -> bool {
+    path == "/agents.md" && !text.trim_start().starts_with('<')
 }
 
 impl Api for Client {

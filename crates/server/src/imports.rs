@@ -16,8 +16,9 @@ use openlens_storage::{EVENT_RETENTION_DAYS, rollup};
 use crate::AppState;
 
 /// How many seconds a day waits for the next chunk of an import before it is
-/// rolled up. A protection, not a setting (rule 17): the CLI gives up on a
-/// chunk after 30 seconds, so the next one comes sooner, or not at all.
+/// rolled up. A protection, not a setting (rule 17): the next one comes
+/// within seconds. One that takes longer, on a slow link, only has the day's
+/// tables made once more.
 const QUIET_SECONDS: i64 = 60;
 
 /// Store `events` and write them to Parquet. The outer error says that
