@@ -333,13 +333,15 @@ pub(crate) async fn board_of(
         ]
     } else {
         // One read of the 90 days: whoever came in the last 30 has their
-        // last event there.
+        // last event there. Older visitors are in no number, and without
+        // cookies each day has its own: they are left out before the grouping.
         let recent = format!("last_ts >= {}", before(now, Span::days(30).start));
         vec![format!(
             "SELECT sum(CASE WHEN {USER} THEN 1 ELSE 0 END) AS known, \
              sum(CASE WHEN {USER} AND {recent} THEN 1 ELSE 0 END) AS mau, \
              sum(CASE WHEN NOT ({USER}) AND {NOT_SERVER} AND {recent} THEN 1 ELSE 0 END) AS anonymous \
-             FROM (SELECT distinct_id, max(last_ts) AS last_ts FROM {p90} GROUP BY distinct_id) AS p"
+             FROM (SELECT distinct_id, max(last_ts) AS last_ts FROM {p90} \
+             WHERE {USER} OR ({NOT_SERVER} AND {recent}) GROUP BY distinct_id) AS p"
         )]
     };
     let counted = async {

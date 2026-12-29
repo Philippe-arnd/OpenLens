@@ -8,7 +8,7 @@ use openlens_engine::rollups::day_features;
 use openlens_engine::{Filters, Window, board, revenue};
 use openlens_event::Event;
 use openlens_featuremap::{FeatureMap, parse};
-use openlens_query::QueryEngine;
+use openlens_query::{QueryEngine, Reads};
 use openlens_storage::rollup;
 
 use super::lifecycle::{ev, store};
@@ -80,7 +80,16 @@ async fn check(q: &QueryEngine, map: &FeatureMap, from: &str) {
             window: Window::Rolling,
             ..Filters::default()
         };
-        let b = board(q, "p", &f, Some((map, 1))).await.unwrap();
+        let reads = Reads::default();
+        let noted = q.noting(&reads);
+        let b = board(&noted, "p", &f, Some((map, 1))).await.unwrap();
+        // The visitors of older days are not grouped to be left out after.
+        let people = reads
+            .take()
+            .into_iter()
+            .find(|r| r.sql.contains("AS known"));
+        let sql = people.unwrap().sql;
+        assert!(sql.contains("WHERE is_user(distinct_id) OR ("), "{sql}");
         let u = &b.users;
         let counted = (u.mau, u.known, u.anonymous, u.wau);
         assert_eq!(counted, (month, known, visitors, week), "{from}, {role:?}");
