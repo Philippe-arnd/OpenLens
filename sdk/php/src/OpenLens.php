@@ -745,7 +745,7 @@ final class OpenLens
     }
 
     /** The answer; an exception whose code is the status, 0 without an answer. */
-    private function request(string $method, string $path, ?string $body, ?string $auth = null): string
+    private function request(string $method, string $path, ?string $body, #[\SensitiveParameter] ?string $auth = null): string
     {
         [$status, $answer] = $this->exchange($method, $path, $body, $auth);
         if ($status < 200 || $status >= 300) {
