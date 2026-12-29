@@ -170,6 +170,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
+- **Capture, recordings and imports answer 503 while the server cannot read who was erased**, instead of storing something about an erased person.
+- **One full export runs at a time on a server**: another one waits up to 60 seconds, then gets a 503 to try again later. A day that is on S3 only answers 409.
+- **A user whose last project was deleted sees no project.** If you go back to 0.19.0, give these users a project before you save their page there: that version reads an empty list as every project.
 - **`openlens-cli flags set` and `surveys set` change only the options given** (D-282): `--on` and `--off` are the switch, so a flag that is off stays off when its rollout changes. An empty value clears a list.
 - **An import refuses an event whose time is missing or cannot be read** (D-282), line by line, instead of storing it as today. Capture is unchanged.
 - **MCP calls are checked against the types their tool declares** before the tool runs (D-283). What says the same thing is converted, such as `"0.5"` for a number; a number with decimals for a text, such as `release: 1.4`, is refused.
@@ -298,6 +301,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **On a feature map with several hundred features, the goals and the flow of the sessions are shown again** (#1184): their queries were too long and were refused.
 - **One server per data directory** (D-284): a second one, or `openlens --version` in a running container, took over the first one's write-ahead log. `--help` and `--version` now answer, and an unknown argument is refused.
 - **Going back to an older version keeps the copy made before the upgrade** (D-284). Copies are named after the version they come from.
 - **An admin token or project key that ends with a newline works.**
