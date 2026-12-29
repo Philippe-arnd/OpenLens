@@ -641,6 +641,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A subscription stays active when an older cancellation arrives after its renewal** (*Revenue*, `recurring_revenue`). A renewal that says what was already known was not kept, so the late change became the last word. It now takes its place at its own date.
 - **An import refuses a user line whose id is of one day** (D-322), the id of someone measured anonymously. Nobody is kept under such an id. The events are imported as before.
 - **A recording keeps its age in a backup**, in the folder and in the `.tar.gz`, so it has the same 30 days once it is put back.
+- **A page address starts at its host**, also when a server or an imported file sends one with something before it: the rules of the environments read the host.
 
 ### Security
 - **Every server SDK reads the subscription token as it reads the erase token**: without the spaces or the line break around it, and a token that no HTTP header can carry is refused before anything is sent. The message says which option is wrong, never its value. In the Node and Go SDKs, the client object no longer holds the token where printing it shows it: `client.token` is gone from Node.
