@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { pictureOf, takesKey } from "../src/player-rules";
+import { keepDrawn, pictureOf, takesKey } from "../src/player-rules";
 
 test("a key typed in a field, or Space on a button, is not the player's", () => {
   for (const key of [" ", "j", "k", "l", "z", "ArrowLeft"]) {
@@ -59,4 +59,30 @@ test("a visit too short to be drawn gives way to a longer one, and never runs in
   assert.ok(at !== undefined && at >= 3_000 && at < 3_100, String(at));
   const later = pictureOf([...short, routed(9_000, "https://app.test/b"), change(9_050)], "/b");
   assert.ok((later ?? 0) > 9_050, String(later));
+});
+
+test("of the links of a recorded page, only its style sheets are kept", () => {
+  const link = (rel: string) => ({ type: 2, tagName: "link", attributes: { REL: rel, href: "/x" }, childNodes: [] });
+  const kept = [link("stylesheet"), link("Alternate StyleSheet")];
+  const others = ["icon", "manifest", "preconnect", "stylesheet preconnect"].map(link);
+  const frame = { type: 2, tagName: "iframe", attributes: { srcdoc: "<p>a</p>", width: "10" }, childNodes: [] };
+  const changed = { id: 4, attributes: { rel: "icon", class: "a" } };
+  // Very deep, as a broken recording can be.
+  let deep: object = others[0] as object;
+  for (let i = 0; i < 50_000; i++) deep = { type: 2, tagName: "div", attributes: {}, childNodes: [deep] };
+  keepDrawn([
+    { type: 2, timestamp: T, data: { node: { type: 0, childNodes: [deep, ...kept] } } },
+    { type: 3, timestamp: T + 1, data: { source: 0, adds: [...others.slice(1), frame].map((node) => ({ node })), attributes: [changed] } },
+  ]);
+  for (const l of kept) assert.ok("REL" in l.attributes);
+  for (const l of others) assert.deepEqual(l.attributes, { href: "/x" });
+  assert.deepEqual(frame.attributes, { width: "10" });
+  assert.deepEqual(changed.attributes, { class: "a" });
+});
+
+test("a broken event is left as it is", () => {
+  const broken = [null, { type: 2 }, { type: 3, data: { adds: [null, {}], attributes: [null, { attributes: "x" }] } }, { type: 2, data: { node: "x" } }];
+  const before = JSON.stringify(broken);
+  keepDrawn(broken as unknown as Parameters<typeof keepDrawn>[0]);
+  assert.equal(JSON.stringify(broken), before);
 });

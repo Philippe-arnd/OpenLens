@@ -20,7 +20,7 @@
 import { Replayer } from "rrweb";
 
 import { type Ev, type Gap, gapAt, gaps, idleLabel, toActive, toReal } from "./gaps";
-import { pictureOf, takesKey } from "./player-rules";
+import { keepDrawn, pictureOf, takesKey } from "./player-rules";
 
 const root = document.getElementById("ol-player");
 const src = root?.dataset.src;
@@ -81,6 +81,7 @@ async function main(): Promise<void> {
   main.append(stage, bar, info, legend, help);
   root.replaceChildren(main, log);
 
+  keepDrawn(events as unknown as Ev[]);
   const rep = new Replayer(events, { root: stage, skipInactive: true, mouseTail: false, showWarning: false });
   const total = rep.getMetaData().totalTime;
   const idle = gaps(events as unknown as Ev[]);
