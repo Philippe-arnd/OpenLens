@@ -50,7 +50,10 @@ impl Host for AppState {
         f: &openlens_engine::Filters,
         map: Option<(&FeatureMap, i64)>,
     ) -> openlens_engine::Result<openlens_engine::Board> {
-        crate::boards::board(self, project, f, map).await
+        let b = crate::boards::board(self, project, f, map).await?;
+        // A command decides from a board: never from a part of it (D-269).
+        b.all_read()?;
+        Ok(b)
     }
 
     async fn full_board(
@@ -59,7 +62,7 @@ impl Host for AppState {
         f: &openlens_engine::Filters,
         map: Option<(&FeatureMap, i64)>,
     ) -> openlens_engine::Result<openlens_engine::FullBoard> {
-        crate::boards::full(self, project, f, map).await
+        crate::boards::full_if_read(self, project, f, map).await
     }
 
     fn changes(&self, project: &str, releases: &[(String, String)], days: i64) -> Vec<Change> {

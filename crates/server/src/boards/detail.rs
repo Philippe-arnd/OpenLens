@@ -9,7 +9,7 @@ use std::time::Instant;
 use openlens_engine::{Board, Detail, Filters, FullBoard};
 use openlens_featuremap::FeatureMap;
 
-use super::{RevenueResult, cached, served};
+use super::{Entry, RevenueResult, cached, served};
 use crate::AppState;
 
 /// The parts of one kept board: empty until something asks for them.
@@ -39,7 +39,7 @@ impl Parts {
 }
 
 /// The whole board of `project` for these filters, from the cache when
-/// possible: [`super::board`] and its parts.
+/// possible: [`super::board`] and its parts. It may lack a block too.
 pub(crate) async fn full(
     state: &AppState,
     project: &str,
@@ -47,8 +47,34 @@ pub(crate) async fn full(
     map: Option<(&FeatureMap, i64)>,
 ) -> openlens_engine::Result<FullBoard> {
     let e = cached(state, project, f, map).await?;
+    with_parts(state, project, f, map, &e).await
+}
+
+/// [`full`], for what decides something from it (D-269).
+///
+/// # Errors
+/// A block of the board that could not be read: its parts are not computed
+/// for nothing.
+pub(crate) async fn full_if_read(
+    state: &AppState,
+    project: &str,
+    f: &Filters,
+    map: Option<(&FeatureMap, i64)>,
+) -> openlens_engine::Result<FullBoard> {
+    let e = cached(state, project, f, map).await?;
+    e.board.all_read()?;
+    with_parts(state, project, f, map, &e).await
+}
+
+async fn with_parts(
+    state: &AppState,
+    project: &str,
+    f: &Filters,
+    map: Option<(&FeatureMap, i64)>,
+    e: &Entry,
+) -> openlens_engine::Result<FullBoard> {
     let detail = e.parts.of(state, project, f, map, &e.board).await?.clone();
-    Ok(FullBoard::of(served(state, project, f, &e).await, detail))
+    Ok(FullBoard::of(served(state, project, f, e).await, detail))
 }
 
 /// [`super::with_revenue`] for a board job (#515), with the parts of the

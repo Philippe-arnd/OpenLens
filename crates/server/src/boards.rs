@@ -29,6 +29,8 @@
 //!   looked like a cache that never served the second request. Its queries
 //!   have two minutes each, and one that runs out of memory runs again
 //!   alone before the board fails (D-267);
+//! - a board that lacks a block (D-269) is served while it rests, and is
+//!   never fresh: it is computed again as one that failed ([`Failure`]);
 //! - the default board page of each project (production, the last 7 days,
 //!   no role or release) is computed ahead in the background
 //!   ([`prewarm`], D-072): after startup, and after new data while its
@@ -57,7 +59,7 @@ use crate::AppState;
 
 mod detail;
 
-pub(crate) use detail::{Parts, for_job, full};
+pub(crate) use detail::{Parts, for_job, full, full_if_read};
 
 /// How long a result outlives new data while it is recomputed, at least
 /// ([`served_for`]). Also how often new data lands (the flush).
@@ -403,8 +405,10 @@ impl BoardCache {
     }
 }
 
+/// Up to date and whole: a board that lacks a block is computed again, even
+/// with no new data (D-269).
 fn fresh(e: &Entry, generation: u64) -> bool {
-    e.at.elapsed() < MAX_AGE && e.generation == generation
+    e.board.unread.is_empty() && e.at.elapsed() < MAX_AGE && e.generation == generation
 }
 
 fn servable(e: &Entry, generation: u64) -> bool {
@@ -541,7 +545,8 @@ pub(crate) fn ready(
 /// time (#717, D-118): read in the reader's zone first (the board page's
 /// key), else in UTC (the board computed ahead after startup, D-137). Never computes,
 /// and does not count as asking for the board ([`WATCHED`]): the
-/// portfolio reads boards, it does not keep them warm.
+/// portfolio reads boards, it does not keep them warm. One that lacks a
+/// block counts as not computed yet, as one that failed (D-269).
 pub(crate) async fn kept_default(
     state: &AppState,
     p: &openlens_meta::Project,
@@ -559,7 +564,8 @@ pub(crate) async fn kept_default(
             continue;
         };
         let key = key_of(&p.id, &f, m);
-        if let Some(e) = state.boards.get(&key) {
+        let kept = state.boards.get(&key);
+        if let Some(e) = kept.filter(|e| e.board.unread.is_empty()) {
             return openlens_engine::commands::portfolio::CachedBoard {
                 board: Some((e.board.clone(), e.at.elapsed())),
                 took: state.boards.took(&key),
@@ -582,7 +588,9 @@ pub(crate) fn warm(
 }
 
 /// The board of `project` for these filters, from the cache when possible,
-/// with the environments the project hides left out of its selector.
+/// with the environments the project hides left out of its selector. It may
+/// lack a block, which it names ([`Board::unread`], D-269): what decides
+/// something reads it through [`openlens_engine::commands::Host`].
 pub(crate) async fn board(
     state: &AppState,
     project: &str,
@@ -755,6 +763,7 @@ async fn compute(
     });
     if kept.is_none()
         && let (Some(days), Ok(b)) = (closed, &board)
+        && b.unread.is_empty()
     {
         let blocks = openlens_engine::PeriodBlocks::of(b);
         cache.inner.closed.put(key.clone(), days, since, blocks);
@@ -796,7 +805,14 @@ async fn compute(
     };
     cache.inner.computed.fetch_add(1, Ordering::Relaxed);
     cache.set_took(key.clone(), took);
-    cache.clear_failed(&key);
+    if entry.board.unread.is_empty() {
+        cache.clear_failed(&key);
+    } else {
+        for u in &entry.board.unread {
+            tracing::warn!(project, block = u.block.key(), err = %u.error, "board block not read");
+        }
+        cache.set_failed(key.clone(), took);
+    }
     // How long a board took, computed for a page or ahead (D-072): the
     // `scale` job reads it, since the page may be served from the cache.
     tracing::info!(

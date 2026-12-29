@@ -424,7 +424,9 @@ pub(super) fn trends(pid: &str, b: &Board, marks: &[Mark]) -> Markup {
             }
             @match &b.curves {
                 None => p.muted {
-                    @if b.window.as_ref().is_some_and(|w| w.days > openlens_engine::board_curves::MAX_DAYS) {
+                    @if b.is_unread(openlens_engine::BoardBlock::Curves) {
+                        "The daily curves could not be read now."
+                    } @else if b.window.as_ref().is_some_and(|w| w.days > openlens_engine::board_curves::MAX_DAYS) {
                         "Daily curves are drawn for a period of up to "
                         (openlens_engine::board_curves::MAX_DAYS) " days: pick a shorter one to see them."
                     } @else {

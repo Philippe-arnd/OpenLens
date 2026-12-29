@@ -20,6 +20,7 @@
 //! Feature map, revenue for its tile's page.
 
 use crate::*;
+use openlens_engine::BoardBlock;
 
 mod agent_visitors;
 mod charts;
@@ -88,6 +89,7 @@ pub fn board(
                             (crate::cost::cost_line(e))
                         }
                         (crate::cost::unavailable_note(&b.unavailable_days))
+                        (unread_note(b))
                         @if let Some(at) = b.computed_at { (computed_line(at, &f.tz)) }
                         @let which = long_numbers(b, revenue.is_some());
                         @if let Some(at) = b.long_computed_at.filter(|_| !which.is_empty()) {
@@ -134,6 +136,47 @@ pub fn board(
             }
         },
     )
+}
+
+/// The blocks that could not be read (D-269), by the names the board gives
+/// them, and why: never to someone without an account.
+fn unread_note(b: &Board) -> Markup {
+    let named: Vec<String> = b
+        .unread
+        .iter()
+        .map(|u| {
+            let name = block_name(u.block);
+            if shared() {
+                name.to_owned()
+            } else {
+                format!("{name} ({})", u.reason.words())
+            }
+        })
+        .collect();
+    html! {
+        @if !named.is_empty() {
+            p.notice role="status" {
+                (icon("alert")) " Could not be read now: " (named.join(", "))
+                ". The other numbers are not affected."
+            }
+        }
+    }
+}
+
+fn block_name(block: BoardBlock) -> &'static str {
+    match block {
+        BoardBlock::Vitals => "Web Vitals",
+        BoardBlock::Curves => "daily curves",
+        BoardBlock::Lifecycle => "lifecycle",
+        BoardBlock::Visitors => "visitors",
+        BoardBlock::Mood => "how people feel",
+        BoardBlock::Plans => "upgrades",
+        BoardBlock::Server => "key actions and server requests",
+        BoardBlock::CaptureCoverage => "share of the pages seen",
+        BoardBlock::Churn => "churn rate",
+        BoardBlock::FlagCohorts => "sessions with each flag",
+        BoardBlock::AgentVisitors => "sessions by agents",
+    }
 }
 
 /// When the numbers were computed, in the reader's zone `tz`, for a board
@@ -249,3 +292,5 @@ mod moved_tests;
 mod outcomes_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unread_tests;

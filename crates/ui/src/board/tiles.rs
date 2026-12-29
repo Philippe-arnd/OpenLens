@@ -11,6 +11,7 @@
 //! content).
 
 use crate::*;
+use openlens_engine::BoardBlock;
 
 /// How a number moved.
 pub(crate) struct Delta {
@@ -187,6 +188,18 @@ fn none_yet() -> Markup {
     html! { "—" }
 }
 
+/// A tile whose block could not be read (D-269): the note at the top of the
+/// board says why.
+fn unread_tile() -> Kpi {
+    Kpi {
+        value: none_yet(),
+        sub: "could not be read now".to_owned(),
+        moved: None,
+        graded: None,
+        more: None,
+    }
+}
+
 /// The Reach line under the active users: known users, the role split
 /// and today's active users so far (#613: never the headline).
 fn reach_sub(b: &Board, f: &Filters, period: &str) -> String {
@@ -216,6 +229,9 @@ fn reach_sub(b: &Board, f: &Filters, period: &str) -> String {
 /// answered 5xx over the same window, or that there is none to read;
 /// nothing when the board did not read them.
 fn server_line(b: &Board) -> Option<String> {
+    if b.is_unread(BoardBlock::Server) {
+        return Some("The server requests could not be read now".to_owned());
+    }
     let s = b.server.as_ref()?;
     Some(match s.error_rate() {
         Some(r) => format!("{} of server requests answered 5xx", pct(r)),
@@ -416,6 +432,7 @@ pub(super) fn outcomes(
                 more: None,
             }
         }
+        None if b.is_unread(BoardBlock::Churn) => unread_tile(),
         None => Kpi {
             value: none_yet(),
             sub: format!(
@@ -456,6 +473,7 @@ pub(super) fn outcomes(
             graded: Some((v.rating.clone(), format!("good ≤ {} s", good / 1000.0))),
             more: None,
         },
+        None if b.is_unread(BoardBlock::Vitals) => unread_tile(),
         None => Kpi {
             value: none_yet(),
             sub: "no measurement in the last 7 days: they arrive when visitors leave a page"
