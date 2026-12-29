@@ -7,7 +7,8 @@
 //!    password sign-in is on).
 //! 2. *Connect your coding agent*: an API token has been used.
 //! 3. *First app connected*: a project has received an event.
-//! 4. *App wired*: one project has persons with a role, a feature map and
+//! 4. *App wired*: one project has persons with a role, or people who sign
+//!    in and are measured anonymously (#1236), a feature map and
 //!    a release tagged by the SDK (#864). The project's own setup card (#403) takes over
 //!    from there, so the two never list the same step.
 //!
@@ -251,7 +252,7 @@ const PROJECT_STEPS: [(&str, How, &str); 4] = [
             tool: "verify",
             section: "3. Identify",
         },
-        "Call openlens.identify(user.id, { role }) with the app's real role field.",
+        "Call openlens.identify(user.id, { role }) with the app's real role field, in the anonymous mode too: it then sends neither, only that somebody is signed in.",
     ),
     (
         "release",
@@ -274,7 +275,7 @@ impl Wiring {
     fn done(&self, key: &str) -> bool {
         match key {
             "events" => self.f.events,
-            "roles" => self.f.roles,
+            "roles" => self.f.people(),
             "map" => self.f.map_version.is_some(),
             _ => self.f.release,
         }
@@ -505,8 +506,11 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
     let alerts = w.f.alerts || super::alert_channels::instance_has_channel(meta);
     let status_page = super::status_page::load(meta, &w.id).is_ok_and(|s| s.enabled);
     let flags = meta.flags(&w.id).is_ok_and(|f| !f.is_empty());
-    let surveys = meta.surveys(&w.id).is_ok_and(|s| !s.is_empty());
-    let mood = w.f.mood;
+    // The browser asks no question to people measured anonymously (#1236):
+    // nothing to propose while there is nobody else.
+    let nobody_to_ask = w.f.anonymous_since.is_some() && !w.f.roles;
+    let surveys = nobody_to_ask || meta.surveys(&w.id).is_ok_and(|s| !s.is_empty());
+    let mood = nobody_to_ask || w.f.mood;
     let s = |key, why, tool, profile, needs_operator| Suggestion {
         key,
         why,
@@ -698,6 +702,15 @@ mod tests {
         let wired = wiring(true, true, true, true);
         assert_eq!(
             next(&["account", "agent", "first_app", "wired"], Some(&wired)),
+            None
+        );
+        // #1236: people measured anonymously have no role to send.
+        let mut anonymous = wiring(true, false, true, true);
+        assert_eq!(anonymous.missing(), "users with a role");
+        anonymous.f.anonymous_since = Some(0);
+        assert!(anonymous.wired() && anonymous.missing().is_empty());
+        assert_eq!(
+            next(&["account", "agent", "first_app"], Some(&anonymous)),
             None
         );
         let s = wiring(true, false, true, false).setup();

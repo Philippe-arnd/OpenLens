@@ -184,6 +184,8 @@ pub struct DayCounts {
     pub identified: i64,
     /// Events with a role.
     pub with_role: i64,
+    /// Events of somebody signed in and measured anonymously (#1236).
+    pub anonymous: i64,
     /// Distinct releases.
     pub releases: i64,
 }
@@ -192,7 +194,8 @@ pub struct DayCounts {
 pub async fn day_counts(q: &QueryEngine, project: &str) -> DayCounts {
     let sql = "SELECT count(*) AS events, \
                count(CASE WHEN event = '$identify' THEN 1 END) AS identified, \
-               count(role) AS with_role, count(DISTINCT release) AS releases \
+               count(role) AS with_role, count(DISTINCT release) AS releases, \
+               count(CASE WHEN regexp_match(distinct_id, '^cku_[0-9a-f]{20}$') IS NOT NULL THEN 1 END) AS anonymous \
                FROM events WHERE timestamp >= now() - INTERVAL '1 day'";
     let row = q
         .sql(project, sql)
@@ -203,6 +206,7 @@ pub async fn day_counts(q: &QueryEngine, project: &str) -> DayCounts {
         events: int(&r, "events"),
         identified: int(&r, "identified"),
         with_role: int(&r, "with_role"),
+        anonymous: int(&r, "anonymous"),
         releases: int(&r, "releases"),
     })
 }
