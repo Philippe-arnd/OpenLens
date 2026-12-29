@@ -18,7 +18,7 @@ use axum::extract::{Form, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use openlens_engine::commands::ask as ask_cmd;
 use openlens_engine::commands::flags as flags_cmd;
@@ -36,9 +36,11 @@ mod goals;
 mod map_brief;
 mod screen;
 mod settings;
+mod tsv;
 pub(crate) mod usage;
 use screen::{came_from, screen};
 pub(crate) use settings::*;
+use tsv::tsv;
 use usage::*;
 
 /// Rounds of tool calls per question, at most.
@@ -148,53 +150,6 @@ fn tools() -> Vec<Tool> {
             ),
         },
     ]
-}
-
-/// Rows as TSV: header once, rounded numbers, at most 20 rows and a total.
-pub(crate) fn tsv(rows: &[Map<String, Value>]) -> String {
-    let Some(first) = rows.first() else {
-        return "(no rows)".into();
-    };
-    let cols: Vec<&String> = first.keys().collect();
-    let cell = |v: &Value| match v {
-        Value::Null => String::new(),
-        Value::Number(n) => match n.as_f64() {
-            Some(f) if f.fract() != 0.0 => {
-                let r = if f.abs() >= 100.0 {
-                    format!("{f:.0}")
-                } else {
-                    format!("{f:.3}")
-                };
-                r.trim_end_matches('0').trim_end_matches('.').to_owned()
-            }
-            _ => n.to_string(),
-        },
-        Value::String(s) => s
-            .replace(['\t', '\n', '\r'], " ")
-            .chars()
-            .take(80)
-            .collect(),
-        other => other.to_string(),
-    };
-    let mut out = cols
-        .iter()
-        .map(|c| c.as_str())
-        .collect::<Vec<_>>()
-        .join("\t");
-    for r in rows.iter().take(MAX_ROWS) {
-        out.push('\n');
-        out.push_str(
-            &cols
-                .iter()
-                .map(|c| r.get(*c).map(cell).unwrap_or_default())
-                .collect::<Vec<_>>()
-                .join("\t"),
-        );
-    }
-    if rows.len() > MAX_ROWS {
-        out.push_str(&format!("\n({} rows in all, {MAX_ROWS} shown)", rows.len()));
-    }
-    out
 }
 
 /// The project brief (about 1.5k tokens), rebuilt daily and when the map
@@ -426,7 +381,7 @@ async fn run_tool(
                 query: q.clone(),
             };
             match Box::pin(ask_cmd::Sql::run(state, &caller, input)).await {
-                Ok(rows) => (tsv(&rows), Some(("SQL".into(), q))),
+                Ok(found) => (tsv(&found), Some(("SQL".into(), q))),
                 Err(e) => (failed(&e), None),
             }
         }
