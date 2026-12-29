@@ -417,7 +417,7 @@ fn old_clicks_are_trimmed_once_rolled_up() {
         .into_iter()
         .map(|(n, s)| (n, arrow::array::RecordBatch::new_empty(s)))
         .collect();
-    let g = openlens_storage::rollup::generation();
+    let g = openlens_storage::rollup::erasures(root, "p");
     assert!(openlens_storage::rollup::write(root, "p", day, g, &tables).unwrap());
     assert_eq!(openlens_storage::trim_clicks(root, "p", now).unwrap(), 1);
     assert_eq!(openlens_storage::trim_clicks(root, "p", now).unwrap(), 0);

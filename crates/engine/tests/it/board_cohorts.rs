@@ -139,7 +139,7 @@ async fn roll_up(root: &std::path::Path) -> Vec<chrono::NaiveDate> {
     for d in &days {
         let label = d.format("%Y-%m-%d").to_string();
         let batches = q.rollup_day("p", &label, None, &features).await.unwrap();
-        assert!(rollup::write(root, "p", *d, rollup::generation(), &batches).unwrap());
+        assert!(rollup::write(root, "p", *d, rollup::erasures(root, "p"), &batches).unwrap());
     }
     days
 }

@@ -74,7 +74,7 @@ pub fn relabel(
     // Also when it stopped half-way: a table computed before must not be
     // written.
     if touched {
-        rollup::bump();
+        rollup::erased(root, project);
     }
     done.map(|()| moves)
 }

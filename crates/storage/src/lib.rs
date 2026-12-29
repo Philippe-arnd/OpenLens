@@ -636,7 +636,7 @@ pub fn erase(root: &Path, project: &str, ids: &HashSet<String>) -> Result<usize>
     // Also when it stopped half-way: a table computed before, with what is
     // gone now, must not be written.
     if !matches!(done, Ok((0, 0))) {
-        rollup::bump();
+        rollup::erased(root, project);
     }
     done.map(|(events, _)| events)
 }
@@ -685,7 +685,7 @@ pub fn erase_day(
     }
     let removed = rewrite_day(&dir, &mut |b: &RecordBatch| without_people(b, ids));
     if !matches!(removed, Ok(0)) {
-        rollup::bump();
+        rollup::erased(root, project);
     }
     removed
 }

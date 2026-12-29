@@ -43,7 +43,16 @@ pub(super) async fn rolled_copy(from: &Path) -> (tempfile::TempDir, Vec<chrono::
             .rollup_day("p", &label, None, &DayFeatures::default())
             .await
             .unwrap();
-        assert!(rollup::write(to.path(), "p", *d, rollup::generation(), &batches).unwrap());
+        assert!(
+            rollup::write(
+                to.path(),
+                "p",
+                *d,
+                rollup::erasures(to.path(), "p"),
+                &batches
+            )
+            .unwrap()
+        );
     }
     (to, days)
 }

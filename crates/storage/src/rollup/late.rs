@@ -123,7 +123,7 @@ mod tests {
             .into_iter()
             .map(|(name, table)| (name, mark(table, None)))
             .collect();
-        assert!(write(root, "p", day, generation(), &all).unwrap());
+        assert!(write(root, "p", day, erasures(root, "p"), &all).unwrap());
         for (name, _) in &all {
             let dir = day_dir(root, "p", day).unwrap();
             hours_ago(&dir.join(format!("{name}.parquet")), made);

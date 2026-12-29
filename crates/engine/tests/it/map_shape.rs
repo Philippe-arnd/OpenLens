@@ -378,7 +378,7 @@ async fn rolled_up_days_give_the_numbers_of_their_events() {
     for day in &days {
         let label = day.format("%Y-%m-%d").to_string();
         let b = q.rollup_day("p", &label, None, &features).await.unwrap();
-        assert!(rollup::write(d.path(), "p", *day, rollup::generation(), &b).unwrap());
+        assert!(rollup::write(d.path(), "p", *day, rollup::erasures(d.path(), "p"), &b).unwrap());
         // Only the rollup is left of that day.
         let events = d.path().join(format!("events/project=p/date={label}"));
         std::fs::remove_dir_all(events).unwrap();

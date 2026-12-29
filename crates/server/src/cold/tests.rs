@@ -233,17 +233,11 @@ fn event(day: NaiveDate, who: &str, n: u32) -> openlens_event::Event {
     }
 }
 
-/// Write a day's (empty) rollups. The erasure generation is
-/// process-wide, and other tests of this crate erase in parallel: a bump
-/// between reading it and writing makes `write` refuse, so read it again
-/// and retry.
+/// Write a day's (empty) rollups.
 fn put_rollup(root: &std::path::Path, day: NaiveDate) {
-    let tables = openlens_storage::rollup::empty();
-    let written = (0..100).any(|_| {
-        let g = openlens_storage::rollup::generation();
-        openlens_storage::rollup::write(root, "p", day, g, &tables).unwrap()
-    });
-    assert!(written, "rollups for {day} refused 100 times");
+    use openlens_storage::rollup;
+    let before = rollup::erasures(root, "p");
+    assert!(rollup::write(root, "p", day, before, &rollup::empty()).unwrap());
 }
 
 #[test]

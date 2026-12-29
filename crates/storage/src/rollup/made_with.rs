@@ -176,7 +176,7 @@ mod tests {
             .into_iter()
             .map(|(name, table)| (name, mark(table, version)))
             .collect();
-        assert!(write(root, "p", day, generation(), &tables).unwrap());
+        assert!(write(root, "p", day, erasures(root, "p"), &tables).unwrap());
     }
 
     fn all_of(days: &[&str]) -> Vec<(NaiveDate, &'static str)> {
@@ -265,7 +265,7 @@ mod tests {
             let table = mark(of_bob(name, Some(4)), Some(4));
             let before: Vec<usize> = (0..table.num_columns() - 1).collect();
             let tables = [(name, table.project(&before).unwrap())];
-            assert!(write(root, "p", d, generation(), &tables).unwrap());
+            assert!(write(root, "p", d, erasures(root, "p"), &tables).unwrap());
         }
         assert_eq!(lacking(root, "p", d), ["person_day", "session_day"]);
         assert_eq!(
@@ -283,7 +283,7 @@ mod tests {
         let root = dir.path();
         let d = day("2024-12-01");
         let tables = BY_MAP.map(|name| (name, mark(of_bob(name, Some(4)), Some(4))));
-        assert!(write(root, "p", d, generation(), &tables).unwrap());
+        assert!(write(root, "p", d, erasures(root, "p"), &tables).unwrap());
         assert_eq!(forget_starts(root, "p", day("2025-01-01")).unwrap(), 1);
         let ids: HashSet<String> = ["bob".to_owned()].into();
         assert_eq!(erase(root, "p", &ids).unwrap(), 1);

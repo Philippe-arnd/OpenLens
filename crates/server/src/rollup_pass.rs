@@ -100,7 +100,7 @@ pub(crate) async fn table(
 /// [`table`], which may crash.
 async fn make(state: &AppState, project: &str, day: NaiveDate, name: &'static str) -> Outcome {
     let quiet = state.boards.exclusive().await;
-    let generation = rollup::generation();
+    let before = rollup::erasures(&state.data_dir, project);
     let imported = imports::last(state, project, day);
     // Not `load_map`: taken for "no map", a map that cannot be read would
     // leave a table that no reader uses until a pass makes it again.
@@ -130,7 +130,7 @@ async fn make(state: &AppState, project: &str, day: NaiveDate, name: &'static st
         if imports::last(&st, id, day) != imported {
             return Ok(false);
         }
-        rollup::write(root, id, day, generation, &batches)
+        rollup::write(root, id, day, before, &batches)
     })
     .await
 }

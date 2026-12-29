@@ -179,7 +179,7 @@ async fn roll_up(q: &QueryEngine, root: &std::path::Path, days: &[&str]) -> Vec<
             .await
             .unwrap();
         names.extend(batches.iter().map(|(n, _)| *n));
-        let g = rollup::generation();
+        let g = rollup::erasures(root, "a");
         assert!(rollup::write(root, "a", day(d), g, &batches).unwrap());
     }
     names

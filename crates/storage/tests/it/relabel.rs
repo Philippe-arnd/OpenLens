@@ -74,7 +74,7 @@ fn only_the_hosts_events_in_the_window_move_and_the_rollup_is_redone() {
         .into_iter()
         .map(|(n, s)| (n, arrow::array::RecordBatch::new_empty(s)))
         .collect();
-    let g = openlens_storage::rollup::generation();
+    let g = openlens_storage::rollup::erasures(root, "p");
     assert!(openlens_storage::rollup::write(root, "p", day, g, &tables).unwrap());
 
     let target = |url: Option<&str>, _env: &str| {
@@ -136,16 +136,22 @@ fn a_move_that_stops_leaves_no_table_with_the_old_environment() {
     let events = openlens_storage::project_dir(root, "p").unwrap();
     let bad = events.join(format!("date={day}/bad.parquet"));
     std::fs::write(&bad, "not a table").unwrap();
-    let made = rollup::write(root, "p", day, rollup::generation(), &rollup::empty());
+    let made = rollup::write(
+        root,
+        "p",
+        day,
+        rollup::erasures(root, "p"),
+        &rollup::empty(),
+    );
     assert!(made.unwrap());
     let to_staging = |_: Option<&str>, _: &str| Some("staging".to_owned());
     let relabel = || openlens_storage::relabel::relabel(root, "p", day, day, &to_staging, false);
-    let before = rollup::generation();
+    let before = rollup::erasures(root, "p");
     assert!(relabel().is_err());
     std::fs::remove_file(&bad).unwrap();
     let moved = stored(root).iter().any(|(_, _, env)| env == "staging");
     assert_eq!(rollup::has(root, "p", day).unwrap(), !moved);
-    assert_eq!(rollup::generation() != before, moved);
+    assert_eq!(rollup::erasures(root, "p") != before, moved);
     relabel().unwrap();
     assert!(stored(root).iter().all(|(_, _, env)| env == "staging"));
     assert!(!rollup::has(root, "p", day).unwrap());

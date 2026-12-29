@@ -43,7 +43,7 @@ async fn no_query_fails_while_the_daily_tables_are_made_again() {
             while !done.load(Ordering::Relaxed) {
                 for table in &tables {
                     for day in ["2026-03-01", "2026-03-02", "2026-03-03"] {
-                        let (day, made) = (day.parse().unwrap(), rollup::generation());
+                        let (day, made) = (day.parse().unwrap(), rollup::erasures(&root, "p"));
                         replacing(|| rollup::write(&root, "p", day, made, table)).unwrap();
                     }
                 }
