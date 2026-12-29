@@ -28,6 +28,8 @@ use datafusion::prelude::{Expr, SQLOptions, SessionConfig, SessionContext, col};
 use futures::StreamExt;
 
 mod aggregate;
+mod daily;
+pub use daily::Daily;
 mod failing;
 pub mod functions;
 mod host;
@@ -513,7 +515,10 @@ impl QueryEngine {
         ctx.register_table("persons", identity.persons)
             .map_err(|e| QueryError::Storage(e.to_string()))?;
         ctx.register_udf(internal::is_internal_udf(identity.internal));
+        ctx.register_udf(internal::is_followed_udf(identity.users.clone()));
         ctx.register_udf(internal::is_user_udf(identity.users));
+        ctx.register_udf(daily::on_day_udf(identity.daily));
+        ctx.register_udf(daily::per_day_udf(identity.daily));
         // Registered even when empty, so a query naming it (the lifecycle's
         // linked visits, #708) reads no rows instead of failing.
         ctx.register_table("person_aliases", identity.aliases)
