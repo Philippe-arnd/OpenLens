@@ -8,9 +8,12 @@
 //!   that send the distribution-only events (`$vital`, `$scroll`,
 //!   `$field`; #702, D-107), and `sister_hosts`, the project's other
 //!   hosts in the asking page's environment (#710, D-112). A survey with a
-//!   target goes only to its cohort's members (#1131, D-186). When a part
-//!   cannot be read the answer is a 503 without `flags`: an empty list would
-//!   switch every flag off, an error lets the SDK keep the last ones.
+//!   target goes only to its cohort's members (#1131, D-186). A browser that
+//!   keeps no id (`cookieless`, or the anonymous mode) is decided by its
+//!   daily visitor id, so its flags stay the same for a UTC day (D-296).
+//!   When a part cannot be read the answer is a 503 without `flags`: an
+//!   empty list would switch every flag off, an error lets the SDK keep the
+//!   last ones.
 //! - Admin (bearer): `GET /api/projects/{id}/flags`,
 //!   `PUT|DELETE /api/projects/{id}/flags/{key}`, and `PATCH` to switch a
 //!   flag on or off or change its rollout (`flags.update`).
@@ -148,9 +151,17 @@ pub(crate) async fn public(
             .into_response()
     };
     let meta = state.meta.clone();
-    let k = key.clone();
-    let project = match tokio::task::spawn_blocking(move || meta.project_by_key(&k)).await {
-        Ok(Ok(Some(p))) => p,
+    let client = crate::cookieless::Client::of(&peer, &headers);
+    let (k, sent) = (key.clone(), id.clone());
+    let read_project = tokio::task::spawn_blocking(move || {
+        let Some(p) = meta.project_by_key(&k)? else {
+            return Ok(None);
+        };
+        let id = client.flags_id(&meta, &p.id, &sent).unwrap_or(sent);
+        Ok::<_, openlens_meta::MetaError>(Some((p, id)))
+    });
+    let (project, id) = match read_project.await {
+        Ok(Ok(Some(found))) => found,
         Ok(Err(_)) | Err(_) => return unread(),
         Ok(Ok(None)) => {
             return (
@@ -177,7 +188,7 @@ pub(crate) async fn public(
     };
     let props = properties(&q, &peer, &headers);
     let subject = Subject {
-        distinct_id: id,
+        distinct_id: &id,
         role,
         account: q.get("account").map(String::as_str),
         properties: &props,
@@ -188,7 +199,7 @@ pub(crate) async fn public(
     let surveys: Vec<_> = all
         .iter()
         .filter(|s| s.eligible(&subject))
-        .filter(|s| s.target.is_none() || crate::cohorts::asks(&state, &project.id, &s.key, id))
+        .filter(|s| s.target.is_none() || crate::cohorts::asks(&state, &project.id, &s.key, &id))
         .map(|s| s.public())
         .collect();
     // The share of sessions to record from their start (#327, D-035), and

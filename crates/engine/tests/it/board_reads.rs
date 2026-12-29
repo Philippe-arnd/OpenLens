@@ -261,6 +261,14 @@ async fn the_filter_bar_and_the_retention_page_read_closed_days_from_the_daily_t
     }
     check("the filter bar", reads.take(), &[]);
 
+    // Nor do the cohorts need the days rolled up with this map.
+    for role in [None, Some("staff")] {
+        let m = Some((&renamed, 2));
+        let cohorts = retention_cohorts(&q, "p", &of(role), m).await.unwrap();
+        assert!(!cohorts.is_empty(), "{role:?}");
+    }
+    check("the cohorts with a newer map", reads.take(), &[]);
+
     let m = Some((&map, 1));
     for role in [None, Some("member")] {
         let f = of(role);

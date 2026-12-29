@@ -2588,7 +2588,6 @@ dependencies = [
  "openlens-sqlgen",
  "regex",
  "serde",
- "serde_json",
  "serde_norway",
 ]
 

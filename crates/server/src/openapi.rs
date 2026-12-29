@@ -734,7 +734,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/live",
         "read",
-        "Who is on the app now: users and all visitors of the last 5 and 30 minutes, and per role, release, feature and page `[value, users, all visitors]`.",
+        "Who is on the app now: users and all visitors of the last 5 and 30 minutes, and per role, release, feature and page `[value, users, all visitors]`. `events` are the latest of the last 30 minutes (30 at most), or of the last 24 hours when nobody came in them.",
     ),
     (
         "GET",

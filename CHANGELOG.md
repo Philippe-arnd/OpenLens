@@ -5,6 +5,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.
+  - In the anonymous mode the browser keeps nothing, no session is recorded, and `identify` sends no id and no trait: only that somebody is signed in. What an older version kept in the browser is removed.
+  - What a person did anonymously is never linked to them after they choose the detailed mode. When they leave it, what was not sent yet is dropped. The other open tabs of the app follow.
+  - Do Not Track, Global Privacy Control and `setConsent` win over the mode. An app that gives no mode measures what it did before.
 - **What OpenLens sees** (#1099, D-241): of the pages the server served, the share a browser reported, overall, per page and per day, with its range and its change. A blocked script no longer reads as a drop.
   - It is `capture_coverage` in `board`, `kpi_report` and `verify`, and a line under the board's tiles. It needs a server SDK; without one it is unknown and says why.
   - It also gives the share of page views from an old browser SDK, and the share of sessions that sent their vitals, scrolls and form fields.
@@ -173,6 +177,13 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Bring back the days that are on S3 only** (#1227, D-308), in one action, once the cold tier is off: on the same page, with `POST /api/storage/bring-back`, `openlens-cli storage bring-back` or the MCP tool `bring_back_cold_days`. The disk needs twice their size free. Before, the way back was to export one person of each project.
 
 ### Changed
+- **The flags of a browser that keeps no id hold for the day** (#1233, D-296). With `cookieless`, a flag at 10 % was on for all visitors or for nobody. It is now decided by the visitor's daily id, so it is on for a tenth of them and stays the same until midnight UTC. Behind no proxy, everybody still gets one answer.
+- **A session recording keeps no query string in any address it holds** (D-298): those of stylesheets, images and media, and those written in a style, are cut like the page's own. The replay looks the same. An app with an older SDK gets this with the server.
+- **The browser script may take 11 KiB gzipped, up from 10 KiB** (#1233, D-297), for the two modes. It is at 10.5 KiB now.
+- **People › Retention reads the same days fewer times** (#1227). The weekly cohorts read their 90 days once instead of three times, and the curves of active days, per role and per feature, come from one read instead of three. After a new feature map, the cohorts no longer wait for the daily tables to be made again. The numbers do not change.
+- **The Churn page counts who came back in one read** (#1227), whatever the number of flags and the length of their lists: it read 7 days of events once per 1,000 people listed. The days that are over come from the daily tables.
+- **Map health reads 30 days of events once** (#1227) on an app with 2,000 addresses or more, not twice. Its numbers do not change.
+- **The Live page reads 30 minutes of events, not a day** (#1227). *Latest events* lists those of the last 30 minutes, as the rest of the page does. When nobody came in them it reads the last 24 hours, and says since when. The same goes for `events` in `GET /api/projects/{id}/live` and the MCP tool `live`.
 - **To check when you upgrade from 0.19.0.** Most installs have nothing to do. The entries below say more.
   - **An update script on your server** is not replaced by a release, and this one corrects it: install it again before you upgrade ([docs/deploy](docs/deploy/README.md)). For systemd, run `install.sh` again. For Docker Compose and Nomad, download `openlens-compose-update` or `openlens-nomad-update` again.
   - **An update of your own** that starts the new server before it stops the old one no longer works: stop the old one first.
@@ -339,6 +350,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **Made-up release names no longer push the real ones out of the list** (#1227, D-315). Anyone can send a release name with the public key, and the list kept the latest 500. Half of its places now go to the releases most people came with. Past 10,000 rows of days, each day keeps its 100 releases with the most people, instead of losing the oldest days. Nothing changes below these limits.
+- **The heatmap is drawn over a recording that shows the page** (#1227). *See it over the real page* took the latest recorded session that viewed the page, and drew nothing when its recording never showed it, although another one did. It now takes the latest recording that shows it.
+- **A follow-up question to those who left a feature unfinished reaches them on a large app** (#1227, D-314). Without a `step`, the question read 30 days of events every 10 minutes, ran out of time, and asked nobody. The days that are over now come from the daily tables. The people asked are the same.
 - **A disk error loses no event and stores none twice** (D-293). A batch that a full disk refused could take the first event of the next one with it, and an event could be acknowledged although the disk had not kept it. The write-ahead log is now replaced after such an error, and nothing is acknowledged before the new one is on disk.
 - **A project folder that cannot be written no longer holds back the others.** Their events were stored again every ten seconds, or not at all. Only the events of that day wait now, and the log names the day. The imports, the erasures and the backups of the others go on.
 - **The server starts after a crash that cut its log inside an accented character.** It refused to until someone edited the file.
