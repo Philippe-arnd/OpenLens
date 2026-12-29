@@ -220,7 +220,7 @@ foreach ([
         check($moved->isEnabled('beta', 'u1', ['role' => 'admin']) && $told === [], "$how: a flag is read where the redirect leads");
         check(!$moved->checkIn('moved') && count($told) === 1, "$how: a check-in is not");
         $told = [];
-        $batches();
+        file_put_contents($log, '');
     }
     $moved->capture('u1', 'a');
     $moved->flush();
@@ -346,6 +346,8 @@ if (function_exists('pcntl_fork')) {
     check($got === ['child', 'parent'], 'a forked process sends its own events only');
 }
 
+require __DIR__ . '/forget.php';
+
 $threw = false;
 try {
     new OpenLens('http://x', '');
@@ -357,4 +359,6 @@ check($threw, 'requires host and key');
 proc_terminate($srv);
 unlink($log);
 unlink("$log.answer");
+unlink("$log.answers");
+unlink("$log.forgot");
 echo "all passed\n";

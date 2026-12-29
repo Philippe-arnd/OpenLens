@@ -26,7 +26,9 @@ export interface Options {
   statsWindowSeconds?: number;
   /** An API token with the `write` scope on the project, for `subscription()` only. Keep it secret. */
   token?: string;
-  /** The project's id, for `subscription()`. Default: "default". */
+  /** An API token with the `erase` scope on the project, for `forget()` only. Keep it secret. */
+  eraseToken?: string;
+  /** The project's id, for `subscription()` and `forget()`. Default: "default". */
   project?: string;
 }
 /** What a subscription became, for `subscription()`. No card, no billing address. */
@@ -87,6 +89,13 @@ export interface AiOutcomeOptions {
   /** From `req.openlens`: whether the success event followed is read per session. */
   sessionId?: string;
 }
+/** What `forget()` throws: OpenLens did not say that the person is erased. Never holds their id or the token. */
+export declare class ForgetError extends Error {
+  /** OpenLens's answer; 0 without one. */
+  readonly status: number;
+  /** The same call may work later. */
+  readonly retryable: boolean;
+}
 export declare class OpenLens {
   constructor(opts: Options);
   capture(distinctId: string, event: string, properties?: Record<string, unknown>): void;
@@ -123,6 +132,9 @@ export declare class OpenLens {
   checkIn(slug: string, opts?: { status?: "ok" | "error"; ms?: number; expectEvery?: number }): Promise<boolean>;
   /** What a subscription became, from your billing webhooks; needs `token`. False on any error, never throws. */
   subscription(change: Subscription): Promise<boolean>;
+  /** Erase a person, for good (`"leave"`, the default) or up to now (`"withdraw"`); needs `eraseToken`.
+   * Resolves once OpenLens says that it is done; rejects with a `ForgetError` otherwise, after 5 minutes of tries at most. */
+  forget(who: string, reason?: "leave" | "withdraw"): Promise<void>;
   /** Send queued events now; `all` also sends the stats of the open window. */
   flush(all?: boolean): Promise<void>;
   /** Send everything and stop; gives up after two `timeout`s at most. */

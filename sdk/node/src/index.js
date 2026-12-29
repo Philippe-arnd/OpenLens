@@ -1,6 +1,7 @@
 // OpenLens server SDK for Node (>= 18): a thin client over the HTTP API.
 // Events are queued and sent in batches (every `flushInterval` ms or
-// `flushAt` events). Errors never throw into the app: they go to `onError`.
+// `flushAt` events). Errors never throw into the app: they go to `onError`,
+// except those of `forget()`.
 
 // Node 18 has no global `crypto` in modules.
 import { randomUUID } from "node:crypto";
@@ -79,6 +80,10 @@ const MAX_AWAY = 5000;
 /** Events and bytes that may wait at all, in a burst: a bound on memory. */
 const MAX_QUEUE = 50_000;
 const MAX_QUEUE_BYTES = 32_000_000;
+/** How long `forget()` sends the same call again, and how long it waits for
+ * one answer: OpenLens answers within 2 minutes. */
+const FORGET_MS = 300_000;
+const FORGET_ANSWER_MS = 130_000;
 /** Same error message sent at most this many times per minute. */
 const MAX_SAME_ERROR = 5;
 /** The clients that may have something to send when the process has nothing
@@ -141,12 +146,29 @@ export function detectRelease(env) {
   return version ? version.slice(0, 200) : undefined;
 }
 
+/**
+ * What `forget()` throws: OpenLens did not say that the person is erased.
+ * `status` is its answer, 0 without one; `retryable`: the same call may work
+ * later. Its text has neither the person's id nor the token.
+ */
+export class ForgetError extends Error {
+  constructor(message, status = 0, retryable = false) {
+    super(`OpenLens: forget() ${message}`);
+    this.name = "ForgetError";
+    this.status = status;
+    this.retryable = retryable;
+  }
+}
+
 export class OpenLens {
+  /** For `forget()` only. Private: not in what `console.log` shows. */
+  #eraseToken;
+
   /**
    * @param {{ host: string, key: string, release?: string, environment?: string,
    *   flushAt?: number, flushInterval?: number, timeout?: number, onError?: (e: unknown) => void,
    *   fetch?: typeof fetch, statsWindowSeconds?: number,
-   *   token?: string, project?: string }} opts
+   *   token?: string, eraseToken?: string, project?: string }} opts
    */
   constructor(opts) {
     if (!opts || !opts.host || !opts.key) throw new Error("OpenLens: host and key are required");
@@ -155,6 +177,7 @@ export class OpenLens {
     // An API token with the `write` scope on this project, for
     // `subscription()` only (#1102): a secret, unlike the key.
     this.token = opts.token;
+    this.#eraseToken = String(opts.eraseToken ?? "").trim();
     this.project = opts.project ?? "default";
     // An explicit release wins; else what the host exposes (#495).
     this.release = opts.release || detectRelease(process.env);
@@ -181,8 +204,8 @@ export class OpenLens {
     // without the events, which any page answers.
     const send = opts.fetch ?? globalThis.fetch;
     this.timeout = opts.timeout ?? 5000;
-    this.fetch = (url, init) =>
-      send(url, { ...init, redirect: init?.method ? "manual" : "follow", signal: AbortSignal.timeout(this.timeout) });
+    this.fetch = (url, init, timeout = this.timeout) =>
+      send(url, { ...init, redirect: init?.method ? "manual" : "follow", signal: AbortSignal.timeout(timeout) });
     // The stats window (#628, D-091): an explicit `statsWindowSeconds`
     // (60, 300 or 600) wins; else the one the server advertises; else 10 minutes.
     this.statsWindowOverride = windowMs(opts.statsWindowSeconds);
@@ -1015,6 +1038,61 @@ export class OpenLens {
     }
   }
 
+  /**
+   * Erase a person: everything OpenLens holds about them (D-300, D-301).
+   * `"leave"`: they close their account, and nothing about this id is ever
+   * kept again. `"withdraw"`: they take back the detailed measurement, and may
+   * accept again later; change the mode in the browser first.
+   *
+   * The one call that throws: it resolves only once OpenLens says that it is
+   * done, and rejects with a {@link ForgetError} otherwise. It sends the same
+   * call again for up to 5 minutes, so call it from a job that can run again,
+   * not from a request.
+   * @param {string} who the id given to `capture` and `identify`
+   * @param {"leave" | "withdraw"} [reason]
+   */
+  async forget(who, reason = "leave") {
+    const id = String(who ?? "").trim(); // as the id of an event is
+    if (!id) throw new ForgetError("needs the id of a person");
+    if (reason !== "leave" && reason !== "withdraw") throw new ForgetError('takes the reason "leave" or "withdraw"');
+    if (!/^[!-~]+$/.test(this.#eraseToken)) throw new ForgetError("needs the `eraseToken` option: an API token with the `erase` scope");
+    const path = `/api/projects/${segment(this.project)}/people/${segment(id)}/forget`;
+    const end = performance.now() + FORGET_MS;
+    for (let pause = 1000; ; pause = Math.min(2 * pause, 60_000)) {
+      const left = Math.max(1, Math.ceil(end - performance.now()));
+      const [error, after] = await this.tryForget(path, reason, Math.min(left, FORGET_ANSWER_MS));
+      if (!error) return;
+      const wait = Math.max(pause, after);
+      if (!error.retryable || performance.now() + wait >= end) throw error;
+      await new Promise((go) => setTimeout(go, wait));
+    }
+  }
+
+  /** @private One call of `forget()`: why it is not done, and how long the
+   * server asks to wait (ms). What `fetch` throws is never shown: its text may
+   * hold the address or the token. */
+  async tryForget(path, reason, timeout) {
+    const url = `${this.host}${path}?reason=${reason}`;
+    let r, said;
+    try {
+      r = await this.fetch(url, { method: "DELETE", headers: { authorization: `Bearer ${this.#eraseToken}` } }, timeout);
+      said = await r.text();
+    } catch (e) {
+      return [new ForgetError(`got no answer: ${errorType(e)}`, 0, true), 0];
+    }
+    if (isRedirect(r)) {
+      return [new ForgetError(`answered HTTP ${r.status}, a redirect${leadsTo(r, url, path)}: \`host\` must be the final address of OpenLens`, r.status), 0];
+    }
+    if (r.status !== 200) {
+      const after = /^\d{1,6}$/.exec(r.headers.get("retry-after") ?? "");
+      return [new ForgetError(`answered HTTP ${r.status}`, r.status, r.status === 429 || r.status >= 500), after ? 1000 * Number(after[0]) : 0];
+    }
+    if (!isDone(said)) {
+      return [new ForgetError("answered HTTP 200, but not as OpenLens does: check `host` and the proxy in front of it", 200), 0];
+    }
+    return [undefined, 0];
+  }
+
   /** @private Queue the stats of closed windows (of the open ones too when `all`). */
   collect(all) {
     this.sampleRuntime();
@@ -1147,6 +1225,20 @@ function refusedBy(answer) {
   } catch {
     return undefined;
   }
+}
+
+/** Does this answer to `forget()` say that the person is erased? */
+function isDone(answer) {
+  try {
+    return JSON.parse(answer).done === true;
+  } catch {
+    return false;
+  }
+}
+
+/** One segment of a path, with every reserved character encoded. */
+function segment(text) {
+  return encodeURIComponent(text).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
 /** Is it a redirect, not followed? Some runtimes hide its status. */

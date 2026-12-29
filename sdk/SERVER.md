@@ -1,6 +1,6 @@
 # Server SDKs
 
-Thin clients for events that happen on the server: a payment confirmed, an export generated, a job that finished. They are also for flags checked server-side. They have no dependencies, batch their events, and never throw into your app.
+Thin clients for events that happen on the server: a payment confirmed, an export generated, a job that finished. They are also for flags checked server-side. They have no dependencies, batch their events, and never throw into your app. One call does, because you must know its outcome: [`forget`](#forget-a-person).
 
 | Language | Path | Install (once published) |
 | --- | --- | --- |
@@ -21,6 +21,7 @@ What each SDK covers:
 | --- | --- | --- | --- | --- | --- | --- |
 | Events, identify, flags, job check-ins | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
 | Subscriptions, for recurring revenue | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
+| Forget a person | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
 | Release read from the host's commit | ✅ | ✅ | ✅ | ✅ | ✅ | you pass it |
 | Server errors, with the session and trace | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
 | Route stats and their exemplars | ✅ | over OTLP | over OTLP | over OTLP | over OTLP | over OTLP |
@@ -64,7 +65,7 @@ $ol = new \OpenLens\OpenLens(getenv('OPENLENS_HOST'), getenv('OPENLENS_KEY'), ['
 $ol->capture((string) $user->id, 'invoice_sent'); // sent at the end of the request
 ```
 
-**When events are sent:** every 5 seconds, and as soon as 50 are queued, from the background: `capture` and `identify` never wait for the OpenLens server. What does wait is what gives an answer (`isEnabled`, `checkIn`, `subscription`), `flush`, `shutdown` and the report of a crash. In Python and Ruby the background thread starts with the first event of each process, so a server that forks its workers (gunicorn with `--preload`, Celery, `multiprocessing`, Puma) needs nothing more to send on time: each worker sends its own events, never those its parent had queued. uWSGI needs `enable-threads`.
+**When events are sent:** every 5 seconds, and as soon as 50 are queued, from the background: `capture` and `identify` never wait for the OpenLens server. What does wait is what gives an answer (`isEnabled`, `checkIn`, `subscription`, `forget`), `flush`, `shutdown` and the report of a crash. In Python and Ruby the background thread starts with the first event of each process, so a server that forks its workers (gunicorn with `--preload`, Celery, `multiprocessing`, Puma) needs nothing more to send on time: each worker sends its own events, never those its parent had queued. uWSGI needs `enable-threads`.
 
 PHP has no background thread: events are sent every 50 events and at the end of the request, by the request itself. Under PHP-FPM, the end of the request comes after the response if the app calls `fastcgi_finish_request()`.
 
@@ -77,7 +78,7 @@ PHP has no background thread: events are sent every 50 events and at the end of 
 
 **Go sends nothing by itself at the end:** call `Shutdown` or `Flush` before `main` returns and before `os.Exit`. That holds with `FlushAt: 1` too: the event is sent from the background, and a short program ends first. In Go, an event captured after `Shutdown` waits for a `Flush`, and `OnError` is told. In a signal handler of Ruby (`trap`), `shutdown` works and `capture` does not: Ruby lets a handler take no lock, and `on_error` is told.
 
-**When OpenLens does not answer,** a call gives up after 5 seconds. The `timeout` option changes it: milliseconds in Node, seconds in Python, Ruby and PHP, a duration (`Timeout`) in Go, where it is by default that of your own `HTTPClient`, if it has one. The error goes to `onError` (`on_error` in Python and Ruby, `OnError` in Go), and a flag that could not be checked is off. An error's text never holds the query of a request, which names the user.
+**When OpenLens does not answer,** a call gives up after 5 seconds, except `forget`. The `timeout` option changes it: milliseconds in Node, seconds in Python, Ruby and PHP, a duration (`Timeout`) in Go, where it is by default that of your own `HTTPClient`, if it has one. The error goes to `onError` (`on_error` in Python and Ruby, `OnError` in Go), and a flag that could not be checked is off. An error's text never holds the query of a request, which names the user.
 
 **Events wait for the server to come back** (D-290). When a batch gets no answer, a 429 or a 5xx, its events are queued again and sent later, in order and with the same ids, so none counts twice: 5 seconds later, or in PHP after 50 more events and at the end of the request. Meanwhile at most 5,000 events are kept (1,000 in PHP); past that the oldest go, and `onError` is told how many. A batch that the server refuses for another reason is dropped, and `onError` gets the status.
 
@@ -232,6 +233,60 @@ $ol->subscription(['account' => 'acme', 'plan' => 'pro', 'amount' => 49.9, 'curr
 - **Never a card, an address or a name:** any other field refuses the call.
 - **Environment:** the client's own, so a test environment stays out of production's numbers.
 - **Never in the way:** sent at once, false on any error, never throws. Sending the same state twice adds nothing, so a webhook can be retried.
+
+## Forget a person
+
+For an app that must erase what it knows about someone (D-300, D-320). It needs an API token of its own, with the `erase` scope and this one project (Settings → API tokens): it erases people of that project and can do nothing else. Keep it on the server. It is not the key, which is public, nor the `token` of the subscriptions.
+
+```js
+const ol = new OpenLens({ host, key, eraseToken: process.env.OPENLENS_ERASE_TOKEN, project: "shop" });
+await ol.forget(user.id);             // they close their account
+await ol.forget(user.id, "withdraw"); // they take back the detailed measurement
+```
+
+```python
+ol = OpenLens(host=host, key=key, erase_token=os.environ["OPENLENS_ERASE_TOKEN"], project="shop")
+ol.forget(user.id)  # or ol.forget(user.id, "withdraw")
+```
+
+```go
+ol, _ := openlens.New(openlens.Config{Host: host, Key: key, EraseToken: os.Getenv("OPENLENS_ERASE_TOKEN"), Project: "shop"})
+err := ol.Forget(ctx, userID, openlens.Leave) // or openlens.Withdraw
+```
+
+```ruby
+OL = OpenLens::Client.new(host: host, key: key, erase_token: ENV["OPENLENS_ERASE_TOKEN"], project: "shop")
+OL.forget(user.id) # or OL.forget(user.id, "withdraw")
+```
+
+```php
+$ol = new \OpenLens\OpenLens($host, $key, ['eraseToken' => getenv('OPENLENS_ERASE_TOKEN'), 'project' => 'shop']);
+$ol->forget((string) $user->id); // or $ol->forget((string) $user->id, 'withdraw')
+```
+
+The id is the one you give to `identify` and `capture`. The two reasons do not erase the same thing (D-301):
+
+- **`leave`**, the default: the person closes their account. Everything about them goes, and whatever this id sends later is dropped, for ever.
+- **`withdraw`**: the person takes back the detailed measurement, and may accept it again later. What they did up to the call goes; what they do after it is kept. **Change the mode in the browser first** (`openlens.setMode("anonymous")`), then call: otherwise the browser goes on sending what they no longer want.
+
+**It returns only when it is done, and throws otherwise.** Nothing goes to `onError`. When OpenLens is busy, away or not finished (no answer, 429, 5xx), the SDK sends the same call again for up to 5 minutes, and waits as long as OpenLens asks. After that, or at once for a mistake such as a wrong token, it throws a `ForgetError` (in Go, it returns one) with:
+
+- `status`: the HTTP status, 0 without an answer;
+- `retryable`: true when the same call may work later. False means a mistake to repair in the settings or in the call.
+
+An error means that the person is **not known to be erased**. So call it from a job that is stored and can run again, not from the request where the person clicks, and tell someone when it keeps failing:
+
+```js
+async function forgetJob({ userId, reason }) {
+  if (reason === "withdraw" && (await choseDetailedAgain(userId))) return; // see below
+  await ol.forget(userId, reason); // throws: the queue runs the job again later
+}
+```
+
+- **Stop once the person accepts again.** A call with `withdraw` erases up to its own moment. A retry that comes after they accepted again would erase what they did since: check their choice before each run of the job.
+- **Any call can be sent again.** The answer is the same for someone erased before, or never seen.
+- **The person's id is in the address of this call.** The SDK writes it nowhere, nor the token: not in its errors, nor in the outgoing calls that Node counts. What else sees the requests of your server may write it, such as its tracing (OpenTelemetry records the address of outgoing calls) or a proxy's log: leave OpenLens's address out of those.
+- **Java, or no SDK:** `DELETE /api/projects/{project}/people/{id}/forget?reason=leave` with `Authorization: Bearer <token>` and the id percent-encoded, `/` included. Only a 200 with `{"done":true}` means that it is done. Wait at least 2 minutes for the answer, and send the same call again after a 429, a 5xx or no answer.
 
 ## Job check-ins
 

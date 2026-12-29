@@ -13,6 +13,19 @@ if ($path === '/moved') {
     $to = preg_match('#^(https?:/)?/#', $body) === 1 ? $body : '/moved?' . ($_SERVER['QUERY_STRING'] ?? '');
     header("location: $to", true, (int) $status);
 }
+if ($_SERVER['REQUEST_METHOD'] === 'DELETE') {
+    // forget(): `$log.answers` has the answer to each call [status, headers,
+    // body] as JSON, the last one given again and again.
+    file_put_contents("$log.forgot", json_encode([$_SERVER['REQUEST_URI'], $_SERVER['HTTP_AUTHORIZATION'] ?? '', $_SERVER['HTTP_X_OPENLENS_KEY'] ?? '']) . "\n", FILE_APPEND);
+    $answers = json_decode((string) file_get_contents("$log.answers"), true);
+    [$status, $headers, $body] = $answers[min(count(file("$log.forgot")), count($answers)) - 1];
+    foreach ($headers as $name => $value) {
+        header("$name: $value");
+    }
+    http_response_code($status);
+    echo $body;
+    return true;
+}
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_starts_with((string) $path, '/check-in/')) {
     // Job check-ins: recorded with their URI; the job `too-fast` is refused.
     file_put_contents($log, json_encode(['key' => $_SERVER['HTTP_X_OPENLENS_KEY'] ?? '', 'check_in' => $_SERVER['REQUEST_URI']]) . "\n", FILE_APPEND);

@@ -3,7 +3,7 @@
 Standard library only. Events are queued and sent in batches from a
 background thread, started by the first event of each process, and what is
 left goes when the process ends; errors never raise into the app (they go to
-`on_error`).
+`on_error`), except those of `forget`.
 
     from openlens import OpenLens
     ol = OpenLens(host="https://lens.example.com", key="pk_...", release="v1.4.2")
@@ -20,6 +20,7 @@ Server errors: `ol.capture_exception(err)` in an `except` block, or
 from __future__ import annotations
 
 import atexit
+import http.client
 import json
 import math
 import os
@@ -38,7 +39,7 @@ import weakref
 from datetime import date, datetime, time as clock_time, timezone
 from typing import Any, Callable, Dict, Mapping, Optional, Union
 
-__all__ = ["OpenLens", "detect_release", "request_context", "SERVER_ID", "SESSION_HEADER"]
+__all__ = ["ForgetError", "OpenLens", "detect_release", "request_context", "SERVER_ID", "SESSION_HEADER"]
 __version__ = "0.1.0"
 
 #: The distinct id of events that belong to no user (server errors).
@@ -64,6 +65,10 @@ MAX_QUEUE_BYTES = 32_000_000
 #: Most events and bytes in one request: the server takes 1,000 and 1 MiB.
 MAX_BATCH = 500
 MAX_BODY = 900_000
+#: How long `forget` sends the same call again, and how long it waits for one
+#: answer: OpenLens answers within 2 minutes.
+FORGET_SECONDS = 300.0
+FORGET_ANSWER_SECONDS = 130.0
 #: Deepest value the server stores: 1 for a text or a number, and 1 more for
 #: each list or mapping around it.
 MAX_DEPTH = 10
@@ -174,6 +179,17 @@ def _fits(event: str, line: bytes, props: dict[str, Any]) -> bool:
     return len(_encode({k: v for k, v in props.items() if k not in apart})) <= MAX_PROPERTIES
 
 
+class ForgetError(Exception):
+    """What `forget` raises: OpenLens did not say that the person is erased.
+    `status` is its answer, 0 without one; `retryable`: the same call may work
+    later. Its text has neither the person's id nor the token."""
+
+    def __init__(self, message: str, status: int = 0, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.status = status
+        self.retryable = retryable
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """What is sent goes to the host given, nowhere else: urllib makes a
     redirected POST a GET without the events, which any page answers, and gives
@@ -199,6 +215,20 @@ def _leads_to(location: Optional[str], url: str, path: str) -> str:
         return f" to {to.scheme}://{to.netloc.rpartition('@')[2]}{base}"
     except ValueError:
         return ""
+
+
+def _segment(text: str) -> str:
+    """One segment of a path, with every reserved character encoded. Half of a
+    character is replaced, as in the events."""
+    return urllib.parse.quote(text, safe="", errors="replace")
+
+
+def _is_done(answer: bytes) -> bool:
+    """Does this answer to `forget` say that the person is erased?"""
+    try:
+        return json.loads(answer).get("done") is True
+    except Exception:  # noqa: BLE001 - not JSON, or another one
+        return False
 
 
 def _refused_by(answer: bytes) -> Optional[int]:
@@ -264,6 +294,7 @@ class OpenLens:
         on_error: Optional[Callable[[Exception], None]] = None,
         token: Optional[str] = None,
         project: str = "default",
+        erase_token: Optional[str] = None,
     ) -> None:
         if not host or not key:
             raise ValueError("OpenLens: host and key are required")
@@ -272,6 +303,8 @@ class OpenLens:
         # An API token with the `write` scope on this project, for
         # `subscription()` only (#1102): a secret, unlike the key.
         self.token = token
+        # Another one, with the `erase` scope, for `forget()` only.
+        self._erase_token = (erase_token or "").strip()
         self.project = project
         # An explicit release wins; else what the host exposes (#495).
         self.release = release or detect_release(os.environ)
@@ -539,6 +572,67 @@ class OpenLens:
         except Exception as e:  # noqa: BLE001 - never raise into the app
             self._fail(e)
             return False
+
+    def forget(self, who: str, reason: str = "leave") -> None:
+        """Erase a person: everything OpenLens holds about them (D-300,
+        D-301). "leave": they close their account, and nothing about this id
+        is ever kept again. "withdraw": they take back the detailed
+        measurement, and may accept again later; change the mode in the
+        browser first.
+
+        The one call that raises: it returns only once OpenLens says that it
+        is done, and raises a `ForgetError` otherwise. It sends the same call
+        again for up to 5 minutes, so call it from a job that can run again,
+        not from a request."""
+        who = "" if who is None else str(who).strip()  # as the id of an event is
+        if not who:
+            raise ForgetError("OpenLens: forget() needs the id of a person")
+        if reason not in ("leave", "withdraw"):
+            raise ForgetError('OpenLens: forget() takes the reason "leave" or "withdraw"')
+        if not re.fullmatch(r"[!-~]+", self._erase_token):
+            raise ForgetError("OpenLens: forget() needs the client's erase_token: an API token with the `erase` scope")
+        path = f"/api/projects/{_segment(self.project)}/people/{_segment(who)}/forget"
+        end = time.monotonic() + FORGET_SECONDS
+        pause = 1.0
+        while True:
+            left = max(1.0, end - time.monotonic())
+            error, after = self._try_forget(path, reason, min(left, FORGET_ANSWER_SECONDS))
+            if error is None:
+                return
+            wait = max(pause, after)
+            if not error.retryable or time.monotonic() + wait >= end:
+                raise error
+            time.sleep(wait)
+            pause = min(2 * pause, 60.0)
+
+    def _try_forget(self, path: str, reason: str, timeout: float) -> tuple[Optional[ForgetError], float]:
+        """One call of `forget`: why it is not done, and how many seconds the
+        server asks to wait. What urllib raises is never shown, nor kept as the
+        cause: it may hold the address or the token."""
+        url = f"{self.host}{path}"
+        after = 0.0
+        try:
+            req = urllib.request.Request(f"{url}?reason={reason}", method="DELETE", headers={"authorization": f"Bearer {self._erase_token}"})
+            with _send_to_host(req, timeout) as r:
+                status, answer = r.status, r.read()
+        except urllib.error.HTTPError as e:
+            status, answer = e.code, b""
+            asked = e.headers.get("retry-after") or ""
+            if re.fullmatch(r"[0-9]{1,6}", asked):
+                after = float(asked)
+            to = _leads_to(e.headers.get("location"), url, path)
+            e.close()
+            if 300 <= status < 400:
+                return ForgetError(f"OpenLens: forget() answered HTTP {status}, a redirect{to}: `host` must be the final address of OpenLens", status), 0
+        except Exception as e:  # noqa: BLE001 - whatever it is, it is not done
+            why = e.reason if isinstance(e, urllib.error.URLError) and isinstance(e.reason, Exception) else e
+            again = isinstance(e, (OSError, http.client.HTTPException))
+            return ForgetError(f"OpenLens: forget() got no answer: {type(why).__name__}", 0, again), 0
+        if status != 200:
+            return ForgetError(f"OpenLens: forget() answered HTTP {status}", status, status == 429 or status >= 500), after
+        if not _is_done(answer):
+            return ForgetError("OpenLens: forget() answered HTTP 200, but not as OpenLens does: check `host` and the proxy in front of it", 200), 0
+        return None, 0
 
     def capture_exception(
         self,

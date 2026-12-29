@@ -4,6 +4,7 @@ $LOAD_PATH.unshift File.expand_path("../lib", __dir__)
 require "minitest/autorun"
 require "socket"
 require "openlens"
+require_relative "test_forget"
 
 # A tiny HTTP server on a random port: POST bodies are recorded, GET /flags
 # answers "beta" for admins. The block says how the nth batch is answered.
