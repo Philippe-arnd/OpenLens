@@ -7,7 +7,8 @@
 //!   A flush (WAL segment to Parquet) or a compaction during the copy could
 //!   leave an event in both copies, or in neither, so the file lists are
 //!   compared before and after. If they changed, what changed is copied too,
-//!   until they are the same.
+//!   until they are the same. A replay chunk that came meanwhile changes
+//!   nothing else: it is in the next backup.
 //!
 //! - `sourcemaps` (original-source frames of older releases) and `cold`
 //!   (markers of the days whose only copy is on S3, D-031) are copied too,
@@ -144,7 +145,8 @@ type Stamp = (u64, std::time::SystemTime);
 /// Give `dest` the files that `src` has now, knowing those `copied` before:
 /// only what changed since then is copied, or a large data dir would never
 /// be, as a flush changes it every ten seconds. Returns whether no file came
-/// or went meanwhile: the copy is then of one moment.
+/// or went meanwhile, but for new chunks of replays, which come all the time
+/// while visits are recorded: the copy is then of one moment.
 fn catch_up(
     src: &Path,
     dest: &Path,
@@ -191,7 +193,9 @@ fn catch_up(
             Err(e) => return Err(format!("{}: {e}", rel.display())),
         }
     }
-    Ok(files(src)? == now)
+    let after = files(src)?;
+    let mut came = after.difference(&now);
+    Ok(now.is_subset(&after) && came.all(|rel| rel.starts_with("replay")))
 }
 
 /// Name of a rotated backup: the UTC time, sortable, safe in paths.
@@ -407,6 +411,35 @@ mod tests {
             "inside the data"
         );
         assert!(run(&data, &data.join("cold/x")).is_err(), "inside cold");
+    }
+
+    /// Recordings write a file every few seconds each. They must not keep a
+    /// backup from ending.
+    #[test]
+    fn a_copy_ends_while_visits_are_recorded() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let d = tempfile::tempdir().unwrap();
+        let (data, out) = (d.path().join("data"), d.path().join("copy"));
+        let session = data.join("replay/project=p/s1");
+        fs::create_dir_all(&session).unwrap();
+        fs::write(session.join("0"), "first").unwrap();
+        let done = AtomicBool::new(false);
+        let made = std::thread::scope(|s| {
+            s.spawn(|| {
+                for n in 1.. {
+                    if done.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let _ = fs::write(session.join(n.to_string()), "chunk");
+                    std::thread::sleep(std::time::Duration::from_micros(100));
+                }
+            });
+            let made = run(&data, &out);
+            done.store(true, Ordering::SeqCst);
+            made
+        });
+        made.unwrap();
+        assert!(out.join("replay/project=p/s1/0").exists());
     }
 
     /// The copy made before an upgrade is what a rollback starts from. This
