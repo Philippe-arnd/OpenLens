@@ -11,8 +11,12 @@ use serde_json::{Value, json};
 
 use crate::{Client, convert, out, query_value};
 
-/// Lines sent at once.
+/// Lines sent at once. A file is always cut at the same lines: the server
+/// knows a chunk it took by its text.
 const CHUNK: usize = 5_000;
+
+/// Bytes sent at once: what the server takes (`IMPORT_MAX`).
+const CHUNK_BYTES: usize = 16 * 1024 * 1024;
 
 /// The first refusals of a chunk that starts after `before` lines, each
 /// `line` counted from the start of the file (blank lines left out): the
@@ -30,18 +34,49 @@ fn rejections(v: &Value, before: usize) -> Vec<Value> {
 
 /// `line` with how many times the chunks before had it, when they did. The
 /// server counts the same lines of a chunk as so many events, but cannot tell
-/// a line that comes back in a later chunk from one sent again (D-274).
+/// a line that comes back in a later chunk from one sent again (D-274). It
+/// comes first and the rest stays as it was: without it, the server finds the
+/// text that 0.19.0 sent.
 fn repeated(line: &str, before: usize) -> Cow<'_, str> {
     if before == 0 {
         return Cow::Borrowed(line);
     }
-    match serde_json::from_str::<Value>(line) {
-        Ok(Value::Object(mut o)) if o.get("type") != Some(&json!("person")) => {
-            o.insert("repeat".into(), json!(before));
+    let Ok(Value::Object(mut o)) = serde_json::from_str::<Value>(line) else {
+        return Cow::Borrowed(line);
+    };
+    if o.get("type").and_then(Value::as_str) == Some("person") {
+        return Cow::Borrowed(line);
+    }
+    match (o.get("repeat"), line.split_once('{')) {
+        (None, Some((start, fields))) if !o.is_empty() => {
+            Cow::Owned(format!("{start}{{\"repeat\":{before},{fields}"))
+        }
+        (own, _) => {
+            let own = own.and_then(Value::as_u64).unwrap_or(0);
+            o.insert("repeat".into(), json!(own.saturating_add(before as u64)));
             Cow::Owned(Value::Object(o).to_string())
         }
-        _ => Cow::Borrowed(line),
     }
+}
+
+/// The next chunk of `lines`, as it is sent after the lines of `sent`: as
+/// many as the server takes at once, and one at least.
+fn next_chunk<'a>(lines: &[&'a str], sent: &HashMap<&'a str, usize>) -> Vec<Cow<'a, str>> {
+    let mut chunk = Vec::new();
+    // Each line but the last ends with a newline.
+    let mut free = CHUNK_BYTES + 1;
+    for &line in lines.iter().take(CHUNK) {
+        let line = repeated(line, sent.get(line).copied().unwrap_or(0));
+        let Some(left) = free.checked_sub(line.len() + 1) else {
+            if chunk.is_empty() {
+                chunk.push(line);
+            }
+            break;
+        };
+        free = left;
+        chunk.push(line);
+    }
+    chunk
 }
 
 /// `POST /api/projects/{project}/import`, chunk by chunk. `Ok(false)` when
@@ -55,14 +90,17 @@ pub(crate) fn run(
 ) -> Result<bool, String> {
     let raw = std::fs::read_to_string(file)
         .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-    let (text, conversion_errors) = match format {
+    let (text, unreadable, no_offset) = match format {
         Some(f) => {
-            let (lines, errors) = convert::convert(&raw, f, &convert::mapping(map)?)?;
-            (lines.join("\n"), errors)
+            let c = convert::convert(&raw, f, &convert::mapping(map)?)?;
+            (c.lines.join("\n"), c.errors, c.no_offset)
         }
-        None => (raw, Vec::new()),
+        None => (raw, Vec::new(), 0),
     };
-    let (report, ok) = send(&client()?, project, &text, &conversion_errors)?;
+    let (mut report, ok) = send(&client()?, project, &text, &unreadable)?;
+    if no_offset > 0 {
+        report["times_without_an_offset_read_as_utc"] = json!(no_offset);
+    }
     out(&report);
     Ok(ok)
 }
@@ -82,12 +120,11 @@ fn send(
     let (mut rejected, mut sample) = (0usize, Vec::new());
     // How many times the chunks sent so far had each line.
     let mut sent: HashMap<&str, usize> = HashMap::new();
-    for (k, chunk) in lines.chunks(CHUNK).enumerate() {
-        let body: Vec<Cow<'_, str>> = chunk
-            .iter()
-            .map(|l| repeated(l, sent.get(l).copied().unwrap_or(0)))
-            .collect();
-        for l in chunk {
+    let mut start = 0;
+    while start < lines.len() {
+        let body = next_chunk(&lines[start..], &sent);
+        let end = start + body.len();
+        for l in &lines[start..end] {
             *sent.entry(*l).or_default() += 1;
         }
         let (status, v) = c.call("POST", &path, Some(Body::Raw(body.join("\n"))))?;
@@ -96,11 +133,17 @@ fn send(
                 events += v["accepted_events"].as_i64().unwrap_or(0);
                 persons += v["persons"].as_i64().unwrap_or(0);
                 rejected += v["rejected"].as_array().map_or(0, Vec::len);
-                sample.extend(rejections(&v, k * CHUNK));
+                sample.extend(rejections(&v, start));
             }
             409 => skipped += 1,
-            _ => return Err(format!("import failed ({status}): {v}")),
+            _ => {
+                let first = start + 1;
+                return Err(format!(
+                    "import failed ({status}) on lines {first} to {end}: {v}"
+                ));
+            }
         }
+        start = end;
     }
     let mut report = json!({ "events": events, "persons": persons, "chunks_already_imported": skipped,
                 "rejected": rejected, "rejected_sample": sample,
@@ -170,12 +213,65 @@ mod tests {
     fn a_line_that_comes_back_in_a_later_chunk_says_so() {
         let event = r#"{"event":"saved","distinct_id":"1"}"#;
         assert_eq!(repeated(event, 0), event, "sent as it is");
-        let again: Value = serde_json::from_str(&repeated(event, 2)).unwrap();
-        assert_eq!(again["repeat"], 2);
-        assert_eq!(again["event"], "saved");
+        // The server reads the line as it was after this first field.
+        assert_eq!(
+            repeated(event, 2),
+            r#"{"repeat":2,"event":"saved","distinct_id":"1"}"#
+        );
+        let spaced = r#" { "event" : "saved", "properties": {"a": 1.50} }"#;
+        assert_eq!(
+            repeated(spaced, 1),
+            r#" {"repeat":1, "event" : "saved", "properties": {"a": 1.50} }"#
+        );
+        // A line that says it itself: both counts.
+        let own = repeated(r#"{"repeat":3,"event":"saved"}"#, 2);
+        let own: Value = serde_json::from_str(&own).unwrap();
+        assert_eq!(own, json!({ "repeat": 5, "event": "saved" }));
         for other in [r#"{"type":"person","id":"1"}"#, "not json"] {
             assert_eq!(repeated(other, 2), other);
         }
+    }
+
+    /// The server refuses a request over 16 MiB: large events go in more
+    /// requests, and the others are cut as before.
+    #[test]
+    fn a_chunk_is_no_larger_than_what_the_server_takes() {
+        let large = "x".repeat(CHUNK_BYTES / 2);
+        let small = vec!["{}"; CHUNK + 1];
+        let mut lines = vec![large.as_str(); 3];
+        lines.extend(&small);
+        let sent = HashMap::new();
+        // Two of them and their newline are one byte over.
+        assert_eq!(next_chunk(&lines, &sent).len(), 1);
+        assert_eq!(next_chunk(&[&large[1..], large.as_str()], &sent).len(), 2);
+        assert_eq!(next_chunk(&small, &sent).len(), CHUNK);
+        let alone = "x".repeat(CHUNK_BYTES + 1);
+        assert_eq!(
+            next_chunk(&[alone.as_str(), "{}"], &sent).len(),
+            1,
+            "always one"
+        );
+
+        // The lines refused are counted from the start of the file.
+        let one = |line: u64| {
+            let refused = [json!({ "line": line, "reason": "not a JSON object" })];
+            answered(
+                200,
+                &json!({ "accepted_events": 1, "persons": 0, "rejected": refused }),
+            )
+        };
+        let (c, seen) = scripted(vec![one(1), one(1)]);
+        let file = format!("{large}\n{large}\n");
+        let (report, ok) = send(&c, "p", &file, &[]).unwrap();
+        assert!(ok);
+        assert_eq!(report["events"], 2);
+        assert_eq!(report["rejected_sample"][0]["line"], 1);
+        assert_eq!(report["rejected_sample"][1]["line"], 2);
+        assert_eq!(seen.lock().unwrap().len(), 2);
+
+        let (c, _) = scripted(vec![answered(413, &json!({ "error": "too large" }))]);
+        let failed = send(&c, "p", "x\ny\n", &[]).unwrap_err();
+        assert!(failed.contains("(413) on lines 1 to 2"), "{failed}");
     }
 
     #[test]

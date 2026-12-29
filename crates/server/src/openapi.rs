@@ -229,7 +229,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/import",
         "write",
-        "Import past events (JSON lines). Sending a line again is safe: an event without a `uuid` gets one from its content, so it is stored once. The same line twice in a request is two events; `repeat` (a number) says how many times the requests before had it. Lines about an erased person are refused.",
+        "Import past events (JSON lines; a row of an export is one). `timestamp` is RFC 3339: an event without one that can be read is refused. Sending a line again is safe: an event without a `uuid` gets one from its content, so it is stored once. The same line twice in a request is two events; `repeat` (a number) says how many times the requests before had it. Lines about an erased person are refused.",
     ),
     (
         "GET",
@@ -463,7 +463,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/maintenance/{window}/extend",
         "write",
-        "Extend a planned or running window: a new `end`, or `minutes` added to its end.",
+        "Extend a planned or running window: a new `end` (in `?tz=`, else UTC), or `minutes` added to its end.",
     ),
     (
         "POST",
@@ -542,7 +542,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "PATCH",
         "/api/projects/{project}/announcements/{id}",
         "write",
-        "Change an announcement: only the fields given change (`end: \"\"` removes the end).",
+        "Change an announcement: only the fields given change (`end: \"\"` removes the end; times in `?tz=`, else UTC).",
     ),
     (
         "DELETE",

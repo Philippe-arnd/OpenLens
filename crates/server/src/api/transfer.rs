@@ -19,14 +19,17 @@ use super::*;
 /// also the person's signup date (#707, D-111), carried by the
 /// `$identify` as `$created_at`. Any other line is an event (`event`, `distinct_id`,
 /// `timestamp`, `properties`, and its own `uuid` if it has one), e.g. a past
-/// success event. Every imported event carries `$backfill: true`. A line
-/// about a forgotten person is refused.
+/// success event; a row of an export is one too. Every imported event carries
+/// `$backfill: true`. A line about a forgotten person is refused. So is one
+/// whose time cannot be read, or an event without one (D-282): it would be
+/// stored as something that happened now.
 ///
 /// Sending a line again is safe (D-274): an event without a `uuid` gets one
 /// made from its content, so it is stored once however the file was cut.
 /// Lines of one request that are the same are as many events; `repeat` says
 /// how many times a line came in the requests before. A chunk whose SHA-256
-/// was already imported is refused with 409. A chunk that gave no event and
+/// was already imported is refused with 409, also when 0.19.0 imported it,
+/// without the `repeat` of its lines. A chunk that gave no event and
 /// no person is not kept as imported (#1187). The days of
 /// its events are read from them until they are rolled up again (#1215,
 /// D-272).
@@ -93,6 +96,34 @@ fn import_id(project: &str, what: &Value) -> String {
     openlens_event::uuid_from(digest.first_chunk::<16>().copied().unwrap_or_default())
 }
 
+/// Whether an imported line's time can be read, as the events are.
+fn readable(time: &str) -> bool {
+    DateTime::parse_from_rfc3339(time).is_ok()
+}
+
+/// The properties of a row of an export: JSON text there, and those that
+/// have a column of their own left out of it.
+fn exported(properties: &str, row: &Map<String, Value>) -> Map<String, Value> {
+    let Ok(Value::Object(mut props)) = serde_json::from_str::<Value>(properties) else {
+        return Map::new();
+    };
+    for (column, name) in [
+        ("url", "$current_url"),
+        ("path", "$pathname"),
+        ("feature", "$feature"),
+        ("role", "$role"),
+        ("account", "$account"),
+        ("plan", "$plan"),
+        ("environment", "$environment"),
+        ("release", "$release"),
+    ] {
+        if let Some(v) = row.get(column).filter(|v| v.is_string()) {
+            props.insert(name.into(), v.clone());
+        }
+    }
+    props
+}
+
 /// Read the lines of an import into `project`. An error when `forgotten`
 /// cannot say who was forgotten.
 fn read_lines(
@@ -132,6 +163,18 @@ fn read_lines(
                 refuse("person needs an id");
                 continue;
             };
+            let date = |k: &str| text(&o, k).filter(|d| !d.trim().is_empty());
+            let (created, last_seen) = (date("created_at"), date("last_seen_at"));
+            if [&created, &last_seen]
+                .into_iter()
+                .flatten()
+                .any(|d| !readable(d))
+            {
+                refuse(
+                    "created_at and last_seen_at are RFC 3339, such as 2026-10-02T09:00:00Z, or left out",
+                );
+                continue;
+            }
             let mut props = Map::new();
             props.insert("$backfill".into(), Value::Bool(true));
             for k in ["role", "account", "plan"] {
@@ -139,7 +182,6 @@ fn read_lines(
                     props.insert(format!("${k}"), Value::String(v));
                 }
             }
-            let created = text(&o, "created_at");
             let signed_up = created
                 .as_deref()
                 .and_then(|c| openlens_event::signup_date(c, now));
@@ -150,7 +192,7 @@ fn read_lines(
                 );
             }
             let mut seen = Vec::new();
-            for (event, at) in [("$identify", created), ("$seen", text(&o, "last_seen_at"))] {
+            for (event, at) in [("$identify", created), ("$seen", last_seen)] {
                 let Some(ts) = at else { continue };
                 if let Ok(t) = DateTime::parse_from_rfc3339(&ts) {
                     seen.push(t.with_timezone(&Utc).min(now));
@@ -180,6 +222,12 @@ fn read_lines(
                 id,
             });
         } else {
+            let Some(timestamp) = text(&o, "timestamp").filter(|t| readable(t)) else {
+                refuse(
+                    "no timestamp that can be read: give RFC 3339, such as 2026-10-02T09:00:00Z",
+                );
+                continue;
+            };
             let before = o.remove("repeat").and_then(|n| n.as_u64()).unwrap_or(0);
             let own = text(&o, "uuid").filter(|u| openlens_event::is_uuid(u.trim()));
             let uuid = own.unwrap_or_else(|| {
@@ -191,13 +239,24 @@ fn read_lines(
             });
             let mut props = match o.remove("properties") {
                 Some(Value::Object(m)) => m,
+                Some(Value::String(s)) => exported(&s, &o),
                 _ => Map::new(),
             };
+            // `openlens-cli import --format` gives an event without a page
+            // the home page and an empty address: it was on no page.
+            if props.get("$pathname").is_some_and(|p| p == "/")
+                && props
+                    .get("$current_url")
+                    .and_then(Value::as_str)
+                    .is_some_and(|u| u.trim().is_empty())
+            {
+                props.remove("$pathname");
+            }
             props.insert("$backfill".into(), Value::Bool(true));
             out.raws.push(RawEvent {
                 event: text(&o, "event").unwrap_or_default(),
                 distinct_id: who,
-                timestamp: text(&o, "timestamp"),
+                timestamp: Some(timestamp),
                 session_id: text(&o, "session_id"),
                 uuid: Some(uuid),
                 properties: Some(props),
@@ -207,17 +266,60 @@ fn read_lines(
     Ok(out)
 }
 
+/// `body` as 0.19.0 had it: without the `repeat` that `openlens-cli import`
+/// now puts first in a line. `None` when it has none.
+fn without_repeats(body: &str) -> Option<String> {
+    let mut found = false;
+    let mut out = String::with_capacity(body.len());
+    for line in body.split_inclusive('\n') {
+        let plain = line
+            .split_once("{\"repeat\":")
+            .filter(|(start, _)| start.trim().is_empty())
+            .and_then(|(start, rest)| rest.split_once(',').map(|(n, fields)| (start, n, fields)))
+            .filter(|(_, n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if let Some((start, _, fields)) = plain {
+            found = true;
+            out.push_str(start);
+            out.push('{');
+            out.push_str(fields);
+        } else {
+            out.push_str(line);
+        }
+    }
+    found.then_some(out)
+}
+
+/// The hash of a chunk's text.
+fn chunk_sha(body: &str) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(body.as_bytes()))
+}
+
+/// Recorded next to the hash of a chunk since `repeat` tells its lines apart
+/// from the same ones of another chunk: 0.19.0 did not.
+fn told_apart(sha: &str) -> String {
+    format!("{sha}:repeat")
+}
+
 /// Import a chunk (blocking): what it gave, or `None` when it was already
 /// imported. It is recorded as imported last, once its events are in the
 /// files: whatever stops this before, the same chunk is taken again, and
 /// the ids of its events keep them from being stored twice.
 fn take(st: &AppState, project: &str, body: &str) -> Result<Option<Value>, String> {
-    use sha2::Digest;
-    let sha = hex::encode(sha2::Sha256::digest(body.as_bytes()));
-    if st
-        .meta
-        .was_imported(project, &sha)
-        .map_err(|e| e.to_string())?
+    let was_imported = |sha: &str| {
+        st.meta
+            .was_imported(project, sha)
+            .map_err(|e| e.to_string())
+    };
+    let sha = chunk_sha(body);
+    if was_imported(&sha)? {
+        return Ok(None);
+    }
+    // The events 0.19.0 took have ids of their own: only this keeps them
+    // from being stored again.
+    if let Some(plain) = without_repeats(body).map(|b| chunk_sha(&b))
+        && was_imported(&plain)?
+        && !was_imported(&told_apart(&plain))?
     {
         return Ok(None);
     }
@@ -266,9 +368,12 @@ fn take(st: &AppState, project: &str, body: &str) -> Result<Option<Value>, Strin
     crate::identity::record(st, project, &events, &seen)?;
     crate::imports::store(st, project, &events)??;
     let rows = i64::try_from(given(body).count()).unwrap_or(i64::MAX);
-    st.meta
-        .record_import(project, &sha, rows)
-        .map_err(|e| e.to_string())?;
+    // The mark first: the hash alone would read as a chunk of 0.19.0.
+    for key in [told_apart(&sha), sha] {
+        st.meta
+            .record_import(project, &key, rows)
+            .map_err(|e| e.to_string())?;
+    }
     Ok(Some(report))
 }
 

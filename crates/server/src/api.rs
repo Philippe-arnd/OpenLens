@@ -845,6 +845,7 @@ async fn put_sourcemap(
         Err(r) => return *r,
     };
     let root = state.data_dir.clone();
+    let release = crate::map_release(&release);
     let res = tokio::task::spawn_blocking(move || {
         openlens_errors::store(&root, &p.id, &release, &bundle, &body)
     })

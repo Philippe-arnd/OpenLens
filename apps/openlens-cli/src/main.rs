@@ -19,10 +19,12 @@ use serde_json::{Value, json};
 mod agent_visitors;
 mod alert_rules;
 mod brief;
+mod client;
 mod commands;
 mod evidence;
 mod export;
 mod findings;
+mod flags;
 mod frictions;
 mod handbook;
 mod impact;
@@ -41,6 +43,7 @@ mod usage;
 mod verify;
 mod views;
 mod voice;
+use client::Client;
 use commands::*;
 pub(crate) use verify::*;
 
@@ -62,209 +65,6 @@ struct Cli {
     tz: Option<String>,
     #[command(subcommand)]
     command: Command,
-}
-
-/// Plain HTTP is accepted only where the token never crosses the internet:
-/// this machine, and addresses that only resolve inside a private network
-/// or a cluster (a Kubernetes Service name, `*.svc`, `*.cluster.local`,
-/// `*.internal`, private IPv4 ranges).
-fn plain_http_ok(server: &str) -> bool {
-    let Some(rest) = server.strip_prefix("http://") else {
-        return false;
-    };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
-    let host = match host.rsplit_once(':') {
-        Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => h,
-        _ => host,
-    }
-    .to_ascii_lowercase();
-    if host.is_empty() {
-        return false;
-    }
-    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
-        return ip.is_loopback() || ip.is_private();
-    }
-    host == "localhost"
-        || !host.contains('.')
-        || [".svc", ".cluster.local", ".internal", ".localhost"]
-            .iter()
-            .any(|s| host.ends_with(s))
-}
-
-pub(crate) struct Client {
-    server: String,
-    token: String,
-    agent: ureq::Agent,
-    /// Zone added as `tz=` to project reads (`--tz`).
-    tz: Option<String>,
-    /// The MCP client this CLI serves, once it said who it is (#778).
-    mcp_client: std::sync::Mutex<Option<String>>,
-}
-
-impl Client {
-    fn new(server: Option<String>, token: Option<String>) -> Result<Self, String> {
-        let server = server
-            .ok_or("missing --server (or OPENLENS_SERVER)")?
-            .trim_end_matches('/')
-            .to_owned();
-        if !(server.starts_with("https://") || plain_http_ok(&server)) {
-            return Err(
-                "the server must use https (plain http is only allowed for localhost and cluster-internal addresses)".into(),
-            );
-        }
-        let token = token.ok_or("missing --token (or OPENLENS_TOKEN)")?;
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(std::time::Duration::from_secs(30)))
-            .http_status_as_error(false)
-            .build()
-            .new_agent();
-        Ok(Self {
-            server,
-            token,
-            agent,
-            tz: None,
-            mcp_client: std::sync::Mutex::new(None),
-        })
-    }
-
-    /// Under `openlens-cli mcp`, the MCP client that connected (`Claude
-    /// Code/2.1`), sent with every call so OpenLens shows which agent is
-    /// connected (#778).
-    pub(crate) fn set_mcp_client(&self, name: &str, version: &str) {
-        let clean = |s: &str| -> String {
-            s.chars()
-                .filter(|c| c.is_ascii() && !c.is_ascii_control() && *c != '(' && *c != ')')
-                .take(30)
-                .collect::<String>()
-                .trim()
-                .to_owned()
-        };
-        let (name, version) = (clean(name), clean(version));
-        if name.is_empty() {
-            return;
-        }
-        let who = if version.is_empty() {
-            name
-        } else {
-            format!("{name}/{version}")
-        };
-        if let Ok(mut c) = self.mcp_client.lock() {
-            *c = Some(who);
-        }
-    }
-
-    /// The `x-openlens-client` header: this CLI, and the MCP client it
-    /// serves when there is one.
-    pub(crate) fn client_header(&self) -> String {
-        let me = concat!("openlens-cli/", env!("CARGO_PKG_VERSION"));
-        match self.mcp_client.lock().ok().and_then(|c| c.clone()) {
-            Some(c) => format!("{c} ({me})"),
-            None => me.to_owned(),
-        }
-    }
-
-    /// The address of a call: a project read gets the zone of `--tz`,
-    /// unless its path names one already (the server refuses two).
-    fn url(&self, method: &str, path: &str) -> String {
-        let mut url = format!("{}{path}", self.server);
-        let query = path.split_once('?').map(|(_, q)| q);
-        if let Some(tz) = &self.tz
-            && method == "GET"
-            && path.starts_with("/api/projects/")
-            && !query.is_some_and(|q| q.split('&').any(|p| p.starts_with("tz=")))
-        {
-            url.push(if query.is_some() { '&' } else { '?' });
-            url.push_str("tz=");
-            url.push_str(&query_value(tz));
-        }
-        url
-    }
-
-    pub(crate) fn call(
-        &self,
-        method: &str,
-        path: &str,
-        body: Option<Body>,
-    ) -> Result<(u16, Value), String> {
-        let url = self.url(method, path);
-        let auth = format!("Bearer {}", self.token);
-        let who = self.client_header();
-        let resp = match (method, body) {
-            ("GET", _) => self
-                .agent
-                .get(&url)
-                .header("authorization", &auth)
-                .header("x-openlens-client", &who)
-                .call(),
-            ("DELETE", _) => self
-                .agent
-                .delete(&url)
-                .header("authorization", &auth)
-                .header("x-openlens-client", &who)
-                .call(),
-            ("PATCH", Some(Body::Json(v))) => self
-                .agent
-                .patch(&url)
-                .header("authorization", &auth)
-                .header("x-openlens-client", &who)
-                .send_json(&v),
-            ("PUT", Some(Body::Json(v))) => self
-                .agent
-                .put(&url)
-                .header("authorization", &auth)
-                .header("x-openlens-client", &who)
-                .send_json(&v),
-            (_, Some(Body::Json(v))) => self
-                .agent
-                .post(&url)
-                .header("authorization", &auth)
-                .header("x-openlens-client", &who)
-                .send_json(&v),
-            ("PUT", Some(Body::Text(t))) => self
-                .agent
-                .put(&url)
-                .header("authorization", &auth)
-                .header("x-openlens-client", &who)
-                .send(t.as_bytes()),
-            (_, Some(Body::Raw(t))) => self
-                .agent
-                .post(&url)
-                .header("authorization", &auth)
-                .header("x-openlens-client", &who)
-                .send(t.as_bytes()),
-            _ => self
-                .agent
-                .post(&url)
-                .header("authorization", &auth)
-                .header("x-openlens-client", &who)
-                .send_empty(),
-        }
-        .map_err(|e| format!("cannot reach {url}: {e}"))?;
-        let status = resp.status().as_u16();
-        let text = resp
-            .into_body()
-            .with_config()
-            .limit(16 * 1024 * 1024)
-            .read_to_string()
-            .map_err(|e| e.to_string())?;
-        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
-        Ok((status, value))
-    }
-
-    pub(crate) fn sql(&self, project: &str, query: &str) -> Result<Vec<Value>, String> {
-        Api::sql(self, &query_value(project), query)
-    }
-}
-
-impl Api for Client {
-    fn call(&self, method: &str, path: &str, body: Option<Body>) -> Result<(u16, Value), String> {
-        Client::call(self, method, path, body)
-    }
-
-    fn set_client(&self, name: &str, version: &str) {
-        self.set_mcp_client(name, version);
-    }
 }
 
 fn out(v: &Value) {
@@ -830,97 +630,8 @@ fn run(cli: Cli) -> Result<bool, String> {
             out(&v);
             Ok(status == 200)
         }
-        Command::Flags { action } => {
-            let c = client()?;
-            let (status, v) = match action {
-                FlagsCmd::List { project } => c.call(
-                    "GET",
-                    &format!("/api/projects/{}/flags", query_value(project)),
-                    None,
-                )?,
-                FlagsCmd::Set {
-                    key,
-                    project,
-                    rollout,
-                    off,
-                    roles,
-                    accounts,
-                    description,
-                    rules,
-                } => {
-                    let rules = rules
-                        .iter()
-                        .map(|r| openlens_flags::Rule::parse(r))
-                        .collect::<Result<Vec<_>, String>>()?;
-                    c.call(
-                        "PUT",
-                        &format!(
-                            "/api/projects/{}/flags/{}",
-                            query_value(project),
-                            query_value(key)
-                        ),
-                        Some(Body::Json(json!({
-                            "key": key, "enabled": !off, "rollout": rollout, "roles": roles,
-                            "accounts": accounts, "description": description, "rules": rules,
-                        }))),
-                    )?
-                }
-                FlagsCmd::Delete { key, project } => c.call(
-                    "DELETE",
-                    &format!(
-                        "/api/projects/{}/flags/{}",
-                        query_value(project),
-                        query_value(key)
-                    ),
-                    None,
-                )?,
-            };
-            out(&v);
-            Ok(status == 200)
-        }
-        Command::Surveys { action } => {
-            let c = client()?;
-            let (status, v) = match action {
-                SurveysCmd::List { project } => c.call(
-                    "GET",
-                    &format!("/api/projects/{}/surveys", query_value(project)),
-                    None,
-                )?,
-                SurveysCmd::Set {
-                    key,
-                    project,
-                    question,
-                    kind,
-                    choices,
-                    trigger,
-                    sample,
-                    roles,
-                    off,
-                } => c.call(
-                    "PUT",
-                    &format!(
-                        "/api/projects/{}/surveys/{}",
-                        query_value(project),
-                        query_value(key)
-                    ),
-                    Some(Body::Json(json!({
-                        "key": key, "question": question, "kind": kind, "choices": choices,
-                        "trigger": trigger, "sample": sample, "roles": roles, "enabled": !off,
-                    }))),
-                )?,
-                SurveysCmd::Delete { key, project } => c.call(
-                    "DELETE",
-                    &format!(
-                        "/api/projects/{}/surveys/{}",
-                        query_value(project),
-                        query_value(key)
-                    ),
-                    None,
-                )?,
-            };
-            out(&v);
-            Ok(status == 200)
-        }
+        Command::Flags { action } => flags::run(&client()?, action),
+        Command::Surveys { action } => flags::surveys(&client()?, action),
         Command::Rules => {
             println!("{}", RULES_SNIPPET.trim_end());
             Ok(true)
