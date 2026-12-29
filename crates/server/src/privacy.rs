@@ -571,7 +571,7 @@ pub(crate) async fn export(
         return StatusCode::BAD_REQUEST.into_response();
     }
     let busy = |msg: &str| crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, msg);
-    let Some(_turn) = crate::api::export_turn(&state).await else {
+    let Some(turn) = crate::api::export_turn(&state).await else {
         return busy(crate::api::EXPORT_BUSY);
     };
     let (st, p, w) = (state.clone(), project.clone(), who.clone());
@@ -588,9 +588,11 @@ pub(crate) async fn export(
                 format!("the {what} could not be read; try again"),
             )
         })?;
-        Ok::<_, (StatusCode, String)>((ids, events.rows, rest))
+        // The turn is this thread's, which goes on when the client has left or
+        // was told that it takes too long: the next export waits for its rows.
+        Ok::<_, (StatusCode, String)>((ids, events.rows, rest, turn))
     });
-    let (ids, events, rest) = match read.await {
+    let (ids, events, rest, _turn) = match read.await {
         Ok(Ok(read)) => read,
         Ok(Err((status, why))) => return crate::apierr::json(status, why),
         Err(_) => return busy("the export stopped; try again"),
