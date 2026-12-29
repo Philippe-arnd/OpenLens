@@ -90,14 +90,17 @@ pub(crate) fn run(
 ) -> Result<bool, String> {
     let raw = std::fs::read_to_string(file)
         .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-    let (text, conversion_errors) = match format {
+    let (text, unreadable, no_offset) = match format {
         Some(f) => {
-            let (lines, errors) = convert::convert(&raw, f, &convert::mapping(map)?)?;
-            (lines.join("\n"), errors)
+            let c = convert::convert(&raw, f, &convert::mapping(map)?)?;
+            (c.lines.join("\n"), c.errors, c.no_offset)
         }
-        None => (raw, Vec::new()),
+        None => (raw, Vec::new(), 0),
     };
-    let (report, ok) = send(&client()?, project, &text, &conversion_errors)?;
+    let (mut report, ok) = send(&client()?, project, &text, &unreadable)?;
+    if no_offset > 0 {
+        report["times_without_an_offset_read_as_utc"] = json!(no_offset);
+    }
     out(&report);
     Ok(ok)
 }

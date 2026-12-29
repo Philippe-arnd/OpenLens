@@ -243,10 +243,12 @@ pub(super) enum Command {
         project: String,
         /// JSONL file. Person lines: {"type":"person","id","role","account","plan","created_at","last_seen_at"}.
         /// Event lines: {"event","distinct_id","timestamp","properties"}.
+        /// Times are RFC 3339: a line whose time cannot be read is refused.
         #[arg(long)]
         file: PathBuf,
         /// Another tool's per-event export: `csv` or `jsonl` with its own
-        /// column names (see --map). Without it, the file is OpenLens JSONL.
+        /// column names (see --map). Its times may be ISO 8601 (UTC without
+        /// an offset) or Unix. Without it, the file is OpenLens JSONL.
         #[arg(long)]
         format: Option<String>,
         /// Columns of the export: `event=…,distinct_id=…,timestamp=…`, and

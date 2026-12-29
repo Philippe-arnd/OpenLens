@@ -103,6 +103,39 @@ async fn a_chunk_of_the_version_before_is_known_without_its_repeats() {
     assert_eq!(count(&h, "default").await, 5);
 }
 
+/// A line whose time cannot be read is refused: kept, it would be something
+/// that happened today.
+#[tokio::test]
+async fn a_line_without_a_time_that_can_be_read_is_refused() {
+    let h = harness();
+    let mut lines = vec![saved("u1", days_ago(9)); 3];
+    lines[1]["timestamp"] = "2024-11-23 08:20:00".into();
+    lines[2].as_object_mut().unwrap().remove("timestamp");
+    for (id, created) in [
+        ("a", "2024-11-23"),
+        ("b", ""),
+        ("c", "2024-11-23T08:20:00Z"),
+    ] {
+        lines.push(serde_json::json!({ "type": "person", "id": id, "created_at": created }));
+    }
+    lines.push(serde_json::json!({ "type": "person", "id": "d", "last_seen_at": 1_732_350_000 }));
+    let body: Vec<String> = lines.iter().map(ToString::to_string).collect();
+    let (status, v) = import(&h, "default", body.join("\n")).await;
+    assert_eq!(status, StatusCode::OK);
+    let refused: Vec<i64> = v["rejected"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["line"].as_i64().unwrap())
+        .collect();
+    assert_eq!(refused, [2, 3, 4, 7], "{v}");
+    assert_eq!(v["persons"], 2, "a user may have no date");
+    let today = "SELECT count(*) AS n FROM raw_events WHERE timestamp > now() - INTERVAL '1 day'";
+    let r = h.state.query.sql("default", today).await.unwrap();
+    assert_eq!(r.rows[0]["n"], 0);
+    assert_eq!(count(&h, "default").await, 2);
+}
+
 /// An event keeps its own uuid, and the same one in another project is
 /// another event.
 #[tokio::test]

@@ -19,8 +19,10 @@ use super::*;
 /// also the person's signup date (#707, D-111), carried by the
 /// `$identify` as `$created_at`. Any other line is an event (`event`, `distinct_id`,
 /// `timestamp`, `properties`, and its own `uuid` if it has one), e.g. a past
-/// success event. Every imported event carries `$backfill: true`. A line
-/// about a forgotten person is refused.
+/// success event. Every imported event carries
+/// `$backfill: true`. A line about a forgotten person is refused. So is one
+/// whose time cannot be read, or an event without one (D-282): it would be
+/// stored as something that happened now.
 ///
 /// Sending a line again is safe (D-274): an event without a `uuid` gets one
 /// made from its content, so it is stored once however the file was cut.
@@ -94,6 +96,11 @@ fn import_id(project: &str, what: &Value) -> String {
     openlens_event::uuid_from(digest.first_chunk::<16>().copied().unwrap_or_default())
 }
 
+/// Whether an imported line's time can be read, as the events are.
+fn readable(time: &str) -> bool {
+    DateTime::parse_from_rfc3339(time).is_ok()
+}
+
 /// Read the lines of an import into `project`. An error when `forgotten`
 /// cannot say who was forgotten.
 fn read_lines(
@@ -133,6 +140,18 @@ fn read_lines(
                 refuse("person needs an id");
                 continue;
             };
+            let date = |k: &str| text(&o, k).filter(|d| !d.trim().is_empty());
+            let (created, last_seen) = (date("created_at"), date("last_seen_at"));
+            if [&created, &last_seen]
+                .into_iter()
+                .flatten()
+                .any(|d| !readable(d))
+            {
+                refuse(
+                    "created_at and last_seen_at are RFC 3339, such as 2026-10-02T09:00:00Z, or left out",
+                );
+                continue;
+            }
             let mut props = Map::new();
             props.insert("$backfill".into(), Value::Bool(true));
             for k in ["role", "account", "plan"] {
@@ -140,7 +159,6 @@ fn read_lines(
                     props.insert(format!("${k}"), Value::String(v));
                 }
             }
-            let created = text(&o, "created_at");
             let signed_up = created
                 .as_deref()
                 .and_then(|c| openlens_event::signup_date(c, now));
@@ -151,7 +169,7 @@ fn read_lines(
                 );
             }
             let mut seen = Vec::new();
-            for (event, at) in [("$identify", created), ("$seen", text(&o, "last_seen_at"))] {
+            for (event, at) in [("$identify", created), ("$seen", last_seen)] {
                 let Some(ts) = at else { continue };
                 if let Ok(t) = DateTime::parse_from_rfc3339(&ts) {
                     seen.push(t.with_timezone(&Utc).min(now));
@@ -181,6 +199,12 @@ fn read_lines(
                 id,
             });
         } else {
+            let Some(timestamp) = text(&o, "timestamp").filter(|t| readable(t)) else {
+                refuse(
+                    "no timestamp that can be read: give RFC 3339, such as 2026-10-02T09:00:00Z",
+                );
+                continue;
+            };
             let before = o.remove("repeat").and_then(|n| n.as_u64()).unwrap_or(0);
             let own = text(&o, "uuid").filter(|u| openlens_event::is_uuid(u.trim()));
             let uuid = own.unwrap_or_else(|| {
@@ -198,7 +222,7 @@ fn read_lines(
             out.raws.push(RawEvent {
                 event: text(&o, "event").unwrap_or_default(),
                 distinct_id: who,
-                timestamp: text(&o, "timestamp"),
+                timestamp: Some(timestamp),
                 session_id: text(&o, "session_id"),
                 uuid: Some(uuid),
                 properties: Some(props),
