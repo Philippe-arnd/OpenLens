@@ -73,7 +73,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/board",
         "read",
-        "The Focus board as JSON: its period blocks over the last 7 days, against the 7 days before, with `window.releases_in_window` the releases that went out in them, each rate's 95% range in `<rate>_range`, and `capture_coverage` the share of the pages served that a browser reported (unknown, with `why`, without a server SDK), and `analysed` the open findings of the environment and when it was last analysed (`window=fixed`: the fixed 7-, 14- and 30-day windows). A date range or past release (`from`/`to`, `since`) reading more than 30 days of events answers 409 with its `estimate` until asked with `confirm=1`. `computed_at` is there only when these numbers are over a minute old and newer events are not in them yet: it is when they were computed. `long_computed_at` is there when `users.mau`, `users.known`, `users.anonymous`, `visitors`, `accounts` and `window.releases_in_window`, which take long to count on a large app, are over a minute old: it is when the oldest was counted, at most an hour before the rest. `refresh_failed` is there when the last attempt to compute these numbers again gave none, with the reason (`time_limit`, `memory` or `error`): they are from before it, and it is tried again later. `unread` is there when a block could not be read: each `block` it names has no key in the answer (`vitals_why` goes with `vitals`; `detail` stands for all of `retention`, `retention_trend`, `task_times`, `role_features`, `releases`, `readiness`, `journeys`, `funnels`, `vitals_why` and `users.resurrected`), and its `reason` is `time_limit`, `memory` or `error`. Its other numbers are not affected; ask again in a few minutes.",
+        "The Focus board as JSON: its period blocks over the last 7 days, against the 7 days before, with `window.releases_in_window` the releases that went out in them, each rate's 95% range in `<rate>_range`, and `capture_coverage` the share of the pages served that a browser reported (unknown, with `why`, without a server SDK), and `analysed` the open findings of the environment and when it was last analysed (`window=fixed`: the fixed 7-, 14- and 30-day windows). A date range or past release (`from`/`to`, `since`) reading more than 30 days of events answers 409 with its `estimate` until asked with `confirm=1`. `computed_at` is there only when these numbers are over a minute old and newer events are not in them yet: it is when they were computed. `long_computed_at` is there when `users.mau`, `users.known`, `users.anonymous`, `visitors`, `accounts` and `window.releases_in_window`, which take long to count on a large app, are over a minute old: it is when the oldest was counted, at most an hour before the rest. `refresh_failed` is there when the last attempt to compute these numbers again gave none, with the reason (`time_limit`, `memory` or `error`): they are from before it, and it is tried again later. `unread` is there when a block could not be read: each `block` it names has no key in the answer (`vitals_why` goes with `vitals`; `detail` stands for all of `retention`, `retention_trend`, `task_times`, `role_features`, `releases`, `readiness`, `journeys`, `funnels`, `vitals_why` and `users.resurrected`), and its `reason` is `time_limit`, `memory` or `error`. Its other numbers are not affected; ask again in a few minutes. `population` is there once some users are measured anonymously (D-322), here and in every answer with numbers of people: `people` who share detailed usage over 30 days, their `share_of_daily_users`, and the `note` that says which numbers are the average of their days and which count these people only.",
     ),
     (
         "GET",
@@ -212,6 +212,18 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "/api/projects/{project}/next-actions/{action}/propose",
         "read",
         "Propose to work on a next action (`note`, `options` of `what` and `cost`, `recommendation`, `paths` the change touches, and a `prediction` with a `write` token), or, with a `write` token, answer one a person `asked` more about: its ticket is drafted and kept, nothing is posted. A `write` token replaces the proposal of a `read` one; any other stays. A person approves it on the Next actions page.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/unreadable",
+        "admin",
+        "What the project stores and cannot read any more (D-327): `unreadable`, each `document` with the `error`, a `mark` and its `content` as stored; `set_aside`, the contents of those started again, each kept `until` a date, or until a person of the project is erased. Refused to a project-limited token.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/unreadable/{document}/reset",
+        "admin",
+        "Start a document that cannot be read again from an empty one (`{\"mark\": \"…\"}`, the one the list gives). Its content is set aside for 90 days at most, and is in the answer. 422, and nothing changes, when the document can be read or holds something else by now. Refused to a project-limited token.",
     ),
     (
         "GET",

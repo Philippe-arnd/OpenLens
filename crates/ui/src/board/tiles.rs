@@ -204,9 +204,20 @@ fn unread_tile() -> Kpi {
 /// and today's active users so far (#613: never the headline).
 fn reach_sub(b: &Board, f: &Filters, period: &str) -> String {
     let users = &b.users;
-    let mut parts = vec![period.to_owned()];
+    // With anonymous users (D-322), the headline is of an average day, and
+    // the known people are no total it is a part of.
+    let average = b.population.is_some();
+    let mut parts = vec![if average {
+        format!("a day on average, {period}")
+    } else {
+        period.to_owned()
+    }];
     if users.known > 0 {
-        parts.push(format!("of {} known", compact(users.known)));
+        parts.push(if average {
+            format!("{} known in detail", compact(users.known))
+        } else {
+            format!("of {} known", compact(users.known))
+        });
     }
     // The split is of everyone: with a role filter it says nothing more.
     if f.role.is_none() {

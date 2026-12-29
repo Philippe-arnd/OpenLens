@@ -297,7 +297,9 @@ pub async fn members<H: Host>(
     let sql = format!(
         "SELECT distinct_id FROM ({who}) c WHERE distinct_id NOT IN \
          (SELECT distinct_id FROM events WHERE {ever} AND event = '$survey' \
-          AND distinct_id IS NOT NULL AND strpos(properties, {said}) > 0)"
+          AND distinct_id IS NOT NULL AND strpos(properties, {said}) > 0){lasting}",
+        // An id of one day cannot be asked anything the day after.
+        lasting = crate::population::lasting(host.query().daily(project).await?),
     );
     let r = host.query().with_params(&params).sql(project, &sql).await?;
     Ok(Members {

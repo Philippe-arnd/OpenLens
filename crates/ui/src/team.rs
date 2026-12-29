@@ -385,12 +385,14 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                             @if let Some(f) = c.from { "v" (f) } @else { "no map" }
                             " → v" (c.to) "): trends of the changed features are not comparable." }
                     }
+                    @if let Some(p) = &d.population { (crate::population_note(&p.note)) }
                 } }
                 (crate::digest_story::decisions(p.id, d))
                 (crate::digest_story::story(d))
                 section.kpis aria-label="Key numbers" {
-                    (digest_tile("Active users", &d.users))
-                    (digest_tile("All visitors", &d.visitors))
+                    @let a_day = d.population.is_some();
+                    (digest_tile(if a_day { "Active users a day" } else { "Active users" }, &d.users))
+                    (digest_tile(if a_day { "All visitors a day" } else { "All visitors" }, &d.visitors))
                     (digest_tile("Sessions", &d.sessions))
                     (digest_tile("Errors", &d.errors))
                 }

@@ -96,6 +96,8 @@ With the script tag, add `data-mode="anonymous"`.
 | Surveys, mood check | none: the browser could not know that they were answered | as set |
 
 - **`identify` can stay on every page.** In the anonymous mode it sends no id and no trait, only that somebody is signed in. With `internal: true` it does not even say that, so your team is not counted among the users.
+- **Call `identify` as early as you can.** The events that wait to be sent, the first page view among them, then say that somebody is signed in too.
+- **An anonymous person counts as a user, for a day.** What needs to know them the next day (retention, churn, roles, accounts) counts the people measured in detail only, and OpenLens says so beside the numbers.
 - **Give the right mode to `init` on every page where you know it.** The mode is not kept in the browser: the choice belongs to the account, in your app. When it is known later, call `setMode` then: the page still counts once if its events did not leave yet.
 - **To detailed:** recording and identification begin with the change. What the person did before is never linked to them.
 - **To anonymous:** the recording stops, what was not sent is dropped, and everything the SDK kept in the browser is removed, also what an older version kept.

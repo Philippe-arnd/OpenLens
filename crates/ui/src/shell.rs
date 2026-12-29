@@ -346,6 +346,19 @@ impl Crumbs {
     }
 }
 
+static POPULATION: std::sync::OnceLock<fn() -> Option<String>> = std::sync::OnceLock::new();
+
+/// Where a page with numbers of people learns whom they stand for, when some
+/// users are measured anonymously (D-322). Set once.
+pub fn set_population_source(source: fn() -> Option<String>) {
+    let _ = POPULATION.set(source);
+}
+
+/// Whom the numbers of people of a page stand for, in the engine's words.
+pub(crate) fn population_note(words: &str) -> Markup {
+    html! { p.muted.small.population role="note" { (words) } }
+}
+
 static ICON: std::sync::OnceLock<fn(&str) -> bool> = std::sync::OnceLock::new();
 
 /// Where pages learn whether a project has an icon of its own (the server
@@ -636,6 +649,8 @@ fn page(
                             }
                         }
                         @if !tabs.0.is_empty() { div.subnav { (tabs) } }
+                        // Outside `main`, which a page read in two times replaces.
+                        @if let Some(w) = POPULATION.get().and_then(|f| f()) { (population_note(&w)) }
                         main #main tabindex="-1" { (body) }
                         footer {
                             "OpenLens " (env!("CARGO_PKG_VERSION")) " · map → measure → focus → act → compare"

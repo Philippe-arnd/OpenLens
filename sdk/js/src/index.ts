@@ -567,12 +567,16 @@ export function identify(id: string, dims: Dimensions = {}): void {
 }
 
 /** Anonymous mode: the events that follow are those of somebody signed in,
- * and say nothing else of them. The team is not counted among the users
- * (D-295): its events stay a visitor's. */
+ * and say nothing else of them. Those still in the queue too: an app knows
+ * who is there only after the page view, and it is the same person (D-322).
+ * The team is not counted among the users (D-295): its events stay a
+ * visitor's. */
 function sign(internal?: boolean): void {
   state.user = true;
   state.dims = { internal };
   state.anon = COOKIELESS + (internal ? "" : "_user");
+  // The first match is the event's own: its properties come after.
+  queue = queue.map((e) => e.replace(`"distinct_id":"${COOKIELESS}"`, `"distinct_id":"${state.anon}"`));
 }
 
 /** Forget the user (call on logout). A no-op while nobody is identified, so

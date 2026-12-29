@@ -18,7 +18,8 @@ use openlens_meta::release_maps::ReleaseMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::{Filters, Result, USER, USERS, int, source, text};
+use crate::population::{per_day_between, user_days};
+use crate::{Filters, Result, int, source, text};
 
 /// Releases shown at most (the newest).
 const MAX_RELEASES: usize = 10;
@@ -233,6 +234,8 @@ pub(crate) async fn releases(
          GROUP BY 1 ORDER BY t DESC LIMIT {MAX_RELEASES}"
     );
     let def = current.features.iter().find(|x| x.key == key);
+    // With anonymous users, the average of the days the release used it.
+    let in_use = |n: &str| per_day_between(n, "min(timestamp)", "max(timestamp)");
     let mut out = Vec::new();
     // Version (or None for the current map) → the releases it counts.
     let mut by_version: BTreeMap<Option<i64>, Vec<usize>> = BTreeMap::new();
@@ -297,11 +300,12 @@ pub(crate) async fn releases(
             .and_then(|s| crate::lit(s).ok())
             .unwrap_or_else(|| "NULL".to_owned());
         let sql = format!(
-            "SELECT coalesce(release, 'untagged') AS release, {USERS} AS u, \
-             count(*) AS n, count(DISTINCT CASE WHEN {USER} AND event = {ok} THEN distinct_id END) AS s \
+            "SELECT coalesce(release, 'untagged') AS release, {u} AS u, count(*) AS n, {s} AS s \
              FROM {src} WHERE {w90} AND feature = {k} \
              AND coalesce(release, 'untagged') IN ({}) GROUP BY 1",
-            names.join(", ")
+            names.join(", "),
+            u = in_use(&user_days("timestamp", "")),
+            s = in_use(&user_days("timestamp", &format!("event = {ok}"))),
         );
         for r in &q.sql(project, &sql).await?.rows {
             let Some(name) = text(r, "release") else {

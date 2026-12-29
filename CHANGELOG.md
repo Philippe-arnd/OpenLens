@@ -13,6 +13,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The setup knows the anonymous mode** (#1236, D-332). `verify`, `onboarding`, *Setup progress* and *Settings → Install* no longer ask for `identify`, a role or a linked visit when the app says that somebody is signed in without saying who. They say what they saw. An app that does neither still gets that advice.
 - **A guide and texts for an app that measures people anonymously** (#1236): the agent guide asks the owner first, then says how to keep the choice, change it and erase. `docs/privacy.md` has the mode among the profiles, with what is lost, and texts to reuse for the app's privacy page and its setting.
 - **A server error of a person measured anonymously names nobody** (#1236, D-331): the browser says so in `x-openlens-session`, and the Node, Python, Go, Ruby and PHP SDKs then leave the user out. The route and the release stay. A page load says nothing: `user` must return nothing for these people.
+- **People measured anonymously count as users** (#1234, D-322). One person who chose the detailed mode no longer takes everybody else out of the active users, the use of the features, map health and the other numbers of users.
+  - In an app with such people, a number of people over several days (weekly and monthly users, reach, the users of a feature, of a release or of an error) is the average of its days. So it falls once, when the first anonymous user arrives.
+  - What follows people from one day to another (retention, churn, lifecycle, rhythm, accounts, stickiness, revenue per user) counts the people measured in detail.
+  - The pages, the API and the agent tools say so with the same words, in `population`: how many people share detailed usage, and their share of the users of a day.
+  - Nothing changes for an app without anonymous users.
 - **What OpenLens sees** (#1099, D-241): of the pages the server served, the share a browser reported, overall, per page and per day, with its range and its change. A blocked script no longer reads as a drop.
   - It is `capture_coverage` in `board`, `kpi_report` and `verify`, and a line under the board's tiles. It needs a server SDK; without one it is unknown and says why.
   - It also gives the share of page views from an old browser SDK, and the share of sessions that sent their vitals, scrolls and form fields.
@@ -576,6 +581,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - On a phone, event names in the Events, Live, person and Errors tables no longer break letter by letter, and page paths keep a readable width (#871).
 - Footer links are underlined, so the *Security update available* notice (red) stays distinguishable from the footer text in the dark theme (WCAG 2.2 AA, axe `link-in-text-block`) (#957).
 - **A feedback theme never stays after an erasure that it could echo** (#1227, D-326). In an app with more than 10,000 feedbacks in 90 days, a theme stayed when someone who had contributed to it was erased. Such an app has no themes any more, since OpenLens cannot check their texts, and the Feedback page says so.
+- **The Churn page no longer holds the events of 90 days in memory** (#1183). With 4 M events on a server of 1 GB it reached 1,052 MB, and two of its queries ran twice for want of memory. The same for the sessions with a *Not great* answer.
 - **A day that is being compacted counts its events once** (#1227, D-305). A query that started at that moment could count them twice, and so did every query after a crash at that moment, until the next compaction. What a crash cuts short is now finished at the start of the server.
 - **A page no longer fails while someone is erased from many days.** The erasure and the queries that lost a file to it take turns.
 - **Erasing someone from one project no longer delays the daily tables of the others** by ten minutes.
@@ -586,6 +592,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Moving past events to another environment leaves the days that are on S3 only as they are** (#1227). When such a day had events that came late, the move deleted its daily tables, and nothing could make them again.
 - **An import refuses a line whose time is more than an hour in the future** (D-309, #1227). It was counted as accepted and stored as something that happened today. The answer names the line and the reason.
 - **Merging the files of a day takes a bounded memory whatever the size of its events** (#1227). It waited for 64,000 events before it wrote them, which is 4 GB when each has 64 kB of properties. It now also writes after 64 MB.
+- **An alert rule that cannot be read says that it watches nothing** (#1227, D-327). It was left out of the list without a word. *Alert rules*, the `alert_rules` tool and the API now name it, and the server's log does once an hour. It can be removed and added again.
+- **A list or a setting that cannot be read can be started again** (#1227, D-327): goals, objectives, next actions, tickets, approval requests, alert settings and availability targets. Their page failed for ever. It now links to [the two calls](docs/deploy/README.md#when-a-list-or-a-setting-cannot-be-read) with which an admin of every project lists such documents and starts one again from an empty one. The old content is set aside for 90 days, or until a person of the project is erased.
+- **The Tickets page no longer shows an empty list when the tickets cannot be read** (#1227): it says so.
 
 ### Security
 - **Ask's SQL without person-level detail checks every part of a query** (D-292): people and sessions can only be counted, functions give numbers or times, and a `FILTER` that keeps 1 to 4 people leaves its row out. An error no longer quotes the value of a row.

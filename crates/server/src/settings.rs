@@ -380,7 +380,11 @@ async fn page_at(
     };
     let a = match alerts::GetSettings::run(&state, &Caller::default(), project_input(&p.id)).await {
         Ok(a) => a,
-        Err(e) => return unread(&e),
+        Err(e) => {
+            let title = "The settings could not be read now";
+            let page = (StatusCode::SERVICE_UNAVAILABLE, title);
+            return crate::documents::failed_page(&state, &p.id, page, &e);
+        }
     };
     let channels = if tab == openlens_ui::SettingsTab::Alerts {
         // `?confirm=remove&item=<id>`: a channel's removal dialog (#681).

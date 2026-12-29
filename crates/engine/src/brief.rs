@@ -514,10 +514,11 @@ pub async fn flags(
     let q = q.with_params(&f.params()?);
     let (src, w30, k) = (crate::source(Some(map)), f.clause(30)?, crate::lit(key)?);
     let sql = format!(
-        "WITH y AS (SELECT distinct_id, unnest(string_to_array(flags, ',')) AS flag \
+        "WITH y AS (SELECT distinct_id, timestamp, unnest(string_to_array(flags, ',')) AS flag \
            FROM {src} WHERE {w30} AND {USER} AND feature = {k} AND flags IS NOT NULL) \
-         SELECT flag, count(DISTINCT distinct_id) AS u FROM y WHERE flag <> '' \
-         GROUP BY flag ORDER BY u DESC, flag LIMIT {MAX_ITEMS}"
+         SELECT flag, {users} AS u FROM y WHERE flag <> '' \
+         GROUP BY flag ORDER BY u DESC, flag LIMIT {MAX_ITEMS}",
+        users = crate::population::people_over("timestamp", crate::Span::days(30)),
     );
     Ok(q.sql(project, &sql)
         .await?

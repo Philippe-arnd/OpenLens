@@ -41,13 +41,35 @@ test("anonymous: somebody is signed in, and nothing says who", async () => {
   p.sdk.track("left");
   const sent = await p.events();
   assert.deepEqual(names(sent), ["$pageview", "visited", "used", "left"]);
-  assert.deepEqual(sent.map((e) => e.distinct_id), ["$cookieless", "$cookieless", "$cookieless_user", "$cookieless"]);
+  // What waited for the login is that person's too (#1234).
+  assert.deepEqual(sent.map((e) => e.distinct_id), ["$cookieless_user", "$cookieless_user", "$cookieless_user", "$cookieless"]);
   assert.ok(sent.every((e) => e.session_id === "$cookieless"));
   assert.ok(p.flags().length > 0 && p.flags().every((u) => u.searchParams.get("distinct_id")!.startsWith("$cookieless")));
   assert.doesNotMatch(wire(p), /user-1|admin|acme|"pro"|2020-02-02|beta|x-openlens-session/);
   assert.deepEqual([Object.keys(p.kept), Object.keys(sessionStorage)], [[], []]);
   assert.equal(p.window.__openlensReplay, undefined);
   p.sdk.shutdown();
+});
+
+test("anonymous: the page view that waits is the user's, what was sent or belongs to the team stays a visitor's", async () => {
+  const p = await open();
+  p.sdk.init(ANONYMOUS);
+  p.sdk.track("sent");
+  const before = await p.events();
+  p.sdk.track("waiting", { distinct_id: "$cookieless", note: '"distinct_id":"$cookieless"' });
+  p.sdk.identify("user-1");
+  const [waiting] = await p.events("waiting");
+  assert.ok(before.every((e) => e.distinct_id === "$cookieless"));
+  assert.equal(waiting?.distinct_id, "$cookieless_user");
+  assert.deepEqual([waiting?.properties.distinct_id, waiting?.properties.note], ["$cookieless", '"distinct_id":"$cookieless"']);
+  assert.doesNotMatch(wire(p), /user-1/);
+  p.sdk.shutdown();
+
+  const team = await open();
+  team.sdk.init(ANONYMOUS);
+  team.sdk.identify("staff", { internal: true });
+  assert.ok((await team.events()).every((e) => e.distinct_id === "$cookieless"));
+  team.sdk.shutdown();
 });
 
 test("anonymous: the team stays out of the users, however it is named", async () => {

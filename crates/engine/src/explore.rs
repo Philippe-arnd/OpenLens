@@ -81,9 +81,18 @@ pub async fn breakdown(
         // The clause binds it as `$env` (#310).
         w = w.replacen(" AND environment = $env", "", 1);
     }
+    // A release is measured over its own days, everything else over the 30.
+    let average = |n: &str| match col {
+        "release" => crate::population::per_day_between(n, "min(timestamp)", "max(timestamp)"),
+        _ => crate::population::per_day(n, Span::days(30)),
+    };
+    let users = average(&crate::population::user_days("timestamp", ""));
+    let visitors = average(&format!(
+        "count(DISTINCT CASE WHEN {NOT_SERVER} THEN on_day(distinct_id, timestamp) END)"
+    ));
     let sql = format!(
-        "SELECT {col} AS value, {USERS} AS users, \
-         count(DISTINCT CASE WHEN {NOT_SERVER} THEN distinct_id END) AS visitors, count(DISTINCT session_id) AS sessions, \
+        "SELECT {col} AS value, {users} AS users, \
+         {visitors} AS visitors, count(DISTINCT session_id) AS sessions, \
          count(*) AS events, sum(CASE WHEN feature IS NOT NULL THEN 1 ELSE 0 END) AS tasks, \
          sum({ERROR_COUNT}) AS errors \
          FROM {src} WHERE {w} GROUP BY {col} ORDER BY users DESC, visitors DESC, events DESC LIMIT 50"
@@ -151,13 +160,13 @@ pub async fn live(
     let five = "timestamp >= now() - INTERVAL '5 minutes'";
     let head = format!(
         "SELECT count(DISTINCT CASE WHEN {five} AND {USER} THEN distinct_id END) AS u5, {USERS} AS u30, \
-         count(DISTINCT CASE WHEN {five} AND {NOT_SERVER} THEN distinct_id END) AS v5, \
-         count(DISTINCT CASE WHEN {NOT_SERVER} THEN distinct_id END) AS v30, sum({ERROR_COUNT}) AS errors \
+         count(DISTINCT CASE WHEN {five} AND {NOT_SERVER} THEN on_day(distinct_id, timestamp) END) AS v5, \
+         count(DISTINCT CASE WHEN {NOT_SERVER} THEN on_day(distinct_id, timestamp) END) AS v30, sum({ERROR_COUNT}) AS errors \
          FROM {src} WHERE {w}"
     );
     let by = |col: &str| {
         format!(
-            "SELECT {col} AS v, {USERS} AS u, count(DISTINCT distinct_id) AS n FROM {src} \
+            "SELECT {col} AS v, {USERS} AS u, count(DISTINCT on_day(distinct_id, timestamp)) AS n FROM {src} \
              WHERE {w} AND {NOT_SERVER} AND {col} IS NOT NULL \
              GROUP BY {col} ORDER BY n DESC, u DESC, v LIMIT 10"
         )
