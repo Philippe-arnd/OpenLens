@@ -364,6 +364,34 @@ fn the_audience_title_is_the_page_title_and_country_names_stay_in_the_map() {
     );
 }
 
+/// With anonymous users, the counts are averages rounded to whole people, and
+/// the shares are made from the days: one visitor in 100 is 1%, and not 1 of
+/// the 4 of an average day.
+#[test]
+fn the_audience_makes_its_shares_from_the_days() {
+    let of = |most: i64, one: i64, all: i64| openlens_engine::Audience {
+        countries: vec![("FR".into(), most), ("DE".into(), one)],
+        devices: vec![("desktop".into(), most), ("phone".into(), one)],
+        all_visitors: all,
+        users: all,
+        ..Default::default()
+    };
+    let page = |a: &openlens_engine::Audience| {
+        let (p, b, f) = (project(), Board::default(), Filters::default());
+        render(audience(&p, &b, &f, a, true, None))
+    };
+    let mut a = of(4, 1, 4);
+    a.days = Some(Box::new(of(99, 1, 100)));
+    let html = page(&a);
+    assert!(html.contains("4 visitors with a page view"), "{html}");
+    assert!(html.contains("then phone, 1.0%"), "{html}");
+    assert!(html.contains(">99%<"), "{html}");
+    assert!(!html.contains("25%") && !html.contains(">100%<"), "{html}");
+    // Without them, the numbers shown are what the shares are made from.
+    let html = page(&of(3, 1, 4));
+    assert!(html.contains("then phone, 25%"), "{html}");
+}
+
 #[test]
 fn people_pages_carry_no_style_attribute_and_no_script() {
     let p = project();

@@ -25,6 +25,44 @@ pub struct Audience {
     pub all_visitors: i64,
     /// Of them, the users (identified people, else every visitor, D-191).
     pub users: i64,
+    /// The same counts with each person once a day, in the same order: with
+    /// anonymous users only, when the numbers above are averages rounded to
+    /// whole people (D-322). What a share is made from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub days: Option<Box<Audience>>,
+}
+
+impl Audience {
+    /// What a share is made from: the counts before their average, with
+    /// anonymous users, else the numbers shown.
+    #[must_use]
+    pub fn counted(&self) -> &Self {
+        self.days.as_deref().unwrap_or(self)
+    }
+
+    /// These counts of people, once a day, as the average of the days of
+    /// `span`, for a project counted by `daily`. The same without anonymous
+    /// users.
+    fn averaged(self, daily: openlens_query::Daily, span: Span) -> Self {
+        if !daily.on() {
+            return self;
+        }
+        let all = |n: i64| span.mean(daily.of_all(), n);
+        let each = |rows: &[(String, i64)]| -> Vec<(String, i64)> {
+            rows.iter().map(|(v, n)| (v.clone(), all(*n))).collect()
+        };
+        Self {
+            countries: each(&self.countries),
+            devices: each(&self.devices),
+            browsers: each(&self.browsers),
+            os: each(&self.os),
+            languages: each(&self.languages),
+            screens: each(&self.screens),
+            all_visitors: all(self.all_visitors),
+            users: span.mean(daily, self.users),
+            days: Some(Box::new(self)),
+        }
+    }
 }
 
 /// [`Audience`] for a project.
@@ -38,9 +76,9 @@ pub async fn audience(
     let src = source(map);
     let w = format!("{} AND {NOT_SERVER}", f.clause(30)?);
     let prop = |k: &str, re: &str| format!("regexp_match(properties, '\"\\${k}\":\"({re})\"')[1]");
-    // Everybody: the rows hold no server event.
-    let everybody = crate::population::people_days("timestamp");
-    let n = crate::population::all_per_day(&everybody, Span::days(30));
+    // Everybody: the rows hold no server event. With anonymous users, each
+    // person once a day.
+    let n = crate::population::people_days("timestamp");
     let one = |expr: String| {
         format!(
             "SELECT v, {n} AS n FROM (SELECT {expr} AS v, distinct_id, timestamp FROM {src} \
@@ -56,7 +94,7 @@ pub async fn audience(
     );
     let total = format!(
         "SELECT {n} AS n, {users} AS u FROM {src} WHERE {w} AND event = '$pageview'",
-        users = crate::population::users_over("timestamp", Span::days(30)),
+        users = crate::population::user_days("timestamp", ""),
     );
     let langs = format!(
         "lower(substr({}, 1, 2))",
@@ -86,7 +124,7 @@ pub async fn audience(
     };
     let t = t?;
     let total = |k: &str| t.rows.first().map_or(0, |r| int(r, k));
-    Ok(Audience {
+    let counted = Audience {
         countries: rows(c?),
         devices: rows(d?),
         browsers: rows(b?),
@@ -95,7 +133,9 @@ pub async fn audience(
         screens: rows(sc?),
         all_visitors: total("n"),
         users: total("u"),
-    })
+        days: None,
+    };
+    Ok(counted.averaged(q.daily(project).await?, Span::days(30)))
 }
 
 /// One person's latest events across every environment (at most 200),

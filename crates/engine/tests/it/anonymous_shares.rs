@@ -4,8 +4,8 @@
 
 use chrono::{Duration, Utc};
 use openlens_engine::{
-    Filters, History, Window, board, digest, digest_markdown, digest_week, feature_context,
-    releases, role_matrix,
+    Filters, History, Window, audience, board, digest, digest_markdown, digest_week,
+    feature_context, releases, role_matrix,
 };
 use openlens_event::Event;
 
@@ -61,6 +61,35 @@ async fn a_change_is_made_before_the_averages_are_rounded() {
         assert_eq!(w.users_change.is_some(), daily);
         assert!(w.users_change.is_none_or(|c| (c - 0.1).abs() < 1e-9));
     }
+}
+
+/// 4 people a day for ten days, one of whom came from Germany, once: 1 visitor
+/// in 40, and not 1 of the 4 of an average day.
+#[tokio::test]
+async fn the_audience_keeps_the_counts_its_shares_are_made_from() {
+    let mut evs = came(&[4; 10]);
+    for (i, e) in evs.iter_mut().enumerate() {
+        let country = if i == 0 { "DE" } else { "FR" };
+        e.properties = format!(r#"{{"$country":"{country}","$device":"desktop"}}"#);
+    }
+    let rows = |fr: i64, de: i64| vec![("FR".to_owned(), fr), ("DE".to_owned(), de)];
+    let on_a_desktop = |n: i64| vec![("desktop".to_owned(), n)];
+    let in_the_mode = host(&evs).await;
+    let f = Filters::default();
+    let a = audience(&in_the_mode.query, "p", None, &f).await.unwrap();
+    assert_eq!((a.all_visitors, a.users), (4, 4), "of an average day");
+    assert_eq!((&a.countries, &a.devices), (&rows(4, 1), &on_a_desktop(4)));
+    let days = a.counted();
+    assert_eq!((days.all_visitors, days.users), (40, 40));
+    assert_eq!(
+        (&days.countries, &days.devices),
+        (&rows(39, 1), &on_a_desktop(40))
+    );
+    // Without the mode, the shares are made from the numbers shown.
+    let (_dir, without) = super::lifecycle::store(&evs);
+    let a = audience(&without, "p", None, &f).await.unwrap();
+    assert!(a.days.is_none());
+    assert_eq!(a.counted().countries, rows(39, 1));
 }
 
 /// *Who uses what*: one of 4 people used search on one day of ten, which is

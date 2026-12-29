@@ -342,7 +342,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "audience",
             effect: Effect::ReadOnly,
-            description: "Who comes to the app, from page views of 30 days, logged in or not: `all_visitors`, how many of them are `users` (signed in), and all visitors per country, device class, browser, OS, language and screen width. `geo` false means countries cannot be known on this server.",
+            description: "Who comes to the app, from page views of 30 days, logged in or not: `all_visitors`, how many of them are `users` (signed in), and all visitors per country, device class, browser, OS, language and screen width. With people measured anonymously these are averages of a day, and `days` has the counts before the average: make shares from `days`. `geo` false means countries cannot be known on this server.",
             input_schema: json!({"type":"object","properties":filtered(json!({}))}),
         },
         ToolSpec {
