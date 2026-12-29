@@ -150,6 +150,13 @@ pub fn board(
     )
 }
 
+/// Whether this page leaves out the numbers that come from the people
+/// measured in detail alone: on a share link, when they are too few. The
+/// note under the title says so.
+fn few_people(b: &Board) -> bool {
+    shared() && b.population.as_ref().is_some_and(|p| p.few())
+}
+
 /// What is read beside the board and could not be (D-281). A share link's
 /// board shows neither, so it does not say it either.
 fn unread_beside(b: &Board) -> openlens_engine::UnreadBeside {

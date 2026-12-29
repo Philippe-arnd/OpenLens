@@ -113,7 +113,7 @@ For an app that measures everybody anonymously, and in detail only the people wh
 
 **What the server makes of it.** The same daily hash as in the cookieless mode, with a mark for a signed-in person. People behind one address with the same browser count as one, so the figures of a day are a lower bound in an office.
 
-**Who is counted** (D-322, [KPIs](kpis.md#people-measured-anonymously)). A figure of one day counts everybody signed in, anonymous or in detail. Over several days it is the average of the days, since the hash changes every day. What follows people from one day to another (retention, churn, returning users, accounts) counts only those who chose detail, and OpenLens says so beside the figure.
+**Who is counted** (D-322, [KPIs](kpis.md#people-measured-anonymously)). A figure of one day counts everybody signed in, anonymous or in detail. Over several days it is the average of the days, since the hash changes every day. What follows people from one day to another (retention, churn, returning users, accounts) counts only those who chose detail, and OpenLens says so beside the figure. While fewer than 3 people chose it, a share link leaves out what comes from them alone (known users, roles, plans, accounts, churn, growth, lifecycle, signup rates, recorded sessions, mood check) and says why.
 
 **When a person chooses detail,** recording and identification start with the change. What they did before is never linked to them. **When they take it back,** the SDK drops what it had not sent, stops the recording and empties what it kept in the browser. The app's server then erases what OpenLens holds about them, with `withdraw` (see [Rights](#rights-of-the-people-you-measure)).
 

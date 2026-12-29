@@ -577,6 +577,25 @@ pub fn kpi_info(kpi: &str) -> (String, bool, bool) {
     )
 }
 
+/// The KPIs that come from the people measured in detail alone, in a project
+/// with anonymous users (D-322).
+const OF_PEOPLE: [&str; 5] = [
+    "stickiness",
+    "paid_conversion",
+    "signup_rate",
+    "weekly_retention",
+    "not_great",
+];
+
+/// Whether a goal is on one of [`OF_PEOPLE`], from its label or from its
+/// line (`Stickiness (DAU ÷ MAU): 12% now, …`).
+pub(crate) fn of_people(line: &str) -> bool {
+    OF_PEOPLE.iter().any(|kpi| {
+        let rest = line.strip_prefix(kpi_info(kpi).0.as_str());
+        rest.is_some_and(|r| r.is_empty() || r.starts_with(':') || r.starts_with(" on "))
+    })
+}
+
 /// The KPI's value now, and per release (oldest first) as (first seen
 /// day, value), from the board.
 #[must_use]
