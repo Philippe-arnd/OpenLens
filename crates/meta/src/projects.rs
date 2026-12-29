@@ -397,16 +397,28 @@ fn trait_changed(previous: Option<&Option<String>>, new: Option<&str>) -> bool {
 /// to the role history (D-009) or the plan history (#712, D-113); inside
 /// the caller's transaction. True when the person's signup date changed
 /// (an earlier `created_at`, #707), which the query layer reads.
+///
+/// An `s` older than the last identify (an import, a late batch) only fills
+/// the traits that were not known, and moves `first_seen` back.
 pub(crate) fn identify_in(c: &Connection, project: &str, s: &Seen<'_>) -> Result<bool> {
+    /// Role, plan, signup date and last identify, as stored.
+    type Stored = (Option<String>, Option<String>, Option<i64>, String);
     let at = s.at.to_rfc3339();
-    let stored: Option<(Option<String>, Option<String>, Option<i64>)> = c
+    let stored: Option<Stored> = c
         .prepare_cached(
-            "SELECT role, plan, signed_up FROM persons WHERE project = ?1 AND distinct_id = ?2",
+            "SELECT role, plan, signed_up, last_seen FROM persons
+             WHERE project = ?1 AND distinct_id = ?2",
         )?
         .query_row(params![project, s.distinct_id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })
         .optional()?;
+    let last = stored
+        .as_ref()
+        .and_then(|p| DateTime::parse_from_rfc3339(&p.3).ok())
+        // A date in the future (a wrong clock) holds nothing back.
+        .filter(|t| *t <= Utc::now());
+    let newer = last.is_none_or(|t| s.at >= t);
     let signed_up = s.signed_up.map(|t| t.timestamp_micros());
     // The earliest creation date wins (an import and the SDK may disagree).
     let earlier = match (stored.as_ref().and_then(|p| p.2), signed_up) {
@@ -414,16 +426,20 @@ pub(crate) fn identify_in(c: &Connection, project: &str, s: &Seen<'_>) -> Result
         (None, Some(_)) => true,
         _ => false,
     };
-    let previous: Option<Option<String>> = stored.as_ref().map(|(role, _, _)| role.clone());
-    let plan_changed = trait_changed(stored.as_ref().map(|(_, plan, _)| plan), s.plan);
+    let changed = |known: Option<&Option<String>>, new: Option<&str>| {
+        trait_changed(known, new) && (newer || known.is_none_or(Option::is_none))
+    };
+    let role_changed = changed(stored.as_ref().map(|p| &p.0), s.role);
+    let plan_changed = changed(stored.as_ref().map(|p| &p.1), s.plan);
     c.prepare_cached(
         "INSERT INTO persons (project, distinct_id, role, account, plan, first_seen, last_seen, signed_up)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)
          ON CONFLICT (project, distinct_id) DO UPDATE SET
-           role = COALESCE(excluded.role, role),
-           account = COALESCE(excluded.account, account),
-           plan = COALESCE(excluded.plan, plan),
-           last_seen = excluded.last_seen,
+           role = CASE WHEN ?8 THEN COALESCE(excluded.role, role) ELSE COALESCE(role, excluded.role) END,
+           account = CASE WHEN ?8 THEN COALESCE(excluded.account, account) ELSE COALESCE(account, excluded.account) END,
+           plan = CASE WHEN ?8 THEN COALESCE(excluded.plan, plan) ELSE COALESCE(plan, excluded.plan) END,
+           first_seen = min(first_seen, excluded.first_seen),
+           last_seen = CASE WHEN ?8 THEN excluded.last_seen ELSE last_seen END,
            signed_up = CASE WHEN excluded.signed_up IS NULL THEN signed_up
              WHEN signed_up IS NULL THEN excluded.signed_up
              ELSE min(signed_up, excluded.signed_up) END",
@@ -435,10 +451,10 @@ pub(crate) fn identify_in(c: &Connection, project: &str, s: &Seen<'_>) -> Result
         s.account,
         s.plan,
         at,
-        signed_up
+        signed_up,
+        newer
     ])?;
-    let changed = trait_changed(previous.as_ref(), s.role);
-    if let (true, Some(r)) = (changed, s.role) {
+    if let (true, Some(r)) = (role_changed, s.role) {
         c.prepare_cached(
             "INSERT INTO role_history (project, distinct_id, role, since) VALUES (?1, ?2, ?3, ?4)",
         )?
