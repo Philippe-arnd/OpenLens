@@ -843,17 +843,19 @@ fn rate_reason(r: &openlens_engine::ReplayRate) -> String {
 }
 
 /// The replay player page. The player script (rrweb Replayer, MIT) is the
-/// only script the dashboard serves (D-011).
+/// only script the dashboard serves (D-011). `comments` is none when they
+/// cannot be read.
 pub fn player(
     p: &ProjectInfo<'_>,
     session: &str,
     at: Option<&str>,
     t: Option<u64>,
-    comments: &[openlens_meta::ReplayComment],
+    comments: Option<&[openlens_meta::ReplayComment]>,
     viewer: RowActions<'_>,
     view: &crate::ReplayView<'_>,
 ) -> Markup {
     use crate::replay_story as story;
+    let (unread, comments) = (comments.is_none(), comments.unwrap_or_default());
     let who = view
         .recordings
         .iter()
@@ -898,7 +900,8 @@ pub fn player(
             (story::same_error(p, view))
             section.card.wide.comments {
                 h2.violet { (icon("idea")) "Comments" span.muted.small { " · pinned to a moment" } }
-                @if comments.is_empty() { p.muted.small { "None yet. Pause where something happens and say what you see." } }
+                @if unread { p.muted.small { "The comments cannot be read right now." } }
+                @else if comments.is_empty() { p.muted.small { "None yet. Pause where something happens and say what you see." } }
                 @else {
                     ol.comment-list {
                         @for c in comments {
@@ -945,7 +948,7 @@ mod tests {
             body: "Here".into(),
             created_at: "2026-11-01T23:30:00.5+00:00".into(),
         };
-        let page = |tz: &str| {
+        let page = |tz: &str, comments: Option<&[openlens_meta::ReplayComment]>| {
             let view = crate::ReplayView {
                 recordings: &[],
                 digest: Err("not read"),
@@ -960,21 +963,16 @@ mod tests {
                 me: None,
                 pending: None,
             };
-            super::player(
-                &p,
-                "s1",
-                None,
-                None,
-                std::slice::from_ref(&c),
-                viewer,
-                &view,
-            )
-            .into_string()
+            super::player(&p, "s1", None, None, comments, viewer, &view).into_string()
         };
-        assert!(page("UTC").contains("2026-11-01"));
+        let one = Some(std::slice::from_ref(&c));
+        assert!(page("UTC", one).contains("2026-11-01"));
         // The player writes its own clock from it.
-        assert!(page("UTC").contains("data-t=\"0\""));
-        assert!(page("Europe/Paris").contains("2026-11-02"));
+        assert!(page("UTC", one).contains("data-t=\"0\""));
+        assert!(page("Europe/Paris", one).contains("2026-11-02"));
+        // Comments that cannot be read are not "none".
+        assert!(page("UTC", Some(&[])).contains("None yet"));
+        assert!(!page("UTC", None).contains("None yet"));
     }
 
     #[test]

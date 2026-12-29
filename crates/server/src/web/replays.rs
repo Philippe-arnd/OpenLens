@@ -220,7 +220,7 @@ pub(super) async fn player_page(
         tokio::task::spawn_blocking(move || meta.replay_comments(&pid, &sid)),
         openlens_engine::commands::replays::Digest::run(&state, &caller, input)
     );
-    let comments = comments.ok().and_then(Result::ok).unwrap_or_default();
+    let comments = comments.ok().and_then(Result::ok);
     // Only the engine's curated refusals reach the reader; the rest (store
     // and query internals) goes to the log.
     let why = match &digest {
@@ -241,7 +241,7 @@ pub(super) async fn player_page(
             &session,
             at.as_deref(),
             q.t,
-            &comments,
+            comments.as_deref(),
             openlens_ui::RowActions {
                 me,
                 pending: pending.as_ref(),

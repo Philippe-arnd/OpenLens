@@ -73,6 +73,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The letter keys of the replay player work only when the focus is in it** (#1277): J, K, L, Z, + and − no longer act when they are typed or spoken elsewhere on the page. Click in the player first; the help line says so. Space and the arrows work as before
 - **The times beside a recording are those of its player** (#1277): *What happened* and the comments now leave out idle time, as the seek bar does. Links to a moment, old ones too, still open at the same place
 - **Past objectives write their shares in percent** (#1277): `25% (target 50%)`, no longer `0.250 (target 0.500)`
+- **Comments of a recording that cannot be read say so** (#1277), no longer *None yet*
 <!-- 0.21 end -->
 
 ### Added

@@ -154,7 +154,7 @@ fn no_page_holds_an_inline_script_or_a_handler_attribute() {
             "sess-1",
             None,
             None,
-            &[],
+            Some(&[]),
             crate::RowActions::default(),
             &crate::ReplayView {
                 recordings: &[],
