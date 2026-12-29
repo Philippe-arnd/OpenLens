@@ -1,5 +1,5 @@
 /** The part of an element this module reads (a DOM `Element` fits; a text
- * node has neither `closest` nor attributes). */
+ * node or a document has neither `closest` nor attributes). */
 export interface El {
     tagName: string;
     closest(selector: string): unknown;
@@ -7,6 +7,7 @@ export interface El {
     parentElement?: unknown;
     ownerSVGElement?: unknown;
     getRootNode?(): unknown;
+    ownerDocument?: unknown;
 }
 /** The fields of an rrweb event read here, whatever its type. */
 export interface RecEvent {
