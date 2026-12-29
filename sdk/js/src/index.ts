@@ -132,6 +132,8 @@ export interface SurveyDef {
 }
 let activeSurveys: SurveyDef[] = [];
 let surveyOpen = false;
+/** Surveys closed in this page (kept in the browser too, when it may be). */
+const asked = new Set<string>();
 /** A page view was sent: `$pageview` surveys are checked again once
  * `/flags` answers (#1131). */
 let sawPage = false;
@@ -144,18 +146,6 @@ function uuid(): string {
   });
 }
 
-/** Where the SDK keeps its state: the browser's localStorage, or memory
- * only in cookieless mode (#273), so nothing is written to the device. */
-const memory = new Map<string, string>();
-const memStore = {
-  getItem: (k: string) => memory.get(k) ?? null,
-  setItem: (k: string, v: string) => void memory.set(k, v),
-  removeItem: (k: string) => void memory.delete(k),
-};
-function store(): Pick<Storage, "getItem" | "setItem" | "removeItem"> {
-  return cfg?.cookieless ? memStore : localStorage;
-}
-
 /** In cookieless mode the server derives the anonymous visitor and the
  * session from a daily rotating hash: the SDK sends this placeholder. */
 const COOKIELESS = "$cookieless";
@@ -164,26 +154,36 @@ function storageKey(): string {
   return `openlens_${cfg?.key ?? ""}`;
 }
 
-function load(): State {
+/** What the browser keeps for the SDK under `name`, as it was given to
+ * [`keep`]; null when there is none, storage is blocked, or in cookieless
+ * mode (#273). */
+function kept<T>(name: string): T | null {
   try {
-    const raw = store().getItem(storageKey());
-    if (raw) return JSON.parse(raw) as State;
+    return cfg!.cookieless ? null : (JSON.parse(localStorage.getItem(storageKey() + name)!) as T);
   } catch {
-    // Storage blocked: fall back to memory only.
+    return null;
   }
-  if (cfg?.cookieless) return { anon: COOKIELESS, dims: {}, sid: COOKIELESS, last: 0 };
-  return { anon: uuid(), dims: {}, sid: uuid(), last: 0 };
+}
+
+/** Keep `value` in the browser under `name`; in memory only when storage is
+ * blocked or full, and in cookieless mode. */
+function keep(name: string, value: unknown): void {
+  try {
+    if (!cfg!.cookieless) localStorage.setItem(storageKey() + name, JSON.stringify(value));
+  } catch {
+    // Storage blocked or full: keep going in memory.
+  }
+}
+
+/** A visitor nobody knows yet. */
+function fresh(): State {
+  return cfg!.cookieless ? { anon: COOKIELESS, dims: {}, sid: COOKIELESS, last: 0 } : { anon: uuid(), dims: {}, sid: uuid(), last: 0 };
 }
 
 /** Pick up what another tab of the same app saved (login, logout, the
  * current session), so tabs share one visitor and one session. */
 function refresh(): void {
-  try {
-    const raw = store().getItem(storageKey());
-    if (raw) state = { ...state, ...(JSON.parse(raw) as State) };
-  } catch {
-    // Storage blocked: this tab keeps its own state.
-  }
+  state = { ...state, ...kept<State>("") };
 }
 
 /** The page's route. Hash routers (`#/notes`, `#!/notes`) count as paths. */
@@ -200,17 +200,13 @@ function isBot(): boolean {
 }
 
 function save(): void {
-  try {
-    store().setItem(storageKey(), JSON.stringify(state));
-  } catch {
-    // Storage blocked or full: keep going in memory.
-  }
+  keep("", state);
 }
 
 /** New session after 30 min of inactivity or when the UTC day changes. */
 function touchSession(now: number): void {
   const dayChanged = new Date(now).toISOString().slice(0, 10) !== new Date(state.last).toISOString().slice(0, 10);
-  if (!state.last || now - state.last > SESSION_GAP || dayChanged) state.sid = cfg?.cookieless ? COOKIELESS : uuid();
+  if (!state.last || now - state.last > SESSION_GAP || dayChanged) state.sid = fresh().sid;
   state.last = now;
 }
 
@@ -226,6 +222,9 @@ function cleanUrl(href: string): string {
   return kept.length ? `${base}?${kept.join("&")}` : base || "";
 }
 
+/** The traits the board slices by, on every event. */
+const DIMS = ["role", "account", "plan"] as const;
+
 function base(): Props {
   const p: Props = {
     $current_url: cleanUrl(location.href),
@@ -236,9 +235,7 @@ function base(): Props {
   };
   if (cfg?.release) p.$release = cfg.release;
   if (build) p.$build = build;
-  if (state.dims.role) p.$role = state.dims.role;
-  if (state.dims.account) p.$account = state.dims.account;
-  if (state.dims.plan) p.$plan = state.dims.plan;
+  for (const k of DIMS) if (state.dims[k]) p["$" + k] = state.dims[k];
   if (state.dims.internal) p.$internal = true;
   // An automated browser says so (WebDriver); the server decides (D-233).
   if (navigator.webdriver) p.$agent = "unknown";
@@ -298,7 +295,7 @@ export function track(event: string, props?: Props): void {
  * server serves `/c.js` with their hashed URLs in their place). */
 function script(host: string, file: string): void {
   const s = document.createElement("script");
-  s.src = host.replace(/\/$/, "") + file;
+  s.src = host + file;
   s.async = true;
   document.head.appendChild(s);
 }
@@ -330,22 +327,12 @@ function startMood(after: unknown): void {
  * the team (#1131). */
 function maybeSurvey(event: string): void {
   if (surveyOpen || window.__openlensMood?.open || consent !== "granted" || !cfg || state.dims.internal) return;
-  const done = (k: string) => {
-    try {
-      return store().getItem(`${storageKey()}_survey_${k}`) === "1";
-    } catch {
-      return true;
-    }
-  };
-  const s = activeSurveys.find((x) => x.trigger === event && !done(x.key));
+  const s = activeSurveys.find((x) => x.trigger === event && !asked.has(x.key) && !kept(`_survey_${x.key}`));
   if (!s) return;
   surveyOpen = true;
   const close = (props: Props) => {
-    try {
-      store().setItem(`${storageKey()}_survey_${s.key}`, "1");
-    } catch {
-      // memory only
-    }
+    asked.add(s.key);
+    keep(`_survey_${s.key}`, 1);
     surveyOpen = false;
     track("$survey", { $survey: s.key, ...props });
     flush();
@@ -393,51 +380,29 @@ export function feedback(text: string, opts: { feature?: string; rating?: number
 function loadFlags(): void {
   if (!cfg || !origFetch) return;
   const q = new URLSearchParams({ key: cfg.key, distinct_id: state.uid ?? state.anon });
-  if (state.dims.role) q.set("role", state.dims.role);
-  if (state.dims.account) q.set("account", state.dims.account);
-  if (state.dims.plan) q.set("plan", state.dims.plan);
+  for (const k of DIMS) if (state.dims[k]) q.set(k, state.dims[k]!);
   for (const [k, v] of Object.entries(state.dims.properties ?? {}).slice(0, 20)) {
     if (v !== undefined && v !== null && v !== "") q.set(`p.${k.toLowerCase()}`, String(v).slice(0, 100));
   }
-  origFetch(`${cfg.host.replace(/\/$/, "")}/flags?${q}`)
+  origFetch(`${cfg.host}/flags?${q}`)
     .then((r) => (r.ok ? r.json() : null))
-    .then((j: { flags?: string[]; variants?: Record<string, string>; surveys?: SurveyDef[]; replay_rate?: unknown; sample_rate?: unknown } | null) => {
-      if (Array.isArray(j?.surveys)) {
+    .then((j: { flags?: string[]; variants?: Record<string, string>; surveys?: SurveyDef[]; replay_rate?: unknown; sample_rate?: unknown; sister_hosts?: unknown; mood?: unknown } | null) => {
+      if (!j) return;
+      if (Array.isArray(j.surveys)) {
         activeSurveys = j.surveys;
         // The page view may have gone before the answer (#1131).
         if (sawPage) maybeSurvey("$pageview");
       }
-      if (j) sisterHosts = validSisters((j as Record<string, unknown>).sister_hosts);
-      if (j) startMood((j as Record<string, unknown>).mood);
-      // A server without sampling (no `replay_rate`) records every session.
-      const rate = j ? (validRate(j.replay_rate) ?? 1) : undefined;
-      // And without a budget (no `sample_rate`) every session sends all.
-      if (j) {
-        sampleRate = validRate(j.sample_rate) ?? 1;
-        try {
-          store().setItem(`${storageKey()}_srate`, String(sampleRate));
-        } catch {
-          // memory only
-        }
-      }
-      if (rate !== undefined) {
-        replayRate = rate;
-        try {
-          store().setItem(`${storageKey()}_rate`, String(rate));
-        } catch {
-          // memory only
-        }
-        window.__openlensReplay?.wake?.();
-      }
-      if (j?.flags) {
-        activeFlags = j.flags;
-        activeVariants = j.variants ?? {};
-        try {
-          store().setItem(`${storageKey()}_flags`, JSON.stringify(activeFlags));
-          store().setItem(`${storageKey()}_variants`, JSON.stringify(activeVariants));
-        } catch {
-          // memory only
-        }
+      sisterHosts = validSisters(j.sister_hosts);
+      startMood(j.mood);
+      // A server without sampling (no `replay_rate`) records every session,
+      // and without a budget (no `sample_rate`) every session sends all.
+      keep("_rate", (replayRate = validRate(j.replay_rate) ?? 1));
+      keep("_srate", (sampleRate = validRate(j.sample_rate) ?? 1));
+      window.__openlensReplay?.wake?.();
+      if (j.flags) {
+        keep("_flags", (activeFlags = j.flags));
+        keep("_variants", (activeVariants = j.variants ?? {}));
       }
     })
     .catch(() => undefined);
@@ -533,7 +498,7 @@ export function flush(beacon = false): void {
   const batch = queue;
   const body = JSON.stringify({ sent_at: new Date().toISOString(), batch });
   queue = [];
-  const url = `${cfg.host.replace(/\/$/, "")}/capture?key=${encodeURIComponent(cfg.key)}`;
+  const url = `${cfg.host}/capture?key=${encodeURIComponent(cfg.key)}`;
   // The page is going away: send within the unload budget, or park it
   // for the next visit (#433).
   if (beacon) {
@@ -545,13 +510,19 @@ export function flush(beacon = false): void {
   const retry = () => {
     queue = batch.concat(queue).slice(-MAX_QUEUE);
   };
-  origFetch?.(url, { method: "POST", body, keepalive: body.length < 60000, headers: { "content-type": "text/plain" } }).then(
-    (r) => (r.status >= 500 || r.status === 429) && retry(),
-    retry,
-  );
+  post(url, body, body.length < 60000, retry);
 }
 
 let origFetch: typeof fetch | undefined;
+
+/** POST `body`; `failed` when the server is away or asks to come back.
+ * text/plain keeps it a "simple" request: no CORS preflight. */
+function post(url: string, body: string, keepalive: boolean, failed: () => void): void {
+  origFetch?.(url, { method: "POST", body, keepalive, headers: { "content-type": "text/plain" } }).then(
+    (r) => (r.status >= 500 || r.status === 429) && failed(),
+    failed,
+  );
+}
 
 /** What a leaving page may still send, shared with the replay bundle (#433). */
 const unloadBudget = new UnloadBudget();
@@ -568,16 +539,12 @@ function deviceStore(): Store | undefined {
 }
 
 function unloadSender(): Sender {
-  // text/plain keeps these "simple" requests: no CORS preflight.
   const beacon = navigator.sendBeacon
     ? (url: string, body: string) => navigator.sendBeacon(url, new Blob([body], { type: "text/plain" }))
     : undefined;
   return {
     beacon,
-    keepalive: (url, body) =>
-      void origFetch?.(url, { method: "POST", body, keepalive: true, headers: { "content-type": "text/plain" } }).catch(
-        () => undefined,
-      ),
+    keepalive: (url, body) => post(url, body, true, () => undefined),
     store: deviceStore(),
     now: Date.now,
   };
@@ -587,14 +554,9 @@ function unloadSender(): Sender {
 function resendParked(): void {
   const s = deviceStore();
   if (!s || !cfg) return;
-  const host = cfg.host.replace(/\/$/, "");
   for (const p of takeParked(s, Date.now())) {
-    if (!p.url.startsWith(`${host}/`)) continue;
-    const again = () => park(s, p);
-    origFetch?.(p.url, { method: "POST", body: p.body, headers: { "content-type": "text/plain" } }).then(
-      (r) => (r.status >= 500 || r.status === 429) && again(),
-      again,
-    );
+    if (!p.url.startsWith(`${cfg.host}/`)) continue;
+    post(p.url, p.body, false, () => park(s, p));
   }
 }
 
@@ -650,16 +612,19 @@ function lineage(el: Element, path?: EventTarget[]): Element[] {
   return out;
 }
 
+/** Is one of these elements marked `data-openlens-<mark>`? */
+const marked = (up: Element[], mark: string) => up.some((x) => x.hasAttribute(`data-openlens-${mark}`));
+
 function describe(el: Element, path?: EventTarget[]): Props {
   const up = lineage(el, path);
   const p: Props = { $tag: el.tagName.toLowerCase() };
   const f = up.find((x) => x.hasAttribute("data-feature"));
   if (f) p.$feature = f.getAttribute("data-feature");
-  if (up.some((x) => x.hasAttribute("data-openlens-help"))) p.$help = true;
+  if (marked(up, "help")) p.$help = true;
   if (el.id) p.$id = el.id;
   const isInput = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
   // Text under data-openlens-mask is private (e.g. decrypted user content): never sent.
-  const masked = up.some((x) => x.hasAttribute("data-openlens-mask"));
+  const masked = marked(up, "mask");
   const text = (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
   if (!isInput && !masked) {
     // Under data-feature the text is the app's own label; elsewhere it may
@@ -676,6 +641,9 @@ function describe(el: Element, path?: EventTarget[]): Props {
   if (href) p.$href = href.split("?")[0]?.slice(0, 200);
   return p;
 }
+
+/** Hear `type` before the page does; never stops or delays it. */
+const on = (type: string, f: (e: Event) => void) => addEventListener(type, f, { capture: true, passive: true });
 
 const CLICKABLE = "a,button,[role=button],input[type=submit],input[type=button],summary,label,[data-feature],[data-openlens-help]";
 const rage = new Rage<Element>();
@@ -709,7 +677,7 @@ function autocapture(): void {
       // is only the component's host element.
       const path = e.composedPath();
       const target = path.find((x): x is Element => x instanceof Element && x.matches(CLICKABLE));
-      if (!target || lineage(target, path).some((x) => x.hasAttribute("data-openlens-ignore"))) return;
+      if (!target || marked(lineage(target, path), "ignore")) return;
       // A double-click is one gesture: rage needs 3 of them (#998).
       const raged = rage.hit(target, Date.now());
       // Position for heatmaps: x as a share of the viewport width (layouts
@@ -723,7 +691,7 @@ function autocapture(): void {
   );
   const onSubmit = (e: Event) => {
     const form = e.target instanceof HTMLFormElement ? e.target : null;
-    if (!form || lineage(form).some((x) => x.hasAttribute("data-openlens-ignore"))) return;
+    if (!form || marked(lineage(form), "ignore")) return;
     track("$submit", { ...describe(form), $form: form.getAttribute("name") || form.id || undefined });
   };
   document.addEventListener("submit", onSubmit, true);
@@ -736,8 +704,8 @@ function autocapture(): void {
     if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) return null;
     if (el instanceof HTMLInputElement && ["password", "hidden", "submit", "button", "reset", "image", "file"].includes(el.type)) return null;
     const form = el.form;
-    if (!form || lineage(el).some((x) => x.hasAttribute("data-openlens-ignore") || x.hasAttribute("data-openlens-mask"))) return null;
-    return { el, form };
+    const up = lineage(el);
+    return !form || marked(up, "ignore") || marked(up, "mask") ? null : { el, form };
   };
   document.addEventListener(
     "focusin",
@@ -949,23 +917,19 @@ export function init(config: Config): void {
   const gpc = (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true;
   if (navigator.doNotTrack === "1" || gpc || config.consent === "denied") consent = "denied";
   else consent = config.consent ?? "granted";
-  cfg = { ...config, release: config.release || detectRelease() };
+  cfg = { ...config, host: config.host.replace(/\/$/, ""), release: config.release || detectRelease() };
   try {
     build = buildFingerprint(pageAssets(), location.origin, config.host);
   } catch {
     build = undefined;
   }
   origFetch = window.fetch?.bind(window);
-  state = load();
-  try {
-    activeFlags = JSON.parse(store().getItem(`${storageKey()}_flags`) || "[]") as string[];
-    activeVariants = JSON.parse(store().getItem(`${storageKey()}_variants`) || "{}") as Record<string, string>;
-    replayRate = validRate(Number(store().getItem(`${storageKey()}_rate`) ?? NaN));
-    sampleRate = validRate(Number(store().getItem(`${storageKey()}_srate`) ?? NaN));
-  } catch {
-    activeFlags = [];
-    activeVariants = {};
-  }
+  state = fresh();
+  refresh();
+  activeFlags = kept("_flags") ?? [];
+  activeVariants = kept("_variants") ?? {};
+  replayRate = validRate(kept("_rate"));
+  sampleRate = validRate(kept("_srate"));
   if (isBot()) consent = "denied";
   arrive();
   if (consent === "denied") return;
