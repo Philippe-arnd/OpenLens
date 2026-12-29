@@ -319,7 +319,10 @@ async fn page_at(
     };
     let env_tab = tab == openlens_ui::SettingsTab::Environments;
     let (environments, allow) = if env_tab {
-        let pe = crate::environments::current(&state, &p.id);
+        let pe = match crate::environments::read(&state, &p.id) {
+            Ok(pe) => pe,
+            Err(e) => return unread(&e),
+        };
         if !pe.seeded {
             crate::environments::spawn_seed(&state, &p.id);
         }

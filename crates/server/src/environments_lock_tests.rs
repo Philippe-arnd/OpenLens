@@ -53,7 +53,7 @@ async fn a_rule_saved_while_the_seed_stores_its_rules_survives() {
         seeded.unwrap().unwrap();
         saved.unwrap().unwrap();
         // Every rule written so far, by either side, is still stored.
-        let rules = load(&state, &project).rules;
+        let rules = load(&state, &project).unwrap().rules;
         for j in 0..=i {
             assert_eq!(
                 rules.lookup(&format!("form-{j}.example.com")),
@@ -67,4 +67,30 @@ async fn a_rule_saved_while_the_seed_stores_its_rules_survives() {
             );
         }
     }
+}
+
+/// Rules that cannot be read are not an empty list: nothing is changed, and
+/// no past event is moved to where an empty list would put it.
+#[tokio::test]
+async fn nothing_is_done_with_rules_that_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, project) = state(dir.path());
+    state.meta.lose_table_for_tests("settings").unwrap();
+    let rule = env::Rule {
+        host: "app.example.com".into(),
+        env: "production".into(),
+    };
+    let c = RuleChange {
+        environment_rule: Some(rule),
+        ..Default::default()
+    };
+    let refused = change(&state, &project, &c).unwrap_err();
+    assert_eq!(refused.0, StatusCode::SERVICE_UNAVAILABLE);
+    let req = RelabelRequest {
+        host: "app.example.com".into(),
+        ..Default::default()
+    };
+    let refused = relabel(&state, &project, &req).unwrap_err();
+    assert_eq!(refused.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(read(&state, &project).is_err(), "nor kept as empty");
 }

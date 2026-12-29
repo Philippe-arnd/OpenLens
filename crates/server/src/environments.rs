@@ -13,6 +13,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use openlens_engine::environments::{self as env, Resolution, Rules};
 use openlens_event::Event;
+use openlens_meta::MetaError;
 use serde_json::json;
 
 use crate::{AppState, auth};
@@ -31,28 +32,47 @@ pub(crate) struct ProjectEnv {
     pub(crate) seeded: bool,
 }
 
-pub(crate) fn load(state: &AppState, project: &str) -> ProjectEnv {
-    let rules = state.meta.project_setting(project, RULES).ok().flatten();
-    let seeded = state
-        .meta
-        .project_setting(project, SEEDED)
-        .ok()
-        .flatten()
-        .is_some();
-    ProjectEnv {
+/// The rules as stored now.
+///
+/// # Errors
+/// They cannot be read: that is not a project without rules, and saving
+/// over them would erase them.
+pub(crate) fn load(state: &AppState, project: &str) -> Result<ProjectEnv, MetaError> {
+    let rules = state.meta.project_setting(project, RULES)?;
+    let seeded = state.meta.project_setting(project, SEEDED)?.is_some();
+    Ok(ProjectEnv {
         rules: Rules::parse(rules.as_deref()),
         seeded,
-    }
+    })
 }
 
 /// The project's rules, from the cache (a minute) or the metadata store.
-pub(crate) fn current(state: &AppState, project: &str) -> Arc<ProjectEnv> {
+///
+/// # Errors
+/// They cannot be read; nothing is cached then.
+pub(crate) fn read(state: &AppState, project: &str) -> Result<Arc<ProjectEnv>, MetaError> {
     if let Some(p) = state.caches.env_rules.get(&project.to_owned()) {
-        return p;
+        return Ok(p);
     }
-    let p = Arc::new(load(state, project));
+    let p = Arc::new(load(state, project)?);
     state.caches.env_rules.insert(project.to_owned(), p.clone());
-    p
+    Ok(p)
+}
+
+/// [`read`], with no rule while they cannot be read.
+pub(crate) fn current(state: &AppState, project: &str) -> Arc<ProjectEnv> {
+    read(state, project).unwrap_or_else(|err| {
+        tracing::warn!(project, %err, "environments: rules not read");
+        Arc::default()
+    })
+}
+
+/// The refusal of a change whose rules cannot be read.
+pub(crate) fn unread(err: &MetaError) -> (StatusCode, String) {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        format!("the environment settings could not be read now, nothing was changed: {err}"),
+    )
 }
 
 /// The sister hosts of the page asking for its flags (#710, D-112): the
@@ -116,7 +136,7 @@ pub(crate) fn apply(state: &AppState, project: &str, events: &mut Vec<Event>) {
 /// lock. Blocking. Returns how many rules it added.
 pub(crate) fn merge_seed(state: &AppState, project: &str, seeded: &Rules) -> Result<usize, String> {
     let _held = write_lock();
-    let mut now = load(state, project).rules;
+    let mut now = load(state, project).map_err(|e| e.to_string())?.rules;
     let mut added = 0;
     for r in &seeded.rules {
         if now.lookup(&r.host).is_none()
@@ -146,7 +166,15 @@ pub(crate) fn spawn_seed(state: &AppState, project: &str) {
     state.caches.env_seeding.insert(key.clone(), ());
     let st = state.clone();
     tokio::spawn(async move {
-        let before = current(&st, &key);
+        // Read again: rules that could not be read look unseeded.
+        let before = match read(&st, &key) {
+            Ok(p) if p.seeded => return,
+            Ok(p) => p,
+            Err(err) => {
+                tracing::warn!(project = %key, %err, "environments: seed failed; retried later");
+                return;
+            }
+        };
         match env::seed_rules(&st.query, &key, &before.rules).await {
             Ok(seeded) => {
                 let (s, k) = (st.clone(), key.clone());
@@ -187,7 +215,7 @@ pub(crate) async fn api_list(
     }
     let (st, id) = (state.clone(), project.clone());
     let p = match tokio::task::spawn_blocking(move || {
-        st.meta.project(&id).map(|o| o.map(|_| current(&st, &id)))
+        st.meta.project(&id)?.map(|_| read(&st, &id)).transpose()
     })
     .await
     {
@@ -233,7 +261,7 @@ pub(crate) struct MonitorChange {
 /// /api/projects/{id}`.
 #[derive(Debug, Default, serde::Deserialize)]
 pub(crate) struct RuleChange {
-    /// Replace every rule.
+    /// Replace every host rule (the other settings stay).
     pub(crate) environment_rules: Option<Vec<env::Rule>>,
     /// Add or change one rule: `{"host", "env"}`.
     pub(crate) environment_rule: Option<env::Rule>,
@@ -285,7 +313,7 @@ pub(crate) fn change(
 ) -> Result<Rules, (StatusCode, String)> {
     let bad_request = |e: &str| (StatusCode::BAD_REQUEST, e.to_owned());
     let _held = write_lock();
-    let mut rules = load(state, project).rules;
+    let mut rules = load(state, project).map_err(|e| unread(&e))?.rules;
     if let Some(all) = &c.environment_rules {
         if all.len() > env::MAX_RULES {
             return Err((
@@ -293,7 +321,9 @@ pub(crate) fn change(
                 "a project holds at most 200 host rules".into(),
             ));
         }
-        rules = Rules::default();
+        // Only the host rules: aliases, hidden environments, monitors and
+        // the allow-list are other settings.
+        rules.rules.clear();
         for r in all {
             env::set_environment_rule(&mut rules, &r.host, &r.env)
                 .map_err(|e| (StatusCode::BAD_REQUEST, format!("{}: {e}", r.host)))?;
@@ -373,7 +403,11 @@ pub(crate) fn classify_app_host(
     project: &str,
     app_url: &str,
 ) -> Option<Result<env::Relabelled, String>> {
-    let host = env::app_host_rule(&load(state, project).rules, app_url)?;
+    let now = match load(state, project) {
+        Ok(p) => p.rules,
+        Err(e) => return Some(Err(unread(&e).1)),
+    };
+    let host = env::app_host_rule(&now, app_url)?;
     let c = RuleChange {
         environment_rule: Some(env::Rule {
             host,
@@ -424,7 +458,7 @@ pub(crate) fn relabel(
         env::check_relabel(&req.host, req.days).map_err(|e| (StatusCode::BAD_REQUEST, e.into()))?;
     let failed = |e: String| (StatusCode::INTERNAL_SERVER_ERROR, e);
     // The rules as stored now, not as cached a minute ago.
-    let p = load(state, project);
+    let p = load(state, project).map_err(|e| unread(&e))?;
     let to = chrono::Utc::now().date_naive();
     let from = to - chrono::Duration::days(days - 1);
     let target = |url: Option<&str>, stored: &str| {
