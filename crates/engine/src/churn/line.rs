@@ -185,7 +185,8 @@ fn epoch_day(t: &str) -> String {
 }
 
 /// One row per user and role over the last 90 days at `now`, with the
-/// filters `f`: `distinct_id`, `role`, the days of their first and last
+/// filters `f`, from the event source `src` and `person_day`, whose raw role
+/// `role` maps: `distinct_id`, `role`, the days of their first and last
 /// interactions (`fd`, `ld`; UTC days, as [`super::users_sql`] reads
 /// them) and whether they cancelled (`cancelled`, an event matching
 /// `cancel`). The first of a user's rows is the earliest `fd`, the last
@@ -195,16 +196,15 @@ fn epoch_day(t: &str) -> String {
 /// `person_day`'s interaction columns, every other day from the events
 /// (D-040, D-148). Cancellations always come from the events: a narrow
 /// scan of the one event.
-fn user_rows(
-    r: &Reads<'_>,
+pub(super) fn user_rows(
+    (src, role): (&str, &str),
     rolled: &[NaiveDate],
     f: &Filters,
     now: DateTime<Utc>,
     cancel: &str,
 ) -> Result<String> {
-    let src = r.src;
     let w = f.clause_at(90, now)?;
-    let (skip, from_rollup) = crate::board_people::split(rolled, now, 90, f, r.role);
+    let (skip, from_rollup) = crate::board_people::split(rolled, now, 90, f, role);
     let mut sql = format!(
         "SELECT distinct_id, role, {fd} AS fd, {ld} AS ld, \
          max(CASE WHEN {cancel} THEN 1 ELSE 0 END) AS cancelled \
@@ -220,7 +220,6 @@ fn user_rows(
         " UNION ALL SELECT distinct_id, role, fd, ld, 0 AS cancelled FROM \
          (SELECT person AS distinct_id, {role} AS role, {fd} AS fd, {ld} AS ld \
           FROM person_day WHERE {rw} AND last_interaction_ts IS NOT NULL) p WHERE {USER}",
-        role = r.role,
         fd = epoch_day("first_interaction_ts"),
         ld = epoch_day("last_interaction_ts"),
     ));
@@ -252,7 +251,7 @@ async fn lines_now(
     };
     // Only the days rolled up with the interaction columns (D-148).
     let rolled = crate::board_people::with_interactions(q, project, reads.rolled).await?;
-    let rows = user_rows(reads, &rolled, f, now, &cancel)?;
+    let rows = user_rows((reads.src, reads.role), &rolled, f, now, &cancel)?;
     let today = now.timestamp().div_euclid(86_400);
     let res = q.sql(project, &lines_sql(&rows, today, c)).await?;
     let mut lives: HashMap<Option<String>, Vec<(i64, bool)>> = HashMap::new();

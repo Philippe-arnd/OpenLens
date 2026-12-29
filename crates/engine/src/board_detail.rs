@@ -227,7 +227,7 @@ pub async fn board_detail(
 }
 
 /// The canonical role of a raw `role`: the map's lookup, or `role`.
-fn role_of(m: Option<&FeatureMap>) -> String {
+pub(crate) fn role_of(m: Option<&FeatureMap>) -> String {
     m.map_or_else(|| "role".to_owned(), |m| lookups(m).0)
 }
 

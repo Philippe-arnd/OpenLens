@@ -6,7 +6,6 @@
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use openlens_engine::churn::Quiet;
 use openlens_engine::commands::explore::{self as cmd, FilteredInput};
 use openlens_engine::commands::{Caller, Command, Error, Host};
 use serde::Deserialize;
@@ -514,7 +513,7 @@ pub(crate) async fn churn(
 }
 
 /// `GET /p/{id}/retention` (#619): the weekly cohorts, as the whole board
-/// gives them, the survival curve of the churn report, the shape of use
+/// gives them, the survival curve, as in the churn report, the shape of use
 /// (#1105) and the app's rhythm (#1098). One that cannot be read leaves the
 /// others on the page (#1198).
 pub(crate) async fn retention(
@@ -535,11 +534,6 @@ pub(crate) async fn retention(
     // Streamed when slow (#686, D-073).
     crate::streamed::page(shell, async move {
         let map = crate::load_map(&state, &p.id).await;
-        let input = cmd::ChurnInput {
-            project: p.id.clone(),
-            filters: Some(f.clone()),
-            quiet: Quiet::default(),
-        };
         let caller = Caller::default();
         let of = openlens_engine::commands::views::FilteredInput {
             project: p.id.clone(),
@@ -553,10 +547,10 @@ pub(crate) async fn retention(
             period: None,
         };
         let m = map.as_ref().map(|(m, v)| (m, *v));
-        let (b, cohorts, c, rhythm, shape) = tokio::join!(
+        let (b, cohorts, stay, rhythm, shape) = tokio::join!(
             filter_bar(&state, &p.id, &f, m.map(|(m, _)| m)),
             openlens_engine::retention_cohorts(&state.query, &p.id, &f, m),
-            cmd::Churn::run(&state, &caller, input),
+            openlens_engine::churn::stay(&state.query, &p.id, m.map(|(m, _)| m), &f),
             openlens_engine::commands::usage::Rhythm::run(&state, &caller, of),
             openlens_engine::commands::usage::Shape::run(&state, &caller, shape)
         );
@@ -576,7 +570,7 @@ pub(crate) async fn retention(
                 &b,
                 &f,
                 block(&p.id, "cohorts", cohorts).as_deref(),
-                block(&p.id, "survival", c).as_ref(),
+                block(&p.id, "survival", stay).as_ref(),
                 block(&p.id, "rhythm", rhythm).as_ref(),
                 block(&p.id, "shape", shape).as_ref(),
             ),

@@ -22,8 +22,10 @@ use crate::{INTERACTION, text};
 
 mod line;
 mod people;
+mod stay;
 pub(crate) use line::{Reads, line};
 pub use people::churn;
+pub use stay::{Stay, stay};
 
 /// Quiet users listed at most.
 pub const MAX_QUIET: usize = 100;
@@ -184,6 +186,10 @@ pub struct WinBack {
     /// Mean active days since they returned.
     pub mean_active_days: f64,
 }
+
+/// The days since their first visit at which the share of the users still
+/// active is given.
+const SURVIVAL_AT: [i64; 12] = [0, 1, 2, 3, 7, 14, 21, 30, 45, 60, 75, 90];
 
 /// Days of life in which adoption is measured.
 const EARLY_DAYS: i64 = 14;

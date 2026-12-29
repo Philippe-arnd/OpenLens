@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
+use openlens_engine::churn::Stay;
 use openlens_engine::{AcquisitionRow, ChurnReport, RetentionRow};
 
 fn project() -> ProjectInfo<'static> {
@@ -350,8 +351,7 @@ fn revenue_without_payments_shows_the_snippet() {
     );
 }
 
-/// The page of two cohorts and of a churn report with a falling curve, and
-/// the cohorts.
+/// The page of two cohorts and of a falling survival curve, and the cohorts.
 fn retention_page() -> (Vec<RetentionRow>, String) {
     let rows = vec![
         RetentionRow {
@@ -365,19 +365,18 @@ fn retention_page() -> (Vec<RetentionRow>, String) {
             weeks: vec![0.24, 0.2],
         },
     ];
-    let c = ChurnReport {
+    let stay = Stay {
         window: 14,
         users: 40,
         survival: vec![(0, 1.0), (7, 0.8), (30, 0.45), (60, 0.45), (90, 0.2)],
         median_days: Some(21),
-        ..ChurnReport::default()
     };
     let html = render(retention(
         &project(),
         &Board::default(),
         &Filters::default(),
         Some(&rows),
-        Some(&c),
+        Some(&stay),
         None,
         None,
     ));
@@ -387,13 +386,13 @@ fn retention_page() -> (Vec<RetentionRow>, String) {
 /// #1198: a block that could not be read is said, and the others show.
 #[test]
 fn a_retention_block_that_cannot_be_read_leaves_the_others() {
-    let (rows, c) = (cohorts(), ChurnReport::default());
-    let page = |cohorts, c| {
+    let (rows, stay) = (cohorts(), Stay::default());
+    let page = |cohorts, stay| {
         let (b, f) = (Board::default(), Filters::default());
-        render(retention(&project(), &b, &f, cohorts, c, None, None))
+        render(retention(&project(), &b, &f, cohorts, stay, None, None))
     };
     let (table, curve) = ("Weekly cohorts, last 8 weeks", "How long they stay");
-    let html = page(None, Some(&c));
+    let html = page(None, Some(&stay));
     assert!(html.contains("The weekly cohorts cannot be read now"));
     assert!(html.contains(curve) && !html.contains(table), "{html}");
     let html = page(Some(&rows[..]), None);
@@ -426,14 +425,14 @@ fn the_retention_tab_says_the_rhythm_or_why_it_is_not_known() {
             note: app.why.clone().unwrap_or_else(|| "The note.".into()),
             app,
         };
-        let c = ChurnReport::default();
+        let stay = Stay::default();
         let f = Filters::default();
         render(retention(
             &project(),
             &Board::default(),
             &f,
             Some(&[]),
-            Some(&c),
+            Some(&stay),
             Some(&r),
             None,
         ))
@@ -480,7 +479,7 @@ fn the_retention_tab_shows_who_came_and_who_left() {
         unavailable_days: Vec::new(),
         notes: Vec::new(),
     };
-    let (c, f) = (ChurnReport::default(), Filters::default());
+    let (stay, f) = (Stay::default(), Filters::default());
     let b = Board::default();
     let page = |s: &Shape| {
         render(retention(
@@ -488,7 +487,7 @@ fn the_retention_tab_shows_who_came_and_who_left() {
             &b,
             &f,
             Some(&[]),
-            Some(&c),
+            Some(&stay),
             None,
             Some(s),
         ))
