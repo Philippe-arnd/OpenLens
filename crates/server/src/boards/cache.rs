@@ -39,8 +39,11 @@ pub(crate) type RevenueResult = Result<Option<Revenue>, String>;
 pub(super) struct Entry {
     pub(super) generation: u64,
     pub(super) at: Instant,
-    /// How long it took to compute: what it rests for ([`rest_of`]).
+    /// How long it took to compute.
     pub(super) took: Duration,
+    /// What it rests for ([`rest_of`]): what a computation costs, without
+    /// what slowed down this one ([`cost_of`]).
+    pub(super) cost: Duration,
     pub(super) board: Arc<Board>,
     /// Computed with the board, so a page that shows both is served from
     /// the cache as a whole (#480).
@@ -53,7 +56,7 @@ impl Entry {
     /// How long new data still leaves it alone (D-264); zero once it can
     /// be computed again.
     pub(super) fn rest_left(&self) -> Duration {
-        rest_of(self.took).saturating_sub(self.at.elapsed())
+        rest_of(self.cost).saturating_sub(self.at.elapsed())
     }
 
     pub(super) fn rests(&self) -> bool {
@@ -72,11 +75,18 @@ impl Entry {
     }
 }
 
-/// How long a board that took `took` to compute rests before new data has
-/// it computed again (D-264). One light enough to be computed each time
+/// What computing a board costs, when it took `took` this time and `last`
+/// the time before (D-316): the shorter one. What a board reads changes
+/// slowly, so one that takes much longer waited for the work beside it.
+pub(super) fn cost_of(last: Option<Duration>, took: Duration) -> Duration {
+    last.map_or(took, |last| last.min(took))
+}
+
+/// How long a board whose computation costs `cost` rests before new data
+/// has it computed again (D-264). One light enough to be computed each time
 /// new data lands does not rest.
-pub(super) fn rest_of(took: Duration) -> Duration {
-    let rest = took.saturating_mul(REST);
+pub(super) fn rest_of(cost: Duration) -> Duration {
+    let rest = cost.saturating_mul(REST);
     if rest <= STALE {
         Duration::ZERO
     } else {
@@ -84,8 +94,8 @@ pub(super) fn rest_of(took: Duration) -> Duration {
     }
 }
 
-/// How long it is served once new data landed: while it rests, and as long
-/// again, for the computation that follows.
+/// How long it is served once new data landed, from how long it took: while
+/// it rests, and as long again, for the computation that follows.
 pub(super) fn served_for(took: Duration) -> Duration {
     rest_of(took).saturating_mul(2).clamp(STALE, MAX_AGE)
 }

@@ -41,7 +41,7 @@ fn without_queries(state: &crate::AppState) -> crate::AppState {
 /// however slow the machine that runs the test.
 fn set_took(state: &crate::AppState, d: std::time::Duration) {
     for e in state.boards.inner.entries.lock().unwrap().values_mut() {
-        e.took = d;
+        (e.took, e.cost) = (d, d);
     }
 }
 
@@ -238,6 +238,36 @@ fn a_board_rests_in_proportion_to_its_compute_time() {
     }
     let endless = Duration::from_secs(86_400);
     assert!(super::served_for(endless) <= super::MAX_AGE);
+}
+
+/// D-316: one computation that the work beside it slowed down does not have
+/// the board rest for longer. A board that became heavy does, from its
+/// second one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_board_rests_for_the_shorter_of_its_last_two_computations() {
+    use std::time::Duration;
+    let secs = Duration::from_secs;
+    assert_eq!(super::cost_of(None, secs(33)), secs(33), "the first one");
+    assert_eq!(super::cost_of(Some(secs(6)), secs(33)), secs(6));
+    assert_eq!(super::cost_of(Some(secs(33)), secs(33)), secs(33));
+    assert_eq!(super::cost_of(Some(secs(33)), secs(6)), secs(6));
+
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Slowed", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let f = crate::board_query::BoardQuery::default()
+        .filters("UTC")
+        .unwrap();
+    let key = super::key_of(&p.id, &f, None);
+    // The time before this one, as short as can be.
+    let end = End::Whole;
+    state.boards.attempted(key.clone(), Duration::ZERO, end);
+    super::board(&state, &p.id, &f, None).await.unwrap();
+    let e = state.boards.get(&key).unwrap();
+    assert!(e.took > Duration::ZERO, "what it really took is still said");
+    assert_eq!(e.cost, Duration::ZERO);
+    assert_eq!(state.boards.took(&key), Some(e.took));
 }
 
 /// D-264: neither the server nor a page has a heavy board computed

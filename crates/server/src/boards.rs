@@ -12,7 +12,7 @@
 //! - after new data, the previous result is still served for [`STALE`] while
 //!   one recomputation runs in the background, so a captured event shows on
 //!   the board within about 20 s (10 s flush + [`STALE`]). A board that
-//!   takes long to compute rests before that ([`rest_of`], D-264), is
+//!   takes long to compute rests before that ([`rest_of`], D-264, D-316), is
 //!   served meanwhile ([`served_for`]), and says when it was computed once
 //!   that is over a minute ago ([`LIVE`]);
 //! - after an erasure, nothing computed before it is served
@@ -67,7 +67,7 @@ pub use cache::BoardCache;
 pub(crate) use cache::RevenueResult;
 #[cfg(test)]
 use cache::{Attempt, CAPACITY, MAX_AGE, STALE, rest_of, served_for};
-use cache::{End, Entry, Key, LIVE, fresh, servable};
+use cache::{End, Entry, Key, LIVE, cost_of, fresh, servable};
 pub(crate) use detail::{Parts, for_job, full, full_if_read};
 
 /// The cache key of a board.
@@ -452,6 +452,7 @@ async fn compute(
         generation,
         at: Instant::now(),
         took,
+        cost: cost_of(cache.took(&key), took),
         board: Arc::new(board),
         revenue: Arc::new(revenue),
         parts: Parts::default(),

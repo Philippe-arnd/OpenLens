@@ -337,6 +337,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Fixed
 - **A page no longer waits for the server's own work** (#1227, D-310). On a small server, a board computed again, the alerts or a daily table could take both of the places that queries have. One is now always left to the pages.
+- **The live numbers of a large app stay recent on a small server** (#1193, D-316). When a board was computed at the same moment as another one, it took much longer, and then rested in proportion: nothing new showed for several minutes. One slow computation no longer counts.
 - **Goals cost much less to follow** (#1227, D-311). Every hour, a project with a goal had its whole board computed. The server now reads only the numbers that its goals and guardrails need, with the same values.
 - **One project no longer pushes out the numbers kept for the others** (#1227, D-312). A token that asked for many filters could have the slow numbers of every project counted again. The project that keeps the most now makes room itself.
 - **A board that could not be computed again says why** (#1227, D-313): it took too long, or it needs more memory than the server gives. The page only gave the time of its numbers. The API has `refresh_failed`, and the portfolio `board_failed`: it no longer says *Computing* for a board that failed. A shared page never gives the reason.
