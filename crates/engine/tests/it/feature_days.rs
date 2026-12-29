@@ -21,7 +21,12 @@ use super::lifecycle::ev;
 use super::maintenance::TestHost;
 
 /// A piece of each query that reads the closed days from their tables.
-const MOVED: &[&str] = &["AS came", "WITH used AS", "AS prev_completed"];
+const MOVED: &[&str] = &[
+    "AS came",
+    "WITH used AS",
+    "AS prev_completed",
+    "count(DISTINCT who) AS active",
+];
 
 /// Two features with a success event.
 fn map() -> FeatureMap {

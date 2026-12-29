@@ -18,7 +18,7 @@ use super::{
 };
 use crate::mapdays::MapDays;
 use crate::maphealth::ROUTE_SQL;
-use crate::population::{people_days, user_days};
+use crate::population::user_days;
 use crate::ttfb::{Sample, TtfbBreakdown};
 use crate::vital_parts::PHASES;
 use crate::{Filters, Result, Span, USER, float, int, text};
@@ -249,22 +249,24 @@ pub(crate) async fn errors(
     })
 }
 
-/// Per role: its users and those of the app, most users first.
+/// Per role: its users and those of the app, most users first, from the
+/// rows of [`usage`].
 pub(crate) async fn roles(
     q: &QueryEngine,
     project: &str,
-    src: &str,
+    m: &FeatureMap,
+    days: &MapDays,
     f: &Filters,
     key: &str,
 ) -> Result<Vec<RoleUse>> {
     let q = q.with_params(&f.params()?);
-    let (w, k) = (f.clause(DAYS)?, crate::lit(key)?);
     let sql = format!(
-        "SELECT role, {active} AS active, {users} AS users \
-         FROM {src} WHERE {w} AND {USER} AND role IS NOT NULL GROUP BY role \
+        "SELECT role, count(DISTINCT who) AS active, \
+         count(DISTINCT CASE WHEN feature = {k} THEN who END) AS users \
+         FROM {people} WHERE cur AND {USER} AND role IS NOT NULL GROUP BY role \
          ORDER BY users DESC, active DESC, role LIMIT {MAX_ROLES}",
-        active = people_days("timestamp"),
-        users = user_days("timestamp", &format!("feature = {k}")),
+        k = crate::lit(key)?,
+        people = days.people(m, f)?,
     );
     let rows = q.sql(project, &sql).await?.rows;
     let daily = q.daily(project).await?;
