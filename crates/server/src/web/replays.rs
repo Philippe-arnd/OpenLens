@@ -183,9 +183,16 @@ pub(super) async fn player_page(
         return not_found();
     }
     let root = state.data_dir.clone();
-    let pid = p.id.clone();
-    let recordings =
-        tokio::task::spawn_blocking(move || openlens_replay::list(&root, &pid, None)).await;
+    let (pid, sid) = (p.id.clone(), session.clone());
+    // The latest ones, and this one however old it is.
+    let recordings = tokio::task::spawn_blocking(move || {
+        let mut found = openlens_replay::list(&root, &pid, None)?;
+        if !found.iter().any(|r| r.session_id == sid) {
+            found.extend(openlens_replay::one(&root, &pid, &sid)?);
+        }
+        Ok::<_, openlens_replay::Error>(found)
+    })
+    .await;
     let Ok(Ok(recordings)) = recordings else {
         return cannot_read();
     };
@@ -329,7 +336,7 @@ pub(super) async fn watch_churned(
         {
             let root = state.data_dir.clone();
             let pid = p.id.clone();
-            tokio::task::spawn_blocking(move || openlens_replay::list(&root, &pid, None))
+            tokio::task::spawn_blocking(move || openlens_replay::list_all(&root, &pid))
         }
     );
     let (Ok(sessions), Ok(Ok(recorded))) = (sessions, recorded) else {

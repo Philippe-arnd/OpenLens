@@ -145,3 +145,35 @@ async fn the_heatmap_is_drawn_over_a_recording_that_shows_the_page() {
     let shown = body(get(&h, overlay, Some(&cookie), false).await).await;
     assert!(shown.contains("/replays/shows-it/events.json"), "{shown}");
 }
+
+/// The list shows the latest recordings; the page of an older one, which
+/// other pages link to, still opens.
+#[tokio::test]
+async fn a_recording_too_old_for_the_list_still_opens() {
+    let h = harness();
+    let events = serde_json::value::RawValue::from_string("[]".to_owned()).unwrap();
+    let now = chrono::Utc::now();
+    for i in 0..=openlens_replay::LIST_LIMIT {
+        let session = format!("s{i}");
+        openlens_replay::append(
+            &h.state.data_dir,
+            "default",
+            &session,
+            "ana",
+            0,
+            &events,
+            now,
+        )
+        .unwrap();
+    }
+    let listed = openlens_replay::list(&h.state.data_dir, "default", None).unwrap();
+    let left_out = (0..=openlens_replay::LIST_LIMIT)
+        .map(|i| format!("s{i}"))
+        .find(|s| listed.iter().all(|r| r.session_id != *s))
+        .unwrap();
+    let cookie = login_cookie(&h).await;
+    let page = format!("/p/default/replays/{left_out}");
+    let resp = get(&h, &page, Some(&cookie), false).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(body(resp).await.contains("ana"));
+}

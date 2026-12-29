@@ -68,6 +68,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A recording that cannot be played says so** (#1277). A failed read or a broken recording left *Loading the recording…* for ever, and events or clicks that could not be read were left out without a word.
 - **A recording too large to be played whole says that it is its beginning** (#1277). It ended early without a word.
 - **Recordings that cannot be read say so** (#1277), on the page of a recording and behind *Watch one* on the Churn page. Both said that nothing was recorded.
+- **A recording older than the latest 200 opens again** (#1277). The list of one person, the errors and the events link to it, and its page said that there was no recording. The *Replays* tab of a feature, the click map over the page and *Watch one* find these recordings too.
 <!-- 0.21 end -->
 
 ### Added
