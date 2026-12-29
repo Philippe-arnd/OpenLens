@@ -93,6 +93,11 @@ type Days = (String, Option<String>);
 /// day, and the last one is needed. `session_feature_day` also holds the
 /// sessions with a web vital or a scroll of the feature and no use of it:
 /// one that starts after the last use is not an attempt.
+///
+/// A use without a session is in `person_day` alone, which has the first and
+/// the last use of the day (#1277). It is told by a row without a session, or
+/// by a use before the day's first session on the feature, or after its last
+/// one. Between two sessions of one day, it cannot be told.
 fn unfinished_sql(
     src: &str,
     w: &str,
@@ -113,10 +118,20 @@ fn unfinished_sql(
     if let Some(rolled) = rolled {
         let of = format!("WHERE {rolled} AND person <> '$server' AND feature = {k}");
         rows.push_str(&format!(
-            " UNION ALL SELECT person AS distinct_id, CAST(NULL AS VARCHAR) AS session_id, \
-               CASE WHEN sessions = 0 THEN first_interaction_ts END AS began, \
-               last_interaction_ts AS used, {none} AS ok FROM person_day \
-             {of} AND first_interaction_ts IS NOT NULL \
+            " UNION ALL SELECT distinct_id, CAST(NULL AS VARCHAR) AS session_id, \
+               least(bare, CASE WHEN first_use < opened THEN first_use END, \
+                 CASE WHEN used > closed THEN used END) AS began, used, {none} AS ok FROM \
+               (SELECT distinct_id, min(bare) AS bare, min(first_use) AS first_use, max(used) AS used, \
+                  min(opened) AS opened, max(closed) AS closed FROM \
+                 (SELECT person AS distinct_id, date, \
+                    CASE WHEN sessions = 0 THEN first_interaction_ts END AS bare, \
+                    first_interaction_ts AS first_use, last_interaction_ts AS used, \
+                    {none} AS opened, {none} AS closed FROM person_day \
+                  {of} AND first_interaction_ts IS NOT NULL \
+                  UNION ALL SELECT person AS distinct_id, date, {none} AS bare, {none} AS first_use, \
+                    {none} AS used, first_ts AS opened, last_ts AS closed \
+                  FROM session_feature_day {of}) AS e \
+                GROUP BY distinct_id, date) AS d WHERE used IS NOT NULL \
              UNION ALL SELECT person AS distinct_id, session_id, first_ts AS began, \
                {none} AS used, {none} AS ok FROM session_feature_day {of}"
         ));

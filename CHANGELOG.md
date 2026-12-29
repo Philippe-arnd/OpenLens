@@ -7,6 +7,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 <!-- 0.21 -->
 ### Fixed
 - **The adoption ladder of an app that measures people anonymously** (#1277, D-340) follows the people measured in detail over 30 days. It compared features within one day, so a step done once, such as a setup, looked skipped. The `requires` finding of map health does the same, and both say so.
+- **Who a follow-up question asks** (#1277): someone who finished a feature in a session, then used it again the same day outside any session, counts as having left it unfinished on the days that are over too.
 
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.

@@ -56,13 +56,23 @@ async fn who_left_a_feature_unfinished_is_the_same_from_the_daily_tables() {
         on("again", "$pageview", 6),
         on("again-today", "$pageview", 0),
         no_session(on("again-no-session", "$click", 6)),
+        // Without a session, a few minutes after the one they were done in.
+        no_session(ev(
+            "again-same-day",
+            "$click",
+            "",
+            10 * DAY + 1,
+            "/share",
+            "{}",
+        )),
     ];
-    for who in ["again", "again-today", "again-no-session"] {
+    for who in ["again", "again-today", "again-no-session", "again-same-day"] {
         evs.extend(done(who, 10));
     }
     let left = [
         "again",
         "again-no-session",
+        "again-same-day",
         "again-today",
         "no-session",
         "stuck",
@@ -76,6 +86,23 @@ async fn who_left_a_feature_unfinished_is_the_same_from_the_daily_tables() {
     evs.extend([
         on("told", "$pageview", 8),
         no_session(on("told", "shared", 7)),
+        // Said by the server, a moment after the last click of the session.
+        ev(
+            "told-same-day",
+            "$pageview",
+            "s-told",
+            9 * DAY + 3,
+            "/share",
+            "{}",
+        ),
+        no_session(ev(
+            "told-same-day",
+            "shared",
+            "",
+            9 * DAY + 2,
+            "/share",
+            "{}",
+        )),
         on("since", "$pageview", 7),
         on("since", "shared", 0),
         on("scrolled", "$scroll", 6),
