@@ -96,14 +96,14 @@ function selector(el2) {
   const up = [];
   for (let n = el2; n; n = n.parentElement) up.push(n);
   const masked = h > 0;
-  const parts = [];
+  const parts2 = [];
   for (const n of up.slice(0, 3)) {
     const s = step(n, masked);
-    if (parts.length && [s, ...parts].join(" > ").length > MAX_SELECTOR) break;
-    parts.unshift(s);
+    if (parts2.length && [s, ...parts2].join(" > ").length > MAX_SELECTOR) break;
+    parts2.unshift(s);
     if (s.includes("#")) break;
   }
-  return parts.join(" > ").slice(-MAX_SELECTOR);
+  return parts2.join(" > ").slice(-MAX_SELECTOR);
 }
 function resourcePath(url, page) {
   try {
@@ -170,7 +170,6 @@ var THRESHOLDS = {
 };
 function rate(name, v) {
   const t = THRESHOLDS[name];
-  if (!t) return "unknown";
   return v <= t[0] ? "good" : v <= t[1] ? "needs-improvement" : "poor";
 }
 function observe(type, cb, extra) {
@@ -181,6 +180,7 @@ function observe(type, cb, extra) {
   }
 }
 var el = (n) => selector(n instanceof Element ? n : null);
+var parts = (f, names, p) => names.forEach((k, i) => f[k] = p[i]);
 function lcpFacts(e, lcp, ttfb, since) {
   var _a;
   const f = {};
@@ -194,7 +194,7 @@ function lcpFacts(e, lcp, ttfb, since) {
     res = performance.getEntriesByName(e.url, "resource")[0];
   }
   const p = lcpParts(lcp, ttfb, res && since(res.requestStart || res.startTime), res && since(res.responseEnd));
-  ["$ttfb", "$load_delay", "$load_time", "$render_delay"].forEach((k, i) => f[k] = p[i]);
+  parts(f, ["$ttfb", "$load_delay", "$load_time", "$render_delay"], p);
   return f;
 }
 function trackVitals(report) {
@@ -202,15 +202,7 @@ function trackVitals(report) {
   const values = {};
   const facts = {};
   const doc = document;
-  let hiddenAt = doc.visibilityState === "hidden" && !doc.prerendering ? 0 : Infinity;
-  addEventListener(
-    "visibilitychange",
-    (e) => {
-      if (doc.visibilityState === "hidden") hiddenAt = Math.min(hiddenAt, e.timeStamp);
-    },
-    true
-  );
-  const shown = (e) => e.startTime < hiddenAt;
+  const background = doc.visibilityState === "hidden" && !doc.prerendering;
   const nav = performance.getEntriesByType("navigation")[0];
   const act = (nav == null ? void 0 : nav.activationStart) || 0;
   const since = (t) => Math.max(t - act, 0);
@@ -220,11 +212,15 @@ function trackVitals(report) {
     facts.TTFB = ttfbParts(nav);
   }
   observe("paint", (es) => {
-    for (const e of es) if (e.name === "first-contentful-paint" && shown(e)) values.FCP = since(e.startTime);
+    for (const e of es) {
+      if (e.name !== "first-contentful-paint") continue;
+      if (!background) values.FCP = since(e.startTime);
+      if (/layout-shift/.test(String(PerformanceObserver.supportedEntryTypes))) values.CLS = values.CLS || 0;
+    }
   });
   observe("largest-contentful-paint", (es) => {
-    const last = es.filter(shown).pop();
-    if (!last) return;
+    const last = es.pop();
+    if (!last || background) return;
     const lcp = since(last.startTime);
     values.LCP = lcp;
     facts.LCP = lcpFacts(last, lcp, ttfb, since);
@@ -235,7 +231,6 @@ function trackVitals(report) {
   let top = 0;
   let topEl = "";
   observe("layout-shift", (es) => {
-    var _a;
     for (const e of es) {
       if (e.hadRecentInput) continue;
       if (e.startTime - lastTs > 1e3 || e.startTime - winStart > 5e3) {
@@ -255,47 +250,41 @@ function trackVitals(report) {
         }
         topEl = el(big);
       }
-      if (win > ((_a = values.CLS) != null ? _a : 0)) {
+      if (win > (values.CLS || 0)) {
         values.CLS = win;
         facts.CLS = topEl ? { $el: topEl } : {};
       }
     }
   });
-  observe(
-    "event",
-    (es) => {
-      var _a;
-      for (const e of es) {
-        if (!e.interactionId || e.duration <= ((_a = values.INP) != null ? _a : -1)) continue;
-        values.INP = e.duration;
-        const p = inpParts(e.startTime, e.processingStart, e.processingEnd, e.duration);
-        const f = { $input: e.name.startsWith("key") ? "keyboard" : "pointer", $input_delay: p[0], $processing: p[1], $presentation: p[2] };
-        const s = el(e.target);
-        if (s) f.$el = s;
-        facts.INP = f;
-      }
-    },
-    { durationThreshold: 40 }
-  );
-  let device = "";
-  try {
-    device = deviceClass(matchMedia("(pointer: coarse)").matches, Math.min(screen.width, screen.height));
-  } catch {
-  }
-  let sent = false;
-  const flush2 = (force) => {
-    if (sent || !force && document.visibilityState !== "hidden") return;
-    sent = true;
-    const net = netFacts(navigator);
-    for (const name of Object.keys(values)) {
-      const v = values[name];
-      if (v === void 0) continue;
-      const value = name === "CLS" ? Math.round(v * 1e3) / 1e3 : Math.round(v);
-      report(name, value, rate(name, value), { ...facts[name], ...net, ...device ? { $device: device } : {} });
+  const interactions = (es) => {
+    for (const e of es) {
+      if (!(e.interactionId || e.entryType === "first-input" && "interactionId" in e) || e.duration <= values.INP) continue;
+      values.INP = e.duration;
+      const f = facts.INP = { $input: e.name.startsWith("key") ? "keyboard" : "pointer" };
+      parts(f, ["$input_delay", "$processing", "$presentation"], inpParts(e.startTime, e.processingStart, e.processingEnd, e.duration));
+      const s = el(e.target);
+      if (s) f.$el = s;
     }
   };
-  addEventListener("visibilitychange", () => flush2(false), true);
-  addEventListener("pagehide", () => flush2(true), true);
+  observe("event", interactions, { durationThreshold: 40 });
+  observe("first-input", interactions);
+  let sent = false;
+  const flush2 = () => {
+    if (sent) return;
+    sent = true;
+    const all = netFacts(navigator);
+    try {
+      all.$device = deviceClass(matchMedia("(pointer: coarse)").matches, Math.min(screen.width, screen.height));
+    } catch {
+    }
+    for (const name of Object.keys(values)) {
+      const v = values[name];
+      const value = name === "CLS" ? Math.round(v * 1e3) / 1e3 : Math.round(v);
+      report(name, value, rate(name, value), { ...facts[name], ...all });
+    }
+  };
+  addEventListener("visibilitychange", () => doc.visibilityState === "hidden" && flush2(), true);
+  addEventListener("pagehide", flush2, true);
 }
 
 // src/rage.ts
