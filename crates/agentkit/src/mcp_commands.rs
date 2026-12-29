@@ -880,7 +880,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
 /// which says the same again: the client then cuts at a feature, not at
 /// an area or at the whole answer.
 fn handbook_that_fits(mut v: Value) -> Value {
-    if v.to_string().len() <= openlens_mcp::MAX_RESULT_BYTES {
+    if openlens_mcp::sent_bytes(&v) <= openlens_mcp::MAX_RESULT_BYTES {
         return v;
     }
     let Some(book) = v.as_object_mut() else {

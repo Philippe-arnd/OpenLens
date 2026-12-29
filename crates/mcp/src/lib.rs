@@ -194,10 +194,19 @@ pub const DATA_CLOSE: &str = "</untrusted-data>";
 /// inside a string), and no text from a user can close the envelope.
 #[must_use]
 pub fn envelope(json: &str) -> String {
-    format!(
-        "{DATA_OPEN}\n{}\n{DATA_CLOSE}",
-        json.replace('<', "\\u003c")
-    )
+    format!("{DATA_OPEN}\n{}\n{DATA_CLOSE}", escaped(json))
+}
+
+/// JSON text as an [`envelope`] holds it.
+fn escaped(json: &str) -> String {
+    json.replace('<', "\\u003c")
+}
+
+/// The bytes a value takes in an [`envelope`]: what [`MAX_RESULT_BYTES`]
+/// limits, since each `<` is sent as six characters.
+#[must_use]
+pub fn sent_bytes(v: &Value) -> usize {
+    serde_json::to_string(v).map_or(usize::MAX, |t| escaped(&t).len())
 }
 
 /// The JSON inside an [`envelope`], for clients and tests.
@@ -233,14 +242,14 @@ fn described(description: &str, effect: Effect) -> String {
     }
 }
 
-/// A tool result as compact JSON of at most [`MAX_RESULT_BYTES`]. A
-/// larger result keeps the leading items of its largest top-level array
-/// (or of the result itself, when it is an array, under `rows`) that fit,
-/// and says so with `truncated`, `shown`, `total` and a `hint`. Any other
-/// shape that is too large is replaced by a note. The text is always
-/// valid JSON.
+/// A tool result as compact JSON of at most [`MAX_RESULT_BYTES`], written
+/// as [`envelope`] sends it. A larger result keeps the leading items of
+/// its largest top-level array (or of the result itself, when it is an
+/// array, under `rows`) that fit, and says so with `truncated`, `shown`,
+/// `total` and a `hint`. Any other shape that is too large is replaced by
+/// a note. The text is always valid JSON.
 fn bounded_text(v: Value) -> String {
-    let text = serde_json::to_string(&v).unwrap_or_default();
+    let text = escaped(&serde_json::to_string(&v).unwrap_or_default());
     if text.len() <= MAX_RESULT_BYTES {
         return text;
     }
@@ -257,7 +266,7 @@ fn bounded_text(v: Value) -> String {
     let Some(key) = obj
         .iter()
         .filter(|(_, v)| v.is_array())
-        .max_by_key(|(_, v)| serde_json::to_string(v).map_or(0, |t| t.len()))
+        .max_by_key(|(_, v)| sent_bytes(v))
         .map(|(k, _)| k.clone())
     else {
         return too_large(size);
@@ -276,11 +285,10 @@ fn bounded_text(v: Value) -> String {
     obj.insert("total".into(), json!(total));
     obj.insert("hint".into(), json!(TRUNCATED_HINT));
     // The frame already counts `shown` at its widest, so it only shrinks.
-    let mut used = serde_json::to_string(&obj).map_or(usize::MAX, |t| t.len());
+    let mut used = serde_json::to_string(&obj).map_or(usize::MAX, |t| escaped(&t).len());
     let mut shown = 0;
     for item in &items {
-        let len = serde_json::to_string(item).map_or(usize::MAX, |t| t.len());
-        let next = used.saturating_add(len).saturating_add(1);
+        let next = used.saturating_add(sent_bytes(item)).saturating_add(1);
         if next > MAX_RESULT_BYTES {
             break;
         }
@@ -290,7 +298,7 @@ fn bounded_text(v: Value) -> String {
     items.truncate(shown);
     obj.insert("shown".into(), json!(shown));
     obj.insert(key, Value::Array(items));
-    let text = serde_json::to_string(&obj).unwrap_or_default();
+    let text = escaped(&serde_json::to_string(&obj).unwrap_or_default());
     if text.len() <= MAX_RESULT_BYTES {
         text
     } else {
@@ -624,6 +632,30 @@ mod tests {
         assert!(text.len() <= MAX_RESULT_BYTES);
         let v: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["truncated"], true);
+    }
+
+    /// The limit is on what is sent: a `<` takes six characters there.
+    #[test]
+    fn the_limit_holds_for_a_result_full_of_brackets() {
+        let rows: Vec<Value> = (0..400)
+            .map(|i| json!({ "event": "<".repeat(100), "n": i }))
+            .collect();
+        let args = json!({ "rows": rows });
+        assert!(args.to_string().len() <= MAX_RESULT_BYTES);
+        let text = call_text(args);
+        assert!(text.len() <= MAX_RESULT_BYTES, "{}", text.len());
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["truncated"], true);
+        assert_eq!(v["total"], 400);
+        let shown = v["rows"].as_array().unwrap();
+        assert!(!shown.is_empty() && shown.len() < 400);
+        assert_eq!(shown[0]["event"], "<".repeat(100), "read back unchanged");
+        // One value that is too long by itself, and an error that is.
+        let text = call_text(json!({ "blob": "<".repeat(MAX_RESULT_BYTES / 2) }));
+        assert!(text.len() <= MAX_RESULT_BYTES);
+        assert!(text.contains("too large"), "{text}");
+        let text = call_text(json!({ "fail": "<".repeat(MAX_RESULT_BYTES) }));
+        assert!(text.len() <= MAX_RESULT_BYTES, "{}", text.len());
     }
 
     #[test]
