@@ -700,8 +700,8 @@ pub fn repository(raw: &str) -> Result<&str, Error> {
 /// comment, and release findings are written back to it (D-096). Gives the
 /// repository as stored. An instance admin's (D-254): the token is shared
 /// by every project, so an agent files it as an approval request (D-130).
-/// A malformed repository is [`Error::Invalid`]; a token that cannot be
-/// sealed is [`Error::Storage`].
+/// A malformed repository is [`Error::Invalid`]; a repository or a token
+/// that cannot be stored is [`Error::Storage`].
 pub struct SetTarget;
 
 impl Command for SetTarget {
@@ -711,10 +711,11 @@ impl Command for SetTarget {
     type Output = String;
 
     async fn run<H: Host>(host: &H, _: &Caller, input: TargetInput) -> Result<String, Error> {
+        let p = project(host, &input.project).await?;
         let repo = repository(&input.repo)?;
-        let _ = host
-            .meta()
-            .set_project_setting(&input.project, "tickets_repo", repo);
+        host.meta()
+            .set_project_setting(&p.id, "tickets_repo", repo)
+            .map_err(|e| Error::Storage(e.to_string()))?;
         if !input.token.trim().is_empty() {
             host.set_github_token(input.token.trim())
                 .map_err(Error::Storage)?;

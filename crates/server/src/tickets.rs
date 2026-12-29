@@ -201,6 +201,10 @@ pub(crate) async fn target(
             StatusCode::BAD_REQUEST,
             openlens_ui::message("Not a repository", &e),
         ),
+        Err(Error::NotFound) => html_page(
+            StatusCode::NOT_FOUND,
+            openlens_ui::message("Not found", "No such project."),
+        ),
         Err(e) => html_page(
             StatusCode::BAD_REQUEST,
             openlens_ui::message("Can't store it", &e.to_string()),
