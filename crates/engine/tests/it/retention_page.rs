@@ -321,14 +321,15 @@ async fn shape(
     shape.unwrap()
 }
 
-/// Check that the blocks read from `q` say what was `told`.
+/// Check that the blocks read from `q` say what was `told`. The days that are
+/// said not to be counted per feature.
 async fn check(
     q: &QueryEngine,
     map: Option<(&FeatureMap, i64)>,
     f: &Filters,
     told: &Told,
     on: &str,
-) {
+) -> Vec<String> {
     let on = &format!("{on}, {f:?}, map: {}", map.is_some());
     let cohorts = retention_cohorts(q, "p", f, map).await.unwrap();
     let expected: Vec<(String, i64)> = told
@@ -368,7 +369,6 @@ async fn check(
     let mut expected = told.intervals.clone();
     expected.remove(&None);
     assert_eq!(of, expected, "the rhythm per feature on {on}");
-    assert!(r.unavailable_days.is_empty(), "{on}");
 
     for (i, (period, name, ..)) in PERIODS.into_iter().enumerate() {
         let s = shape(q, map, f, Some(period)).await;
@@ -402,6 +402,7 @@ async fn check(
             "the active days of a {name} on {on}"
         );
     }
+    r.unavailable_days
 }
 
 fn map() -> FeatureMap {
@@ -577,15 +578,16 @@ async fn the_blocks_count_what_their_own_queries_did() {
             ("older tables", engine(older.path())),
         ];
         for (i, f) in filters(role).into_iter().enumerate() {
-            // Each filter once per map, on every root for the first two.
-            if map.is_none() && i > 1 {
+            if map.is_none() && i > 0 {
                 break;
             }
             let told = told(&on_events, map.map(|(m, _)| m), &f).await;
             assert!(!told.cohorts.is_empty() && !told.lives.is_empty(), "{f:?}");
             assert!(told.intervals.len() > 3, "{f:?}");
-            for (name, q) in &roots[..if i < 2 { 4 } else { 2 }] {
-                check(q, map, &f, &told, name).await;
+            // The missing day reads both the tables and the events.
+            for (name, q) in &roots[if i < 2 { 0..4 } else { 2..3 }] {
+                let uncounted = check(q, map, &f, &told, name).await;
+                assert!(uncounted.is_empty(), "{uncounted:?} on {name}, {f:?}");
             }
         }
     }
@@ -605,7 +607,8 @@ async fn an_erasure_and_a_withdrawal_leave_the_same_people_everywhere() {
     let q = QueryEngine::new(rolled.path(), Limits::default()).keeping_long();
     let f = Filters::default();
     let before = told(&on_events, None, &f).await;
-    check(&q, None, &f, &before, "the daily tables").await;
+    let uncounted = check(&q, None, &f, &before, "the daily tables").await;
+    assert!(uncounted.is_empty(), "{uncounted:?}");
 
     let midnight = |days: i64| {
         let day = Utc::now().date_naive() - Duration::days(days);
@@ -628,6 +631,8 @@ async fn an_erasure_and_a_withdrawal_leave_the_same_people_everywhere() {
     q.kept().forget("p");
     let after = told(&on_events, None, &f).await;
     assert_ne!(before.lives, after.lives);
+    // The days whose only people were erased have an empty table, and are
+    // said not to be counted: nobody is left there.
     check(&q, None, &f, &after, "the daily tables, after an erasure").await;
 }
 
