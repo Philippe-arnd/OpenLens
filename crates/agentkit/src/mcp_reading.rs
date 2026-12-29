@@ -20,7 +20,7 @@ const OVER: &str = "`value` (tasks completed, or the share of sessions with a co
 const BEHIND: &str = "`computed_at`, when present: the numbers are over a minute old and newer events are not in them yet. `long_computed_at`, when present: the numbers that take long to count (the people of 30 days, the known users, the visitors, the active accounts, the revenue, the releases) were counted then or later, up to an hour before the others, so they and `users.wau` are not of the same moment. A small difference between two reads can come from that.";
 
 /// The blocks missing from a board (D-269).
-const UNREAD: &str = "`unread`, when present, names the blocks the server could not read this time, with the reason. Such a block has no key: it is unknown, not empty. Say so, and ask again in a few minutes.";
+const UNREAD: &str = "`unread`, when present, names the blocks the server could not read this time, with the reason. Such a block has no key: it is unknown, not empty (`detail` stands for retention, releases, readiness, task times, users per role and feature, journeys and funnels). Say so, and ask again in a few minutes.";
 
 /// The tools with a note, and its paragraphs.
 pub(crate) const NOTES: &[(&str, &[&str])] = &[

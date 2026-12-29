@@ -488,7 +488,8 @@ async fn an_erasure_empties_what_was_made_of_the_boards() {
 
 /// D-263: the page of a board computes none of the parts it does not show.
 /// They are computed once something asks for the whole board, and are kept
-/// for as long as that board.
+/// for as long as that board. When they fail, the API gives the board of the
+/// page and names them; what decides from the whole board is refused (D-276).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_parts_of_a_board_are_computed_on_demand_and_kept_with_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -500,17 +501,24 @@ async fn the_parts_of_a_board_are_computed_on_demand_and_kept_with_it() {
         .unwrap();
     let key = super::key_of(&p.id, &f, None);
     let computed = || state.boards.get(&key).unwrap().parts.computed();
+    let lacks_parts = async |state: &crate::AppState| {
+        let b = super::full(state, &p.id, &f, None).await.unwrap();
+        b.is_unread(openlens_engine::BoardBlock::Detail)
+    };
     super::prewarm(&state).await;
     super::board(&state, &p.id, &f, None).await.unwrap();
     assert!(!computed(), "nothing asked for them");
 
     let broken = without_queries(&state);
-    super::full(&broken, &p.id, &f, None).await.unwrap_err();
+    assert!(lacks_parts(&broken).await);
+    super::full_if_read(&broken, &p.id, &f, None)
+        .await
+        .unwrap_err();
     assert!(!computed(), "a failure is not kept");
-    super::full(&state, &p.id, &f, None).await.unwrap();
+    assert!(!lacks_parts(&state).await, "nor said again");
     assert!(computed());
     // Where no query works, the kept ones are served.
-    super::full(&broken, &p.id, &f, None).await.unwrap();
+    assert!(!lacks_parts(&broken).await);
     assert_eq!(state.boards.computed(), 1, "all beside one board");
 
     state.boards.forget(&p.id);
