@@ -619,15 +619,15 @@ async fn exit_answers(
 }
 
 /// Flags made from the quiet users (#269): how many of the treated and
-/// of the held-out users were active in the last 7 days.
-async fn audiences(state: &AppState, project: &str) -> Vec<openlens_ui::Audience> {
+/// of the held-out users were active in the last 7 days; none when that
+/// could not be read.
+async fn audiences(state: &AppState, project: &str) -> Option<Vec<openlens_ui::Audience>> {
     let input = cmd::FlagAudiencesInput {
         project: project.to_owned(),
         filters: None,
     };
-    cmd::FlagAudiences::run(state, &Caller::default(), input)
-        .await
-        .unwrap_or_default()
+    let read = cmd::FlagAudiences::run(state, &Caller::default(), input).await;
+    let shown = block(project, "win-back flags", read)?
         .into_iter()
         .map(|a| openlens_ui::Audience {
             flag: a.flag,
@@ -637,7 +637,8 @@ async fn audiences(state: &AppState, project: &str) -> Vec<openlens_ui::Audience
             held: a.held,
             held_active: a.held_active,
         })
-        .collect()
+        .collect();
+    Some(shown)
 }
 
 /// `GET /api/projects/{id}/vitals` (#408): every Web Vital explained, for

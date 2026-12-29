@@ -98,6 +98,13 @@ fn goal_progress_bars_grow_with_progress_and_stay_inside_their_track() {
 }
 
 fn churn_page(last_place: Vec<(String, i64, f64, f64)>) -> String {
+    churn_with(last_place, Some(Vec::new()))
+}
+
+fn churn_with(
+    last_place: Vec<(String, i64, f64, f64)>,
+    audiences: Option<Vec<Audience>>,
+) -> String {
     let c = ChurnReport {
         window: 30,
         last_place,
@@ -107,7 +114,7 @@ fn churn_page(last_place: Vec<(String, i64, f64, f64)>) -> String {
         admin: false,
         churn_event: None,
         exit: Vec::new(),
-        audiences: Vec::new(),
+        audiences,
     };
     render(churn(
         &project(),
@@ -136,6 +143,25 @@ fn churn_lists_the_last_places_without_putting_one_forward() {
     }
 }
 
+/// Win-back flags that could not be read are not flags nobody came back
+/// to, nor no flag.
+#[test]
+fn win_back_flags_that_cannot_be_read_are_said() {
+    let unread = "The win-back flags cannot be read now";
+    assert!(churn_with(Vec::new(), None).contains(unread));
+    let made = Audience {
+        flag: "back".into(),
+        enabled: true,
+        treated: 10,
+        treated_active: 0,
+        held: 2,
+        held_active: 0,
+    };
+    let html = churn_with(Vec::new(), Some(vec![made]));
+    assert!(!html.contains(unread) && html.contains("flags-edit?key=back"));
+    assert!(!churn_page(Vec::new()).contains("in-back flags"));
+}
+
 /// The reader's limits are said, and a list without one offers neither the
 /// export nor the flag.
 #[test]
@@ -159,7 +185,7 @@ fn quiet_users_are_listed_by_the_readers_limits() {
             admin: true,
             churn_event: None,
             exit: Vec::new(),
-            audiences: Vec::new(),
+            audiences: Some(Vec::new()),
         };
         render(churn(
             &project(),

@@ -213,6 +213,10 @@ fn a_prediction_is_bounded_and_refused_once_the_change_shipped() {
     let shipped = r#"[{"fp":"t","kind":"error","subject":"x","title":"Fix","created":"2026-01-01","closed":"2026-01-02","shipped_in":"1.2|2026-01-03"}]"#;
     meta.set_project_setting(&p, "tickets", shipped).unwrap();
     assert!(try_it(said(0.7, None)).is_err(), "it already shipped");
+    // Its issue was closed without being done (D-278): it is still to come.
+    let not_done = r#"[{"fp":"t","kind":"error","subject":"x","title":"Fix","created":"2026-01-01","closed":"2026-01-02","dropped":"not_planned"}]"#;
+    meta.set_project_setting(&p, "tickets", not_done).unwrap();
+    assert!(try_it(said(0.7, None)).is_ok());
 }
 
 #[test]

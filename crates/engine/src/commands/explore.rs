@@ -463,8 +463,15 @@ pub struct FlagAudiencesInput {
     pub filters: Option<Filters>,
 }
 
+/// Users of a flag's list that one query looks for: a protection, since
+/// the length of a query is limited.
+const USERS_AT_ONCE: usize = 1000;
+
 /// `explore.flag_audiences`: the first five flags made from a list of
 /// users (the quiet users, #269), with how many were active lately.
+///
+/// Errors: [`Error::Storage`] or [`Error::Unavailable`] when the flags or
+/// the activity cannot be read, which is not nobody active.
 pub struct FlagAudiences;
 
 impl Command for FlagAudiences {
@@ -494,43 +501,33 @@ impl Command for FlagAudiences {
                 only.push_str(" AND release = $release");
             }
         }
-        let flags: Vec<openlens_flags::Flag> = host
-            .meta()
-            .flags(project)
-            .map(|rows| {
-                rows.iter()
-                    .filter_map(|j| serde_json::from_str(j).ok())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let since = (chrono::Utc::now() - chrono::Duration::days(7)).format("%Y-%m-%d");
+        let flags = super::flags::read(host.meta(), project)?;
         let mut out = Vec::new();
         for f in flags.into_iter().filter(|f| !f.users.is_empty()).take(5) {
-            let mut params = kept.clone();
-            let ids: Vec<String> = f.users.iter().filter_map(|u| params.bind(u).ok()).collect();
-            if ids.is_empty() {
-                continue;
-            }
-            let since = (chrono::Utc::now() - chrono::Duration::days(7)).format("%Y-%m-%d");
-            let sql = format!(
-                "SELECT DISTINCT distinct_id FROM {src} WHERE date >= '{since}'{only} AND distinct_id IN ({})",
-                ids.join(", ")
-            );
-            let active: std::collections::HashSet<String> = host
-                .query()
-                .with_params(&params)
-                .sql(project, &sql)
-                .await
-                .map(|r| {
-                    r.rows
+            let mut active = std::collections::HashSet::new();
+            for users in f.users.chunks(USERS_AT_ONCE) {
+                let mut params = kept.clone();
+                let ids: Vec<String> = users.iter().filter_map(|u| params.bind(u).ok()).collect();
+                if ids.is_empty() {
+                    continue;
+                }
+                let sql = format!(
+                    "SELECT DISTINCT distinct_id FROM {src} WHERE date >= '{since}'{only} AND distinct_id IN ({})",
+                    ids.join(", ")
+                );
+                let seen = host
+                    .query()
+                    .with_params(&params)
+                    .sql(project, &sql)
+                    .await
+                    .map_err(|e| unavailable(e.into()))?;
+                active.extend(
+                    seen.rows
                         .iter()
-                        .filter_map(|x| {
-                            x.get("distinct_id")
-                                .and_then(|v| v.as_str())
-                                .map(str::to_owned)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+                        .filter_map(|x| x.get("distinct_id")?.as_str().map(str::to_owned)),
+                );
+            }
             out.push(flag_audience(&f, &active));
         }
         Ok(out)

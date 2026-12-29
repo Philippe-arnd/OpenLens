@@ -46,6 +46,11 @@ impl TestHost {
         *self.map.lock().unwrap() = Some(map);
     }
 
+    /// The queries that contain one of `sql` fail from now on.
+    pub(crate) fn fail_queries(&mut self, sql: &[&str]) {
+        self.query = self.query.failing_for_tests(sql);
+    }
+
     pub(crate) fn sent(&self) -> Vec<(String, String)> {
         self.sent.lock().unwrap().clone()
     }

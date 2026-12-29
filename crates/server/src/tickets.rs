@@ -149,6 +149,7 @@ pub(crate) async fn list(
             shipped_in: t
                 .shipped_in
                 .map(|s| s.split('|').next().unwrap_or("").to_owned()),
+            dropped: t.dropped.is_some(),
             outcome: t.outcome,
             by: t.concluded.map(|c| match &c.days {
                 Some(d) => format!("{}, over {d}", c.byline()),
@@ -199,6 +200,10 @@ pub(crate) async fn target(
         Err(Error::Invalid(e)) => html_page(
             StatusCode::BAD_REQUEST,
             openlens_ui::message("Not a repository", &e),
+        ),
+        Err(Error::NotFound) => html_page(
+            StatusCode::NOT_FOUND,
+            openlens_ui::message("Not found", "No such project."),
         ),
         Err(e) => html_page(
             StatusCode::BAD_REQUEST,

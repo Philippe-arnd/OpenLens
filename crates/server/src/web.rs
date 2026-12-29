@@ -437,13 +437,16 @@ async fn home(
             Some(p) => Redirect::to(&format!("/p/{}", p.id)).into_response(),
             // Before the first project, an admin of every project gets the
             // Get started card (#777); the others the plain message.
-            None if viewer_admin => match crate::setup::status(&state).await {
-                Some(s) => html(StatusCode::OK, openlens_ui::get_started_page(&s)),
-                None => html(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    openlens_ui::message("Oops", "The metadata store is unavailable."),
-                ),
-            },
+            None if viewer_admin => {
+                let caller = viewer.as_ref().map(crate::setup::asked_by);
+                match crate::setup::status(&state, &caller.unwrap_or_default()).await {
+                    Some(s) => html(StatusCode::OK, openlens_ui::get_started_page(&s)),
+                    None => html(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        openlens_ui::message("Oops", "The metadata store is unavailable."),
+                    ),
+                }
+            }
             // #860 C: a maintainer or a viewer gets their *Get started*,
             // which says no project was shared with them yet.
             None => match auth::viewer(&state, &headers) {

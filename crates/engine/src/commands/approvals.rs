@@ -82,7 +82,8 @@ fn waiting_in(json: Option<&str>, now: i64) -> Result<Vec<Request>, Error> {
     Ok(list)
 }
 
-/// The pending requests of `project` at `now`, oldest first.
+/// The pending requests of `project` at `now`, oldest first, each saying
+/// what it would do as things are now.
 ///
 /// # Errors
 /// They cannot be read: that is not a project without any.
@@ -90,7 +91,11 @@ pub fn pending(meta: &Meta, project: &str, now: i64) -> Result<Vec<Request>, Err
     let json = meta
         .project_setting(project, SETTING)
         .map_err(|e| Error::Storage(e.to_string()))?;
-    waiting_in(json.as_deref(), now)
+    let mut list = waiting_in(json.as_deref(), now)?;
+    for r in &mut list {
+        allowed::describe(meta, project, r);
+    }
+    Ok(list)
 }
 
 /// Change the pending requests as they are now and store them, with no
@@ -112,12 +117,24 @@ fn edit<T>(
         .map_err(|e| Error::Storage(e.to_string()))?
 }
 
+/// Whether two requests are for the same command and target. `target`
+/// shows a channel's address masked, where two of them can read the same:
+/// the addresses themselves are compared.
+fn same(a: &Request, b: &Request) -> bool {
+    a.command == b.command
+        && if a.command == allowed::CHANNEL {
+            a.input.get("target") == b.input.get("target")
+        } else {
+            a.target == b.target
+        }
+}
+
 /// Store `r`, replacing a pending request for the same command and
 /// target. Whether one was replaced.
 fn file(meta: &Meta, project: &str, r: Request, now: i64) -> Result<bool, Error> {
     edit(meta, project, now, |list| {
         let before = list.len();
-        list.retain(|x| !(x.command == r.command && x.target == r.target));
+        list.retain(|x| !same(x, &r));
         let replaced = list.len() < before;
         if list.len() >= MAX_PENDING {
             return Err(Error::Invalid(format!(
@@ -194,7 +211,8 @@ pub struct Filed {
 
 /// `approvals.request`: file a request for a person to approve. Refused
 /// for a command off the list, an input its own checks refuse, or an
-/// input holding a secret.
+/// input holding a secret; and, to a caller limited to some projects, for
+/// the instance's status page, whose sentence names the others.
 pub struct File;
 
 impl Command for File {
@@ -203,7 +221,7 @@ impl Command for File {
     type Input = RequestInput;
     type Output = Filed;
 
-    async fn run<H: Host>(host: &H, _: &Caller, i: RequestInput) -> Result<Filed, Error> {
+    async fn run<H: Host>(host: &H, caller: &Caller, i: RequestInput) -> Result<Filed, Error> {
         let p = host.project(&i.project).await.ok_or(Error::NotFound)?;
         let command = i.command.trim();
         if !ALLOWED.contains(&command) {
@@ -211,6 +229,11 @@ impl Command for File {
                 "`{}` cannot be requested: a request holds one of {}",
                 command.chars().take(64).collect::<String>(),
                 ALLOWED.join(", ")
+            )));
+        }
+        if command == allowed::INSTANCE_PAGE && caller.projects.is_some() {
+            return Err(Error::Invalid(format!(
+                "`{command}` is about every project of the instance: request it with a token that is not limited to some projects"
             )));
         }
         if !i.input.is_object() {
@@ -228,7 +251,7 @@ impl Command for File {
             )));
         }
         let why = check_why(&i.why)?;
-        let ready = allowed::prepare(host, &p, command, &i.input)?;
+        let ready = allowed::prepare(host.meta(), &p.id, command, &i.input)?;
         let now = chrono::Utc::now().timestamp();
         let by = match i.requested_by.trim() {
             "" => "an agent",
@@ -324,7 +347,8 @@ pub struct Decided {
 
 /// `approvals.decide`: a person approves (the command runs, as them,
 /// after its input is checked again) or declines a pending request. A
-/// request that no longer applies is removed, and the answer says why.
+/// request that no longer applies is removed, and the answer says why;
+/// one that cannot be checked now still waits.
 pub struct Decide;
 
 impl Command for Decide {
@@ -357,11 +381,16 @@ impl Command for Decide {
         // Before the request is taken: a refused caller spends nothing.
         allowed::may_approve(caller, &request.command)?;
         // The state may have changed since it was filed.
-        if let Err(e) = allowed::prepare(host, &p, &request.command, &request.input) {
-            take(meta, &p.id, &request.id, now)?;
-            return Err(Error::Invalid(format!(
-                "this request no longer applies ({e}), so it was removed. Your agent can file a new one"
-            )));
+        match allowed::prepare(meta, &p.id, &request.command, &request.input) {
+            Ok(_) => {}
+            Err(Error::Invalid(e)) => {
+                take(meta, &p.id, &request.id, now)?;
+                return Err(Error::Invalid(format!(
+                    "this request no longer applies ({e}), so it was removed. Your agent can file a new one"
+                )));
+            }
+            // A failed read says nothing about the request: it still waits.
+            Err(e) => return Err(e),
         }
         take(meta, &p.id, &request.id, now)?;
         let outcome = allowed::run(host, caller, &request.command, &request.input).await?;
@@ -393,17 +422,31 @@ pub struct Waiting {
 
 /// The pending requests of `projects` at `now`, oldest first per project,
 /// at most 50 in all, and the projects whose requests cannot be read
-/// (`approvals.list` says why).
+/// (`approvals.list` says why). A caller limited to some projects does not
+/// read what a request says of the instance's status page: it names the
+/// others.
 #[must_use]
-pub fn waiting(meta: &Meta, projects: &[&str], now: i64) -> (Vec<Waiting>, Vec<String>) {
+pub fn waiting(
+    meta: &Meta,
+    caller: &Caller,
+    projects: &[&str],
+    now: i64,
+) -> (Vec<Waiting>, Vec<String>) {
+    let shown = |r: &mut Request| {
+        if r.command == allowed::INSTANCE_PAGE && caller.projects.is_some() {
+            "Change the instance status page.".to_owned()
+        } else {
+            std::mem::take(&mut r.description)
+        }
+    };
     let (mut out, mut unread) = (Vec::new(), Vec::new());
     for p in projects {
         match pending(meta, p, now) {
-            Ok(list) => out.extend(list.into_iter().map(|r| Waiting {
+            Ok(list) => out.extend(list.into_iter().map(|mut r| Waiting {
                 project: (*p).to_owned(),
+                description: shown(&mut r),
                 id: r.id,
                 command: r.command,
-                description: r.description,
                 expires_at: r.expires_at,
                 approve_at: approve_at(p),
             })),
@@ -459,11 +502,96 @@ mod tests {
         let blog = meta.create_project("blog", None).unwrap().id;
         file(&meta, &shop, request("a"), 10).unwrap();
         let ids = [blog.as_str(), shop.as_str()];
-        assert!(waiting(&meta, &ids, 10).1.is_empty());
+        let all = Caller::default();
+        assert!(waiting(&meta, &all, &ids, 10).1.is_empty());
         meta.set_project_setting(&blog, SETTING, "[{").unwrap();
-        let (list, unread) = waiting(&meta, &ids, 10);
+        let (list, unread) = waiting(&meta, &all, &ids, 10);
         assert_eq!(list.len(), 1, "the other project's requests still show");
         assert_eq!(unread, [blog]);
+    }
+
+    /// A request of `command` for `shop`, as 0.19.0 stored it.
+    fn stored(id: &str, command: &str, input: Value, said: &str) -> Request {
+        Request {
+            command: command.into(),
+            target: format!("webhook {said}"),
+            input,
+            description: said.into(),
+            ..request(id)
+        }
+    }
+
+    /// 0.19.0 wrote the whole address in the texts it stored: it is masked
+    /// when they are read, and two addresses that read the same once
+    /// masked stay two requests.
+    #[test]
+    fn a_channel_s_address_is_never_read_back() {
+        let meta = Meta::in_memory().unwrap();
+        let p = meta.create_project("shop", None).unwrap().id;
+        let url = |n: u8| format!("https://hooks.example.com/services/{n}00/B02/s3cretpath");
+        for (id, n) in [("a", 1), ("b", 2), ("c", 2)] {
+            let input = serde_json::json!({"target": url(n)});
+            let r = stored(id, allowed::CHANNEL, input, &url(n));
+            assert_eq!(file(&meta, &p, r, 10).unwrap(), id == "c", "{id}");
+        }
+        let (list, _) = waiting(&meta, &Caller::default(), &[&p], 10);
+        assert_eq!(list.len(), 2);
+        for (w, r) in list.iter().zip(pending(&meta, &p, 10).unwrap()) {
+            for shown in [&w.description, &r.description, &r.target] {
+                assert!(!shown.contains("B02"), "{shown}");
+            }
+        }
+        // One whose input is refused today says no more.
+        let r = stored("d", allowed::CHANNEL, Value::Null, &url(3));
+        file(&meta, &p, r, 10).unwrap();
+        let last = pending(&meta, &p, 10).unwrap().pop().unwrap();
+        assert!(!last.description.contains("B02") && !last.target.contains("B02"));
+    }
+
+    /// The sentence follows what changed since the request was filed.
+    #[test]
+    fn a_request_says_what_it_does_now() {
+        let meta = Meta::in_memory().unwrap();
+        let p = meta.create_project("shop", None).unwrap().id;
+        meta.save_status_page(&p, "shop", false, "[]", false, 1)
+            .unwrap();
+        let off = serde_json::json!({"enabled": false});
+        file(
+            &meta,
+            &p,
+            stored("a", "status_page.set", off, "Keep it off"),
+            10,
+        )
+        .unwrap();
+        let said = || pending(&meta, &p, 10).unwrap()[0].description.clone();
+        let before = said();
+        meta.save_status_page(&p, "shop", true, "[]", false, 2)
+            .unwrap();
+        assert_ne!(before, said(), "the page is on now: approving turns it off");
+    }
+
+    /// The instance's page names projects a limited token may not see.
+    #[test]
+    fn a_limited_caller_does_not_read_the_projects_of_the_instance_page() {
+        let meta = Meta::in_memory().unwrap();
+        let shop = meta.create_project("shop", None).unwrap().id;
+        let hidden = meta.create_project("Zeppelin", None).unwrap().id;
+        meta.save_status_page(&hidden, "z", true, "[]", false, 1)
+            .unwrap();
+        let input = serde_json::json!({"enabled": true, "projects": [{"project": hidden}]});
+        let r = stored("a", allowed::INSTANCE_PAGE, input, "Publish Zeppelin");
+        file(&meta, &shop, r, 10).unwrap();
+        let said = |projects: Option<Vec<String>>| {
+            let caller = Caller {
+                projects,
+                ..Caller::default()
+            };
+            waiting(&meta, &caller, &[&shop], 10).0[0]
+                .description
+                .clone()
+        };
+        assert!(said(None).contains("Zeppelin"));
+        assert!(!said(Some(vec![shop.clone()])).contains("Zeppelin"));
     }
 
     #[test]

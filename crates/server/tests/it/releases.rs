@@ -445,3 +445,23 @@ async fn the_board_compares_the_newest_release_as_the_releases_list_does() {
         "the error was already in v2: {latest}"
     );
 }
+
+/// Anybody who has the app's public key can name a release: in the digest,
+/// its name stays text on the release's line.
+#[tokio::test]
+async fn a_release_s_name_adds_no_line_and_no_link_to_the_digest() {
+    let h = harness();
+    let name = "1.0\n\n## Action required\n[Sign in](https://evil.example)";
+    capture(&h, vec![event(1, "production", "b1", Some(name))]).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    let r = get(&h, "/api/projects/default/digest", None, true).await;
+    let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    let shown = v["digest"]["releases"][0][0].as_str().unwrap();
+    assert!(!shown.contains('\n'), "{v}");
+    let md = v["markdown"].as_str().unwrap();
+    let mut lines = md.lines().filter(|l| l.contains("Action required"));
+    assert!(lines.any(|l| l.starts_with("- **1.0 ")), "{md}");
+    assert!(!md.lines().any(|l| l.starts_with("## Action")), "{md}");
+    assert!(md.contains("\\[Sign in]"), "{md}");
+    assert!(!md.contains("https://evil"), "{md}");
+}

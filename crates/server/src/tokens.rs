@@ -93,6 +93,9 @@ async fn render_with(state: &AppState, headers: &HeaderMap, shown: Shown<'_>) ->
         let who = u.name.unwrap_or_else(|| u.email.clone());
         (u.id, format!("{who} · {}", u.role))
     }));
+    let admin_token_agent = crate::setup::status(state, &caller)
+        .await
+        .and_then(|s| s.admin_token_agent);
     let view = openlens_ui::TokensView {
         tokens: list
             .tokens
@@ -124,9 +127,7 @@ async fn render_with(state: &AppState, headers: &HeaderMap, shown: Shown<'_>) ->
         error,
         confirm: shown.confirm,
         pending: shown.pending,
-        admin_token_agent: crate::setup::status(state)
-            .await
-            .and_then(|s| s.admin_token_agent),
+        admin_token_agent,
     };
     let mut r = html_page(StatusCode::OK, openlens_ui::tokens(&view));
     // The page can carry a fresh token: never cache it.

@@ -438,7 +438,11 @@ pub(crate) fn ready(
         .into_iter()
         .rev()
         .find(|t| t.fp == fp);
-    if last.is_some_and(|t| (t.closed.is_some() || t.shipped_in.is_some()) && t.outcome.is_none()) {
+    // One closed without being done (D-278) is still to come.
+    let done = |t: Ticket| {
+        t.outcome.is_none() && t.dropped.is_none() && (t.closed.is_some() || t.shipped_in.is_some())
+    };
+    if last.is_some_and(done) {
         return Err(Error::Invalid(
             "prediction: this change is already closed or shipped. Predict before it ships.".into(),
         ));
