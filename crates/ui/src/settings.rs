@@ -787,7 +787,7 @@ pub fn storage(v: &StorageView) -> Markup {
                     label: "Edit the backups",
                     action: "/settings/storage/backups",
                     submit: "Save",
-                    note: html! { "Each copy is consistent while the server runs and takes as much room as the data. Failures are emailed to admins when SMTP is set." },
+                    note: html! { "Each copy is consistent while the server runs and takes as much room as the data. Failures are emailed to the admins of every project when SMTP is set." },
                     open: v.failed == Some(StorageForm::Backups),
                 },
                 fields: html! {
