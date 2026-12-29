@@ -912,6 +912,31 @@ async fn churn_part_two_cancels_exports_and_win_back_flags() {
     }
 }
 
+/// The users of an account the flag is always on for got the nudge: they
+/// are no part of its control group.
+#[tokio::test]
+async fn an_always_on_account_is_not_in_the_control_group() {
+    let h = harness();
+    let ids: Vec<String> = (0..12).map(|i| format!("n{i}")).collect();
+    let batch: Vec<serde_json::Value> = ids
+        .iter()
+        .map(|id| serde_json::json!({"event": "$identify", "distinct_id": id, "properties": {"$account": "acme"}}))
+        .collect();
+    let body = serde_json::json!({ "key": h.key, "batch": batch }).to_string();
+    let (status, _) = post(&h, "/capture", body.into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    for (accounts, treated) in [(vec!["acme"], true), (vec!["other"], false)] {
+        let flag = serde_json::json!({"key": "nudge", "enabled": true, "rollout": 100,
+            "users": ids, "holdout": 50, "accounts": accounts});
+        let json = flag.to_string();
+        h.state.meta.save_flag("default", "nudge", &json).unwrap();
+        let text = body_text(get(&h, "/api/projects/default/churn/flags", None, true).await).await;
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["flags"][0]["held"] == 0, treated, "{text}");
+    }
+}
+
 /// A check added since a map was stored refuses the next push of it, never
 /// the map in use.
 #[tokio::test]
