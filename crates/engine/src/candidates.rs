@@ -237,24 +237,60 @@ impl Candidate {
     }
 }
 
-/// The candidates kept with a board, and how many comparisons were made.
+/// The candidates kept with a board, and every comparison made, counted.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Compared {
     /// At most [`MAX_KEPT`], the least likely by chance first.
     pub list: Vec<Candidate>,
-    /// Comparisons made and not kept.
-    pub not_kept: usize,
+    /// Every comparison made, by kind, those not kept too: the list holds
+    /// the smallest p-values, and a cutoff computed from them alone would
+    /// let more chance through than it says (D-109).
+    pub families: Vec<Family>,
 }
 
 impl Compared {
-    /// `list`, sorted and bounded.
+    /// `list`, counted, then sorted and bounded.
     #[must_use]
     pub fn of(mut list: Vec<Candidate>) -> Self {
+        let families = families(&list);
         sort_by_p(&mut list);
-        let not_kept = list.len().saturating_sub(MAX_KEPT);
         list.truncate(MAX_KEPT);
-        Self { list, not_kept }
+        Self { list, families }
     }
+
+    /// Adds every comparison of other kinds, `more`. A kind is made in one
+    /// place: its cutoff needs all its p-values together.
+    pub fn add(&mut self, more: Vec<Candidate>) {
+        self.families.extend(families(&more));
+        self.families.sort_by_key(|f| f.kind);
+        self.list.extend(more);
+    }
+
+    /// Takes the comparisons of `kinds` out, of the list and of the count.
+    pub fn leave_out(&mut self, kinds: &[&str]) {
+        self.list.retain(|c| !kinds.contains(&c.kind));
+        self.families.retain(|f| !kinds.contains(&f.kind));
+    }
+}
+
+/// `list`, counted by kind.
+fn families(list: &[Candidate]) -> Vec<Family> {
+    let mut kinds: std::collections::BTreeMap<&'static str, (usize, Vec<f64>)> =
+        std::collections::BTreeMap::new();
+    for c in list {
+        let e = kinds.entry(c.kind).or_default();
+        e.0 += 1;
+        e.1.extend(c.p);
+    }
+    kinds
+        .into_iter()
+        .map(|(kind, (compared, ps))| Family {
+            kind,
+            compared,
+            tested: ps.len(),
+            false_discovery_cutoff: stats::fdr_cutoff(&ps, stats::FDR),
+        })
+        .collect()
 }
 
 impl crate::FullBoard {
@@ -404,23 +440,8 @@ fn is_zero(n: &usize) -> bool {
 /// bounds, and how many there were.
 #[must_use]
 pub fn pick(all: Compared, f: &Pick) -> Listed {
-    let mut families: std::collections::BTreeMap<&'static str, (usize, Vec<f64>)> =
-        std::collections::BTreeMap::new();
-    for c in &all.list {
-        let e = families.entry(c.kind).or_default();
-        e.0 += 1;
-        e.1.extend(c.p);
-    }
-    let families = families
-        .into_iter()
-        .map(|(kind, (compared, ps))| Family {
-            kind,
-            compared,
-            tested: ps.len(),
-            false_discovery_cutoff: stats::fdr_cutoff(&ps, stats::FDR),
-        })
-        .collect();
-    let compared = all.list.len() + all.not_kept;
+    let compared: usize = all.families.iter().map(|f| f.compared).sum();
+    let not_kept = compared.saturating_sub(all.list.len());
     let mut list: Vec<Candidate> = all.list.into_iter().filter(|c| f.keeps(c)).collect();
     sort_by_p(&mut list);
     // Stable: ties keep the order of the p-values.
@@ -448,8 +469,8 @@ pub fn pick(all: Compared, f: &Pick) -> Listed {
         compared,
         matched,
         left_out: matched - candidates.len(),
-        not_kept: all.not_kept,
-        families,
+        not_kept,
+        families: all.families,
         candidates,
     }
 }
@@ -596,6 +617,43 @@ mod tests {
             ..Pick::default()
         };
         assert_eq!(pick(Compared::of(all), &f).matched, 200);
+    }
+
+    /// A board that makes more comparisons than it keeps still tells how
+    /// many were made, and its cutoff is the one of all of them.
+    #[test]
+    fn the_cutoff_is_that_of_every_comparison_made_not_of_those_kept() {
+        let made = 3 * MAX_KEPT;
+        // p-values spread evenly, as chance gives them, but for a few.
+        let one = |kind: &'static str, p: f64| Candidate {
+            p: Some(p),
+            ..Candidate::shares(kind, "s", "m", ("x", 1, 2), ("y", 1, 2)).unwrap()
+        };
+        let mut all: Vec<Candidate> = (1..=made)
+            .map(|i| one("a", i as f64 / made as f64))
+            .collect();
+        all.extend((0..10).map(|_| one("a", 1e-9)));
+        let ps: Vec<f64> = all.iter().filter_map(|c| c.p).collect();
+        let cutoff = stats::fdr_cutoff(&ps, stats::FDR);
+
+        let mut kept = Compared::of(all);
+        assert_eq!(kept.list.len(), MAX_KEPT);
+        let low: Vec<f64> = kept.list.iter().filter_map(|c| c.p).collect();
+        assert_ne!(stats::fdr_cutoff(&low, stats::FDR), cutoff);
+        let got = pick(kept.clone(), &Pick::default());
+        assert_eq!(got.families[0].false_discovery_cutoff, cutoff);
+        assert_eq!((got.compared, got.matched), (made + 10, MAX_KEPT));
+        assert_eq!(got.not_kept, made + 10 - MAX_KEPT);
+
+        // Other kinds added after are counted apart, and one left out is
+        // not counted at all.
+        kept.add(vec![one("c", 0.5), one("b", 1e-9), one("c", 0.6)]);
+        let kinds: Vec<_> = kept.families.iter().map(|f| (f.kind, f.compared)).collect();
+        assert_eq!(kinds, [("a", made + 10), ("b", 1), ("c", 2)]);
+        assert_eq!(kept.families[0].false_discovery_cutoff, cutoff);
+        kept.leave_out(&["a"]);
+        let got = pick(kept, &Pick::default());
+        assert_eq!((got.compared, got.matched, got.not_kept), (3, 3, 0));
     }
 
     #[test]
