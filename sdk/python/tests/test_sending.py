@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 import uuid
 import warnings
 from contextlib import contextmanager
@@ -246,6 +247,30 @@ class SendingTest(unittest.TestCase):
             ol.capture("u1", "b")
             ol.shutdown()
         self.assertEqual([names(b) for b in batches], [["a"], ["b"]])
+
+    def test_events_go_through_the_opener_of_the_app_without_following_a_redirect(self):
+        class Proxy(urllib.request.BaseHandler):
+            seen = []
+
+            def http_request(self, req):
+                self.seen.append((req.get_method(), req.get_header("User-agent")))
+                return req
+
+        opener = urllib.request.build_opener(Proxy)
+        opener.addheaders = [("User-agent", "shop")]
+        self.addCleanup(urllib.request.install_opener, None)
+        urllib.request.install_opener(opener)
+        errors = []
+        with server(lambda n: 302 if n == 1 else 200, location="/login") as (host, batches):
+            ol = OpenLens(host=host, key="k", flush_interval=60, on_error=lambda e: errors.append(str(e)))
+            ol.capture("u1", "a")
+            ol.flush()
+            ol.flush()
+            ol.shutdown()
+        self.assertEqual([names(b) for b in batches], [["a"], ["a"]], "no redirect was followed")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertEqual(Proxy.seen, [("POST", "shop")] * 2)
+        self.assertIs(opener.handlers[0].parent, opener, "the app's opener is as it was")
 
     def test_events_wait_when_something_else_answers_and_it_is_said_once(self):
         site = "https://lens.example.com"

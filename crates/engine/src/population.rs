@@ -23,7 +23,9 @@ use serde::Serialize;
 
 use crate::accounts::MIN_USERS;
 use crate::digest::Digest;
-use crate::{Board, Filters, NOT_SERVER, Result, Span, USER, board_people, goals, int, source};
+use crate::{
+    Board, Filters, NOT_SERVER, Result, Span, USER, Window, board_people, goals, int, source,
+};
 
 /// Whether `distinct_id` is a user known from one day to the next: what the
 /// numbers that follow people count ([`crate::USER`] counts for a day).
@@ -64,6 +66,11 @@ pub(crate) fn visitors_over(day: &str, span: Span) -> String {
         span,
     )
 }
+
+/// The key of a person over minutes, which can hold midnight UTC: `on_day`
+/// for one same day, so somebody whose id lasts counts once. A visitor who
+/// signs in is still one person.
+pub(crate) const ONE_DAY: &str = "on_day(distinct_id, DATE '1970-01-01')";
 
 /// The average over the days of `span` of `n`, people counted once a day.
 pub(crate) fn per_day(n: &str, span: Span) -> String {
@@ -139,9 +146,23 @@ impl Filters {
     pub(crate) fn on_days_of(&self, daily: Daily) -> Self {
         let mut f = self.clone();
         if daily.on() {
-            "UTC".clone_into(&mut f.tz);
+            f.take_utc_days(Utc::now());
         }
         f
+    }
+
+    /// Take the days of UTC at `now`. A date range that ends on the reader's
+    /// today ends on that of UTC, which can be the day before or after.
+    fn take_utc_days(&mut self, now: DateTime<Utc>) {
+        let today = now.date_naive();
+        if let Window::Range { from, to } = &mut self.window
+            && *from <= *to
+            && let Ok(zone) = crate::board_range::zone(&self.tz)
+            && *to == now.with_timezone(&zone).date_naive()
+        {
+            (*from, *to) = ((*from).min(today), today);
+        }
+        "UTC".clone_into(&mut self.tz);
     }
 }
 
@@ -353,6 +374,36 @@ async fn read(q: &QueryEngine, project: &str, environment: &str) -> Result<Popul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Until today" is until now for every reader: in Auckland the day has
+    /// changed before that of UTC, and in Los Angeles after it.
+    #[test]
+    fn a_range_until_the_readers_today_ends_today_in_utc() {
+        let day = |d: u32| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap_or_default();
+        for (zone, now, asked, read) in [
+            ("Pacific/Auckland", (29, 20), (20, 30), (20, 29)),
+            ("Pacific/Auckland", (29, 20), (30, 30), (29, 29)),
+            ("Pacific/Auckland", (29, 20), (20, 28), (20, 28)),
+            ("America/Los_Angeles", (29, 2), (20, 28), (20, 29)),
+            ("UTC", (29, 2), (20, 29), (20, 29)),
+        ] {
+            let now = day(now.0).and_hms_opt(now.1, 0, 0).unwrap_or_default();
+            let now = now.and_utc();
+            let mut f = Filters {
+                tz: zone.to_owned(),
+                window: Window::Range {
+                    from: day(asked.0),
+                    to: day(asked.1),
+                },
+                ..Filters::default()
+            };
+            f.take_utc_days(now);
+            assert_eq!(f.tz, "UTC");
+            let (from, to) = (day(read.0), day(read.1));
+            assert_eq!(f.window, Window::Range { from, to }, "{zone}");
+            assert!(crate::board_range::range(&f.tz, from, to, now).is_ok());
+        }
+    }
 
     #[test]
     fn the_words_give_the_people_and_their_share() {

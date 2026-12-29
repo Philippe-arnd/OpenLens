@@ -375,6 +375,17 @@ const NOBODY: &[&str] = &[
     "vitals",
 ];
 
+/// Does `population` hold the numbers and the words of `said`? An answer can
+/// say more about its own numbers after them.
+fn says(population: &serde_json::Value, said: &serde_json::Value) -> bool {
+    let note = |v: &serde_json::Value| v["note"].as_str().unwrap_or_default().to_owned();
+    let mut same = population.clone();
+    if note(population).starts_with(&note(said)) {
+        same["note"] = said["note"].clone();
+    }
+    same == *said
+}
+
 /// Every answer of the API about a project says whom its numbers of people
 /// stand for, or is known to have none.
 #[tokio::test]
@@ -413,7 +424,7 @@ async fn every_answer_with_numbers_of_people_says_whom_they_count() {
         }
         // The digest comes with its text, and says it beside its numbers.
         let numbers = if rest == "digest" { &v[rest] } else { &v };
-        if numbers["population"] == said {
+        if says(&numbers["population"], &said) {
             with.push(rest);
         } else {
             without.push(rest);

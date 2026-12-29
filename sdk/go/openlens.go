@@ -746,7 +746,7 @@ func (e *ForgetError) Unwrap() error { return e.ended }
 // minutes, or until ctx ends, so call it from a job that can run again, not
 // from a request.
 func (c *Client) Forget(ctx context.Context, who, reason string) error {
-	who = strings.TrimSpace(who) // as the id of an event is
+	who = strings.TrimSpace(string([]rune(who))) // as the id of an event is, also with bytes that are no text
 	if who == "" {
 		return &ForgetError{text: "needs the id of a person"}
 	}
