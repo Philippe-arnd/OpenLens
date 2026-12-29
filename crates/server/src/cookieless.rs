@@ -160,6 +160,20 @@ fn forget_click(e: &mut Event) {
     }
 }
 
+/// Keep nothing beside a daily id that leads to the person, whoever sent it.
+/// In a small team a role, an account or a plan names somebody (D-295).
+fn name_nobody(e: &mut Event) {
+    (e.role, e.account, e.plan) = (None, None, None);
+    forget_click(e);
+}
+
+/// [`name_nobody`] for the daily ids of the `events` that are imported.
+pub(crate) fn clean_imported(events: &mut [Event]) {
+    for e in events.iter_mut().filter(|e| is_daily(&e.distinct_id)) {
+        name_nobody(e);
+    }
+}
+
 /// Give to the person that `$identify` names what the page did just before,
 /// in the same request. An app says who is signed in on every page it loads,
 /// after the first page view: without this, each page of a signed-in person
@@ -241,7 +255,7 @@ pub(crate) fn resolve(
     for e in events.iter_mut() {
         if let Some(kind) = kind(&e.distinct_id) {
             e.distinct_id = format!("{kind}{hash}");
-            forget_click(e);
+            name_nobody(e);
         }
         // The daily id must never become a durable link to a login.
         if links(e) {

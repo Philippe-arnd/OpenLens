@@ -162,6 +162,28 @@ async fn a_daily_id_has_no_click_id_beside_it() {
     }
 }
 
+/// The browser sends no role, account or plan in the anonymous mode (D-295).
+/// None is kept either when the app's own server gives one.
+#[tokio::test]
+async fn a_daily_id_has_no_role_account_or_plan_beside_it() {
+    let h = harness();
+    let made_up = format!("cku_{}", "0".repeat(20));
+    let event = |id: &str| {
+        let mut e = view(id);
+        for name in ["$role", "$account", "$plan"] {
+            e["properties"][name] = format!("{name} of {id}").into();
+        }
+        e
+    };
+    let ids = ["$cookieless", "$cookieless_user", made_up.as_str(), "ana"];
+    send(&h, "198.51.100.23", serde_json::json!(ids.map(event))).await;
+    assert_eq!(stored(&h, "distinct_id").await.len(), 3);
+    for column in ["role", "account", "plan"] {
+        let of_ana = BTreeSet::from([format!("${column} of ana")]);
+        assert_eq!(stored(&h, column).await, of_ana, "{column}");
+    }
+}
+
 /// Is the flag `half` on for `id`, asked from the address `ip`?
 async fn half_is_on(h: &Harness, ip: Option<&str>, id: &str) -> bool {
     let mut req =

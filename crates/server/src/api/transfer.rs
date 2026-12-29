@@ -382,6 +382,7 @@ fn take(st: &AppState, project: &str, body: &str) -> Result<Option<Value>, Strin
             events.extend(n.events);
         }
     }
+    crate::cookieless::clean_imported(&mut events);
     let report = json!({
         "accepted_events": events.len(), "persons": persons.len(), "rejected": rejected,
     });

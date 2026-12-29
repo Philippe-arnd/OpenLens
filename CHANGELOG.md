@@ -375,6 +375,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - A sign-up feature whose success event comes after `identify` reads as started and not completed. Send that event before `identify`.
   - Active users, retention, churn and accounts do not move. Signup rates stay not available in this mode.
 - **With a daily id, the click id of an advert is not kept** (#1235). In the anonymous mode, and for the visitors of an app with `cookieless`, `gclid` is stored as `1`: there was one. The browser SDK of this version does not send its value either. The channel stays *paid*.
+- **A daily id has no role, account or plan beside it** (#1235), also when the app's own server or an imported file gives one: in a small team they name somebody. The browser SDK sends none in the anonymous mode.
 - **A decision on a next action is taken on what you read** (#1227, D-325). When the finding or the agent's proposal changed while the page was open, approving, asking for more or dismissing is refused, and the page asks you to read it again. It was taken on the new text before.
 - **Breaking:** erasing a person through the API takes an admin's token or an `erase` token (#1235, D-300). If an app does it with a `write` token, create an `erase` token for its project and give it that one.
 - **Breaking:** creating a token with an empty list of `projects` is refused. Leave the list out for a token of every project. `openlens-cli` before 0.20 sends an empty list when no `--project` is given: update it.

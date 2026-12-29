@@ -111,7 +111,7 @@ For an app that measures everybody anonymously, and in detail only the people wh
 
 **What the browser sends in the anonymous mode.** What the cookieless mode sends, plus one fact: somebody is signed in. `identify` sends neither the user's id, nor their role, account or plan. A team account (`internal: true`) is not even said to be signed in. There is no recording, no survey and no mood check.
 
-**What the server makes of it.** The same daily hash as in the cookieless mode, with a mark for a signed-in person. People behind one address with the same browser count as one, so the figures of a day are a lower bound in an office.
+**What the server makes of it.** The same daily hash as in the cookieless mode, with a mark for a signed-in person. People behind one address with the same browser count as one, so the figures of a day are a lower bound in an office. No role, account or plan is kept beside a daily hash, also when your server or an imported file gives one: in a small team they name somebody.
 
 **Who is counted** (D-322, [KPIs](kpis.md#people-measured-anonymously)). A figure of one day counts everybody signed in, anonymous or in detail. Over several days it is the average of the days, since the hash changes every day. What follows people from one day to another (retention, churn, returning users, accounts) counts only those who chose detail, and OpenLens says so beside the figure. While fewer than 3 people chose it, a share link leaves out what comes from them alone (known users, roles, plans, accounts, churn, growth, lifecycle, signup rates, recorded sessions, mood check) and says why.
 
