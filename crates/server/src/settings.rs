@@ -778,8 +778,12 @@ pub(crate) async fn alerts(
         project: id.clone(),
         settings: a,
     };
+    let half = f.quiet_start.trim().is_empty() != f.quiet_end.trim().is_empty();
     let done = match f.other.keys().find_map(|k| alerts::replaced(k)) {
         Some(why) => Err(Error::Invalid(why)),
+        None if half => Err(Error::Invalid(
+            "quiet hours need a start and an end, or neither".into(),
+        )),
         None => alerts::SetSettings::run(&state, &Caller::default(), input).await,
     };
     match done {

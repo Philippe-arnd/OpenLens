@@ -67,7 +67,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/sql",
         "read",
-        "Run read-only SQL on `events`. At most 10,000 rows: `truncated` is true when the query has more.",
+        "Run read-only SQL on `events`. At most 10,000 rows: `truncated` is true when the query has more. A query of over 200 operators in a row, 100 tables or 100 `UNION`s is refused: write `x IN ('a', 'b')`, not a long chain of `OR`.",
     ),
     (
         "GET",
@@ -710,7 +710,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/acquisition",
         "read",
-        "Users, never-linked visitors, signups and signup rate per channel, source, campaign or referrer (`by`), first or last touch (`touch`).",
+        "Users, never-linked visitors, signups and signup rate per channel, source, campaign or referrer (`by`), first or last touch (`touch`). In an app with people measured anonymously, `visitors` is those of an average day, and somebody signed in anonymously is in no column.",
     ),
     (
         "GET",

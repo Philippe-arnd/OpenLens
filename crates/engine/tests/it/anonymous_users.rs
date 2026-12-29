@@ -23,10 +23,10 @@ use super::users_rule::{
 };
 
 const VISITOR: &str = "ck_";
-const USER: &str = "cku_";
+pub(super) const USER: &str = "cku_";
 
 /// The id of the browser `n` for one day.
-fn id(kind: &str, n: i64) -> String {
+pub(super) fn id(kind: &str, n: i64) -> String {
     format!("{kind}{n:020x}")
 }
 
@@ -441,6 +441,78 @@ async fn a_rule_counts_the_users_of_an_average_day() {
     tick(&h, &p, Utc::now()).await;
     let check = view(&h, &p, "users").await.check.unwrap();
     assert_eq!(check.value, Some(6.0), "{check:?}");
+}
+
+/// The visitors of a channel are those of an average day, without the one who
+/// signed in the same day, and the signup rate stays made from all of them.
+#[tokio::test]
+async fn the_visitors_of_a_channel_are_those_of_an_average_day() {
+    let mut evs = Vec::new();
+    for day in 0..3 {
+        // Each day three visitors, of whom the third signs in as the first
+        // of two anonymous users.
+        let browsers = day * 1_000;
+        let ids = [
+            (VISITOR, 1),
+            (VISITOR, 2),
+            (VISITOR, 3),
+            (USER, 3),
+            (USER, 4),
+        ]
+        .map(|(kind, n)| id(kind, browsers + n));
+        let mut today: Vec<Event> = (ids.iter().map(String::as_str))
+            .chain(["user-0"])
+            .map(|who| {
+                let session = format!("s-{who}-{day}");
+                ev(
+                    who,
+                    "$pageview",
+                    &session,
+                    1,
+                    "/",
+                    r#"{"$channel":"search"}"#,
+                )
+            })
+            .collect();
+        within_a_second(&mut today, day);
+        for e in &mut today {
+            e.uuid = format!("{}-{day}", e.uuid);
+        }
+        evs.extend(today);
+    }
+    evs.push(ev("user-0", "$identify", "s-user-0", 1, "/", "{}"));
+    let host = host(&evs).await;
+    let f = Filters::default();
+    let touch = openlens_engine::Touch::First;
+    let rows = openlens_engine::acquisition(&host.query, "p", None, &f, "channel", touch)
+        .await
+        .unwrap();
+    let [row] = rows.as_slice() else {
+        panic!("one channel: {rows:?}");
+    };
+    assert_eq!((row.value.as_str(), row.users), ("search", 1), "{row:?}");
+    assert_eq!((row.visitors, row.visitor_days), (2, 6), "{row:?}");
+    assert_eq!(row.signed_up, 1, "{row:?}");
+    assert!((row.signup_rate - 1.0 / 7.0).abs() < 1e-9, "{row:?}");
+}
+
+/// The Live page reads 30 minutes, which can hold midnight UTC: somebody in
+/// detail who was there before and after it is one visitor. The clock of the
+/// second event is a day ahead, so the test does not wait for midnight.
+#[tokio::test]
+async fn live_counts_once_who_stays_past_midnight() {
+    let anonymous = id(USER, 1);
+    let page = |who: &str| ev(who, "$pageview", &format!("s-{who}"), 1, "/", "{}");
+    let mut evs = vec![page(&anonymous), page("user-0"), page("user-0")];
+    evs[2].timestamp += Duration::days(1);
+    evs[2].uuid.push_str("-late");
+    evs.push(ev("user-0", "$identify", "s-user-0", 1, "/", "{}"));
+    let host = host(&evs).await;
+    let live = openlens_engine::live(&host.query, "p", None, &Filters::default())
+        .await
+        .unwrap();
+    assert_eq!((live.users_30m, live.all_visitors_30m), (2, 2));
+    assert_eq!((live.pages[0].1, live.pages[0].2), (2, 2));
 }
 
 /// A host of the project `shop`, which holds `evs` and has anonymous users

@@ -105,10 +105,11 @@ final class OpenLens
         $this->host = rtrim($host, '/');
         $this->key = $key;
         // An API token with the `write` scope on this project, for
-        // subscription() only (#1102): a secret, unlike the key.
-        $this->token = trim($options['token'] ?? '');
+        // subscription() only (#1102): a secret, unlike the key. getenv()
+        // gives false for a variable that is not set.
+        $this->token = trim((string) ($options['token'] ?? ''));
         // Another one, with the `erase` scope, for forget() only.
-        $this->eraseToken = trim($options['eraseToken'] ?? '');
+        $this->eraseToken = trim((string) ($options['eraseToken'] ?? ''));
         $this->project = $options['project'] ?? 'default';
         // An explicit release wins; else what the host exposes (#495).
         $this->release = $options['release'] ?? self::detectRelease();
@@ -591,7 +592,9 @@ final class OpenLens
     }
 
     /**
-     * Erase a person: everything OpenLens holds about them (D-300, D-301).
+     * Erase a person: what they did, their profile, their recordings, and the
+     * rest of the list in docs/privacy.md (D-300, D-301). What your team wrote
+     * about them, such as a ticket, stays.
      * "leave": they close their account, and nothing about this id is ever
      * kept again. "withdraw": they take back the detailed measurement, and may
      * accept again later; change the mode in the browser first.
@@ -742,7 +745,7 @@ final class OpenLens
     }
 
     /** The answer; an exception whose code is the status, 0 without an answer. */
-    private function request(string $method, string $path, ?string $body, ?string $auth = null): string
+    private function request(string $method, string $path, ?string $body, #[\SensitiveParameter] ?string $auth = null): string
     {
         [$status, $answer] = $this->exchange($method, $path, $body, $auth);
         if ($status < 200 || $status >= 300) {

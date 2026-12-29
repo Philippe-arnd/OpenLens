@@ -127,8 +127,11 @@ async fn project(state: &AppState, cfg: Option<&llm::Config>, id: &str) {
         ));
     }
     for (k, sent) in todo.into_iter().take(MAX_FEATURES) {
-        if state.caches.themes_erasures.load(Ordering::SeqCst) != erasures {
-            // These texts may be a person's who was erased since.
+        if state.caches.themes_erasures.load(Ordering::SeqCst) != erasures
+            || !themes::is_on(&state.meta, id)
+        {
+            // These texts may be a person's who was erased since. And off
+            // means that nothing more is sent.
             break;
         }
         match usage::usage(state, id) {

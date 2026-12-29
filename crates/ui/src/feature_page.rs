@@ -485,6 +485,7 @@ mod tests {
         let step = |event: &str, users, conversion| openlens_engine::FunnelStep {
             event: event.into(),
             users,
+            user_days: users,
             conversion,
             median_secs: 90.0,
         };

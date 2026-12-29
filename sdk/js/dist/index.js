@@ -600,7 +600,7 @@ function touchSession(now) {
 }
 function cleanUrl(href) {
   const [base2, query] = href.split("#")[0].split("?");
-  const kept2 = (query || "").split("&").filter((kv) => /^(utm_|(ref|gclid)(=|$))/i.test(kv));
+  const kept2 = (query || "").split("&").filter((kv) => /^(utm_|(ref|gclid)(=|$))/i.test(kv)).map((kv) => bare() ? kv.replace(/^gclid=.*/i, "gclid=1") : kv);
   return kept2.length ? `${base2}?${kept2.join("&")}` : base2;
 }
 var DIMS = ["role", "account", "plan"];
@@ -812,7 +812,7 @@ function sign(internal) {
 function reset() {
   who = void 0;
   if (!cfg || !(state.uid || state.user)) return;
-  delete removed[storageKey()];
+  for (const name of ["", "_flags", "_variants"]) delete removed[storageKey() + name];
   flush();
   state = { ...fresh(), last: Date.now() };
   save();
@@ -990,6 +990,7 @@ function utm() {
   new URLSearchParams(location.search).forEach((v, k) => {
     if (/^(utm_(source|medium|campaign|term|content)|gclid|fbclid|msclkid)$/.test(k)) out["$" + k] = /^(fb|ms)/.test(k) ? "1" : v.slice(0, 100);
   });
+  if (bare() && out.$gclid) out.$gclid = "1";
   return out;
 }
 function lineage(el2, path) {
@@ -1266,8 +1267,8 @@ function init(config) {
   replayRate = validRate(kept("_rate"));
   sampleRate = validRate(kept("_srate"));
   if (refused) move();
-  mode = mode || config.mode;
-  if (mode) {
+  mode = mode != null ? mode : config.mode;
+  if (mode != null) {
     listen();
     if (mode !== "detailed") {
       turn(true);
@@ -1281,6 +1282,8 @@ function init(config) {
 function start() {
   refresh();
   move(true);
+  activeFlags = kept("_flags") || activeFlags;
+  activeVariants = kept("_variants") || activeVariants;
   save();
   const auto = cfg.autocapture !== false;
   if (!timer) {

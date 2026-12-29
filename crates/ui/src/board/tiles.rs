@@ -232,7 +232,15 @@ fn reach_sub(b: &Board, f: &Filters, period: &str) -> String {
             parts.push(roles.join(", "));
         }
     }
-    parts.push(format!("{} today, so far", compact(users.dau)));
+    // With anonymous users, `dau` is the larger of two days.
+    parts.push(if average {
+        format!(
+            "{} on the fuller of today and yesterday",
+            compact(users.dau)
+        )
+    } else {
+        format!("{} today, so far", compact(users.dau))
+    });
     parts.join(" · ")
 }
 
@@ -566,7 +574,7 @@ pub(super) fn outcomes(
                 // when the accounts could not be read (D-281).
                 @if let Some(a) = &b.accounts {
                     (kpi_to(&accounts_href, "Active accounts", accounts_tile(a), html! {}))
-                } @else {
+                } @else if !super::few_people(b) {
                     @if beside.accounts {
                         (kpi_to(&accounts_href, "Active accounts", unread_tile(), html! {}))
                     }

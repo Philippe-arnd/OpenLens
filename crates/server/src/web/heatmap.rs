@@ -71,6 +71,13 @@ async fn recorded_sessions(
     sessions
 }
 
+fn cannot_show(e: &openlens_engine::commands::Error) -> Response {
+    html(
+        StatusCode::BAD_REQUEST,
+        openlens_ui::message("Can't show that", &e.to_string()),
+    )
+}
+
 pub(super) async fn heatmap_page(
     _: crate::access::Session,
     State(state): State<AppState>,
@@ -92,11 +99,14 @@ pub(super) async fn heatmap_page(
     // the empty state when there is none yet.
     let (path, first_pages) = match q.path.filter(|s| !s.is_empty()) {
         Some(path) => (path, None),
-        None => {
-            let pages = pages_for(&state, &p, f.clone()).await.unwrap_or_default();
-            let top = pages.first().map(|pg| pg.path.clone()).unwrap_or_default();
-            (top, Some(pages))
-        }
+        None => match pages_for(&state, &p, f.clone()).await {
+            Ok(pages) => {
+                let top = pages.first().map(|pg| pg.path.clone()).unwrap_or_default();
+                (top, Some(pages))
+            }
+            // Not the empty state: the app may have pages.
+            Err(e) => return cannot_show(&e),
+        },
     };
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
@@ -122,12 +132,7 @@ pub(super) async fn heatmap_page(
     }
     let map = match click_map_for(&state, &p, &path, openlens_engine::Filters::default()).await {
         Ok(m) => m.map,
-        Err(e) => {
-            return html(
-                StatusCode::BAD_REQUEST,
-                openlens_ui::message("Can't show that", &e.to_string()),
-            );
-        }
+        Err(e) => return cannot_show(&e),
     };
     // The recorded visits of this page, to draw the heatmap over the real
     // page, and the most viewed pages: the picker, and this page's labels

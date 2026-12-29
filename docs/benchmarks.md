@@ -310,8 +310,8 @@ At this size the 90-day window was 16 times the snapshot cap of the time (4 M ro
 **Every week** (#1194): `perf.yml` looks for the largest app one small server holds (#1193): not how many events a second it takes in, but how large an app it serves all day, boards included. Each size (17, 34 and 68 M events over 90 days, `persona` profile) has its own job, with the server alone in a cgroup of **1 vCPU and 1 GB** (`cpu.max` and `memory.max`, as a container limit). `scripts/perf/small_server.py` takes it through a server's day:
 
 1. its start-up work;
-2. the pages people open, once each: the default board, Retention, Releases, a board filtered on a role, then the default board of a reader in Europe/Paris;
-3. 15 minutes of traffic at 9 events/s, the rate of 750,000 events a day, with that last board open and loaded again every 5 s.
+2. the pages people open, once each: the default board, Retention, Releases, a board filtered on a role, the default board of a reader in Europe/Paris, then the page of a feature;
+3. 15 minutes of traffic at 9 events/s, the rate of 750,000 events a day, with the board of that reader open and loaded again every 5 s.
 
 A server that dies is started again for the next step, as a container is, and the summary says when it died.
 

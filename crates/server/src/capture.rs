@@ -341,11 +341,12 @@ pub(crate) const BOT_ENVIRONMENT: &str = "bot";
 /// renderer or an uptime monitor: a word ending in `bot` (Googlebot,
 /// Slackbot, Twitterbot, LinkedInBot, Discordbot, TelegramBot…) or one of
 /// a fixed, small list of well-known markers (#950, D-150). Server SDKs,
-/// curl and headless browsers used for tests are not.
+/// curl and headless browsers used for tests are not, nor is a phone of the
+/// brand Cubot.
 pub(crate) fn is_bot(ua: &str) -> bool {
     let ua = ua.to_ascii_lowercase();
     ua.split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|w| w.ends_with("bot"))
+        .any(|w| w.ends_with("bot") && w != "cubot")
         || [
             "crawler",
             "spider",
@@ -391,17 +392,31 @@ pub(crate) fn drop_health_checks(
     health::drop_health_checks(events, Some(&settings.health_path));
 }
 
+/// Waiting for the event log and writing to it, together, is said in the log
+/// from this long on.
+const SLOW_WRITE: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Write `events` and wait until they are durable (blocking). Written
 /// under the lock, waited for outside it, so one fsync serves every
 /// request that arrives meanwhile (#333). `/v1/metrics` writes here too.
 pub(crate) fn store(state: &AppState, events: &[openlens_event::Event]) -> Result<(), String> {
-    let (ticket, durable) = {
+    let started = std::time::Instant::now();
+    let (ticket, durable, waited) = {
         let mut w = state
             .writer
             .lock()
             .map_err(|_| "writer lock poisoned".to_owned())?;
-        (w.write(events).map_err(|e| e.to_string())?, w.durable())
+        let waited = started.elapsed();
+        let ticket = w.write(events).map_err(|e| e.to_string())?;
+        (ticket, w.durable(), waited)
     };
+    // The log says a slow sync itself: what comes before it is said here.
+    let took = started.elapsed();
+    if took >= SLOW_WRITE {
+        let ms = |d: std::time::Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+        let (lock_ms, write_ms) = (ms(waited), ms(took.saturating_sub(waited)));
+        tracing::warn!(lock_ms, write_ms, "capture: event log write slow");
+    }
     durable.wait(ticket).map_err(|e| e.to_string())?;
     // A release in the events wires the app (#834): noted once per project.
     releases::note_seen(state, events);
@@ -685,6 +700,7 @@ mod tests {
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 Version/17.5 Safari/605.1.15",
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0 Safari/537.36",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Mozilla/5.0 (Linux; Android 13; CUBOT X70) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
             "openlens-node/0.1.0",
             "python-urllib/3.12",
             "curl/8.5.0",

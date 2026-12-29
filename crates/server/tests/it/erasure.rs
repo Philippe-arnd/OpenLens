@@ -286,3 +286,81 @@ async fn an_import_and_a_recording_follow_a_withdrawal_too() {
     let exists = |session| openlens_replay::exists(&h.state.data_dir, "default", session);
     assert!(!exists("before") && exists("after"));
 }
+
+/// A flag's list of users keeps nobody who is erased, whatever the reason,
+/// nor the anonymous ids linked to them. An empty list is everyone, so the
+/// flag that loses its last user is switched off.
+#[tokio::test]
+async fn a_flag_does_not_keep_someone_who_is_erased() {
+    let h = harness();
+    let token = erase_token(&h).await;
+    let meta = &h.state.meta;
+    let linked = |who: &str, anon: &str| {
+        serde_json::json!({ "event": "$identify", "distinct_id": who,
+            "properties": { "$anon_distinct_id": anon } })
+    };
+    let people = [linked("ana", "a-1"), linked("cy", "c-1")];
+    capture(&h, serde_json::json!(people)).await;
+    let save = |key: &str, users: &[&str]| {
+        // `later` is of a version this one does not know.
+        let json = serde_json::json!({ "key": key, "enabled": true, "users": users, "later": 7 });
+        meta.save_flag("default", key, &json.to_string()).unwrap();
+    };
+    save("both", &["ana", "a-1", "bo", "cy"]);
+    save("everyone", &[]);
+    save("theirs", &["a-1", "ana"]);
+    save("withdrawn", &["cy", "c-1"]);
+    let flags = || -> Vec<(bool, serde_json::Value)> {
+        let read = |json: &String| {
+            let f: serde_json::Value = serde_json::from_str(json).unwrap();
+            assert_eq!(f["later"], 7, "{f}");
+            (f["enabled"] == true, f["users"].clone())
+        };
+        meta.flags("default").unwrap().iter().map(read).collect()
+    };
+    for path in ["ana/forget", "cy/forget?reason=withdraw"] {
+        let path = format!("/api/projects/default/people/{path}");
+        let (s, v) = api_as(&h, "DELETE", &path, &token, "").await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    let none = serde_json::json!([]);
+    let after = [
+        (true, serde_json::json!(["bo"])),
+        (true, none.clone()),
+        (false, none.clone()),
+        (false, none),
+    ];
+    assert_eq!(flags(), after);
+    // The audit log says which flags, and never who.
+    let log = meta.audit_log(50).unwrap();
+    let mut said: Vec<&str> = (log.iter().filter(|r| r.3 == "flag.forget"))
+        .map(|r| r.4.as_str())
+        .collect();
+    said.sort_unstable();
+    let off = |key: &str| format!("{key}: nobody is left in its list, so it is off");
+    let (theirs, withdrawn) = (off("theirs"), off("withdrawn"));
+    assert_eq!(said, ["both", "both", theirs.as_str(), withdrawn.as_str()]);
+}
+
+/// What the team wrote on a recording goes with it.
+#[tokio::test]
+async fn the_comments_on_a_recording_go_with_it() {
+    let h = harness();
+    let token = erase_token(&h).await;
+    let meta = &h.state.meta;
+    let now = chrono::Utc::now();
+    let chunk = serde_json::value::RawValue::from_string("[]".into()).unwrap();
+    for (session, who) in [("s-ana", "ana"), ("s-bo", "bo")] {
+        openlens_replay::append(&h.state.data_dir, "default", session, who, 0, &chunk, now)
+            .unwrap();
+        for at in [0, 1_500] {
+            meta.add_replay_comment("default", session, at, "owner", "owner", "Look here")
+                .unwrap();
+        }
+    }
+    let path = "/api/projects/default/people/ana/forget";
+    let (s, v) = api_as(&h, "DELETE", path, &token, "").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let left = meta.replay_comment_counts("default").unwrap();
+    assert_eq!(left, [("s-bo".to_owned(), 2)]);
+}

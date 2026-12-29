@@ -1,7 +1,7 @@
 //! The Focus board's Outcomes tiles (#616, #613), split from `tests.rs`
 //! to keep each file under 1000 lines (#307).
 
-use super::tests::{between, full, page, project};
+use super::tests::{between, full, page, project, shared_page};
 use super::*;
 
 /// One tile of the outcomes (#616), found by its definition's label.
@@ -244,4 +244,97 @@ fn how_people_feel_shows_its_range_whatever_the_number_of_answers() {
     let all = outcome(&html, "How people feel");
     assert!(all.contains("+100") && all.contains("to +100"), "{all}");
     assert!(!all.contains("range +100 to"), "{all}");
+}
+
+/// With anonymous users, the users of a day are those of today or of
+/// yesterday: the tile does not call yesterday's "today" (D-322).
+#[test]
+fn the_users_of_a_day_say_which_day_with_anonymous_users() {
+    let mut b = full();
+    b.users.dau = 900;
+    let said = |b: &Board| {
+        let html = page(b);
+        let reach = outcome(&html, "Active users");
+        [
+            reach.contains("900 today, so far"),
+            reach.contains("900 on the fuller of today and yesterday"),
+        ]
+    };
+    assert_eq!(said(&b), [true, false]);
+    b.population = Some(openlens_engine::population::Population {
+        people: Some(5),
+        share_of_daily_users: None,
+        note: "Based on them.".into(),
+    });
+    assert_eq!(said(&b), [false, true]);
+}
+
+/// What comes from fewer than 3 people measured in detail tells about them:
+/// a share link leaves it out and says why. The app's own team sees it.
+#[test]
+fn a_share_link_tells_nothing_about_one_or_two_people() {
+    let goal = |label: &str| openlens_engine::commands::in_flight::GoalProgress {
+        label: label.into(),
+        share: true,
+        baseline: 0.1,
+        target: 0.4,
+        deadline: "2027-03-31".into(),
+        current: Some(0.5),
+        status: Some("open".into()),
+    };
+    let mut b = full();
+    b.users.known = 2;
+    b.roles = vec![openlens_engine::RoleUsers {
+        role: Some("nurse".into()),
+        users: 1,
+    }];
+    b.visitors = Some(openlens_engine::visitors::Visitors {
+        sessions: 30,
+        bounces: 6,
+        pages: Vec::new(),
+        channels: vec![openlens_engine::visitors::VisitorRow {
+            value: "search".into(),
+            sessions: 30,
+            visitors: 20,
+            bounces: 6,
+            signed_up: 1,
+        }],
+    });
+    b.in_flight.goals = vec![goal("Stickiness (DAU ÷ MAU)"), goal("Monthly active users")];
+    let of = |people: Option<i64>| {
+        let mut b = b.clone();
+        b.population = Some(openlens_engine::population::Population {
+            people,
+            share_of_daily_users: None,
+            note: "Based on them.".into(),
+        });
+        b
+    };
+    let theirs = [
+        "2 known in detail",
+        "nurse: 1",
+        "Churn rate",
+        "Signup rate",
+        "Stickiness",
+        "Based on them.",
+    ];
+    let why = "so this shared page leaves out the numbers that come from them alone";
+    for people in [Some(0), Some(1), Some(2), None] {
+        let html = shared_page(&of(people));
+        for gone in theirs {
+            assert!(!html.contains(gone), "{people:?}, {gone}: {html}");
+        }
+        assert!(html.contains(why), "{people:?}: {html}");
+        // Everybody makes these.
+        for kept in [">search<", "Task completion", "Monthly active users"] {
+            assert!(html.contains(kept), "{people:?}, {kept}: {html}");
+        }
+        assert!(html.contains("2 goals") && html.contains("And 1 more."));
+    }
+    for html in [shared_page(&of(Some(3))), page(&of(Some(1)))] {
+        for kept in theirs {
+            assert!(html.contains(kept), "{kept}: {html}");
+        }
+        assert!(!html.contains(why), "{html}");
+    }
 }

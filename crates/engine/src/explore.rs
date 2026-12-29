@@ -1,7 +1,9 @@
 //! Event rows, breakdowns and the live view. Moved out of lib.rs as is (#307).
 
 use super::*;
-use crate::population::{all_per_day, all_per_day_between, per_day, per_day_between, user_days};
+use crate::population::{
+    ONE_DAY, all_per_day, all_per_day_between, per_day, per_day_between, user_days,
+};
 
 /// One row of the recent-events view.
 #[derive(Debug, Clone, Serialize)]
@@ -165,13 +167,13 @@ pub async fn live(
     let five = "timestamp >= now() - INTERVAL '5 minutes'";
     let head = format!(
         "SELECT count(DISTINCT CASE WHEN {five} AND {USER} THEN distinct_id END) AS u5, {USERS} AS u30, \
-         count(DISTINCT CASE WHEN {five} AND {NOT_SERVER} THEN on_day(distinct_id, timestamp) END) AS v5, \
-         count(DISTINCT CASE WHEN {NOT_SERVER} THEN on_day(distinct_id, timestamp) END) AS v30, sum({ERROR_COUNT}) AS errors \
+         count(DISTINCT CASE WHEN {five} AND {NOT_SERVER} THEN {ONE_DAY} END) AS v5, \
+         count(DISTINCT CASE WHEN {NOT_SERVER} THEN {ONE_DAY} END) AS v30, sum({ERROR_COUNT}) AS errors \
          FROM {src} WHERE {w}"
     );
     let by = |col: &str| {
         format!(
-            "SELECT {col} AS v, {USERS} AS u, count(DISTINCT on_day(distinct_id, timestamp)) AS n FROM {src} \
+            "SELECT {col} AS v, {USERS} AS u, count(DISTINCT {ONE_DAY}) AS n FROM {src} \
              WHERE {w} AND {NOT_SERVER} AND {col} IS NOT NULL \
              GROUP BY {col} ORDER BY n DESC, u DESC, v LIMIT 10"
         )

@@ -1097,7 +1097,9 @@ export class OpenLens {
   }
 
   /**
-   * Erase a person: everything OpenLens holds about them (D-300, D-301).
+   * Erase a person: what they did, their profile, their recordings, and the
+   * rest of the list in docs/privacy.md (D-300, D-301). What your team wrote
+   * about them, such as a ticket, stays.
    * `"leave"`: they close their account, and nothing about this id is ever
    * kept again. `"withdraw"`: they take back the detailed measurement, and may
    * accept again later; change the mode in the browser first.
@@ -1110,7 +1112,7 @@ export class OpenLens {
    * @param {"leave" | "withdraw"} [reason]
    */
   async forget(who, reason = "leave") {
-    const id = String(who ?? "").trim(); // as the id of an event is
+    const id = String(who ?? "").replace(AROUND, ""); // as the id of an event is
     if (!id) throw new ForgetError("needs the id of a person");
     if (reason !== "leave" && reason !== "withdraw") throw new ForgetError('takes the reason "leave" or "withdraw"');
     if (!TOKEN.test(this.#eraseToken)) throw new ForgetError("needs the `eraseToken` option: an API token with the `erase` scope");
@@ -1294,9 +1296,14 @@ function isDone(answer) {
   }
 }
 
-/** One segment of a path, with every reserved character encoded. */
+/** What the server takes away around an id: `trim` also takes U+FEFF, which
+ * would name another person. */
+const AROUND = /^\p{White_Space}+|\p{White_Space}+$/gu;
+
+/** One segment of a path, with every reserved character encoded. Half of a
+ * character is replaced, as in the events. */
 function segment(text) {
-  return encodeURIComponent(text).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return encodeURIComponent(text.replace(/\p{Surrogate}/gu, "\ufffd")).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
 /** Is it a redirect, not followed? Some runtimes hide its status. */

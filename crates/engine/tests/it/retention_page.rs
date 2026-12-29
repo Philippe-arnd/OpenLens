@@ -722,6 +722,15 @@ async fn the_four_blocks_agree_on_a_day_rolled_up_with_an_older_map() {
         assert_eq!(r.unavailable_days.is_empty(), known, "map {version}");
         assert_eq!(s.unavailable_days.is_empty(), known, "map {version}");
     }
+    // The curve of a feature reads the last period: the days before it are
+    // missing nowhere.
+    let m = Some((&map, 2));
+    let monthly = shape(&q, m, &f, Some(Cadence::Monthly)).await;
+    let daily = shape(&q, m, &f, Some(Cadence::Daily)).await;
+    let first = (Utc::now() - Duration::days(7)).date_naive().to_string();
+    let (all, last) = (monthly.unavailable_days, daily.unavailable_days);
+    assert!(all.iter().any(|d| *d < first), "{all:?}");
+    assert!(last.iter().all(|d| *d >= first), "{last:?}");
 }
 
 /// The page reads the people once and the features once, on the server, for

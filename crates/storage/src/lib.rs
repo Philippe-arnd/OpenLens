@@ -641,15 +641,15 @@ const TRIMMED: &str = ".clicks-trimmed";
 
 /// Drop the label and position of `$click` events older than
 /// [`CLICK_DETAIL_DAYS`], once the day has its rollups. Returns the clicks
-/// trimmed. A day is read again only when its files changed. Same
-/// preconditions as [`erase`].
+/// trimmed. A day is read again only when its files changed, and one that
+/// fails does not keep the others from it. Same preconditions as [`erase`].
 pub fn trim_clicks(root: &Path, project: &str, now: DateTime<Utc>) -> Result<usize> {
     let pdir = project_dir(root, project)?;
     if !pdir.is_dir() {
         return Ok(0);
     }
     let cutoff = (now - chrono::Duration::days(CLICK_DETAIL_DAYS)).date_naive();
-    let mut total = 0;
+    let (mut total, mut failed) = (0, None);
     for entry in fs::read_dir(&pdir)? {
         let date = entry?.path();
         let Some(day) = date
@@ -672,13 +672,20 @@ pub fn trim_clicks(root: &Path, project: &str, now: DateTime<Utc>) -> Result<usi
             names.sort();
             Ok(names.join("\n"))
         };
-        if fs::read_to_string(date.join(TRIMMED)).ok() == Some(listing()?) {
-            continue;
+        let trim = || -> Result<usize> {
+            if fs::read_to_string(date.join(TRIMMED)).ok() == Some(listing()?) {
+                return Ok(0);
+            }
+            let trimmed = rewrite_day(&date, &mut trim_batch)?;
+            fs::write(date.join(TRIMMED), listing()?)?;
+            Ok(trimmed)
+        };
+        match trim() {
+            Ok(n) => total += n,
+            Err(err) => failed = failed.or(Some(err)),
         }
-        total += rewrite_day(&date, &mut trim_batch)?;
-        fs::write(date.join(TRIMMED), listing()?)?;
     }
-    Ok(total)
+    failed.map_or(Ok(total), Err)
 }
 
 /// `batch` with the click detail removed from `$click` properties.
@@ -762,20 +769,12 @@ pub const EVENT_RETENTION_DAYS: i64 = 400;
 pub fn prune(root: &Path, project: &str, now: DateTime<Utc>) -> Result<usize> {
     let pdir = project_dir(root, project)?;
     let first = (now - chrono::Duration::days(EVENT_RETENTION_DAYS)).date_naive();
-    let cutoff = format!("date={}", first.format("%Y-%m-%d"));
     let mut removed = 0;
     if pdir.is_dir() {
         for entry in fs::read_dir(&pdir)? {
             let path = entry?.path();
-            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            // `date=YYYY-MM-DD` sorts like the date it names.
-            if path.is_dir()
-                && name.starts_with("date=")
-                && name.len() == 15
-                && name < cutoff.as_str()
-            {
+            // The day as a date: a year before 0 has a sign in its name.
+            if path.is_dir() && segments::day_of(&path).is_some_and(|day| day < first) {
                 fs::remove_dir_all(&path)?;
                 removed += 1;
             }

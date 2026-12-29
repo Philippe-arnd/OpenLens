@@ -14,8 +14,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A guide and texts for an app that measures people anonymously** (#1236): the agent guide asks the owner first, then says how to keep the choice, change it and erase. `docs/privacy.md` has the mode among the profiles, with what is lost, and texts to reuse for the app's privacy page and its setting.
 - **A server error of a person measured anonymously names nobody** (#1236, D-331): the browser says so in `x-openlens-session`, and the Node, Python, Go, Ruby and PHP SDKs then leave the user out. The route and the release stay. A page load says nothing: `user` must return nothing for these people.
 - **People measured anonymously count as users** (#1234, D-322). One person who chose the detailed mode no longer takes everybody else out of the active users, the use of the features, map health and the other numbers of users.
-  - In an app with such people, a number of people over several days (weekly and monthly users, reach, the users of a feature, of a release or of an error) is the average of its days. So it falls once, when the first anonymous user arrives. An alert rule over 24 hours or less takes the fuller of the two UTC days it holds.
+  - In an app with such people, a number of people over several days (weekly and monthly users, reach, the users of a feature, of a release or of an error) is the average of its days. So it falls once, when the first anonymous user arrives. An alert rule over 24 hours or less takes the fuller of the two UTC days it holds. *Acquisition* shows the visitors of an average day, without those who signed in that day.
   - What follows people from one day to another (retention, churn, lifecycle, rhythm, accounts, stickiness, revenue per user) counts the people measured in detail.
+  - The pages, the API and the agent tools say so with the same words, in `population`: how many people share detailed usage, and their share of the users of a day.
+  - A shared board or digest leaves out what comes from fewer than 3 such people, such as churn, accounts, roles and the mood check, and says why.
+  - Shares and rates are made from the days, before the averages are rounded to whole people, and the API gives them: `share` and `success_rate` for each feature of the board, `share` in a feature's health, `success_rate` per flag and per release of a feature.
   - The pages, the API and the agent tools say so with the same words, in `population`: how many people share detailed usage, and their share of the users of a day. A comparison (`evidence_compare`, `evidence_budget`, `measure_ticket`) counts an anonymous person once a day instead, and its note says that.
   - Shares and rates are made from the days, before the averages are rounded to whole people, and the API gives them: `share` and `success_rate` for each feature of the board, `share` in a feature's health, `share` and `success_rate` for each flag of a feature, `success_rate` for each of its releases. *Who uses what*, on the feature map, and the answers of Ask use them too.
   - A ticket says it too, under its evidence: *2 users* there are those of an average day.
@@ -193,6 +196,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A label on the route stats** (#1239, D-321): `ol.express({ label: (req, res) => "token" })` in the Node SDK splits each route by who calls or by what is called, such as every tool of an MCP server behind one address. *Quality › Routes*, the API and the MCP tool `routes` give the requests, the 5xx share and the p95 of each label. A label is a word of the app, never a person: anything else counts as `(other)`. Without one nothing changes.
 
 ### Changed
+- **The log says when the disk makes capture wait** (#1193): a warning when a sync of the event log, or the wait for the log and the write, takes 500 ms or more. Only a slow write of the metadata was said before.
 - **People › Retention opens faster on a very large app** (#1193, D-328). Its cohorts, survival curve, rhythm, growth and active days each grouped 90 days of people again. They now share two reads of the daily tables. No new table, no setting. In an app that measures people anonymously, their ids, new each day, are left out before people are grouped.
 - **After a change of the feature map, the rhythm, the growth and the active days count all your days** (#1193, D-328). They left out the old days that were counted with an earlier map and whose events are gone, while the cohorts and the survival curve of the same page counted them. The four now count the same people, so these numbers can go up once. The numbers per feature still leave these days out, and the page says how many.
 - **The flags of a browser that keeps no id hold for the day** (#1233, D-296). With `cookieless`, a flag at 10 % was on for all visitors or for nobody. It is now decided by the visitor's daily id, so it is on for a tenth of them and stays the same until midnight UTC. Behind no proxy, everybody still gets one answer.
@@ -367,6 +371,14 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - Small first-party scripts in the dashboard follow one general rule instead of one decision each (#859, D-136): same origin, hashed URL, no inline code, no framework, within a size budget, and every page works without them. Every dashboard page now sends `script-src 'self'` (still no `unsafe-inline` nor `unsafe-eval`), and every response carries `X-Content-Type-Options: nosniff`.
 
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
+- **Breaking:** `verdict` and `reasons` of a release are gone, as 0.19 announced ([stability](docs/stability.md)): from `releases`, `release_report` and the board's `latest_release`, in the API and in the MCP tools. Read `finding` instead: its `conclusion` is what `verdict` said, its `reason`, `author` and `at` are what `reasons` said. It is null, or not there, while nobody analysed the release.
+- **With `cookieless`, a person you name with `identify` has a session of their own** (#1235, D-304). It is split at the sign-in, so a visitor's daily id and a person's id share no session. The first page view of each load goes with the person that the page names just after. Only the apps with `cookieless` that call `identify` see numbers move:
+  - Visitors fall: each signed-in person was also counted as a visitor. The *Visitors* block no longer has their sessions.
+  - Sessions rise a little: a visit with a sign-in in the middle is two, and so are two people behind one address. Bounce rate, average session and sessions with errors follow.
+  - A sign-up feature whose success event comes after `identify` reads as started and not completed. Send that event before `identify`.
+  - Active users, retention, churn and accounts do not move. Signup rates stay not available in this mode.
+- **With a daily id, the click id of an advert is not kept** (#1235). In the anonymous mode, and for the visitors of an app with `cookieless`, `gclid` is stored as `1`: there was one. The browser SDK of this version does not send its value either. The channel stays *paid*.
+- **A daily id has no role, account or plan beside it** (#1235), also when the app's own server or an imported file gives one: in a small team they name somebody. The browser SDK sends none in the anonymous mode.
 - **Breaking:** `verdict` and `reasons` of a release are gone, as 0.19 announced ([stability](docs/stability.md)): from `releases`, `release_report` and the board's `latest_release`, in the API and in the MCP tools. `openlens-cli release --wait` no longer prints `verdict` either. Read `finding` instead: its `conclusion` is what `verdict` said, its `reason`, `author` and `at` are what `reasons` said. It is null, or not there, while nobody analysed the release.
 - **A decision on a next action is taken on what you read** (#1227, D-325). When the finding or the agent's proposal changed while the page was open, approving, asking for more or dismissing is refused, and the page asks you to read it again. It was taken on the new text before.
 - **Breaking:** erasing a person through the API takes an admin's token or an `erase` token (#1235, D-300). If an app does it with a `write` token, create an `erase` token for its project and give it that one.
@@ -374,6 +386,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **An erasure says when it is done** (#1235): the answer has `done`, and one that did not finish has `Retry-After`. The same call finishes it, and it is in the audit log also when it took longer than the caller waited.
 - **The paths stored before 0.19.1 lose their query string** (#1227, D-302), as those captured since: in the events, on S3 and in the daily tables. It is done once, by itself, after the update, and **cannot be undone**.
 - **The temporary files of large queries are in the data directory** (#1227), under `query-tmp`, and are deleted at each start. They take 8 GB at most. They were in the temporary directory of the system, where a crash left them.
+- **A query that you or an agent write is refused when it has over 200 operators in a row, 100 tables or 100 `UNION`s** (the SQL page, the `sql` tool, the API and Ask). The answer says what to write instead: `x IN ('a', 'b')`, not a long chain of `OR`.
 
 ### Fixed
 - Node SDK: `null` in place of an optional argument is as nothing given. `identify(id, null)` and `aiOutcome` threw into the app, and `captureException(err, null)` lost the error. `checkIn` without a name no longer makes a job called `undefined`.
@@ -398,6 +411,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A full disk no longer fills up with unfinished files**, one at each try to write.
 - **Someone erased stays erased, however long a folder could not be written** (#1227, D-301). When the disk refused a day for more than two days, the events waiting for it could bring the person back.
 - **An erasure deletes the Ask conversations that name the person** (#1227, D-303). They were kept for up to 30 days.
+- **The comments on a recording go with it** when an erasure deletes the recording (#1235).
+- **An erasure takes the person out of the flags' lists of users** (#1235), with the ids linked to them, when they leave and when they withdraw. A flag whose list becomes empty that way is switched off, because an empty list is everyone. The audit log names the flag, not the person.
 - **Two first parts of one recording at the same instant are both kept** (#1227), and what a deletion of a recording left when it stopped at its last file goes with the next erasure.
 - **A token works while the disk is full** (#1227): it was refused when its last use could not be written.
 - **One export of a person at a time, also when the one before took too long** (#1227): it still held its rows in memory.
@@ -420,6 +435,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **`shutdown()` sends what is left**, requests already running included, and gives up after about two timeouts. It says how many events it could not send, and it works in a Ruby `trap`. Except in Go, a program that ends normally no longer needs it.
 - **Node SDK**: `capture()` works on Node 18, the types know `properties` and `route`, and requests the client gave up on are counted.
 - **PHP SDK**: an exception reported and then thrown again counts once.
+- **PHP SDK**: `'token' => getenv('OPENLENS_BILLING_TOKEN')` without that variable no longer stops the app. Only `subscription()` needs the token, and says so to `onError`.
 - **Python and Ruby SDKs**: an account's creation date without a time zone is read as UTC instead of being ignored.
 - **Go SDK**: an `OnError` that calls `Shutdown` no longer blocks for ever when the last request of `Shutdown`, or one of `Flush`, is what it is told about (#1227).
 - **The server SDKs no longer lose events behind a redirect or a sign-in page** (#1227, D-319): a redirect turned the request into one without the events, and any page that answered 200 counted as success. The events now wait, as for a server that is away, and the error handler is told once, or your app's logs without one.
@@ -608,6 +624,27 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A list or a setting that cannot be read can be started again** (#1227, D-327): goals, objectives, next actions, tickets, approval requests, alert settings and availability targets. Their page failed for ever. It now links to [the two calls](docs/deploy/README.md#when-a-list-or-a-setting-cannot-be-read) with which an admin of every project lists such documents and starts one again from an empty one. The old content is set aside for 90 days, or until a person of the project is erased.
 - **The Tickets page no longer shows an empty list when the tickets cannot be read** (#1227): it says so. So do *Next actions*, the ticket draft, the learning log, the handbook and the change brief. *Next actions* showed a filed action as one that nobody filed, and the draft named no issue already filed.
 - **Availability targets that cannot be read are no longer an app without a target** (#1227). No alert went out when an error budget was spent, and a rule on the error budget ended its incident, without a word. The Uptime page, the `availability` tool, the API and the rule now say it, and the server's log names every hour each list or setting that cannot be read.
+- **Going back after an upgrade finds the metadata as the older version left it.** The copy made before the upgrade was changed to the new version first.
+- **A backup ends while visits are recorded.** Each new part of a recording made it check again, up to ten times, and then it failed. A part that comes meanwhile is in the next backup.
+- **A scheduled backup that is on S3 is not sent again** when the key may not delete the older ones. The whole archive went again at each try of the next hours. The tries now only remove the older ones.
+- **An import answers 503 on a nearly full disk**, as captures do, with a time to come back. The same file can then be sent again.
+- **The visits from a Cubot phone are a person's.** The name of the brand ends in "bot", so they went to the environment of the robots.
+- **Quiet hours with a start and no end, or the reverse, are refused.** They were saved as no quiet hours, without a word.
+- **An incident that is still open stays in the list of incidents**, however many came after it.
+- **A release has its commits when the deploy hook and the deploy step name the same commit with a different length.** Its list was empty.
+- **The Heatmap tab says when its pages cannot be read.** It said that no page had been viewed yet.
+- **A day that comes back from S3 keeps its daily counts** when a page was counting that day at the same moment.
+- **Without a list of addresses, the alerts of a project go by email to the admins who have that project.**
+- **Feedback themes send nothing more to the model once they are turned off**, also when a pass is running.
+- **An erasure and the daily cleaning go on past a file that they cannot read**, and say so at the end.
+- **The link to a long board that is already being computed goes to its project.** Asked for again in another project, the page and the API gave an address in that one, where there is nothing.
+- **Ask reads the numbers of the last 30 days again when they could not be read**, and says so meanwhile. It started every question of the day without them.
+- **A subscription stays active when an older cancellation arrives after its renewal** (*Revenue*, `recurring_revenue`). A renewal that says what was already known was not kept, so the late change became the last word. It now takes its place at its own date.
+- **An import refuses a user line whose id is of one day** (D-322), the id of someone measured anonymously. Nobody is kept under such an id. The events are imported as before.
+- **A recording keeps its age in a backup**, in the folder and in the `.tar.gz`, so it has the same 30 days once it is put back.
+- **A page address starts at its host**, also when a server or an imported file sends one with something before it: the rules of the environments read the host.
+- **`openlens-cli` waits for the answer of a long call**, two minutes at most, as the server does. After 30 seconds it said that it could not reach the server, which was still at work.
+- **A connection that sends no request within 10 seconds is closed**, as one that does not finish its headers. The time an answer takes has no part in it.
 
 ### Security
 - **Every server SDK reads the subscription token as it reads the erase token**: without the spaces or the line break around it, and a token that no HTTP header can carry is refused before anything is sent. The message says which option is wrong, never its value. In the Node and Go SDKs, the client object no longer holds the token where printing it shows it: `client.token` is gone from Node.

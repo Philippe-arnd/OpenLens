@@ -72,6 +72,8 @@ pub mod alert_rules;
 pub mod announcements;
 mod collab;
 mod config;
+mod copies;
+pub use copies::copy_store;
 /// Findings: recorded conclusions, every version kept (#1144, D-209).
 pub mod findings;
 mod forget;
@@ -812,7 +814,7 @@ impl Meta {
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
-        conn.execute_batch(subscriptions::SCHEMA)?;
+        subscriptions::migrate(&conn)?;
         alert_channels::migrate(&conn)?;
         alert_rules::migrate(&conn)?;
         let readers = (0..READERS)
@@ -833,23 +835,6 @@ impl Meta {
             forgotten: Mutex::default(),
             forgotten_gen: std::sync::atomic::AtomicU64::new(0),
         })
-    }
-
-    /// Write a consistent copy of the store to `dest` (which must not
-    /// exist), safe while the server is running (`VACUUM INTO`). What is
-    /// kept for one day only is not in it.
-    pub fn backup_to(&self, dest: &Path) -> Result<()> {
-        let path = dest.to_string_lossy().into_owned();
-        self.with(|c| Ok(c.execute("VACUUM INTO ?1", [path])?))?;
-        let trimmed = Connection::open(dest).and_then(|copy| {
-            copy.pragma_update(None, "secure_delete", true)?;
-            copy.execute("DELETE FROM settings WHERE key = 'cookieless_salt'", [])
-        });
-        if trimmed.is_err() {
-            let _ = std::fs::remove_file(dest);
-        }
-        trimmed?;
-        Ok(())
     }
 
     /// In-memory store, for tests.
@@ -874,7 +859,7 @@ impl Meta {
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
-        conn.execute_batch(subscriptions::SCHEMA)?;
+        subscriptions::migrate(&conn)?;
         alert_channels::migrate(&conn)?;
         alert_rules::migrate(&conn)?;
         Ok(Self {

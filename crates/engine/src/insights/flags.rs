@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::ERROR_COUNT;
+use crate::population::per_day;
 use crate::verdict_read::SESSION_USER;
 use openlens_featuremap::FeatureMap;
 

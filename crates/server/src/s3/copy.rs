@@ -188,6 +188,11 @@ fn copy_day(
         // left goes before or after, not meanwhile (`cold::leftovers`).
         let _turn = stamp.then(crate::cold::turn);
         if !stamp {
+            // A day that comes back from S3 writes this list too. Not held
+            // for the transfer below (D-306).
+            let _guard = crate::privacy::MAINTENANCE
+                .lock()
+                .map_err(|_| "maintenance lock poisoned")?;
             let mut names = sent_names(dir);
             names.extend(files.iter().map(|f| name_of(f)));
             write_sent(dir, &names)?;

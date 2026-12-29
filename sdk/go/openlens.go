@@ -736,7 +736,9 @@ func (e *ForgetError) Error() string { return "openlens: Forget " + e.text }
 // Unwrap gives the error of the context that ended the call, if one did.
 func (e *ForgetError) Unwrap() error { return e.ended }
 
-// Forget erases a person: everything OpenLens holds about them (D-300, D-301).
+// Forget erases a person: what they did, their profile, their recordings, and
+// the rest of the list in docs/privacy.md (D-300, D-301). What your team wrote
+// about them, such as a ticket, stays.
 // The reason is Leave, also when it is "", or Withdraw.
 //
 // Its error is the caller's, never OnError's: nil only once OpenLens says that
@@ -744,7 +746,7 @@ func (e *ForgetError) Unwrap() error { return e.ended }
 // minutes, or until ctx ends, so call it from a job that can run again, not
 // from a request.
 func (c *Client) Forget(ctx context.Context, who, reason string) error {
-	who = strings.TrimSpace(who) // as the id of an event is
+	who = strings.TrimSpace(string([]rune(who))) // as the id of an event is, also with bytes that are no text
 	if who == "" {
 		return &ForgetError{text: "needs the id of a person"}
 	}

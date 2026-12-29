@@ -585,8 +585,9 @@ fn write_out(
     let (written, done) = pending.write();
     let n = written.count();
     if n > 0 {
-        state.metrics.flushed(n, started.elapsed().as_millis());
-        tracing::debug!(n, "flushed events to parquet");
+        let ms = started.elapsed().as_millis();
+        state.metrics.flushed(n, ms);
+        tracing::debug!(n, ms, "flushed events to parquet");
         landed(state, &written);
     }
     let Err(err) = done else {

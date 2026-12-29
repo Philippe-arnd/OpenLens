@@ -97,6 +97,16 @@ class ForgetTest(unittest.TestCase):
             self.assertEqual(headers["authorization"], f"Bearer {TOKEN}")
             self.assertNotIn("x-openlens-key", headers)
 
+    def test_it_names_the_person_as_the_events_do(self):
+        for who, sent in [
+            ("\x1f42", "%1F42"),  # another person than 42: the server keeps it
+            ("\xa0\x85u1\u2003\n", "u1"),
+            ("u\ud83d", "u%3F"),  # half of an emoji
+        ]:
+            with self.subTest(who), server(DONE) as (host, calls, _):
+                self.client(host).forget(who)
+                self.assertEqual(calls[0][1], f"/api/projects/shop/people/{sent}/forget?reason=leave")
+
     def test_it_sends_the_same_call_again_until_it_is_done(self):
         answers = [(503, {"Retry-After": "60"}, b"later"), None, (429, {"Retry-After": "7"}, b""), (504, {}, b""), DONE]
         with server(*answers) as (host, calls, clock):

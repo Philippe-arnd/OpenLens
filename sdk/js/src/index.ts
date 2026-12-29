@@ -273,10 +273,11 @@ function touchSession(now: number): void {
 }
 
 /** Query parameters kept in a page URL: campaign tags only. Reset tokens,
- * magic links and e-mail addresses travel in query strings: never sent. */
+ * magic links and e-mail addresses travel in query strings: never sent. Of a
+ * click id, only that there was one when nothing is kept on the device. */
 function cleanUrl(href: string): string {
   const [base, query] = href.split("#")[0]!.split("?") as [string, string?];
-  const kept = (query || "").split("&").filter((kv) => /^(utm_|(ref|gclid)(=|$))/i.test(kv));
+  const kept = (query || "").split("&").filter((kv) => /^(utm_|(ref|gclid)(=|$))/i.test(kv)).map((kv) => (bare() ? kv.replace(/^gclid=.*/i, "gclid=1") : kv));
   return kept.length ? `${base}?${kept.join("&")}` : base;
 }
 
@@ -585,7 +586,7 @@ export function reset(): void {
   who = undefined;
   if (!cfg || !(state.uid || state.user)) return;
   // Nor is that user found again by a yes or by the detailed mode.
-  delete removed[storageKey()];
+  for (const name of ["", "_flags", "_variants"]) delete removed[storageKey() + name];
   flush();
   state = { ...fresh(), last: Date.now() };
   save();
@@ -841,6 +842,7 @@ function utm(): Record<string, string> {
   new URLSearchParams(location.search).forEach((v, k) => {
     if (/^(utm_(source|medium|campaign|term|content)|gclid|fbclid|msclkid)$/.test(k)) out["$" + k] = /^(fb|ms)/.test(k) ? "1" : v.slice(0, 100);
   });
+  if (bare() && out.$gclid) out.$gclid = "1";
   return out;
 }
 
@@ -1207,8 +1209,8 @@ export function init(config: Config): void {
   replayRate = validRate(kept("_rate"));
   sampleRate = validRate(kept("_srate"));
   if (refused) move();
-  mode = mode || config.mode;
-  if (mode) {
+  mode = mode ?? config.mode;
+  if (mode != null) {
     listen();
     // Whatever is not the one word that allows more.
     if (mode !== "detailed") {
@@ -1227,6 +1229,9 @@ function start(): void {
   // First: the page view below asks which surveys were answered.
   refresh();
   move(true);
+  // The anonymous mode took them out of the memory as well.
+  activeFlags = kept("_flags") || activeFlags;
+  activeVariants = kept("_variants") || activeVariants;
   save();
   const auto = cfg!.autocapture !== false;
   if (!timer) {

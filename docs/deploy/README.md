@@ -116,6 +116,7 @@ A backup holds `meta.db` (projects, team, settings, sealed secrets), events, WAL
   **The resident memory is the process's, not the container's.** `docker stats` and the cgroup counters also count the page cache of the data files, which the kernel gives back under memory pressure.
 - **`GET /api/capacity`** (admin, or the `capacity` MCP tool) has `memory` and `history`: per UTC day over 90 days, the lowest, mean and highest resident memory, the bytes on disk and the starts. It is kept in `meta.db`, so it is in backups.
 - **Time limits:** 10 seconds to send the request headers (fixed, #346), 10 seconds for an ingestion request, 2 minutes for the others (408).
+- **A slow disk is in the log**, as a warning. `event log: the disk was slow to sync` (500 ms or more): every event received at that moment waited for it. `capture: event log write slow` has the time waited for the log (`lock_ms`) and to write to it (`write_ms`), `capture: metadata write slow` that of `meta.db`.
 - **Every response has `x-request-id`** (the proxy's, when it sent one), also in the log line of the request.
 
 ## When a list or a setting cannot be read

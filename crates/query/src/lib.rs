@@ -56,6 +56,7 @@ pub use openlens_storage::DaySize;
 pub use openlens_storage::rollup::last_closed;
 pub use rollup::{DayFeatures, ERROR_COUNT, INTERACTION, OCCURRENCES, SAMPLE_WEIGHT};
 mod typed;
+mod written;
 pub use aggregate::MIN_USERS;
 use serde::Serialize;
 
@@ -832,6 +833,9 @@ impl QueryEngine {
     ) -> Result<T, QueryError> {
         if sql.len() > 20_000 {
             return Err(QueryError::Rejected("query is too long".into()));
+        }
+        if self.cold {
+            written::check(sql)?;
         }
         self.check_failing(sql)?;
         // A cold query waits for its turn, at most its time limit, and is

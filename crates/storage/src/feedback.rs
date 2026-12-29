@@ -24,14 +24,15 @@ const WITH_TEXT: [&str; 4] = [FEEDBACK, MOOD, FEEDBACK_RECORDED, SEARCH];
 
 /// Remove the text of every event of [`WITH_TEXT`] stored on a day older
 /// than [`TEXT_DAYS`]. Returns the events trimmed. A day is read again only
-/// when its files changed. Same preconditions as [`crate::erase`].
+/// when its files changed, and one that fails does not keep the others from
+/// it. Same preconditions as [`crate::erase`].
 pub fn trim_feedback(root: &Path, project: &str, now: DateTime<Utc>) -> Result<usize> {
     let pdir = project_dir(root, project)?;
     if !pdir.is_dir() {
         return Ok(0);
     }
     let cutoff = (now - chrono::Duration::days(TEXT_DAYS)).date_naive();
-    let mut total = 0;
+    let (mut total, mut failed) = (0, None);
     for entry in fs::read_dir(&pdir)? {
         let date = entry?.path();
         let Some(day) = date
@@ -45,13 +46,20 @@ pub fn trim_feedback(root: &Path, project: &str, now: DateTime<Utc>) -> Result<u
         if !date.is_dir() || day >= cutoff {
             continue;
         }
-        if fs::read_to_string(date.join(TRIMMED)).ok() == Some(listing(&date)?) {
-            continue;
+        let trim = || -> Result<usize> {
+            if fs::read_to_string(date.join(TRIMMED)).ok() == Some(listing(&date)?) {
+                return Ok(0);
+            }
+            let trimmed = rewrite_day(&date, &mut without_text)?;
+            fs::write(date.join(TRIMMED), listing(&date)?)?;
+            Ok(trimmed)
+        };
+        match trim() {
+            Ok(n) => total += n,
+            Err(err) => failed = failed.or(Some(err)),
         }
-        total += rewrite_day(&date, &mut without_text)?;
-        fs::write(date.join(TRIMMED), listing(&date)?)?;
     }
-    Ok(total)
+    failed.map_or(Ok(total), Err)
 }
 
 /// The day's Parquet file names, sorted, one per line.

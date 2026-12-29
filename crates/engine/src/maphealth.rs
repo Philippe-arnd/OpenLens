@@ -740,17 +740,24 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             };
             if skipped > 0 {
                 let (skipped, to) = (averages::of(u, skipped), averages::of(u, to));
+                // With anonymous users, two features of one person are only
+                // known on the same day (D-322).
+                let (that_day, evidence) = if u.daily.on() {
+                    let of = format!("{skipped} of the {to} users of `{}`", f.key);
+                    let text = format!("on an average day, {of} did not use `{r}` that day");
+                    (" on the same day", text)
+                } else {
+                    let of = format!("{skipped} of {to} users of `{}`", f.key);
+                    ("", format!("{of} did not use `{r}` in the same 30 days"))
+                };
                 findings.push(finding(
                     ("requires", "info"),
                     Some(&f.key),
                     format!(
-                        "some users of `{}` did not use `{r}`, which it requires",
+                        "some users of `{}` did not use `{r}`{that_day}, which it requires",
                         f.key
                     ),
-                    format!(
-                        "{skipped} of {to} users of `{}` did not use `{r}` in the same 30 days",
-                        f.key
-                    ),
+                    evidence,
                     Numbers::share(skipped, to),
                     Some(format!(
                         "# If `{r}` is not a step before `{}`:\n- key: {}\n  requires: []   # drop `{r}`",

@@ -21,7 +21,11 @@ use openlens_event::daily_id;
 use openlens_query::{Daily, QueryEngine};
 use serde::Serialize;
 
-use crate::{Filters, NOT_SERVER, Result, Span, USER, board_people, int, source};
+use crate::accounts::MIN_USERS;
+use crate::digest::Digest;
+use crate::{
+    Board, Filters, NOT_SERVER, Result, Span, USER, Window, board_people, goals, int, source,
+};
 
 /// Whether `distinct_id` is a user known from one day to the next: what the
 /// numbers that follow people count ([`crate::USER`] counts for a day).
@@ -62,6 +66,11 @@ pub(crate) fn visitors_over(day: &str, span: Span) -> String {
         span,
     )
 }
+
+/// The key of a person over minutes, which can hold midnight UTC: `on_day`
+/// for one same day, so somebody whose id lasts counts once. A visitor who
+/// signs in is still one person.
+pub(crate) const ONE_DAY: &str = "on_day(distinct_id, DATE '1970-01-01')";
 
 /// The average over the days of `span` of `n`, people counted once a day.
 pub(crate) fn per_day(n: &str, span: Span) -> String {
@@ -137,9 +146,23 @@ impl Filters {
     pub(crate) fn on_days_of(&self, daily: Daily) -> Self {
         let mut f = self.clone();
         if daily.on() {
-            "UTC".clone_into(&mut f.tz);
+            f.take_utc_days(Utc::now());
         }
         f
+    }
+
+    /// Take the days of UTC at `now`. A date range that ends on the reader's
+    /// today ends on that of UTC, which can be the day before or after.
+    fn take_utc_days(&mut self, now: DateTime<Utc>) {
+        let today = now.date_naive();
+        if let Window::Range { from, to } = &mut self.window
+            && *from <= *to
+            && let Ok(zone) = crate::board_range::zone(&self.tz)
+            && *to == now.with_timezone(&zone).date_naive()
+        {
+            (*from, *to) = ((*from).min(today), today);
+        }
+        "UTC".clone_into(&mut self.tz);
     }
 }
 
@@ -182,13 +205,80 @@ impl Population {
             people,
             share_of_daily_users: share,
             note: format!(
-                "Some users are measured anonymously, with a new id every day. A number of \
-                 people over several days is the average of its days (UTC). Numbers that \
+                "{A_DAY} Numbers that \
                  follow people from one day to another (known, returning and new users, \
                  stickiness, active days, retention, churn, growth, lifecycle, rhythm, accounts, \
                  cohorts, payers, revenue per user) are based on {who}."
             ),
         }
+    }
+
+    /// Whether the numbers that come from the people measured in detail
+    /// alone would tell about them on a share link: fewer than
+    /// [`MIN_USERS`], as for the accounts, or nobody can say how many.
+    #[must_use]
+    pub fn few(&self) -> bool {
+        self.people.is_none_or(|n| n < MIN_USERS)
+    }
+
+    /// Say that a share link leaves these numbers out, and why.
+    fn left_out(&mut self) {
+        let why = if self.people.is_some() {
+            format!("Fewer than {MIN_USERS} people share detailed usage")
+        } else {
+            "How many people share detailed usage could not be read".to_owned()
+        };
+        self.note = format!(
+            "{A_DAY} {why}, so this shared page leaves out the numbers that come from them \
+             alone: known users, roles, plans, accounts, churn, growth, lifecycle, signup rates, \
+             recorded sessions, how people feel, and the goals on these."
+        );
+    }
+}
+
+/// What a number of people is, with anonymous users: how a note starts.
+const A_DAY: &str = "Some users are measured anonymously, with a new id every day. A number of \
+                     people over several days is the average of its days (UTC).";
+
+impl Board {
+    /// What a share link leaves out when [`Population::few`]. The page then
+    /// shows neither the churn rate nor the signup rates of the channels.
+    pub(crate) fn share_people(&mut self) {
+        let Some(p) = self.population.as_mut().filter(|p| p.few()) else {
+            return;
+        };
+        p.left_out();
+        self.users.known = 0;
+        self.roles.clear();
+        self.plans = None;
+        self.accounts = None;
+        self.churn = None;
+        self.lifecycle = None;
+        self.frictions = None;
+        self.mood = None;
+        for row in self.visitors.iter_mut().flat_map(|v| &mut v.channels) {
+            row.signed_up = 0;
+        }
+        let d = &mut self.in_flight;
+        let all = d.goals.len();
+        d.goals.retain(|g| !goals::of_people(&g.label));
+        // Not shown, and still counted.
+        d.more_goals += all - d.goals.len();
+    }
+}
+
+impl Digest {
+    /// What a share link leaves out when [`Population::few`].
+    pub(crate) fn share_people(&mut self) {
+        let Some(p) = self.population.as_mut().filter(|p| p.few()) else {
+            return;
+        };
+        p.left_out();
+        self.accounts = None;
+        self.use_shape = None;
+        self.frictions.clear();
+        self.mood = None;
+        self.goals.retain(|(line, _)| !goals::of_people(line));
     }
 }
 
@@ -285,6 +375,36 @@ async fn read(q: &QueryEngine, project: &str, environment: &str) -> Result<Popul
 mod tests {
     use super::*;
 
+    /// "Until today" is until now for every reader: in Auckland the day has
+    /// changed before that of UTC, and in Los Angeles after it.
+    #[test]
+    fn a_range_until_the_readers_today_ends_today_in_utc() {
+        let day = |d: u32| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap_or_default();
+        for (zone, now, asked, read) in [
+            ("Pacific/Auckland", (29, 20), (20, 30), (20, 29)),
+            ("Pacific/Auckland", (29, 20), (30, 30), (29, 29)),
+            ("Pacific/Auckland", (29, 20), (20, 28), (20, 28)),
+            ("America/Los_Angeles", (29, 2), (20, 28), (20, 29)),
+            ("UTC", (29, 2), (20, 29), (20, 29)),
+        ] {
+            let now = day(now.0).and_hms_opt(now.1, 0, 0).unwrap_or_default();
+            let now = now.and_utc();
+            let mut f = Filters {
+                tz: zone.to_owned(),
+                window: Window::Range {
+                    from: day(asked.0),
+                    to: day(asked.1),
+                },
+                ..Filters::default()
+            };
+            f.take_utc_days(now);
+            assert_eq!(f.tz, "UTC");
+            let (from, to) = (day(read.0), day(read.1));
+            assert_eq!(f.window, Window::Range { from, to }, "{zone}");
+            assert!(crate::board_range::range(&f.tz, from, to, now).is_ok());
+        }
+    }
+
     #[test]
     fn the_words_give_the_people_and_their_share() {
         let some = Population::new(Some(5), 60, 500);
@@ -311,5 +431,48 @@ mod tests {
             "{}",
             nobody.note
         );
+    }
+
+    /// Fewer than 3 people, or nobody knows how many: a share link leaves
+    /// out what comes from them alone.
+    #[test]
+    fn a_share_link_leaves_out_what_few_people_make() {
+        let goal = |line: &str| (line.to_owned(), "open".to_owned());
+        let digest = |people: Option<i64>| Digest {
+            population: Some(Population::new(people, 1, 10)),
+            accounts: Some(crate::digest_week::AccountsWeek {
+                listed: 1,
+                active: 1,
+                falls: Vec::new(),
+            }),
+            goals: vec![
+                goal("Week-1 retention: 50% now, target 40% by 2027-03-31"),
+                goal("Not great answers on export: 0% now, target 5% by 2027-03-31"),
+                goal("Monthly active users: 90 now, target 100 by 2027-03-31"),
+            ],
+            ..Digest::default()
+        };
+        for (people, few) in [
+            (None, true),
+            (Some(0), true),
+            (Some(2), true),
+            (Some(3), false),
+        ] {
+            let mut d = digest(people);
+            d.for_share();
+            assert_eq!(d.accounts.is_none(), few, "{people:?}");
+            assert_eq!(d.goals.len(), if few { 1 } else { 3 }, "{people:?}");
+            assert!(d.goals.iter().any(|(g, _)| g.starts_with("Monthly")));
+            let note = d.population.map_or_else(String::new, |p| p.note);
+            assert_eq!(note.contains("leaves out"), few, "{note}");
+            assert!(note.starts_with(A_DAY), "{note}");
+        }
+        // An app without anonymous users keeps its shared pages.
+        let mut d = Digest {
+            population: None,
+            ..digest(None)
+        };
+        d.for_share();
+        assert!(d.accounts.is_some() && d.goals.len() == 3);
     }
 }

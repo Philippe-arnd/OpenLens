@@ -7,7 +7,8 @@
 //!   A flush (WAL segment to Parquet) or a compaction during the copy could
 //!   leave an event in both copies, or in neither, so the file lists are
 //!   compared before and after. If they changed, what changed is copied too,
-//!   until they are the same.
+//!   until they are the same. A replay chunk that came meanwhile changes
+//!   nothing else: it is in the next backup.
 //!
 //! - `sourcemaps` (original-source frames of older releases) and `cold`
 //!   (markers of the days whose only copy is on S3, D-031) are copied too,
@@ -122,9 +123,13 @@ pub fn run(src: &Path, dest: &Path) -> Result<usize, String> {
     for attempt in 1..=10 {
         if catch_up(&src, &dest, &mut copied)? {
             write_cold_manifest(&dest)?;
-            let meta =
-                openlens_meta::Meta::open(&src.join("meta.db")).map_err(|e| e.to_string())?;
-            meta.backup_to(&dest.join("meta.db"))
+            let store = src.join("meta.db");
+            if !store.exists() {
+                // Nothing was stored yet: the copy has an empty one.
+                openlens_meta::Meta::open(&store).map_err(|e| e.to_string())?;
+            }
+            // As it is: before an upgrade, an older version wrote it.
+            openlens_meta::copy_store(&store, &dest.join("meta.db"))
                 .map_err(|e| format!("meta.db: {e}"))?;
             return Ok(copied.len() + 2);
         }
@@ -140,7 +145,8 @@ type Stamp = (u64, std::time::SystemTime);
 /// Give `dest` the files that `src` has now, knowing those `copied` before:
 /// only what changed since then is copied, or a large data dir would never
 /// be, as a flush changes it every ten seconds. Returns whether no file came
-/// or went meanwhile: the copy is then of one moment.
+/// or went meanwhile, but for new chunks of replays, which come all the time
+/// while visits are recorded: the copy is then of one moment.
 fn catch_up(
     src: &Path,
     dest: &Path,
@@ -175,6 +181,11 @@ fn catch_up(
                 fs::create_dir_all(parent)?;
             }
             fs::copy(&from, &to)?;
+            if rel.starts_with("replay") {
+                // The age of a recording is that of its last chunk.
+                let copied = fs::File::options().write(true).open(&to)?;
+                copied.set_modified(stamp.1)?;
+            }
             Ok(Some(stamp))
         };
         match copy() {
@@ -187,7 +198,9 @@ fn catch_up(
             Err(e) => return Err(format!("{}: {e}", rel.display())),
         }
     }
-    Ok(files(src)? == now)
+    let after = files(src)?;
+    let mut came = after.difference(&now);
+    Ok(now.is_subset(&after) && came.all(|rel| rel.starts_with("replay")))
 }
 
 /// Name of a rotated backup: the UTC time, sortable, safe in paths.
@@ -403,6 +416,66 @@ mod tests {
             "inside the data"
         );
         assert!(run(&data, &data.join("cold/x")).is_err(), "inside cold");
+    }
+
+    #[test]
+    fn a_copy_keeps_the_age_of_the_recordings() {
+        let d = tempfile::tempdir().unwrap();
+        let (data, out) = (d.path().join("data"), d.path().join("copy"));
+        let chunk = "replay/project=p/s1/00000.zst";
+        fs::create_dir_all(data.join(chunk).parent().unwrap()).unwrap();
+        fs::write(data.join(chunk), "chunk").unwrap();
+        let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let file = fs::File::options().write(true).open(data.join(chunk));
+        file.unwrap().set_modified(then).unwrap();
+        run(&data, &out).unwrap();
+        let copied = fs::metadata(out.join(chunk)).unwrap();
+        assert_eq!(copied.modified().unwrap(), then);
+    }
+
+    /// Recordings write a file every few seconds each. They must not keep a
+    /// backup from ending.
+    #[test]
+    fn a_copy_ends_while_visits_are_recorded() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let d = tempfile::tempdir().unwrap();
+        let (data, out) = (d.path().join("data"), d.path().join("copy"));
+        let session = data.join("replay/project=p/s1");
+        fs::create_dir_all(&session).unwrap();
+        fs::write(session.join("0"), "first").unwrap();
+        let done = AtomicBool::new(false);
+        let made = std::thread::scope(|s| {
+            s.spawn(|| {
+                for n in 1.. {
+                    if done.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let _ = fs::write(session.join(n.to_string()), "chunk");
+                    std::thread::sleep(std::time::Duration::from_micros(100));
+                }
+            });
+            let made = run(&data, &out);
+            done.store(true, Ordering::SeqCst);
+            made
+        });
+        made.unwrap();
+        assert!(out.join("replay/project=p/s1/0").exists());
+    }
+
+    /// The copy made before an upgrade is what a rollback starts from. This
+    /// version keeps the webhook of an alert elsewhere.
+    #[test]
+    fn the_store_of_an_older_version_is_copied_as_it_is() {
+        let d = tempfile::tempdir().unwrap();
+        let (data, out) = (d.path().join("data"), d.path().join("copy"));
+        fs::create_dir(&data).unwrap();
+        let old = r#"{"webhook":"https://hook.example/old"}"#;
+        let meta = openlens_meta::Meta::open(&data.join("meta.db")).unwrap();
+        meta.set_project_setting("shop", "alerts", old).unwrap();
+        drop(meta);
+        run(&data, &out).unwrap();
+        let db = fs::read(out.join("meta.db")).unwrap();
+        assert!(db.windows(old.len()).any(|w| w == old.as_bytes()));
     }
 
     /// A flush changes the files every ten seconds under constant traffic. The

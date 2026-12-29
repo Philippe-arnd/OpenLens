@@ -9,7 +9,7 @@ use crate::*;
 use openlens_engine::visitors::VisitorRow;
 
 /// One table: the entry pages or the channels.
-fn table(id: &str, title: &str, first: &str, rows: &[VisitorRow]) -> Markup {
+fn table(id: &str, title: &str, first: &str, rows: &[VisitorRow], signups: bool) -> Markup {
     html! {
         div.stack {
             h3 id=(id) { (title) }
@@ -19,7 +19,7 @@ fn table(id: &str, title: &str, first: &str, rows: &[VisitorRow]) -> Markup {
                         th scope="col" { (first) }
                         (th_num("Visitors"))
                         (th_num("Bounce"))
-                        (th_num("Signup rate"))
+                        @if signups { (th_num("Signup rate")) }
                     } }
                     tbody {
                         @for r in rows {
@@ -27,7 +27,7 @@ fn table(id: &str, title: &str, first: &str, rows: &[VisitorRow]) -> Markup {
                                 th scope="row" { span.mono { (r.value) } }
                                 td.num title={ (compact(r.sessions)) " sessions" } { (compact(r.visitors)) }
                                 td.num { (pct(r.bounce_rate())) }
-                                td.num title={ (compact(r.signed_up)) " signed up" } { (pct(r.signup_rate())) }
+                                @if signups { td.num title={ (compact(r.signed_up)) " signed up" } { (pct(r.signup_rate())) } }
                             }
                         }
                     }
@@ -44,7 +44,14 @@ pub(super) fn visitors(b: &Board) -> Markup {
     };
     let period = super::period(b, "in the last 30 days");
     let bounce = v.bounces as f64 / v.sessions.max(1) as f64;
-    let channels = table("visit-channels", "Channels", "Channel", &v.channels);
+    let signups = !super::few_people(b);
+    let channels = table(
+        "visit-channels",
+        "Channels",
+        "Channel",
+        &v.channels,
+        signups,
+    );
     html! {
         section.card.pad.stack aria-labelledby="visit-h" {
             div.section-head {
@@ -57,7 +64,7 @@ pub(super) fn visitors(b: &Board) -> Markup {
                 (channels)
             } @else {
                 div.split {
-                    (table("visit-pages", "Entry pages", "Page", &v.pages))
+                    (table("visit-pages", "Entry pages", "Page", &v.pages, signups))
                     (channels)
                 }
             }
@@ -65,7 +72,8 @@ pub(super) fn visitors(b: &Board) -> Markup {
                 "An anonymous session is one sent before login. "
                 @if shared() { "Its channel is that of its first page view. " }
                 @else { "Its entry page is its first page view, its channel that page's landing. " }
-                "Signup rate: visitors linked by identify to an account created in the period ÷ visitors, a lower bound (a signup on another device leaves no link). Top 10"
+                @if signups { "Signup rate: visitors linked by identify to an account created in the period ÷ visitors, a lower bound (a signup on another device leaves no link). " }
+                "Top 10"
                 @if !shared() { " each" }
                 "."
             }
