@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used)]
 use std::sync::{Arc, Mutex};
 
-use super::BoardCache;
+use super::{BoardCache, End};
 
 /// A state over `dir` with the projects of `meta`.
 fn state_in(dir: &std::path::Path, meta: openlens_meta::Meta) -> crate::AppState {
@@ -96,7 +96,10 @@ async fn a_default_board_that_failed_rests_until_a_page_computes_it() {
     // Somebody watches its boards: due at every call.
     state.boards.look_at(&p.id, "UTC");
     let broken = without_queries(&state);
-    let failures = || state.boards.inner.failed.lock().unwrap().len();
+    let failures = || {
+        let attempts = state.boards.inner.attempts.lock().unwrap();
+        attempts.values().filter(|a| a.end == End::Failed).count()
+    };
     super::prewarm(&broken).await;
     assert_eq!((state.boards.computed(), failures()), (0, 1));
 
@@ -147,7 +150,12 @@ async fn what_is_known_of_a_board_outlives_it() {
 fn a_failed_board_rests_in_proportion_to_its_attempt() {
     use std::time::{Duration, Instant};
     let at = Instant::now();
-    let failed = |ran| super::Failure { at, ran };
+    let failed = |ran| super::Attempt {
+        at,
+        ran,
+        end: End::Failed,
+        took: None,
+    };
     let slow = Duration::from_secs(100);
     assert!(failed(slow).rests(at + slow * 3));
     assert!(!failed(slow).rests(at + slow * 5));
@@ -158,9 +166,9 @@ fn a_failed_board_rests_in_proportion_to_its_attempt() {
     let key = |i: usize| (format!("p{i}"), String::new(), 0);
     let many = super::CAPACITY * 5;
     for i in 0..many {
-        c.set_failed(key(i), slow);
+        c.attempted(key(i), slow, End::Failed);
     }
-    assert!(c.inner.failed.lock().unwrap().len() < many);
+    assert!(c.inner.attempts.lock().unwrap().len() < many);
     assert!(c.rests(&key(many - 1)), "the newest is kept");
 }
 
@@ -588,7 +596,8 @@ async fn a_board_that_lacks_a_block_is_never_kept_as_a_whole_one() {
 
     // It has rested, and no new data came: a whole one takes its place.
     assert!(state.boards.rests(&key), "as a board that failed");
-    state.boards.clear_failed(&key);
+    let whole = std::time::Duration::ZERO;
+    state.boards.attempted(key.clone(), whole, End::Whole);
     set_took(&state, std::time::Duration::ZERO);
     super::prewarm(&state).await;
     assert_eq!(state.boards.computed(), 2);

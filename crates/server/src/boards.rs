@@ -30,13 +30,13 @@
 //!   have two minutes each, and one that runs out of memory runs again
 //!   alone before the board fails (D-267);
 //! - a board that lacks a block (D-269) is served while it rests, and is
-//!   never fresh: it is computed again as one that failed ([`Failure`]);
+//!   never fresh: it is computed again as one that failed ([`Attempt`]);
 //! - the default board page of each project (production, the last 7 days,
 //!   no role or release) is computed ahead in the background
 //!   ([`prewarm`], D-072): after startup, and after new data while its
 //!   boards were asked for in the last quarter of an hour, so the page is
 //!   served from the cache instead of computing for seconds. One that
-//!   failed waits there before it is tried again ([`Failure`]). The
+//!   failed waits there before it is tried again ([`Attempt`]). The
 //!   background jobs ask for boards too, and do not count
 //!   ([`BoardCache::for_jobs`], D-264);
 //! - the numbers that take long to count are kept for longer than their
@@ -64,8 +64,8 @@ use busy::Busy;
 pub use cache::BoardCache;
 pub(crate) use cache::RevenueResult;
 #[cfg(test)]
-use cache::{CAPACITY, Failure, MAX_AGE, STALE, rest_of, served_for};
-use cache::{Entry, Inner, Key, LIVE, fresh, servable};
+use cache::{Attempt, CAPACITY, MAX_AGE, STALE, rest_of, served_for};
+use cache::{End, Entry, Inner, Key, LIVE, fresh, servable};
 pub(crate) use detail::{Parts, for_job, full, full_if_read};
 
 /// The cache key of a board.
@@ -85,7 +85,7 @@ fn key_of(project: &str, f: &Filters, map: Option<(&FeatureMap, i64)>) -> Key {
 /// pass runs ([`BoardCache::exclusive`]) or while that board is already
 /// being computed, and when it is fresh; the next call tries again. A
 /// board that takes long, or that failed, waits longer ([`Entry::rests`],
-/// [`Failure::rests`]), since each attempt takes the processor and the
+/// [`Attempt::rests`]), since each attempt takes the processor and the
 /// query memory from the other pages.
 /// Projects are taken one at a time. Run every few seconds by the
 /// background jobs.
@@ -405,7 +405,7 @@ async fn compute(
     // Said in the log, since the page alone shows it (D-071).
     let mut board = board.inspect_err(|err| {
         tracing::warn!(project, %err, "board not computed; not cached");
-        cache.set_failed(key.clone(), started.elapsed());
+        cache.attempted(key.clone(), started.elapsed(), End::Failed);
     })?;
     if let openlens_engine::board_verdict::LatestRelease::Unavailable { reason } = &latest {
         tracing::warn!(project, %reason, "latest release not compared");
@@ -438,15 +438,12 @@ async fn compute(
         parts: Parts::default(),
     };
     cache.inner.computed.fetch_add(1, Ordering::Relaxed);
-    cache.set_took(key.clone(), took);
-    if entry.board.unread.is_empty() {
-        cache.clear_failed(&key);
-    } else {
-        for u in &entry.board.unread {
-            tracing::warn!(project, block = u.block.key(), err = %u.error, "board block not read");
-        }
-        cache.set_failed(key.clone(), took);
+    for u in &entry.board.unread {
+        tracing::warn!(project, block = u.block.key(), err = %u.error, "board block not read");
     }
+    let whole = entry.board.unread.is_empty();
+    let end = if whole { End::Whole } else { End::Lacks };
+    cache.attempted(key.clone(), took, end);
     // How long a board took, computed for a page or ahead (D-072): the
     // `scale` job reads it, since the page may be served from the cache.
     tracing::info!(

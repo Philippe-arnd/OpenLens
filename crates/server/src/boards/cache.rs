@@ -90,21 +90,37 @@ pub(super) fn served_for(took: Duration) -> Duration {
     rest_of(took).saturating_mul(2).clamp(STALE, MAX_AGE)
 }
 
-/// The last attempt at a board, when it failed (D-072).
+/// How an attempt at a board ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum End {
+    /// With every block.
+    Whole,
+    /// With a board that lacks a block (D-269).
+    Lacks,
+    /// Without a board.
+    Failed,
+}
+
+/// The last attempt at a board, remembered past the board itself.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Failure {
+pub(super) struct Attempt {
     /// When it ended.
     pub(super) at: Instant,
     /// How long it ran.
     pub(super) ran: Duration,
+    pub(super) end: End,
+    /// How long the last one that gave a board ran (D-073), so a cold page
+    /// can show the wait to expect.
+    pub(super) took: Option<Duration>,
 }
 
-impl Failure {
-    /// Whether it is too early at `now` to compute the board ahead again.
-    /// A page that asks for it never waits.
+impl Attempt {
+    /// Whether it is too early at `now` for the server to compute the board
+    /// again by itself, since this did not give a whole one (D-072). A page
+    /// that has none never waits.
     pub(super) fn rests(&self, now: Instant) -> bool {
         let rest = self.ran.saturating_mul(REST).max(FAILED_FLOOR);
-        now.saturating_duration_since(self.at) < rest
+        self.end != End::Whole && now.saturating_duration_since(self.at) < rest
     }
 }
 
@@ -145,11 +161,8 @@ pub(super) struct Inner {
     pub(super) quiet: tokio::sync::RwLock<()>,
     /// Period blocks of windows of closed days (#516, D-064).
     pub(super) closed: crate::closed_days::ClosedDays,
-    /// How long each key took to compute last (D-073): kept past its
-    /// entry, so a cold page can show the wait to expect.
-    pub(super) took: Mutex<HashMap<Key, Duration>>,
-    /// Keys whose last attempt failed (D-072), until one succeeds.
-    pub(super) failed: Mutex<HashMap<Key, Failure>>,
+    /// The last attempt at each key, kept past its entry.
+    pub(super) attempts: Mutex<HashMap<Key, Attempt>>,
     /// Boards whose recordings' frictions are being derived apart
     /// (#1060).
     pub(super) deriving: Mutex<std::collections::HashSet<String>>,
@@ -166,8 +179,7 @@ impl Default for BoardCache {
                 refreshing: Mutex::new(std::collections::HashSet::new()),
                 quiet: tokio::sync::RwLock::new(()),
                 closed: crate::closed_days::ClosedDays::default(),
-                took: Mutex::new(HashMap::new()),
-                failed: Mutex::new(HashMap::new()),
+                attempts: Mutex::new(HashMap::new()),
                 deriving: Mutex::new(std::collections::HashSet::new()),
             }),
             jobs: false,
@@ -325,50 +337,39 @@ impl BoardCache {
         map.insert(key, entry);
     }
 
-    pub(super) fn took(&self, key: &Key) -> Option<Duration> {
-        self.inner.took.lock().ok()?.get(key).copied()
+    fn attempt(&self, key: &Key) -> Option<Attempt> {
+        self.inner.attempts.lock().ok()?.get(key).copied()
     }
 
-    pub(super) fn set_took(&self, key: Key, d: Duration) {
-        let Ok(mut m) = self.inner.took.lock() else {
+    /// How long the board of `key` took to compute last time, if it was.
+    pub(super) fn took(&self, key: &Key) -> Option<Duration> {
+        self.attempt(key)?.took
+    }
+
+    /// Whether the server leaves this board alone for now
+    /// ([`Attempt::rests`]).
+    pub(super) fn rests(&self, key: &Key) -> bool {
+        self.attempt(key).is_some_and(|a| a.rests(Instant::now()))
+    }
+
+    /// Remember that an attempt at the board of `key` ended now, after
+    /// `ran`. The oldest one makes room.
+    pub(super) fn attempted(&self, key: Key, ran: Duration, end: End) {
+        let Ok(mut m) = self.inner.attempts.lock() else {
             return;
         };
-        if m.len() >= CAPACITY * 4 && !m.contains_key(&key) {
-            m.clear();
-        }
-        m.insert(key, d);
-    }
-
-    /// Whether [`super::prewarm`] leaves this board alone for now: it failed
-    /// lately.
-    pub(super) fn rests(&self, key: &Key) -> bool {
-        let now = Instant::now();
-        self.inner
-            .failed
-            .lock()
-            .is_ok_and(|m| m.get(key).is_some_and(|f| f.rests(now)))
-    }
-
-    /// Remember that the board of `key` failed after `ran`. At most as
-    /// many as the compute times kept: the oldest failure makes room.
-    pub(super) fn set_failed(&self, key: Key, ran: Duration) {
-        let Ok(mut m) = self.inner.failed.lock() else {
-            return;
+        let took = match end {
+            End::Whole | End::Lacks => Some(ran),
+            End::Failed => m.get(&key).and_then(|a| a.took),
         };
         if m.len() >= CAPACITY * 4
             && !m.contains_key(&key)
-            && let Some(oldest) = m.iter().min_by_key(|(_, f)| f.at).map(|(k, _)| k.clone())
+            && let Some(oldest) = m.iter().min_by_key(|(_, a)| a.at).map(|(k, _)| k.clone())
         {
             m.remove(&oldest);
         }
         let at = Instant::now();
-        m.insert(key, Failure { at, ran });
-    }
-
-    pub(super) fn clear_failed(&self, key: &Key) {
-        if let Ok(mut m) = self.inner.failed.lock() {
-            m.remove(key);
-        }
+        m.insert(key, Attempt { at, ran, end, took });
     }
 
     pub(super) fn flight(&self, key: &Key) -> Arc<tokio::sync::Mutex<()>> {
