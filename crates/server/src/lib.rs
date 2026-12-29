@@ -70,6 +70,7 @@ mod openapi;
 mod orders;
 mod otlp;
 mod password;
+mod population;
 mod portfolio;
 mod privacy;
 mod probes;
@@ -178,6 +179,7 @@ pub fn router(state: AppState) -> Router {
     openlens_ui::set_signed_source(web::current_signed);
     openlens_ui::set_name_source(web::current_name);
     openlens_ui::set_icon_source(icon::current_has_icon);
+    openlens_ui::set_population_source(population::current_words);
     let capture = Router::new()
         .route("/capture", post(capture::capture))
         .route("/e", post(capture::capture))
@@ -240,6 +242,12 @@ pub fn router(state: AppState) -> Router {
         // What the framework refuses under /api answers JSON too (#1188),
         // before it is compressed.
         .layer(axum::middleware::from_fn(errpages::refusals))
+        // Whom the numbers of people stand for, inside the compression too
+        // (D-322).
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            population::layer,
+        ))
         // Pages, the API, the scripts and the assets go out gzip or Brotli
         // compressed when the client asks (#674). The ingestion routes are
         // merged after this layer, so their responses stay as they were.

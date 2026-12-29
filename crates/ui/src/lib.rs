@@ -156,10 +156,10 @@ pub use releases::*;
 pub use routes_page::routes_page;
 pub use rules_page::{RuleForm, RulesPage, rule_form, rules_page};
 pub use settings::*;
-pub(crate) use shell::{Crumbs, NAV, layout, layout_in, layout_with};
+pub(crate) use shell::{Crumbs, NAV, layout, layout_in, layout_with, population_note};
 pub use shell::{
     NavProject, set_admin_source, set_icon_source, set_name_source, set_nav_project_source,
-    set_portfolio_source, set_signed_source,
+    set_population_source, set_portfolio_source, set_signed_source,
 };
 pub use slo::{AvailabilityView, availability_card};
 pub use status_page::{
