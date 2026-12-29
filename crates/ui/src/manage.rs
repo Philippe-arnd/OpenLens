@@ -157,8 +157,8 @@ pub fn flag_edit(
                     label { "Key " input type="text" name="key" value=(f.key) required maxlength="64" pattern="[a-z0-9_-]+" placeholder="new-editor"; }
                     label { "What it is for " input type="text" name="description" value=(f.description) maxlength="200"; }
                     label { "Rollout % " input type="number" name="rollout" min="0" max="100" value=(f.rollout); }
-                    label { "Only roles " input type="text" name="roles" value=(f.roles.join(", ")) placeholder="every role"; }
-                    label { "Always on for accounts " input type="text" name="accounts" value=(f.accounts.join(", ")) placeholder="none"; }
+                    label { "Only roles " input type="text" name="roles" value=(openlens_flags::names_text(&f.roles)) placeholder="every role"; }
+                    label { "Always on for accounts " input type="text" name="accounts" value=(openlens_flags::names_text(&f.accounts)) placeholder="none"; }
                     label.wide { "Variants (experiment) " input type="text" name="variants" value=(variants) placeholder="control:50, short:50"; }
                     label.wide { "Only users whose properties match (one rule per line, all must match) "
                         textarea name="rules" rows="3" spellcheck="false" placeholder="plan in pro, team\ncountry not in FR" { (f.rules.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")) } }
@@ -167,7 +167,7 @@ pub fn flag_edit(
                     label.check { input type="checkbox" name="enabled" checked[f.enabled]; " On" }
                     button type="submit" { (if new { "Create" } else { "Save" }) }
                 }
-                p.muted.small { "Roles are the feature map's canonical roles; lists are comma-separated. Users in the rollout keep their bucket when you raise it. Variants split the users who get the flag (weights add up to 100); the code reads " code { "openlens.variant(\"key\")" } " and events carry the variant. Rules test " code { "plan" } ", " code { "country" } " (from the address when the app does not send it), " code { "role" } ", " code { "account" } " or any property passed to " code { "identify" } "; a user who did not send the property does not get the flag. Values with a comma go in a list after a colon: " code { "account in: [\"Acme, Inc\"]" } "." }
+                p.muted.small { "Roles are the feature map's canonical roles; lists are comma-separated. Users in the rollout keep their bucket when you raise it. Variants split the users who get the flag (weights add up to 100); the code reads " code { "openlens.variant(\"key\")" } " and events carry the variant. Rules test " code { "plan" } ", " code { "country" } " (from the address when the app does not send it), " code { "role" } ", " code { "account" } " or any property passed to " code { "identify" } "; a user who did not send the property does not get the flag. Values with a comma go in a list after a colon: " code { "account in: [\"Acme, Inc\"]" } "; the boxes of roles and accounts take a list too: " code { "[\"Acme, Inc\"]" } "." }
             } }
             @if !readout.is_empty() {
                 section.card.wide {
@@ -289,10 +289,10 @@ pub fn survey_edit(
                             }
                         }
                     }
-                    label.field { "Choices" input type="text" name="choices" value=(s.choices.join(", ")) placeholder="for One choice: 2 to 6"; small { "One choice only: 2 to 6, comma-separated." } }
+                    label.field { "Choices" input type="text" name="choices" value=(openlens_flags::names_text(&s.choices)) placeholder="for One choice: 2 to 6"; small { "One choice only: 2 to 6, comma-separated." } }
                     label.field { "After the event" input type="text" name="trigger" value=(s.trigger) required maxlength="100" placeholder="entry_saved"; small { "Asked right after this event, once per user." } }
                     label.field { "Ask % of users" input type="number" name="sample" min="0" max="100" value=(s.sample); }
-                    label.field { "Only roles" input type="text" name="roles" value=(s.roles.join(", ")) placeholder="every role"; small { "Comma-separated. Empty: every role." } }
+                    label.field { "Only roles" input type="text" name="roles" value=(openlens_flags::names_text(&s.roles)) placeholder="every role"; small { "Comma-separated. Empty: every role." } }
                     // A follow-up question (#1131, D-186): one cohort only.
                     label.field { "Who is asked"
                         select name="cohort" {

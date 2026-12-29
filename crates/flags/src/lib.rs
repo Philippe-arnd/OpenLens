@@ -199,6 +199,35 @@ impl Rule {
     }
 }
 
+/// The names of a box: separated by commas, or a JSON list, which can hold a
+/// comma (D-350).
+#[must_use]
+pub fn names_of(text: &str) -> Vec<String> {
+    let text = text.trim();
+    let listed = text
+        .starts_with('[')
+        .then(|| serde_json::from_str::<Vec<String>>(text).ok())
+        .flatten();
+    listed
+        .unwrap_or_else(|| text.split(',').map(str::to_owned).collect())
+        .iter()
+        .map(|x| x.trim().to_owned())
+        .filter(|x| !x.is_empty())
+        .collect()
+}
+
+/// The text that [`names_of`] reads back as the same names: the plain form
+/// when it can say them, else the list.
+#[must_use]
+pub fn names_text(names: &[String]) -> String {
+    let plain = names.join(", ");
+    if names_of(&plain) == names {
+        plain
+    } else {
+        serde_json::to_string(names).unwrap_or(plain)
+    }
+}
+
 /// The text that [`Rule::parse`] reads back as the same rule, on one line:
 /// the plain form when it can say it, else the one with a JSON list.
 impl std::fmt::Display for Rule {

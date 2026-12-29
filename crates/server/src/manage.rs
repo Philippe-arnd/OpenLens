@@ -6,19 +6,12 @@ use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::commands::flags as flags_cmd;
-use openlens_flags::Flag;
 use openlens_flags::survey::{Survey, Target};
+use openlens_flags::{Flag, names_of};
 use serde::Deserialize;
 
 use crate::AppState;
 use crate::web::html_page;
-
-fn list(s: &str) -> Vec<String> {
-    s.split(',')
-        .map(|x| x.trim().to_owned())
-        .filter(|x| !x.is_empty())
-        .collect()
-}
 
 async fn project(state: &AppState, id: &str) -> Option<openlens_meta::Project> {
     let meta = state.meta.clone();
@@ -192,8 +185,8 @@ pub(crate) async fn flag_save(
         description: f.description.trim().to_owned(),
         enabled: f.enabled.as_deref() == Some("on"),
         rollout: f.rollout.unwrap_or(0).min(100),
-        roles: list(&f.roles),
-        accounts: list(&f.accounts),
+        roles: names_of(&f.roles),
+        accounts: names_of(&f.accounts),
         variants: Vec::new(),
         rules: Vec::new(),
         users: Vec::new(),
@@ -403,14 +396,14 @@ pub(crate) async fn survey_save(
         question: f.question.trim().to_owned(),
         kind: f.kind.trim().to_owned(),
         choices: if f.kind == "choice" {
-            list(&f.choices)
+            names_of(&f.choices)
         } else {
             Vec::new()
         },
         trigger: f.trigger.trim().to_owned(),
         enabled: f.enabled.as_deref() == Some("on"),
         sample: f.sample.unwrap_or(0).min(100),
-        roles: list(&f.roles),
+        roles: names_of(&f.roles),
         target: (!f.cohort.trim().is_empty()).then(|| Target {
             cohort: f.cohort.trim().to_owned(),
             feature: Some(f.target_feature.trim().to_owned()).filter(|x| !x.is_empty()),

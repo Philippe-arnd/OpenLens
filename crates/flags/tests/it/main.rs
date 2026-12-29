@@ -383,3 +383,22 @@ fn a_user_list_with_a_holdout_keeps_a_stable_control_group() {
         .is_err()
     );
 }
+
+/// A box of names saves what it shows, whatever the names hold.
+#[test]
+fn a_box_of_names_reads_back_what_it_shows() {
+    let own = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    for names in [
+        own(&[]),
+        own(&["acme", "beta"]),
+        own(&["Acme, Inc", "Other"]),
+        own(&[r#"["acme"]"#]),
+        own(&["[acme]"]),
+    ] {
+        let text = openlens_flags::names_text(&names);
+        assert_eq!(openlens_flags::names_of(&text), names, "{text}");
+    }
+    // Names without a comma are written, and read, as before.
+    assert_eq!(openlens_flags::names_text(&own(&["a", "b"])), "a, b");
+    assert_eq!(openlens_flags::names_of(" a,, b ,"), own(&["a", "b"]));
+}
