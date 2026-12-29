@@ -231,6 +231,10 @@ def _is_done(answer: bytes) -> bool:
         return False
 
 
+def _silent(e: Exception) -> None:
+    """The `on_error` of an app that gives none."""
+
+
 def _refused_by(answer: bytes) -> Optional[int]:
     """How many events the server took but could not store: a name or an id too
     long. None when the answer is not the one of `/capture`: a page that
@@ -311,7 +315,7 @@ class OpenLens:
         self.environment = environment or os.environ.get("OPENLENS_ENVIRONMENT", "production")
         self.flush_at = flush_at
         self.timeout = 5.0 if timeout is None else timeout
-        self.on_error = on_error or (lambda e: None)
+        self.on_error = on_error or _silent
         self._interval = flush_interval
         self._seen_minute = -1
         self._seen_errors: dict[str, int] = {}
@@ -791,7 +795,7 @@ class OpenLens:
         self._failing = refused is None
         said, self._misled = self._misled, f"answered HTTP {status}, {other}" if refused is None else None
         if self._misled and self._misled != said:
-            self._report(RuntimeError(f"OpenLens: /capture {self._misled}"))
+            self._report(RuntimeError(f"OpenLens: /capture {self._misled}"), loud=True)
         if refused:
             self._report(RuntimeError(f"OpenLens: {refused} events refused by the server"))
         return not self._failing
@@ -808,8 +812,12 @@ class OpenLens:
             e = ValueError(str(e).split("?", 1)[0])
         self._report(e)
 
-    def _report(self, e: Exception) -> None:
+    def _report(self, e: Exception, loud: bool = False) -> None:
+        """Without a handler an error is silent, unless it is `loud`: no event
+        arrives until the settings change, and nobody would know (D-319)."""
         try:
+            if loud and self.on_error is _silent:
+                sys.stderr.write(f"{e}\n")
             self.on_error(e)
         except Exception:  # noqa: BLE001 - the app's own handler failed
             pass

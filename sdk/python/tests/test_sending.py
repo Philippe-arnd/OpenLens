@@ -2,6 +2,7 @@
 shutdown."""
 
 import enum
+import io
 import json
 import math
 import multiprocessing
@@ -276,6 +277,36 @@ class SendingTest(unittest.TestCase):
                 ol.shutdown()
             self.assertEqual(len(errors), 3, "said again, with what is lost at the end")
             self.assertIn("1 events not sent", errors[2])
+
+    def test_an_app_without_a_handler_reads_in_its_log_once_that_something_else_answers(self):
+        for on_error, lines in ((None, 1), (lambda e: None, 0)):
+            status = 503
+            location = "https://lens.example.com/ol/capture?key=s3cr3t"
+            with server(lambda n: status, None, location) as (host, batches), mock.patch.object(sys, "stderr", io.StringIO()) as log:
+                ol = OpenLens(host=host, key="k", flush_interval=60, on_error=on_error)
+
+                def send():
+                    ol.capture("u1", "a")
+                    ol.flush()
+
+                send()
+                self.assertEqual(log.getvalue(), "", "any other error is silent")
+                status = 307
+                send()
+                send()
+                self.assertEqual(len(batches), 3)
+                self.assertEqual(log.getvalue().count("\n"), lines, "once for two sends")
+                status = 200
+                ol.flush()
+                status = 307
+                send()
+                status = 200
+                ol.shutdown()
+                said = log.getvalue().splitlines()
+            self.assertEqual(len(said), 2 * lines, "again after OpenLens answered")
+            for line in said:
+                self.assertIn("HTTP 307, a redirect to https://lens.example.com/ol: ", line)
+                self.assertNotRegex(line, "s3cr3t|u1")
 
     def test_shutdown_starts_no_request_after_its_time_even_on_a_slow_server(self):
         errors = []

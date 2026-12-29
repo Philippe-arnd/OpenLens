@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"math/big"
 	"net/http"
@@ -585,6 +586,48 @@ func TestEventsWaitWhenSomethingElseAnswers(t *testing.T) {
 			t.Fatalf("%d: said again, with what is lost at the end: %q", c.status, errs)
 		}
 		srv.Close()
+	}
+}
+
+func TestAnAppWithoutAHandlerReadsOnceThatSomethingElseAnswers(t *testing.T) {
+	var out strings.Builder
+	before := log.Writer()
+	log.SetOutput(&out)
+	defer log.SetOutput(before)
+	for lines, onError := range []func(error){func(error) {}, nil} {
+		out.Reset()
+		var status atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("location", "https://lens.example.com/ol/capture?key=s3cr3t")
+			w.WriteHeader(int(status.Load()))
+			_, _ = io.WriteString(w, `{"accepted":1,"rejected":[]}`)
+		}))
+		ol := start(t, Config{Host: srv.URL, FlushInterval: time.Hour, OnError: onError})
+		send := func(answer int32) {
+			status.Store(answer)
+			ol.Capture("u1", "a", nil)
+			ol.Flush()
+		}
+		send(503)
+		if out.String() != "" {
+			t.Fatalf("any other error is silent: %q", out.String())
+		}
+		send(307)
+		send(307)
+		if n := strings.Count(out.String(), "\n"); n != lines {
+			t.Fatalf("%d lines for two sends, not %d: %q", n, lines, out.String())
+		}
+		send(200)
+		send(307)
+		status.Store(200)
+		ol.Shutdown()
+		srv.Close()
+		if n := strings.Count(out.String(), "HTTP 307, a redirect to https://lens.example.com/ol: "); n != 2*lines {
+			t.Fatalf("%d lines, not %d, once OpenLens answered between them: %q", n, 2*lines, out.String())
+		}
+		if strings.Contains(out.String(), "s3cr3t") || strings.Contains(out.String(), "u1") {
+			t.Fatalf("private: %q", out.String())
+		}
 	}
 }
 

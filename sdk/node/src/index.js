@@ -186,13 +186,16 @@ export class OpenLens {
     this.flushAt = opts.flushAt ?? 50;
     // Nothing the app's handler does stops the SDK: an error of its own, or
     // a call to flush() (`reporting`), which would fail and report again.
-    const onError = opts.onError ?? (() => {});
+    // Without a handler an error is silent, unless it is `loud`: no event
+    // arrives until the settings change, and nobody would know (D-319).
+    const { onError } = opts;
     this.reporting = false;
-    this.onError = (e) => {
+    this.onError = (e, loud = false) => {
       const before = this.reporting;
       this.reporting = true;
       try {
-        onError(e);
+        if (onError) onError(e);
+        else if (loud) console.warn(e.message);
       } catch {
         // the app's own handler failed
       } finally {
@@ -1183,7 +1186,7 @@ export class OpenLens {
             : undefined;
         this.failing = misled !== undefined || r.status === 429 || r.status >= 500;
         if (misled !== undefined) {
-          if (misled !== this.misled) this.onError(new Error(`OpenLens: /capture ${misled}`));
+          if (misled !== this.misled) this.onError(new Error(`OpenLens: /capture ${misled}`), true);
           this.misled = misled;
         } else {
           if (!this.failing) this.misled = undefined;

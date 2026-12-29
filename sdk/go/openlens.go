@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -146,8 +147,10 @@ type Config struct {
 	FlushAt       int           // default 50 events
 	FlushInterval time.Duration // default 5 s
 	Timeout       time.Duration // default: HTTPClient.Timeout, else 5 s
-	OnError       func(error)
-	HTTPClient    *http.Client
+	// OnError is told what goes wrong. Without it only one error is said, with
+	// log.Print: something else than OpenLens answers at Host.
+	OnError    func(error)
+	HTTPClient *http.Client
 	// Token is an API token with the write scope on Project, for
 	// Subscription only (#1102): a secret, unlike Key.
 	Token string
@@ -258,8 +261,13 @@ func New(cfg Config) (*Client, error) {
 		// Often called from the background goroutine, where a panic of the
 		// app's own handler would end the program.
 		defer func() { _ = recover() }()
+		var other misled
 		if onError != nil {
 			onError(err)
+		} else if errors.As(err, &other) {
+			// The one error that is not silent without a handler: no event
+			// arrives until Host changes, and nobody would know (D-319).
+			log.Print(err)
 		}
 	}
 	if hc == nil {

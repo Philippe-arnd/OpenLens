@@ -63,7 +63,7 @@ final class OpenLens
     private string $environment;
     private int $flushAt;
     private float $timeout;
-    /** @var callable(\Throwable): void */
+    /** @var (callable(\Throwable): void)|null */
     private $onError;
     /** @var list<string> each event as JSON */
     private array $queue = [];
@@ -113,8 +113,7 @@ final class OpenLens
         $this->environment = $options['environment'] ?? ($env !== false && $env !== '' ? $env : 'production');
         $this->flushAt = $options['flushAt'] ?? 50;
         $this->timeout = $options['timeout'] ?? 5.0;
-        $this->onError = $options['onError'] ?? static function (\Throwable $e): void {
-        };
+        $this->onError = $options['onError'] ?? null;
         $this->pid = self::pid();
         register_shutdown_function(function (): void {
             $this->flush();
@@ -407,15 +406,21 @@ final class OpenLens
     }
 
     /** Tell onError. An error of the handler itself stays here, and so do
-     * those of the calls it makes: it would be told about them for ever. */
-    private function report(\Throwable $e): void
+     * those of the calls it makes: it would be told about them for ever.
+     * Without a handler an error is silent, unless it is $loud: no event
+     * arrives until the settings change, and nobody would know (D-319). */
+    private function report(\Throwable $e, bool $loud = false): void
     {
         if ($this->reporting) {
             return;
         }
         $this->reporting = true;
         try {
-            ($this->onError)($e);
+            if ($this->onError !== null) {
+                ($this->onError)($e);
+            } elseif ($loud) {
+                error_log($e->getMessage());
+            }
         } catch (\Throwable) {
             // the app's own handler failed
         } finally {
@@ -708,7 +713,7 @@ final class OpenLens
             $before = $this->misled;
             $this->misled = "answered HTTP {$status}, {$misled}";
             if ($this->misled !== $before) {
-                $this->report(new \RuntimeException("OpenLens: /capture {$this->misled}"));
+                $this->report(new \RuntimeException("OpenLens: /capture {$this->misled}"), true);
             }
             return false;
         }

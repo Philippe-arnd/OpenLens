@@ -419,6 +419,38 @@ class SendingTest < Minitest::Test
     end
   end
 
+  def test_an_app_without_a_handler_reads_in_its_log_once_that_something_else_answers
+    [[nil, 1], [->(_e) {}, 0]].each do |on_error, lines|
+      status = "503 Service Unavailable"
+      moved = "307 Moved\r\nLocation: https://lens.example.com/ol/capture?key=s3cr3t"
+      srv = FakeServer.new { status }
+      ol = OpenLens::Client.new(host: "http://127.0.0.1:#{srv.port}", key: "k", flush_interval: 60, on_error: on_error)
+      send_one = lambda do
+        ol.capture("u1", "a")
+        ol.flush
+      end
+      _, log = capture_io { send_one.call }
+      assert_equal "", log, "any other error is silent"
+      status = moved
+      _, log = capture_io { 2.times { send_one.call } }
+      assert_equal 3, srv.posts.size
+      assert_equal lines, log.lines.size, "once for two sends"
+      status = "200 OK"
+      ol.flush
+      status = moved
+      _, again = capture_io { send_one.call }
+      assert_equal lines, again.lines.size, "again after OpenLens answered"
+      (log + again).each_line do |line|
+        assert_includes line, "HTTP 307, a redirect to https://lens.example.com/ol: "
+        refute_match(/s3cr3t|u1/, line)
+      end
+      status = "200 OK"
+      ol.shutdown
+    ensure
+      srv&.stop
+    end
+  end
+
   def test_shutdown_starts_no_request_after_its_time_even_on_a_slow_server
     srv = FakeServer.new do
       sleep 0.4

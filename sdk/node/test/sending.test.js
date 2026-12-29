@@ -251,6 +251,38 @@ test("events wait when something else answers in place of OpenLens, and it is sa
   }
 });
 
+test("an app without a handler reads in its log, once, that something else answers", async (t) => {
+  const log = t.mock.method(console, "warn", () => {});
+  const moved = () => new Response(null, { status: 307, headers: { location: "https://lens.example.com/ol/capture?key=s3cr3t" } });
+  for (const [onError, lines] of [[undefined, 1], [() => {}, 0]]) {
+    log.mock.resetCalls();
+    let answer = () => 503;
+    const { ol, requests } = client(() => answer(), { onError });
+    const send = async () => {
+      ol.capture("u1", "a");
+      await ol.flush();
+    };
+    await send();
+    assert.equal(log.mock.callCount(), 0, "any other error is silent");
+    answer = moved;
+    await send();
+    await send();
+    assert.equal(requests.length, 3);
+    assert.equal(log.mock.callCount(), lines, "once for two sends");
+    answer = () => 200;
+    await ol.flush();
+    answer = moved;
+    await send();
+    assert.equal(log.mock.callCount(), 2 * lines, "again after OpenLens answered");
+    answer = () => 200;
+    await ol.shutdown();
+    for (const { arguments: said } of log.mock.calls) {
+      assert.match(said.join(" "), /HTTP 307, a redirect to https:\/\/lens\.example\.com\/ol: /);
+      assert.doesNotMatch(said.join(" "), /s3cr3t|u1/);
+    }
+  }
+});
+
 test("the queue has a bound: the oldest events go, and the loss is reported", async () => {
   let away = true;
   const { ol, requests, errors } = client(() => (away ? 503 : 200));

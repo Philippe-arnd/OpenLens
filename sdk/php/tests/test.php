@@ -233,6 +233,38 @@ foreach ([
     check($names($batches()) === ['a b'] && count($told) === 1, "$how: sent when OpenLens answers");
 }
 
+// An app without a handler reads it in its log.
+$own = tempnam(sys_get_temp_dir(), 'oll');
+$before = ini_set('error_log', $own);
+foreach ([[null, 1], [function (\Throwable $e): void {
+}, 0]] as [$handler, $lines]) {
+    file_put_contents($own, '');
+    $said = fn (): array => array_values(array_filter(explode("\n", (string) file_get_contents($own))));
+    $quiet = new OpenLens("http://127.0.0.1:$port", 'pk_t', ['onError' => $handler]);
+    $send = function (string $how) use ($quiet, $answer): void {
+        $answer($how);
+        $quiet->capture('u1', 'a');
+        $quiet->flush();
+    };
+    $send('503');
+    check($said() === [], 'without a handler or with one, any other error is not in the log');
+    $moved = '307 0 https://lens.example.com/ol/capture?key=s3cr3t';
+    $send($moved);
+    $send($moved);
+    check(count($said()) === $lines, "a redirect is there $lines times for two sends");
+    $send('200');
+    $send($moved);
+    check(count($said()) === 2 * $lines, 'and again after OpenLens answered');
+    foreach ($said() as $line) {
+        check(str_contains($line, 'HTTP 307, a redirect to https://lens.example.com/ol: ') && preg_match('/s3cr3t|u1/', $line) === 0, 'it gives the address and nothing private');
+    }
+    $answer('200');
+    $quiet->flush();
+}
+ini_set('error_log', (string) $before);
+unlink($own);
+$batches();
+
 foreach (['503', '429'] as $away) {
     $answer($away);
     $kept = $make(['flushAt' => 2]);

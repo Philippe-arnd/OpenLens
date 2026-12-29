@@ -199,7 +199,7 @@ module OpenLens
       @flush_at = flush_at
       @flush_interval = flush_interval
       @timeout = timeout
-      @on_error = on_error || ->(_e) {}
+      @on_error = on_error
       @seen_minute = -1
       @seen_errors = {}
       @lock = Mutex.new
@@ -668,7 +668,7 @@ module OpenLens
       return if @misled == how
 
       @misled = how
-      report(RuntimeError.new("OpenLens: /capture #{how}"))
+      report(RuntimeError.new("OpenLens: /capture #{how}"), loud: true)
     end
 
     # How many events the server took but could not store: a name or an id too
@@ -695,8 +695,14 @@ module OpenLens
       ""
     end
 
-    def report(error)
-      @on_error.call(error)
+    # Without a handler an error is silent, unless it is loud: no event
+    # arrives until the settings change, and nobody would know (D-319).
+    def report(error, loud: false)
+      if @on_error
+        @on_error.call(error)
+      elsif loud
+        warn(error.message)
+      end
     rescue StandardError
       nil # the app's own handler failed
     end
