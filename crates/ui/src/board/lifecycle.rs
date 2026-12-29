@@ -39,8 +39,9 @@ fn visitor_rate(l: &LifecycleLine) -> Option<String> {
     })
 }
 
-/// One stage's line under its number.
-fn sub(l: &LifecycleLine, key: &str, period: &str) -> String {
+/// One stage's line under its number. `average`: the visitors are those of
+/// an average day (D-341).
+fn sub(l: &LifecycleLine, key: &str, period: &str, average: bool) -> String {
     let accounts = l
         .stages
         .iter()
@@ -53,6 +54,7 @@ fn sub(l: &LifecycleLine, key: &str, period: &str) -> String {
         .find(|s| s.key == key)
         .map_or(0, |s| s.people);
     match key {
+        "visitor" if average => format!("anonymous, a day on average, {period}"),
         "visitor" => format!("anonymous, {period}"),
         "account" => format!("signed up {period}"),
         "invited" => format!("{} of them accepted an invitation", of(people)),
@@ -89,6 +91,8 @@ pub(super) fn lifecycle(b: &Board) -> Markup {
     };
     let period = super::period(b, "in the last 30 days");
     let line = &l.total;
+    let average = b.population.is_some();
+    let rated = line.visitor_rate.as_ref().is_some_and(|r| r.available);
     html! {
         section.card.pad.stack aria-labelledby="life-h" {
             div.section-head {
@@ -98,7 +102,7 @@ pub(super) fn lifecycle(b: &Board) -> Markup {
                 @for s in &line.stages {
                     (kpi_tile(None, label(s.key), Kpi {
                         value: html! { (compact(s.people)) },
-                        sub: sub(line, s.key, &period),
+                        sub: sub(line, s.key, &period, average),
                         moved: None,
                         graded: None,
                         more: (s.key == "account").then(|| visitor_rate(line)).flatten(),
@@ -114,7 +118,66 @@ pub(super) fn lifecycle(b: &Board) -> Markup {
             p.muted.small {
                 "A stage shows only when the data has it. Signup: the account's "
                 code { "created_at" } " when the app sends it, else the first identify. The visitor → account rate is a lower bound: a signup on another device leaves no link."
+                @if average && rated {
+                    " It is made from every visitor of the period, not from those of an average day."
+                }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{full, page};
+    use super::*;
+    use openlens_engine::lifecycle::{Stage, VisitorRate};
+
+    /// D-341: with anonymous users, the visitors are those of an average day
+    /// and their rate is made from all of them. The block says both, since
+    /// the numbers side by side do not give that rate.
+    #[test]
+    fn the_visitors_of_an_average_day_are_said_to_be_so() {
+        let mut b = full();
+        b.lifecycle = Some(Lifecycle {
+            days: 30,
+            churn_days: 14,
+            total: LifecycleLine {
+                value: String::new(),
+                stages: vec![
+                    Stage {
+                        key: "visitor",
+                        people: 8,
+                    },
+                    Stage {
+                        key: "account",
+                        people: 5,
+                    },
+                ],
+                visitor_rate: Some(VisitorRate {
+                    available: true,
+                    why: None,
+                    visitors: 235,
+                    linked_accounts: 5,
+                    accounts: 5,
+                    rate: 5.0 / 240.0,
+                    upper: 5.0 / 240.0,
+                }),
+                retention: None,
+                existing: None,
+            },
+            by: None,
+            groups: Vec::new(),
+            note: None,
+        });
+        let said = ["anonymous, a day on average", "every visitor of the period"];
+        let html = lifecycle(&b).into_string();
+        assert!(said.iter().all(|s| !html.contains(s)), "{html}");
+        b.population = Some(openlens_engine::population::Population {
+            people: Some(5),
+            share_of_daily_users: None,
+            note: "Based on them.".into(),
+        });
+        let html = page(&b);
+        assert!(said.iter().all(|s| html.contains(s)), "{html}");
     }
 }
