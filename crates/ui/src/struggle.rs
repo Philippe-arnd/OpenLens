@@ -2,7 +2,8 @@
 //! (D-155) as rows, on the Pages page and on a feature's page. One row
 //! per group: what happened in words, its page, the recorded sessions it
 //! touched, its trend against the window before, and the latest example
-//! to watch. The texts come from the app's pages: escaped, never trusted.
+//! to watch. A share link gets neither the page nor the example (D-281).
+//! The texts come from the app's pages: escaped, never trusted.
 
 use maud::{Markup, html};
 use openlens_engine::frictions::{BEFORE_FIRST_PAGE, Group};
@@ -69,7 +70,7 @@ pub(crate) fn rows(pid: &str, groups: &[Group], max: usize) -> Markup {
                 li {
                     span.what {
                         span.title { (what(g)) }
-                        span.lbl { (g.page.as_deref().unwrap_or(BEFORE_FIRST_PAGE)) }
+                        @if !crate::shared() { span.lbl { (g.page.as_deref().unwrap_or(BEFORE_FIRST_PAGE)) } }
                     }
                     span.n { strong.num { (compact(g.sessions as i64)) } " " span.lbl { @if g.sessions == 1 { "session" } @else { "sessions" } } }
                     span class="trend tone-muted" title="The share of its page's recorded sessions: in the window before, of the same length, then now" { (trend(g)) }
