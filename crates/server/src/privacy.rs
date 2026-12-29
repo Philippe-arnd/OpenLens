@@ -379,7 +379,7 @@ struct Kept {
     roles: Vec<(String, String)>,
     plans: Vec<(String, String)>,
     /// An app whose account is one person (#1102).
-    subscriptions: Vec<openlens_meta::SubscriptionChange>,
+    subscriptions: Vec<openlens_meta::subscriptions::SubscriptionChange>,
     recordings: Vec<openlens_replay::Summary>,
 }
 
