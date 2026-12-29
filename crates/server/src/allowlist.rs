@@ -41,7 +41,7 @@ pub(crate) fn screen(state: &AppState, project: &str, allow: &[String], events: 
 /// restart does not leave a working list pending until the next batch of
 /// a listed host. A failure leaves it pending: nothing is dropped.
 fn spawn_init(state: &AppState, project: &str, allow: &[String]) {
-    let (st, key, allow) = (state.clone(), project.to_owned(), allow.to_vec());
+    let (st, key, allow) = (state.behind_pages(), project.to_owned(), allow.to_vec());
     tokio::spawn(async move {
         match env::preview_allowed_hosts(&st.query, &key, &allow).await {
             Ok(Ok(p)) => {
