@@ -84,10 +84,16 @@ pub fn flows(
         ribbons.push((d, l.from.clone(), l.to.clone(), l.sessions, l.to == EXIT));
     }
     let base = format!("/p/{}/flows", p.id);
+    // The view asked for stays when a filter changes.
+    let view: Vec<(&str, &str)> = from
+        .map(|k| ("from", k))
+        .into_iter()
+        .chain(to_success.then_some(("to", "success")))
+        .collect();
     layout_in(
         "Feature flow",
         Some(p),
-        context_bar(p.id, b, f, "/flows", false),
+        context_bar_kept(p.id, b, f, "/flows", &view, false),
         html! {
             div.heading { div {
                 h1 { "Feature flow" }
