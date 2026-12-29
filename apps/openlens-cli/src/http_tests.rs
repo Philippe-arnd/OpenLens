@@ -173,6 +173,8 @@ fn plain_http_only_stays_inside() {
         "http://lens-openlens.default.svc.cluster.local:8686/",
         "http://10.0.3.7:8686",
         "http://192.168.1.20",
+        "http://[::1]:8686",
+        "http://[fd12:3456::7]",
     ] {
         assert!(plain_http_ok(ok), "{ok}");
     }
@@ -183,6 +185,12 @@ fn plain_http_only_stays_inside() {
         "http://svc.example.com",
         "https://lens.example.com",
         "http://",
+        "http://[2001:db8::1]:8686",
+        "http://[::1",
+        "http://2001:db8::1",
+        // 8.8.8.8 as one number.
+        "http://134744072:8686",
+        "http://0x08080808",
     ] {
         assert!(!plain_http_ok(no), "{no}");
     }

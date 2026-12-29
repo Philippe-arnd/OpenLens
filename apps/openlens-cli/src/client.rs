@@ -1,5 +1,8 @@
 //! The CLI's HTTP client: one call to the server's API, with the token.
-//! Moved out of `main.rs` as is (file length, #307).
+//! Moved out of `main.rs` (file length, #307).
+
+use std::net::{Ipv4Addr, Ipv6Addr};
+use std::time::Duration;
 
 use openlens_agentkit::{Api, Body, query_value};
 use serde_json::Value;
@@ -7,26 +10,39 @@ use serde_json::Value;
 /// Plain HTTP is accepted only where the token never crosses the internet:
 /// this machine, and addresses that only resolve inside a private network
 /// or a cluster (a Kubernetes Service name, `*.svc`, `*.cluster.local`,
-/// `*.internal`, private IPv4 ranges).
+/// `*.internal`, private IPv4 ranges, unique local IPv6 addresses).
 pub(crate) fn plain_http_ok(server: &str) -> bool {
     let Some(rest) = server.strip_prefix("http://") else {
         return false;
     };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+    if let Some(v6) = host.strip_prefix('[') {
+        return v6
+            .split_once(']')
+            .filter(|(_, port)| port.is_empty() || port.starts_with(':'))
+            .and_then(|(ip, _)| ip.parse::<Ipv6Addr>().ok())
+            .is_some_and(|ip| ip.is_loopback() || ip.is_unique_local());
+    }
     let host = match host.rsplit_once(':') {
         Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => h,
         _ => host,
     }
     .to_ascii_lowercase();
-    if host.is_empty() {
-        return false;
-    }
-    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
         return ip.is_loopback() || ip.is_private();
     }
-    host == "localhost"
-        || !host.contains('.')
+    // One number is another way to write an IPv4 address: 134744072 is
+    // 8.8.8.8.
+    let number = match host.strip_prefix("0x") {
+        Some(hex) => hex.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => host.bytes().all(|b| b.is_ascii_digit()),
+    };
+    let name = |b: u8| b.is_ascii_alphanumeric() || b"-_.".contains(&b);
+    if number || !host.bytes().all(name) {
+        return false;
+    }
+    !host.contains('.')
         || [".svc", ".cluster.local", ".internal", ".localhost"]
             .iter()
             .any(|s| host.ends_with(s))
