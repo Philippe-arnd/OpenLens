@@ -142,7 +142,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-138](D-138.md) | 2026-11-30 | Free-form queries wait for their turn | accepted |
 | [D-139](D-139.md) | 2026-11-30 | Uptime: only 2xx and 3xx are up, and the health path finds itself | accepted |
 | [D-140](D-140.md) | 2026-11-30 | The release version comes from the tag; release files are made at publication | accepted |
-| [D-141](D-141.md) | 2026-11-28 | A chosen admin token has at least 32 characters, and failed tokens share the address's failure budget | accepted |
+| [D-141](D-141.md) | 2026-11-28 | A chosen admin token has at least 32 characters, and failed tokens share the address's failure budget | amended by [D-273](D-273.md) |
 | [D-142](D-142.md) | 2026-12-04 | Signing out ends every session of that person; sessions keep a fixed 30 days | accepted |
 | [D-143](D-143.md) | 2026-12-04 | The replay player loads nothing from another host | accepted |
 | [D-144](D-144.md) | 2026-12-04 | The first start's owner link goes to a private file, not to the log | accepted |
@@ -239,3 +239,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-254](D-254.md) | 2026-12-28 | An instance admin sets the GitHub repository of a project, since every project shares the token; an agent files `tickets.target` as an approval request; amends D-130, D-166 | accepted |
 | [D-255](D-255.md) | 2026-12-28 | A proposal made with a `read` token takes the place of nothing: a `write` token replaces it, and only a `write` token answers what a person asked; amends D-114, D-236 | accepted |
 | [D-259](D-259.md) | 2026-12-28 | A ticket's closing day may be one day ahead of UTC, the agent's local day; it is kept as today in UTC; amends D-166 | accepted |
+| [D-273](D-273.md) | 2026-12-29 | A new account gets a random id; the failure budget covers every place that reads a bearer token; an access check that cannot read the store refuses; amends D-141 | accepted |

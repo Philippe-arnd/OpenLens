@@ -74,6 +74,21 @@ async fn signing_out_without_a_session_only_clears_the_cookie() {
 }
 
 #[tokio::test]
+async fn a_removed_members_cookie_does_not_open_a_later_account() {
+    let h = harness();
+    let boss = invite(&h, member("boss")).await;
+    let old = invite(&h, member("bob")).await;
+    assert!(works(&h, &old).await);
+    let email = format!("bob{}example.com", '\u{40}');
+    let id = h.state.meta.user_by_email(&email).unwrap().unwrap().id;
+    assert!(h.state.meta.delete_user(&id).unwrap());
+    assert!(!works(&h, &old).await);
+    let new = invite(&h, member("bob")).await;
+    assert!(works(&h, &new).await && works(&h, &boss).await);
+    assert!(!works(&h, &old).await, "the cookie of the removed account");
+}
+
+#[tokio::test]
 async fn a_session_is_refused_while_the_store_cannot_say_if_it_ended() {
     let h = harness();
     let owner = login_cookie(&h).await;

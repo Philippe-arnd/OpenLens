@@ -7,6 +7,7 @@
 use chrono::{Duration, Utc};
 use openlens_meta::{Meta, slug};
 
+mod accounts;
 mod alert_channels;
 mod alert_rules;
 mod product_memory;

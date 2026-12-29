@@ -26,12 +26,17 @@ impl Meta {
             tx.commit()?;
             Ok(())
         })?;
+        self.forgotten_changed(project);
+        Ok(())
+    }
+
+    /// The stored list of `project` changed: the next lookup reads it.
+    pub(crate) fn forgotten_changed(&self, project: &str) {
         if let Ok(mut cache) = self.forgotten.lock() {
             self.forgotten_gen
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             cache.remove(project);
         }
-        Ok(())
     }
 
     /// Is this person forgotten?

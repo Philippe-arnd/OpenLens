@@ -261,7 +261,8 @@ async fn the_token_holder_creates_an_account_then_signs_in_with_a_password() {
     .await;
     assert_eq!(s, StatusCode::SEE_OTHER);
     let first = first.expect("signed in as the account");
-    assert!(first.contains(".ann-at-example-com."), "{first}");
+    let ann = h.state.meta.users().unwrap().remove(0).id;
+    assert!(first.contains(&format!(".{ann}.")), "{first}");
     // The login page now leads with the password, the token folded below.
     let page = body_text(get(&h, "/login", None, false).await).await;
     assert!(page.contains("action=\"/login/password\"") && page.contains("Use the admin token"));
@@ -519,6 +520,9 @@ async fn a_new_login_link_keeps_the_access_a_user_has() {
     link(serde_json::json!({"email": "a@example.com", "role": "admin"})).await;
     let again = link(serde_json::json!({"email": "a@example.com"})).await;
     assert_eq!(again["user"]["role"], "admin", "role kept");
+    // Another admin, so this one may be made a viewer.
+    link(serde_json::json!({"email": format!("boss{}example.com", '\u{40}'), "role": "admin"}))
+        .await;
     let changed = link(serde_json::json!({"email": "a@example.com", "role": "viewer"})).await;
     assert_eq!(
         changed["user"]["role"], "viewer",

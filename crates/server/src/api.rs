@@ -536,9 +536,15 @@ async fn delete_user(
         return r;
     }
     let meta = state.meta.clone();
-    let who = id.clone();
-    match tokio::task::spawn_blocking(move || meta.delete_user(&id)).await {
-        Ok(Ok(true)) => {
+    // The log names people by their email: an id says nothing once they
+    // are gone.
+    let res = tokio::task::spawn_blocking(move || {
+        let who = meta.user(&id)?.map_or_else(|| id.clone(), |u| u.email);
+        Ok::<_, openlens_meta::MetaError>(meta.delete_user(&id)?.then_some(who))
+    })
+    .await;
+    match res {
+        Ok(Ok(Some(who))) => {
             crate::privacy::audit(
                 &state,
                 &headers,
@@ -548,7 +554,7 @@ async fn delete_user(
             );
             Json(json!({ "deleted": true })).into_response()
         }
-        Ok(Ok(false)) => err(StatusCode::NOT_FOUND, "no such user"),
+        Ok(Ok(None)) => err(StatusCode::NOT_FOUND, "no such user"),
         Ok(Err(openlens_meta::MetaError::Invalid(why))) => err(StatusCode::CONFLICT, why),
         _ => err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -571,7 +577,8 @@ struct UserPatch {
 }
 
 /// `PATCH /api/users/{id}` with any of `{name, email, role, projects,
-/// all_projects, disabled, timezone}`. 409 when it would leave no admin.
+/// all_projects, disabled, timezone}`, all or nothing. 409 when it would
+/// leave no admin.
 async fn update_user(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -597,20 +604,18 @@ async fn update_user(
             b.projects.clone().or(u.projects.clone())
         };
         let name = b.name.clone().or(u.name.clone());
-        meta.update_user(
+        // All or nothing: a refused part stores no other.
+        meta.change_user(
             &id,
-            name.as_deref(),
-            b.email.as_deref().unwrap_or(&u.email),
-            b.role.as_deref().unwrap_or(&u.role),
-            projects.as_deref(),
-        )?;
-        if let Some(d) = b.disabled {
-            meta.set_user_disabled(&id, d)?;
-        }
-        if let Some(tz) = &b.timezone {
-            meta.set_user_timezone(&id, Some(tz.as_str()).filter(|t| !t.is_empty()))?;
-        }
-        meta.user(&id)
+            &openlens_meta::UserChange {
+                name: name.as_deref(),
+                email: b.email.as_deref().unwrap_or(&u.email),
+                role: b.role.as_deref().unwrap_or(&u.role),
+                projects: projects.as_deref(),
+                disabled: b.disabled,
+                timezone: b.timezone.as_deref(),
+            },
+        )
     })
     .await;
     match res {

@@ -176,11 +176,13 @@ impl Meta {
     }
 
     /// Delete a project's metadata: the project, its key, people and role
-    /// history, feature maps, imports, flags and surveys. Returns false when
-    /// it did not exist. (Its event, replay and source-map files are the
-    /// caller's to remove.)
+    /// history, feature maps, imports, flags and surveys, and its place in
+    /// the lists of the users and API tokens limited to it: a later project
+    /// of the same name is another one. Returns false when it did not
+    /// exist. (Its event, replay and source-map files are the caller's to
+    /// remove.)
     pub fn delete_project(&self, id: &str) -> Result<bool> {
-        self.with(|c| {
+        let gone = self.with(|c| {
             let tx = c.unchecked_transaction()?;
             for table in [
                 "persons",
@@ -240,9 +242,14 @@ impl Meta {
                 [format!("project:{id}:")],
             )?;
             let n = tx.execute("DELETE FROM projects WHERE id = ?1", [id])?;
+            if n > 0 {
+                drop_from_lists(&tx, id)?;
+            }
             tx.commit()?;
             Ok(n > 0)
-        })
+        })?;
+        self.forgotten_changed(id);
+        Ok(gone)
     }
 
     /// Record an identify: upsert the person and, when the role changed,
@@ -349,6 +356,32 @@ impl Meta {
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
     }
+}
+
+/// Take project `id` out of the lists of the users and API tokens limited
+/// to some projects. One left with no project keeps an empty list, which
+/// reaches nothing (no list at all means every project).
+fn drop_from_lists(c: &Connection, id: &str) -> Result<()> {
+    for table in ["users", "api_tokens"] {
+        let mut st = c.prepare(&format!(
+            "SELECT id, projects FROM {table} WHERE projects IS NOT NULL"
+        ))?;
+        let rows = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
+        for (row, list) in rows {
+            let mut ids = access::split_projects(&list);
+            let before = ids.len();
+            ids.retain(|p| p != id);
+            if ids.len() < before {
+                c.execute(
+                    &format!("UPDATE {table} SET projects = ?2 WHERE id = ?1"),
+                    params![row, ids.join(",")],
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The raw plan a person had at `at`, from their [`Meta::plan_history`]

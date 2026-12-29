@@ -93,6 +93,13 @@ impl<K: Eq + Hash + Clone, V> Bounded<K, V> {
         Some(out)
     }
 
+    /// Drop the entries whose key `gone` picks.
+    pub(crate) fn remove_where(&self, gone: impl Fn(&K) -> bool) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.map.retain(|k, _| !gone(k));
+        }
+    }
+
     /// Drop everything.
     pub(crate) fn clear(&self) {
         if let Ok(mut g) = self.inner.lock() {
@@ -296,6 +303,30 @@ impl Default for Caches {
 }
 
 impl Caches {
+    /// Drop what is kept about a deleted project, so that one created later
+    /// under the same id starts from nothing.
+    pub(crate) fn forget_project(&self, project: &str) {
+        // The id alone, or the first part of a longer key.
+        let its = |k: &String| {
+            k.strip_prefix(project)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['|', '\n']))
+        };
+        self.ask_briefs.remove_where(its);
+        self.ask_last_sent.remove_where(its);
+        self.themes_last_sent.remove_where(its);
+        self.cohorts.remove_where(its);
+        self.env_rules.remove_where(its);
+        self.env_allow.remove_where(its);
+        self.env_unknown.remove_where(its);
+        self.env_checks.remove_where(its);
+        self.replay_rates.remove_where(its);
+        self.identity_checked.remove_where(its);
+        self.release_builds.remove_where(its);
+        self.release_days_full.remove_where(its);
+        self.release_seen.remove_where(its);
+        self.handbook.remove_where(its);
+    }
+
     /// Entries per cache, for `/metrics`.
     pub(crate) fn sizes(&self) -> Vec<(&'static str, u64)> {
         let n = |x: usize| x as u64;
