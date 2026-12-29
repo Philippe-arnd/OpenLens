@@ -124,7 +124,7 @@ fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "sql",
-            description: "Read-only SQL (DataFusion) on table `events` (event, timestamp, path, feature, role, plan, release, environment, flags, date). Count people with count(DISTINCT user_key) and sessions with count(DISTINCT session_key). Aggregate: GROUP BY or count/sum/avg; groups of fewer than 5 people are left out. Prune with date >= 'YYYY-MM-DD'. 20 rows shown.",
+            description: "Read-only SQL (DataFusion) on table `events` (event, timestamp, path, feature, role, plan, release, environment, flags, date). Count people with count(DISTINCT user_key) and sessions with count(DISTINCT session_key), the only use of these keys. Aggregate: GROUP BY or count/sum/avg; groups of fewer than 5 people are left out. Functions give numbers or times: GROUP BY a column to read its values. No subquery, no window function. Prune with date >= 'YYYY-MM-DD'. 20 rows shown.",
             schema: obj(json!({ "query": { "type": "string" } }), &["query"]),
         },
         Tool {
