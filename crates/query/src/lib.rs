@@ -37,7 +37,7 @@ pub use identity::{IdentityFn, IdentityRows, IdentitySource, PersonRow};
 mod internal;
 mod json;
 mod kept;
-pub use kept::{Dated, Kept};
+pub use kept::{Dated, Kept, ran_for};
 mod reads;
 pub use reads::{QueryReads, Reads};
 mod retry;
@@ -798,6 +798,7 @@ impl QueryEngine {
             Err(_) => Err(self.timed_out(limit)),
         }
         .map_err(friendly);
+        ran_for(started.elapsed());
         // `RUST_LOG=openlens_query=debug` shows what each query costs: its
         // time, the process's resident memory and the query pool's use as
         // it ends (#748), so a run says which queries take memory.
@@ -852,6 +853,7 @@ impl<T> Drop for AbortOnDrop<T> {
 async fn offload<T: Send + 'static>(
     fut: impl std::future::Future<Output = Result<T, QueryError>> + Send + 'static,
 ) -> Result<T, QueryError> {
+    let fut = kept::counted(fut);
     match query_runtime() {
         Some(rt) => {
             let mut task = AbortOnDrop(rt.spawn(fut));

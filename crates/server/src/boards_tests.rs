@@ -295,7 +295,7 @@ async fn a_long_number_outlives_its_board_but_not_an_erasure() {
     // An earlier board of a large app counted its payments.
     let earlier = Long::of(&state.query, &p.id, &f, None).await;
     let paid = async {
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        openlens_query::ran_for(std::time::Duration::from_millis(300));
         let total = Money {
             currency: "EUR".into(),
             total: 120.0,
@@ -347,6 +347,76 @@ async fn a_board_dates_its_long_numbers_after_a_minute() {
     };
     assert!(!said(20).await);
     assert!(said(120).await);
+}
+
+/// D-266: the first events of a release have the kept releases read again,
+/// once with the next board, however many new names came in. More of the
+/// same, or those of a server that nobody used yet, do not.
+#[tokio::test]
+async fn a_release_never_seen_has_the_kept_ones_read_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state_in(dir.path(), openlens_meta::Meta::in_memory().unwrap());
+    // Each event goes to the files at once.
+    let policy = openlens_storage::FlushPolicy {
+        max_events: 1,
+        ..Default::default()
+    };
+    let (writer, _) = openlens_storage::Writer::open(dir.path(), policy).unwrap();
+    let state = crate::AppState {
+        writer: Arc::new(Mutex::new(writer)),
+        ..state
+    };
+    let kept = async |n: i64| {
+        let hour = |_| std::time::Duration::from_secs(3_600);
+        let read = async { Ok::<_, ()>(n) };
+        let store = state.query.kept();
+        let r = store.get("p1", "releases", String::new(), hour, read);
+        r.await.unwrap().value
+    };
+    let land_in = |project: &str, who: &str, environment: &str, release: &str| {
+        let now = chrono::Utc::now();
+        let ev = openlens_event::Event {
+            uuid: format!("{project} {who} {environment} {release}"),
+            project: project.into(),
+            event: "$pageview".into(),
+            distinct_id: who.into(),
+            session_id: None,
+            timestamp: now,
+            received_at: now,
+            url: None,
+            path: None,
+            feature: None,
+            role: None,
+            account: None,
+            plan: None,
+            environment: environment.into(),
+            release: Some(release.into()),
+            flags: None,
+            properties: "{}".into(),
+        };
+        state.writer.lock().unwrap().append(&[ev]).unwrap();
+        crate::flush(&state).unwrap();
+    };
+    let land = |who: &str, environment: &str, release: &str| {
+        land_in("p1", who, environment, release);
+    };
+    assert_eq!(kept(1).await, 1);
+    land_in("p2", "ann", "production", "v1");
+    assert_eq!(kept(2).await, 1, "of another project");
+    land("ann", "production", "v1");
+    assert_eq!(kept(2).await, 2, "never seen");
+    land("bob", "production", "v1");
+    land("$server", "production", "v2");
+    assert_eq!(kept(3).await, 2, "nothing new");
+    land("ann", "production", "v2");
+    assert_eq!(kept(4).await, 4, "its first person");
+    land("ann", "staging", "v2");
+    assert_eq!(kept(5).await, 5, "never seen there");
+    for name in ["x1", "x2", "x3"] {
+        land("eve", "production", name);
+    }
+    assert_eq!(kept(6).await, 6);
+    assert_eq!(kept(7).await, 6, "read once for all three");
 }
 
 /// D-266: an erasure empties all that was made of the events, and what was

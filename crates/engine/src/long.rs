@@ -1,8 +1,9 @@
 //! The long numbers of a board (#1199, D-266): the users of the month, the
-//! known ones, the anonymous traffic, the revenue, the accounts. On a large
-//! app they cost the most to read and move the least, so they are not read
-//! again with every board: each is kept 100 times as long as it took, one
-//! hour at most, and the board says when they were counted.
+//! known ones, the anonymous traffic, the revenue, the accounts, the states
+//! of the releases. On a large app they cost the most to read and move the
+//! least, so they are not read again with every board: each is kept 100
+//! times as long as its queries ran, one hour at most, and the board says
+//! when they were counted.
 
 use std::future::Future;
 use std::sync::Mutex;
@@ -11,6 +12,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use openlens_query::QueryEngine;
 
+use crate::releases::Traffic;
 use crate::{Filters, Window, any_person};
 
 /// How many times as long as it took to read a number is kept: reading it
@@ -22,7 +24,16 @@ const MOST: Duration = Duration::from_secs(3_600);
 /// with every board, as the others are: a small app sees no difference.
 const LANDS: Duration = Duration::from_secs(10);
 
-/// How long a number that took `took` to read is kept.
+/// The name the releases are kept under.
+const RELEASES: &str = "releases";
+
+/// Events came in for a release that `project` did not have: the next board
+/// reads its releases again, however long they had left (D-266).
+pub fn new_release(q: &QueryEngine, project: &str) {
+    q.kept().renew(project, RELEASES);
+}
+
+/// How long a number whose queries ran for `took` is kept.
 fn keep(took: Duration) -> Duration {
     let keep = took.saturating_mul(TIMES);
     if keep <= LANDS {
@@ -98,6 +109,22 @@ impl<'a> Long<'a> {
         T: Clone + Send + Sync + 'static,
     {
         self.kept(what, &self.filters, Box::pin(compute)).await
+    }
+
+    /// What the stored events say of the releases of `environment`, days and
+    /// times in `tz`. No filter of the board changes it: every board of the
+    /// environment shares it.
+    ///
+    /// # Errors
+    /// Those of [`crate::releases::traffic`].
+    pub(crate) async fn releases(&self, environment: &str, tz: &str) -> crate::Result<Traffic> {
+        let of = Filters {
+            environment: environment.to_owned(),
+            tz: tz.to_owned(),
+            ..Filters::default()
+        };
+        let read = crate::releases::traffic(self.q, self.project, tz, Some(environment));
+        self.kept(RELEASES, &of, Box::pin(read)).await
     }
 
     async fn kept<T, E>(

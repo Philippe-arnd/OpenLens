@@ -365,6 +365,14 @@ impl Writer {
         pending::days_of(&self.buffer)
     }
 
+    /// The releases of the events buffered now, as [`Pending::releases`]
+    /// gives them (#1199).
+    pub fn buffered_releases(
+        &self,
+    ) -> std::collections::BTreeMap<String, std::collections::BTreeSet<u64>> {
+        pending::releases_of(&self.buffer)
+    }
+
     /// Write buffered events to Parquet and start a fresh WAL. Returns the
     /// number of events flushed.
     pub fn flush(&mut self) -> Result<usize> {

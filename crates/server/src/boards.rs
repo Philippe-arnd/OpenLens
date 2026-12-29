@@ -38,7 +38,7 @@
 //!   from the cache instead of computing for seconds. One that failed
 //!   waits there before it is tried again ([`Failure`]). The background
 //!   jobs ask for boards too, and do not count
-//!   ([`BoardCache::for_jobs`], D-264).
+//!   ([`BoardCache::for_jobs`], D-264);
 //! - the numbers that take long to count are kept for longer than their
 //!   board, in proportion to what they cost, and the board says when they
 //!   were counted ([`openlens_engine::Long`], D-266);
@@ -739,7 +739,8 @@ async fn compute(
         Box::pin(openlens_engine::commands::releases::latest(
             state,
             project,
-            &f.environment
+            &f.environment,
+            &long
         )),
         Box::pin(frictions),
         Box::pin(async {
