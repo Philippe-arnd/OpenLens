@@ -16,7 +16,7 @@ use openlens_meta::{MetaError, Project};
 use serde::Serialize;
 
 use super::hours::{DAYS as WEEK, Hours};
-use super::pass::budget;
+use super::pass::{budget, has_map};
 use super::replay::{self, History, Replay};
 use super::words::{days, duration, number};
 use super::{Condition, Measure, Rule, State, read};
@@ -57,7 +57,8 @@ pub struct Draft {
 pub struct Drafts {
     /// Whole days of history there are, at most [`replay::DAYS`].
     pub history_days: i64,
-    /// False when the time ran out before every draft was computed.
+    /// False when a draft may be missing: the time ran out, or something
+    /// could not be read.
     pub complete: bool,
     /// The drafts.
     pub drafts: Vec<Draft>,
@@ -113,8 +114,9 @@ struct Plan {
     rule: Rule,
 }
 
-/// Everything that could be proposed for the project, in order.
-async fn plans<H: Host>(host: &H, p: &Project, map: Option<&FeatureMap>) -> Vec<Plan> {
+/// Everything that could be proposed for the project, in order, and
+/// whether all of it could be read.
+async fn plans<H: Host>(host: &H, p: &Project, map: Option<&FeatureMap>) -> (Vec<Plan>, bool) {
     let mut out = vec![
         Plan {
             key: "silence".into(),
@@ -157,8 +159,9 @@ async fn plans<H: Host>(host: &H, p: &Project, map: Option<&FeatureMap>) -> Vec<
         crate::maintenance::PRODUCTION,
         replay::DAYS,
     )
-    .await
-    .unwrap_or_default();
+    .await;
+    let read = hosts.is_ok();
+    let hosts = hosts.unwrap_or_default();
     for d in hosts.into_iter().take(MAX_HOSTS) {
         out.push(Plan {
             key: slug("host-", &d.host),
@@ -197,7 +200,7 @@ async fn plans<H: Host>(host: &H, p: &Project, map: Option<&FeatureMap>) -> Vec<
         });
     }
     distinct(&mut out);
-    out
+    (out, read)
 }
 
 /// The availability target of production, or why it cannot be read.
@@ -433,6 +436,9 @@ fn template(rule: &mut Rule, history_days: i64) -> String {
 
 /// Complete one plan with the history. None: the history says nothing of
 /// it.
+///
+/// # Errors
+/// The history could not be read.
 async fn fill<H: Host>(
     host: &H,
     p: &Project,
@@ -441,13 +447,11 @@ async fn fill<H: Host>(
     tz: chrono_tz::Tz,
     now: DateTime<Utc>,
     past: &str,
-) -> Option<(String, Replay)> {
+) -> crate::Result<Option<(String, Replay)>> {
     if rule.measure == Measure::NewError {
         let since = now - Duration::days(replay::DAYS);
         let window = i64::from(rule.window_minutes) * 60;
-        let list = read::first_errors(host.query(), &p.id, since, now, window)
-            .await
-            .ok()?;
+        let list = read::first_errors(host.query(), &p.id, since, now, window).await?;
         let most = list.iter().map(|e| e.users).max().unwrap_or(0);
         rule.value = Some(most as f64);
         let told = match list.len() {
@@ -458,16 +462,17 @@ async fn fill<H: Host>(
             ),
         };
         let r = replay::replay(host, p, rule, tz, now).await;
-        return Some((told, r));
+        return Ok(Some((told, r)));
     }
-    let h = replay::history(host, p, map, rule, now).await.ok()??;
-    let told = if rule.condition == Condition::Nothing {
-        silence(rule, &h, tz, now, past)?
-    } else {
-        highest(rule, &h, past)?
+    let Some(h) = replay::history(host, p, map, rule, now).await? else {
+        return Ok(None);
     };
-    let r = replay::over(rule, &h, tz, now);
-    Some((told, r))
+    let told = if rule.condition == Condition::Nothing {
+        silence(rule, &h, tz, now, past)
+    } else {
+        highest(rule, &h, past)
+    };
+    Ok(told.map(|told| (told, replay::over(rule, &h, tz, now))))
 }
 
 /// The rules proposed for `p` at `now`, with hours in `tz`; only the one
@@ -488,13 +493,14 @@ pub async fn propose<H: Host>(
     };
     let history_days = first.map_or(0, |t| replay::whole_days(t, now).min(replay::DAYS));
     let map = host.feature_map(&p.id).await.map(|(m, _)| m);
+    let (plans, read) = plans(host, p, map.as_ref()).await;
     let mut out = Drafts {
         history_days,
-        complete: true,
+        complete: read && (map.is_some() || !has_map(host.meta(), &p.id)),
         drafts: Vec::new(),
     };
     let past = format!("over the last {history_days} days");
-    for Plan { key, mut rule } in plans(host, p, map.as_ref()).await {
+    for Plan { key, mut rule } in plans {
         if only.is_some_and(|k| k != key) {
             continue;
         }
@@ -521,8 +527,12 @@ pub async fn propose<H: Host>(
             (told, replay::replay(host, p, &rule, tz, now).await)
         } else {
             match fill(host, p, map.as_ref(), &mut rule, tz, now, &past).await {
-                Some(x) => x,
-                None => continue,
+                Ok(Some(x)) => x,
+                Ok(None) => continue,
+                Err(_) => {
+                    out.complete = false;
+                    continue;
+                }
             }
         };
         rule.state = State::Draft;

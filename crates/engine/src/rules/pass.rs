@@ -472,6 +472,12 @@ pub(crate) fn not_read() -> Check {
     }
 }
 
+/// Whether the project has a feature map, or may have one: for a caller
+/// that was given none.
+pub(super) fn has_map(meta: &Meta, project: &str) -> bool {
+    !matches!(meta.feature_map(project), Ok(None))
+}
+
 /// The figures of the rules, by key: one read per measure. A measure that
 /// could not be read is absent.
 async fn read_all<H: Host>(
@@ -491,7 +497,7 @@ async fn read_all<H: Host>(
     };
     // A map that could not be read is not a map without the feature: that
     // would end the incident, and announce it again at the next pass.
-    let unread = by_feature && map.is_none() && !matches!(host.meta().feature_map(&p.id), Ok(None));
+    let unread = by_feature && map.is_none() && has_map(host.meta(), &p.id);
     for &m in super::MEASURES {
         if m == Measure::NewError || m.at_once() {
             continue;

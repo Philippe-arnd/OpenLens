@@ -344,7 +344,7 @@ fn drafts(base: &str, v: &RulesPage<'_>, waiting: usize) -> Markup {
                 Some(d) => {
                     p.muted.small.pad {
                         "A draft never sends anything. Its value is the edge of what the last " (d.history_days) " days held, a place to start from. "
-                        @if !d.complete { "Not every draft could be computed in time: ask again later. " }
+                        @if !d.complete { "Some drafts may be missing, as not everything could be read in time: ask again later. " }
                         @if !v.dismissed { a href={ (base) "?drafts=1&dismissed=1#drafts" } { "Show the dismissed ones too" } }
                     }
                     @if d.drafts.is_empty() { p.pad { "No draft: each one was already decided on." } }
