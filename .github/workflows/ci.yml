@@ -3,8 +3,8 @@ name: CI
 # PR gate: fmt, clippy, tests (incl. HTTP integration tests of every route),
 # layers, licences, SDK budget. Budget: 5 min with a warm cache (#691:
 # dependencies built at opt-level 1, tests run with cargo-nextest).
-# Browser e2e: only when the SDK or the capture path changes, and nightly;
-# the dashboard check (CSP, WCAG 2.2 AA, keyboard) also when the UI changes.
+# Browser e2e, with the dashboard check (CSP, WCAG 2.2 AA, keyboard): nightly,
+# on release tags and on demand. Never on a pull request nor on a push to main.
 # Docker packaging is tested in release.yml.
 on:
   pull_request:
@@ -49,7 +49,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then git fetch -q --depth=1 origin "$BASE"; RANGE="$BASE...HEAD"; else RANGE="HEAD~1...HEAD"; fi
           if git diff --name-only $RANGE | grep -qE '^(sdk/|crates/server/src/capture\.rs|crates/server/src/replay\.rs|crates/replay/|crates/server/src/lib\.rs|crates/event/|scripts/e2e/)'; then
             echo browser=true >> "$GITHUB_OUTPUT"; else echo browser=false >> "$GITHUB_OUTPUT"; fi
-          # The dashboard pages (#303): their accessibility and CSP check runs on the PR too.
+          # The dashboard pages (#303).
           if git diff --name-only $RANGE | grep -qE '^(crates/ui/|crates/server/src/web\.rs|scripts/e2e/)'; then
             echo ui=true >> "$GITHUB_OUTPUT"; else echo ui=false >> "$GITHUB_OUTPUT"; fi
 
@@ -167,7 +167,7 @@ jobs:
             ./target/debug/openlens > $RUNNER_TEMP/ol.log 2>&1 &
           for i in $(seq 1 30); do curl -fs localhost:8686/healthz && break; sleep 1; done
           node scripts/e2e/browser.mjs http://localhost:8686 pk_ci adm_ci_token_of_at_least_32_characters
-      - name: dashboard under the real CSP, light and dark, WCAG 2.2 AA and keyboard (nightly, on demand, and PRs that touch the UI)
+      - name: dashboard under the real CSP, light and dark, WCAG 2.2 AA and keyboard
         if: github.event_name != 'pull_request' || needs.changes.outputs.ui == 'true'
         run: |
           cargo build -p xtask
