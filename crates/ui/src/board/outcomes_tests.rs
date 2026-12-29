@@ -246,6 +246,29 @@ fn how_people_feel_shows_its_range_whatever_the_number_of_answers() {
     assert!(!all.contains("range +100 to"), "{all}");
 }
 
+/// With anonymous users, the users of a day are those of today or of
+/// yesterday: the tile does not call yesterday's "today" (D-322).
+#[test]
+fn the_users_of_a_day_say_which_day_with_anonymous_users() {
+    let mut b = full();
+    b.users.dau = 900;
+    let said = |b: &Board| {
+        let html = page(b);
+        let reach = outcome(&html, "Active users");
+        [
+            reach.contains("900 today, so far"),
+            reach.contains("900 on the fuller of today and yesterday"),
+        ]
+    };
+    assert_eq!(said(&b), [true, false]);
+    b.population = Some(openlens_engine::population::Population {
+        people: Some(5),
+        share_of_daily_users: None,
+        note: "Based on them.".into(),
+    });
+    assert_eq!(said(&b), [false, true]);
+}
+
 /// What comes from fewer than 3 people measured in detail tells about them:
 /// a share link leaves it out and says why. The app's own team sees it.
 #[test]

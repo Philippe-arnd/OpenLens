@@ -232,7 +232,15 @@ fn reach_sub(b: &Board, f: &Filters, period: &str) -> String {
             parts.push(roles.join(", "));
         }
     }
-    parts.push(format!("{} today, so far", compact(users.dau)));
+    // With anonymous users, `dau` is the larger of two days.
+    parts.push(if average {
+        format!(
+            "{} on the fuller of today and yesterday",
+            compact(users.dau)
+        )
+    } else {
+        format!("{} today, so far", compact(users.dau))
+    });
     parts.join(" · ")
 }
 
