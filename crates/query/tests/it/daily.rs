@@ -52,7 +52,7 @@ fn engine(dir: &tempfile::TempDir, since: Option<i64>) -> QueryEngine {
     QueryEngine::new(dir.path(), Limits::default()).with_identity(source)
 }
 
-/// The query with the two functions, and what it was without them.
+/// A query with the functions, and what it was without them.
 const NEW: &str = "SELECT per_day(count(DISTINCT on_day(distinct_id, timestamp)), 345600, 0) AS n \
                    FROM events";
 const OLD: &str = "SELECT count(DISTINCT distinct_id) AS n FROM events";
@@ -71,25 +71,20 @@ async fn several_days_are_an_average_only_with_anonymous_users() {
     assert_eq!(n(&with, OLD).await, Some(4), "other queries stay");
 }
 
-/// A project without anonymous users pays nothing: the query reads the
-/// columns, and groups as often, as without the functions.
+/// A project without anonymous users pays nothing: its query is planned as
+/// if it were written without the functions.
 #[tokio::test]
-async fn without_anonymous_users_the_query_reads_the_same() {
+async fn without_anonymous_users_the_query_is_the_same() {
     let (dir, since) = stored();
-    let reads = async |q: &QueryEngine, sql: &str| {
+    let plans = async |q: &QueryEngine, sql: &str| {
         let r = q.sql("a", &format!("EXPLAIN {sql}")).await.unwrap();
-        let plan = r.rows.last().unwrap()["plan"].as_str().unwrap().to_owned();
-        let columns: Vec<String> = plan
-            .split("projection=[")
-            .skip(1)
-            .filter_map(|x| Some(x.split_once(']')?.0.to_owned()))
-            .collect();
-        (columns, plan.matches("AggregateExec").count())
+        let plan = |r: &serde_json::Map<String, serde_json::Value>| r["plan"].to_string();
+        r.rows.iter().map(plan).collect::<Vec<_>>()
     };
     let without = engine(&dir, None);
-    let old = reads(&without, OLD).await;
-    assert!(!old.0.is_empty() && old.1 > 0, "{old:?}");
-    assert_eq!(reads(&without, NEW).await, old);
-    let with = reads(&engine(&dir, Some(since)), NEW).await;
-    assert_ne!(with.0, old.0, "the time is read to know the day");
+    let old = plans(&without, OLD).await;
+    assert!(!old.is_empty());
+    assert_eq!(plans(&without, NEW).await, old);
+    let with = engine(&dir, Some(since));
+    assert_ne!(plans(&with, NEW).await, old);
 }

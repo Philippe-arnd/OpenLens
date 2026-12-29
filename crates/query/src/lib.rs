@@ -497,7 +497,9 @@ impl QueryEngine {
         Ok(table)
     }
 
-    async fn context(&self, project: &str) -> Result<SessionContext, QueryError> {
+    /// The tables and functions of `project`, and how its people are counted
+    /// over several days.
+    async fn context(&self, project: &str) -> Result<(SessionContext, Daily), QueryError> {
         let ctx = self.session()?;
         functions::register(&ctx);
         ctx.register_udf(json::json_get_str_udf());
@@ -508,9 +510,10 @@ impl QueryEngine {
         ctx.register_udf(internal::is_internal_udf(identity.internal));
         ctx.register_udf(internal::is_followed_udf(identity.users.clone()));
         ctx.register_udf(internal::is_user_udf(identity.users));
-        ctx.register_udf(daily::on_day_udf(identity.daily));
-        ctx.register_udf(daily::per_day_udf(identity.daily));
-        ctx.register_udf(daily::per_day_between_udf(identity.daily));
+        let daily = identity.daily;
+        if daily.on() {
+            daily::register(&ctx, daily);
+        }
         // Registered even when empty, so a query naming it (the lifecycle's
         // linked visits, #708) reads no rows instead of failing.
         ctx.register_table("person_aliases", identity.aliases)
@@ -549,7 +552,7 @@ impl QueryEngine {
             ctx.register_table(name, t)
                 .map_err(|e| QueryError::Storage(e.to_string()))?;
         }
-        Ok(ctx)
+        Ok((ctx, daily))
     }
 
     /// The number of stored rows and the environments seen, as
@@ -663,9 +666,9 @@ impl QueryEngine {
         self.timed(
             sql,
             Box::pin(async {
-                let ctx = self.context(project).await?;
+                let (ctx, daily) = self.context(project).await?;
                 drain(
-                    bind(plan(&ctx, sql).await?, &self.params)?,
+                    bind(plan(&ctx, sql, Some(daily)).await?, &self.params)?,
                     self.limits.max_rows,
                     self.reads.as_ref().map(|r| (r, sql)),
                 )
@@ -703,7 +706,7 @@ impl QueryEngine {
         self.timed(
             sql,
             Box::pin(async {
-                let ctx = self.context(project).await?;
+                let (ctx, daily) = self.context(project).await?;
                 if source != "events" {
                     let view = ctx
                         .sql(&format!("SELECT * FROM {source}"))
@@ -716,7 +719,7 @@ impl QueryEngine {
                         .map_err(|e| QueryError::Storage(e.to_string()))?;
                 }
                 drain(
-                    bind(plan(&ctx, sql).await?, &self.params)?,
+                    bind(plan(&ctx, sql, Some(daily)).await?, &self.params)?,
                     self.limits.max_rows,
                     self.reads.as_ref().map(|r| (r, sql)),
                 )
@@ -762,7 +765,7 @@ impl QueryEngine {
         self.timed(
             sql,
             Box::pin(async {
-                let full = self.context(project).await?;
+                let (full, _) = self.context(project).await?;
                 full.register_udf(aggregate::pseudonym_udf(key.to_vec()));
                 let view = full
                     .sql(&aggregate::view_sql(source))
@@ -772,7 +775,7 @@ impl QueryEngine {
                 let ctx = self.session()?;
                 ctx.register_table("events", view)
                     .map_err(|e| QueryError::Storage(e.to_string()))?;
-                let (state, plan) = bind(plan(&ctx, sql).await?, &self.params)?.into_parts();
+                let (state, plan) = bind(plan(&ctx, sql, None).await?, &self.params)?.into_parts();
                 let plan = aggregate::guard(plan).map_err(QueryError::Rejected)?;
                 drain(
                     datafusion::dataframe::DataFrame::new(state, plan),
@@ -884,16 +887,29 @@ fn bind(
         .map_err(|e| QueryError::Rejected(e.to_string()))
 }
 
-/// Plan read-only SQL: no DDL, DML or statements.
+/// Plan read-only SQL: no DDL, DML or statements. `daily` is that of the
+/// project when the query may use the functions of [`mod@daily`].
 async fn plan(
     ctx: &SessionContext,
     sql: &str,
+    daily: Option<Daily>,
 ) -> Result<datafusion::dataframe::DataFrame, QueryError> {
     let options = SQLOptions::new()
         .with_allow_ddl(false)
         .with_allow_dml(false)
         .with_allow_statements(false);
-    ctx.sql_with_options(sql, options)
+    let planned = async {
+        let state = ctx.state();
+        let dialect = state.config_options().sql_parser.dialect;
+        let mut statement = state.sql_to_statement(sql, &dialect)?;
+        if daily.is_some_and(|d| !d.on()) {
+            daily::take_out(&mut statement);
+        }
+        let plan = state.statement_to_plan(statement).await?;
+        options.verify_plan(&plan)?;
+        ctx.execute_logical_plan(plan).await
+    };
+    planned
         .await
         .map_err(|e| QueryError::Rejected(e.to_string()))
 }

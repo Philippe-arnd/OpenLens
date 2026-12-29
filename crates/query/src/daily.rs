@@ -6,19 +6,24 @@
 //! a project received such an id, its numbers of people over several days are
 //! the average of their days, for everybody: a person counts once a day
 //! ([`ON_DAY`]), and the sum is divided by the days ([`PER_DAY`],
-//! [`PER_DAY_BETWEEN`]). For any other project these functions are replaced
-//! by their first argument when the query is planned: its queries and its
+//! [`PER_DAY_BETWEEN`]). For any other project these functions are taken out
+//! of a query before it is planned ([`take_out`]): its queries and its
 //! numbers stay what they were.
 
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use arrow::array::{Array, ArrayRef, AsArray, Int64Array, StringArray};
-use arrow::datatypes::{DataType, Date32Type, Field, FieldRef, Int64Type};
+use arrow::datatypes::{DataType, Date32Type, Int64Type};
 use datafusion::error::{DataFusionError, Result};
-use datafusion::logical_expr::simplify::{ExprSimplifyResult, SimplifyContext};
 use datafusion::logical_expr::{
-    ColumnarValue, Expr, ReturnFieldArgs, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature,
-    Volatility,
+    ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility,
+};
+use datafusion::prelude::SessionContext;
+use datafusion::sql::parser::Statement;
+use datafusion::sql::sqlparser::ast::{
+    Expr, FunctionArg, FunctionArgExpr, FunctionArguments, ObjectNamePart, Value,
+    visit_expressions_mut,
 };
 use openlens_event::daily_id;
 
@@ -114,29 +119,68 @@ fn average(n: i64, days: i64) -> i64 {
         .max(1)
 }
 
-/// `on_day(id, time)`: what to count people by over several days. `id`
-/// itself in a project without anonymous users. Else the person on that UTC
-/// day: a daily id is of one day already, and a visitor who signed in on
-/// the day is one person, so both of their ids give the same key. It is a
-/// key, not an id: never ask `is_user` about it.
-pub(crate) fn on_day_udf(daily: Daily) -> ScalarUDF {
-    ScalarUDF::new_from_impl(OnlyDaily::new(ON_DAY, 2, DataType::Utf8, daily))
+/// The three functions, for the queries of a project with anonymous users:
+///
+/// - `on_day(id, time)`: what to count people by over several days, the
+///   person on that UTC day. A daily id is of one day already, and a visitor
+///   who signed in on the day is one person, so both of their ids give the
+///   same key. It is a key, not an id: never ask `is_user` about it.
+/// - `per_day(n, start, end)`: `n` people counted once a day from `start` to
+///   `end` seconds ago, as [`Daily::mean`] shows them.
+/// - `per_day_between(n, first, last)`: the same from the time `first` to the
+///   time `last`, as [`Daily::mean_between`] shows them.
+pub(crate) fn register(ctx: &SessionContext, daily: Daily) {
+    for (name, args, returns) in [
+        (ON_DAY, 2, DataType::Utf8),
+        (PER_DAY, 3, DataType::Int64),
+        (PER_DAY_BETWEEN, 3, DataType::Int64),
+    ] {
+        ctx.register_udf(ScalarUDF::new_from_impl(OnlyDaily::new(
+            name, args, returns, daily,
+        )));
+    }
 }
 
-/// `per_day(n, start, end)`: `n` people counted once a day from `start` to
-/// `end` seconds ago, as [`Daily::mean`] shows them.
-pub(crate) fn per_day_udf(daily: Daily) -> ScalarUDF {
-    ScalarUDF::new_from_impl(OnlyDaily::new(PER_DAY, 3, DataType::Int64, daily))
+/// Put the first argument of each of the three functions in its place: the
+/// query of a project where each person has one id for all days. Before it
+/// is planned, so that the planner sees the query as it was without them: a
+/// function that it replaces itself leaves another plan, which holds every
+/// person of a count in memory.
+pub(crate) fn take_out(statement: &mut Statement) {
+    match statement {
+        Statement::Statement(s) => {
+            let _ = visit_expressions_mut(s.as_mut(), |e| {
+                first_argument(e);
+                ControlFlow::<()>::Continue(())
+            });
+        }
+        Statement::Explain(e) => take_out(&mut e.statement),
+        _ => {}
+    }
 }
 
-/// `per_day_between(n, first, last)`: `n` people counted once a day from the
-/// time `first` to the time `last`, as [`Daily::mean_between`] shows them.
-pub(crate) fn per_day_between_udf(daily: Daily) -> ScalarUDF {
-    ScalarUDF::new_from_impl(OnlyDaily::new(PER_DAY_BETWEEN, 3, DataType::Int64, daily))
+fn first_argument(e: &mut Expr) {
+    let Expr::Function(f) = e else { return };
+    let [ObjectNamePart::Identifier(name)] = f.name.0.as_slice() else {
+        return;
+    };
+    if ![ON_DAY, PER_DAY, PER_DAY_BETWEEN]
+        .iter()
+        .any(|ours| name.value.eq_ignore_ascii_case(ours))
+    {
+        return;
+    }
+    let FunctionArguments::List(list) = &mut f.args else {
+        return;
+    };
+    let Some(FunctionArg::Unnamed(FunctionArgExpr::Expr(first))) = list.args.first_mut() else {
+        return;
+    };
+    let first = std::mem::replace(first, Expr::value(Value::Null));
+    *e = first;
 }
 
-/// A function that is its first argument, unless the project has anonymous
-/// users.
+/// One of the three functions.
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct OnlyDaily {
     name: &'static str,
@@ -165,27 +209,8 @@ impl ScalarUDFImpl for OnlyDaily {
         &self.signature
     }
 
-    fn return_type(&self, args: &[DataType]) -> Result<DataType> {
-        if self.daily.on() {
-            return Ok(self.returns.clone());
-        }
-        args.first().cloned().ok_or_else(|| missing(self.name))
-    }
-
-    /// The first argument's own field when the function is replaced by it:
-    /// the plan keeps its types.
-    fn return_field_from_args(&self, args: ReturnFieldArgs<'_>) -> Result<FieldRef> {
-        let first = args.arg_fields.first().ok_or_else(|| missing(self.name))?;
-        let returns = self.return_type(&[first.data_type().clone()])?;
-        let nullable = self.daily.on() || first.is_nullable();
-        Ok(Arc::new(Field::new(self.name, returns, nullable)))
-    }
-
-    fn simplify(&self, mut args: Vec<Expr>, _: &SimplifyContext) -> Result<ExprSimplifyResult> {
-        if self.daily.on() || args.is_empty() {
-            return Ok(ExprSimplifyResult::Original(args));
-        }
-        Ok(ExprSimplifyResult::Simplified(args.swap_remove(0)))
+    fn return_type(&self, _: &[DataType]) -> Result<DataType> {
+        Ok(self.returns.clone())
     }
 
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
@@ -194,14 +219,10 @@ impl ScalarUDFImpl for OnlyDaily {
         for a in args.args {
             arrays.push(a.into_array(rows)?);
         }
-        let out: ArrayRef = if !self.daily.on() {
-            arrays.swap_remove(0)
-        } else if self.name == ON_DAY {
-            Arc::new(keys(&arrays)?)
-        } else if self.name == PER_DAY_BETWEEN {
-            Arc::new(means_between(&arrays, self.daily)?)
-        } else {
-            Arc::new(means(&arrays, self.daily)?)
+        let out: ArrayRef = match self.name {
+            ON_DAY => Arc::new(keys(&arrays)?),
+            PER_DAY_BETWEEN => Arc::new(means_between(&arrays, self.daily)?),
+            _ => Arc::new(means(&arrays, self.daily)?),
         };
         Ok(out.into())
     }
