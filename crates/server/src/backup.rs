@@ -122,9 +122,13 @@ pub fn run(src: &Path, dest: &Path) -> Result<usize, String> {
     for attempt in 1..=10 {
         if catch_up(&src, &dest, &mut copied)? {
             write_cold_manifest(&dest)?;
-            let meta =
-                openlens_meta::Meta::open(&src.join("meta.db")).map_err(|e| e.to_string())?;
-            meta.backup_to(&dest.join("meta.db"))
+            let store = src.join("meta.db");
+            if !store.exists() {
+                // Nothing was stored yet: the copy has an empty one.
+                openlens_meta::Meta::open(&store).map_err(|e| e.to_string())?;
+            }
+            // As it is: before an upgrade, an older version wrote it.
+            openlens_meta::copy_store(&store, &dest.join("meta.db"))
                 .map_err(|e| format!("meta.db: {e}"))?;
             return Ok(copied.len() + 2);
         }
@@ -403,6 +407,22 @@ mod tests {
             "inside the data"
         );
         assert!(run(&data, &data.join("cold/x")).is_err(), "inside cold");
+    }
+
+    /// The copy made before an upgrade is what a rollback starts from. This
+    /// version keeps the webhook of an alert elsewhere.
+    #[test]
+    fn the_store_of_an_older_version_is_copied_as_it_is() {
+        let d = tempfile::tempdir().unwrap();
+        let (data, out) = (d.path().join("data"), d.path().join("copy"));
+        fs::create_dir(&data).unwrap();
+        let old = r#"{"webhook":"https://hook.example/old"}"#;
+        let meta = openlens_meta::Meta::open(&data.join("meta.db")).unwrap();
+        meta.set_project_setting("shop", "alerts", old).unwrap();
+        drop(meta);
+        run(&data, &out).unwrap();
+        let db = fs::read(out.join("meta.db")).unwrap();
+        assert!(db.windows(old.len()).any(|w| w == old.as_bytes()));
     }
 
     /// A flush changes the files every ten seconds under constant traffic. The
