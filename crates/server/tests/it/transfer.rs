@@ -69,6 +69,40 @@ async fn a_longer_file_adds_only_its_new_lines() {
     assert_eq!(count(&h, "default").await, 5);
 }
 
+/// `line` as `openlens-cli import` sends it when an earlier chunk had it.
+fn again(line: &serde_json::Value, times: u64) -> String {
+    line.to_string()
+        .replacen('{', &format!("{{\"repeat\":{times},"), 1)
+}
+
+/// The events 0.19.0 imported have a uuid of their own: a chunk it took is
+/// known without the `repeat` that its lines carry since. One taken by this
+/// version is told apart from it.
+#[tokio::test]
+async fn a_chunk_of_the_version_before_is_known_without_its_repeats() {
+    let h = harness();
+    let (a, b) = (saved("u1", days_ago(9)), saved("u2", days_ago(9)));
+    let old = openlens_meta::sha256_hex(&format!("{a}\n{b}"));
+    h.state.meta.record_import("default", &old, 2).unwrap();
+    let sent = format!("{}\n{b}", again(&a, 1));
+    assert_eq!(import(&h, "default", sent).await.0, StatusCode::CONFLICT);
+    let sent = format!("{}\n{}", again(&a, 1), saved("u3", days_ago(9)));
+    assert_eq!(import(&h, "default", sent).await.0, StatusCode::OK);
+    assert_eq!(count(&h, "default").await, 2, "another chunk");
+
+    // A file of one line, many times: its chunks differ by `repeat` only.
+    let c = saved("u4", days_ago(9));
+    for sent in [c.to_string(), again(&c, 1), again(&c, 2)] {
+        assert_eq!(
+            import(&h, "default", sent.clone()).await.0,
+            StatusCode::OK,
+            "{sent}"
+        );
+        assert_eq!(import(&h, "default", sent).await.0, StatusCode::CONFLICT);
+    }
+    assert_eq!(count(&h, "default").await, 5);
+}
+
 /// An event keeps its own uuid, and the same one in another project is
 /// another event.
 #[tokio::test]

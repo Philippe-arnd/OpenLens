@@ -26,7 +26,8 @@ use super::*;
 /// made from its content, so it is stored once however the file was cut.
 /// Lines of one request that are the same are as many events; `repeat` says
 /// how many times a line came in the requests before. A chunk whose SHA-256
-/// was already imported is refused with 409. A chunk that gave no event and
+/// was already imported is refused with 409, also when 0.19.0 imported it,
+/// without the `repeat` of its lines. A chunk that gave no event and
 /// no person is not kept as imported (#1187). The days of
 /// its events are read from them until they are rolled up again (#1215,
 /// D-272).
@@ -207,17 +208,60 @@ fn read_lines(
     Ok(out)
 }
 
+/// `body` as 0.19.0 had it: without the `repeat` that `openlens-cli import`
+/// now puts first in a line. `None` when it has none.
+fn without_repeats(body: &str) -> Option<String> {
+    let mut found = false;
+    let mut out = String::with_capacity(body.len());
+    for line in body.split_inclusive('\n') {
+        let plain = line
+            .split_once("{\"repeat\":")
+            .filter(|(start, _)| start.trim().is_empty())
+            .and_then(|(start, rest)| rest.split_once(',').map(|(n, fields)| (start, n, fields)))
+            .filter(|(_, n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if let Some((start, _, fields)) = plain {
+            found = true;
+            out.push_str(start);
+            out.push('{');
+            out.push_str(fields);
+        } else {
+            out.push_str(line);
+        }
+    }
+    found.then_some(out)
+}
+
+/// The hash of a chunk's text.
+fn chunk_sha(body: &str) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(body.as_bytes()))
+}
+
+/// Recorded next to the hash of a chunk since `repeat` tells its lines apart
+/// from the same ones of another chunk: 0.19.0 did not.
+fn told_apart(sha: &str) -> String {
+    format!("{sha}:repeat")
+}
+
 /// Import a chunk (blocking): what it gave, or `None` when it was already
 /// imported. It is recorded as imported last, once its events are in the
 /// files: whatever stops this before, the same chunk is taken again, and
 /// the ids of its events keep them from being stored twice.
 fn take(st: &AppState, project: &str, body: &str) -> Result<Option<Value>, String> {
-    use sha2::Digest;
-    let sha = hex::encode(sha2::Sha256::digest(body.as_bytes()));
-    if st
-        .meta
-        .was_imported(project, &sha)
-        .map_err(|e| e.to_string())?
+    let was_imported = |sha: &str| {
+        st.meta
+            .was_imported(project, sha)
+            .map_err(|e| e.to_string())
+    };
+    let sha = chunk_sha(body);
+    if was_imported(&sha)? {
+        return Ok(None);
+    }
+    // The events 0.19.0 took have ids of their own: only this keeps them
+    // from being stored again.
+    if let Some(plain) = without_repeats(body).map(|b| chunk_sha(&b))
+        && was_imported(&plain)?
+        && !was_imported(&told_apart(&plain))?
     {
         return Ok(None);
     }
@@ -266,9 +310,12 @@ fn take(st: &AppState, project: &str, body: &str) -> Result<Option<Value>, Strin
     crate::identity::record(st, project, &events, &seen)?;
     crate::imports::store(st, project, &events)??;
     let rows = i64::try_from(given(body).count()).unwrap_or(i64::MAX);
-    st.meta
-        .record_import(project, &sha, rows)
-        .map_err(|e| e.to_string())?;
+    // The mark first: the hash alone would read as a chunk of 0.19.0.
+    for key in [told_apart(&sha), sha] {
+        st.meta
+            .record_import(project, &key, rows)
+            .map_err(|e| e.to_string())?;
+    }
     Ok(Some(report))
 }
 
