@@ -243,3 +243,36 @@ async fn the_first_anonymous_user_changes_who_counts_and_every_answer_says_so() 
     let html = body_text(get(&h, "/p/default/settings/alerts", Some(&owner), false).await).await;
     assert!(!html.contains(note));
 }
+
+/// An impact is asked with a body, its environment too: it says whom the
+/// numbers of that environment stand for, not those of production.
+#[tokio::test]
+async fn an_impact_says_who_is_counted_in_its_own_environment() {
+    let h = harness();
+    openlens_server::identity::backfill(&h.state, "default")
+        .await
+        .unwrap();
+    let mut ana = view("ana");
+    ana["event"] = "$identify".into();
+    let mut seen = view("ana");
+    for e in [&mut ana, &mut seen] {
+        e["session_id"] = "s1".into();
+        e["properties"]["$environment"] = "staging".into();
+    }
+    let batch = serde_json::json!([ana, seen, view("$cookieless_user")]);
+    send(&h, "198.51.100.23", batch).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    for (env, people) in [("staging", 1), ("production", 0)] {
+        let body = serde_json::json!({ "paths": ["src/a.rs"], "environment": env });
+        let req = Request::post("/api/projects/default/impact")
+            .header("authorization", "Bearer adm_test")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let r = router(h.state.clone()).oneshot(req).await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+        assert_eq!(v["environment"], env);
+        assert_eq!(v["population"]["people"], people, "{env}: {v}");
+    }
+}
