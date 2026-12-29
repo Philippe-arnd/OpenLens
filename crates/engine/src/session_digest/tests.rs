@@ -765,7 +765,7 @@ async fn a_number_out_of_range_never_fails_the_read() {
     e.properties = json!({ "$status": u64::MAX, "$depth": u64::MAX }).to_string();
     let (_dir, q) = engine(&[e], 100);
     let (src, help) = (crate::source(None), crate::searches::help_sql(None));
-    let got = tracked(&q, "p", &src, "s1", Utc::now(), &help)
+    let got = super::tracked(&q, "p", &src, "s1", Utc::now(), &help)
         .await
         .unwrap();
     assert_eq!(got.len(), 1);

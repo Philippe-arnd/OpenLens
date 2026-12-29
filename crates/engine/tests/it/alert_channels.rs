@@ -340,7 +340,7 @@ async fn a_limited_caller_sees_an_instance_channel_without_the_other_projects() 
             .unwrap();
         assert!(l.channels.iter().all(|c| c.id != theirs));
         let c = l.channels.iter().find(|c| c.id == both).unwrap();
-        assert_eq!(c.delivery.routing.projects, [shop.id.clone()]);
+        assert_eq!(c.delivery.routing.projects, std::slice::from_ref(&shop.id));
         assert_eq!(c.log.len(), 1);
         assert_eq!(c.log[0].project, shop.id);
         assert_eq!(

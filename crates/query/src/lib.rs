@@ -872,18 +872,23 @@ impl<T> Drop for AbortOnDrop<T> {
 
 /// Run a query future on [`query_runtime`] and wait for it here. Dropping
 /// the returned future stops the query.
-async fn offload<T: Send + 'static>(
+///
+/// The type of `fut` stops here: in the type of every future that waits for
+/// a query, DataFusion's own would make it too deep for the compiler.
+fn offload<T: Send + 'static>(
     fut: impl std::future::Future<Output = Result<T, QueryError>> + Send + 'static,
-) -> Result<T, QueryError> {
-    let fut = kept::counted(fut);
-    match query_runtime() {
-        Some(rt) => {
-            let mut task = AbortOnDrop(rt.spawn(fut));
-            (&mut task.0)
-                .await
-                .map_err(|e| QueryError::Storage(format!("query task: {e}")))?
+) -> impl std::future::Future<Output = Result<T, QueryError>> + Send {
+    let fut: futures::future::BoxFuture<'static, _> = Box::pin(kept::counted(fut));
+    async move {
+        match query_runtime() {
+            Some(rt) => {
+                let mut task = AbortOnDrop(rt.spawn(fut));
+                (&mut task.0)
+                    .await
+                    .map_err(|e| QueryError::Storage(format!("query task: {e}")))?
+            }
+            None => fut.await,
         }
-        None => fut.await,
     }
 }
 
