@@ -64,10 +64,10 @@ pub(crate) async fn line(
         window: c,
         ..ChurnLine::default()
     };
-    let now = async {
+    let now = Box::pin(async {
         let lines = lines_now(q, project, event, &every, r, c).await?;
         Ok::<_, EngineError>(Arc::new(lines))
-    };
+    });
     let kept = q.kept();
     let lines = kept.get(project, "churn", key, |_| LINE_FOR, now).await?;
     let lines = lines.value;

@@ -82,7 +82,7 @@ impl<'a> Long<'a> {
             tz: String::new(),
             ..self.filters.clone()
         };
-        self.kept(what, &any_window, compute).await
+        self.kept(what, &any_window, Box::pin(compute)).await
     }
 
     /// [`Self::read`] for a number that covers the board's own window.
@@ -97,7 +97,7 @@ impl<'a> Long<'a> {
     where
         T: Clone + Send + Sync + 'static,
     {
-        self.kept(what, &self.filters, compute).await
+        self.kept(what, &self.filters, Box::pin(compute)).await
     }
 
     async fn kept<T, E>(

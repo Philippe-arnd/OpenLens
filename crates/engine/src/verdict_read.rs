@@ -373,7 +373,7 @@ pub async fn compare_latest(
     let Some(key) = latest_key(&scope, releases, now) else {
         return Ok(None);
     };
-    let read = compare_latest_now(q, project, scope, releases, now);
+    let read = Box::pin(compare_latest_now(q, project, scope, releases, now));
     let kept = q.kept();
     let r = kept.get(project, "latest release", key, |_| LATEST_FOR, read);
     Ok(r.await?.value)

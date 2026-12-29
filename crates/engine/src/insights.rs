@@ -227,7 +227,7 @@ pub(crate) async fn journeys(
     // The first identified person changes who is a user (D-191): another key.
     let anyone = crate::any_person(q, project).await?;
     let key = format!("{anyone} {f:?} {successes:?}");
-    let now = journeys_now(q, project, firsts, sf, f, successes);
+    let now = Box::pin(journeys_now(q, project, firsts, sf, f, successes));
     let kept = q.kept();
     let j = kept.get(project, "journeys", key, |_| JOURNEYS_FOR, now);
     Ok(j.await?.value)
