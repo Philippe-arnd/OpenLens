@@ -23,17 +23,17 @@ import { deviceClass, hidden, inpParts, lcpParts, netFacts, resourcePath, select
 export type Facts = Record<string, string | number | boolean>;
 type Report = (name: string, value: number, rating: string, facts: Facts) => void;
 
-const THRESHOLDS: Record<string, [number, number]> = {
+const THRESHOLDS = {
   LCP: [2500, 4000],
   INP: [200, 500],
   CLS: [0.1, 0.25],
   FCP: [1800, 3000],
   TTFB: [800, 1800],
-};
+} as const;
+type Name = keyof typeof THRESHOLDS;
 
-function rate(name: string, v: number): string {
+function rate(name: Name, v: number): string {
   const t = THRESHOLDS[name];
-  if (!t) return "unknown";
   return v <= t[0] ? "good" : v <= t[1] ? "needs-improvement" : "poor";
 }
 
@@ -52,6 +52,9 @@ type Ev = PerformanceEntry & { interactionId?: number; target?: Node | null; pro
 
 const el = (n: Node | null | undefined) => selector(n instanceof Element ? n : null);
 
+/** Write the parts of a vital under their names. */
+const parts = (f: Facts, names: string[], p: number[]) => names.forEach((k, i) => (f[k] = p[i]!));
+
 /** LCP's facts: what the element is, its resource and the four parts.
  * `since` turns a page time into time since activation. */
 function lcpFacts(e: Lcp, lcp: number, ttfb: number, since: (t: number) => number): Facts {
@@ -68,27 +71,20 @@ function lcpFacts(e: Lcp, lcp: number, ttfb: number, since: (t: number) => numbe
   }
   // A cross-origin resource without Timing-Allow-Origin has no requestStart.
   const p = lcpParts(lcp, ttfb, res && since(res.requestStart || res.startTime), res && since(res.responseEnd));
-  ["$ttfb", "$load_delay", "$load_time", "$render_delay"].forEach((k, i) => (f[k] = p[i]!));
+  parts(f, ["$ttfb", "$load_delay", "$load_time", "$render_delay"], p);
   return f;
 }
 
 export function trackVitals(report: Report): void {
   if (typeof PerformanceObserver === "undefined") return;
-  const values: Record<string, number> = {};
-  const facts: Record<string, Facts> = {};
+  const values: Partial<Record<Name, number>> = {};
+  const facts: Partial<Record<Name, Facts>> = {};
 
-  // When the page was first hidden: at once if it loaded in a background
-  // tab (a prerendered page is hidden until shown, which is not that).
+  // Loaded in a background tab (a prerendered page is hidden until shown,
+  // which is not that): it paints when it is shown, which is no wait. The
+  // first time a shown page is hidden, everything is sent (see the end).
   const doc = document as Document & { prerendering?: boolean };
-  let hiddenAt = doc.visibilityState === "hidden" && !doc.prerendering ? 0 : Infinity;
-  addEventListener(
-    "visibilitychange",
-    (e) => {
-      if (doc.visibilityState === "hidden") hiddenAt = Math.min(hiddenAt, e.timeStamp);
-    },
-    true,
-  );
-  const shown = (e: PerformanceEntry) => e.startTime < hiddenAt;
+  const background = doc.visibilityState === "hidden" && !doc.prerendering;
 
   const nav = performance.getEntriesByType("navigation")[0] as (PerformanceNavigationTiming & { activationStart?: number }) | undefined;
   const act = nav?.activationStart || 0;
@@ -100,11 +96,18 @@ export function trackVitals(report: Report): void {
   }
 
   observe("paint", (es) => {
-    for (const e of es) if (e.name === "first-contentful-paint" && shown(e)) values.FCP = since(e.startTime);
+    for (const e of es) {
+      if (e.name !== "first-contentful-paint") continue;
+      if (!background) values.FCP = since(e.startTime);
+      // A page that was drawn has a layout shift score: 0 until something
+      // moves (left out, only the pages that move would count). A browser
+      // that cannot measure it sends nothing, never a 0.
+      if (/layout-shift/.test(String(PerformanceObserver.supportedEntryTypes))) values.CLS = values.CLS || 0;
+    }
   });
   observe("largest-contentful-paint", (es) => {
-    const last = es.filter(shown).pop() as Lcp | undefined;
-    if (!last) return;
+    const last = es.pop() as Lcp | undefined;
+    if (!last || background) return;
     const lcp = since(last.startTime);
     values.LCP = lcp;
     facts.LCP = lcpFacts(last, lcp, ttfb, since);
@@ -138,7 +141,7 @@ export function trackVitals(report: Report): void {
         }
         topEl = el(big);
       }
-      if (win > (values.CLS ?? 0)) {
+      if (win > (values.CLS || 0)) {
         values.CLS = win;
         facts.CLS = topEl ? { $el: topEl } : {};
       }
@@ -146,44 +149,43 @@ export function trackVitals(report: Report): void {
   });
 
   // INP: the slowest interaction (a close proxy for the p98 at the
-  // interaction counts typical of one page view).
-  observe(
-    "event",
-    (es) => {
-      for (const e of es as Ev[]) {
-        if (!e.interactionId || e.duration <= (values.INP ?? -1)) continue;
-        values.INP = e.duration;
-        const p = inpParts(e.startTime, e.processingStart, e.processingEnd, e.duration);
-        const f: Facts = { $input: e.name.startsWith("key") ? "keyboard" : "pointer", $input_delay: p[0]!, $processing: p[1]!, $presentation: p[2]! };
-        const s = el(e.target);
-        if (s) f.$el = s;
-        facts.INP = f;
-      }
-    },
-    { durationThreshold: 40 },
-  );
-
-  let device = "";
-  try {
-    device = deviceClass(matchMedia("(pointer: coarse)").matches, Math.min(screen.width, screen.height));
-  } catch {
-    // No matchMedia: the device is left out.
-  }
+  // interaction counts typical of one page view). The browser lists only
+  // those of 40 ms or more, and the first one whatever it took: that one
+  // speaks for a visit where all were fast. A browser that does not tell
+  // interactions apart (no `interactionId`) would give its first input for
+  // its slowest interaction: it sends nothing.
+  const interactions = (es: PerformanceEntry[]) => {
+    for (const e of es as Ev[]) {
+      // Nothing is slower than no value yet: the comparison is false then.
+      if (!(e.interactionId || (e.entryType === "first-input" && "interactionId" in e)) || e.duration <= values.INP!) continue;
+      values.INP = e.duration;
+      const f: Facts = (facts.INP = { $input: e.name.startsWith("key") ? "keyboard" : "pointer" });
+      parts(f, ["$input_delay", "$processing", "$presentation"], inpParts(e.startTime, e.processingStart, e.processingEnd, e.duration));
+      const s = el(e.target);
+      if (s) f.$el = s;
+    }
+  };
+  observe("event", interactions, { durationThreshold: 40 });
+  observe("first-input", interactions);
 
   let sent = false;
-  const flush = (force: boolean) => {
-    if (sent || (!force && document.visibilityState !== "hidden")) return;
+  const flush = () => {
+    if (sent) return;
     sent = true;
-    const net = netFacts(navigator as Navigator & { connection?: object });
-    for (const name of Object.keys(values)) {
-      const v = values[name];
-      if (v === undefined) continue;
+    const all = netFacts(navigator as Navigator & { connection?: object });
+    try {
+      all.$device = deviceClass(matchMedia("(pointer: coarse)").matches, Math.min(screen.width, screen.height));
+    } catch {
+      // No matchMedia: the device is left out.
+    }
+    for (const name of Object.keys(values) as Name[]) {
+      const v = values[name]!;
       const value = name === "CLS" ? Math.round(v * 1000) / 1000 : Math.round(v);
-      report(name, value, rate(name, value), { ...facts[name], ...net, ...(device ? { $device: device } : {}) });
+      report(name, value, rate(name, value), { ...facts[name], ...all });
     }
   };
   // Registered before the SDK's own flush listeners, so vitals join the
   // final beacon.
-  addEventListener("visibilitychange", () => flush(false), true);
-  addEventListener("pagehide", () => flush(true), true);
+  addEventListener("visibilitychange", () => doc.visibilityState === "hidden" && flush(), true);
+  addEventListener("pagehide", flush, true);
 }
