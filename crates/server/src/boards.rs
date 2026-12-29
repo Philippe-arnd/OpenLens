@@ -321,7 +321,8 @@ impl BoardCache {
 
     fn get(&self, key: &Key) -> Option<Entry> {
         let e = self.inner.entries.lock().ok()?.get(key).cloned()?;
-        // Nor while [`Self::forget`] is still removing it.
+        // One from before an erasure is not served, even while
+        // [`Self::forget`] is still removing it.
         (!self.erased_since(&key.0, e.generation)).then_some(e)
     }
 
