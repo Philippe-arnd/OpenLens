@@ -349,7 +349,7 @@ fn bring_back(
         let guard = MAINTENANCE
             .lock()
             .map_err(|_| "maintenance lock poisoned".to_owned())?;
-        crate::cold::restore_project(&cfg, root, project)?;
+        crate::cold::restore_project(&cfg, root, &state.meta, project)?;
         Ok(guard)
     };
     let back = restore();
