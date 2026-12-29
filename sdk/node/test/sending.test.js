@@ -135,7 +135,7 @@ async function script(code) {
   const url = new URL("../src/index.js", import.meta.url);
   const setup = `import { OpenLens } from ${JSON.stringify(url)}; const ol = new OpenLens({ host: "http://127.0.0.1:${server.address().port}", key: "k", timeout: 2000 });`;
   const t0 = Date.now();
-  const child = spawn(process.execPath, ["--input-type=module", "-e", `${setup} ${code}`], { stdio: ["ignore", "ignore", "inherit"] });
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `${setup} ${code}`], { stdio: ["ignore", "ignore", "inherit"], timeout: 10_000 });
   const status = await new Promise((r) => child.on("close", r));
   server.closeAllConnections?.();
   server.close();
@@ -156,6 +156,18 @@ test("a client does not keep a process alive", async () => {
   assert.ok(idle.status === 0 && idle.got.length === 0 && idle.ms < 4000, `${idle.ms} ms`);
   const refused = await script('ol.host = "http://127.0.0.1:9"; ol.onError = () => ol.capture("u1", "noted"); ol.capture("u1", "a");');
   assert.ok(refused.status === 0 && refused.ms < 4000, `${refused.ms} ms`);
+});
+
+test("the last stats do not keep a process alive either", async () => {
+  for (const code of [
+    "ol.captureRuntime();",
+    'ol.express(); ol.recordRequest({ method: "GET", route: "/a", status: 200, ms: 3 });',
+    'ol.captureRuntime(); process.on("beforeExit", () => ol.capture("u1", "end"));',
+  ]) {
+    const { got, status, ms } = await script(code);
+    assert.ok(status === 0 && ms < 4000, `${code} ${status} ${ms} ms`);
+    assert.ok(got.length > 0 && got.length <= 6, `${code} ${got}`);
+  }
 });
 
 test("shutdown waits for a request already running, and sends what came since", async () => {

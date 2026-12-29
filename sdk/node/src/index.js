@@ -85,8 +85,12 @@ const MAX_SAME_ERROR = 5;
  * else to do: a script that ends without `shutdown()`. The timer does not
  * keep a process alive, so it would end with events waiting. */
 const OPEN = new Set();
+/** Each request sent then makes Node ask again whether it can end. An app that
+ * captures an event each time would go on for ever: a client answers this
+ * many times, the first for what waits and the next for what came meanwhile. */
+const MAX_ENDS = 3;
 process.on("beforeExit", () => {
-  for (const ol of OPEN) void ol.finish();
+  for (const ol of OPEN) if (++ol.ends <= MAX_ENDS) void ol.finish();
 });
 /** Sampling resolution of the event-loop delay histogram, ms (#610): every
  * sample includes it, so it is taken off what is sent (#862). */
@@ -209,6 +213,7 @@ export class OpenLens {
       void this.send();
     }, opts.flushInterval ?? 5000);
     this.timer.unref?.();
+    this.ends = 0;
     OPEN.add(this);
   }
 
@@ -1105,9 +1110,11 @@ export class OpenLens {
 
   /** @private */
   async finishNow() {
+    // The last windows first: what they queue puts this client back in `OPEN`.
+    if (!this.reporting) this.collect(true);
     OPEN.delete(this);
     this.deadline = Date.now() + this.timeout;
-    await this.flush(true);
+    await this.flush();
     this.deadline = Infinity;
     if (this.queue.length > 0 && !this.failing) this.onError(new Error(`OpenLens: ${this.queue.length} events not sent before the shutdown`));
   }
