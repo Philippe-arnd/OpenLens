@@ -20,8 +20,13 @@ struct EventsQuery {
     days: Option<String>,
     sort: Option<String>,
     before: Option<String>,
-    skip: Option<String>,
+    before_id: Option<String>,
+    after: Option<String>,
 }
+
+/// The parameters that say where a page starts (`skip`: links made before
+/// 0.19.1).
+const CURSOR: [&str; 4] = ["before", "before_id", "after", "skip"];
 
 pub(super) async fn events(
     _: crate::access::Session,
@@ -58,7 +63,9 @@ pub(super) async fn events(
         days: some(&q.days).and_then(|d| d.parse().ok()),
         sort: some(&q.sort).filter(|s| s == "event" || s == "person"),
         before: some(&q.before),
-        skip: some(&q.skip).and_then(|d| d.parse().ok()).unwrap_or(0),
+        before_id: some(&q.before_id),
+        // As sent: the value of a row, spaces included.
+        after: q.after.clone(),
         limit: 100,
     };
     let info = openlens_ui::ProjectInfo {
@@ -77,22 +84,21 @@ pub(super) async fn events(
         (Ok(mut b), Ok(mut rows)) => {
             crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
             crate::replay::keep_recorded(&state, &p.id, &mut rows, |r| &mut r.session_id).await;
-            // The next page keeps every filter: a cursor when newest first,
-            // an offset for the other sorts.
-            let next = (rows.len() == eq.limit).then(|| {
-                let kept: Vec<(String, String)> =
+            // The next page keeps every filter and starts after the last row.
+            let last = rows.last().filter(|_| rows.len() == eq.limit);
+            let next = last.map(|last| {
+                let mut kept: Vec<(String, String)> =
                     serde_urlencoded::from_str::<Vec<(String, String)>>(&raw)
                         .unwrap_or_default()
                         .into_iter()
-                        .filter(|(k, _)| k != "before" && k != "skip")
+                        .filter(|(k, _)| !CURSOR.contains(&k.as_str()))
                         .collect();
-                let mut kept = kept;
-                match eq.sort {
-                    Some(_) => kept.push(("skip".into(), (eq.skip + eq.limit).to_string())),
-                    None => kept.push((
-                        "before".into(),
-                        rows.last().map(|r| r.timestamp.clone()).unwrap_or_default(),
-                    )),
+                kept.push(("before".into(), last.timestamp.clone()));
+                kept.push(("before_id".into(), last.uuid.clone()));
+                match eq.sort.as_deref() {
+                    Some("event") => kept.push(("after".into(), last.event.clone())),
+                    Some(_) => kept.push(("after".into(), last.distinct_id.clone())),
+                    None => {}
                 }
                 format!(
                     "/p/{}/events?{}",

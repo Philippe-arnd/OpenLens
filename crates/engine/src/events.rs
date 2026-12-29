@@ -45,10 +45,15 @@ pub struct EventQuery {
     pub days: Option<i64>,
     /// `time` (newest first, default), `event` or `person`.
     pub sort: Option<String>,
-    /// Newest-first cursor: only events strictly older than this timestamp.
+    /// Cursor: the timestamp of the last row shown. Only the events after
+    /// that row, in the order of the list, are returned.
     pub before: Option<String>,
-    /// Rows to skip (event and person sorts; at most 2000).
-    pub skip: usize,
+    /// The uuid of that row, which orders the events of one timestamp.
+    /// Without it, only the events strictly older than `before`.
+    pub before_id: Option<String>,
+    /// The event name (`event` sort) or the user (`person` sort) of that
+    /// row; these sorts start from the first row without it.
+    pub after: Option<String>,
     /// Rows to return (at most 200).
     pub limit: usize,
 }
@@ -105,32 +110,38 @@ pub async fn event_list(
             },
         }
     }
-    let order = match eq.sort.as_deref() {
-        Some("event") => "event, timestamp DESC",
-        Some("person") => "distinct_id, timestamp DESC",
-        _ => {
-            if let Some(b) = &eq.before {
+    let column = match eq.sort.as_deref() {
+        Some("event") => Some("event"),
+        Some("person") => Some("distinct_id"),
+        _ => None,
+    };
+    // The rows after the cursor, by value: an offset would shift as events
+    // arrive, and several events may share one timestamp.
+    if let Some(b) = &eq.before {
+        let at = format!("CAST({} AS TIMESTAMP)", crate::bind(&mut params, b)?);
+        let older = match &eq.before_id {
+            Some(id) => format!(
+                "timestamp <= {at} AND (timestamp < {at} OR uuid < {})",
+                crate::bind(&mut params, id)?
+            ),
+            None => format!("timestamp < {at}"),
+        };
+        match (column, &eq.after) {
+            (None, _) => w.push_str(&format!(" AND {older}")),
+            (Some(c), Some(last)) => {
+                let last = crate::bind(&mut params, last)?;
                 w.push_str(&format!(
-                    " AND timestamp < CAST({} AS TIMESTAMP)",
-                    crate::bind(&mut params, b)?
+                    " AND {c} >= {last} AND ({c} > {last} OR ({older}))"
                 ));
             }
-            "timestamp DESC"
+            (Some(_), None) => {}
         }
-    };
+    }
+    let first = column.map_or_else(String::new, |c| format!("{c}, "));
     let q = &q.with_params(&params);
-    let skip = if eq
-        .sort
-        .as_deref()
-        .is_some_and(|s| s == "event" || s == "person")
-    {
-        eq.skip.min(2000)
-    } else {
-        0
-    };
     let sql = format!(
-        "SELECT CAST(timestamp AS VARCHAR) AS ts, event, distinct_id, role, path, feature, release, session_id \
-         FROM {src} WHERE {w} ORDER BY {order} LIMIT {} OFFSET {skip}",
+        "SELECT CAST(timestamp AS VARCHAR) AS ts, uuid, event, distinct_id, role, path, feature, release, session_id \
+         FROM {src} WHERE {w} ORDER BY {first}timestamp DESC, uuid DESC LIMIT {}",
         eq.limit.clamp(1, 200)
     );
     let r = q.sql(project, &sql).await?;
@@ -138,6 +149,7 @@ pub async fn event_list(
         .iter()
         .map(|r| EventRow {
             timestamp: text(r, "ts").unwrap_or_default(),
+            uuid: text(r, "uuid").unwrap_or_default(),
             event: text(r, "event").unwrap_or_default(),
             distinct_id: text(r, "distinct_id").unwrap_or_default(),
             role: text(r, "role"),

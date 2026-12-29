@@ -32,6 +32,7 @@ mod change_trail;
 mod check_ins;
 mod decisions_inbox;
 mod environments;
+mod event_pages;
 mod evidence;
 mod feature_health;
 mod features;

@@ -324,6 +324,7 @@ mod tests {
         let rows: Vec<EventRow> = (0..crate::explore::LATEST + 40)
             .map(|i| EventRow {
                 timestamp: format!("2026-11-26 {:02}:{:02}:00", 23 - i / 60, 59 - i % 60),
+                uuid: format!("e{i}"),
                 event: format!("ev-{i}"),
                 distinct_id: "ana".into(),
                 role: None,
