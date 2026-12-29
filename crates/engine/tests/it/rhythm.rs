@@ -137,7 +137,7 @@ async fn the_range_is_read_among_all_the_people_in_order() {
         let n = all.len();
         let r = rhythm(&evs).await;
         let lo = ((n as f64 / 2.0 - 0.98 * (n as f64).sqrt()).floor() as usize).max(1);
-        let middle = f64::midpoint(all[(n + 1) / 2 - 1], all[n / 2]);
+        let middle = f64::midpoint(all[n.div_ceil(2) - 1], all[n / 2]);
         let of = &r
             .features
             .iter()
