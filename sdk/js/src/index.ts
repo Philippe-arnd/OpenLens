@@ -140,10 +140,8 @@ let sawPage = false;
 
 function uuid(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
-  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    return (c === "x" ? r : (r & 3) | 8).toString(16);
-  });
+  const hex = (from = 0) => fnv("" + Math.random()).slice(from);
+  return `${hex()}-${hex(4)}-4${hex(5)}-a${hex(5)}-${hex()}${hex(4)}`;
 }
 
 /** In cookieless mode the server derives the anonymous visitor and the
@@ -151,7 +149,7 @@ function uuid(): string {
 const COOKIELESS = "$cookieless";
 
 function storageKey(): string {
-  return `openlens_${cfg?.key ?? ""}`;
+  return `openlens_${cfg!.key}`;
 }
 
 /** What the browser keeps for the SDK under `name`, as it was given to
@@ -191,10 +189,8 @@ function refresh(): void {
 
 /** The page's route. Hash routers (`#/notes`, `#!/notes`) count as paths. */
 function route(): string {
-  const h = location.hash;
-  const hashRoute = h.startsWith("#/") ? h.slice(1) : h.startsWith("#!/") ? h.slice(2) : "";
-  if (!hashRoute) return location.pathname;
-  return location.pathname.replace(/\/$/, "") + (hashRoute.split("?")[0] ?? "");
+  const hash = /^#!?(\/[^?]*)/.exec(location.hash);
+  return hash ? location.pathname.replace(/\/$/, "") + hash[1] : location.pathname;
 }
 
 /** Crawlers and monitoring robots that run JavaScript are not visitors. */
@@ -216,13 +212,9 @@ function touchSession(now: number): void {
 /** Query parameters kept in a page URL: campaign tags only. Reset tokens,
  * magic links and e-mail addresses travel in query strings: never sent. */
 function cleanUrl(href: string): string {
-  const [base, query] = (href.split("#")[0] || "").split("?");
-  if (!query) return base || "";
-  const kept = query.split("&").filter((kv) => {
-    const k = (kv.split("=")[0] || "").toLowerCase();
-    return k.startsWith("utm_") || k === "ref" || k === "gclid";
-  });
-  return kept.length ? `${base}?${kept.join("&")}` : base || "";
+  const [base, query] = href.split("#")[0]!.split("?") as [string, string?];
+  const kept = (query || "").split("&").filter((kv) => /^(utm_|(ref|gclid)(=|$))/i.test(kv));
+  return kept.length ? `${base}?${kept.join("&")}` : base;
 }
 
 /** The traits the board slices by, on every event. */
@@ -232,11 +224,11 @@ function base(): Props {
   const p: Props = {
     $current_url: cleanUrl(location.href),
     $pathname: route(),
-    $environment: cfg?.environment || detectEnvironment(location.hostname),
+    $environment: cfg!.environment || detectEnvironment(location.hostname),
     $lib: "web",
     $lib_version: VERSION,
   };
-  if (cfg?.release) p.$release = cfg.release;
+  if (cfg!.release) p.$release = cfg!.release;
   if (build) p.$build = build;
   for (const k of DIMS) if (state.dims[k]) p["$" + k] = state.dims[k];
   if (state.dims.internal) p.$internal = true;
@@ -259,7 +251,7 @@ function touch(): void {
 function enqueue(event: string, sid: string, props: Props): void {
   queue.push({
     event,
-    distinct_id: state.uid ?? state.anon,
+    distinct_id: state.uid || state.anon,
     session_id: sid,
     uuid: uuid(),
     timestamp: new Date().toISOString(),
@@ -271,6 +263,7 @@ function enqueue(event: string, sid: string, props: Props): void {
 /** Record an event. */
 export function track(event: string, props?: Props): void {
   if (!cfg || consent === "denied") return;
+  props = props || {};
   touch();
   // The daily budget of distribution-only events (#702): drawn once per
   // session, stored with it so every tab agrees.
@@ -279,12 +272,12 @@ export function track(event: string, props?: Props): void {
     state.es = d;
     save();
   }
-  const sent = sample(event, props ?? {}, d);
+  const sent = sample(event, props, d);
   if (sent) enqueue(event, state.sid, sent);
   if (queue.length >= 20) flush();
   // An error or a rage click: the recorder sends what it buffered and
   // records the rest of the session (#327).
-  if (event === "$error" || props?.$rage === true) {
+  if (event === "$error" || props.$rage === true) {
     state.rs = { sid: state.sid, on: true };
     save();
     window.__openlensReplay?.wake?.();
@@ -386,9 +379,9 @@ let flagsAsked = 0;
 /** Fetch the flags that are on for the current user. */
 function loadFlags(): void {
   if (!cfg || !origFetch) return;
-  const q = new URLSearchParams({ key: cfg.key, distinct_id: state.uid ?? state.anon });
+  const q = new URLSearchParams({ key: cfg.key, distinct_id: state.uid || state.anon });
   for (const k of DIMS) if (state.dims[k]) q.set(k, state.dims[k]!);
-  for (const [k, v] of Object.entries(state.dims.properties ?? {}).slice(0, 20)) {
+  for (const [k, v] of Object.entries(state.dims.properties || {}).slice(0, 20)) {
     if (v !== undefined && v !== null && v !== "") q.set(`p.${k.toLowerCase()}`, String(v).slice(0, 100));
   }
   const n = ++flagsAsked;
@@ -410,7 +403,7 @@ function loadFlags(): void {
       window.__openlensReplay?.wake?.();
       if (j.flags) {
         keep("_flags", (activeFlags = j.flags));
-        keep("_variants", (activeVariants = j.variants ?? {}));
+        keep("_variants", (activeVariants = j.variants || {}));
       }
     })
     .catch(() => undefined);
@@ -447,7 +440,7 @@ export function identify(id: string, dims: Dimensions = {}): void {
   state.dims = state.uid === String(id) ? { ...state.dims, ...traits } : traits;
   state.uid = String(id);
   const created = createdAt(created_at);
-  const h = fnv(state.uid + JSON.stringify(state.dims) + (created ?? "") + (seats ?? ""));
+  const h = fnv(state.uid + JSON.stringify(state.dims) + (created || "") + (seats ?? ""));
   const day = new Date().toISOString().slice(0, 10);
   const same = !anon && h === state.ih && day === state.iday;
   // Without consent nothing is sent: nothing to remember either.
@@ -532,10 +525,11 @@ let origFetch: typeof fetch | undefined;
 /** POST `body`; `failed` when the server is away or asks to come back.
  * text/plain keeps it a "simple" request: no CORS preflight. */
 function post(url: string, body: string, keepalive: boolean, failed: () => void): void {
-  origFetch?.(url, { method: "POST", body, keepalive, headers: { "content-type": "text/plain" } }).then(
-    (r) => (r.status >= 500 || r.status === 429) && failed(),
-    failed,
-  );
+  if (origFetch)
+    origFetch(url, { method: "POST", body, keepalive, headers: { "content-type": "text/plain" } }).then(
+      (r) => (r.status >= 500 || r.status === 429) && failed(),
+      failed,
+    );
 }
 
 /** What a leaving page may still send, shared with the replay bundle (#433). */
@@ -606,11 +600,9 @@ function pageview(): void {
  * click ids, as `$utm_source`... (values cut to 100 characters). */
 function utm(): Record<string, string> {
   const out: Record<string, string> = {};
-  const q = new URLSearchParams(location.search);
-  for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "gclid", "fbclid", "msclkid"]) {
-    const v = q.get(k);
-    if (v) out["$" + k] = v.slice(0, 100);
-  }
+  new URLSearchParams(location.search).forEach((v, k) => {
+    if (/^(utm_(source|medium|campaign|term|content)|gclid|fbclid|msclkid)$/.test(k)) out["$" + k] = v.slice(0, 100);
+  });
   return out;
 }
 
@@ -716,7 +708,7 @@ function autocapture(): void {
   const fieldOf = (e: Event) => {
     const el = e.composedPath()[0];
     if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) return null;
-    if (el instanceof HTMLInputElement && ["password", "hidden", "submit", "button", "reset", "image", "file"].includes(el.type)) return null;
+    if (/^(password|hidden|submit|button|reset|image|file)$/.test(el.type)) return null;
     const form = el.form;
     const up = lineage(el);
     return !form || marked(up, "ignore") || marked(up, "mask") ? null : { el, form };
@@ -766,7 +758,7 @@ function autocapture(): void {
     once("$error", errorKey(kind, message, stack), {
       $kind: kind,
       $message: message.slice(0, 500),
-      $stack: stack?.slice(0, 4000),
+      $stack: stack && stack.slice(0, 4000),
       $source: source,
     });
   addEventListener("error", (e) => {
@@ -867,7 +859,7 @@ function traced(rawUrl: string): boolean {
   if (!cfg || consent !== "granted") return false;
   try {
     const o = new URL(rawUrl, location.href).origin;
-    return o === location.origin || (cfg.traceOrigins ?? []).some((t) => t.replace(/\/$/, "") === o);
+    return o === location.origin || (cfg.traceOrigins || []).some((t) => t.replace(/\/$/, "") === o);
   } catch {
     return false;
   }
@@ -879,10 +871,9 @@ function traced(rawUrl: string): boolean {
  * writes it: a `traceparent` of ours would decide the sampling of the
  * app's OpenTelemetry, and `baggage` is forwarded to other services (#601). */
 function linkHeaders(get: (k: string) => string | null, set: (k: string, v: string) => void): string | undefined {
-  if (!cfg?.cookieless && !get("x-openlens-session")) set("x-openlens-session", state.sid);
-  const m = /^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/.exec((get("traceparent") ?? "").trim());
-  const id = m?.[1];
-  return id && !/^0+$/.test(id) ? id : undefined;
+  if (!cfg!.cookieless && !get("x-openlens-session")) set("x-openlens-session", state.sid);
+  const m = /^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/.exec((get("traceparent") || "").trim());
+  return m && !/^0+$/.test(m[1]!) ? m[1] : undefined;
 }
 
 /** A landing on another host of the project passed its anonymous id
@@ -897,7 +888,7 @@ function arrive(): void {
     return;
   }
   if (!got) return;
-  if (got.id && consent !== "denied" && !cfg?.cookieless && mayAdopt(state)) {
+  if (got.id && consent !== "denied" && !cfg!.cookieless && mayAdopt(state)) {
     state.anon = got.id;
     save();
   }
@@ -917,7 +908,7 @@ function linkOut(e: Event): void {
   if (!a) return;
   refresh();
   if (state.uid) return;
-  const orig = a.getAttribute("href") ?? "";
+  const orig = a.getAttribute("href")!;
   const next = withAnon(a.href, location.href, state.anon, sisterHosts);
   if (!next) return;
   a.href = next;
@@ -937,11 +928,11 @@ export function init(config: Config): void {
   } catch {
     build = undefined;
   }
-  origFetch = window.fetch?.bind(window);
+  origFetch = window.fetch && window.fetch.bind(window);
   state = fresh();
   refresh();
-  activeFlags = kept("_flags") ?? [];
-  activeVariants = kept("_variants") ?? {};
+  activeFlags = kept("_flags") || [];
+  activeVariants = kept("_variants") || {};
   replayRate = validRate(kept("_rate"));
   sampleRate = validRate(kept("_srate"));
   if (isBot()) consent = "denied";
@@ -975,7 +966,7 @@ function startReplay(): void {
   window.__openlensReplay = {
     host: c.host,
     key: c.key,
-    ids: () => ({ sid: state.sid, uid: state.uid ?? state.anon }),
+    ids: () => ({ sid: state.sid, uid: state.uid || state.anon }),
     allowed: () => consent === "granted",
     fetch: origFetch,
     unload: (url, body) => unloadBudget.send(unloadSender(), url, body),
@@ -987,13 +978,13 @@ function startReplay(): void {
         state.rs = d;
         save();
       }
-      return d?.on;
+      return d && d.on;
     },
   };
   const load = () => script(c.host, "/r.js");
-  const idle = (window as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback;
-  if (document.readyState === "complete") (idle ?? setTimeout)(load);
-  else addEventListener("load", () => (idle ?? setTimeout)(load));
+  const idle = () => ((window as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback || setTimeout)(load);
+  if (document.readyState === "complete") idle();
+  else addEventListener("load", idle);
 }
 
 /** Stop timers (tests, single-page teardown). */

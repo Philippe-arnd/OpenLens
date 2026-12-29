@@ -65,9 +65,9 @@ export class Repeats {
 /** The fingerprint of an error: its message and the first stack frame
  * with a position (the message alone without one). */
 export function errorKey(kind: string, message: string, stack?: string): string {
-  const frame = stack
-    ?.split("\n")
+  const frame = (stack || "")
+    .split("\n")
     .map((l) => l.trim())
     .find((l) => /:\d+:\d+\)?$/.test(l));
-  return `${kind} ${message.slice(0, 200)} ${frame ?? ""}`;
+  return `${kind} ${message.slice(0, 200)} ${frame || ""}`;
 }

@@ -46,7 +46,7 @@ function read(store: Store, now: number): Parked[] {
     if (!Array.isArray(list)) return [];
     return list.filter(
       (p: Parked) =>
-        p && typeof p.url === "string" && typeof p.body === "string" && typeof p.at === "number" && now - p.at < PARK_TTL_MS,
+        p && typeof p.url === "string" && typeof p.body === "string" && now - p.at < PARK_TTL_MS,
     );
   } catch {
     return [];
