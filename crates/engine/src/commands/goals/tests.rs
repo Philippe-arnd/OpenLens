@@ -225,7 +225,7 @@ fn a_project_without_goals_is_measured_once_a_day() {
     close_periods(&meta, &p, &evaluated(vec![choice], Vec::new()));
     assert!(idle());
 
-    let mut last = last_pass(&meta, &p).unwrap();
+    let mut last = hourly::last_pass(&meta, &p).unwrap();
     last["day"] = json!("2020-01-01");
     meta.set_project_setting(&p, "goals_snapshot", &last.to_string())
         .unwrap();
