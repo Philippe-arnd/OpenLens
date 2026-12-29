@@ -17,25 +17,23 @@ use crate::AppState;
 use crate::auth;
 use crate::web::html_page;
 
-/// Hourly (#272): breached guardrails become incidents (and close when
-/// they recover), objectives past their period are archived with the
-/// final values, and a snapshot feeds the board banner and the digest.
-/// Without a goal nor an objective, once a day is enough: it computes the
-/// whole board, a minute of processor on a large app.
+/// Hourly (#272): the engine's pass over the goals and objectives
+/// ([`cmd::hourly`]). Breached guardrails become incidents, and close when
+/// they recover.
 pub(crate) async fn hourly(state: &AppState, p: &openlens_meta::Project) {
-    if cmd::nothing_to_follow(&state.meta, &p.id) {
-        return;
-    }
-    let Ok(ev) = Box::pin(cmd::evaluate(state, p, "UTC")).await else {
-        return;
+    let checks = match Box::pin(cmd::hourly(state, p)).await {
+        Ok(checks) => checks,
+        Err(err) => {
+            tracing::warn!(project = %p.id, %err, "goals: not followed this hour");
+            return;
+        }
     };
-    for c in cmd::guard_checks(&ev) {
+    for c in checks {
         Box::pin(openlens_engine::commands::alerts::track(
             state, &p.id, &p.name, &c.rule, c.breached, &c.text, 0,
         ))
         .await;
     }
-    cmd::close_periods(&state.meta, &p.id, &ev);
 }
 
 /// `GET /p/{id}/goals` (`?confirm=remove&item=<id>`: the dialog that

@@ -118,9 +118,7 @@ pub async fn board_detail(
     // Completed tasks are success events when the map declares them;
     // without a map, every feature use counts.
     let success = board_sessions::success_features(m, None)?;
-    let task = success
-        .as_ref()
-        .map_or("feature IS NOT NULL", |(_, event)| event.as_str());
+    let task = board_sessions::task_of(success.as_ref());
     let people = board_people::People {
         src: &src,
         role: role.clone(),
@@ -128,19 +126,13 @@ pub async fn board_detail(
         rolled: rolled_people,
         now,
     };
-    let sessions = board_sessions::SessionRows {
-        src: &src,
+    let sessions = board_sessions::SessionRows::of(
+        &src,
         role,
-        task,
-        rolled: rolled_sessions,
+        success.as_ref(),
+        (rolled_sessions, rolled_features),
         now,
-        completion: success
-            .as_ref()
-            .map(|(features, _)| board_sessions::Completion {
-                features: features.clone(),
-                rolled: rolled_features,
-            }),
-    };
+    );
     let any_role = Filters {
         role: None,
         ..f.clone()
@@ -316,6 +308,36 @@ pub async fn retention_cohorts(
         ));
     }
     tasks::retention(q, project, &format!("({rows}) AS people"), f).await
+}
+
+/// The releases table alone, as the whole board gives it.
+///
+/// # Errors
+/// A failed query, or a filter that is not acceptable.
+pub(crate) async fn releases_table(
+    q: &QueryEngine,
+    project: &str,
+    f: &Filters,
+    map: Option<(&FeatureMap, i64)>,
+) -> Result<Vec<ReleaseRow>> {
+    let q = &q.with_params(&f.params()?);
+    let (m, version) = (map.map(|(m, _)| m), map.map(|(_, v)| v));
+    let now = Utc::now();
+    let (rolled, rolled_features) = futures::try_join!(
+        board_people::rolled_days(q, project, "session_day", version, now),
+        board_people::rolled_days(q, project, "session_feature_day", version, now),
+    )?;
+    let src = source(m);
+    let success = board_sessions::success_features(m, None)?;
+    let sessions = board_sessions::SessionRows::of(
+        &src,
+        role_of(m),
+        success.as_ref(),
+        (rolled, rolled_features),
+        now,
+    );
+    let rows = sessions.releases(q, project, f).await?;
+    Ok(rows.iter().map(release_row).collect())
 }
 
 /// The frequent paths into each success event of the map, as the whole

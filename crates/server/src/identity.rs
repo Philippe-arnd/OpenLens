@@ -173,7 +173,7 @@ pub(crate) fn ensure(state: &AppState, project: &str) {
         return;
     }
     state.caches.identity_checked.insert(key.clone(), ());
-    let st = state.clone();
+    let st = state.behind_pages();
     tokio::spawn(async move {
         if let Err(err) = backfill(&st, &key).await {
             tracing::warn!(project = %key, %err, "identity: backfill failed; retried later");
