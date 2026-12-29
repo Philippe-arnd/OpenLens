@@ -226,7 +226,7 @@ mod tests {
             ),
         ] {
             let line = [&["flags", "set", "winback"][..], &options].concat();
-            let (ok, seen) = sent(&line, &[done.clone()]);
+            let (ok, seen) = sent(&line, std::slice::from_ref(&done));
             assert!(ok.unwrap());
             assert_eq!(seen, [("PATCH".to_owned(), path.to_owned(), change)]);
         }
@@ -268,7 +268,7 @@ mod tests {
 
         // A new one needs its question, its kind and its event.
         let line = ["surveys", "set", "other", "--question", "Easy?"];
-        let (failed, seen) = sent(&line, &[all.clone()]);
+        let (failed, seen) = sent(&line, std::slice::from_ref(&all));
         assert!(failed.unwrap_err().contains("--kind"));
         assert_eq!(seen.len(), 1, "nothing is written");
         let line = [&line[..], &["--kind", "rating", "--trigger", "saved"]].concat();
