@@ -34,10 +34,10 @@
 //! - the default board page of each project (production, the last 7 days,
 //!   no role or release) is computed ahead in the background
 //!   ([`prewarm`], D-072): after startup, and after new data while its
-//!   boards were asked for in the last [`WATCHED`], so the page is served
-//!   from the cache instead of computing for seconds. One that failed
-//!   waits there before it is tried again ([`Failure`]). The background
-//!   jobs ask for boards too, and do not count
+//!   boards were asked for in the last quarter of an hour, so the page is
+//!   served from the cache instead of computing for seconds. One that
+//!   failed waits there before it is tried again ([`Failure`]). The
+//!   background jobs ask for boards too, and do not count
 //!   ([`BoardCache::for_jobs`], D-264);
 //! - the numbers that take long to count are kept for longer than their
 //!   board, in proportion to what they cost, and the board says when they
@@ -63,9 +63,9 @@ mod detail;
 use busy::Busy;
 pub use cache::BoardCache;
 pub(crate) use cache::RevenueResult;
-use cache::{CAPACITY, Entry, Inner, Key, LIVE, WATCHED, fresh, servable};
 #[cfg(test)]
-use cache::{Failure, MAX_AGE, STALE, rest_of, served_for};
+use cache::{CAPACITY, Failure, MAX_AGE, STALE, rest_of, served_for};
+use cache::{Entry, Inner, Key, LIVE, fresh, servable};
 pub(crate) use detail::{Parts, for_job, full, full_if_read};
 
 /// The cache key of a board.
@@ -80,9 +80,8 @@ fn key_of(project: &str, f: &Filters, map: Option<(&FeatureMap, i64)>) -> Key {
 /// Compute the default board page of each project ahead (#452, D-072):
 /// production, the last 7 days (D-161), no role or release, as
 /// `GET /p/{id}` asks for it. A project's board is computed once after
-/// startup, in UTC, then after new data only while its boards were asked
-/// for in the last [`WATCHED`], in the zone of the last reader who asked
-/// (D-137: a project owns no zone). It is skipped while a rollup
+/// startup, then after new data only while somebody watches its boards
+/// ([`BoardCache::ahead_in`]). It is skipped while a rollup
 /// pass runs ([`BoardCache::exclusive`]) or while that board is already
 /// being computed, and when it is fresh; the next call tries again. A
 /// board that takes long, or that failed, waits longer ([`Entry::rests`],
@@ -105,42 +104,21 @@ pub(crate) async fn prewarm(state: &AppState) {
     };
     let cache = &state.boards;
     for p in projects {
-        let once = cache
-            .inner
-            .prewarmed
-            .lock()
-            .is_ok_and(|s| s.contains(&p.id));
-        // The zone of the last reader of its boards, while they watch;
-        // UTC otherwise: a project owns no zone (D-137).
-        let watched = cache
-            .inner
-            .viewed
-            .lock()
-            .ok()
-            .and_then(|m| m.get(&p.id).cloned())
-            .filter(|(t, _)| t.elapsed() < WATCHED)
-            .map(|(_, zone)| zone);
-        if once && watched.is_none() {
+        let Some(zone) = cache.ahead_in(&p.id) else {
             continue;
-        }
-        let zone = watched.as_deref().unwrap_or("UTC");
-        let Ok(f) = crate::board_query::BoardQuery::default().filters(zone) else {
+        };
+        let Ok(f) = crate::board_query::BoardQuery::default().filters(&zone) else {
             continue;
         };
         let map = crate::load_map(state, &p.id).await;
         let m = map.as_ref().map(|(m, v)| (m, *v));
         let key = key_of(&p.id, &f, m);
         let generation = cache.generation(&p.id);
-        let done = |cache: &BoardCache| {
-            if let Ok(mut s) = cache.inner.prewarmed.lock() {
-                s.insert(p.id.clone());
-            }
-        };
         if cache
             .get(&key)
             .is_some_and(|e| fresh(&e, generation) || e.rests())
         {
-            done(cache);
+            cache.set_ahead(&p.id);
             continue;
         }
         // It failed lately: a page may still ask for it.
@@ -159,7 +137,7 @@ pub(crate) async fn prewarm(state: &AppState) {
         if let Err(err) = compute(state, &p.id, &f, m, generation, key).await {
             tracing::warn!(project = %p.id, %err, "default board not computed ahead");
         }
-        done(cache);
+        cache.set_ahead(&p.id);
     }
 }
 
@@ -197,7 +175,7 @@ pub(crate) fn ready(
 /// cache keeps it, whatever its age, with that age and the last compute
 /// time (#717, D-118): read in the reader's zone first (the board page's
 /// key), else in UTC (the board computed ahead after startup, D-137). Never computes,
-/// and does not count as asking for the board ([`WATCHED`]): the
+/// and does not count as asking for the board ([`BoardCache::look_at`]): the
 /// portfolio reads boards, it does not keep them warm. One that lacks a
 /// block counts as not computed yet, as one that failed (D-269).
 pub(crate) async fn kept_default(
@@ -297,13 +275,8 @@ async fn cached(
 ) -> openlens_engine::Result<Entry> {
     let cache = &state.boards;
     let key = key_of(project, f, map);
-    if !cache.jobs
-        && let Ok(mut m) = cache.inner.viewed.lock()
-    {
-        if m.len() > CAPACITY * 4 {
-            m.retain(|_, (t, _)| t.elapsed() < WATCHED);
-        }
-        m.insert(project.to_owned(), (Instant::now(), f.tz.clone()));
+    if !cache.jobs {
+        cache.look_at(project, &f.tz);
     }
     let generation = cache.generation(project);
     if let Some(e) = cache.get(&key)

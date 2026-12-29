@@ -18,7 +18,7 @@ pub(super) const MAX_AGE: Duration = Duration::from_secs(300);
 pub(super) const CAPACITY: usize = 64;
 /// How long after a project's board was last asked for its default board
 /// is still computed ahead of new data (D-072).
-pub(super) const WATCHED: Duration = Duration::from_secs(900);
+const WATCHED: Duration = Duration::from_secs(900);
 /// How many times as long as its last attempt ran a board is left alone
 /// before the server computes it again by itself (D-072, D-264): it then
 /// takes at most a fifth of the time, whether it succeeds or fails. The rest
@@ -116,18 +116,24 @@ pub struct BoardCache {
     pub(super) jobs: bool,
 }
 
-/// How far the data of a project has moved.
-#[derive(Debug, Clone, Copy, Default)]
-pub(super) struct Generation {
-    /// Bumped each time new data lands or files are rewritten.
-    pub(super) now: u64,
+/// What is known of a project, whichever of its boards are kept.
+#[derive(Debug, Default)]
+pub(super) struct Project {
+    /// Its data generation (#420): bumped each time new data lands or files
+    /// are rewritten.
+    now: u64,
     /// The oldest one whose boards may be kept: the last erasure.
-    pub(super) oldest: u64,
+    oldest: u64,
+    /// When its boards were last asked for (D-072), and in which zone: the
+    /// board computed ahead is read in it (D-137).
+    pub(super) viewed: Option<(Instant, String)>,
+    /// Its default board was computed ahead once (D-072).
+    ahead: bool,
 }
 
 pub(super) struct Inner {
-    /// Data generation per project (#420); unknown projects are at 0.
-    pub(super) generations: Mutex<HashMap<String, Generation>>,
+    /// Per project id; one that is not there is at generation 0.
+    pub(super) projects: Mutex<HashMap<String, Project>>,
     pub(super) computed: AtomicU64,
     pub(super) entries: Mutex<HashMap<Key, Entry>>,
     /// One lock per key being computed: the others wait on it.
@@ -139,11 +145,6 @@ pub(super) struct Inner {
     pub(super) quiet: tokio::sync::RwLock<()>,
     /// Period blocks of windows of closed days (#516, D-064).
     pub(super) closed: crate::closed_days::ClosedDays,
-    /// When each project's boards were last asked for (D-072), and in
-    /// which zone: the board computed ahead is read in it (D-137).
-    pub(super) viewed: Mutex<HashMap<String, (Instant, String)>>,
-    /// Projects whose default board was computed ahead once (D-072).
-    pub(super) prewarmed: Mutex<std::collections::HashSet<String>>,
     /// How long each key took to compute last (D-073): kept past its
     /// entry, so a cold page can show the wait to expect.
     pub(super) took: Mutex<HashMap<Key, Duration>>,
@@ -158,15 +159,13 @@ impl Default for BoardCache {
     fn default() -> Self {
         Self {
             inner: Arc::new(Inner {
-                generations: Mutex::new(HashMap::new()),
+                projects: Mutex::new(HashMap::new()),
                 computed: AtomicU64::new(0),
                 entries: Mutex::new(HashMap::new()),
                 flights: Mutex::new(HashMap::new()),
                 refreshing: Mutex::new(std::collections::HashSet::new()),
                 quiet: tokio::sync::RwLock::new(()),
                 closed: crate::closed_days::ClosedDays::default(),
-                viewed: Mutex::new(HashMap::new()),
-                prewarmed: Mutex::new(std::collections::HashSet::new()),
                 took: Mutex::new(HashMap::new()),
                 failed: Mutex::new(HashMap::new()),
                 deriving: Mutex::new(std::collections::HashSet::new()),
@@ -181,7 +180,7 @@ impl std::fmt::Debug for BoardCache {
         f.debug_struct("BoardCache")
             .field(
                 "projects",
-                &self.inner.generations.lock().map_or(0, |m| m.len()),
+                &self.inner.projects.lock().map_or(0, |m| m.len()),
             )
             .field("computed", &self.computed())
             .finish_non_exhaustive()
@@ -203,8 +202,39 @@ impl BoardCache {
     /// New data landed in `project` (flush, compaction, retention): only
     /// its cached boards go stale.
     pub fn bump(&self, project: &str) {
-        if let Ok(mut m) = self.inner.generations.lock() {
-            m.entry(project.to_owned()).or_default().now += 1;
+        self.note(project, |p| p.now += 1);
+    }
+
+    fn note(&self, project: &str, what: impl FnOnce(&mut Project)) {
+        if let Ok(mut m) = self.inner.projects.lock() {
+            what(m.entry(project.to_owned()).or_default());
+        }
+    }
+
+    /// Somebody looks at a board of `project`, in the zone `tz`.
+    pub(super) fn look_at(&self, project: &str, tz: &str) {
+        let now = Instant::now();
+        self.note(project, |p| p.viewed = Some((now, tz.to_owned())));
+    }
+
+    /// The default board of `project` was computed ahead.
+    pub(super) fn set_ahead(&self, project: &str) {
+        self.note(project, |p| p.ahead = true);
+    }
+
+    /// The zone in which the default board of `project` is computed ahead:
+    /// that of the last reader of its boards while they watch, else UTC
+    /// once after startup, since a project owns no zone (D-137). None when
+    /// it was, and nobody watches.
+    pub(super) fn ahead_in(&self, project: &str) -> Option<String> {
+        let m = self.inner.projects.lock().ok()?;
+        let p = m.get(project);
+        let watched = p
+            .and_then(|p| p.viewed.as_ref())
+            .filter(|(at, _)| at.elapsed() < WATCHED);
+        match watched {
+            Some((_, tz)) => Some(tz.clone()),
+            None => (!p.is_some_and(|p| p.ahead)).then(|| "UTC".to_owned()),
         }
     }
 
@@ -212,11 +242,10 @@ impl BoardCache {
     /// (D-264): none of its boards computed before now is served again,
     /// even one whose computation ends later.
     pub fn forget(&self, project: &str) {
-        if let Ok(mut m) = self.inner.generations.lock() {
-            let g = m.entry(project.to_owned()).or_default();
-            g.now += 1;
-            g.oldest = g.now;
-        }
+        self.note(project, |p| {
+            p.now += 1;
+            p.oldest = p.now;
+        });
         // Marked first: a board put just before is still removed here, and
         // one put after is refused ([`Self::put`]).
         if let Ok(mut m) = self.inner.entries.lock() {
@@ -233,18 +262,18 @@ impl BoardCache {
     /// The current data generation of `project`.
     pub fn generation(&self, project: &str) -> u64 {
         self.inner
-            .generations
+            .projects
             .lock()
-            .map_or(0, |m| m.get(project).map_or(0, |g| g.now))
+            .map_or(0, |m| m.get(project).map_or(0, |p| p.now))
     }
 
     /// Whether what was computed at `generation` is from before the last
     /// erasure of `project`.
     pub(crate) fn erased_since(&self, project: &str, generation: u64) -> bool {
         self.inner
-            .generations
+            .projects
             .lock()
-            .is_ok_and(|m| m.get(project).is_some_and(|g| generation < g.oldest))
+            .is_ok_and(|m| m.get(project).is_some_and(|p| generation < p.oldest))
     }
 
     /// Results kept now.

@@ -75,13 +75,7 @@ async fn the_default_board_is_computed_ahead_once_never_beside_a_rollup_pass() {
     // Asked for lately (as `cached` marks it): computed ahead of the
     // new data, in the zone of the reader who asked.
     let f = zoned("Pacific/Kiritimati");
-    state
-        .boards
-        .inner
-        .viewed
-        .lock()
-        .unwrap()
-        .insert(p.id.clone(), (std::time::Instant::now(), f.tz.clone()));
+    state.boards.look_at(&p.id, &f.tz);
     super::prewarm(&state).await;
     assert_eq!(state.boards.computed(), 2);
     assert!(super::warm(&state, &p.id, &f, None));
@@ -100,9 +94,7 @@ async fn a_default_board_that_failed_rests_until_a_page_computes_it() {
     let p = meta.create_project("Heavy", None).unwrap();
     let state = state_in(dir.path(), meta);
     // Somebody watches its boards: due at every call.
-    let watched = (std::time::Instant::now(), "UTC".to_owned());
-    let viewed = &state.boards.inner.viewed;
-    viewed.lock().unwrap().insert(p.id.clone(), watched);
+    state.boards.look_at(&p.id, "UTC");
     let broken = without_queries(&state);
     let failures = || state.boards.inner.failed.lock().unwrap().len();
     super::prewarm(&broken).await;
@@ -233,8 +225,8 @@ async fn a_board_that_a_job_asks_for_is_not_watched() {
         ..state.clone()
     };
     let watched = || {
-        let viewed = state.boards.inner.viewed.lock().unwrap();
-        viewed.contains_key(&p.id)
+        let projects = state.boards.inner.projects.lock().unwrap();
+        projects.get(&p.id).is_some_and(|p| p.viewed.is_some())
     };
     crate::goals::hourly(&jobs, &p).await;
     assert_eq!(state.boards.computed(), 0, "it reads its few numbers");
