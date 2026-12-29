@@ -49,6 +49,49 @@ async fn erase(h: &Harness, owner: &str, who: &str) {
     assert_eq!(s, StatusCode::OK);
 }
 
+/// Turned off while a pass waits for the model: the other features' texts
+/// stay here.
+#[tokio::test]
+async fn a_pass_sends_nothing_more_once_the_themes_are_off() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let h = harness();
+    put_map(
+        &h,
+        "features:\n  - key: export\n    name: Export\n    entry: { routes: ['/export'] }\n  - key: search\n    name: Search\n    entry: { routes: ['/search'] }\n",
+    )
+    .await;
+    let texts = (0..24).map(|i| {
+        let about = if i % 2 == 0 { "export" } else { "search" };
+        serde_json::json!({"event": "$feedback", "distinct_id": format!("person-{i}"),
+            "properties": {"$text": format!("Number {i} stops"), "$about": about}})
+    });
+    capture(&h, texts.collect()).await;
+    let asked = Arc::new(AtomicUsize::new(0));
+    let (count, meta) = (asked.clone(), h.state.meta.clone());
+    let answer = move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        openlens_engine::feedback_themes::set(&meta, "default", false).unwrap();
+        async {
+            axum::Json(serde_json::json!({
+                "choices": [{ "message": { "content": r#"{"themes":[]}"# } }],
+            }))
+        }
+    };
+    let app = axum::Router::new().route("/v1/chat/completions", axum::routing::post(answer));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let owner = login_cookie(&h).await;
+    let form =
+        format!("action=save&preset=custom&provider=openai-compatible&base_url={base}&model=m1");
+    let (s, page) = post_form_body(&h, "/settings/ai", &owner, &form).await;
+    assert_eq!(s, StatusCode::OK, "{page}");
+    let s = post_form(&h, "/p/default/feedback/themes", &owner, "on=on").await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    openlens_server::feedback_themes_now(&h.state).await;
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "two features have texts");
+}
+
 /// #1227: an app with more texts than one read gives kept its themes for
 /// ever, the erased person's too.
 #[tokio::test]

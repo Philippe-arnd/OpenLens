@@ -71,6 +71,19 @@ pub(crate) fn detect_if_due(state: &AppState, project: &str, s: &Settings, origi
     }));
 }
 
+/// The emails of the admins of `project`.
+fn admins(users: Vec<openlens_meta::User>, project: &str) -> Vec<String> {
+    let of_it = |u: &openlens_meta::User| {
+        let limit = u.projects.as_ref();
+        limit.is_none_or(|only| only.iter().any(|p| p == project))
+    };
+    users
+        .into_iter()
+        .filter(|u| u.role == "admin" && !u.disabled && of_it(u))
+        .map(|u| u.email)
+        .collect()
+}
+
 /// Send one message on every channel that serves the project and whose
 /// routing takes it (#800), and by email to the alert list when SMTP is
 /// set, unless quiet hours hold email (`Pass::Quiet`). Returns what was
@@ -92,14 +105,7 @@ pub(crate) async fn deliver(state: &AppState, msg: &Message) -> Vec<cmd::Deliver
             .filter(|x| x.contains('@'))
             .collect();
         if to.is_empty() {
-            to = state
-                .meta
-                .users()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|u| u.role == "admin" && !u.disabled)
-                .map(|u| u.email)
-                .collect();
+            to = admins(state.meta.users().unwrap_or_default(), project);
         }
         if !to.is_empty() {
             let r = crate::digest::send_mail(&url, &from, &to, title, body).await;
@@ -324,6 +330,24 @@ async fn environment_certs(state: &AppState, p: &openlens_meta::Project) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_alerts_of_a_project_go_to_its_admins() {
+        let meta = openlens_meta::Meta::in_memory().unwrap();
+        let email = |who: &str| format!("{who}{}example.com", '\u{40}');
+        for (who, role, only) in [
+            ("all", "admin", None),
+            ("blog", "admin", Some("blog")),
+            ("shop", "admin", Some("shop")),
+            ("viewer", "viewer", None),
+        ] {
+            let only = only.map(|p: &str| vec![p.to_owned()]);
+            meta.upsert_user(&email(who), role, only.as_deref())
+                .unwrap();
+        }
+        let to = admins(meta.users().unwrap(), "shop");
+        assert_eq!(to, [email("all"), email("shop")]);
+    }
 
     #[test]
     fn a_pass_waits_for_the_one_before_and_does_its_work() {

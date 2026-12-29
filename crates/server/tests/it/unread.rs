@@ -102,6 +102,23 @@ async fn a_board_shows_the_blocks_it_could_read_and_names_the_other() {
     }
 }
 
+/// The Heatmap tab opens the most viewed page. It said that no page was
+/// viewed yet when it could not read them.
+#[tokio::test]
+async fn a_heatmap_whose_pages_cannot_be_read_is_an_error() {
+    let mut h = harness();
+    let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let tab = async |h: &Harness| get(h, "/p/default/heatmap", Some(&owner), false).await;
+    assert_eq!(tab(&h).await.status(), StatusCode::OK);
+    h.state.query = h.state.query.failing_for_tests(&["count(*) AS views, "]);
+    let r = tab(&h).await;
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    assert!(body_text(r).await.contains("show that"));
+}
+
 #[tokio::test]
 async fn settings_that_cannot_be_read_do_not_look_unset() {
     for (table, tab) in [("share_links", "sharing"), ("feature_maps", "install")] {

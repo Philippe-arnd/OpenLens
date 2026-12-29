@@ -10,6 +10,8 @@ use openlens_meta::{Meta, slug};
 mod accounts;
 mod alert_channels;
 mod alert_rules;
+mod copies;
+mod deploys;
 mod product_memory;
 mod self_usage;
 mod standing_orders;

@@ -103,6 +103,22 @@ fn a_closed_day_matches_its_raw_checks() {
 }
 
 #[test]
+fn an_open_incident_stays_in_the_list_however_many_came_after_it() {
+    let m = Meta::in_memory().unwrap();
+    let p = m.create_project("Uptime App", None).unwrap().id;
+    m.start_incident(&p, "cert", 1000, "x").unwrap();
+    for at in 1001..1121 {
+        let id = m.start_incident(&p, "down", at, "x").unwrap();
+        m.end_incident(id, at + 1).unwrap();
+    }
+    let all = m.incidents(&p, 0).unwrap();
+    assert_eq!(all.len(), 101);
+    assert_eq!(all[0].1, 1120, "the newest first");
+    assert_eq!((all[100].0.as_str(), all[100].2), ("cert", None));
+    assert_eq!(m.incidents(&p, 2000).unwrap().len(), 1, "the open one");
+}
+
+#[test]
 fn incidents_page_by_id_and_a_deleted_project_loses_its_days() {
     let m = Meta::in_memory().unwrap();
     let p = m.create_project("Uptime App", None).unwrap();
