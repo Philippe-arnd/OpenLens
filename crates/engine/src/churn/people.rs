@@ -212,6 +212,9 @@ impl Scope {
 
     /// The friction and the errors of the last active day, for those who
     /// left and those who stayed.
+    ///
+    /// A join holds its first side in memory: `l`, one row per user, never
+    /// the events of the 90 days. The same in [`Self::last_seen`].
     fn friction(&self) -> String {
         let each = format!(
             "WITH l AS (SELECT distinct_id, max(date) AS ld FROM {src} \
@@ -222,9 +225,9 @@ impl Scope {
                     max(CASE WHEN e.event = '$vital' AND e.vital_rating = 'poor' THEN 1 ELSE 0 END) AS slow, \
                     max(CASE WHEN e.event = '$request_failed' AND e.intr THEN 1 ELSE 0 END) AS interrupted, \
                     max(CASE WHEN e.event = '$error' THEN 1 ELSE 0 END) AS errors \
-             FROM (SELECT distinct_id, event, click_rage, vital_rating, {INTERRUPTED} AS intr, date \
+             FROM l JOIN (SELECT distinct_id, event, click_rage, vital_rating, {INTERRUPTED} AS intr, date \
                    FROM {src} WHERE {w}) e \
-             JOIN l ON e.distinct_id = l.distinct_id AND e.date = l.ld GROUP BY e.distinct_id",
+             ON e.distinct_id = l.distinct_id AND e.date = l.ld GROUP BY e.distinct_id",
             src = self.src,
             w = self.w,
         );
@@ -267,8 +270,9 @@ impl Scope {
                     substr(CAST(max(l.t) AS VARCHAR), 1, 10) AS ld, \
                     coalesce(max(coalesce(e.feature, e.path)), '(none)') AS place, \
                     max(e.session_id) AS sid \
-             FROM (SELECT distinct_id, timestamp, feature, path, session_id FROM {src} WHERE {w}) e \
-             JOIN l ON e.distinct_id = l.distinct_id AND e.timestamp = l.t \
+             FROM l JOIN (SELECT distinct_id, timestamp, feature, path, session_id \
+                          FROM {src} WHERE {w}) e \
+             ON e.distinct_id = l.distinct_id AND e.timestamp = l.t \
              GROUP BY e.distinct_id",
             src = self.src,
             w = self.w,

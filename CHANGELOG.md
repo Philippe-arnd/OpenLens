@@ -565,6 +565,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - On a phone, event names in the Events, Live, person and Errors tables no longer break letter by letter, and page paths keep a readable width (#871).
 - Footer links are underlined, so the *Security update available* notice (red) stays distinguishable from the footer text in the dark theme (WCAG 2.2 AA, axe `link-in-text-block`) (#957).
 - **A feedback theme never stays after an erasure that it could echo** (#1227, D-326). In an app with more than 10,000 feedbacks in 90 days, a theme stayed when someone who had contributed to it was erased. Such an app has no themes any more, since OpenLens cannot check their texts, and the Feedback page says so.
+- **The Churn page no longer holds the events of 90 days in memory** (#1183). With 4 M events on a server of 1 GB it reached 1,052 MB, and two of its queries ran twice for want of memory. The same for the sessions with a *Not great* answer.
 - **A day that is being compacted counts its events once** (#1227, D-305). A query that started at that moment could count them twice, and so did every query after a crash at that moment, until the next compaction. What a crash cuts short is now finished at the start of the server.
 - **A page no longer fails while someone is erased from many days.** The erasure and the queries that lost a file to it take turns.
 - **Erasing someone from one project no longer delays the daily tables of the others** by ten minutes.

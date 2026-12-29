@@ -43,6 +43,7 @@ mod goals_hourly;
 mod instance_status_page;
 mod jobs;
 mod journeys;
+mod last_visits;
 mod learnings;
 mod lifecycle;
 mod long_numbers;
