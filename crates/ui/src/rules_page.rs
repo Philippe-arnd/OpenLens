@@ -17,6 +17,8 @@ use openlens_engine::rules::{Against, Condition, MEASURES, Rule, State};
 pub struct RulesPage<'a> {
     /// The rules stored, by key.
     pub rules: &'a [RuleView],
+    /// The keys of those that cannot be read: nothing checks them.
+    pub unreadable: &'a [String],
     /// The last changes of each rule, newest first, removed ones too.
     pub changes: &'a [ChangeView],
     /// The drafts, when they were asked for.
@@ -122,6 +124,7 @@ pub fn rules_page(p: &ProjectInfo<'_>, v: &RulesPage<'_>) -> Markup {
             ))
             @if let Some(m) = v.done.and_then(done_words) { (flash(m)) }
             (stopped_notice(p.id, v.stopped))
+            (unreadable(&base, v))
             @if live.is_empty() { (nothing(p, &base, v)) } @else {
                 section.card.table-card.wide aria-labelledby="rules-h" {
                     h2 #rules-h { (icon("alert")) "Watched" }
@@ -133,6 +136,27 @@ pub fn rules_page(p: &ProjectInfo<'_>, v: &RulesPage<'_>) -> Markup {
             (removed(&base, v))
         },
     )
+}
+
+/// The rules that cannot be read, each with the form that removes it.
+fn unreadable(base: &str, v: &RulesPage<'_>) -> Markup {
+    html! {
+        @if !v.unreadable.is_empty() {
+            section.card.table-card.wide aria-labelledby="unread-h" {
+                h2 #unread-h { (icon("alert")) "Not watching: these rules cannot be read" }
+                p.pad { "Nothing checks them, so they warn of nothing. Remove each one, then add it again." }
+                ul.notice-list { @for key in v.unreadable { li {
+                    div.notice-head { strong.mono { (key) } }
+                    @if v.admin {
+                        form.form-body method="post" action={ (base) "/" (url_enc(key)) "/remove" } {
+                            div.form-grid { (reason_field("")) }
+                            div.form-foot { button.btn.sm type="submit" { "Remove" span.sr-only { " " (key) } } }
+                        }
+                    }
+                } } }
+            }
+        }
+    }
 }
 
 /// What is watched with no rule at all.
@@ -265,7 +289,8 @@ fn history(one: &str, key: &str, v: &RulesPage<'_>) -> Markup {
 fn removed(base: &str, v: &RulesPage<'_>) -> Markup {
     let mut gone: Vec<&ChangeView> = Vec::new();
     for c in v.changes {
-        if v.rules.iter().all(|r| r.key != c.key) && gone.iter().all(|g| g.key != c.key) {
+        let there = v.rules.iter().any(|r| r.key == c.key) || v.unreadable.contains(&c.key);
+        if !there && gone.iter().all(|g| g.key != c.key) {
             gone.push(c);
         }
     }

@@ -574,7 +574,7 @@ impl Command for List {
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ProjectInput) -> Result<Tickets, Error> {
         let meta = host.meta();
-        let tickets = load(meta, &input.project);
+        let tickets = read(meta, &input.project)?;
         let learning = Learning::of(&tickets);
         let repo = meta
             .project_setting(&input.project, "tickets_repo")
