@@ -19,10 +19,11 @@
  * leaves the page without such a trigger, and withdrawing consent empties
  * the buffer.
  *
- * Privacy defaults: every input value and every text is masked, except
- * text inside `data-openlens-unmask` (and not inside `data-openlens-mask`)
- * that the app marks as safe to show; elements with
- * `data-openlens-block` (and `data-openlens-ignore`) are not recorded at all.
+ * Privacy defaults: every input value and every text is masked, in the
+ * attributes too (`scrub.ts`, D-289), except text inside
+ * `data-openlens-unmask` (and not inside `data-openlens-mask`) that the app
+ * marks as safe to show; elements with `data-openlens-block` (and
+ * `data-openlens-ignore`) are not recorded at all.
  */
 import { record } from "rrweb";
 
@@ -30,6 +31,7 @@ import { record } from "rrweb";
 // active time use the same delay.
 import { IDLE_MS } from "./gaps";
 import { type Item, chunks, size, trim } from "./sampling";
+import { type El, type RecEvent, mask, scrub } from "./scrub";
 
 export interface Bridge {
   host: string;
@@ -144,14 +146,15 @@ function start(b: Bridge): void {
     }
   };
 
-  const keep = (e: unknown) => {
+  const keep = (e: RecEvent) => {
     if (!b.allowed()) return clear();
+    scrub(e, (id) => record.mirror.getNode(id) as El | null, location.href);
     const n = JSON.stringify(e).length;
     buf.push({ e, n });
     chars += n;
     if (live) {
       if (buf.length >= MAX_EVENTS || chars >= MAX_CHARS) flush();
-    } else if ((e as { type?: unknown }).type === 2) {
+    } else if (e.type === 2) {
       // A full snapshot: keep from the one before it.
       buf = trim(buf, BUFFER_CHARS);
       chars = size(buf);
@@ -171,7 +174,7 @@ function start(b: Bridge): void {
 
   const rec = () =>
     record({
-      emit: keep,
+      emit: (e) => keep(e as RecEvent),
       maskAllInputs: true,
       // Tell the person's input from values the page sets itself (a form
       // filled on mount): the server's digest ignores the latter (#998).
@@ -179,10 +182,7 @@ function start(b: Bridge): void {
       // Every text is masked unless the app opts a part in with
       // data-openlens-unmask (data-openlens-mask inside it still wins).
       maskTextSelector: "*",
-      maskTextFn: (text, el) =>
-        el?.closest("[data-openlens-unmask]") && !el.closest("[data-openlens-mask]")
-          ? text
-          : text.replace(/\S/g, "*"),
+      maskTextFn: mask,
       blockSelector: "[data-openlens-block],[data-openlens-ignore]",
       slimDOMOptions: "all",
       recordCanvas: false,
