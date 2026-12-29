@@ -5,6 +5,7 @@
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import diagnostics from "node:diagnostics_channel";
 import { AsyncLocalStorage, AsyncResource } from "node:async_hooks";
+import { contentType, followRouters, routeOf, safeCall } from "./routes.js";
 import { TraceFilters } from "./seen.js";
 
 /** @typedef {{ role?: string, account?: string, plan?: string }} Dimensions */
@@ -367,7 +368,10 @@ export class OpenLens {
    * `"/assets/*"`; it is not called when a template exists. Otherwise a
    * GET or HEAD that no route answered with a 2xx or 3xx and a
    * `Content-Type` (or a 304), as `express.static` does, is `(static)`;
-   * anything else is `(unmatched)` (#861).
+   * anything else is `(unmatched)` (#861). A request that the client or the
+   * proxy gave up on counts too, with the time it had taken and, when
+   * nothing was answered yet, the status 0; only an event stream
+   * (`text/event-stream`), which always ends that way, does not.
    */
   express(opts = {}) {
     // Runtime health comes with the middleware (#610).
@@ -393,19 +397,38 @@ export class OpenLens {
       // The request's data-store calls (#772), filled by `instrumentPg` and
       // the outgoing-call listeners while the request runs.
       const stores = Object.create(null);
-      res.on("finish", () => {
-        const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-        const ctx = req.openlens || {};
-        this.countRequest({
-          method: req.method,
-          route: routeOf(req, opts.route, res),
-          status: res.statusCode,
-          ms,
-          traceId: ctx.traceId,
-          sessionId: ctx.sessionId,
-          userAgent: (req.headers || {})["user-agent"],
-          stores,
-        }, false);
+      try {
+        followRouters(req);
+      } catch (e) {
+        this.onError(e);
+      }
+      let counted = false;
+      const count = (status) => {
+        if (counted) return;
+        counted = true;
+        try {
+          const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+          const ctx = req.openlens || {};
+          this.countRequest({
+            method: req.method,
+            route: routeOf(req, opts.route, res),
+            status,
+            ms,
+            traceId: ctx.traceId,
+            sessionId: ctx.sessionId,
+            userAgent: (req.headers || {})["user-agent"],
+            stores,
+          }, false);
+        } catch (e) {
+          this.onError(e);
+        }
+      };
+      res.on("finish", () => count(res.statusCode));
+      // The connection closed first: the client or the proxy gave up.
+      res.on("close", () => {
+        if (!res.headersSent) count(0);
+        // The type is not always readable: then what the client asked for.
+        else if (!/^text\/event-stream/i.test(contentType(res) || (req.headers || {}).accept)) count(res.statusCode);
       });
       this.requests.run(stores, next);
     };
@@ -939,45 +962,6 @@ export class OpenLens {
   }
 }
 
-// A readable template for a route declared with a RegExp (Express 5: the
-// usual way to mount better-auth, Auth.js or a SPA fallback): a literal
-// prefix and a wildcard tail (`^\/api\/auth\/.*`, `^\/api\/auth(\/.*)?$`,
-// or `/.*/` for a catch-all) becomes `/api/auth/*`, a catch-all `/*`. Any
-// other RegExp is `(regex)`: its source can embed ids, so it never becomes a key.
-function regexRoute(re) {
-  const src = String(re.source).replace(/^\^/, "").replace(/\$$/, "").replace(/\\\//g, "/");
-  const m = /^((?:\/[\w.~-]+)*)(?:\/\.\*|\(\/\.\*\)\?|\/\(\.\*\)|\/?\.\*|\/?\(\.\*\))$/.exec(src);
-  return m ? `${m[1]}/*` : "(regex)";
-}
-
-/** The route template of an Express request (`/api/entries/:id`), or
- * `(unmatched)`: never the raw URL, which would make one key per id. When
- * no template is found at all (static files, a middleware that answered),
- * `fallback(req)` may name it (`express({ route })`). */
-function routeOf(req, fallback, res) {
-  const p = req.route && req.route.path;
-  if (typeof p === "string") return `${req.baseUrl || ""}${p}` || "/";
-  if (p instanceof RegExp) return `${req.baseUrl || ""}${regexRoute(p)}`;
-  return (typeof fallback === "function" && safeCall(fallback, req)) || (servedStatic(req, res) ? "(static)" : "(unmatched)");
-}
-
-/** Did a middleware with no route serve this request as a file
- * (`express.static`): a GET or HEAD answered 2xx or 3xx with a
- * `Content-Type`, or 304 (#861)? A 404 of the final handler is not. */
-function servedStatic(req, res) {
-  try {
-    const method = String(req.method || "").toUpperCase();
-    if (method !== "GET" && method !== "HEAD") return false;
-    const status = Number(res && res.statusCode) || 0;
-    if (status === 304) return true;
-    if (status < 200 || status >= 400) return false;
-    const type = res && typeof res.getHeader === "function" ? res.getHeader("content-type") : undefined;
-    return Boolean(type);
-  } catch {
-    return false;
-  }
-}
-
 /** The trace id of a W3C `traceparent` (version 00 layout; `ff` and
  * all-zero ids are invalid) and the OpenLens session header. */
 export function requestContext(headers) {
@@ -1144,15 +1128,6 @@ function loopDelaySeconds(ns) {
 
 function round6(v) {
   return Math.round(v * 1e6) / 1e6;
-}
-
-function safeCall(fn, req) {
-  try {
-    const v = fn(req);
-    return v === undefined || v === null || v === "" ? undefined : String(v).slice(0, 200);
-  } catch {
-    return undefined;
-  }
 }
 
 function safeString(v) {
