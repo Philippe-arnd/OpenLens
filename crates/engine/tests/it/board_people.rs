@@ -532,9 +532,10 @@ async fn the_release_lifecycle_reads_closed_days_from_person_day_with_the_same_n
     assert_eq!(lifecycle(root, "UTC").await, utc);
     assert_eq!(lifecycle(root, "Europe/Paris").await, paris);
     // A rolled day whose events are gone still counts: the totals read the
-    // rollup (#729), and so does the UTC daily share.
+    // rollup (#729), and so do the daily shares, in every zone (D-267).
     drop_events(root, rolled[rolled.len() - 5]);
     assert_eq!(lifecycle(root, "UTC").await, utc);
+    assert_eq!(lifecycle(root, "Europe/Paris").await, paris);
 }
 
 /// The filter bar's latest releases (Errors, Pages, Events), in a stable

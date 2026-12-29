@@ -20,10 +20,6 @@ use super::*;
 /// Reads of a few named events are not concerned (`openlens_query::Reads`).
 const ALLOWED: &[(&str, &str)] = &[
     (
-        "count(DISTINCT distinct_id) AS everyone",
-        "release states outside UTC: until they read `person_day` (#1207)",
-    ),
-    (
         "near AS (SELECT x.* FROM events x",
         "task times: until they leave the home page (#1198)",
     ),

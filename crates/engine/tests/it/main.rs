@@ -48,6 +48,7 @@ mod plans;
 mod reach;
 mod reader_scope;
 mod real_journeys;
+mod release_days;
 mod release_git;
 mod release_write;
 mod releases;
