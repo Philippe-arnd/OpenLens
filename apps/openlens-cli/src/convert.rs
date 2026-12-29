@@ -166,9 +166,11 @@ fn event(m: &Mapping, rec: &Map<String, Value>) -> Result<(String, bool), String
     let ts = s(&m.timestamp)
         .filter(|v| !v.is_empty())
         .ok_or_else(|| format!("no `{}`", m.timestamp))?;
-    let (ts, offset) = time(&ts).ok_or_else(|| {
-        format!("`{ts}` is not a time (ISO 8601, such as 2026-10-02T09:00:00Z, or Unix seconds)")
-    })?;
+    // A time that cannot be read goes as it is written, and the server
+    // refuses the line, as it does without `--format`. Left out here, the row
+    // would move every line after it: a file that 0.19.0 imported, which sent
+    // it, would come in other chunks, and its events be counted twice.
+    let (ts, offset) = time(&ts).unwrap_or((ts, true));
     let mut props = Map::new();
     let used: Vec<&str> = [
         Some(m.event.as_str()),
@@ -335,10 +337,10 @@ mod tests {
         assert!(convert("", "xml", &m).is_err());
     }
 
-    /// A time the server cannot read is stored as today: it is read here, or
-    /// the row is refused.
+    /// A time is read here, or its row goes as 0.19.0 sent it: the server
+    /// refuses it, and the other rows keep their place in the file.
     #[test]
-    fn times_are_read_or_refused() {
+    fn times_are_read_or_left_to_the_server() {
         let utc = "2024-11-23T08:20:00+00:00";
         for (raw, read, offset) in [
             // As it was written, whatever the form of RFC 3339.
@@ -375,13 +377,11 @@ mod tests {
                     a,u1,2024-11-23 08:20:00\n\
                     b,u1,23 Nov 2024\n";
         let c = convert(text, "csv", &Mapping::default()).unwrap();
-        assert_eq!((c.lines.len(), c.no_offset), (1, 1));
+        assert_eq!((c.lines.len(), c.no_offset), (2, 1));
         assert!(c.lines[0].contains(utc), "{}", c.lines[0]);
-        assert!(
-            c.errors[0].starts_with("row 3: `23 Nov 2024`"),
-            "{:?}",
-            c.errors
-        );
+        let sent: Value = serde_json::from_str(&c.lines[1]).unwrap();
+        assert_eq!(sent["timestamp"], "23 Nov 2024");
+        assert!(c.errors.is_empty(), "{:?}", c.errors);
     }
 
     /// The rows after a stray quote do not vanish into one cell.
