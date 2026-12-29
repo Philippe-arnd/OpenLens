@@ -261,6 +261,42 @@ fn components_are_production_then_monitored_environments() {
     }
 }
 
+/// Other alerts, however many, do not hide an outage.
+#[tokio::test]
+async fn an_outage_stays_on_the_page_whatever_else_fires() {
+    let (h, _) = TestHost::new();
+    let id = seeded(&h);
+    turn_on(&h, &id, "acme-status").await.unwrap();
+    let m = h.meta();
+    let now = chrono::Utc::now().timestamp();
+    m.start_incident(&id, "down", now - 3600, "HTTP 502")
+        .unwrap();
+    for k in 0..120 {
+        let rule = format!("rule:r{k}");
+        let i = m.start_incident(&id, &rule, now - 600, "slow").unwrap();
+        if k % 2 == 0 {
+            m.end_incident(i, now - 300).unwrap();
+        }
+    }
+    let v = public(&h, "acme-status").await.unwrap();
+    let web = |open: bool| {
+        v.incidents
+            .iter()
+            .filter(|i| i.component == "Web app" && i.ended_at.is_none() == open)
+            .count()
+    };
+    assert_eq!(v.components[0].state, "down");
+    assert_eq!((web(true), web(false)), (1, 1), "{:?}", v.incidents);
+    // Of every rule, the open ones come before those that are over.
+    for _ in 0..120 {
+        let i = m.start_incident(&id, "rule:new", now, "new").unwrap();
+        m.end_incident(i, now).unwrap();
+    }
+    let refs = m.incident_refs(&id, now - 86_400).unwrap();
+    assert!(refs.iter().any(|i| i.rule == "down"), "still open");
+    assert!(refs.is_sorted_by(|a, b| a.started_at >= b.started_at));
+}
+
 /// Components that cannot be checked are kept, not dropped by the next
 /// edit.
 #[tokio::test]

@@ -602,7 +602,7 @@ impl Public {
 /// The component an incident rule is about, and whether the rule takes it
 /// down (`down`, the probe) or only degrades it (`failing`, no longer
 /// raised: #1143). Missing traffic says nothing about a component (#1151,
-/// D-196).
+/// D-196). The store reads the same rules: `Meta::outage_refs`.
 fn incident_component(rule: &str) -> Option<(&str, &'static str)> {
     match split_incident_rule(rule) {
         Some((env, "down")) => Some((env, "down")),
@@ -771,7 +771,7 @@ pub fn public(
             .map(|c| c.name.clone())
     };
     let shown: HashSet<&str> = components.iter().map(|c| c.environment.as_str()).collect();
-    let refs = meta.incident_refs(project, since_90).map_err(storage)?;
+    let refs = meta.outage_refs(project, since_90).map_err(storage)?;
     let open: Vec<(&str, &'static str, i64)> = refs
         .iter()
         .filter(|i| i.ended_at.is_none())

@@ -172,6 +172,29 @@ fn one(c: &Connection, project: &str, id: i64) -> Result<Option<Announcement>> {
     }
 }
 
+/// Incidents by date, of `every` rule or of the outages only.
+fn refs(c: &Connection, project: &str, since: i64, every: bool) -> Result<Vec<IncidentRef>> {
+    let mut st = c.prepare(
+        "SELECT id, rule, started_at, ended_at, cause FROM (\
+           SELECT * FROM incidents WHERE project = ?1 AND (started_at >= ?2 OR ended_at IS NULL) \
+             AND (?3 OR rule IN ('down', 'failing') OR rule GLOB 'env:*:down') \
+           ORDER BY ended_at IS NOT NULL, started_at DESC LIMIT 100\
+         ) ORDER BY started_at DESC",
+    )?;
+    let rows = st
+        .query_map(params![project, since, every], |r| {
+            Ok(IncidentRef {
+                id: r.get(0)?,
+                rule: r.get(1)?,
+                started_at: r.get(2)?,
+                ended_at: r.get(3)?,
+                cause: r.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// The other pinned announcements of the project lose their pin.
 fn unpin_others(c: &Connection, project: &str, id: i64) -> Result<()> {
     c.execute(
@@ -371,26 +394,15 @@ impl Meta {
     }
 
     /// Incidents started since `since` or still open, newest first, with
-    /// their ids (at most 100).
+    /// their ids: at most 100, the open ones kept before the others.
     pub fn incident_refs(&self, project: &str, since: i64) -> Result<Vec<IncidentRef>> {
-        self.read(|c| {
-            let mut st = c.prepare(
-                "SELECT id, rule, started_at, ended_at, cause FROM incidents \
-                 WHERE project = ?1 AND (started_at >= ?2 OR ended_at IS NULL) ORDER BY started_at DESC LIMIT 100",
-            )?;
-            let rows = st
-                .query_map(params![project, since], |r| {
-                    Ok(IncidentRef {
-                        id: r.get(0)?,
-                        rule: r.get(1)?,
-                        started_at: r.get(2)?,
-                        ended_at: r.get(3)?,
-                        cause: r.get(4)?,
-                    })
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
-        })
+        self.read(|c| refs(c, project, since, true))
+    }
+
+    /// [`Self::incident_refs`] of what takes a component of the status page
+    /// down or degrades it: the other rules never push one out of the 100.
+    pub fn outage_refs(&self, project: &str, since: i64) -> Result<Vec<IncidentRef>> {
+        self.read(|c| refs(c, project, since, false))
     }
 
     /// One incident of the project, by id.
