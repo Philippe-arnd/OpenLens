@@ -22,6 +22,12 @@ fn done(i: usize) -> String {
     format!("{}-done", key(i))
 }
 
+/// The property that the success event of feature `i` requires.
+fn required(i: usize) -> String {
+    let prop = i % openlens_featuremap::MAX_REQUIRED;
+    format!("a-required-property-with-the-longest-name-{prop:02}")
+}
+
 /// A map of `n` features, each with all that a query may name: a former
 /// key, a success event, an area, the feature before it and a target, and
 /// as many declared events and required properties as a map holds.
@@ -38,10 +44,10 @@ fn map(n: usize) -> FeatureMap {
             yaml.push_str(&format!("    requires: [{}]\n", key(i - 1)));
         }
         if i < openlens_featuremap::MAX_EVENTS {
-            let prop = i % openlens_featuremap::MAX_REQUIRED;
             yaml.push_str(&format!(
-                "    events: [{{ name: {}, required: [a-required-property-with-the-longest-name-{prop:02}] }}]\n",
-                done(i)
+                "    events: [{{ name: {}, required: [{}] }}]\n",
+                done(i),
+                required(i)
             ));
         }
     }
@@ -134,7 +140,7 @@ async fn said(q: &QueryEngine, map: &FeatureMap, now: DateTime<Utc>) -> Value {
         "areas": areas.map(|a| (&a.area, a.users)).collect::<Vec<_>>(),
         "ladder": health.ladder.iter().find(|r| r.from == key(0)).unwrap().reached,
         "relations": crate::feature_relations(q, p, map, None, &f).await.unwrap(),
-        "tracked": (tracked.all, tracked.release, tracked.before, tracked.without),
+        "tracked": (tracked.all, tracked.release, tracked.before, tracked.without.get(&required(0))),
         "flags": board.flag_cohorts,
         "sessions": board.sessions,
         "task_times": board.detail.task_times,
@@ -161,14 +167,20 @@ async fn the_largest_map_says_of_two_features_what_a_small_one_says() {
     // Another engine: some numbers are kept once they are read.
     let (_dir, q) = engine(&events(now), openlens_query::Limits::default().max_rows);
     let small = said(&q, &map(2), now).await;
-    for (what, said) in small.as_object().unwrap() {
-        assert_eq!(&large[what], said, "{what}");
-    }
+    let differ: Vec<String> = small
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(what, said)| &large[*what] != *said)
+        .map(|(what, said)| format!("{what}: {}\nnot: {said}", large[what]))
+        .collect();
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
     // And they say something.
     assert_eq!(large["health"][0][2], 1, "{}", large["health"]);
     assert_eq!(large["areas"].as_array().unwrap().len(), 2);
     assert_eq!(large["ladder"], 1);
     assert_eq!(large["tracked"][0], 2, "{}", large["tracked"]);
+    assert_eq!(large["tracked"][3], 1, "{}", large["tracked"]);
     assert_eq!(large["flags"][0]["with"]["value"]["completed"], 2);
     assert_eq!(large["task_times"][0]["tasks"], 2);
     assert_eq!(large["reach"][0]["users"], 2);
