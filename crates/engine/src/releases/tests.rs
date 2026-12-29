@@ -9,6 +9,7 @@ fn days(rows: &[&[(&str, i64)]]) -> Vec<Daily> {
                 day: format!("2026-11-{:02}", i + 1),
                 release: (*r).to_owned(),
                 visitors: *n,
+                first: i as i64 * 86_400,
             })
         })
         .collect()

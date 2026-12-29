@@ -242,7 +242,8 @@ async fn a_past_range_reuses_its_kept_period_blocks() {
     w.flush().unwrap();
     let fresh = board(&q, "p", &range, None).await.unwrap();
     assert!(fresh.sessions.count > first.sessions.count);
-    let reused = openlens_engine::board_reusing(&q, "p", &range, None, Some(&kept))
+    let long = openlens_engine::Long::of(&q, "p", &range, None).await;
+    let reused = openlens_engine::board_reusing(&q, "p", &range, None, Some(&kept), &long)
         .await
         .unwrap();
     assert_eq!(reused.sessions.count, first.sessions.count, "kept");

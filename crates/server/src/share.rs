@@ -224,6 +224,7 @@ pub(crate) async fn view(
                 Ok(None) => return not_found(),
                 Err(_) => return unread(),
             };
+            let generation = state.boards.generation(&p.id);
             let Ok(map) = crate::read_map(&state, &p.id).await else {
                 return unread();
             };
@@ -278,7 +279,8 @@ pub(crate) async fn view(
             };
             let h = markup.into_string();
             if whole {
-                state.caches.share_pages.insert(key, h.clone());
+                let pages = &state.caches.share_pages;
+                crate::privacy::keep(&state, &p.id, generation, pages, key, h.clone());
             }
             (h, whole)
         }

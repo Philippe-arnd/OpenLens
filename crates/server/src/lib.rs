@@ -573,7 +573,7 @@ fn compact(state: &AppState) -> Result<(), String> {
             match openlens_storage::erase(&state.data_dir, &p.id, &ids) {
                 Ok(0) => {}
                 Ok(_) => {
-                    state.boards.forget(&p.id);
+                    privacy::erased(state, &p.id);
                     state.boards.closed().project_changed(&p.id);
                 }
                 Err(err) => tracing::warn!(project = %p.id, %err, "erasure re-apply failed"),

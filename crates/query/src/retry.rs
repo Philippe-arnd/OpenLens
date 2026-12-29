@@ -1,6 +1,6 @@
-//! A query that lost a segment runs once more (#459), and so do one that
-//! was reading a daily table made again meanwhile (D-271), and one that ran
-//! out of the shared pool beside other queries (D-071).
+//! A query that lost a file runs once more: a segment (#459), or a daily
+//! table made again meanwhile (D-271). So does one that ran out of the
+//! shared pool, when more of it can be had (D-071, D-267).
 //!
 //! Compaction, click trimming and erasure replace a day's files while
 //! queries run. A query that listed the day before the rewrite then opens a
@@ -14,14 +14,21 @@
 //! written while the query runs again: after a change of the feature map,
 //! hundreds are made one after the other, and it could lose another one.
 //!
-//! A board runs some forty queries, a dozen or more at a time, in one
-//! memory pool (D-033, D-051): each one's fair share of the pool shrinks
-//! with their number, so a query could run out of memory only because the
-//! others ran, fail the whole board, and leave nothing to cache: the next
-//! page computed the board again, and failed again as often. Such a query
-//! runs once more when the others are done (or after [`CALM`]), one such
-//! retry at a time. A query that ran out of memory alone is too big: it is
-//! not run again.
+//! A board runs some forty queries, several at a time, in one memory pool
+//! (D-033, D-051). A step of a query gets an equal share of the pool, which
+//! shrinks with the number of queries and of threads each one runs on. So a
+//! query could run out of memory for want of a share, not of a pool, fail
+//! the whole board, and leave nothing to cache: the next page computed the
+//! board again, and failed again as often. What it gets then ([`Second`]):
+//!
+//! - a query of the server's own runs again alone and on one thread, which
+//!   leaves it the whole pool (D-267);
+//! - a free-form one runs again when the others are done, or after
+//!   [`CALM`], one at a time (D-071). It may scan anything, so it never
+//!   makes the others wait.
+//!
+//! A query that ran out of memory with nothing more to get is too big: it
+//! is not run again.
 
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -89,6 +96,29 @@ async fn calm() {
     let _ = tokio::time::timeout(CALM, wait).await;
 }
 
+/// The second attempt at a query that ran out of memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Second {
+    /// Free-form (cold): as the first one, once the other queries are done.
+    AfterOthers,
+    /// Any other: alone and on one thread, the first one ran on `threads`.
+    Alone {
+        /// The threads of the first attempt.
+        threads: usize,
+    },
+}
+
+impl Second {
+    /// Whether it can get more memory than the first attempt had, which
+    /// ended beside other queries or not (`crowded`).
+    fn gets_more(self, crowded: bool) -> bool {
+        match self {
+            Self::AfterOthers => crowded,
+            Self::Alone { threads } => crowded || threads > 1,
+        }
+    }
+}
+
 /// Whether `e` says a listed Parquet file was gone when it was opened.
 pub(crate) fn segment_gone(e: &QueryError) -> bool {
     match e {
@@ -100,41 +130,52 @@ pub(crate) fn segment_gone(e: &QueryError) -> bool {
     }
 }
 
-/// Run `attempt`, and once more if a segment was gone, if it failed while a
-/// daily table was written (D-271), or if it ran out of memory while other
-/// queries ran (D-071).
-pub(crate) async fn once_more<T, F, Fut>(mut attempt: F) -> Result<T, QueryError>
+/// Run `attempt`, and again if a file was replaced meanwhile (D-271), or if
+/// it ran out of memory and can get more of it as `second` says: once for
+/// each reason. `attempt` is told whether to run alone.
+pub(crate) async fn once_more<T, F, Fut>(second: Second, mut attempt: F) -> Result<T, QueryError>
 where
-    F: FnMut() -> Fut,
+    F: FnMut(bool) -> Fut,
     Fut: Future<Output = Result<T, QueryError>>,
 {
     let written = WRITTEN.load(Ordering::SeqCst);
-    let first = {
-        let _running = Running::start();
-        let r = attempt().await;
-        // Others were running when it ended (itself still counted).
-        let crowded = RUNNING.load(Ordering::SeqCst) > 1;
-        (r, crowded)
-    };
-    match first {
-        (Err(e @ (QueryError::Rejected(_) | QueryError::Storage(_))), _) => {
-            // Taken once the table being written, if any, is there.
-            let _no_table = TABLES.read().await;
-            if !segment_gone(&e) && WRITTEN.load(Ordering::SeqCst) == written {
-                return Err(e);
+    let (mut replaced, mut starved, mut alone) = (false, false, false);
+    // Held until the end: by a query that lost a file, so that no daily
+    // table is written, and by a free-form one that ran out of memory.
+    let (mut _no_table, mut _turn) = (None, None);
+    loop {
+        let (r, crowded) = {
+            let _running = Running::start();
+            let r = attempt(alone).await;
+            // Others were running when it ended (itself still counted).
+            (r, RUNNING.load(Ordering::SeqCst) > 1)
+        };
+        match r {
+            Err(e @ (QueryError::Rejected(_) | QueryError::Storage(_))) if !replaced => {
+                // Taken once the table being written, if any, is there.
+                let no_table = TABLES.read().await;
+                if !segment_gone(&e) && WRITTEN.load(Ordering::SeqCst) == written {
+                    return Err(e);
+                }
+                tracing::debug!(%e, "a file was replaced during the query; running it again");
+                _no_table = Some(no_table);
+                replaced = true;
             }
-            tracing::debug!(%e, "a file was replaced during the query; running it again");
-            let _running = Running::start();
-            attempt().await
+            Err(QueryError::TooBig) if !starved && second.gets_more(crowded) => {
+                starved = true;
+                if second == Second::AfterOthers {
+                    tracing::info!(
+                        "a query ran out of memory beside others; running it again after them"
+                    );
+                    _turn = RETRY.acquire().await.ok();
+                    calm().await;
+                } else {
+                    tracing::info!("a query ran out of memory; running it again alone");
+                    alone = true;
+                }
+            }
+            r => return r,
         }
-        (Err(QueryError::TooBig), true) => {
-            tracing::info!("a query ran out of memory beside others; running it again after them");
-            let _turn = RETRY.acquire().await;
-            calm().await;
-            let _running = Running::start();
-            attempt().await
-        }
-        (other, _) => other,
     }
 }
 
@@ -153,7 +194,7 @@ mod tests {
     #[tokio::test]
     async fn a_lost_segment_runs_once_more_and_nothing_else_does() {
         let mut calls = 0;
-        let r = once_more(|| {
+        let r = once_more(Second::AfterOthers, |_| {
             calls += 1;
             let first = calls == 1;
             async move {
@@ -170,7 +211,7 @@ mod tests {
 
         // Other errors, and a second loss in a row, are returned as they are.
         let mut calls = 0;
-        let r: Result<i32, _> = once_more(|| {
+        let r: Result<i32, _> = once_more(Second::AfterOthers, |_| {
             calls += 1;
             async { Err(QueryError::Rejected("syntax error".into())) }
         })
@@ -178,7 +219,7 @@ mod tests {
         assert!(r.is_err());
         assert_eq!(calls, 1);
         let mut calls = 0;
-        let r: Result<i32, _> = once_more(|| {
+        let r: Result<i32, _> = once_more(Second::AfterOthers, |_| {
             calls += 1;
             async { Err(QueryError::Storage(GONE.into())) }
         })
@@ -189,7 +230,7 @@ mod tests {
 
         // A daily table written meanwhile (D-271), whatever the error says.
         let mut calls = 0;
-        let r = once_more(|| {
+        let r = once_more(Second::AfterOthers, |_| {
             calls += 1;
             let first = calls == 1;
             async move {
@@ -218,7 +259,7 @@ mod tests {
         // Another query, running until it is told to end. It says when it
         // runs: `RUNNING` is shared with the other tests of this binary, so
         // reading it could see their queries instead (#533).
-        let other = tokio::spawn(once_more(move || {
+        let other = tokio::spawn(once_more(Second::AfterOthers, move |_| {
             let e = ended.take();
             let g = go.take();
             async move {
@@ -234,7 +275,7 @@ mod tests {
         started.await.unwrap();
         let mut end = Some(end);
         let mut calls = 0;
-        let r = once_more(|| {
+        let r = once_more(Second::AfterOthers, |_| {
             calls += 1;
             let first = calls == 1;
             let end = end.take();
@@ -256,5 +297,65 @@ mod tests {
         assert_eq!(r.unwrap(), 2);
         assert_eq!(calls, 2, "run once more");
         assert_eq!(other.await.unwrap().unwrap(), 1);
+    }
+
+    /// D-267: a query of the server's own runs again alone, once.
+    #[tokio::test]
+    async fn out_of_memory_on_several_threads_runs_again_alone() {
+        let second = Second::Alone { threads: 4 };
+        let mut asked = Vec::new();
+        let r = once_more(second, |alone| {
+            asked.push(alone);
+            async move {
+                if alone {
+                    Ok(1)
+                } else {
+                    Err(QueryError::TooBig)
+                }
+            }
+        })
+        .await;
+        assert_eq!(r.unwrap(), 1);
+        assert_eq!(asked, [false, true]);
+
+        let mut asked = Vec::new();
+        let r: Result<i32, _> = once_more(second, |alone| {
+            asked.push(alone);
+            async { Err(QueryError::TooBig) }
+        })
+        .await;
+        assert!(matches!(r, Err(QueryError::TooBig)));
+        assert_eq!(asked, [false, true], "too big alone is too big");
+    }
+
+    /// A long query may lose a segment and run out of memory: each has its
+    /// second attempt, and neither gives the other one more.
+    #[tokio::test]
+    async fn a_lost_segment_and_no_memory_left_each_run_it_again_once() {
+        let mut asked = Vec::new();
+        let r: Result<i32, _> = once_more(Second::Alone { threads: 4 }, |alone| {
+            asked.push(alone);
+            let first = asked.len() == 1;
+            async move {
+                Err(if first {
+                    QueryError::Storage(GONE.into())
+                } else {
+                    QueryError::TooBig
+                })
+            }
+        })
+        .await;
+        assert!(matches!(r, Err(QueryError::TooBig)));
+        assert_eq!(asked, [false, false, true]);
+    }
+
+    /// What ran alone on one thread, or free-form with nothing beside it,
+    /// had all there is.
+    #[test]
+    fn a_second_attempt_that_gets_no_more_memory_is_not_made() {
+        for second in [Second::AfterOthers, Second::Alone { threads: 1 }] {
+            assert!(second.gets_more(true) && !second.gets_more(false));
+        }
+        assert!(Second::Alone { threads: 2 }.gets_more(false));
     }
 }

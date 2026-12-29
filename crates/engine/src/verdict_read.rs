@@ -355,9 +355,9 @@ pub async fn compare_release(
 /// period starts, not the 90 days: a new error group is then one not seen
 /// since then.
 ///
-/// The answer is kept for [`LATEST_FOR`] per data root, project,
-/// environment, map version, last closed day, releases, goals and the
-/// features each release touched (#748): the grouped queries over the
+/// The answer is kept for [`LATEST_FOR`] per project, environment, map
+/// version, last closed day, releases, goals and the features each release
+/// touched (#748), or until an erasure (D-266): the grouped queries over the
 /// release's days were paid again on every recompute of every board. A new
 /// release, a new day or a new map is another key.
 ///
@@ -370,15 +370,13 @@ pub async fn compare_latest(
     releases: &[Release],
     now: DateTime<Utc>,
 ) -> Result<Option<Report>> {
-    let key = latest_key(q, project, &scope, releases, now);
-    if let Some(kept) = key.as_deref().and_then(kept_latest) {
-        return Ok(kept);
-    }
-    let out = compare_latest_now(q, project, scope, releases, now).await?;
-    if let Some(key) = key {
-        keep_latest(key, &out);
-    }
-    Ok(out)
+    let Some(key) = latest_key(&scope, releases, now) else {
+        return Ok(None);
+    };
+    let read = Box::pin(compare_latest_now(q, project, scope, releases, now));
+    let kept = q.kept();
+    let r = kept.get(project, "latest release", key, |_| LATEST_FOR, read);
+    Ok(r.await?.value)
 }
 
 /// [`compare_latest`], computed: never the kept answer.
@@ -411,27 +409,11 @@ async fn compare_latest_now(
 /// How long the board's comparison is reused: a release going bad still
 /// shows within minutes (`releases.report` always reads now).
 const LATEST_FOR: std::time::Duration = std::time::Duration::from_secs(600);
-/// Comparisons kept at most (one per project and environment in practice;
-/// the oldest goes first).
-const LATEST_KEPT: usize = 256;
-
-type LatestCache = std::sync::Mutex<HashMap<String, (std::time::Instant, Option<Report>)>>;
-
-fn latest_cache() -> &'static LatestCache {
-    static CACHE: std::sync::OnceLock<LatestCache> = std::sync::OnceLock::new();
-    CACHE.get_or_init(LatestCache::default)
-}
 
 /// What [`compare_latest`]'s answer depends on besides the data of the day:
 /// none when the environment has no release with traffic (nothing is read
 /// then).
-fn latest_key(
-    q: &QueryEngine,
-    project: &str,
-    scope: &Scope<'_>,
-    releases: &[Release],
-    now: DateTime<Utc>,
-) -> Option<String> {
+fn latest_key(scope: &Scope<'_>, releases: &[Release], now: DateTime<Utc>) -> Option<String> {
     use std::hash::{Hash, Hasher};
     let ours = ordered(releases, scope.environment, scope.tz);
     let newest = ours.last()?.1;
@@ -442,8 +424,7 @@ fn latest_key(
         (&r.release, &r.first_seen, scope.touched.get(&r.release)).hash(&mut h);
     }
     Some(format!(
-        "{}\u{0}{project}\u{0}{}\u{0}{:?}\u{0}{}\u{0}{:?}\u{0}{:x}\u{0}{:?}",
-        q.root().display(),
+        "{:?} {:?} {} {:?} {:x} {:?}",
         scope.environment,
         scope.map.map(|(_, v)| v),
         openlens_query::last_closed(now),
@@ -451,30 +432,6 @@ fn latest_key(
         h.finish(),
         scope.goals,
     ))
-}
-
-/// The comparison kept for `key`, when recent enough. A poisoned lock
-/// reads as nothing kept: it is computed again.
-fn kept_latest(key: &str) -> Option<Option<Report>> {
-    let cache = latest_cache().lock().ok()?;
-    let (at, r) = cache.get(key)?;
-    (at.elapsed() < LATEST_FOR).then(|| r.clone())
-}
-
-fn keep_latest(key: String, r: &Option<Report>) {
-    let Ok(mut cache) = latest_cache().lock() else {
-        return;
-    };
-    cache.retain(|_, (at, _)| at.elapsed() < LATEST_FOR);
-    if cache.len() >= LATEST_KEPT
-        && let Some(oldest) = cache
-            .iter()
-            .min_by_key(|(_, (at, _))| *at)
-            .map(|(k, _)| k.clone())
-    {
-        cache.remove(&oldest);
-    }
-    cache.insert(key, (std::time::Instant::now(), r.clone()));
 }
 
 /// The releases of `environment` with traffic in `releases`, oldest first

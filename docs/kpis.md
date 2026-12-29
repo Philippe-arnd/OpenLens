@@ -4,7 +4,7 @@ OpenLens computes these metrics with no setup. The definitions here are the cont
 
 **Splits.** Every KPI splits by role, environment and release (D-012), account, plan, page and feature. Production is the default.
 
-**Periods.** The board reads the last 7 × 24 hours against the 7 × 24 hours before (D-161), and marks the releases of the period on the daily curve. The period picker reads one release (from its first event to the next release that took over) or a date range instead (D-060). DAU, WAU, MAU and known users keep their own windows. Alerts, goals, the digest, Ask and shared boards read fixed 7-, 14- and 30-day windows.
+**Periods.** The board reads the last 7 × 24 hours against the 7 × 24 hours before (D-161), and marks the releases of the period on the daily curve. The period picker reads one release (from its first event to the next release that took over) or a date range instead (D-060). DAU, WAU, MAU and known users keep their own windows. Alerts, goals, the digest, Ask and shared boards read fixed 7-, 14- and 30-day windows. On a large app, the numbers that take long to count (MAU, known users, visitors, revenue, active accounts) can be up to an hour older than the others, and the page then gives their time (D-266).
 
 ## Roles: defined, matched, tracked
 

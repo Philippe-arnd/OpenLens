@@ -1,12 +1,16 @@
 //! What a board reads of the days that are over (#1205): their daily
 //! tables, never their events, but for the queries named in [`ALLOWED`]
-//! for its home page, and in [`ALLOWED_ON_DEMAND`] for its other parts.
+//! for its home page, and in [`ALLOWED_ON_DEMAND`] for its other parts. The
+//! filter bar of the other pages and People › Retention read none (D-267).
 //!
 //! It is what makes a board cost the same at 7 and at 90 days, and no time
 //! measured on a shared runner would show that it stopped being true.
 
 use chrono::NaiveDate;
-use openlens_engine::{Window, board_detail, board_reusing, rollups::day_features};
+use openlens_engine::{
+    Long, Window, board_detail, board_reusing, churn, filter_options, retention_cohorts, rhythm,
+    rollups::day_features, use_shape,
+};
 use openlens_featuremap::FeatureMap;
 use openlens_query::{QueryReads, Reads};
 use openlens_storage::rollup;
@@ -20,10 +24,6 @@ use super::*;
 ///
 /// Reads of a few named events are not concerned (`openlens_query::Reads`).
 const ALLOWED: &[(&str, &str)] = &[
-    (
-        "count(DISTINCT distinct_id) AS everyone",
-        "release states outside UTC: until they read `person_day` (#1207)",
-    ),
     (
         "SELECT DISTINCT distinct_id FROM raw_events",
         "linked visits: held to the ids of `person_aliases`, sessions or not",
@@ -51,7 +51,7 @@ const ALLOWED: &[(&str, &str)] = &[
 /// The same for the parts of a board that its home page does not show
 /// (#1198), computed when something asks for the whole board.
 const ALLOWED_ON_DEMAND: &[(&str, &str)] = &[(
-    "near AS (SELECT x.* FROM events x",
+    "near AS (SELECT x.* FROM half JOIN",
     "task times: the events of the half hour before a success, in no daily table",
 )];
 
@@ -206,7 +206,8 @@ async fn a_board_reads_closed_days_from_the_daily_tables() {
             ..Filters::default()
         };
         let m = Some((&map, 1));
-        let b = board_reusing(&q, "p", &f, m, None).await.unwrap();
+        let long = Long::of(&q, "p", &f, Some(1)).await;
+        let b = board_reusing(&q, "p", &f, m, None, &long).await.unwrap();
         home.extend(reads.take());
         board_detail(&q, "p", &f, m, &b).await.unwrap();
         parts.extend(reads.take());
@@ -221,4 +222,58 @@ async fn a_board_reads_closed_days_from_the_daily_tables() {
     assert!(!parts.is_empty() && twice.is_empty(), "{twice:#?}");
     check("the home page", home, ALLOWED);
     check("the parts on demand", parts, ALLOWED_ON_DEMAND);
+}
+
+/// The filter bar is on most pages (#329), and People › Retention covers
+/// 90 days (#619): on a large app, neither can read them event by event.
+#[tokio::test]
+async fn the_filter_bar_and_the_retention_page_read_closed_days_from_the_daily_tables() {
+    let dir = seed();
+    let map = map();
+    roll_up(dir.path(), &map).await;
+    let reads = Reads::default();
+    let q = QueryEngine::new(dir.path(), Limits::default()).noting(&reads);
+    let of = |role: Option<&str>| Filters {
+        role: role.map(Into::into),
+        tz: "Europe/Paris".into(),
+        ..Filters::default()
+    };
+
+    // The map has changed since these days were rolled up: the one in force
+    // names the role.
+    let renamed = parse(
+        "roles:\n  - key: staff\n    match: [member]\n\
+         features:\n  - key: write\n    name: Write\n    entry: { routes: ['/write'] }\n",
+    )
+    .map
+    .unwrap();
+    for role in [None, Some("staff")] {
+        let bar = filter_options(&q, "p", &of(role), Some(&renamed))
+            .await
+            .unwrap();
+        let roles: Vec<_> = bar
+            .roles
+            .iter()
+            .map(|r| (r.role.as_deref(), r.users))
+            .collect();
+        assert_eq!(roles, [(Some("staff"), 2)]);
+        assert_eq!(bar.newest_releases.len(), 1, "{role:?}");
+    }
+    check("the filter bar", reads.take(), &[]);
+
+    let m = Some((&map, 1));
+    for role in [None, Some("member")] {
+        let f = of(role);
+        let cohorts = retention_cohorts(&q, "p", &f, m).await.unwrap();
+        let stay = churn::stay(&q, "p", Some(&map), &f).await.unwrap();
+        let rhythm = rhythm::read(&q, "p", m, &f, true).await.unwrap();
+        let ask = use_shape::Ask {
+            groups: true,
+            ..use_shape::Ask::default()
+        };
+        let shape = use_shape::read(&q, "p", m, &f, ask).await.unwrap();
+        assert!(!cohorts.is_empty() && shape.is_some());
+        assert_eq!((stay.users, rhythm.app.used_by), (2, 2), "{role:?}");
+    }
+    check("the Retention page", reads.take(), &[]);
 }

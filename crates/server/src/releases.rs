@@ -101,7 +101,7 @@ async fn render(
     };
     match List::run(state, &caller, input).await {
         Ok(r) => {
-            let delivery = with_releases(state, &caller, delivery, &r).await.ok();
+            let delivery = with_releases(state, delivery, &r).await.ok();
             let info = openlens_ui::ProjectInfo {
                 id: &p.id,
                 name: &p.name,

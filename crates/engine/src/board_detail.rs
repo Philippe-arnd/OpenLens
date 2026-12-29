@@ -159,7 +159,6 @@ pub async fn board_detail(
          WHERE role IS NOT NULL AND feature IS NOT NULL AND {USER} GROUP BY role, feature",
         people.rows_in(&any_role, period)?
     );
-    let releases_sql = sessions.releases_sql(f)?;
     let successes = successes(m);
     let funnel_defs: Vec<(String, Vec<String>)> = m
         .map(|m| {
@@ -201,7 +200,7 @@ pub async fn board_detail(
         // Who converts (#1149): nothing without plans in the map.
         crate::plans::converted(q, project, f, m, &rows.people90, conversion),
         async { Ok::<_, EngineError>(q.sql(project, &role_features_sql).await?.rows) },
-        async { Ok::<_, EngineError>(q.sql(project, &releases_sql).await?.rows) },
+        sessions.releases(q, project, f),
         vitals_why(q, project, &src, f, &home.vitals),
     )?;
     // Every comparison made, for `insights` (#1149).
@@ -228,7 +227,7 @@ pub async fn board_detail(
 }
 
 /// The canonical role of a raw `role`: the map's lookup, or `role`.
-fn role_of(m: Option<&FeatureMap>) -> String {
+pub(crate) fn role_of(m: Option<&FeatureMap>) -> String {
     m.map_or_else(|| "role".to_owned(), |m| lookups(m).0)
 }
 

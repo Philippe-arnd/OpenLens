@@ -26,8 +26,9 @@
 //!   data, until a day it read is written ([`crate::closed_days`], #516);
 //! - a board that failed is not kept, and the failure is logged (D-071):
 //!   an intermittent failure (a query out of memory beside the others)
-//!   looked like a cache that never served the second request. A board
-//!   that failed for memory is first computed once more, alone (D-074).
+//!   looked like a cache that never served the second request. Its queries
+//!   have two minutes each, and one that runs out of memory runs again
+//!   alone before the board fails (D-267);
 //! - the default board page of each project (production, the last 7 days,
 //!   no role or release) is computed ahead in the background
 //!   ([`prewarm`], D-072): after startup, and after new data while its
@@ -36,6 +37,9 @@
 //!   waits there before it is tried again ([`Failure`]). The background
 //!   jobs ask for boards too, and do not count
 //!   ([`BoardCache::for_jobs`], D-264).
+//! - the numbers that take long to count are kept for longer than their
+//!   board, in proportion to what they cost, and the board says when they
+//!   were counted ([`openlens_engine::Long`], D-266);
 //! - how long each key took to compute last is kept ([`ready`], D-073),
 //!   so a cold board page can say how long it will wait;
 //! - what the board page does not show is computed when the whole board is
@@ -282,9 +286,9 @@ impl BoardCache {
             .map_or(0, |m| m.get(project).map_or(0, |g| g.now))
     }
 
-    /// Whether a board computed at `generation` is from before the last
+    /// Whether what was computed at `generation` is from before the last
     /// erasure of `project`.
-    fn erased_since(&self, project: &str, generation: u64) -> bool {
+    pub(crate) fn erased_since(&self, project: &str, generation: u64) -> bool {
         self.inner
             .generations
             .lock()
@@ -317,7 +321,10 @@ impl BoardCache {
     }
 
     fn get(&self, key: &Key) -> Option<Entry> {
-        self.inner.entries.lock().ok()?.get(key).cloned()
+        let e = self.inner.entries.lock().ok()?.get(key).cloned()?;
+        // One from before an erasure is not served, even while
+        // [`Self::forget`] is still removing it.
+        (!self.erased_since(&key.0, e.generation)).then_some(e)
     }
 
     fn put(&self, key: Key, entry: Entry) {
@@ -605,6 +612,11 @@ pub(crate) async fn with_revenue(
 async fn served(state: &AppState, project: &str, f: &Filters, e: &Entry) -> Board {
     let mut b = (*e.board).clone();
     b.computed_at = e.behind_since(state.boards.generation(project));
+    let old = |at: &chrono::DateTime<chrono::Utc>| {
+        let age = chrono::Utc::now().signed_duration_since(*at);
+        age.to_std().is_ok_and(|age| age >= LIVE)
+    };
+    b.long_computed_at = b.long_computed_at.filter(old);
     crate::environments::offer(state, project, &mut b, &f.environment).await;
     // The finding on the newest release (#1145), as it stands now: it may
     // be newer than the kept board.
@@ -665,6 +677,12 @@ async fn compute(
 ) -> openlens_engine::Result<Entry> {
     let cache = &state.boards;
     let _quiet = cache.inner.quiet.read().await;
+    // Computed once and kept for everyone, so its queries may take longer
+    // than those of a page (D-267).
+    let state = &AppState {
+        query: state.query.patient(),
+        ..state.clone()
+    };
     // A date range before today: its period blocks may be kept (#516).
     let closed = f.window.closed_utc_days(&f.tz, chrono::Utc::now());
     let kept = closed.and_then(|days| cache.inner.closed.get(&key, days));
@@ -691,6 +709,7 @@ async fn compute(
         )
         .await
     };
+    let long = openlens_engine::Long::of(&state.query, project, f, map.map(|(_, v)| v)).await;
     // The newest release compared, for the status strip and the lead (#614,
     // #615): read with the board, so the page reads it from the cache too.
     // The app's status too, for its last event: read on every page, it cost
@@ -702,9 +721,13 @@ async fn compute(
             project,
             f,
             map,
-            kept.as_deref()
+            kept.as_deref(),
+            &long,
         )),
-        openlens_engine::revenue(&state.query, project, map.map(|(m, _)| m), f),
+        long.read(
+            "revenue",
+            openlens_engine::revenue(&state.query, project, map.map(|(m, _)| m), f),
+        ),
         Box::pin(openlens_engine::commands::releases::latest(
             state,
             project,
@@ -715,7 +738,8 @@ async fn compute(
             if !page {
                 return None;
             }
-            openlens_engine::commands::accounts::tile(state, project, &f.environment)
+            let tile = openlens_engine::commands::accounts::tile(state, project, &f.environment);
+            long.read("accounts", tile)
                 .await
                 .inspect_err(|err| tracing::warn!(project, %err, "accounts not read"))
                 .ok()
@@ -729,26 +753,6 @@ async fn compute(
         tracing::warn!(project, %err, "revenue not computed");
         err.to_string()
     });
-    // A query that still ran out of memory (alone, or again after the
-    // others, D-071) fails the board: it is computed once more, alone,
-    // once every other board is done and before any new one starts
-    // (D-074).
-    let board = match board {
-        Err(err) if out_of_memory(&err) => {
-            tracing::info!(project, %err, "board ran out of memory; computing it again alone");
-            drop(_quiet);
-            let _alone = cache.exclusive().await;
-            Box::pin(openlens_engine::board_reusing(
-                &state.query,
-                project,
-                f,
-                map,
-                kept.as_deref(),
-            ))
-            .await
-        }
-        other => other,
-    };
     if kept.is_none()
         && let (Some(days), Ok(b)) = (closed, &board)
     {
@@ -772,6 +776,7 @@ async fn compute(
     }
     board.frictions = frictions.map(|fr| fr.groups);
     board.accounts = accounts;
+    board.long_computed_at = long.oldest();
     board.alerts = Some(status);
     // The week's feedback per feature for the findings (#718), read only
     // when a map names features. Kept with the board, as the
@@ -838,19 +843,6 @@ fn derive_frictions(state: &AppState, project: &str, f: &Filters) {
             d.remove(&key);
         }
     });
-}
-
-/// Whether a board failed because a query needed more memory than the
-/// pool gave it (D-074).
-fn out_of_memory(err: &openlens_engine::EngineError) -> bool {
-    match err {
-        openlens_engine::EngineError::Query(openlens_query::QueryError::TooBig) => true,
-        // Should `friendly` have missed it, DataFusion's own words.
-        openlens_engine::EngineError::Query(
-            openlens_query::QueryError::Rejected(m) | openlens_query::QueryError::Storage(m),
-        ) => m.contains("Resources exhausted"),
-        _ => false,
-    }
 }
 
 /// Recompute a stale result in the background once it has rested for

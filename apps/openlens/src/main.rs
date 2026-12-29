@@ -336,7 +336,8 @@ fn build_state() -> Result<openlens_server::AppState, String> {
     let meta = Arc::new(meta);
     // Identity is read from the metadata store, kept at ingestion (#450).
     let query = openlens_query::QueryEngine::new(&data_dir, openlens_query::Limits::from_host())
-        .with_identity(openlens_server::identity::source(meta.clone()));
+        .with_identity(openlens_server::identity::source(meta.clone()))
+        .keeping_long();
     Ok(openlens_server::AppState {
         meta,
         writer: Arc::new(Mutex::new(writer)),

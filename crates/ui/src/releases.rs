@@ -328,6 +328,7 @@ mod tests {
             armed: Vec::new(),
             latest: None,
             read_from: Some("2026-11-02".into()),
+            daily: Default::default(),
         };
         let hook = HookView {
             admin: true,
@@ -401,6 +402,7 @@ mod tests {
             armed: Vec::new(),
             latest: None,
             read_from: Some("2026-11-02".into()),
+            daily: Default::default(),
         };
         let hook = HookView {
             admin: false,
@@ -492,6 +494,7 @@ mod tests {
                 notes: Default::default(),
                 armed: Vec::new(),
                 read_from: None,
+                daily: Default::default(),
                 latest: Some(LatestCompared {
                     release: "v2".into(),
                     environment: "production".into(),

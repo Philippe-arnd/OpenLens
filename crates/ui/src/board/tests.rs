@@ -198,6 +198,28 @@ fn a_board_behind_its_data_says_when_it_was_computed() {
     assert!(line("Europe/Paris").contains(">14:05<"));
 }
 
+/// D-266: a board says when the long numbers it shows were counted, and
+/// which ones they are. It says nothing when it shows none.
+#[test]
+fn a_board_dates_the_long_numbers_that_it_shows() {
+    let mut b = full();
+    let at = chrono::DateTime::parse_from_rfc3339("2026-12-28T13:05:00Z").unwrap();
+    b.long_computed_at = Some(at.with_timezone(&chrono::Utc));
+    assert!(!page(&b).contains("Numbers from"));
+    b.users.known = 40;
+    b.accounts = Some(openlens_engine::board_focus::AccountsTile::default());
+    let html = page(&b);
+    let line = between(&html, "Numbers from", "</p>");
+    assert!(line.contains(">13:05<"), "{line}");
+    assert!(
+        line.contains(" for known users, active accounts."),
+        "{line}"
+    );
+    // Without a window, its active users are those of the last 30 days.
+    b.window = None;
+    assert!(page(&b).contains(" for active users, known users,"));
+}
+
 #[test]
 fn the_page_head_says_the_window_once() {
     let html = page(&full());

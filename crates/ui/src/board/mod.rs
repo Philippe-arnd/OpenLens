@@ -89,6 +89,10 @@ pub fn board(
                         }
                         (crate::cost::unavailable_note(&b.unavailable_days))
                         @if let Some(at) = b.computed_at { (computed_line(at, &f.tz)) }
+                        @let which = long_numbers(b, revenue.is_some());
+                        @if let Some(at) = b.long_computed_at.filter(|_| !which.is_empty()) {
+                            (long_line(at, &which, &f.tz))
+                        }
                     }
                     @if !shared() {
                         div.actions {
@@ -135,14 +139,42 @@ pub fn board(
 /// When the numbers were computed, in the reader's zone `tz`, for a board
 /// that is behind its data (D-264).
 fn computed_line(at: chrono::DateTime<chrono::Utc>, tz: &str) -> Markup {
-    let tz: chrono_tz::Tz = tz.parse().unwrap_or(chrono_tz::UTC);
-    let clock = at.with_timezone(&tz).format("%H:%M");
+    html! {
+        p.muted.small { "Numbers from " (clock(at, tz)) ". Newer events are added in the background." }
+    }
+}
+
+/// When the long numbers of a page were counted, in the reader's zone `tz`,
+/// when that was before the others (D-266): those named in `which`, or all
+/// the page shows.
+pub(crate) fn long_line(at: chrono::DateTime<chrono::Utc>, which: &[&str], tz: &str) -> Markup {
     html! {
         p.muted.small {
-            "Numbers from " time datetime=(at.to_rfc3339()) { (clock) }
-            ". Newer events are added in the background."
+            "Numbers from " (clock(at, tz))
+            @if !which.is_empty() { " for " (which.join(", ")) }
+            ". Newer events are added within the hour."
         }
     }
+}
+
+fn clock(at: chrono::DateTime<chrono::Utc>, tz: &str) -> Markup {
+    let tz: chrono_tz::Tz = tz.parse().unwrap_or(chrono_tz::UTC);
+    html! { time datetime=(at.to_rfc3339()) { (at.with_timezone(&tz).format("%H:%M")) } }
+}
+
+/// The long numbers this board shows, by the names it gives them. Its
+/// active users are one without a window: those of the last 30 days.
+fn long_numbers(b: &Board, revenue: bool) -> Vec<&'static str> {
+    [
+        ("active users", b.window.is_none()),
+        ("known users", b.users.known > 0),
+        ("visitors", b.visitors.is_some()),
+        ("active accounts", b.accounts.is_some()),
+        ("revenue", revenue),
+    ]
+    .into_iter()
+    .filter_map(|(name, shown)| shown.then_some(name))
+    .collect()
 }
 
 /// What a period block covers, in a sentence: the window's label
