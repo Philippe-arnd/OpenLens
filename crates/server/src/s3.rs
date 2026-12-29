@@ -19,6 +19,7 @@ use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 
 mod copy;
+mod lifecycle;
 pub(crate) use copy::{
     MARK, SENT, TO, day_files, destination, holds, listing, mark, name_of, names_in, objects,
     sent_names, sync, write_sent,
@@ -389,17 +390,29 @@ fn ok(r: (u16, Vec<u8>), what: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The shortest enabled expiration among the bucket's lifecycle rules, in
-/// days (#417): `None` when the bucket has no lifecycle rule. Every rule
-/// counts, whatever its prefix filter (the safe reading).
-pub(crate) fn min_expiration_days(cfg: &Config) -> Result<Option<u32>, String> {
+/// After how many days the bucket's lifecycle rules take an object out of
+/// reach; `None` when no enabled rule does.
+#[derive(Debug, Default)]
+pub(crate) struct Lifecycle {
+    /// The shortest expiration (#417). Every rule counts, whatever its prefix
+    /// filter (the safe reading).
+    pub expires: Option<u32>,
+    /// The shortest move of the events to an archive (D-348).
+    pub archives: Option<u32>,
+}
+
+/// Read the [`Lifecycle`] of the bucket.
+pub(crate) fn lifecycle_days(cfg: &Config) -> Result<Lifecycle, String> {
     let (status, body) = request(cfg, "GET", "", &[("lifecycle", "")], &[])?;
     let text = String::from_utf8_lossy(&body).into_owned();
     if status == 404 && text.contains("NoSuchLifecycleConfiguration") {
-        return Ok(None);
+        return Ok(Lifecycle::default());
     }
     ok((status, body), "lifecycle rules")?;
-    Ok(parse_min_expiration(&text))
+    Ok(Lifecycle {
+        expires: parse_min_expiration(&text),
+        archives: lifecycle::parse_min_archive(&text, &format!("{}events/", cfg.prefix)),
+    })
 }
 
 /// Read `GetBucketLifecycleConfiguration`: the smallest `<Expiration>

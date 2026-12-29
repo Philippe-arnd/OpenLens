@@ -902,7 +902,7 @@ pub fn storage(v: &StorageView) -> Markup {
                     open: false,
                 },
                 fields: html! {
-                    p.small { "When on, event days older than 120 days leave the disk once S3 holds every file of them, checked. S3 then becomes their " strong { "only" } " copy (D-031). OpenLens first reads the bucket's lifecycle rules and moves nothing if one expires objects in under 400 days, or if they cannot be read." }
+                    p.small { "When on, event days older than 120 days leave the disk once S3 holds every file of them, checked. S3 then becomes their " strong { "only" } " copy (D-031). OpenLens first reads the bucket's lifecycle rules and moves nothing if one expires objects or moves the events to Glacier or Deep Archive in under 400 days, or if they cannot be read." }
                     label.switch {
                         input type="checkbox" role="switch" name="on" checked[v.cold_on];
                         span { b { "Move days older than 120 days to S3 and remove them from the disk" } small { "S3 becomes their only copy." } }
