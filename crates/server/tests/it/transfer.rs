@@ -165,10 +165,8 @@ async fn a_line_from_the_future_is_refused() {
             .all(|r| r["reason"].as_str().unwrap().contains("future")),
         "{v}"
     );
-    assert_eq!(
-        (&v["accepted_events"], &v["persons"]),
-        (&1.into(), &0.into())
-    );
+    assert_eq!(v["accepted_events"], 1, "{v}");
+    assert_eq!(v["persons"], 0, "{v}");
     assert_eq!(count(&h, "default").await, 1);
     assert!(h.state.meta.person("default", "u2").unwrap().is_none());
 }
