@@ -124,19 +124,32 @@ pub(crate) fn forget_blocking(
         .lock()
         .map_err(|_| "maintenance lock poisoned")?;
     crate::flush_now(state)?;
-    let events =
-        openlens_storage::erase(&state.data_dir, project, &ids).map_err(|e| e.to_string())?;
-    let mut replays = 0;
-    for id in &ids {
-        replays +=
-            openlens_replay::erase(&state.data_dir, project, id).map_err(|e| e.to_string())?;
-    }
+    let done = erase_files(state, project, &ids);
+    // Also when it stopped half-way: a part of their events is gone, and
+    // what was computed before still counts them.
     erased(state, project);
-    state.boards.closed().project_changed(project);
     crate::feedback_themes::forgotten(state, project);
     // Out of every follow-up question's cohort at once (#1131).
     crate::cohorts::forgotten(state, project, &ids);
+    let (events, replays) = done?;
     Ok((ids.len(), events, replays))
+}
+
+/// The events and the recordings of `ids` removed from the files: how many
+/// of each. The caller holds the maintenance lock.
+fn erase_files(
+    state: &AppState,
+    project: &str,
+    ids: &HashSet<String>,
+) -> Result<(usize, usize), String> {
+    let events =
+        openlens_storage::erase(&state.data_dir, project, ids).map_err(|e| e.to_string())?;
+    let mut replays = 0;
+    for id in ids {
+        replays +=
+            openlens_replay::erase(&state.data_dir, project, id).map_err(|e| e.to_string())?;
+    }
+    Ok((events, replays))
 }
 
 /// Events of `project` were erased, or moved to another environment: nothing
@@ -144,6 +157,7 @@ pub(crate) fn forget_blocking(
 pub(crate) fn erased(state: &AppState, project: &str) {
     // In this order: a board that starts once the project is marked finds no
     // number from before, and nor does what is made of that board ([`keep`]).
+    state.boards.closed().project_changed(project);
     state.query.kept().forget(project);
     state.boards.forget(project);
     let c = &state.caches;
