@@ -29,14 +29,14 @@ fn view(id: &str) -> serde_json::Value {
     serde_json::json!({"event": "$pageview", "distinct_id": id, "session_id": "$cookieless", "properties": {"$pathname": "/"}})
 }
 
-/// The different values of `column` in the stored events.
+/// The different values of `column` in the stored events that have one.
 async fn stored(h: &Harness, column: &str) -> BTreeSet<String> {
     openlens_server::flush_now(&h.state).unwrap();
     let sql = format!("SELECT DISTINCT {column} AS v FROM raw_events");
     let r = h.state.query.sql("default", &sql).await.unwrap();
     r.rows
         .iter()
-        .filter_map(|x| x["v"].as_str().map(str::to_owned))
+        .filter_map(|x| x.get("v")?.as_str().map(str::to_owned))
         .collect()
 }
 
