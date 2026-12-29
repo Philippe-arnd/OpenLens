@@ -8,6 +8,7 @@ use openlens_event::Event;
 use openlens_query::{Limits, QueryEngine};
 use openlens_storage::{FlushPolicy, Writer};
 
+mod compacted;
 mod person_day;
 mod reads;
 mod replaced;

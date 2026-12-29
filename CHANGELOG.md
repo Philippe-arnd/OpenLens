@@ -528,6 +528,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The portfolio no longer reads ~0 right after a deploy** (#953, D-149): its reach, value, quality and speed now cover the last 7 days (rolling, like the digest), not the board's *since the latest release* window, and the page and the `portfolio` tool say so. With fewer than 5 sessions in those 7 days, value and quality show a dash with *not enough data* (null with `not_enough_data` in the API and MCP) instead of 0.
 - On a phone, event names in the Events, Live, person and Errors tables no longer break letter by letter, and page paths keep a readable width (#871).
 - Footer links are underlined, so the *Security update available* notice (red) stays distinguishable from the footer text in the dark theme (WCAG 2.2 AA, axe `link-in-text-block`) (#957).
+- **A day that is being compacted counts its events once** (#1227, D-305). A query that started at that moment could count them twice, and so did every query after a crash at that moment, until the next compaction. What a crash cuts short is now finished at the start of the server.
+- **A page no longer fails while someone is erased from many days.** The erasure and the queries that lost a file to it take turns.
+- **Erasing someone from one project no longer delays the daily tables of the others** by ten minutes.
 
 ### Security
 - **Ask's SQL without person-level detail checks every part of a query** (D-292): people and sessions can only be counted, functions give numbers or times, and a `FILTER` that keeps 1 to 4 people leaves its row out. An error no longer quotes the value of a row.

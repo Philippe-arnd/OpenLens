@@ -6,12 +6,14 @@
 //! list, then joined into one: the whole day was in memory twice.
 
 use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use arrow::array::RecordBatch;
 use parquet::arrow::ArrowWriter;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
+use crate::replaced::{replace, settle};
+use crate::rollup::changing;
 use crate::{Result, event_schema, sync_dir, typed, writer_props};
 
 /// Rewrite each Parquet file of the day directory `date` through `f`, which
@@ -23,12 +25,8 @@ pub(crate) fn rewrite_day(
     date: &Path,
     f: &mut impl FnMut(&RecordBatch) -> Result<(RecordBatch, usize)>,
 ) -> Result<usize> {
-    let files: Vec<PathBuf> = fs::read_dir(date)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "parquet"))
-        .collect();
     let mut total = 0;
-    for file in files {
+    for file in settle(date)? {
         total += rewrite_file(date, &file, f)?;
     }
     Ok(total)
@@ -55,7 +53,7 @@ fn rewrite_file(
     }
     if left == 0 {
         fs::remove_file(&tmp)?;
-        fs::remove_file(file)?;
+        changing(|| fs::remove_file(file))?;
         sync_dir(dir)?;
         return Ok(changed);
     }
@@ -107,28 +105,4 @@ fn open(file: &Path) -> Result<ParquetRecordBatchReaderBuilder<File>> {
 /// them (#449).
 fn write(w: &mut ArrowWriter<File>, batch: &RecordBatch) -> Result<()> {
     Ok(w.write(&typed::conform(batch)?)?)
-}
-
-/// Put `tmp`, finished and synced, in place as `dst`, then remove the files
-/// `old` that it replaces. The new file is durable before an old one goes,
-/// so a crash loses nothing:
-/// - before the rename, the old files are the day. Readers, compaction and
-///   backups pass over a name in `.tmp`;
-/// - between the rename and the last removal, both hold the rows. The next
-///   compaction of the day keeps one of each.
-///
-/// `dst` must be a new name: backups and the copy on S3 know a day's files
-/// by their names, so a name never changes its content.
-pub(crate) fn replace<P: AsRef<Path>>(
-    dir: &Path,
-    tmp: &Path,
-    dst: &Path,
-    old: impl IntoIterator<Item = P>,
-) -> Result<()> {
-    fs::rename(tmp, dst)?;
-    sync_dir(dir)?;
-    for f in old {
-        fs::remove_file(f)?;
-    }
-    sync_dir(dir)
 }

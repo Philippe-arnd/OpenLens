@@ -14,16 +14,14 @@ pub(crate) const MARK: &str = ".s3-uploaded";
 /// what the disk holds, and not data that only S3 has.
 pub(crate) const SENT: &str = ".s3-sent";
 
-/// The Parquet files of a local day, sorted. A folder that cannot be read
-/// whole is an error: a missing name here deletes an object there.
+/// The Parquet files of a local day, sorted, without those that a new one is
+/// replacing. A folder that cannot be read whole is an error: a missing name
+/// here deletes an object there.
 pub(crate) fn day_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut files = Vec::new();
-    for e in fs::read_dir(dir).map_err(|e| e.to_string())? {
-        let f = e.map_err(|e| e.to_string())?.path();
-        if f.extension().is_some_and(|x| x == "parquet") {
-            files.push(f);
-        }
-    }
+    let all: Result<Vec<PathBuf>, std::io::Error> =
+        fs::read_dir(dir).and_then(|day| day.map(|e| e.map(|e| e.path())).collect());
+    let all = all.map_err(|e| e.to_string())?;
+    let mut files = openlens_storage::replaced::current(all).map_err(|e| e.to_string())?;
     files.sort();
     Ok(files)
 }

@@ -62,3 +62,44 @@ async fn no_query_fails_while_the_daily_tables_are_made_again() {
     pass.join().unwrap();
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+/// An erasure goes from day to day. It takes the tables of a day that has its
+/// events away, and replaces those of an older one: a query that listed them
+/// before runs again, and no other day changes under it meanwhile.
+#[tokio::test]
+async fn no_query_fails_while_someone_is_erased_from_the_daily_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    let days = ["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"];
+    for with_events in &days[..2] {
+        let events = dir
+            .path()
+            .join(format!("events/project=p/date={with_events}"));
+        std::fs::create_dir_all(events).unwrap();
+    }
+    let done = Arc::new(AtomicBool::new(false));
+    let erasures = std::thread::spawn({
+        let (root, done) = (dir.path().to_owned(), done.clone());
+        let tables = [("person_day", person_day(5_000))];
+        let everyone_else = (1..5_000).map(|i| format!("person-{i}")).collect();
+        move || {
+            while !done.load(Ordering::Relaxed) {
+                for day in days {
+                    let (day, made) = (day.parse().unwrap(), rollup::erasures(&root, "p"));
+                    replacing(|| rollup::write(&root, "p", day, made, &tables)).unwrap();
+                }
+                openlens_storage::erase(&root, "p", &everyone_else).unwrap();
+            }
+        }
+    });
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let mut failed = Vec::new();
+    for _ in 0..40 {
+        let sql = "SELECT count(DISTINCT person) AS n, sum(events) AS e FROM person_day";
+        if let Err(e) = q.sql("p", sql).await {
+            failed.push(e.to_string());
+        }
+    }
+    done.store(true, Ordering::Relaxed);
+    erasures.join().unwrap();
+    assert!(failed.is_empty(), "{failed:#?}");
+}

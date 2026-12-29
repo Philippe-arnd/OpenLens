@@ -22,6 +22,7 @@ pub use feedback::trim_feedback;
 mod pending;
 mod recent;
 pub mod relabel;
+pub mod replaced;
 mod returned;
 mod rewrite;
 mod segments;
@@ -175,10 +176,12 @@ impl Writer {
         fs::create_dir_all(&root)?;
         create_dir(&wal_dir)?;
         create_dir(&events_dir(&root))?;
-        match unfinished::sweep(&root) {
-            Ok(0) => {}
-            Ok(files) => tracing::info!(files, "deleted what a crash left half written"),
-            Err(err) => tracing::warn!(%err, "half-written files not deleted"),
+        let (files, swept) = unfinished::sweep(&root);
+        if files > 0 {
+            tracing::info!(files, "deleted what a crash left half written");
+        }
+        if let Err(err) = swept {
+            tracing::warn!(%err, "some half-written files were not deleted");
         }
 
         let mut recovered = Vec::new();
@@ -497,20 +500,21 @@ pub(crate) fn write_parquet_as(dir: &Path, name: &str, batch: &RecordBatch) -> R
     create_dir(dir)?;
     let tmp = dir.join(format!(".{name}.tmp"));
     let dst = dir.join(format!("{name}.parquet"));
-    let write = || -> Result<()> {
-        let file = File::create(&tmp)?;
-        let mut writer = ArrowWriter::try_new(file, batch.schema(), Some(writer_props()?))?;
-        writer.write(batch)?;
-        writer.into_inner()?.sync_all()?;
-        Ok(fs::rename(&tmp, &dst)?)
-    };
-    if let Err(err) = write() {
+    if let Err(err) = write_tmp(&tmp, batch).and_then(|()| Ok(fs::rename(&tmp, &dst)?)) {
         // On a full disk, each try would leave a piece of a file.
         let _ = fs::remove_file(&tmp);
         return Err(err);
     }
     sync_dir(dir)?;
     Ok(dst)
+}
+
+/// Write a batch to `tmp`, synced on return.
+fn write_tmp(tmp: &Path, batch: &RecordBatch) -> Result<()> {
+    let file = File::create(tmp)?;
+    let mut writer = ArrowWriter::try_new(file, batch.schema(), Some(writer_props()?))?;
+    writer.write(batch)?;
+    Ok(writer.into_inner()?.sync_all()?)
 }
 
 /// How every segment is written. Row groups of 64k rows (not 1M) with

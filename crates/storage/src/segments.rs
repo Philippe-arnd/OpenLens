@@ -6,20 +6,18 @@ use std::path::{Path, PathBuf};
 
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
+use crate::replaced::current;
 use crate::{Result, project_dir};
 
-/// Every segment file of a project.
+/// Every segment file of a project, without those that a new one is
+/// replacing.
 pub fn segment_files(root: &Path, project: &str) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     let mut stack = vec![project_dir(root, project)?];
     while let Some(dir) = stack.pop() {
-        for p in listed(&dir)? {
-            if p.is_dir() {
-                stack.push(p);
-            } else if p.extension().is_some_and(|x| x == "parquet") {
-                files.push(p);
-            }
-        }
+        let (dirs, here): (Vec<_>, Vec<_>) = listed(&dir)?.into_iter().partition(|p| p.is_dir());
+        stack.extend(dirs);
+        files.extend(current(here)?);
     }
     Ok(files)
 }
@@ -137,10 +135,7 @@ pub fn day_sizes(
             bytes: 0,
             rows: 0,
         };
-        for path in listed(&dir)? {
-            if path.extension().is_none_or(|x| x != "parquet") {
-                continue;
-            }
+        for path in current(listed(&dir)?)? {
             let (Ok(meta), Ok(f)) = (fs::metadata(&path), File::open(&path)) else {
                 continue; // compacted away since the listing
             };

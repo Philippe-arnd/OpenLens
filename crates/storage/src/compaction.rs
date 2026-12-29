@@ -24,8 +24,8 @@ use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::{ParquetRecordBatchReader, ParquetRecordBatchReaderBuilder};
 
 use crate::recent::uuid_key;
-use crate::rewrite::replace;
-use crate::{Result, StorageError, event_schema, sorted, sync_dir, write_parquet, writer_props};
+use crate::replaced::{replace, settle};
+use crate::{Result, StorageError, event_schema, sorted, write_tmp, writer_props};
 
 /// Rows read from each input at a time.
 const READ_ROWS: usize = 8192;
@@ -35,10 +35,7 @@ const WRITE_ROWS: usize = 64 * 1024;
 /// Merge the Parquet files of `dir` into one when it holds at least
 /// `min_files`. Returns whether it did.
 pub(crate) fn compact_dir(dir: &Path, min_files: usize) -> Result<bool> {
-    let files: Vec<PathBuf> = fs::read_dir(dir)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "parquet"))
-        .collect();
+    let files = settle(dir)?;
     if files.len() < min_files {
         return Ok(false);
     }
@@ -49,22 +46,26 @@ pub(crate) fn compact_dir(dir: &Path, min_files: usize) -> Result<bool> {
         if is_sorted(&f)? {
             inputs.push(f);
         } else {
-            let batch = read_all(&f)?;
-            let new = write_parquet(dir, &sorted(&batch)?)?;
-            fs::remove_file(&f)?;
-            sync_dir(dir)?;
-            inputs.push(new);
+            let batch = sorted(&read_all(&f)?)?;
+            inputs.push(put(dir, |tmp| write_tmp(tmp, &batch), &[f])?);
         }
     }
+    put(dir, |tmp| merge(&inputs, tmp), &inputs)?;
+    Ok(true)
+}
+
+/// Put the file that `write` makes in `dir`, in place of `old`. Returns its
+/// path.
+fn put(dir: &Path, write: impl FnOnce(&Path) -> Result<()>, old: &[PathBuf]) -> Result<PathBuf> {
     let name = uuid::Uuid::now_v7().to_string();
     let tmp = dir.join(format!(".{name}.tmp"));
     let dst = dir.join(format!("{name}.parquet"));
-    if let Err(e) = merge(&inputs, &tmp) {
+    if let Err(e) = write(&tmp) {
         let _ = fs::remove_file(&tmp);
         return Err(e);
     }
-    replace(dir, &tmp, &dst, &inputs)?;
-    Ok(true)
+    replace(dir, &tmp, &dst, old)?;
+    Ok(dst)
 }
 
 /// Every row of one (small) file.

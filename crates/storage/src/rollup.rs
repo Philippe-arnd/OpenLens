@@ -29,10 +29,13 @@ use crate::{EVENT_RETENTION_DAYS, Result, project_dir, sync_dir, valid_project, 
 mod erasures;
 mod late;
 mod made_with;
+mod turns;
 pub(crate) use erasures::erased;
 pub use erasures::{Erasures, erasures};
 pub use late::forget_for_import;
 pub use made_with::{mark, outdated};
+pub(crate) use turns::changing;
+pub use turns::{changes, replacing, unchanged};
 
 /// The rollup tree's version (see the module docs before changing it).
 pub const ROLLUP_VERSION: u32 = 1;
@@ -463,7 +466,7 @@ pub fn drop_project(root: &Path, project: &str) -> Result<()> {
 pub(crate) fn forget_day(root: &Path, project: &str, day: NaiveDate) -> Result<()> {
     let dir = day_dir(root, project, day)?;
     if dir.is_dir() {
-        fs::remove_dir_all(&dir)?;
+        changing(|| fs::remove_dir_all(&dir))?;
         if let Some(parent) = dir.parent() {
             sync_dir(parent)?;
         }
@@ -496,7 +499,7 @@ pub(crate) fn erase(root: &Path, project: &str, ids: &HashSet<String>) -> Result
         changed += 1;
         let name = day.file_name().unwrap_or_default();
         if events.join(name).is_dir() {
-            fs::remove_dir_all(&day)?;
+            changing(|| fs::remove_dir_all(&day))?;
             sync_dir(&dir)?;
         } else {
             for (name, batch) in trimmed {
@@ -562,13 +565,10 @@ fn without_starts(day: &Path) -> Result<bool> {
 
 /// Write the table `name` of a day's directory over the one that queries may
 /// be reading. One of them then reads the new file with the size of the old
-/// one, and fails. The generation moves before and after, so that a query
-/// that started with the old table knows why, and runs again.
+/// one, and fails: it runs again ([`changing`]).
 fn replace(day: &Path, name: &str, batch: &RecordBatch) -> Result<()> {
     bump();
-    let done = write_parquet_as(day, name, batch);
-    bump();
-    done.map(|_| ())
+    changing(|| write_parquet_as(day, name, batch)).map(|_| ())
 }
 
 /// The columns that hold someone's id: whom a row counts for and, in
