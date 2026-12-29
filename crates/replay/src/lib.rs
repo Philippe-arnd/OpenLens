@@ -577,19 +577,24 @@ fn erase_one(session: &str, path: &Path, ids: &HashSet<String>) -> Result<bool> 
 pub const RETENTION_DAYS: i64 = 30;
 
 /// Delete a project's recordings whose last chunk is older than
-/// [`RETENTION_DAYS`]. Returns the number removed.
+/// [`RETENTION_DAYS`]. Returns the number removed. One that cannot be looked
+/// at or deleted does not keep the others: the first error is returned once
+/// they are done.
 pub fn prune(root: &Path, project: &str, now: DateTime<Utc>) -> Result<usize> {
     let cutoff: std::time::SystemTime = (now - chrono::Duration::days(RETENTION_DAYS)).into();
     let mut removed = 0;
+    let mut failed = None;
     for (_, path) in sessions(&project_dir(root, project)?)? {
         match prune_one(&path, cutoff) {
             Ok(true) => removed += 1,
             Ok(false) => {}
             Err(e) if gone(&e) => {}
-            Err(e) => return Err(e),
+            Err(e) => {
+                failed.get_or_insert(e);
+            }
         }
     }
-    Ok(removed)
+    failed.map_or(Ok(removed), Err)
 }
 
 /// Delete the recording at `path` if its last chunk is from before `cutoff`.
