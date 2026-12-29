@@ -532,7 +532,12 @@ pub(crate) async fn retention(
         return not_found("Unreadable filters.");
     };
     let f = q.filters(&auth::tz_for(&state, &headers));
-    let shell = waiting(&p, "Retention", "Computing the cohorts…");
+    let shell = waiting(
+        &p,
+        "Retention",
+        "Computing the cohorts…",
+        &bar_of(&f, "/retention", &[]),
+    );
     // Streamed when slow (#686, D-073).
     crate::streamed::page(shell, async move {
         let map = crate::load_map(&state, &p.id).await;
@@ -587,15 +592,34 @@ pub(crate) async fn retention(
     .await
 }
 
+/// The filter bar of the shell of a page at `path`, with its own query.
+fn bar_of<'a>(
+    filters: &'a openlens_engine::Filters,
+    path: &'a str,
+    page: &'a [(&'a str, &'a str)],
+) -> openlens_ui::ShellFilters<'a> {
+    openlens_ui::ShellFilters {
+        filters,
+        path,
+        page,
+        with_period: false,
+    }
+}
+
 /// The shell of the page `title` of `p` with a waiting panel saying
 /// `doing`, sent first when the page is slow (#686).
-fn waiting(p: &openlens_meta::Project, title: &str, doing: &str) -> maud::Markup {
+fn waiting(
+    p: &openlens_meta::Project,
+    title: &str,
+    doing: &str,
+    bar: &openlens_ui::ShellFilters<'_>,
+) -> maud::Markup {
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
         key: &p.api_key,
     };
-    openlens_ui::waiting_shell(title, &info, doing, None)
+    openlens_ui::waiting_shell(title, &info, doing, None, bar)
 }
 
 /// Answers of the surveys shown on the map's `churn_event` (an exit
@@ -700,7 +724,12 @@ pub(crate) async fn audience(
         .and_then(|s| s.accounts_sort);
     crate::audience::init(&state.data_dir);
     let f = q.filters(&auth::tz_for(&state, &headers));
-    let shell = waiting(&p, "Audience", "Computing the audience…");
+    let shell = waiting(
+        &p,
+        "Audience",
+        "Computing the audience…",
+        &bar_of(&f, "/audience", &[]),
+    );
     // Streamed when slow (#686, D-073).
     crate::streamed::page(shell, async move {
         let map = crate::load_map(&state, &p.id).await;
@@ -772,7 +801,16 @@ pub(crate) async fn flows(
     };
     let f = q.f.filters(&auth::tz_for(&state, &headers));
     let fq = cmd::flow_query(q.from.as_deref(), q.to.as_deref());
-    let shell = waiting(&p, "Feature flow", "Computing the flow…");
+    // The view asked for, as the page keeps it.
+    let view: Vec<(&str, &str)> = fq
+        .from
+        .as_deref()
+        .map(|k| ("from", k))
+        .into_iter()
+        .chain(fq.to_success.then_some(("to", "success")))
+        .collect();
+    let bar = bar_of(&f, "/flows", &view);
+    let shell = waiting(&p, "Feature flow", "Computing the flow…", &bar);
     // Streamed when slow (#686, D-073).
     crate::streamed::page(shell, async move {
         let map = crate::load_map(&state, &p.id).await;

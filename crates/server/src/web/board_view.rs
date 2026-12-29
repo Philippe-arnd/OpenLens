@@ -81,7 +81,7 @@ pub(super) async fn board(
     let wait = ready
         .estimate
         .map(|d| d.as_millis().div_ceil(1000).try_into().unwrap_or(u64::MAX));
-    let shell = openlens_ui::board_shell(&info, wait).into_string();
+    let shell = openlens_ui::board_shell(&info, wait, &f).into_string();
     let Some(cut) = shell.rfind("</main>") else {
         return board_page(state, p, f, map, host, (admin, everywhere), user).await;
     };
@@ -101,6 +101,7 @@ pub(super) async fn board(
             .await
             .unwrap_or_default();
         let full = String::from_utf8_lossy(&bytes);
+        let filters = crate::streamed::full_filters(&full);
         let inner = match (main_content_start(&full), full.rfind("</main>")) {
             (Some(a), Some(b)) if a <= b => {
                 let inner = &full[a..b];
@@ -112,7 +113,7 @@ pub(super) async fn board(
             _ => "<p class=\"alert\" role=\"alert\">Couldn't finish this page. Reload it.</p>"
                 .to_owned(),
         };
-        Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(inner + &close))
+        Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(filters + &inner + &close))
     };
     use futures::StreamExt;
     let stream = futures::stream::iter([Ok::<_, std::convert::Infallible>(

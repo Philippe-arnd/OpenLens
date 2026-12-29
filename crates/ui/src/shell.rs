@@ -547,6 +547,12 @@ pub(crate) fn layout_with(
     page(title, project, crumbs, html! {}, body)
 }
 
+/// Around the filter bar of a page: a page sent in two times takes the
+/// whole bar from there (D-371). Escaped text never holds a `<`.
+pub const FILTERS_START: &str = "<!--filters-->";
+/// The end of what [`FILTERS_START`] opens.
+pub const FILTERS_END: &str = "<!--/filters-->";
+
 fn page(
     title: &str,
     project: Option<&ProjectInfo<'_>>,
@@ -641,7 +647,9 @@ fn page(
                                 a.logo-btn href="/" aria-label="OpenLens home" title="OpenLens home" { span.blob aria-hidden="true" {} }
                                 span.short-title { (title) }
                                 (trail)
-                                (context)
+                                @if !context.0.is_empty() {
+                                    (PreEscaped(FILTERS_START)) (context) (PreEscaped(FILTERS_END))
+                                }
                                 @if palette.is_some() {
                                     button.bar-btn type="button" popovertarget="palette" aria-label="Search" title="Search" { (icon("search")) }
                                 }

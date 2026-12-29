@@ -85,7 +85,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-070](D-070.md) | 2026-11-27 | A release's map version is recorded once; drift reads the current release; days that count nobody are named | accepted |
 | [D-071](D-071.md) | 2026-11-27 | A query out of memory beside others runs once more after them; a failed board is logged | amended by [D-267](D-267.md) and [D-269](D-269.md) |
 | [D-072](D-072.md) | 2026-11-27 | A board reads its rollups once, into memory; task times resolve the map only near a success; the default board is computed ahead | amended by [D-264](D-264.md), [D-266](D-266.md), [D-267](D-267.md) and [D-312](D-312.md) |
-| [D-073](D-073.md) | 2026-11-27 | A cold board page shows a waiting panel with the last compute time, hidden in CSS when the board arrives | accepted |
+| [D-073](D-073.md) | 2026-11-27 | A cold board page shows a waiting panel with the last compute time, hidden in CSS when the board arrives | amended by [D-371](D-371.md) |
 | [D-074](D-074.md) | 2026-11-27 | A board that failed for memory is computed once more, alone; boards hold no rollup rows | amended by [D-267](D-267.md) |
 | [D-075](D-075.md) | 2026-11-27 | Uptime history: raw checks for 7 days, the checks around an incident for a year, one row per UTC day for good | amended by [D-204](D-204.md) |
 | [D-076](D-076.md) | 2026-11-27 | Planned maintenance time is left out of availability, and the figure says so | accepted |
@@ -323,3 +323,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-367](D-367.md) | 2026-12-29 | An erased person leaves the lists of users and accounts and the rules of the flags; `(erased)` stands for them where an empty list would reach everyone | accepted |
 | [D-368](D-368.md) | 2026-12-29 | What is deleted from `meta.db` is overwritten (`secure_delete`), and an erasure empties its log | accepted |
 | [D-369](D-369.md) | 2026-12-29 | The limit of 5 people in Ask counts the people with a daily id as many as on an average day; amends D-292 | accepted |
+| [D-371](D-371.md) | 2026-12-30 | A page sent before its content has its filter bar from the start; the lists that need a query come with the content; amends D-073 | accepted |

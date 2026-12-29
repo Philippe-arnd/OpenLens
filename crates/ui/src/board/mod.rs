@@ -44,8 +44,14 @@ pub(crate) use tiles::{Kpi, delta, delta_mark, kpi_tile, relative};
 /// board took to compute last time, when known (D-073). The content
 /// follows the panel in the same `<main>`, and the panel hides itself then
 /// (`.board-waiting:not(:last-child)` in `app.css`; no script).
-pub fn board_shell(p: &ProjectInfo<'_>, wait: Option<u64>) -> Markup {
-    crate::waiting::waiting_shell("Focus board", p, "Computing the board…", wait)
+pub fn board_shell(p: &ProjectInfo<'_>, wait: Option<u64>, f: &Filters) -> Markup {
+    let bar = crate::waiting::ShellFilters {
+        filters: f,
+        path: "",
+        page: &[],
+        with_period: true,
+    };
+    crate::waiting::waiting_shell("Focus board", p, "Computing the board…", wait, &bar)
 }
 
 /// The Focus board (#543, #588, #1059): the page head, the status strip

@@ -9,11 +9,20 @@
 // key never submits; it reveals Apply instead. A pointer pick or Space
 // submits. A select also submits on Enter, and on blur when its value
 // moved since it took focus.
+//
+// A slow page is sent before its content (D-371): the lists of its filter bar
+// hold the value in use alone, and the whole bar follows in a <template>.
+// This file runs once all of it is there. It completes the lists of a filter
+// that is open where they are, and the rest of that filter when it closes, so
+// nothing moves under the reader and the focus stays.
 (function () {
   "use strict";
   var PICK = "select, input[type=radio], input[type=checkbox]";
   var TYPED = "textarea, input:not([type=hidden]):not([type=radio]):not([type=checkbox])";
-  document.querySelectorAll("form[data-autosubmit]").forEach(function (f) {
+  function isOpen(pop) {
+    try { return !!pop && pop.matches(":popover-open"); } catch (e) { return false; }
+  }
+  function enhance(f) {
     var apply = f.querySelectorAll("button[type=submit]");
     var nav = false; // the last input was a key that moves, not one that picks
     var start = null; // a focused select's value when it took focus
@@ -26,7 +35,7 @@
       else f.submit();
     }
     function show(on) { apply.forEach(function (b) { b.hidden = !on; }); }
-    if (!f.querySelector(TYPED)) show(false);
+    if (!f.querySelector(TYPED) && !isOpen(f.closest("[popover]"))) show(false);
     f.addEventListener("pointerdown", function () { nav = false; });
     f.addEventListener("mousedown", function () { nav = false; });
     f.addEventListener("keydown", function (e) {
@@ -48,5 +57,28 @@
       if (e.target.matches("select")) start = e.target.value;
       go();
     });
-  });
+  }
+  function complete(whole) {
+    var pop = document.getElementById(whole.id);
+    if (!pop) return;
+    function swap() { pop.replaceChildren.apply(pop, Array.from(whole.childNodes)); }
+    if (!isOpen(pop)) return swap();
+    whole.querySelectorAll("select").forEach(function (all) {
+      var list = pop.querySelector("select[name=" + all.name + "]");
+      if (!list) return;
+      var has = Array.from(list.options, function (o) { return o.value; });
+      Array.from(all.options).forEach(function (o) {
+        if (has.indexOf(o.value) < 0) list.add(o.cloneNode(true));
+      });
+    });
+    pop.addEventListener("toggle", function closed() {
+      if (isOpen(pop)) return;
+      pop.removeEventListener("toggle", closed);
+      swap();
+      pop.querySelectorAll("form[data-autosubmit]").forEach(enhance);
+    });
+  }
+  var full = document.getElementById("filters-full");
+  if (full) full.content.querySelectorAll("[popover]").forEach(complete);
+  document.querySelectorAll("form[data-autosubmit]").forEach(enhance);
 })();

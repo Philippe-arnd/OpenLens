@@ -81,6 +81,24 @@ for (const g of global) {
   await tab.screenshot({ path: `${out}${g.replace("/", "/global-")}.png`, fullPage: true });
 }
 
+// A slow page is sent before its content, and the lists of its filters come
+// with it (D-371). Made here from a whole page: the bar keeps the values in use
+// alone, and the whole bar follows in the template.
+await tab.goto(`${server}/p/default/pages`);
+const optionsOf = () => tab.$$eval(".topbar select", (l) => l.map((s) => `${s.closest("[popover]")?.id} ${s.name}: ${[...s.options].map((o) => o.value)}`).join("\n"));
+const wholeBar = await optionsOf();
+await tab.route("**/p/default/pages", async (route) => {
+  const whole = await (await route.fetch()).text();
+  const [, bar] = whole.match(/<!--filters-->([^]*?)<!--\/filters-->/);
+  const short = bar.replace(/<option value="[^"]*">[^<]*<\/option>/g, "");
+  if (short === bar) problems.push("the filters of a slow page: nothing to complete, so nothing is checked");
+  const slow = whole.replace(bar, () => short).replace(/<main[^>]*>/, (open) => `${open}<template id="filters-full">${bar}</template>`);
+  await route.fulfill({ contentType: "text/html; charset=utf-8", body: slow });
+});
+await tab.goto(`${server}/p/default/pages`);
+if ((await optionsOf()) !== wholeBar) problems.push("the lists of the filters of a slow page are not completed");
+await tab.unroute("**/p/default/pages");
+
 // Phones (#170): every page at 390 px wide must not scroll sideways (wide
 // tables scroll inside their card), with a screenshot of each.
 const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: "reduce" });

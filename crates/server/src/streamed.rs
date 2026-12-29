@@ -45,6 +45,7 @@ where
             .await
             .unwrap_or_default();
         let full = String::from_utf8_lossy(&bytes);
+        let filters = full_filters(&full);
         let inner = main_content(&full).map_or_else(
             || {
                 "<p class=\"alert\" role=\"alert\">Couldn't finish this page. Reload it.</p>"
@@ -52,7 +53,7 @@ where
             },
             str::to_owned,
         );
-        Ok::<_, Infallible>(Bytes::from(inner + &close))
+        Ok::<_, Infallible>(Bytes::from(filters + &inner + &close))
     };
     let stream = futures::stream::iter([Ok::<_, Infallible>(Bytes::from(open))])
         .chain(futures::stream::once(rest));
@@ -60,6 +61,17 @@ where
     r.headers_mut().remove(header::CONTENT_LENGTH);
     *r.body_mut() = Body::from_stream(stream);
     r
+}
+
+/// The whole filter bar of `page`, with the lists that needed a query, as an
+/// inert `<template>`: `filters.js` completes the bar of the shell from it
+/// (D-371). Nothing for a page without a bar, such as an error.
+pub(crate) fn full_filters(page: &str) -> String {
+    page.split_once(openlens_ui::FILTERS_START)
+        .and_then(|(_, rest)| rest.split_once(openlens_ui::FILTERS_END))
+        .map_or_else(String::new, |(bar, _)| {
+            format!("<template id=\"filters-full\">{bar}</template>")
+        })
 }
 
 /// What a whole page has inside its `<main>`, whatever attributes the tag
@@ -126,5 +138,16 @@ mod tests {
         // The content lands after the panel, in the same `<main>`.
         assert!(second.starts_with("<p>the flow</p></main>"), "{second}");
         assert!(!second.contains("<main"), "{second}");
+    }
+
+    #[test]
+    fn the_whole_filter_bar_follows_as_a_template() {
+        let (start, end) = (openlens_ui::FILTERS_START, openlens_ui::FILTERS_END);
+        let page = format!("<header>{start}<select></select>{end}</header><main>x</main>");
+        assert_eq!(
+            full_filters(&page),
+            "<template id=\"filters-full\"><select></select></template>"
+        );
+        assert_eq!(full_filters("<header></header><main>x</main>"), "");
     }
 }

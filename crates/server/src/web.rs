@@ -639,6 +639,12 @@ async fn errors_page(
     };
     let f = q.filters.filters(&auth::tz_for(&state, &headers));
     let origin = q.origin();
+    let own = [("origin", origin.as_str())];
+    let page: &[(&str, &str)] = if origin == openlens_engine::Origin::All {
+        &[]
+    } else {
+        &own
+    };
     let shell = openlens_ui::waiting_shell(
         "Errors",
         &openlens_ui::ProjectInfo {
@@ -648,6 +654,12 @@ async fn errors_page(
         },
         "Computing the errors…",
         None,
+        &openlens_ui::ShellFilters {
+            filters: &f,
+            path: "/errors",
+            page,
+            with_period: false,
+        },
     );
     // Streamed when slow (#686, D-073).
     crate::streamed::page(shell, errors_content(state, p, f, origin)).await
