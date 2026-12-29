@@ -82,8 +82,8 @@ pub(crate) async fn deliver(state: &AppState, msg: &Message) -> Vec<cmd::Deliver
         && msg.pass != Pass::Quiet
         && let Some((url, from)) = crate::digest::login_mail()
     {
-        let mut to: Vec<String> = std::env::var("OPENLENS_ALERT_TO")
-            .or_else(|_| std::env::var("OPENLENS_DIGEST_TO"))
+        let mut to: Vec<String> = crate::env_var("OPENLENS_ALERT_TO")
+            .or_else(|| crate::env_var("OPENLENS_DIGEST_TO"))
             .unwrap_or_default()
             .split(',')
             .map(|x| x.trim().to_owned())

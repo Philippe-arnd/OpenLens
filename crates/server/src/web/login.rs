@@ -135,11 +135,9 @@ pub(super) async fn login(
 /// controls). Returns (SMTP URL, sender, public URL).
 pub(super) fn email_login() -> Option<(String, String, String)> {
     let (smtp, from) = crate::digest::login_mail()?;
-    let base = std::env::var("OPENLENS_PUBLIC_URL")
-        .or_else(|_| std::env::var("SERVICE_URL_OPENLENS"))
-        .ok()
+    let base = crate::fixed_public_url()
         .filter(|u| u.starts_with("https://") || u.starts_with("http://localhost"))?;
-    Some((smtp, from, base.trim_end_matches('/').to_owned()))
+    Some((smtp, from, base))
 }
 
 /// At most one email per address every 10 minutes, and 30 an hour in all.
