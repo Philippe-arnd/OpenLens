@@ -9,8 +9,9 @@ use openlens_engine::commands::rules::{
 };
 use openlens_engine::commands::{Caller, Command, Error, Host};
 use openlens_engine::rules::pass::{self, Outcome};
-use openlens_engine::rules::{MAX_RULES, State};
+use openlens_engine::rules::{Condition, MAX_RULES, Rule, State};
 use openlens_meta::Project;
+use openlens_meta::alert_rules::NewChange;
 use serde_json::json;
 
 use super::*;
@@ -175,6 +176,39 @@ async fn a_paused_rule_sends_nothing_and_resumes_at_the_end() {
     assert!(view(&h, &p, "silence").await.check.is_none());
     tick(&h, &p, now + Duration::minutes(62)).await;
     assert_eq!(h.sent().len(), 1);
+}
+
+/// A pause that is over is still stored: making the rule urgent then does
+/// not close its incident, which would be announced again.
+#[tokio::test]
+async fn a_change_after_a_pause_keeps_the_incident_open() {
+    let (h, p) = TestHost::new();
+    let now = Utc::now();
+    let paused = Rule {
+        state: State::Paused,
+        condition: Condition::Nothing,
+        paused_until: Some((now - Duration::minutes(5)).timestamp()),
+        ..Rule::default()
+    };
+    let json = serde_json::to_string(&paused).unwrap();
+    let new = NewChange {
+        at: now.timestamp() - 3600,
+        author: "agent",
+        action: "pause",
+        reason: "migration",
+        before: None,
+        after: Some(&json),
+    };
+    assert!(h.meta().change_alert_rule(&p.id, "silence", &new).unwrap());
+    tick(&h, &p, now).await;
+    assert_eq!(h.sent().len(), 1);
+    set(&h, &p, "silence", json!({"urgent": true}))
+        .await
+        .unwrap();
+    let open = h.meta().open_incident(&p.id, "rule:silence").unwrap();
+    assert!(open.is_some());
+    tick(&h, &p, now + Duration::minutes(5)).await;
+    assert_eq!(h.sent().len(), 1, "{:?}", h.sent());
 }
 
 #[tokio::test]
