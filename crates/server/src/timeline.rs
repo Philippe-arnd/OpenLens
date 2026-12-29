@@ -24,22 +24,25 @@ const CHANGES: [&str; 6] = [
     "goal.set",
 ];
 
-/// Everything that happened since `days` ago, newest first.
+/// Everything that happened since `days` ago, newest first, on the days of
+/// the zone `tz`: the reader's, or UTC for the API (D-137). The releases
+/// come with their first day in that zone.
 pub(crate) fn collect(
     state: &AppState,
     project: &str,
     releases: &[(String, String)],
     days: i64,
+    tz: &str,
 ) -> Vec<openlens_ui::Mark> {
     let now = chrono::Utc::now();
-    let since_day = (now - chrono::Duration::days(days))
-        .format("%Y-%m-%d")
-        .to_string();
     let since = now.timestamp() - days * 86400;
+    let zone = tz.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
     let day_of = |t: i64| {
-        chrono::DateTime::from_timestamp(t, 0)
-            .map_or_else(String::new, |d| d.format("%Y-%m-%d").to_string())
+        chrono::DateTime::from_timestamp(t, 0).map_or_else(String::new, |d| {
+            d.with_timezone(&zone).format("%Y-%m-%d").to_string()
+        })
     };
+    let since_day = day_of(since);
     let mut out: Vec<openlens_ui::Mark> = Vec::new();
     for (release, first) in releases {
         let d = first.get(..10).unwrap_or(first).to_owned();
@@ -151,13 +154,15 @@ pub(crate) async fn page(
                     .collect()
             })
             .unwrap_or_default();
-    let marks = collect(&state, &p.id, &releases, 90);
+    let marks = collect(&state, &p.id, &releases, 90, &f.tz);
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
         key: &p.api_key,
     };
-    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let zone = f.tz.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
+    let today = chrono::Utc::now().with_timezone(&zone);
+    let today = today.format("%Y-%m-%d").to_string();
     html_page(
         StatusCode::OK,
         openlens_ui::timeline(&info, &marks, &v.id, v.admin, &today, q.pending().as_ref()),
@@ -244,7 +249,7 @@ pub(crate) async fn api_list(
     if let Err(r) = crate::api::known_project(&state, &id).await {
         return *r;
     }
-    let marks = collect(&state, &id, &[], 90);
+    let marks = collect(&state, &id, &[], 90, "UTC");
     Json(json!({ "timeline": marks.iter().map(|m| json!({ "day": m.day, "kind": m.kind, "text": m.text })).collect::<Vec<_>>() })).into_response()
 }
 

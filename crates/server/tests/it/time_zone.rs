@@ -186,3 +186,36 @@ async fn a_project_time_zone_is_no_longer_part_of_the_api() {
     let nothing = send("PATCH", "/api/projects/default", "{}").await.unwrap();
     assert_eq!(nothing.status(), StatusCode::BAD_REQUEST);
 }
+
+/// The timeline puts an alert on the reader's own day, as it does a
+/// release: it was on its UTC day for everybody. The API stays in UTC.
+#[tokio::test]
+async fn the_timeline_counts_days_in_the_readers_zone() {
+    let h = harness();
+    let at = (chrono::Utc::now() - chrono::Duration::days(3))
+        .date_naive()
+        .and_hms_opt(23, 30, 0)
+        .unwrap()
+        .and_utc();
+    let meta = &h.state.meta;
+    let id = meta.start_incident("default", "down", at.timestamp(), "HTTP 502");
+    assert!(id.unwrap() > 0);
+    let cookie = login_cookie(&h).await;
+    let day = |z: chrono_tz::Tz| at.with_timezone(&z).format("%Y-%m-%d").to_string();
+    let utc = day(chrono_tz::UTC);
+    let far = day(chrono_tz::Pacific::Kiritimati);
+    for (zone, on, off) in [("UTC", &utc, &far), ("Pacific/Kiritimati", &far, &utc)] {
+        let cookie = format!("{cookie}; tz={zone}");
+        let page = get(&h, "/p/default/timeline", Some(&cookie), false).await;
+        let page = body_text(page).await;
+        assert!(
+            page.contains(&format!("datetime=\"{on}\"")),
+            "{zone}: {page}"
+        );
+        assert!(!page.contains(&format!("datetime=\"{off}\"")), "{zone}");
+    }
+    let uri = "/api/projects/default/timeline";
+    let (s, v) = crate::team::api_as(&h, "GET", uri, "adm_test", "").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["timeline"][0]["day"], utc.as_str(), "{v}");
+}
