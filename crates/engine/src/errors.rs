@@ -13,7 +13,7 @@
 
 use serde::Serialize;
 
-use crate::population::{per_day, per_day_between};
+use crate::population::{all_per_day, all_per_day_between};
 use crate::{Filters, OCCURRENCES, Result, Span, int, text};
 use openlens_query::QueryEngine;
 
@@ -254,7 +254,7 @@ pub async fn error_groups_of(
         Origin::Server => " HAVING max(srv) = 1",
     };
     // With anonymous users, the average of the days the error came (D-322).
-    let people = |first: &str, last: &str| per_day_between("count(DISTINCT who)", first, last);
+    let people = |first: &str, last: &str| all_per_day_between("count(DISTINCT who)", first, last);
     let users = people("min(timestamp)", "max(timestamp)");
     let groups_sql = format!(
         "{base} SELECT fp, min(msg) AS sample, sum(occ) AS n, {users} AS users, \
@@ -364,11 +364,11 @@ pub async fn failed_requests(
                 {interrupted} AS interrupted_users \
          FROM (SELECT on_day(nullif(distinct_id, '{SERVER_ID}'), timestamp) AS uid, {INTERRUPTED} AS i, {OCCURRENCES} AS occ \
                FROM {src} WHERE {w} AND event = '$request_failed') x",
-        failed = per_day(
+        failed = all_per_day(
             "count(DISTINCT CASE WHEN NOT i THEN uid END)",
             Span::days(30)
         ),
-        interrupted = per_day("count(DISTINCT CASE WHEN i THEN uid END)", Span::days(30)),
+        interrupted = all_per_day("count(DISTINCT CASE WHEN i THEN uid END)", Span::days(30)),
     );
     let (rows, traced) = futures::join!(
         q.sql(project, &sql),

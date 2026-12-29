@@ -172,13 +172,25 @@ fn merged(
 /// and a daily table made again (D-271) has another date, which is checked.
 ///
 /// A query too big for `memory` continues in files under the data directory
-/// `root`, where [`QueryEngine::new`] finds what a crash left of them.
+/// `root`, where [`delete_spilled`] finds what a crash left of them.
 fn runtime_builder(root: &Path, memory: usize) -> RuntimeEnvBuilder {
     RuntimeEnvBuilder::new()
         .with_memory_pool(Arc::new(FairSpillPool::new(memory)))
         .with_object_list_cache_limit(0)
         .with_temp_file_path(root.join(SPILLED))
         .with_max_temp_directory_size(SPILLED_AT_MOST)
+}
+
+/// Delete what the queries of a process that is gone left on the disk under
+/// the data directory `root`: rows of people, where an erasure does not look.
+/// For the start of the server, before its engine: an export has an engine of
+/// its own on the same directory, and the queries that run need their files.
+pub fn delete_spilled(root: &Path) {
+    if let Err(err) = std::fs::remove_dir_all(root.join(SPILLED))
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%err, "temporary files of queries could not be deleted");
+    }
 }
 
 /// Query errors. Messages are safe to show to the caller.
@@ -338,12 +350,6 @@ impl QueryEngine {
     /// Engine over the data root written by `openlens-storage`.
     pub fn new(root: impl Into<PathBuf>, limits: Limits) -> Self {
         let root = root.into();
-        // They hold people's rows, and an erasure does not look there.
-        if let Err(err) = std::fs::remove_dir_all(root.join(SPILLED))
-            && err.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(%err, "temporary files of queries could not be deleted");
-        }
         let runtime = day_files::runtime(&root, limits.memory).ok();
         let hot_slots = host::query_slots(
             u64::try_from(limits.memory).unwrap_or(u64::MAX),

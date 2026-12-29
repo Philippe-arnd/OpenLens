@@ -194,7 +194,11 @@ fn person_rows(batches: &[RecordBatch]) -> Vec<PersonRow> {
 }
 
 /// Build the in-memory tables and lookups from the rows.
-fn build(rows: &IdentityRows, from_source: bool) -> Result<Identity, QueryError> {
+fn build(
+    rows: &IdentityRows,
+    began: Option<chrono::NaiveDate>,
+    from_source: bool,
+) -> Result<Identity, QueryError> {
     let anon: StringArray = rows.aliases.iter().map(|(a, _)| Some(a.as_str())).collect();
     let person: StringArray = rows.aliases.iter().map(|(_, p)| Some(p.as_str())).collect();
     let schema = alias_schema();
@@ -248,6 +252,7 @@ fn build(rows: &IdentityRows, from_source: bool) -> Result<Identity, QueryError>
     let daily = Daily::new(
         rows.anonymous_since,
         identified.map(|p| p.first_seen.div_euclid(1_000_000)).min(),
+        began,
     );
     let lookup: HashMap<String, String> = rows.aliases.iter().cloned().collect();
     Ok(Identity {
@@ -354,8 +359,18 @@ impl QueryEngine {
         let generation = self.identity_gen.load(Ordering::SeqCst);
         let kept = match &self.identity_source {
             Some(source) => {
-                let (f, p) = (source.0.clone(), project.to_owned());
-                match tokio::task::spawn_blocking(move || f(&p)).await {
+                let (f, root) = (source.0.clone(), self.root.clone());
+                let p = project.to_owned();
+                let read = move || -> Result<_, String> {
+                    let Some(rows) = f(&p)? else { return Ok(None) };
+                    // Only the averages of the days ask for it. Unknown, they
+                    // start with the first user.
+                    let began = (rows.anonymous_since.is_some())
+                        .then(|| openlens_storage::first_day(&root, &p).ok().flatten())
+                        .flatten();
+                    Ok(Some((rows, began)))
+                };
+                match tokio::task::spawn_blocking(read).await {
                     Ok(Ok(rows)) => rows,
                     Ok(Err(err)) => {
                         tracing::warn!(%err, "identity tables unreadable; reading the files");
@@ -370,8 +385,8 @@ impl QueryEngine {
             None => None,
         };
         let identity = match kept {
-            Some(rows) => build(&rows, true)?,
-            None => build(&self.scan_identity(ctx).await?, false)?,
+            Some((rows, began)) => build(&rows, began, true)?,
+            None => build(&self.scan_identity(ctx).await?, None, false)?,
         };
         if let Ok(mut cache) = self.aliases.lock()
             && self.identity_gen.load(Ordering::SeqCst) == generation

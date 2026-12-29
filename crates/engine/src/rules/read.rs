@@ -13,7 +13,7 @@ use openlens_sqlgen::Params;
 use super::{Measure, Subject};
 use crate::dependencies::{self, DependencyStat};
 use crate::errors::{FINGERPRINT, INTERRUPTED, SERVER_ID, TRACE_ID};
-use crate::population::per_day_between;
+use crate::population::{all_per_day, all_per_day_between, per_day};
 use crate::routes::{self, RouteStat};
 use crate::{EngineError, NOT_SERVER, Result, Span, before, bind, float, int, text};
 
@@ -58,12 +58,6 @@ impl Slot {
             before(self.from, 0),
             before(self.to, 0)
         )
-    }
-
-    /// `n`, people counted once a day over the window, as a number of
-    /// people: the average of its days with anonymous users (D-322).
-    fn average(self, n: &str, now: DateTime<Utc>) -> String {
-        crate::population::per_day(n, self.ago(now))
     }
 
     fn ago(self, now: DateTime<Utc>) -> Span {
@@ -216,7 +210,7 @@ async fn counted(
                 let of = format!(
                     "count(DISTINCT CASE WHEN {s} THEN on_day(distinct_id, timestamp) END)"
                 );
-                format!("{} AS v{i}", a.slot.average(&of, now))
+                format!("{} AS v{i}", per_day(&of, a.slot.ago(now)))
             }
             Measure::ErrorSessions => format!(
                 "count(DISTINCT CASE WHEN {s} AND event = '$error' THEN session_id END) AS v{i}, \
@@ -224,11 +218,11 @@ async fn counted(
             ),
             Measure::FailedRequests => {
                 let of = |only: &str| {
-                    a.slot.average(
+                    all_per_day(
                         &format!(
                             "count(DISTINCT CASE WHEN {s}{only} THEN on_day(distinct_id, timestamp) END)"
                         ),
-                        now,
+                        a.slot.ago(now),
                     )
                 };
                 format!(
@@ -554,7 +548,7 @@ pub(crate) async fn new_errors(
          SELECT fp, min(msg) AS sample, CAST(min(timestamp) AS VARCHAR) AS first_seen, \
          {users} AS users FROM g GROUP BY fp HAVING min(timestamp) >= {since} \
          ORDER BY users DESC, fp LIMIT {MAX_ERRORS}",
-        users = per_day_between("count(DISTINCT uid)", "min(timestamp)", "max(timestamp)"),
+        users = all_per_day_between("count(DISTINCT uid)", "min(timestamp)", "max(timestamp)"),
         since = before(from, 0),
     );
     Ok(rows_of(&q.sql(project, &sql).await?.rows))
@@ -744,16 +738,19 @@ pub(crate) async fn series(
             }
             _ => {
                 if let Some(o) = out.get_mut(i) {
-                    let of = |k: &str| match m {
-                        Measure::ActiveUsers | Measure::FailedRequests => {
-                            let at = i64::try_from(i).unwrap_or(i64::MAX);
-                            let slot = Slot {
-                                from: g.at(at),
-                                to: g.at(at.saturating_add(1)),
-                            };
-                            slot.ago(now).mean(daily, int(row, k))
-                        }
-                        _ => int(row, k),
+                    let days = match m {
+                        Measure::ActiveUsers => Some(daily),
+                        Measure::FailedRequests => Some(daily.of_all()),
+                        _ => None,
+                    };
+                    let at = i64::try_from(i).unwrap_or(i64::MAX);
+                    let slot = Slot {
+                        from: g.at(at),
+                        to: g.at(at.saturating_add(1)),
+                    };
+                    let of = |k: &str| {
+                        let n = int(row, k);
+                        days.map_or(n, |d| slot.ago(now).mean(d, n))
                     };
                     *o = figure(m, of("v"), of("s"));
                 }
@@ -848,7 +845,7 @@ pub(crate) async fn first_errors(
          SELECT f.fp AS fp, f.sample AS sample, CAST(f.first AS VARCHAR) AS first_seen, \
          {users} AS users \
          FROM g JOIN f ON g.fp = f.fp GROUP BY f.fp, f.sample, f.first ORDER BY users DESC LIMIT 1000",
-        users = per_day_between(
+        users = all_per_day_between(
             &format!("count(DISTINCT CASE WHEN {soon} THEN g.uid END)"),
             "f.first",
             &format!("max(CASE WHEN {soon} THEN g.timestamp END)")

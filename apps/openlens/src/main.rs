@@ -414,6 +414,7 @@ fn build_state(
     let session_key = openlens_server::secrets::session_key(&data_dir)?;
     let session_gen = openlens_server::tokens::session_generation(&meta)?;
     let meta = Arc::new(meta);
+    openlens_query::delete_spilled(&data_dir);
     // Identity is read from the metadata store, kept at ingestion (#450).
     let query = openlens_query::QueryEngine::new(&data_dir, openlens_query::Limits::from_host())
         .with_identity(openlens_server::identity::source(meta.clone()))

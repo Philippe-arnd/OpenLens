@@ -39,7 +39,8 @@ pub async fn audience(
     let w = format!("{} AND {NOT_SERVER}", f.clause(30)?);
     let prop = |k: &str, re: &str| format!("regexp_match(properties, '\"\\${k}\":\"({re})\"')[1]");
     // Everybody: the rows hold no server event.
-    let n = crate::population::people_over("timestamp", Span::days(30));
+    let everybody = crate::population::people_days("timestamp");
+    let n = crate::population::all_per_day(&everybody, Span::days(30));
     let one = |expr: String| {
         format!(
             "SELECT v, {n} AS n FROM (SELECT {expr} AS v, distinct_id, timestamp FROM {src} \
