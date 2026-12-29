@@ -351,3 +351,40 @@ pub async fn paths_to_success(
     };
     insights::journeys(q, project, &firsts, &rows, f, &successes).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn json(board: &impl Serialize) -> Map<String, Value> {
+        match serde_json::to_value(board).unwrap() {
+            Value::Object(keys) => keys,
+            other => panic!("not an object: {other}"),
+        }
+    }
+
+    /// The whole board gives the keys it always gave (#1198). Its home page
+    /// alone has none for the parts: nobody reads them there as empty.
+    #[test]
+    fn the_parts_have_their_keys_in_the_whole_board_only() {
+        let home = json(&Board::default());
+        let whole = json(&FullBoard::of(Board::default(), Detail::default()));
+        for part in [
+            "vitals_why",
+            "retention",
+            "retention_trend",
+            "task_times",
+            "role_features",
+            "releases",
+            "readiness",
+            "journeys",
+            "funnels",
+        ] {
+            assert!(whole.contains_key(part), "{part} left the whole board");
+            assert!(!home.contains_key(part), "{part} looks read, and empty");
+        }
+        assert!(home.keys().all(|k| whole.contains_key(k)));
+        assert!(whole["users"]["resurrected"].is_i64());
+        assert!(home["users"].get("resurrected").is_none());
+    }
+}
