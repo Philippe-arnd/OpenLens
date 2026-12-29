@@ -21,7 +21,7 @@ const MAX_TEXT: usize = 200;
 fn refused(e: EngineError) -> Error {
     match e {
         EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
-        EngineError::Query(_) => Error::Unavailable(e.to_string()),
+        EngineError::Query(_) | EngineError::Unread(_) => Error::Unavailable(e.to_string()),
     }
 }
 
