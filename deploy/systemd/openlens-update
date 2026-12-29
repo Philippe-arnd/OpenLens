@@ -4,7 +4,7 @@
 # Guide: docs/deploy/systemd.md. Run as root, by hand or from
 # openlens-update@<channel>.timer.
 #
-# CHANNEL is `latest` (newest stable release) or a minor such as `0.6`
+# CHANNEL is `latest` (newest stable release) or a minor such as `0.19`
 # (patches of that minor only). Pre-releases and `edge` are never installed.
 #
 # 1. Finds the newest matching release on GitHub. Older or equal: nothing to do.
@@ -33,7 +33,7 @@ KEEP=3
 log() { printf 'openlens-update: %s\n' "$*" >&2; }
 die() { log "$*"; exit 1; }
 
-usage() { die "usage: openlens-update latest|X.Y (for example 0.6)"; }
+usage() { die "usage: openlens-update latest|X.Y (for example 0.19)"; }
 
 [ $# -eq 1 ] || usage
 CHANNEL=$1
