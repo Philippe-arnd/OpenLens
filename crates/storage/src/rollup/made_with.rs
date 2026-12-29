@@ -1,5 +1,6 @@
 //! Which feature map a daily table was made with, and the tables to make
-//! again once another map is in force (#1212, D-271).
+//! again: once another map is in force (#1212, D-271), or because events came
+//! after them ([`super::late`], D-272).
 //!
 //! The rows of four tables depend on the map: those with a `map_version`
 //! column. A reader leaves such a table when its rows are from another
@@ -16,9 +17,10 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::file::statistics::Statistics;
 
+use super::late::is_late;
 use super::{closed_days, day_dir, lacking, tables};
-use crate::segments::has_parquet;
-use crate::{EVENT_RETENTION_DAYS, Result, project_dir};
+use crate::segments::last_written;
+use crate::{CLICK_DETAIL_DAYS, EVENT_RETENTION_DAYS, Result, project_dir};
 
 /// The column of the tables whose rows depend on the feature map.
 const COLUMN: &str = "map_version";
@@ -73,14 +75,18 @@ fn made_with(dir: &Path, name: &str, version: Option<i64>) -> bool {
     })
 }
 
-/// The tables of the closed days of `project` made with another feature map
-/// than `version`, the one in force (`None`: no map), the newest days first:
-/// the board shows those (D-271). A table that the day lacks is not among
-/// them ([`lacking`]), so a pass never makes one twice.
+/// The tables of the closed days of `project` to make again, the newest days
+/// first: the board shows those. They were made with another feature map than
+/// `version`, the one in force (`None`: no map) (D-271), or before some of the
+/// events of their day came (D-272). A table that the day lacks is not among
+/// them ([`lacking`]), and one that has both reasons is there once, so a pass
+/// never makes one twice.
 ///
 /// Only the days that still have their events: any other one keeps the tables
 /// it has, since nothing can make them again. A day past the retention counts
-/// as such, because its events may be half deleted.
+/// as such, because its events may be half deleted. After
+/// [`CLICK_DETAIL_DAYS`], the click trim writes the files of a day again, and
+/// their dates no longer say when its events came.
 pub fn outdated(
     root: &Path,
     project: &str,
@@ -88,25 +94,28 @@ pub fn outdated(
     version: Option<i64>,
 ) -> Result<Vec<(NaiveDate, &'static str)>> {
     let events = project_dir(root, project)?;
-    let oldest = (now - Duration::days(EVENT_RETENTION_DAYS)).date_naive();
-    let by_map: Vec<&'static str> = tables()
-        .into_iter()
-        .filter(|(_, schema)| schema.field_with_name(COLUMN).is_ok())
-        .map(|(name, _)| name)
-        .collect();
+    let first = |days| (now - Duration::days(days)).date_naive();
+    let (oldest, dated) = (first(EVENT_RETENTION_DAYS), first(CLICK_DETAIL_DAYS));
+    let tables = tables().map(|(name, schema)| (name, schema.field_with_name(COLUMN).is_ok()));
     let mut out = Vec::new();
     for day in closed_days(root, project, now)?.into_iter().rev() {
-        if day < oldest || !has_parquet(&events.join(format!("date={}", day.format("%Y-%m-%d")))) {
+        if day < oldest {
             continue;
         }
+        let day_events = events.join(format!("date={}", day.format("%Y-%m-%d")));
+        let Some(stored) = last_written(&day_events) else {
+            continue;
+        };
         let dir = day_dir(root, project, day)?;
         let lacks = lacking(root, project, day);
-        out.extend(
-            by_map
-                .iter()
-                .filter(|name| !lacks.contains(name) && !made_with(&dir, name, version))
-                .map(|name| (day, *name)),
-        );
+        for (name, by_map) in tables {
+            let late =
+                || day >= dated && is_late(&dir.join(format!("{name}.parquet")), stored, now);
+            let of_another_map = || by_map && !made_with(&dir, name, version);
+            if !lacks.contains(&name) && (late() || of_another_map()) {
+                out.push((day, name));
+            }
+        }
     }
     Ok(out)
 }

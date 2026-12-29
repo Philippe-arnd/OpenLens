@@ -168,6 +168,16 @@ pub(crate) fn has_parquet(dir: &Path) -> bool {
     })
 }
 
+/// When the Parquet files of `dir` were last written; `None` without one.
+pub(crate) fn last_written(dir: &Path) -> Option<std::time::SystemTime> {
+    fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().extension().is_some_and(|x| x == "parquet"))
+        .filter_map(|e| e.metadata().ok()?.modified().ok())
+        .max()
+}
+
 /// The UTC days of `project` from `from` to `to` (both included) that have
 /// a rollup but no events on disk, oldest first (#489): their events went
 /// to the cold tier (D-031) or past the retention (D-015), and rollups are

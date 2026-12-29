@@ -14,8 +14,9 @@ use crate::{AppState, privacy};
 pub(crate) enum Outcome {
     /// Written.
     Written,
-    /// Events were erased or moved while it was computed, so it was not
-    /// written. The next pass computes it again: this is not a failure.
+    /// Events were erased, moved or imported while it was computed, so it
+    /// was not written. The next pass computes it again: this is not a
+    /// failure.
     Refused,
     /// Not computed or not written; the log names the table and says why.
     Failed,

@@ -154,8 +154,9 @@ async fn a_table_that_fails_leaves_the_others_and_is_the_only_one_done_again() {
     }
     assert_eq!((complete, lacking()), (0, vec![first]));
     // A date on the others, which computing them again would change. Their
-    // content stays: a table that gained columns is opened to see them.
-    let long_ago = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+    // content stays: a table that gained columns is opened to see them. With
+    // an older date, their events would have them made again (D-272).
+    let long_ago = std::time::SystemTime::from(now);
     let dated: Vec<_> = rollup::tables()
         .into_iter()
         .map(|(name, _)| name)
@@ -391,6 +392,188 @@ async fn a_day_without_its_events_keeps_its_tables() {
     assert!(after[0] != before[0], "made again with the map");
     assert!(after[1..] == before[1..], "nothing to make them from");
     assert!(to_do(&state, &project, now).await.is_empty());
+}
+
+/// Import `lines` into the project, as one chunk of the CLI.
+async fn import(state: &crate::AppState, project: &str, lines: &str) {
+    use tower::ServiceExt;
+    let state = crate::AppState {
+        admin_token_hash: openlens_meta::sha256_hex("adm_test").into(),
+        ..state.clone()
+    };
+    let chunk = axum::http::Request::post(format!("/api/projects/{project}/import"))
+        .header("authorization", "Bearer adm_test")
+        .body(axum::body::Body::from(lines.to_owned()))
+        .unwrap();
+    let answer = crate::router(state).oneshot(chunk).await.unwrap();
+    assert_eq!(answer.status(), axum::http::StatusCode::OK);
+}
+
+/// Make users of `who`, with no event of theirs in the files: the board
+/// counts nobody else.
+fn identify(state: &crate::AppState, project: &str, who: &[&str]) {
+    let events: Vec<_> = who
+        .iter()
+        .map(|who| openlens_event::Event {
+            event: "$identify".into(),
+            distinct_id: (*who).into(),
+            ..view(project, chrono::Utc::now().date_naive())
+        })
+        .collect();
+    crate::identity::record(state, project, &events, &[]).unwrap();
+}
+
+/// The line of an import where `who` succeeds on the search page on the UTC
+/// `day`.
+fn found(who: &str, day: chrono::NaiveDate) -> String {
+    serde_json::json!({
+        "event": "found",
+        "distinct_id": who,
+        "session_id": format!("s-{who}"),
+        "timestamp": format!("{day}T12:00:00Z"),
+        "properties": { "$pathname": "/search" },
+    })
+    .to_string()
+}
+
+/// The days of an import are read from their events at once, although they
+/// were rolled up. They are rolled up again when the import is over, and not
+/// between two of its chunks (#1215, D-272).
+#[tokio::test]
+async fn an_import_into_rolled_up_days_counts_before_and_after_the_next_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = chrono::Utc::now();
+    let days = last_closed_days(now, 3);
+    let (state, project) = server_with(dir.path(), &days).await;
+    identify(&state, &project, &["u1", "u2"]);
+    push_map(&state, &project, "search", "/search");
+    let mut retries = Retries::default();
+    assert_eq!(super::roll_up(&state, now, &mut retries).await, 3);
+    let (before, usual) = board(&state, &project).await;
+    // What the boards keep of a past window goes with the tables.
+    let past = state.boards.closed();
+    let (key, window) = ((project.clone(), "past".to_owned(), 1), (days[2], days[0]));
+    past.put(key.clone(), window, past.mark(), Default::default());
+    assert!(past.get(&key, window).is_some());
+
+    import(&state, &project, &found("u2", days[1])).await;
+    assert!(past.get(&key, window).is_none());
+    let (at_once, more) = board(&state, &project).await;
+    assert_ne!(at_once, before);
+    assert!(more > usual, "{more} queries read closed days, not {usual}");
+
+    // The next chunk may bring more to the same day: it waits.
+    assert_eq!(super::roll_up(&state, now, &mut retries).await, 0);
+    import(&state, &project, &found("u1", days[1])).await;
+    let (whole, _) = board(&state, &project).await;
+    assert_ne!(whole, at_once);
+    let later = chrono::Utc::now() + chrono::Duration::minutes(2);
+    let restarted = crate::AppState {
+        caches: Default::default(),
+        ..state.clone()
+    };
+    for state in [&state, &restarted] {
+        let day = to_do(state, &project, later).await;
+        assert_eq!(day.len(), rollup::tables().len(), "one day, once");
+        assert!(day.iter().all(|(day, _)| *day == days[1]));
+    }
+    assert_eq!(super::roll_up(&state, later, &mut retries).await, 1);
+    assert_eq!(board(&state, &project).await, (whole, usual));
+}
+
+/// The events of an SDK that was offline do not take a day out of use. Its
+/// tables are made again with them, once a day at most however often they
+/// come, and a restart forgets none (#1215, D-272).
+#[tokio::test]
+async fn late_events_have_their_day_rolled_up_again_once_a_day_at_most() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = chrono::Utc::now();
+    let days = last_closed_days(now, 2);
+    let (state, project) = server_with(dir.path(), &days).await;
+    identify(&state, &project, &["u1"]);
+    push_map(&state, &project, "search", "/search");
+    super::roll_up(&state, now, &mut Retries::default()).await;
+    let (rolled, usual) = board(&state, &project).await;
+
+    for session in ["late-1", "late-2"] {
+        let event = openlens_event::Event {
+            uuid: session.into(),
+            session_id: Some(session.into()),
+            ..view(&project, days[0])
+        };
+        state.writer.lock().unwrap().append(&[event]).unwrap();
+        crate::flush_now(&state).unwrap();
+        assert_eq!(board(&state, &project).await, (rolled.clone(), usual));
+    }
+    let hours = |n| now + chrono::Duration::hours(n);
+    assert!(to_do(&state, &project, hours(23)).await.is_empty());
+    let restarted = crate::AppState {
+        boards: Default::default(),
+        caches: Default::default(),
+        ..state.clone()
+    };
+    let again = to_do(&restarted, &project, hours(25)).await;
+    let tables = rollup::tables().map(|(name, _)| (days[0], name));
+    assert_eq!(again, tables);
+    super::roll_up(&restarted, hours(25), &mut Retries::default()).await;
+    assert!(to_do(&restarted, &project, hours(25)).await.is_empty());
+    let (with_them, reads) = board(&restarted, &project).await;
+    assert_ne!(with_them, rolled);
+    assert_eq!(reads, usual);
+}
+
+/// A table that was being computed when an import brought events to its day
+/// is without them: it is not written (#1215, D-272).
+#[tokio::test]
+async fn a_table_is_dropped_when_an_import_comes_while_it_is_computed() {
+    let dir = tempfile::tempdir().unwrap();
+    let day = last_closed_days(chrono::Utc::now(), 1)[0];
+    let (state, project) = server_with(dir.path(), &[day]).await;
+    // An erasure under way: the table waits for its end to be written.
+    let (started, erasing) = std::sync::mpsc::channel();
+    let (finish, finished) = std::sync::mpsc::channel::<()>();
+    let erasure = std::thread::spawn(move || {
+        let _guard = crate::privacy::MAINTENANCE.lock().unwrap();
+        started.send(()).unwrap();
+        finished.recv().unwrap();
+    });
+    erasing.recv().unwrap();
+    // The lock is fair: we get it back once the table is computed.
+    let turn = state.boards.exclusive().await;
+    let table = tokio::spawn({
+        let (state, project) = (state.clone(), project.clone());
+        async move { crate::rollup_pass::table(&state, &project, day, "person_day").await }
+    });
+    tokio::task::yield_now().await;
+    drop(turn);
+    drop(state.boards.exclusive().await);
+
+    import(&state, &project, &found("u2", day)).await;
+    finish.send(()).unwrap();
+    erasure.join().unwrap();
+    assert_eq!(table.await.unwrap(), crate::rollup_write::Outcome::Refused);
+    assert!(rollup::lacking(dir.path(), &project, day).contains(&"person_day"));
+}
+
+/// Nothing could make the tables of a day again once its events are on S3 or
+/// past their retention: an import leaves them (#1215, D-272).
+#[tokio::test]
+async fn an_import_leaves_the_tables_that_no_pass_could_make_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let today = chrono::Utc::now().date_naive();
+    let ago = |days| today - chrono::Duration::days(days);
+    let (on_s3, expired) = (ago(130), ago(openlens_storage::EVENT_RETENTION_DAYS + 1));
+    let (state, project) = server_with(dir.path(), &[on_s3, expired]).await;
+    let cold = dir.path().join(format!("cold/project={project}"));
+    std::fs::create_dir_all(&cold).unwrap();
+    std::fs::write(cold.join(format!("date={on_s3}")), "").unwrap();
+    for day in [on_s3, expired] {
+        let generation = rollup::generation();
+        let written = rollup::write(dir.path(), &project, day, generation, &rollup::empty());
+        assert!(written.unwrap());
+        import(&state, &project, &found("u2", day)).await;
+        assert!(rollup::has(dir.path(), &project, day).unwrap(), "{day}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
