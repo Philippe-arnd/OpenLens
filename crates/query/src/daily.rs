@@ -63,7 +63,7 @@ impl Daily {
         began: Option<NaiveDate>,
     ) -> Self {
         let first = anonymous.map(|a| identified.map_or(a, |i| i.min(a)).div_euclid(DAY));
-        let began = began.map(|d| (d - NaiveDate::default()).num_days());
+        let began = began.map(number);
         Self {
             first,
             first_of_all: first.map(|f| began.map_or(f, |b| b.min(f))),
@@ -94,16 +94,24 @@ impl Daily {
     }
 
     fn days_at(self, now: i64, start: i64, end: i64) -> i64 {
-        let Some(first) = self.first else { return 1 };
         let day = |ago: i64| now.saturating_sub(ago).div_euclid(DAY);
         let whole = start
             .saturating_sub(end)
             .saturating_add(DAY - 1)
             .div_euclid(DAY);
-        let used = day(end)
-            .saturating_sub(day(start).max(first))
-            .saturating_add(1);
-        whole.min(used).max(1)
+        self.used(day(start), day(end)).min(whole).max(1)
+    }
+
+    /// The whole UTC days from `from` to `to`, both included, that a period is
+    /// an average of: all but those before the first user.
+    #[must_use]
+    pub fn days_between(self, from: NaiveDate, to: NaiveDate) -> i64 {
+        self.used(number(from), number(to))
+    }
+
+    fn used(self, from: i64, to: i64) -> i64 {
+        let Some(first) = self.first else { return 1 };
+        to.saturating_sub(from.max(first)).saturating_add(1).max(1)
     }
 
     /// The number of people to show for `n`, counted once a day over the
@@ -128,9 +136,17 @@ impl Daily {
     }
 
     fn mean_of_days(self, n: i64, first: i64, last: i64) -> i64 {
-        let Some(start) = self.first else { return n };
-        average(n, last.saturating_sub(first.max(start)).saturating_add(1))
+        if self.on() {
+            average(n, self.used(first, last))
+        } else {
+            n
+        }
     }
+}
+
+/// The days from 1970 to `day`.
+fn number(day: NaiveDate) -> i64 {
+    (day - NaiveDate::default()).num_days()
 }
 
 /// `n` over `days`, to the nearest, and at least 1 when `n` is.
@@ -365,6 +381,18 @@ mod tests {
         assert!(!each.on());
         assert_eq!(each.mean(42, 7 * DAY, 0), 42);
         assert_eq!(each.of_all().mean(42, 7 * DAY, 0), 42);
+    }
+
+    /// The day after a period is none of its days.
+    #[test]
+    fn a_period_of_whole_days_ends_with_its_last_day() {
+        let day = |n: i64| NaiveDate::default() + chrono::Duration::days(n);
+        let from = |n: i64| Daily::new(Some(n * DAY), None, None);
+        assert_eq!(from(10).days_between(day(93), day(99)), 7);
+        assert_eq!(from(95).days_between(day(93), day(99)), 5);
+        assert_eq!(from(99).days_between(day(93), day(99)), 1);
+        assert_eq!(from(100).days_between(day(93), day(99)), 1, "never none");
+        assert_eq!(Daily::default().days_between(day(93), day(99)), 1);
     }
 
     /// Visitors came for 20 days before the first user did: they are divided

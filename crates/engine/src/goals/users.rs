@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
+use chrono::{Duration, NaiveDate};
 use openlens_query::Daily;
 
 use super::{Weekly, monday};
@@ -87,18 +87,16 @@ pub(super) fn average(
     days: &BTreeMap<NaiveDate, WeekUsers>,
     followed: &BTreeMap<NaiveDate, WeekUsers>,
     daily: Daily,
-    now: DateTime<Utc>,
+    today: NaiveDate,
 ) {
-    let today = now.date_naive();
     (w.mau, w.stickiness) = (Vec::new(), Vec::new());
     for (wk, u) in days.iter().filter(|(_, u)| u.month > 0) {
         let key = wk.format("%Y-%m-%d").to_string();
         if !w.dau.iter().any(|(k, _)| *k == key) {
             continue;
         }
-        let ago = |d: NaiveDate| (now.naive_utc() - d.and_time(NaiveTime::MIN)).num_seconds();
-        let month = Duration::weeks(3);
-        let n = daily.days(ago(*wk - month), ago(*wk + Duration::weeks(1)).max(0));
+        let sunday = *wk + Duration::days(6);
+        let n = daily.days_between(*wk - Duration::weeks(3), sunday.min(today));
         w.mau.push((key.clone(), u.month as f64 / n as f64));
         if let Some(f) = followed.get(wk).filter(|f| f.month > 0) {
             let days = ((today - *wk).num_days() + 1).clamp(1, 7);

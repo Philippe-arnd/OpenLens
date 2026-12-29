@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use chrono::{Duration, Utc};
+use chrono::{Datelike, Duration, Utc};
 use openlens_engine::commands::Host;
 use openlens_engine::{Filters, board, population};
 use openlens_event::Event;
@@ -276,6 +276,37 @@ async fn visitors_from_before_the_first_user_are_an_average_too() {
         let hit: Vec<_> = errors.iter().map(|e| (e.count, e.users)).collect();
         assert_eq!(hit, [(20, 2)], "{from}");
     }
+}
+
+/// The users of a past week are divided by its days since the first user,
+/// not by the Monday after it too.
+#[tokio::test]
+async fn a_past_week_ends_with_its_sunday() {
+    let today = Utc::now().date_naive();
+    let monday = today - Duration::days(i64::from(today.weekday().num_days_from_monday()) + 7);
+    let five = Kind {
+        came: 5,
+        used: 0,
+        done: 0,
+    };
+    let mut evs = Vec::new();
+    // From its Wednesday to its Sunday.
+    for day in 2..7 {
+        let noon = (monday + Duration::days(day)).and_hms_opt(12, 0, 0);
+        for mut e in in_browsers(USER, five, day * 1_000) {
+            e.uuid = format!("{}-{day}", e.uuid);
+            e.session_id = e.session_id.map(|s| format!("{s}-{day}"));
+            e.timestamp = noon.unwrap().and_utc();
+            e.received_at = e.timestamp;
+            evs.push(e);
+        }
+    }
+    let host = host(&evs).await;
+    let weeks = openlens_engine::goals::weekly(&host.query, "p", None, &Filters::default())
+        .await
+        .unwrap();
+    let mau = weeks.mau.iter().find(|(wk, _)| *wk == monday.to_string());
+    assert_eq!(mau.map(|(_, n)| *n), Some(5.0), "{:?}", weeks.mau);
 }
 
 /// An alert rule on active users reads the average too: a rule under 5
