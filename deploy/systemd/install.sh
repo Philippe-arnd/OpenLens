@@ -36,14 +36,35 @@ ENV_FILE=/etc/openlens/openlens.env
 log() { printf 'install.sh: %s\n' "$*" >&2; }
 die() { log "$*"; exit 1; }
 
-# Newest stable tag (vX.Y.Z, no suffix) of channel $1.
+# GET $1 of the repository on GitHub's API. Returns 2 when it has no such
+# thing (404), 1 when it does not answer or refuses.
+github() {
+  answer=$(curl -fsS --retry 3 -w '\n%{http_code}' -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/$REPO/$1") || true
+  case "$(printf '%s\n' "$answer" | tail -n 1)" in
+    200) printf '%s\n' "$answer" | sed '$d' ;;
+    404) return 2 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Newest stable release (vX.Y.Z, no suffix) of channel $1; nothing when it
+# has none. The same as in openlens-update, which says why it asks this way.
 resolve_tag() {
-  json=$(curl -fsS --retry 3 -H 'Accept: application/vnd.github+json' \
-    "https://api.github.com/repos/$REPO/releases?per_page=100") || return 1
-  tags=$(printf '%s' "$json" | jq -r '.[] | select(.draft == false and .prerelease == false) | .tag_name') || return 1
-  printf '%s\n' "$tags" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-    | { if [ "$1" = latest ]; then cat; else grep -F "v$1." || true; fi; } \
-    | sort -V | tail -n 1
+  case "$1" in latest) prefix=v ;; *) prefix="v$1." ;; esac
+  json=$(github "git/matching-refs/tags/$prefix") || return 1
+  tags=$(printf '%s\n' "$json" | jq -r '.[].ref') || return 1
+  tags=$(printf '%s\n' "$tags" | sed -n 's#^refs/tags/\(v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p' | sort -rV | sed -n 1,5p)
+  for candidate in $tags; do
+    found=0
+    json=$(github "releases/tags/$candidate") || found=$?
+    [ "$found" != 1 ] || return 1
+    [ "$found" = 0 ] || continue
+    if printf '%s\n' "$json" | jq -e '.draft == false and .prerelease == false' > /dev/null; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
 }
 
 # True when version $1 (vX.Y.Z) is older than $2.

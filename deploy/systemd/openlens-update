@@ -60,19 +60,41 @@ unit_env() {
   systemctl show -p Environment --value "$UNIT" | tr ' ' '\n' | sed -n "s/^$1=//p" | tail -n 1
 }
 
-# Newest tag of the channel: stable releases only (vX.Y.Z, no suffix).
+# GET $1 of the repository on GitHub's API. Returns 2 when it has no such
+# thing (404), 1 when it does not answer or refuses.
+github() {
+  local answer
+  answer=$(curl -fsS --retry 3 -w '\n%{http_code}' -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/$REPO/$1") || true
+  case "$(printf '%s\n' "$answer" | tail -n 1)" in
+    200) printf '%s\n' "$answer" | sed '$d' ;;
+    404) return 2 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Newest stable release (vX.Y.Z, no suffix) of channel $1; nothing when it
+# has none. The list of releases has 100 a page and every push to main adds
+# one, so this asks for the tags that start like the channel, which come in
+# one answer, then whether the newest one has its release: a tag has none
+# until its files are built. Two calls most often, six at most, of the 60 an
+# hour that GitHub allows without a login. The same as in install.sh.
 resolve_tag() {
-  local pattern
-  if [ "$CHANNEL" = latest ]; then
-    pattern='^v[0-9]+\.[0-9]+\.[0-9]+$'
-  else
-    pattern="^v${CHANNEL//./\\.}\\.[0-9]+\$"
-  fi
-  local tags
-  tags=$(curl -fsS --retry 3 -H 'Accept: application/vnd.github+json' \
-    "https://api.github.com/repos/$REPO/releases?per_page=100" \
-    | jq -r '.[] | select(.draft == false and .prerelease == false) | .tag_name') || return 1
-  printf '%s\n' "$tags" | { grep -E "$pattern" || true; } | sort -V | tail -n 1
+  local prefix json tags tag found
+  case "$1" in latest) prefix=v ;; *) prefix="v$1." ;; esac
+  json=$(github "git/matching-refs/tags/$prefix") || return 1
+  tags=$(printf '%s\n' "$json" | jq -r '.[].ref') || return 1
+  tags=$(printf '%s\n' "$tags" | sed -n 's#^refs/tags/\(v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p' | sort -rV | sed -n 1,5p)
+  for tag in $tags; do
+    found=0
+    json=$(github "releases/tags/$tag") || found=$?
+    [ "$found" != 1 ] || return 1
+    [ "$found" = 0 ] || continue
+    if printf '%s\n' "$json" | jq -e '.draft == false and .prerelease == false' > /dev/null; then
+      printf '%s\n' "$tag"
+      return 0
+    fi
+  done
 }
 
 current_tag() {
@@ -162,7 +184,7 @@ trap '[ -z "$WORK" ] || rm -rf "$WORK"' EXIT
 
 main() {
   local tag current previous started
-  tag=$(resolve_tag) || die "cannot read the releases from GitHub"
+  tag=$(resolve_tag "$CHANNEL") || die "cannot read the releases from GitHub"
   [ -n "$tag" ] || die "no stable release in channel $CHANNEL"
   current=$(current_tag)
   if [ -n "$current" ]; then
