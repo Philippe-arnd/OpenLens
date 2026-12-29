@@ -12,8 +12,9 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
+use crate::keylist::among;
 use crate::whole::{ASK, whole};
-use crate::{Filters, Result, int, lit, source, text};
+use crate::{Filters, Result, int, source, text};
 
 /// Most steps shown.
 pub const DEPTH: usize = 5;
@@ -192,18 +193,7 @@ pub async fn flows(
                 .collect()
         })
         .unwrap_or_default();
-    let ok = if successes.is_empty() {
-        "FALSE".to_owned()
-    } else {
-        format!(
-            "event IN ({})",
-            successes
-                .iter()
-                .map(|s| lit(s))
-                .collect::<Result<Vec<_>>>()?
-                .join(", ")
-        )
-    };
+    let ok = among("event", successes.iter().map(String::as_str))?;
     let sql = format!(
         "SELECT session_id, feature, CASE WHEN {ok} THEN 1 ELSE 0 END AS ok FROM {src} \
          WHERE {w} AND session_id IS NOT NULL AND (feature IS NOT NULL OR {ok}) \

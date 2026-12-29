@@ -134,6 +134,9 @@ async fn said(q: &QueryEngine, map: &FeatureMap, now: DateTime<Utc>) -> Value {
         crate::verdict_read::compare_release(q, p, scope, &releases.releases, "v2", &against, now)
             .await;
     let ai = crate::ai_outcomes::outcomes(q, p, Some(map), &f, None, 30).await;
+    let weekly = crate::goals::weekly(q, p, Some(map), &f).await.unwrap();
+    let of_first = |of: &BTreeMap<String, Vec<(String, f64)>>| of.get(&key(0)).cloned();
+    let asked = crate::FlowQuery::default();
 
     json!({
         "health": of_two.map(|x| (x.uses, x.users, x.success_users)).collect::<Vec<_>>(),
@@ -156,6 +159,8 @@ async fn said(q: &QueryEngine, map: &FeatureMap, now: DateTime<Utc>) -> Value {
         "ai": ai.unwrap().features,
         "agents": crate::agent_visitors::read(q, p, Some(map), 30, now).await.unwrap(),
         "below": crate::rules::features::below(q, p, map, now).await,
+        "weekly": (of_first(&weekly.adoption), of_first(&weekly.success), weekly.revenue),
+        "flow": crate::flows(q, p, Some(map), &f, &asked).await.unwrap(),
     })
 }
 
@@ -188,6 +193,8 @@ async fn the_largest_map_says_of_two_features_what_a_small_one_says() {
     assert!(arms.iter().any(|a| a["reached"] == 1), "{arms:?}");
     assert_eq!(large["team"]["acme"], 1);
     assert_eq!(large["activated"], true);
+    assert_eq!(large["weekly"][2]["now"], 24.0, "{}", large["weekly"]);
+    assert_eq!(large["flow"]["succeeded"], 2, "{}", large["flow"]);
     assert_eq!(large["ai"][0]["feature"], key(0));
     assert_eq!(large["ai"][0]["rates"]["success"]["count"], 1);
     let below: Vec<&Value> = large["below"].as_array().unwrap().iter().collect();
