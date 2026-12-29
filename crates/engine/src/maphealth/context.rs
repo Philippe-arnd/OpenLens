@@ -6,7 +6,8 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use super::{FeatureHealth, Finding, Rung, measure};
+use super::unread::take;
+use super::{FeatureHealth, Finding, Rung, UnreadPart, measure};
 use crate::errors::SERVER_ID;
 use crate::inforce::{FeatureRelease, rate};
 use crate::population::{all_per_day_between, per_day};
@@ -28,6 +29,10 @@ pub struct FeatureContext {
     /// What was measured on part of the 30 days only, in words (#1184).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub partial: Vec<String>,
+    /// What could not be read, and why: the field is empty for that reason,
+    /// not because there is nothing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<UnreadPart>,
     /// (canonical role, users, success users), last 30 days.
     pub roles: Vec<(String, i64, i64)>,
     /// (path, events), top 10, last 30 days.
@@ -105,7 +110,8 @@ pub struct FeatureFlag {
 /// [`FeatureContext`] for `key` (its current key or a former one).
 /// `history` holds the stored map versions and the recorded releases, for
 /// the releases (#283, D-070); record what they derived with
-/// [`crate::inforce::record`].
+/// [`crate::inforce::record`]. A part that cannot be read leaves the
+/// others: [`FeatureContext::unread`] names it.
 pub async fn feature_context(
     q: &QueryEngine,
     project: &str,
@@ -128,7 +134,9 @@ pub async fn feature_context(
         .map(|h| h.version)
         .max();
     let days = crate::mapdays::MapDays::load(q, project, version).await?;
-    let health = measure(q, project, m, &days, f).await?;
+    let mut unread = Vec::new();
+    let mut health = take(&mut unread, "map", measure(q, project, m, &days, f).await)?;
+    unread.append(&mut health.unread);
     let src = source(Some(m));
     let w30 = f.clause(30)?;
     let k = crate::lit(&key)?;
@@ -178,6 +186,16 @@ pub async fn feature_context(
         q.sql(project, &sessions),
         q.sql(project, &flags)
     );
+    let releases = take(&mut unread, "releases", rel)?;
+    let mut rows = |part, read: std::result::Result<openlens_query::QueryResult, _>| {
+        take(&mut unread, part, read.map(|x| x.rows))
+    };
+    let (r, p) = (rows("roles", r)?, rows("pages", p)?);
+    let (err, ses, fl) = (
+        rows("errors", err)?,
+        rows("sessions", ses)?,
+        rows("flags", fl)?,
+    );
     let area = def.as_ref().and_then(|d| d.area.clone());
     let own = health.features.iter().find(|x| x.key == key).cloned();
     let user_days = own.as_ref().map_or(0, |h| h.user_days);
@@ -197,13 +215,12 @@ pub async fn feature_context(
             .cloned()
             .collect(),
         partial: health.partial.clone(),
-        roles: r?
-            .rows
+        unread,
+        roles: r
             .iter()
             .filter_map(|x| Some((text(x, "role")?, int(x, "u"), int(x, "s"))))
             .collect(),
-        pages: p?
-            .rows
+        pages: p
             .iter()
             .filter_map(|x| Some((text(x, "path")?, int(x, "n"))))
             .collect(),
@@ -225,7 +242,7 @@ pub async fn feature_context(
             .filter(|x| area.is_some() && x.area == area && x.key != key)
             .map(|x| x.key.clone())
             .collect(),
-        releases: rel?,
+        releases,
         touched_by: crate::release_features::touched_by(history, &key, def.as_ref()),
         relations: health
             .relations
@@ -233,8 +250,7 @@ pub async fn feature_context(
             .filter(|x| x.first == key || x.then == key)
             .cloned()
             .collect(),
-        errors: err?
-            .rows
+        errors: err
             .iter()
             .map(|x| FeatureError {
                 message: text(x, "msg").map(crate::unescaped).unwrap_or_default(),
@@ -243,8 +259,7 @@ pub async fn feature_context(
                 last_session: text(x, "last_session"),
             })
             .collect(),
-        sessions: ses?
-            .rows
+        sessions: ses
             .iter()
             .filter_map(|x| {
                 Some(FeatureSession {
@@ -255,8 +270,7 @@ pub async fn feature_context(
                 })
             })
             .collect(),
-        flags: fl?
-            .rows
+        flags: fl
             .iter()
             .filter_map(|x| {
                 Some(FeatureFlag {

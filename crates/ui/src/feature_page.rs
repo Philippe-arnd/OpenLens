@@ -131,7 +131,8 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
             @if v.tab == "errors" {
                 section.card.wide {
                     h2.coral { (icon("alert")) "Errors in sessions that used it" }
-                    @if v.ctx.errors.is_empty() { p.muted { "No error in those sessions in the last 30 days." } }
+                    @if let Some(x) = unread(v.ctx, "errors") { (x) }
+                    @else if v.ctx.errors.is_empty() { p.muted { "No error in those sessions in the last 30 days." } }
                     @else {
                         table.plain {
                             thead { tr { th { "Message" } (th_num("Times")) (th_num("Users")) th { span.sr-only { "Replay" } } } }
@@ -146,7 +147,8 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
             } @else if v.tab == "replays" {
                 section.card.wide {
                     h2.violet { (icon("play")) "Recorded sessions that used it" }
-                    @if v.replays.is_empty() { p.muted { "No recording among the latest sessions that used it (replay off, no consent, or not kept)." } }
+                    @if let Some(x) = unread(v.ctx, "sessions") { (x) }
+                    @else if v.replays.is_empty() { p.muted { "No recording among the latest sessions that used it (replay off, no consent, or not kept)." } }
                     @else {
                         table.plain {
                             thead { tr { th { "Last use" } th { "User" } th { "Outcome" } th { span.sr-only { "Play" } } } }
@@ -162,7 +164,8 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
             } @else if v.tab == "flags" {
                 section.card.wide {
                     h2.sun { (icon("flag")) "Flags on while it was used" }
-                    @if v.ctx.flags.is_empty() { p.muted { "No flag was on during its use in the last 30 days." } }
+                    @if let Some(x) = unread(v.ctx, "flags") { (x) }
+                    @else if v.ctx.flags.is_empty() { p.muted { "No flag was on during its use in the last 30 days." } }
                     @else {
                         table.plain {
                             thead { tr { th { "Flag" } (th_num("Users with it on")) (th_num("Succeeded")) } }
@@ -189,7 +192,8 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                 }
                 section.card.wide {
                     h2.coral { (icon("release")) "Use per release" }
-                    @if v.ctx.releases.is_empty() { p.muted { "Not used in the last 90 days." } }
+                    @if let Some(x) = unread(v.ctx, "releases") { (x) }
+                    @else if v.ctx.releases.is_empty() { p.muted { "Not used in the last 90 days." } }
                     @else {
                         table.plain {
                             thead { tr { th { "Release" } th { "Since" } (th_num("Users")) (th_num("Uses")) (th_num("Succeeded")) th { "Counted with" } } }
@@ -260,6 +264,9 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                     (relations(v.p.id, &v.ctx.relations))
                 }
                 @for x in &v.ctx.partial { p.muted.small { (crate::features::ticks(x)) "." } }
+                @for part in ["map", "candidates", "drift", "relations"] {
+                    @if let Some(x) = unread(v.ctx, part) { (x) }
+                }
                 @if !v.ctx.candidates.is_empty() {
                     (shapes(v.p.id, &v.ctx.candidates, 0))
                 }
@@ -276,6 +283,13 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
             }
         },
     )
+}
+
+/// That `part` of the page could not be read, and why; none when it was.
+/// Its place says so, instead of that there is nothing.
+pub(crate) fn unread(ctx: &openlens_engine::FeatureContext, part: &str) -> Option<Markup> {
+    let x = ctx.unread.iter().find(|x| x.part == part)?;
+    Some(html! { p.muted { (x.words()) "." } })
 }
 
 /// What its users said (#718): the feedbacks per rating, the texts after
@@ -471,6 +485,59 @@ mod tests {
         assert!(!crate::tests::has_iso_time(&html), "{html}");
         // Paris is ahead of UTC in November.
         assert!(html.contains("2026-11-16 21:49"), "{html}");
+    }
+
+    #[test]
+    fn a_part_that_was_not_read_says_so_instead_of_nothing() {
+        let p = ProjectInfo {
+            id: "p1",
+            name: "P",
+            key: "k",
+        };
+        let (feature, filters) = (export(), Filters::default());
+        let render = |ctx: &openlens_engine::FeatureContext, tab| {
+            feature_page(&FeaturePage {
+                p: &p,
+                feature: &feature,
+                ctx,
+                tab,
+                filters: &filters,
+                replays: &[],
+                versions: &[],
+                prev: None,
+                next: None,
+                paths: None,
+                task_time: None,
+                feedback: None,
+                health: None,
+                searches: None,
+            })
+            .into_string()
+        };
+        // Its tab, the part it shows, and what it says without one.
+        for (tab, part, nothing) in [
+            ("errors", "errors", "No error in those sessions"),
+            ("replays", "sessions", "No recording among"),
+            ("flags", "flags", "No flag was on"),
+            ("releases", "releases", "Not used in the last 90 days"),
+            ("overview", "candidates", "\u{0}"),
+        ] {
+            let mut ctx = openlens_engine::FeatureContext::default();
+            let html = render(&ctx, tab);
+            assert!(!html.contains("could not be read: it took"), "{html}");
+            assert_eq!(html.contains(nothing), tab != "overview", "{html}");
+            ctx.unread = vec![openlens_engine::maphealth::UnreadPart {
+                part,
+                reason: openlens_engine::UnreadReason::TimeLimit,
+                error: String::new(),
+            }];
+            let html = render(&ctx, tab);
+            assert!(
+                html.contains("could not be read: it took too long."),
+                "{html}"
+            );
+            assert!(!html.contains(nothing), "{html}");
+        }
     }
 
     #[test]

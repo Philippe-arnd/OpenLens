@@ -215,6 +215,7 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
                     }
                     (crate::cost::unavailable_note(&h.unavailable_days))
                     @for x in &h.partial { p.muted.small { (ticks(x)) "." } }
+                    @for x in &h.unread { p.muted.small { (x.words()) "." } }
                     div.next {
                         (icon("idea"))
                         div {

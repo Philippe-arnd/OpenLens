@@ -359,6 +359,9 @@ pub(crate) async fn feature_or_download(
     let mut ctx = match ctx {
         Ok(Some(c)) => {
             crate::record_release_maps(&state, &p.id, &f, &c.releases).await;
+            for x in &c.unread {
+                tracing::warn!(project = %p.id, part = x.part, err = %x.error, "a part of a feature's page was not read");
+            }
             c
         }
         Ok(None) => return gone(),
