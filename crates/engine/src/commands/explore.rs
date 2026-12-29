@@ -90,6 +90,16 @@ impl Serialize for Profile {
     }
 }
 
+/// The id of a person and the anonymous ones linked to it by `identify`: a
+/// session that began before the sign-in was recorded under one of these,
+/// and is theirs. Their own id alone when the links cannot be read.
+#[must_use]
+pub fn ids_of(meta: &openlens_meta::Meta, project: &str, who: &str) -> Vec<String> {
+    let mut ids = meta.aliases_of(project, who).unwrap_or_default();
+    ids.push(who.to_owned());
+    ids
+}
+
 /// `explore.person`: a person's profile.
 pub struct GetPerson;
 
@@ -110,7 +120,12 @@ impl Command for GetPerson {
         let person = host.meta().person(&p.id, &who).ok().flatten();
         let roles = host.meta().role_history(&p.id, &who).unwrap_or_default();
         let plans = host.meta().plan_history(&p.id, &who).unwrap_or_default();
-        let replays = openlens_replay::list(host.data_dir(), &p.id, Some(&who)).unwrap_or_default();
+        let replays = openlens_replay::list(
+            host.data_dir(),
+            &p.id,
+            Some(&ids_of(host.meta(), &p.id, &who)),
+        )
+        .unwrap_or_default();
         let events = crate::person_events(host.query(), &p.id, map, &who, 100)
             .await
             .unwrap_or_default();
@@ -425,21 +440,25 @@ pub struct FlagAudience {
 }
 
 /// Count the treated and held-out users of `f`, and those of them in
-/// `active`.
+/// `active`, by the rule that gives them the flag: the users of an
+/// always-on account (`accounts`, [`accounts_of`]) are treated, and those
+/// the rollout has not reached are in neither group.
 #[must_use]
 pub fn flag_audience(
     f: &openlens_flags::Flag,
     active: &std::collections::HashSet<String>,
+    accounts: &std::collections::HashMap<String, String>,
 ) -> FlagAudience {
     let (mut t, mut ta, mut h, mut ha) = (0i64, 0i64, 0i64, 0i64);
     for u in &f.users {
         let a = i64::from(active.contains(u));
-        if f.held_out(u) {
-            h += 1;
-            ha += a;
-        } else {
+        let account = accounts.get(u).map(String::as_str);
+        if f.reaches(u, account) {
             t += 1;
             ta += a;
+        } else if f.held_out(u, account) {
+            h += 1;
+            ha += a;
         }
     }
     FlagAudience {
@@ -450,6 +469,28 @@ pub fn flag_audience(
         held: h,
         held_active: ha,
     }
+}
+
+/// The accounts of the listed users of `f` that only an always-on account
+/// can give the flag to: for the others it changes nothing.
+fn accounts_of(
+    meta: &openlens_meta::Meta,
+    project: &str,
+    f: &openlens_flags::Flag,
+) -> Result<std::collections::HashMap<String, String>, Error> {
+    let mut out = std::collections::HashMap::new();
+    if f.accounts.is_empty() {
+        return Ok(out);
+    }
+    for u in f.users.iter().filter(|u| !f.reaches(u, None)) {
+        let person = meta
+            .person(project, u)
+            .map_err(|e| Error::Storage(e.to_string()))?;
+        if let Some(account) = person.and_then(|p| p.account) {
+            out.insert(u.clone(), account);
+        }
+    }
+    Ok(out)
 }
 
 /// The input of `explore.flag_audiences`.
@@ -528,7 +569,8 @@ impl Command for FlagAudiences {
                         .filter_map(|x| x.get("distinct_id")?.as_str().map(str::to_owned)),
                 );
             }
-            out.push(flag_audience(&f, &active));
+            let accounts = accounts_of(host.meta(), project, &f)?;
+            out.push(flag_audience(&f, &active, &accounts));
         }
         Ok(out)
     }
@@ -788,10 +830,27 @@ mod tests {
             holdout: 50,
         };
         let active: std::collections::HashSet<String> = f.users.iter().take(10).cloned().collect();
-        let a = flag_audience(&f, &active);
+        let a = flag_audience(&f, &active, &Default::default());
         assert_eq!(a.treated + a.held, 20);
         assert_eq!(a.treated_active + a.held_active, 10);
-        let held = f.users.iter().filter(|u| f.held_out(u)).count();
+        let held = f.users.iter().filter(|u| f.held_out(u, None)).count();
         assert_eq!(a.held, i64::try_from(held).unwrap_or_default());
+        assert!(a.held > 1, "{a:?}");
+
+        // Everyone of an always-on account gets the flag.
+        let f = openlens_flags::Flag {
+            accounts: vec!["acme".into()],
+            ..f
+        };
+        let one = f.users.iter().find(|u| f.held_out(u, None)).cloned();
+        let accounts: std::collections::HashMap<String, String> =
+            one.into_iter().map(|u| (u, "acme".to_owned())).collect();
+        let b = flag_audience(&f, &active, &accounts);
+        assert_eq!((b.treated, b.held), (a.treated + 1, a.held - 1));
+
+        // One the rollout has not reached is in neither group.
+        let f = openlens_flags::Flag { rollout: 0, ..f };
+        let c = flag_audience(&f, &active, &accounts);
+        assert_eq!((c.treated, c.held), (1, b.held));
     }
 }

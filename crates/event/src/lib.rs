@@ -485,8 +485,8 @@ fn normalize_event(
     if invite::is_invite(name) {
         invite::clean(&mut props);
     }
-    let url = take_dim(&mut props, "$current_url")?.map(|u| clean_url(&u));
-    let path = take_dim(&mut props, "$pathname")?;
+    let url = take_cleaned(&mut props, "$current_url", clean_url)?;
+    let path = take_cleaned(&mut props, "$pathname", clean_path)?;
     let feature = take_dim(&mut props, "$feature")?;
     let role = take_dim(&mut props, "$role")?;
     let account = take_dim(&mut props, "$account")?;
@@ -496,6 +496,12 @@ fn normalize_event(
     let release = take_dim(&mut props, "$release")?;
     let flags = take_dim(&mut props, "$flags")?;
 
+    // The path of a failed request, as the browser SDK sends it.
+    if name == names::REQUEST_FAILED
+        && let Some(Value::String(p)) = props.get_mut("$path")
+    {
+        *p = clean_path(p);
+    }
     // What an error quotes may hold a secret (#1161, D-189).
     if name == names::ERROR {
         secrets::mask_properties(&mut props);
@@ -596,14 +602,30 @@ pub fn clean_url(url: &str) -> String {
     }
 }
 
+/// A page's path as stored: no query string and no fragment, like
+/// [`clean_url`].
+fn clean_path(path: &str) -> String {
+    path.split(['?', '#']).next().unwrap_or_default().to_owned()
+}
+
 /// Remove a promoted dimension from the properties. Non-string scalars are
 /// stringified; objects and arrays are not valid dimensions and stay put.
 fn take_dim(
     props: &mut Map<String, Value>,
     key: &'static str,
 ) -> Result<Option<String>, EventError> {
+    take_cleaned(props, key, str::to_owned)
+}
+
+/// [`take_dim`] of a dimension stored without a part of what was sent. The
+/// length that counts is the one stored.
+fn take_cleaned(
+    props: &mut Map<String, Value>,
+    key: &'static str,
+    clean: impl Fn(&str) -> String,
+) -> Result<Option<String>, EventError> {
     let value = match props.get(key) {
-        Some(Value::String(s)) => s.trim().to_owned(),
+        Some(Value::String(s)) => clean(s.trim()),
         Some(Value::Number(n)) => n.to_string(),
         Some(Value::Bool(b)) => b.to_string(),
         _ => return Ok(None),

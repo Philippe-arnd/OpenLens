@@ -74,7 +74,7 @@ Loopback (`127.0.0.0/8` and `::1`) is always trusted, so this adds nothing beyon
 - **Its own user and data:** user `openlens`, data in `/var/lib/openlens` (`StateDirectory`, mode 750, files created 600). The binaries in `/opt/openlens` belong to root, so the server cannot change them.
 - **Memory:** `MemoryMax=1G`, which covers about 4 M events in 90 days. OpenLens reads that limit and sizes its query memory to 45 % of it, up to 768 MiB on any host (D-097, D-133), so a larger limit is not needed (the [requirements](README.md#requirements) have the measurements). A query too big for that continues in files under `/var/tmp` (`TMPDIR`), private to the service, on the disk and outside the limit.
 - **Sandbox:** no capabilities, no new privileges, the system read-only except the data directory, no home directories, private `/tmp` and devices, kernel settings, modules, logs and clock protected, IPv4, IPv6 and Unix sockets only, the `@system-service` system calls without the privileged ones, no writable and executable memory. `systemd-analyze security openlens` rates it 1.4 ("OK"). `/proc` stays readable, because OpenLens reads its memory limit there.
-- **Long first start after an update:** a new version first copies the data to `backups/upgrade/`, before it listens, so the unit has no start timeout.
+- **Long first start after an update:** a new version first copies the data to `backups/upgrade/`, before it answers, so the unit has no start timeout.
 
 Keep `OPENLENS_ADDR` and `OPENLENS_DATA_DIR` in the unit (or in a drop-in from `systemctl edit`), not in the env file: `openlens-update` reads them from the unit to find the health check and the upgrade backup.
 
@@ -132,7 +132,9 @@ sudo ln -sfn "$(readlink /opt/openlens/previous)" /opt/openlens/current
 sudo systemctl start openlens
 ```
 
-If the log then says *this data was written by OpenLens X (data format N)*, the newer release changed the data format: put back the copy it made before it started, keeping the key files and the icons, which backups do not hold:
+The copies in `backups/upgrade/` are named after the time and the version their data comes from (`2026-12-29T03-17-00Z-from-0.19.0`). Going back deletes none of them; the next upgrade keeps only its own.
+
+If the log then says *this data was written by OpenLens X (data format N)*, the newer release changed the data format: put back the copy it made before it started, keeping the key files and the icons, which backups do not hold. The same steps undo what a release did to the data: use the copy named after the version you go back to instead of the last one.
 
 ```sh
 sudo systemctl stop openlens

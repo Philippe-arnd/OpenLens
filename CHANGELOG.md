@@ -170,6 +170,13 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
+- **`openlens-cli flags set` and `surveys set` change only the options given** (D-282): `--on` and `--off` are the switch, so a flag that is off stays off when its rollout changes. An empty value clears a list.
+- **An import refuses an event whose time is missing or cannot be read** (D-282), line by line, instead of storing it as today. Capture is unchanged.
+- **MCP calls are checked against the types their tool declares** before the tool runs (D-283). What says the same thing is converted, such as `"0.5"` for a number; a number with decimals for a text, such as `release: 1.4`, is refused.
+- **`verify` and `propose_action` are no longer announced as read-only**, so an MCP client may ask before it runs them.
+- **A feature map push refuses** a `*` inside a segment, spaces or control characters around event names, and more than 30 steps. Maps already stored are still read.
+- **A source map without `mappings`, or an indexed one (`sections`), is refused at upload** with the reason; `openlens-cli sourcemaps` then exits non-zero.
+- **Building from source needs Rust 1.89.**
 - **PagerDuty and Opsgenie get alerts only** (D-277): planned maintenance, announcements and what a standing order did open no incident there, and a test checks the key without paging anyone.
 - **Forms are counted per fill** (D-279), not per session. For a form filled several times in a session, starts, submits and field counts go up; the time to fill and *Came back to it* go down.
 - **A page of a feature is its route** (D-279): `/orders/1` and `/orders/2` are one page. The speed, the errors and the targets of such features now rest on all their visits, so an alert rule on them may open or close at its first check.
@@ -291,6 +298,28 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **One server per data directory** (D-284): a second one, or `openlens --version` in a running container, took over the first one's write-ahead log. `--help` and `--version` now answer, and an unknown argument is refused.
+- **Going back to an older version keeps the copy made before the upgrade** (D-284). Copies are named after the version they come from.
+- **An admin token or project key that ends with a newline works.**
+- **A person's page, their replays and their erasure include the recordings made before they signed in.**
+- **One recording deleted during the read no longer makes the Replays page fail.**
+- **A feature map route with an accent or a special character no longer breaks the project's queries**, and map health, outcomes and `verify` match routes as the board does.
+- **A page view with a long query string is stored** instead of refused.
+- **Invitation events keep a release or an account that contains `@`**, such as `web@1.4.2`.
+- **Errors**: code with no source shows no unrelated source line, and an `@` in a frame's address is read correctly.
+- **The control group of a flag leaves out the accounts that always have it.**
+- **A file imported by 0.19.0 and sent again is recognised**, also when some of its lines come back in a later chunk, and a file of large events can be imported.
+- **`openlens-cli import --format`** reads ISO 8601 times without an offset as UTC and says how many; a quote that is not closed is an error.
+- **A file made by `openlens-cli export` is imported whole**: pages, people, environment, release and properties. An imported event without a page no longer counts as a visit of the home page.
+- **`openlens-cli export` refuses a reversed or impossible range** and keeps the previous file when it fails.
+- **`--tz` applies to the times of `maintenance schedule`, `maintenance extend`, `announce post` and `announce edit`.**
+- **Source maps apply to a release whose name has a `/`, a space or a `:`**; two different maps with one file name are reported, not overwritten.
+- **A login or proxy page is an error for the CLI**, not an empty answer, and uploads have more time.
+- **The impact of a very large release says how many files it leaves out.**
+- **A SQL answer cut at 10,000 rows says so** in the MCP tool `sql` and in `openlens-cli sql`.
+- **`set_alerts`, `set_jobs` and `manage_environments` say what was done** when a later change fails, and `set_alerts` checks its channel arguments first.
+- **`verify` counts former keys and success events**, and says when it could not count everything; `features lint` says when it read only the first 20,000 files.
+- **`openlens-cli login-link --email` without `--role` keeps the role the person has.**
 - **Frictions of busy apps are complete**: a batch of long recordings lost the clicks and errors of its last sessions, and that result was kept. Every recording is read again once, so the first reading after the upgrade is slower. Rage clicks, errors and U-turns can go up; several clicks on one dead element are now one.
 - **The report of a new release is no longer cut by older, busier ones**: its routes, outgoing hosts, new errors and features are read for the releases compared only.
 - **One event with an impossible number no longer fails a whole report** (routes, dependencies, release comparison, forms, audience, session digests).
@@ -439,6 +468,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - Footer links are underlined, so the *Security update available* notice (red) stays distinguishable from the footer text in the dark theme (WCAG 2.2 AA, axe `link-in-text-block`) (#957).
 
 ### Security
+- **A login link with a role or projects but no email is refused** (API, MCP, CLI), and `create_token` refuses a list of projects that it cannot read.
+- **An erasure fails, instead of reporting success**, when a recording could not be deleted or its owner could not be read.
+- **In errors, a value under a secret's name is masked whatever its type**, up to its real closing quote, and `$pathname` loses its query string on the server for every client.
+- **The work of one replay, one errors page and one MCP answer is bounded**: 256 MB of text per recording, each source map read once, 50 KB per tool result as sent.
+- **The CLI refuses plain HTTP to a public IPv6 address.**
 - **An alert channel moved to another server asks for its key and headers again**, and the secrets in its address are masked everywhere, approval requests included.
 - **Someone limited to some projects sees those projects only** in the instance alert channels, and `setup.status` gives the administrator's email and the names of tokens to instance admins only.
 - **Text sent by an app cannot add lines, links or instructions** to a drafted ticket or the weekly digest.

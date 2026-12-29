@@ -794,13 +794,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/replays",
         "read",
-        "Recordings.",
+        "Recordings. `distinct_id` keeps one person's, those of a visit that began before their sign-in included.",
     ),
     (
         "GET",
         "/api/projects/{project}/replays/{session}",
         "read",
-        "One recording's chunks.",
+        "One recording: its events in order; `truncated` is there, and true, when it is too large to be given whole.",
     ),
     (
         "GET",

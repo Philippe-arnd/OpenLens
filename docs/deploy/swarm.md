@@ -21,7 +21,7 @@ What the stack sets:
 
 - **One task at a time:** an update stops the old task before it starts the new one (`order: stop-first`), since two processes must never write the same data.
 - **Rolled back by Swarm:** if the new task fails during an update, Swarm goes back to the previous image (`failure_action: rollback`).
-- **A long first start:** the healthcheck has a 15-minute start period, because a new version first copies the data to `backups/upgrade/` before it listens. Failed checks before the first success do not count.
+- **A long first start:** the healthcheck has a 15-minute start period, because a new version first copies the data to `backups/upgrade/` before it answers. Failed checks before the first success do not count.
 - **Memory:** a 1 GiB limit, which covers about 4 M events in 90 days ([requirements](README.md#requirements)).
 
 ## Updates

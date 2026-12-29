@@ -27,7 +27,7 @@ job "openlens" {
     max_parallel = 1
     health_check = "checks"
     # The first start of a new version copies the data to backups/upgrade/
-    # before it listens.
+    # before it answers.
     min_healthy_time  = "30s"
     healthy_deadline  = "20m"
     progress_deadline = "30m"

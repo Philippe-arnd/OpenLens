@@ -911,3 +911,57 @@ async fn churn_part_two_cancels_exports_and_win_back_flags() {
         assert_eq!(f["treated_active"], active, "{query}: {text}");
     }
 }
+
+/// The users of an account the flag is always on for got the nudge: they
+/// are no part of its control group.
+#[tokio::test]
+async fn an_always_on_account_is_not_in_the_control_group() {
+    let h = harness();
+    let ids: Vec<String> = (0..12).map(|i| format!("n{i}")).collect();
+    let batch: Vec<serde_json::Value> = ids
+        .iter()
+        .map(|id| serde_json::json!({"event": "$identify", "distinct_id": id, "properties": {"$account": "acme"}}))
+        .collect();
+    let body = serde_json::json!({ "key": h.key, "batch": batch }).to_string();
+    let (status, _) = post(&h, "/capture", body.into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    for (accounts, treated) in [(vec!["acme"], true), (vec!["other"], false)] {
+        let flag = serde_json::json!({"key": "nudge", "enabled": true, "rollout": 100,
+            "users": ids, "holdout": 50, "accounts": accounts});
+        let json = flag.to_string();
+        h.state.meta.save_flag("default", "nudge", &json).unwrap();
+        let text = body_text(get(&h, "/api/projects/default/churn/flags", None, true).await).await;
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["flags"][0]["held"] == 0, treated, "{text}");
+    }
+}
+
+/// A check added since a map was stored refuses the next push of it, never
+/// the map in use.
+#[tokio::test]
+async fn a_map_stored_before_a_check_is_still_the_projects_map() {
+    let h = harness();
+    let yaml = "features:\n  - key: files\n    name: Files\n    success: file_opened\n    entry: { routes: ['/files', '/files/*.pdf'] }\n";
+    h.state.meta.save_feature_map("default", yaml).unwrap();
+
+    let health = get(&h, "/api/projects/default/feature-map/health", None, true).await;
+    assert_eq!(health.status(), StatusCode::OK);
+    let owner = login_cookie(&h).await;
+    let page = body_text(get(&h, "/p/default/features", Some(&owner), false).await).await;
+    assert!(page.contains("/p/default/features/files"), "{page}");
+    assert!(page.contains("features[0].entry.routes[1]"), "{page}");
+    let one = get(&h, "/p/default/features/files", Some(&owner), false).await;
+    assert_eq!(one.status(), StatusCode::OK);
+
+    let pushed = router(h.state.clone())
+        .oneshot(
+            Request::put("/api/projects/default/feature-map")
+                .header("authorization", "Bearer adm_test")
+                .body(Body::from(yaml))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pushed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}

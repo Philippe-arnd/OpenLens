@@ -53,7 +53,12 @@ pub(crate) async fn page(
         None => current.clone(),
     };
     let yaml = shown.as_ref().map_or_else(String::new, |(_, y)| y.clone());
-    let parsed = openlens_featuremap::parse(&yaml);
+    let mut parsed = openlens_featuremap::parse(&yaml);
+    if parsed.map.is_none() {
+        // Stored by an older release: used as it is, with what a new
+        // version of it has to fix.
+        parsed.map = openlens_featuremap::stored(&yaml);
+    }
     let live = openlens_engine::reads::map_live(&state.query, &p.id, parsed.map.as_ref()).await;
     let history = state.meta.feature_map_versions(&p.id).unwrap_or_default();
     let (health, roles) = match parsed.map.as_ref() {
@@ -266,7 +271,7 @@ pub(crate) async fn feature_or_download(
         .feature_map(&p.id)
         .ok()
         .flatten()
-        .and_then(|(_, y)| openlens_featuremap::parse(&y).map)
+        .and_then(|(_, y)| openlens_featuremap::stored(&y))
     else {
         return gone();
     };
@@ -447,7 +452,7 @@ pub(crate) async fn download(
     };
     let (body, mime, ext) = match file.as_str() {
         "map.yaml" => (yaml, "application/yaml", "yaml"),
-        "map.json" => match openlens_featuremap::parse(&yaml).map {
+        "map.json" => match openlens_featuremap::stored(&yaml) {
             Some(m) => (
                 serde_json::to_string_pretty(&m).unwrap_or_default(),
                 "application/json",

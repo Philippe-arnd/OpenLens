@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-281). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-284). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -260,4 +260,6 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-279](D-279.md) | 2026-12-29 | A form is counted per fill: sending it ends one, the next field starts another, in the same session or not; a page of a feature is a route, `/orders/:id` for every order; a task is left unfinished when its last attempt has no success since it began; amends D-186 | accepted |
 | [D-280](D-280.md) | 2026-12-29 | An experiment's arm counts what each person did from their first event with the variant, not over the whole 30 days; amends D-195 | accepted |
 | [D-281](D-281.md) | 2026-12-29 | A share link (board or digest) names no page of the app; the board says when its revenue or its active accounts could not be read, and what decides from a board is not refused for them; amends D-111, D-269 | accepted |
+| [D-282](D-282.md) | 2026-12-29 | An import refuses an event whose time it cannot read, and knows the chunks of 0.19.0; `flags set` changes only what is given | accepted |
 | [D-283](D-283.md) | 2026-12-29 | A tool call is checked against the types its tool declares before the tool runs; a tool that makes several changes reads all its arguments first and says which changes were made when a later one fails; `verify` and `propose_action` are not announced as read-only | accepted |
+| [D-284](D-284.md) | 2026-12-29 | One server per data directory: a second one does not start, and only `openlens` without an argument starts one; going back to an older version deletes no upgrade copy, and the copies are named after the version they come from | accepted |

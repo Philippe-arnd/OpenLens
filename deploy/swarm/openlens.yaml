@@ -28,7 +28,7 @@ services:
       timeout: 3s
       retries: 3
       # The first start of a new version copies the data to
-      # backups/upgrade/ before it listens: no failure counts until then.
+      # backups/upgrade/ before it answers: no failure counts until then.
       start_period: 15m
     deploy:
       replicas: 1

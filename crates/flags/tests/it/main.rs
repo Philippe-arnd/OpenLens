@@ -302,7 +302,25 @@ fn a_user_list_with_a_holdout_keeps_a_stable_control_group() {
     assert!(!on("stranger"), "only listed users");
     let treated = users.iter().filter(|u| on(u)).count();
     assert!((720..880).contains(&treated), "{treated}");
-    assert!(users.iter().all(|u| on(u) != f.held_out(u)));
+    assert!(users.iter().all(|u| on(u) != f.held_out(u, None)));
+    // An always-on account has no control group, and half a rollout keeps it.
+    let acme = Flag {
+        accounts: vec!["acme".into()],
+        rollout: 50,
+        ..f.clone()
+    };
+    for u in &users {
+        for account in [Some("acme"), Some("other"), None] {
+            let s = Subject {
+                distinct_id: u,
+                account,
+                ..Subject::default()
+            };
+            assert_eq!(acme.is_on(&s), acme.reaches(u, account), "{u} {account:?}");
+            assert!(!(acme.is_on(&s) && acme.held_out(u, account)), "{u}");
+        }
+        assert!(acme.reaches(u, Some("acme")) && !acme.held_out(u, Some("acme")));
+    }
     assert!(
         Flag {
             holdout: 60,

@@ -92,7 +92,9 @@ Plain `docker compose pull -q && docker compose up -d` from cron also works, wit
 
 `openlens-compose-update` goes back to the previous image on its own. By hand: put the previous release in `image:` (for example `:v0.6.0`), then `docker compose up -d`.
 
-If the log then says *this data was written by OpenLens X (data format N)*, the newer release changed the data format: put back the copy it made before it started. The image has no shell, so a throwaway BusyBox container does it; what the backup replaces goes to `/data/.newer`, and the keys, icons and other backups stay:
+The copies in `backups/upgrade/` are named after the time and the version their data comes from (`2026-12-29T03-17-00Z-from-0.19.0`). Going back deletes none of them; the next upgrade keeps only its own.
+
+If the log then says *this data was written by OpenLens X (data format N)*, the newer release changed the data format: put back the copy it made before it started. The same steps undo what a release did to the data: set `b` to the copy named after the version you go back to. The image has no shell, so a throwaway BusyBox container does it; what the backup replaces goes to `/data/.newer`, and the keys, icons and other backups stay:
 
 ```sh
 cd /srv/openlens && docker compose stop openlens

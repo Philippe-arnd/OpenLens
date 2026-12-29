@@ -14,7 +14,7 @@
 # 3. Unpacks it in /opt/openlens/<tag>/ and points /opt/openlens/current to it.
 #    On a first install it stops there: enable the service yourself.
 # 4. Restarts openlens.service and waits for /healthz. The first start of a
-#    new version copies the data to backups/upgrade/ before it listens, so
+#    new version copies the data to backups/upgrade/ before it answers, so
 #    the wait is long (15 minutes); a crash or a restart loop fails at once.
 # 5. On failure: points `current` back to the previous release and restarts.
 #    If that one does not come up either (the new release wrote a data format
@@ -102,14 +102,16 @@ wait_healthy() {
   return 1
 }
 
-# Put the upgrade backup made after $1 (a `date +%s`) back in the data dir.
+# Put the upgrade backup made after $1 (a `date +%s`) back in the data dir:
+# the first one since, which the new release made before it touched the data.
+# The older release may have made another one when it started again.
 # The trees and meta.db are the ones `openlens backup` copies; the rest of
 # the data dir (keys, icons, backups) stays. The version stamp is removed so
 # the older release reads the data as its own and starts.
 restore_upgrade_backup() {
   local since=$1 data backup t
   data=$(unit_env OPENLENS_DATA_DIR); data=${data:-/var/lib/openlens}
-  backup=$(find "$data/backups/upgrade" -mindepth 1 -maxdepth 1 -type d -newermt "@$since" 2> /dev/null | sort | tail -n 1)
+  backup=$(find "$data/backups/upgrade" -mindepth 1 -maxdepth 1 -type d -name '2*' -newermt "@$since" 2> /dev/null | sort | head -n 1)
   [ -n "$backup" ] && [ -f "$backup/meta.db" ] || return 1
   log "restoring the data from $backup"
   for t in wal events replay rollups sourcemaps cold; do
