@@ -145,7 +145,7 @@ pub struct Population {
 
 impl Population {
     fn new(people: Option<i64>, days: i64, all_days: i64) -> Self {
-        let share = (all_days > 0).then(|| days as f64 / all_days as f64);
+        let share = (all_days > 0).then_some(days as f64 / all_days as f64);
         let who = match people {
             None => "the people who share detailed usage".to_owned(),
             Some(0) => "nobody yet: everyone is measured anonymously".to_owned(),

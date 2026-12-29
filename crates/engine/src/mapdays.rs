@@ -16,7 +16,7 @@
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use openlens_featuremap::FeatureMap;
-use openlens_query::QueryEngine;
+use openlens_query::{Daily, QueryEngine};
 
 use crate::keylist::{among, recoded};
 use crate::population::per_day;
@@ -34,6 +34,8 @@ pub(crate) struct MapDays {
     sessions: Vec<NaiveDate>,
     /// The clock: windows and days are cut at this instant.
     now: DateTime<Utc>,
+    /// How people are counted over several days (D-322).
+    daily: Daily,
 }
 
 impl MapDays {
@@ -41,11 +43,13 @@ impl MapDays {
     /// (every day from the events) without a version.
     pub(crate) async fn load(q: &QueryEngine, project: &str, version: Option<i64>) -> Result<Self> {
         let now = Utc::now();
+        let daily = q.daily(project).await?;
         let Some(v) = version else {
             return Ok(Self {
                 person: Vec::new(),
                 sessions: Vec::new(),
                 now,
+                daily,
             });
         };
         let (person, sessions) = futures::try_join!(
@@ -56,6 +60,7 @@ impl MapDays {
             person,
             sessions,
             now,
+            daily,
         })
     }
 
@@ -78,12 +83,19 @@ impl MapDays {
         let rolled: Vec<NaiveDate> = self.person.iter().copied().filter(|d| *d != edge).collect();
         let (skip, rolled) = board_people::split(&rolled, self.now, 60, f, &role);
         let cur = "timestamp >= now() - INTERVAL '30 days'";
+        // Grouped by one id, not two, when each person has one.
+        let (who, by) = if self.daily.on() {
+            let who = "on_day(distinct_id, timestamp)";
+            (who, format!(", {who}"))
+        } else {
+            ("distinct_id", String::new())
+        };
         let events = format!(
-            "SELECT distinct_id, on_day(distinct_id, timestamp) AS who, role, feature, \
+            "SELECT distinct_id, {who} AS who, role, feature, \
              count(*) AS events, \
              sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS successes, {cur} AS cur \
              FROM {src} WHERE {w}{skip} \
-             GROUP BY distinct_id, on_day(distinct_id, timestamp), role, feature, {cur}",
+             GROUP BY distinct_id{by}, role, feature, {cur}",
             w = f.clause_at(60, self.now)?,
         );
         let Some(w) = rolled else {
@@ -110,7 +122,7 @@ impl MapDays {
         f: &Filters,
         u: &mut crate::maphealth::Usage,
     ) -> Result<()> {
-        u.daily = q.daily(project).await?;
+        u.daily = self.daily;
         let people = self.people(m, f)?;
         let by_feature = format!(
             "SELECT feature, cur, sum(events) AS n, \
