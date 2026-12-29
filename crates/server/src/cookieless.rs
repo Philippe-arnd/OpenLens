@@ -13,6 +13,7 @@ use std::net::IpAddr;
 
 use axum::http::HeaderMap;
 use chrono::{DateTime, Utc};
+use openlens_engine::population;
 use openlens_event::Event;
 use openlens_event::daily_id::{self, HASH, USER, VISITOR};
 use openlens_meta::Meta;
@@ -208,8 +209,70 @@ pub(crate) fn note_seen(state: &AppState, events: &[Event]) {
 /// on the days of the events, not on the day of the import.
 pub(crate) fn note_imported(state: &AppState, project: &str, events: &[Event]) {
     let theirs = events.iter().filter(|e| of_user(e));
-    if let Some(first) = theirs.map(|e| e.timestamp.timestamp()).min() {
-        note(state, project, first);
+    if let Some(first) = theirs.map(|e| e.timestamp.timestamp()).min()
+        && note(state, project, first)
+    {
+        let seen = &state.caches.anonymous_users_seen;
+        seen.insert(project.to_owned(), ());
+    }
+}
+
+/// Take the note of `project` back once its events of the days that
+/// OpenLens counts people over hold nobody signed in and anonymous (D-323):
+/// each person counts once again over several days. The note stays when that
+/// cannot be told: events that cannot be written, days on S3 only, a query
+/// that fails.
+pub(crate) async fn hourly(state: &AppState, project: &str) {
+    let since = match state.meta.anonymous_users_since(project) {
+        Ok(Some(since)) => since,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::warn!(%project, %err, "anonymous users: the note was not read");
+            return;
+        }
+    };
+    // Whoever comes from here on is in this cache again, whoever came before
+    // is in the files.
+    let (seen, key) = (&state.caches.anonymous_users_seen, project.to_owned());
+    seen.remove(&key);
+    let now = Utc::now();
+    let (st, id) = (state.clone(), key.clone());
+    let all_here = tokio::task::spawn_blocking(move || {
+        crate::flush_for(&st, &id).is_ok()
+            && population::first_counted(now)
+                .iter_days()
+                .take_while(|day| *day <= now.date_naive())
+                .all(|day| !crate::cold::is_cold(&st.data_dir, &id, day))
+    });
+    if !all_here.await.unwrap_or(false) {
+        return;
+    }
+    match population::anonymous_left(&state.query, project, now).await {
+        Ok(false) => {}
+        Ok(true) => return,
+        Err(err) => {
+            tracing::warn!(%project, %err, "anonymous users: their events were not read");
+            return;
+        }
+    }
+    if seen.get(&key).is_some() {
+        return;
+    }
+    match state.meta.forget_anonymous_users(project, since) {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(err) => {
+            tracing::warn!(%project, %err, "anonymous users: the note was not taken back");
+            return;
+        }
+    }
+    // The other way round, as when the first one came ([`note`]).
+    state.query.identity_changed(project);
+    crate::privacy::erased(state, project);
+    tracing::info!(%project, "nobody is measured anonymously any more: numbers of people over several days count each one once");
+    // Somebody who came between the last look and the note's end.
+    if seen.remove(&key).is_some() {
+        note(state, project, now.timestamp());
     }
 }
 

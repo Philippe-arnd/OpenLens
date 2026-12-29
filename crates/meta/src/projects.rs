@@ -253,6 +253,20 @@ impl Meta {
         Ok(noted.is_ok())
     }
 
+    /// Take that note back: no such event is left (D-323). Only while it
+    /// still says `since`, so an older one that came meanwhile stays. True
+    /// when it is gone.
+    pub fn forget_anonymous_users(&self, project: &str, since: i64) -> Result<bool> {
+        let key = format!("project:{project}:{ANONYMOUS_USERS}");
+        self.with(|c| {
+            let gone = c.execute(
+                "DELETE FROM settings WHERE key = ?1 AND value = ?2",
+                params![key, since.to_string()],
+            )?;
+            Ok(gone > 0)
+        })
+    }
+
     /// The project with this id.
     pub fn project(&self, id: &str) -> Result<Option<Project>> {
         Ok(self.projects()?.into_iter().find(|p| p.id == id))

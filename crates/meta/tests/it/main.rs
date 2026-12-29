@@ -267,6 +267,12 @@ fn the_first_anonymous_user_of_a_project_is_the_earliest() {
     assert!(m.note_anonymous_user(&p.id, 1_799_913_600).unwrap());
     let since = m.anonymous_users_since(&p.id).unwrap();
     assert_eq!(since, Some(1_799_913_600));
+    // Taken back only as it was read (D-323).
+    assert!(!m.forget_anonymous_users(&p.id, 1_800_000_000).unwrap());
+    assert!(m.anonymous_users_since(&p.id).unwrap().is_some());
+    assert!(m.forget_anonymous_users(&p.id, 1_799_913_600).unwrap());
+    assert_eq!(m.anonymous_users_since(&p.id).unwrap(), None);
+    assert!(m.note_anonymous_user(&p.id, 1_800_000_000).unwrap());
     assert_eq!(m.anonymous_users_since(&other.id).unwrap(), None);
     // A project created later under the same name starts from nothing.
     assert!(m.delete_project(&p.id).unwrap());
