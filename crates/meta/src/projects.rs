@@ -170,6 +170,31 @@ impl Meta {
         })
     }
 
+    /// Delete the settings of the project `id` whose name starts with
+    /// `prefix` and whose value `gone` picks. Returns how many. `gone` runs
+    /// under the writer lock: it must not call the store.
+    pub fn delete_project_settings(
+        &self,
+        id: &str,
+        prefix: &str,
+        gone: impl Fn(&str) -> bool,
+    ) -> Result<usize> {
+        let start = format!("project:{id}:{prefix}");
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            let all: Vec<(String, String)> = tx
+                .prepare("SELECT key, value FROM settings WHERE substr(key, 1, length(?1)) = ?1")?
+                .query_map([&start], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut n = 0;
+            for (key, _) in all.iter().filter(|(_, value)| gone(value)) {
+                n += tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+            }
+            tx.commit()?;
+            Ok(n)
+        })
+    }
+
     /// Since when the server receives events of people who are signed in and
     /// measured anonymously (#1233, D-295), in Unix seconds; none for a
     /// project that never did. Their ids start with `cku_` and last a day.

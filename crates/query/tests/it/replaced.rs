@@ -80,7 +80,9 @@ async fn no_query_fails_while_someone_is_erased_from_the_daily_tables() {
     let erasures = std::thread::spawn({
         let (root, done) = (dir.path().to_owned(), done.clone());
         let tables = [("person_day", person_day(5_000))];
-        let everyone_else = (1..5_000).map(|i| format!("person-{i}")).collect();
+        let everyone_else = (1..5_000)
+            .map(|i| (format!("person-{i}"), i64::MAX))
+            .collect();
         move || {
             while !done.load(Ordering::Relaxed) {
                 for day in days {

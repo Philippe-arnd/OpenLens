@@ -652,7 +652,7 @@ async fn rollups_match_raw_queries_in_every_zone() {
     );
 
     // Erasing someone drops the rollups, to be rebuilt without them.
-    let gone: std::collections::HashSet<String> = ["bob".to_owned()].into();
+    let gone = openlens_storage::People::from([("bob".to_owned(), i64::MAX)]);
     assert!(openlens_storage::erase(dir.path(), "a", &gone).unwrap() > 0);
     let d = NaiveDate::parse_from_str(days[0], "%Y-%m-%d").unwrap();
     assert!(!openlens_storage::rollup::has(dir.path(), "a", d).unwrap());

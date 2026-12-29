@@ -24,10 +24,13 @@ use futures::stream::BoxStream;
 use futures::{StreamExt, TryStreamExt};
 use openlens_storage::replaced;
 
-/// The runtime of the queries, with `memory` bytes for all of them, reading
-/// the local disk through [`DayFiles`].
-pub(crate) fn runtime(memory: usize) -> std::result::Result<Arc<RuntimeEnv>, DataFusionError> {
-    let runtime = crate::runtime_builder(memory).build_arc()?;
+/// The runtime of the queries on the data directory `root`, with `memory`
+/// bytes for all of them, reading the local disk through [`DayFiles`].
+pub(crate) fn runtime(
+    root: &std::path::Path,
+    memory: usize,
+) -> std::result::Result<Arc<RuntimeEnv>, DataFusionError> {
+    let runtime = crate::runtime_builder(root, memory).build_arc()?;
     let disk = ObjectStoreUrl::local_filesystem();
     runtime.register_object_store(disk.as_ref(), Arc::new(DayFiles::default()));
     Ok(runtime)

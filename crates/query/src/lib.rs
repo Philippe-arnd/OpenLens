@@ -11,7 +11,7 @@
 //! Layer: L2 (see `docs/architecture.md`).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -67,6 +67,12 @@ const TOGETHER: Duration = Duration::from_secs(300);
 /// (D-267). They give it back within milliseconds, but a free-form one may
 /// hold some for as long as it runs.
 const MEMORY_BACK: Duration = Duration::from_secs(2);
+
+/// Where queries too big for their memory put the rest, in the data directory.
+const SPILLED: &str = "query-tmp";
+/// The most they put there, all together. A protection (rule 17): the events
+/// are written on the same disk.
+const SPILLED_AT_MOST: u64 = 8 * 1024 * 1024 * 1024;
 
 /// `openlens_event::names::REQUEST_STATS` (#593), not user activity.
 const REQUEST_STATS: &str = "$request_stats";
@@ -157,10 +163,15 @@ fn merged(
 /// (new events, compacted days), until a restart: the listing cache is off.
 /// Parquet footers stay cached: a segment file never changes once written,
 /// and a daily table made again (D-271) has another date, which is checked.
-fn runtime_builder(memory: usize) -> RuntimeEnvBuilder {
+///
+/// A query too big for `memory` continues in files under the data directory
+/// `root`, where [`QueryEngine::new`] finds what a crash left of them.
+fn runtime_builder(root: &Path, memory: usize) -> RuntimeEnvBuilder {
     RuntimeEnvBuilder::new()
         .with_memory_pool(Arc::new(FairSpillPool::new(memory)))
         .with_object_list_cache_limit(0)
+        .with_temp_file_path(root.join(SPILLED))
+        .with_max_temp_directory_size(SPILLED_AT_MOST)
 }
 
 /// Query errors. Messages are safe to show to the caller.
@@ -311,13 +322,20 @@ pub struct QueryEngine {
 impl QueryEngine {
     /// Engine over the data root written by `openlens-storage`.
     pub fn new(root: impl Into<PathBuf>, limits: Limits) -> Self {
-        let runtime = day_files::runtime(limits.memory).ok();
+        let root = root.into();
+        // They hold people's rows, and an erasure does not look there.
+        if let Err(err) = std::fs::remove_dir_all(root.join(SPILLED))
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(%err, "temporary files of queries could not be deleted");
+        }
+        let runtime = day_files::runtime(&root, limits.memory).ok();
         let hot_slots = host::query_slots(
             u64::try_from(limits.memory).unwrap_or(u64::MAX),
             host::query_threads(),
         );
         Self {
-            root: root.into(),
+            root,
             limits,
             runtime,
             facts: FactsCache::default(),
@@ -794,7 +812,7 @@ impl QueryEngine {
     fn session(&self) -> Result<SessionContext, QueryError> {
         let runtime = match &self.runtime {
             Some(r) => r.clone(),
-            None => day_files::runtime(self.limits.memory)
+            None => day_files::runtime(&self.root, self.limits.memory)
                 .map_err(|e| QueryError::Storage(e.to_string()))?,
         };
         let threads = if self.alone { 1 } else { host::query_threads() };

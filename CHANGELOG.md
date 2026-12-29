@@ -175,6 +175,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **See and delete what no project reads on S3** (#1227, D-307): Settings → Storage and backups lists the files under the ids of projects deleted before 0.19.1, with their days and size. An admin has them deleted, id by id. OpenLens does not do it alone: the files may be all that is left of a lost server.
   - Also `GET /api/storage`, `DELETE /api/storage/leftovers/{project}`, `openlens-cli storage show` and `delete-leftovers`, and the MCP tools `s3_storage` and `delete_s3_leftovers` of the *ops* profile.
 - **Bring back the days that are on S3 only** (#1227, D-308), in one action, once the cold tier is off: on the same page, with `POST /api/storage/bring-back`, `openlens-cli storage bring-back` or the MCP tool `bring_back_cold_days`. The disk needs twice their size free. Before, the way back was to export one person of each project.
+- **A token that only erases people** (#1235, D-300), for an app that erases whoever leaves it: scope `erase`, one project, one call (`DELETE /api/projects/{project}/people/{id}/forget`). It reads nothing, is refused everywhere else, MCP included, and is never told whether the person was known. Make it in Settings → API tokens, with `openlens-cli tokens create --scope erase --project <id>`, the MCP tool `create_token` or `POST /api/tokens`.
+- **Withdrawing is not leaving** (#1235, D-301): `?reason=withdraw` on that call erases what the person did until then and drops it when it comes late, but measures them again once they accept again. Without a reason, they leave: whatever their id sends later is dropped, as before.
 
 ### Changed
 - **The flags of a browser that keeps no id hold for the day** (#1233, D-296). With `cookieless`, a flag at 10 % was on for all visitors or for nobody. It is now decided by the visitor's daily id, so it is on for a tenth of them and stays the same until midnight UTC. Behind no proxy, everybody still gets one answer.
@@ -348,6 +350,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - Small first-party scripts in the dashboard follow one general rule instead of one decision each (#859, D-136): same origin, hashed URL, no inline code, no framework, within a size budget, and every page works without them. Every dashboard page now sends `script-src 'self'` (still no `unsafe-inline` nor `unsafe-eval`), and every response carries `X-Content-Type-Options: nosniff`.
 
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
+- **Breaking:** erasing a person through the API takes an admin's token or an `erase` token (#1235, D-300). If an app does it with a `write` token, create an `erase` token for its project and give it that one.
+- **Breaking:** creating a token with an empty list of `projects` is refused. Leave the list out for a token of every project. `openlens-cli` before 0.20 sends an empty list when no `--project` is given: update it.
+- **An erasure says when it is done** (#1235): the answer has `done`, and one that did not finish has `Retry-After`. The same call finishes it, and it is in the audit log also when it took longer than the caller waited.
+- **The paths stored before 0.19.1 lose their query string** (#1227, D-302), as those captured since: in the events, on S3 and in the daily tables. It is done once, by itself, after the update, and **cannot be undone**.
+- **The temporary files of large queries are in the data directory** (#1227), under `query-tmp`, and are deleted at each start. They take 8 GB at most. They were in the temporary directory of the system, where a crash left them.
 
 ### Fixed
 - **Made-up release names no longer push the real ones out of the list** (#1227, D-315). Anyone can send a release name with the public key, and the list kept the latest 500. Half of its places now go to the releases most people came with. Past 10,000 rows of days, each day keeps its 100 releases with the most people, instead of losing the oldest days. Nothing changes below these limits.
@@ -357,6 +364,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A project folder that cannot be written no longer holds back the others.** Their events were stored again every ten seconds, or not at all. Only the events of that day wait now, and the log names the day. The imports, the erasures and the backups of the others go on.
 - **The server starts after a crash that cut its log inside an accented character.** It refused to until someone edited the file.
 - **A full disk no longer fills up with unfinished files**, one at each try to write.
+- **Someone erased stays erased, however long a folder could not be written** (#1227, D-301). When the disk refused a day for more than two days, the events waiting for it could bring the person back.
+- **An erasure deletes the Ask conversations that name the person** (#1227, D-303). They were kept for up to 30 days.
+- **Two first parts of one recording at the same instant are both kept** (#1227), and what a deletion of a recording left when it stopped at its last file goes with the next erasure.
+- **A token works while the disk is full** (#1227): it was refused when its last use could not be written.
+- **One export of a person at a time, also when the one before took too long** (#1227): it still held its rows in memory.
 - **A stored file that cannot be read stops the compaction of its day only**, no longer that of the whole project.
 - **Moving a host's past events to another environment** can be run again after it stopped half-way: the board no longer keeps the old environment for the days already moved.
 - **When the daily counts of a day kept on S3 cannot be read**, the board names that day among those it cannot count. It counted it from the few events that had reached it since.
@@ -567,6 +579,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A login link with a role or projects but no email is refused** (API, MCP, CLI), and `create_token` refuses a list of projects that it cannot read. Check in **Settings → API tokens** that each token has the projects you meant.
 - **An erasure fails, instead of reporting success**, when a recording could not be deleted or its owner could not be read.
 - **More secrets are masked in errors** (D-189), and `$pathname` loses its query string on the server for every client. Errors stored before the upgrade are not rewritten.
+- **The audit log names an alert channel by its server only**, in its older entries too.
 - **The server bounds the work of one replay, one errors page and one MCP answer.** Of a recording with more than 256 MB of text, only the beginning is read.
 - **The CLI refuses plain HTTP to a public IPv6 address.** If you used one, revoke that token and create a new one.
 - **An alert channel moved to another server asks for its key and headers again**, and the secrets in its address are masked everywhere.

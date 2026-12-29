@@ -25,9 +25,21 @@ pub(crate) fn rewrite_day(
     date: &Path,
     f: &mut impl FnMut(&RecordBatch) -> Result<(RecordBatch, usize)>,
 ) -> Result<usize> {
+    rewrite_files_of(date, |_| Ok(true), f)
+}
+
+/// [`rewrite_day`] for the files that `wanted` says have something to change:
+/// the others are not read.
+pub(crate) fn rewrite_files_of(
+    date: &Path,
+    wanted: impl Fn(&Path) -> Result<bool>,
+    f: &mut impl FnMut(&RecordBatch) -> Result<(RecordBatch, usize)>,
+) -> Result<usize> {
     let mut total = 0;
     for file in settle(date)? {
-        total += rewrite_file(date, &file, f)?;
+        if wanted(&file)? {
+            total += rewrite_file(date, &file, f)?;
+        }
     }
     Ok(total)
 }

@@ -95,3 +95,35 @@ fn channels_are_bounded_per_scope_and_their_log_keeps_the_latest_attempts() {
         MAX_CHANNELS
     );
 }
+
+#[test]
+fn an_upgrade_leaves_only_the_server_of_a_channel_in_the_audit_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("meta.db");
+    {
+        let m = Meta::open(&path).unwrap();
+        for (action, detail) in [
+            (
+                "alert_channels.add",
+                "#1 hooks.example?token=a/…wxyz (slack)",
+            ),
+            ("alert_channels.update", "#2 hooks.example#b (json)"),
+            ("alert_channels.add", "#3 hooks.example/…wxyz (json)"),
+            ("alert_channels.remove", "#3"),
+            ("goal.remove", "why? (no)"),
+        ] {
+            m.audit("owner", None, action, detail).unwrap();
+        }
+    }
+    let m = Meta::open(&path).unwrap();
+    let log = m.audit_log(10).unwrap();
+    let details: Vec<&str> = log.iter().rev().map(|e| e.4.as_str()).collect();
+    let want = [
+        "#1 hooks.example (slack)",
+        "#2 hooks.example (json)",
+        "#3 hooks.example/…wxyz (json)",
+        "#3",
+        "why? (no)",
+    ];
+    assert_eq!(details, want);
+}
