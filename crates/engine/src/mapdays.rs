@@ -171,17 +171,14 @@ impl MapDays {
         let people = self.people(m, f)?;
         // Two features of one person: of somebody anonymous, they are known on
         // the same day only.
-        let (followed, person, known) = if self.daily.on() {
-            let n = format!(
-                ", count(DISTINCT CASE WHEN cur AND {FOLLOWED} THEN distinct_id END) AS followed"
-            );
-            (n, "distinct_id", FOLLOWED)
+        let (person, known) = if self.daily.on() {
+            ("distinct_id", FOLLOWED)
         } else {
-            (String::new(), "who", USER)
+            ("who", USER)
         };
         let by_feature = format!(
             "SELECT feature, cur, sum(events) AS n, \
-             count(DISTINCT CASE WHEN {USER} THEN who END) AS u{followed} \
+             count(DISTINCT CASE WHEN {USER} THEN who END) AS u \
              FROM {people} GROUP BY feature, cur"
         );
         let with_success: Vec<&str> = m
@@ -207,6 +204,14 @@ impl MapDays {
             )
         };
         let both: Vec<String> = rungs(m)?.into_iter().map(both).collect();
+        // Apart from `by_feature`: a query that counts two kinds of people
+        // holds every one of them in memory, where one kind is grouped first.
+        let followed = (self.daily.on() && !both.is_empty()).then(|| {
+            format!(
+                "SELECT feature, count(DISTINCT distinct_id) AS n FROM {people} \
+                 WHERE cur AND {FOLLOWED} AND feature IS NOT NULL GROUP BY feature"
+            )
+        });
         let areas = areas_sql(m, &people)?;
         // A query left out (no feature to ask about) has no rows.
         let run = |sql: Option<String>| async move {
@@ -215,11 +220,12 @@ impl MapDays {
                 None => Ok(Vec::new()),
             }
         };
-        let (a, b, c, d) = futures::join!(
+        let (a, b, c, d, e) = futures::join!(
             run(Some(by_feature)),
             run(any_success.then_some(success)),
             futures::future::try_join_all(both.into_iter().map(|sql| run(Some(sql)))),
             run(areas),
+            run(followed),
         );
         let cur = |r: &serde_json::Map<String, serde_json::Value>| {
             r.get("cur")
@@ -227,15 +233,8 @@ impl MapDays {
                 .unwrap_or(false)
         };
         for r in &a? {
-            let feature = text(r, "feature");
-            if self.daily.on()
-                && cur(r)
-                && let Some(k) = feature.clone()
-            {
-                u.followed.insert(k, int(r, "followed"));
-            }
             u.by_feature
-                .push((feature, cur(r), int(r, "n"), int(r, "u")));
+                .push((text(r, "feature"), cur(r), int(r, "n"), int(r, "u")));
         }
         for r in &b? {
             if let Some(k) = text(r, "feature") {
@@ -250,6 +249,11 @@ impl MapDays {
         for r in &d? {
             if let Some(k) = text(r, "area") {
                 u.areas.insert(k, int(r, "n"));
+            }
+        }
+        for r in &e? {
+            if let Some(k) = text(r, "feature") {
+                u.followed.insert(k, int(r, "n"));
             }
         }
         Ok(())

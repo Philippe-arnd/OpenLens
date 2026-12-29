@@ -22,7 +22,7 @@ use crate::QueryError;
 
 /// The most operators in one another.
 const OPERATORS: usize = 200;
-/// The most `UNION`s, and the most tables.
+/// The most `UNION`s, the most tables, and the most `*`.
 const PARTS: usize = 100;
 
 /// The most tables and `UNION`s once each part named by `WITH` is put where it
@@ -140,6 +140,8 @@ struct Depth {
     operators: usize,
     unions: usize,
     tables: usize,
+    /// Each `*` of a `SELECT` is written out as all the columns it stands for.
+    stars: usize,
     /// The queries that hold the part being visited, the innermost last.
     queries: Vec<Part>,
 }
@@ -319,11 +321,28 @@ impl Visitor for Depth {
         let mut unions = 0;
         let mut parts = vec![&*query.body];
         while let Some(part) = parts.pop() {
-            if let SetExpr::SetOperation { left, right, .. } = part {
-                unions += 1;
-                parts.extend([&**left, &**right]);
+            match part {
+                SetExpr::SetOperation { left, right, .. } => {
+                    unions += 1;
+                    parts.extend([&**left, &**right]);
+                }
+                SetExpr::Select(select) => {
+                    let star = |item: &&SelectItem| {
+                        matches!(
+                            item,
+                            SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(..)
+                        )
+                    };
+                    self.stars += select.projection.iter().filter(star).count();
+                }
+                _ => {}
             }
         }
+        at_most(
+            PARTS,
+            self.stars,
+            "the query has too many `*` (100 at most): name the columns",
+        )?;
         self.unions += unions;
         let with = query.with.iter().flat_map(|with| &with.cte_tables);
         self.queries.push(Part {

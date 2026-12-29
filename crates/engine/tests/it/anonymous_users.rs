@@ -323,9 +323,16 @@ async fn a_step_done_once_is_not_skipped_by_who_came_back() {
     let (rolled, _) = super::churn_rollup::rolled_with(dir.path(), None, &features).await;
     for (from, dir) in [("events", dir), ("daily tables", rolled)] {
         let host = host_on(dir, &evs).await;
-        let h = openlens_engine::map_health_in(&host.query, "p", &m, Some(1), &f)
+        let reads = openlens_query::Reads::default();
+        let q = host.query.noting(&reads);
+        let h = openlens_engine::map_health_in(&q, "p", &m, Some(1), &f)
             .await
             .unwrap();
+        // Two such counts in one query hold everybody in memory.
+        let all = reads.take();
+        let uses = all.iter().find(|r| r.sql.contains("sum(events) AS n"));
+        let sql = &uses.unwrap().sql;
+        assert_eq!(sql.matches("count(DISTINCT").count(), 1, "{from}: {sql}");
         let rung = &h.ladder[0];
         assert_eq!(
             (rung.from_users, rung.reached, rung.skipped),
