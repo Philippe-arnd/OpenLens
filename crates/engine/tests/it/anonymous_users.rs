@@ -8,7 +8,7 @@ use std::sync::Arc;
 use chrono::{Duration, Utc};
 use openlens_engine::commands::releases::{ReleaseReport, ReportInput};
 use openlens_engine::commands::{Caller, Command, Host, tickets};
-use openlens_engine::{Filters, board, goals, population};
+use openlens_engine::{Filters, History, board, feature_context, goals, population};
 use openlens_event::Event;
 use openlens_query::{IdentityRows, IdentitySource, Limits, QueryEngine};
 
@@ -251,15 +251,17 @@ async fn a_feature_used_once_in_ten_days_keeps_its_small_share() {
     assert_eq!(search.share, Some(0.025));
 }
 
-/// The same for the success of a feature: on the board, in map health and
-/// in the value that says whether a goal is reached.
+/// The same for the success of a feature: on the board, in map health, in
+/// the value that says whether a goal is reached, and on the feature's page
+/// per flag and per release.
 #[tokio::test]
 async fn a_success_reached_once_in_ten_days_keeps_its_small_rate() {
-    let evs = four_a_day(|day| Kind {
+    let mut evs = four_a_day(|day| Kind {
         came: 4,
         used: 4,
         done: usize::from(day == 0),
     });
+    in_an_experiment(&mut evs);
     let host = host(&evs).await;
     let (m, f) = (map(), Filters::default());
     let b = board(&host.query, "p", &f, Some((&m, 1))).await.unwrap();
@@ -273,6 +275,13 @@ async fn a_success_reached_once_in_ten_days_keeps_its_small_rate() {
         .unwrap();
     let row = h.features.iter().find(|x| x.key == "search").unwrap();
     assert_eq!(row.success_rate, search.success_rate, "and map health");
+    let ctx = feature_context(&host.query, "p", &m, &History::default(), &f, "search")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((ctx.flags[0].users, ctx.flags[0].success_users), (4, 1));
+    assert_eq!(ctx.flags[0].success_rate, Some(0.025), "per flag");
+    assert_eq!(ctx.releases[0].success_rate, Some(0.025), "per release");
 }
 
 /// Two releases. `v1` had 4 people on each of two days. `v2` had 6 on its

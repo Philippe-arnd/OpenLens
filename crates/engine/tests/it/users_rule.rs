@@ -381,8 +381,10 @@ async fn a_feature_has_the_same_users_on_every_surface() {
     assert_eq!(ctx.roles, vec![("member".to_owned(), 10, 2)]);
     let flag = &ctx.flags[0];
     assert_eq!((flag.users, flag.success_users), (10, 2), "{flag:?}");
+    assert_eq!(flag.success_rate, Some(0.2));
     let v1 = ctx.releases.iter().find(|r| r.release == "v1").unwrap();
     assert_eq!((v1.users, v1.success_users), (10, 2), "{v1:?}");
+    assert_eq!(v1.success_rate, Some(0.2));
     assert!(v1.uses > sessions, "{v1:?}");
     assert_eq!(ctx.errors.iter().map(|e| e.count).sum::<i64>(), 1);
     assert_eq!(ctx.sessions.len(), users.used + visitors.used + 1);
