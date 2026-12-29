@@ -6,7 +6,9 @@
 //! a project received such an id, its numbers of people over several days are
 //! the average of their days, for everybody: a person counts once a day
 //! ([`ON_DAY`]), and the sum is divided by the days ([`PER_DAY`],
-//! [`PER_DAY_BETWEEN`]). For any other project these functions are taken out
+//! [`PER_DAY_BETWEEN`]). Visitors came before the first user did, so a number
+//! of everybody is divided by more days ([`ALL_PER_DAY`],
+//! [`ALL_PER_DAY_BETWEEN`]). For any other project these functions are taken out
 //! of a query before it is planned ([`take_out`]): its queries and its
 //! numbers stay what they were.
 
@@ -15,6 +17,7 @@ use std::sync::Arc;
 
 use arrow::array::{Array, ArrayRef, AsArray, Int64Array, StringArray};
 use arrow::datatypes::{DataType, Date32Type, Int64Type};
+use chrono::NaiveDate;
 use datafusion::error::{DataFusionError, Result};
 use datafusion::logical_expr::{
     ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility,
@@ -33,6 +36,10 @@ const ON_DAY: &str = "on_day";
 const PER_DAY: &str = "per_day";
 /// The SQL name of the average of the days from one time to another.
 const PER_DAY_BETWEEN: &str = "per_day_between";
+/// [`PER_DAY`] for everybody who came, users or not.
+const ALL_PER_DAY: &str = "all_per_day";
+/// [`PER_DAY_BETWEEN`] for everybody who came, users or not.
+const ALL_PER_DAY_BETWEEN: &str = "all_per_day_between";
 /// Seconds of a day.
 const DAY: i64 = 86_400;
 
@@ -42,15 +49,34 @@ pub struct Daily {
     /// The first UTC day somebody could be counted, in days since 1970; none
     /// when each person has one id for all days.
     first: Option<i64>,
+    /// The same for anybody, a visitor too.
+    first_of_all: Option<i64>,
 }
 
 impl Daily {
     /// From when the first anonymous user came, and the first identified
-    /// person outside the team, both in seconds since 1970.
-    pub(crate) fn new(anonymous: Option<i64>, identified: Option<i64>) -> Self {
-        let first = anonymous.map(|a| identified.map_or(a, |i| i.min(a)));
+    /// person outside the team, both in seconds since 1970, and the first day
+    /// the project has events of.
+    pub(crate) fn new(
+        anonymous: Option<i64>,
+        identified: Option<i64>,
+        began: Option<NaiveDate>,
+    ) -> Self {
+        let first = anonymous.map(|a| identified.map_or(a, |i| i.min(a)).div_euclid(DAY));
+        let began = began.map(|d| (d - NaiveDate::default()).num_days());
         Self {
-            first: first.map(|t| t.div_euclid(DAY)),
+            first,
+            first_of_all: first.map(|f| began.map_or(f, |b| b.min(f))),
+        }
+    }
+
+    /// The same for a number of everybody who came, users or not: visitors
+    /// came before the first user did, so its days start with them.
+    #[must_use]
+    pub fn of_all(self) -> Self {
+        Self {
+            first: self.first_of_all,
+            ..self
         }
     }
 
@@ -119,7 +145,7 @@ fn average(n: i64, days: i64) -> i64 {
         .max(1)
 }
 
-/// The three functions, for the queries of a project with anonymous users:
+/// The functions, for the queries of a project with anonymous users:
 ///
 /// - `on_day(id, time)`: what to count people by over several days, the
 ///   person on that UTC day. A daily id is of one day already, and a visitor
@@ -129,11 +155,16 @@ fn average(n: i64, days: i64) -> i64 {
 ///   `end` seconds ago, as [`Daily::mean`] shows them.
 /// - `per_day_between(n, first, last)`: the same from the time `first` to the
 ///   time `last`, as [`Daily::mean_between`] shows them.
+/// - `all_per_day` and `all_per_day_between`: the same two for everybody who
+///   came, users or not ([`Daily::of_all`]).
 pub(crate) fn register(ctx: &SessionContext, daily: Daily) {
-    for (name, args, returns) in [
-        (ON_DAY, 2, DataType::Utf8),
-        (PER_DAY, 3, DataType::Int64),
-        (PER_DAY_BETWEEN, 3, DataType::Int64),
+    let all = daily.of_all();
+    for (name, args, returns, daily) in [
+        (ON_DAY, 2, DataType::Utf8, daily),
+        (PER_DAY, 3, DataType::Int64, daily),
+        (PER_DAY_BETWEEN, 3, DataType::Int64, daily),
+        (ALL_PER_DAY, 3, DataType::Int64, all),
+        (ALL_PER_DAY_BETWEEN, 3, DataType::Int64, all),
     ] {
         ctx.register_udf(ScalarUDF::new_from_impl(OnlyDaily::new(
             name, args, returns, daily,
@@ -141,7 +172,7 @@ pub(crate) fn register(ctx: &SessionContext, daily: Daily) {
     }
 }
 
-/// Put the first argument of each of the three functions in its place: the
+/// Put the first argument of each of the functions in its place: the
 /// query of a project where each person has one id for all days. Before it
 /// is planned, so that the planner sees the query as it was without them: a
 /// function that it replaces itself leaves another plan, which holds every
@@ -164,9 +195,15 @@ fn first_argument(e: &mut Expr) {
     let [ObjectNamePart::Identifier(name)] = f.name.0.as_slice() else {
         return;
     };
-    if ![ON_DAY, PER_DAY, PER_DAY_BETWEEN]
-        .iter()
-        .any(|ours| name.value.eq_ignore_ascii_case(ours))
+    if ![
+        ON_DAY,
+        PER_DAY,
+        PER_DAY_BETWEEN,
+        ALL_PER_DAY,
+        ALL_PER_DAY_BETWEEN,
+    ]
+    .iter()
+    .any(|ours| name.value.eq_ignore_ascii_case(ours))
     {
         return;
     }
@@ -180,7 +217,7 @@ fn first_argument(e: &mut Expr) {
     *e = first;
 }
 
-/// One of the three functions.
+/// One of the functions.
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct OnlyDaily {
     name: &'static str,
@@ -221,7 +258,7 @@ impl ScalarUDFImpl for OnlyDaily {
         }
         let out: ArrayRef = match self.name {
             ON_DAY => Arc::new(keys(&arrays)?),
-            PER_DAY_BETWEEN => Arc::new(means_between(&arrays, self.daily)?),
+            PER_DAY_BETWEEN | ALL_PER_DAY_BETWEEN => Arc::new(means_between(&arrays, self.daily)?),
             _ => Arc::new(means(&arrays, self.daily)?),
         };
         Ok(out.into())
@@ -313,7 +350,7 @@ mod tests {
     fn a_span_is_divided_by_its_days_since_the_first_user() {
         // 100 days after 1970, at noon.
         let now = 100 * DAY + DAY / 2;
-        let from = |day: i64| Daily::new(Some(day * DAY + 5), None);
+        let from = |day: i64| Daily::new(Some(day * DAY + 5), None, None);
         assert_eq!(from(10).days_at(now, 7 * DAY, 0), 7);
         assert_eq!(from(10).days_at(now, 14 * DAY, 7 * DAY), 7);
         assert_eq!(from(10).days_at(now, DAY / 24, 0), 1, "never none");
@@ -321,17 +358,37 @@ mod tests {
         assert_eq!(from(98).days_at(now, 7 * DAY, 0), 3);
         assert_eq!(from(98).days_at(now, 14 * DAY, 7 * DAY), 1);
         // People were identified before that.
-        let both = Daily::new(Some(98 * DAY), Some(96 * DAY));
+        let both = Daily::new(Some(98 * DAY), Some(96 * DAY), None);
         assert_eq!(both.days_at(now, 7 * DAY, 0), 5);
         // A project without anonymous users counts each person once.
-        let each = Daily::new(None, Some(0));
+        let each = Daily::new(None, Some(0), Some(NaiveDate::default()));
         assert!(!each.on());
         assert_eq!(each.mean(42, 7 * DAY, 0), 42);
+        assert_eq!(each.of_all().mean(42, 7 * DAY, 0), 42);
+    }
+
+    /// Visitors came for 20 days before the first user did: they are divided
+    /// by the days they came, not by the days since that user.
+    #[test]
+    fn everybody_is_counted_since_the_first_events() {
+        let now = 100 * DAY + DAY / 2;
+        let began = NaiveDate::default() + chrono::Duration::days(80);
+        let users = Daily::new(Some(100 * DAY), None, Some(began));
+        assert_eq!(users.days_at(now, 7 * DAY, 0), 1);
+        assert_eq!(users.of_all().days_at(now, 7 * DAY, 0), 7);
+        assert_eq!(users.of_all().days_at(now, 14 * DAY, 7 * DAY), 7);
+        assert_eq!(users.of_all().days_at(now, 30 * DAY, 0), 21);
+        let (first, last) = (91 * DAY, 100 * DAY);
+        assert_eq!(users.mean_between(30, first, last), 30);
+        assert_eq!(users.of_all().mean_between(30, first, last), 3);
+        // The first day is not known: as for the users.
+        let unknown = Daily::new(Some(100 * DAY), None, None);
+        assert_eq!(unknown.of_all().days_at(now, 7 * DAY, 0), 1);
     }
 
     #[test]
     fn every_day_between_two_times_counts_whole() {
-        let from = |day: i64| Daily::new(Some(day * DAY), None);
+        let from = |day: i64| Daily::new(Some(day * DAY), None, None);
         // Late on day 10 to early on day 12: 10 people on each of 3 days.
         let (first, last) = (10 * DAY + DAY - 60, 12 * DAY + 60);
         assert_eq!(from(5).mean_between(30, first, last), 10);

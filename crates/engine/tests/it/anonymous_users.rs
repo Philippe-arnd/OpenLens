@@ -206,6 +206,78 @@ async fn several_days_are_the_average_of_the_days() {
     }
 }
 
+/// Ten days of an app without anybody in detail: 8 visitors a day, and today
+/// 5 of the 8 people who came are its first anonymous users. Two visitors
+/// meet the same error each day.
+fn users_since_today() -> Vec<Event> {
+    let (users, visitors) = (
+        Kind {
+            came: 5,
+            used: 5,
+            done: 3,
+        },
+        |came| Kind {
+            came,
+            used: 0,
+            done: 0,
+        },
+    );
+    let mut evs = Vec::new();
+    for day in 0..10 {
+        let browsers = day * 1_000;
+        let mut today = if day == 0 {
+            // The first of the users starts the day logged out.
+            let mut both = in_browsers(USER, users, 3);
+            both.extend(in_browsers(VISITOR, visitors(4), 0));
+            both
+        } else {
+            in_browsers(VISITOR, visitors(8), browsers)
+        };
+        for n in 0..2 {
+            let who = id(VISITOR, browsers + n);
+            let page = today.iter().find(|e| e.distinct_id == who).unwrap();
+            let mut error = page.clone();
+            error.uuid = format!("{}-error", error.uuid);
+            error.event = "$error".into();
+            error.timestamp += Duration::seconds(1);
+            today.push(error);
+        }
+        within_a_second(&mut today, day);
+        for e in &mut today {
+            e.uuid = format!("{}-{day}", e.uuid);
+            e.session_id = e.session_id.as_ref().map(|s| format!("{s}-{day}"));
+        }
+        evs.extend(today);
+    }
+    in_an_experiment(&mut evs);
+    evs
+}
+
+/// Visitors came for days before the first user did: a number of everybody is
+/// the average of all these days, not their sum on the first day of the mode.
+#[tokio::test]
+async fn visitors_from_before_the_first_user_are_an_average_too() {
+    let evs = users_since_today();
+    let (dir, _) = store(&evs);
+    let (rolled, _) = rolled_copy(dir.path()).await;
+    let marked: Vec<Event> = (evs.iter())
+        .filter(|e| e.distinct_id.starts_with(USER))
+        .cloned()
+        .collect();
+    for (from, dir) in [("events", dir), ("daily tables", rolled)] {
+        let host = host_on(dir, &marked).await;
+        let s = surfaces(&host).await;
+        s.are(5, 5, 3, 8);
+        assert_eq!(s.known, 0, "{from}");
+        let src = openlens_engine::source(None);
+        let errors = openlens_engine::error_groups(&host.query, "p", &src, &Filters::default())
+            .await
+            .unwrap();
+        let hit: Vec<_> = errors.iter().map(|e| (e.count, e.users)).collect();
+        assert_eq!(hit, [(20, 2)], "{from}");
+    }
+}
+
 /// An alert rule on active users reads the average too: a rule under 5
 /// would else never hold, and one over 10 always.
 #[tokio::test]

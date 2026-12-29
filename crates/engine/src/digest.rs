@@ -11,6 +11,7 @@ use serde::Serialize;
 use crate::inforce::MapAt;
 
 use crate::keylist::among;
+use crate::population::{all_per_day, per_day};
 use crate::{ERROR_COUNT, Filters, NOT_SERVER, Result, USER, int, source, text};
 
 /// One number, this week and last week.
@@ -350,15 +351,13 @@ pub async fn digest(
         end: n * 7 * 86_400,
     };
     // People of the week, or a day of it with anonymous users (D-322).
-    let people = |only: &str, n: i64| {
-        let days =
-            format!("count(DISTINCT CASE WHEN {only} THEN on_day(distinct_id, timestamp) END)");
-        crate::population::per_day(&days, week(n))
+    let people = |only: &str| {
+        format!("count(DISTINCT CASE WHEN {only} THEN on_day(distinct_id, timestamp) END)")
     };
     let users_sql = format!(
         "SELECT {} AS u1, {} AS u0 FROM {src} WHERE {w} AND {USER}",
-        people(now, 0),
-        people(&format!("NOT ({now})"), 1),
+        per_day(&people(now), week(0)),
+        per_day(&people(&format!("NOT ({now})")), week(1)),
     );
     let sql = format!(
         "SELECT {v1} AS v1, {v0} AS v0, \
@@ -368,8 +367,8 @@ pub async fn digest(
                 sum(CASE WHEN NOT ({now}) THEN {ERROR_COUNT} ELSE 0 END) AS e0, \
                 sum(CASE WHEN {now} AND event = '$request_failed' THEN 1 ELSE 0 END) AS f1 \
          FROM {src} WHERE {w}",
-        v1 = people(&format!("{now} AND {NOT_SERVER}"), 0),
-        v0 = people(&format!("NOT ({now}) AND {NOT_SERVER}"), 1),
+        v1 = all_per_day(&people(&format!("{now} AND {NOT_SERVER}")), week(0)),
+        v0 = all_per_day(&people(&format!("NOT ({now}) AND {NOT_SERVER}")), week(1)),
     );
     let successes: Vec<(String, String)> = map
         .map(|(m, _)| {
