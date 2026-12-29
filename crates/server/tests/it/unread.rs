@@ -240,3 +240,43 @@ async fn answers_that_cannot_be_read_do_not_look_like_no_answer() {
         "{v}"
     );
 }
+
+/// A feature map that cannot be read is not a project without one: the
+/// page offered to write a first map, and the API said to push one.
+#[tokio::test]
+async fn a_feature_map_that_cannot_be_read_is_an_error() {
+    let h = harness();
+    let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let map = "features:\n  - key: docs\n    name: Docs\n    entry: { routes: ['/docs/*'] }\n";
+    h.state.meta.save_feature_map("default", map).unwrap();
+    let none = get(&h, "/p/default/features?v=9", Some(&owner), false).await;
+    assert_eq!(none.status(), StatusCode::NOT_FOUND, "no such version");
+    let pages = [
+        "/p/default/features",
+        "/p/default/features?v=1",
+        "/p/default/features/docs",
+        "/p/default/features/map.yaml",
+    ];
+    let api = ["health", "versions"].map(|p| format!("/api/projects/default/feature-map/{p}"));
+    for page in pages {
+        let r = get(&h, page, Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::OK, "{page}");
+    }
+    h.state.meta.lose_table_for_tests("feature_maps").unwrap();
+    for page in pages {
+        let r = get(&h, page, Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE, "{page}");
+        assert!(body_text(r).await.contains("could not be read now"));
+    }
+    let form = "action=check&yaml=features%3A+%5B%5D";
+    let (s, html) = post_form_body(&h, "/p/default/features", &owner, form).await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{html}");
+    for uri in api {
+        let (s, v) = crate::team::api_as(&h, "GET", &uri, "adm_test", "").await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{uri}: {v}");
+        assert!(v.get("versions").is_none(), "{v}");
+    }
+}

@@ -61,6 +61,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A note or a replay comment sent to a project that does not exist is refused** (#1277). The API answered that it was made, and nobody could see it. Reading them answers 404 too, not an empty list.
 - **The timeline and the marks of the board's chart are on the days of your own time zone** (#1277, D-137). A flag change, an alert or a feature map push made near midnight UTC was a day early or late, or was missing from the chart. The API still gives UTC days.
 - **A link to the old name of a feature keeps its tab and its filters** (#1277). It opened the *Overview* tab of production, whatever the link asked.
+- **A feature map that cannot be read says so** (#1277). The page looked like a project without a map and offered to write one, the page of a feature said that there was no such feature, and the API said to push a map. They answer 503 now. A version that does not exist answers 404, not an empty map.
 <!-- 0.21 end -->
 
 ### Added
