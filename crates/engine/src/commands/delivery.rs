@@ -48,7 +48,7 @@ impl Command for GetDelivery {
             },
         )
         .await?;
-        with_releases(host, caller, input, &listed).await
+        with_releases(host, input, &listed).await
     }
 }
 
@@ -64,21 +64,19 @@ fn check_days(input: &DeliveryInput) -> Result<i64, Error> {
 }
 
 /// `releases.delivery` from `listed`, what `releases.list` returned for the
-/// same project and environment: the findings that say *regressed*
-/// fail their changes (#611). The Releases page lists first and passes its
-/// list here.
+/// same project and environment: its days give the changes that traffic
+/// shows (D-267), and the findings that say *regressed* fail theirs (#611).
+/// The Releases page lists first and passes its list here.
 ///
 /// # Errors
 /// As `releases.delivery`.
 pub async fn with_releases<H: Host>(
     host: &H,
-    caller: &Caller,
     input: DeliveryInput,
     listed: &Releases,
 ) -> Result<Delivery, Error> {
     let days = check_days(&input)?;
     let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
-    let tz = caller.tz.clone().unwrap_or_else(|| "UTC".to_owned());
     let env = input
         .environment
         .as_deref()
@@ -102,10 +100,5 @@ pub async fn with_releases<H: Host>(
         first_commit,
         regressed: delivery::regressed(&listed.releases),
     };
-    delivery::delivery(host.query(), &p.id, &tz, env, days, &deploys, &known)
-        .await
-        .map_err(|e| match e {
-            crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
-            _ => Error::Unavailable(e.to_string()),
-        })
+    Ok(delivery::delivery(listed, env, days, &deploys, &known))
 }

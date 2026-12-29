@@ -172,6 +172,10 @@ pub struct Releases {
     /// states and shares rest on the days from it on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub read_from: Option<String>,
+    /// Per environment, the days the states rest on, the latest first. The
+    /// delivery metrics count from them too ([`crate::delivery`]).
+    #[serde(skip)]
+    pub daily: HashMap<String, Vec<Daily>>,
 }
 
 /// Visitors of one release on one day of one environment.
@@ -181,8 +185,13 @@ pub struct Daily {
     pub day: String,
     /// Release.
     pub release: String,
-    /// Distinct visitors, logged in or not.
+    /// Distinct visitors, logged in or not, the team left out unless it was
+    /// alone in the environment (#1169, D-194).
     pub visitors: i64,
+    /// First event known that day (Unix seconds). It is the day's first one
+    /// in UTC. In another zone, it can be a later one of that day for a
+    /// release already in use the day before (D-267).
+    pub first: i64,
 }
 
 /// The state and latest-day share of each release of one environment.
@@ -305,13 +314,9 @@ fn env_rank(e: &str) -> (u8, &str) {
 /// its events still say when a release was first seen (#1169, D-194).
 const OUTSIDE: &str = "NOT is_internal(distinct_id)";
 
-/// The visitors outside the team, as `visitors`, on rows without `$server`.
-pub(crate) const VISITORS: &str =
-    "count(DISTINCT CASE WHEN NOT is_internal(distinct_id) THEN distinct_id END) AS visitors";
-
 /// The environments somebody outside the team came to, from daily rows
 /// with `environment` and `visitors`.
-pub(crate) fn visited(rows: &[Map<String, Value>]) -> HashSet<String> {
+fn visited(rows: &[Map<String, Value>]) -> HashSet<String> {
     rows.iter()
         .filter(|r| int(r, "visitors") > 0)
         .filter_map(|r| text(r, "environment"))
@@ -321,7 +326,7 @@ pub(crate) fn visited(rows: &[Map<String, Value>]) -> HashSet<String> {
 /// The visitors a daily row of environment `env` counts for the rollout
 /// share: those outside the team, or the team itself (`everyone`) in an
 /// environment nobody else came to, such as staging (#1169, D-194).
-pub(crate) fn visitors_of(row: &Map<String, Value>, env: &str, visited: &HashSet<String>) -> i64 {
+fn visitors_of(row: &Map<String, Value>, env: &str, visited: &HashSet<String>) -> i64 {
     int(
         row,
         if visited.contains(env) {
@@ -488,9 +493,10 @@ pub async fn traffic(
     )?;
     let daily = format!(
         "SELECT environment, release, day, \
-         sum(CASE WHEN {OUTSIDE} THEN 1 ELSE 0 END) AS visitors, count(*) AS everyone \
-         FROM (SELECT environment, release, day, distinct_id FROM {days} \
-               GROUP BY environment, release, day, distinct_id) AS p \
+         sum(CASE WHEN {OUTSIDE} THEN 1 ELSE 0 END) AS visitors, count(*) AS everyone, \
+         date_part('epoch', min(first_ts)) AS first \
+         FROM (SELECT environment, release, day, distinct_id, min(first_ts) AS first_ts \
+               FROM {days} GROUP BY environment, release, day, distinct_id) AS p \
          GROUP BY environment, release, day ORDER BY day DESC LIMIT {ASK}"
     );
     let (totals, daily) = futures::try_join!(q.sql(project, &totals), q.sql(project, &daily))?;
@@ -508,6 +514,7 @@ pub async fn traffic(
             day: text(row, "day").unwrap_or_default(),
             release: text(row, "release").unwrap_or_default(),
             visitors,
+            first: float(row, "first") as i64,
         });
     }
     let totals = totals
@@ -632,6 +639,7 @@ impl Traffic {
             armed: Vec::new(),
             latest: None,
             read_from: self.read_from.clone(),
+            daily: self.daily.clone(),
         }
     }
 }

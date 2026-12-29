@@ -329,7 +329,6 @@ pub async fn board_reusing(
         "SELECT role, feature, count(DISTINCT distinct_id) AS users FROM {p_roles} \
          WHERE role IS NOT NULL AND feature IS NOT NULL AND {USER} GROUP BY role, feature"
     );
-    let releases_sql = sessions.releases_sql(f)?;
     // The lifecycle and the anonymous traffic of the window (#708, #709):
     // the same reads as the `lifecycle` command, so both agree.
     let life_reads = crate::lifecycle::Reads {
@@ -438,7 +437,7 @@ pub async fn board_reusing(
         q.sql(project, &vitals_sql),
         board_kept::unless_kept(q, project, &features_sql, reuse),
         board_kept::unless_kept(q, project, &roles_sql, reuse),
-        q.sql(project, &releases_sql),
+        sessions.releases(q, project, f),
         q.raw_summary(project),
         board_kept::unless_kept(q, project, &success_sql, reuse),
         board_kept::unless_kept(q, project, &role_features_sql, reuse),
@@ -590,7 +589,6 @@ pub async fn board_reusing(
         k.put_into(&mut b);
     }
     b.releases = releases?
-        .rows
         .iter()
         .map(|r| ReleaseRow {
             release: text(r, "release").unwrap_or_default(),

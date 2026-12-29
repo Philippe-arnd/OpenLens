@@ -103,15 +103,18 @@ impl People<'_> {
 }
 
 /// The table `days` of who was there on each day of the reader's zone:
-/// `keys`, `day` (`YYYY-MM-DD`) and `events`, which adds up over the days
-/// `from` to `to` (UTC) the rows cover, not per day. `rows` selects `keys`,
-/// `day` (a UTC day), `events`, `first_ts` and `last_ts`, one row or more
-/// per person and UTC day.
+/// `keys`, `day` (`YYYY-MM-DD`), `events`, which adds up over the days
+/// `from` to `to` (UTC) the rows cover, not per day, and `first_ts`, a time
+/// the person was there that day. `rows` selects `keys`, `day` (a UTC day),
+/// `events`, `first_ts` and `last_ts`, one row or more per person and UTC
+/// day.
 ///
 /// A UTC day touches at most two days of a zone, one after the other, so
 /// the row's events are on the day of its first one, on the day of its last
 /// one, or on both: it counts on these days and no other. Its events are all
-/// put on the first, to count once (D-262).
+/// put on the first, to count once (D-262). `first_ts` is the first event of
+/// the row on the first day, and the last one on the second, the only event
+/// known there (D-267): the first moment of a day is exact in UTC.
 pub(crate) fn on_local_days(
     f: &Filters,
     (from, to): (NaiveDate, NaiveDate),
@@ -124,10 +127,11 @@ pub(crate) fn on_local_days(
     let (first, last) = (f.local("first_ts")?, f.local("last_ts")?);
     Ok(format!(
         "(SELECT {keys}, CAST(day AS VARCHAR) AS day, \
-         CASE WHEN day = first_day THEN events ELSE 0 END AS events FROM \
-         (SELECT {keys}, events, first_day, \
+         CASE WHEN day = first_day THEN events ELSE 0 END AS events, \
+         CASE WHEN day = first_day THEN first_ts ELSE last_ts END AS first_ts FROM \
+         (SELECT {keys}, events, first_ts, last_ts, first_day, \
           unnest(make_array(first_day, nullif(last_day, first_day))) AS day FROM \
-          (SELECT {keys}, events, CAST({first} AS DATE) AS first_day, \
+          (SELECT {keys}, events, first_ts, last_ts, CAST({first} AS DATE) AS first_day, \
            CAST({last} AS DATE) AS last_day FROM ({rows}) AS r) AS d) AS u \
          WHERE day IS NOT NULL) AS days"
     ))
