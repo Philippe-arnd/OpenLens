@@ -5,11 +5,14 @@
 //! counts over the same people, hundreds of thousands of them. In SQL, each
 //! block would group these people again.
 
+use std::sync::Arc;
+
 use arrow::array::{Array, ArrayRef, AsArray, Int64Array, StringArray};
 use arrow::datatypes::{DataType, Int64Type};
+use datafusion::physical_plan::SendableRecordBatchStream;
 use futures::StreamExt;
 
-use crate::{QueryEngine, QueryError, bind, offload, plan, start};
+use crate::{QueryEngine, QueryError, Reads, bind, offload, plan};
 
 /// A column of a batch: numbers, or text.
 enum Column {
@@ -128,6 +131,25 @@ impl QueryEngine {
         )
         .await
     }
+}
+
+/// Start a query: its rows, in batches. With `reads`, note there what it is
+/// planned to read, under its SQL.
+pub(crate) async fn start(
+    df: datafusion::dataframe::DataFrame,
+    reads: Option<(&Reads, &str)>,
+) -> Result<SendableRecordBatchStream, QueryError> {
+    // `DataFrame::execute_stream`, with the plan at hand.
+    let task = Arc::new(df.task_ctx());
+    let plan = df
+        .create_physical_plan()
+        .await
+        .map_err(|e| QueryError::Rejected(e.to_string()))?;
+    if let Some((reads, sql)) = reads {
+        reads.note(sql, &plan);
+    }
+    datafusion::physical_plan::execute_stream(plan, task)
+        .map_err(|e| QueryError::Rejected(e.to_string()))
 }
 
 #[cfg(test)]

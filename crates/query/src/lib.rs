@@ -24,7 +24,6 @@ use datafusion::datasource::listing::{
 use datafusion::execution::memory_pool::FairSpillPool;
 use datafusion::execution::runtime_env::RuntimeEnvBuilder;
 use datafusion::logical_expr::ScalarUDF;
-use datafusion::physical_plan::SendableRecordBatchStream;
 use datafusion::prelude::{Expr, SQLOptions, SessionConfig, SessionContext, col};
 use futures::StreamExt;
 
@@ -34,6 +33,7 @@ mod day_files;
 mod failing;
 mod fold;
 pub use fold::Row;
+use fold::start;
 pub mod functions;
 mod host;
 mod identity;
@@ -926,25 +926,6 @@ async fn plan(
     };
     planned
         .await
-        .map_err(|e| QueryError::Rejected(e.to_string()))
-}
-
-/// Start a query: its rows, in batches. With `reads`, note there what it is
-/// planned to read, under its SQL.
-async fn start(
-    df: datafusion::dataframe::DataFrame,
-    reads: Option<(&Reads, &str)>,
-) -> Result<SendableRecordBatchStream, QueryError> {
-    // `DataFrame::execute_stream`, with the plan at hand.
-    let task = Arc::new(df.task_ctx());
-    let plan = df
-        .create_physical_plan()
-        .await
-        .map_err(|e| QueryError::Rejected(e.to_string()))?;
-    if let Some((reads, sql)) = reads {
-        reads.note(sql, &plan);
-    }
-    datafusion::physical_plan::execute_stream(plan, task)
         .map_err(|e| QueryError::Rejected(e.to_string()))
 }
 
