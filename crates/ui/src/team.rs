@@ -741,11 +741,12 @@ fn asks(t: &openlens_flags::survey::Target) -> Markup {
 /// Micro-surveys and their answers. A follow-up question (#1131, D-186)
 /// says who it asks and how many people that is now (`sizes`); only an
 /// admin switches one on. `may_change`: an admin or an App maintainer;
-/// anyone else reads the page without its forms.
+/// anyone else reads the page without its forms. `results`: the answers, or
+/// why they could not be read.
 pub fn surveys(
     p: &ProjectInfo<'_>,
     list: &[openlens_flags::survey::Survey],
-    results: &[openlens_engine::SurveyResults],
+    results: Result<&[openlens_engine::SurveyResults], &str>,
     sizes: &std::collections::BTreeMap<String, openlens_engine::cohorts::Size>,
     admin: bool,
     may_change: bool,
@@ -761,6 +762,9 @@ pub fn surveys(
                 }
                 @if may_change { a.btn href={ "/p/" (p.id) "/surveys-edit" } { (icon("plus")) "New survey" } }
             }
+            @if let (Err(e), false) = (results, list.is_empty()) {
+                p.alert role="alert" { "The answers could not be read now: " (e) }
+            }
             @if list.is_empty() {
                 section.card.empty aria-labelledby="no-surveys" {
                     (crate::tables::empty_art())
@@ -774,7 +778,7 @@ pub fn surveys(
                 }
             }
             @for s in list {
-                @let r = results.iter().find(|r| r.key == s.key);
+                @let r = results.ok().and_then(|all| all.iter().find(|r| r.key == s.key));
                 @let answered: i64 = r.map_or(0, |r| r.answers.iter().map(|a| a.1).sum());
                 @let max = r.map_or(1, |r| r.answers.iter().map(|a| a.1).max().unwrap_or(1)).max(1) as f64;
                 section.card.wide.survey {
@@ -787,7 +791,7 @@ pub fn surveys(
                         span.tag.tone-info { (s.kind) }
                         span { "after " code { (s.trigger) } " · " (s.sample) "% of "
                             @if s.roles.is_empty() { "everyone" } @else { (s.roles.join(", ")) }
-                            " · " (compact(answered)) " answers"
+                            @if results.is_ok() { " · " (compact(answered)) " answers" }
                             @if let Some(r) = r { " · " (compact(r.dismissed)) " dismissed" } }
                     }
                     @if let Some(t) = &s.target {

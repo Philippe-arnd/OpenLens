@@ -752,7 +752,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/surveys",
         "read",
-        "Micro-surveys.",
+        "Micro-surveys and their answers (`results`). When the answers cannot be read, `results` is left out and `results_unread` says why.",
     ),
     (
         "PUT",

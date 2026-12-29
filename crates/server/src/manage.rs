@@ -329,7 +329,10 @@ pub(crate) async fn survey_page(
     let Some(p) = project(&state, &id).await else {
         return not_found();
     };
-    let all = crate::surveys::load(&state, &p.id).await;
+    let all = match crate::surveys::read(&state, &p.id).await {
+        Ok(s) => s,
+        Err(e) => return crate::surveys::unread(&e),
+    };
     let current = q
         .key
         .as_deref()
@@ -421,7 +424,10 @@ pub(crate) async fn survey_save(
                 .map(|x| x.parse().unwrap_or(0)),
         }),
     };
-    let existing = crate::surveys::load(&state, &p.id).await;
+    let existing = match crate::surveys::read(&state, &p.id).await {
+        Ok(s) => s,
+        Err(e) => return crate::surveys::unread(&e),
+    };
     let was = if f.original.is_empty() {
         s.key.clone()
     } else {

@@ -51,6 +51,18 @@ pub(crate) async fn read(state: &AppState, project: &str) -> Result<Vec<Survey>,
         .collect())
 }
 
+/// The page, when they cannot be read.
+pub(crate) fn unread(err: &str) -> Response {
+    crate::web::html_page(
+        StatusCode::SERVICE_UNAVAILABLE,
+        openlens_ui::message(UNREAD, err),
+    )
+}
+
+/// What says that the surveys are not known: it does not look like a
+/// project without any (#1277).
+const UNREAD: &str = "The surveys could not be read now";
+
 /// [`read`], for what has no way to say that they could not be read: none
 /// then.
 pub(crate) async fn load(state: &AppState, project: &str) -> Vec<Survey> {
@@ -77,10 +89,11 @@ async fn project(state: &AppState, id: &str) -> Option<openlens_meta::Project> {
         .ok()?
 }
 
+/// The answers of every survey, or why they cannot be read.
 pub(crate) async fn results(
     state: &AppState,
     project: &str,
-) -> Vec<openlens_engine::SurveyResults> {
+) -> Result<Vec<openlens_engine::SurveyResults>, String> {
     let map = crate::load_map(state, project).await;
     let src = openlens_engine::source(map.as_ref().map(|(m, _)| m));
     openlens_engine::survey_results(
@@ -90,7 +103,7 @@ pub(crate) async fn results(
         &openlens_engine::Filters::default(),
     )
     .await
-    .unwrap_or_default()
+    .map_err(|e| e.to_string())
 }
 
 async fn admin_list(
@@ -101,8 +114,17 @@ async fn admin_list(
     if !auth::has_bearer(&state, &headers) {
         return err(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
-    Json(json!({ "surveys": load(&state, &id).await, "results": results(&state, &id).await }))
-        .into_response()
+    let surveys = match read(&state, &id).await {
+        Ok(s) => s,
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &format!("{UNREAD}: {e}")),
+    };
+    // The surveys are known without their answers: `results` is then left
+    // out, never an empty list.
+    let body = match results(&state, &id).await {
+        Ok(r) => json!({ "surveys": surveys, "results": r }),
+        Err(e) => json!({ "surveys": surveys, "results_unread": e }),
+    };
+    Json(body).into_response()
 }
 
 async fn admin_put(
@@ -118,7 +140,11 @@ async fn admin_put(
         return err(StatusCode::NOT_FOUND, "unknown project");
     }
     s.key = key;
-    let old = load(&state, &id).await.into_iter().find(|x| x.key == s.key);
+    // Unread, it could not say what keeps a follow-up question off.
+    let old = match read(&state, &id).await {
+        Ok(all) => all.into_iter().find(|x| x.key == s.key),
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &format!("{UNREAD}: {e}")),
+    };
     let s = s.held_off(old.as_ref());
     match save(&state, &id, &s).await {
         Ok(()) => {
@@ -164,7 +190,12 @@ async fn page(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let (surveys, res) = (load(&state, &p.id).await, results(&state, &p.id).await);
+    let surveys = match read(&state, &p.id).await {
+        Ok(s) => s,
+        Err(e) => return unread(&e),
+    };
+    let res = results(&state, &p.id).await;
+    let res = res.as_deref().map_err(String::as_str);
     let sizes = crate::cohorts::sizes(&state, &p.id, &surveys).await;
     let viewer = auth::viewer(&state, &headers);
     let admin = viewer.as_ref().is_some_and(|v| v.admin);
@@ -176,7 +207,7 @@ async fn page(
     };
     crate::web::html_page(
         StatusCode::OK,
-        openlens_ui::surveys(&info, &surveys, &res, &sizes, admin, may_change),
+        openlens_ui::surveys(&info, &surveys, res, &sizes, admin, may_change),
     )
 }
 
@@ -194,7 +225,10 @@ async fn page_update(
     Path((id, key)): Path<(String, String)>,
     Form(form): Form<SurveyForm>,
 ) -> Response {
-    let all = load(&state, &id).await;
+    let all = match read(&state, &id).await {
+        Ok(s) => s,
+        Err(e) => return unread(&e),
+    };
     let Some(old) = all.into_iter().find(|s| s.key == key) else {
         return err(StatusCode::NOT_FOUND, "no such survey");
     };

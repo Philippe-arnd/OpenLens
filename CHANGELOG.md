@@ -13,6 +13,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A flag change that Ask proposed is refused when the flag changed since** (#1277, D-351). Confirming it wrote back what the assistant had read. It also changes only what it proposed: the rollout, the switch, or both.
 - **Ask offers every change that one answer proposes** (#1277). When it proposed two, only the last one could be confirmed.
 - **The audit log says when it cannot be read** (#1277). The page and `GET /api/audit` answer 503 instead of an empty log.
+- **Surveys that cannot be read say so** (#1277). The page and the API answered an empty list, and a survey could then be saved over the one that was there. When only the answers cannot be read, the page says it, and the API gives `results_unread` instead of an empty `results`.
 
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.
