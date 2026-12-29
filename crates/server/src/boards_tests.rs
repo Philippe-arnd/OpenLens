@@ -267,11 +267,11 @@ async fn a_board_has_more_time_than_a_page() {
         ),
         ..state
     };
-    let page = hurried.query.sql(&p.id, "SELECT count(*) AS n FROM events");
-    assert!(page.await.is_err(), "no time to answer a page");
     let f = crate::board_query::BoardQuery::default()
         .filters("UTC")
         .unwrap();
+    let page = openlens_engine::retention_cohorts(&hurried.query, &p.id, &f, None);
+    assert!(page.await.is_err(), "no time to answer a page");
     super::board(&hurried, &p.id, &f, None).await.unwrap();
     assert_eq!(hurried.boards.computed(), 1);
 }
