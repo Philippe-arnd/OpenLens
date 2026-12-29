@@ -186,7 +186,7 @@ fn row(v: &ChannelsCard<'_>, c: &ChannelView) -> Markup {
                         summary { "Edit" }
                         form method="post" action={ (base) "/edit" } {
                             label.field { "Label" input type="text" name="label" value=(c.label) maxlength="80"; }
-                            label.field { "New target" input type="text" name="target" maxlength="500" placeholder="empty: keep it"; small { "The stored one is never shown again." } }
+                            label.field { "New target" input type="text" name="target" maxlength="500" placeholder="empty: keep it"; small { "The stored one is never shown again. On another server, give the key and headers again or remove them." } }
                             (format_select((!c.delivery.detected).then_some(c.delivery.format.as_str())))
                             label.field { "Telegram chat id" input type="text" name="chat_id" maxlength="65" value=[c.delivery.chat_id.as_deref()]; }
                             label.field { "New key" input type="password" name="key" maxlength="1000" autocomplete="off" placeholder="empty: keep it"; }

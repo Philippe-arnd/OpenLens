@@ -27,7 +27,9 @@ Every channel may send up to 5 extra headers, typed one per line as `Name: value
 
 ## Secrets
 
-The address, the key and the header values are stored and never shown again: pages, the API, MCP, the audit log and error texts show the address masked, whether a key is set, and the header names. Only a person sets a key or headers (in the dashboard, or with the API): the MCP tools refuse them, and so will approval requests (#804). To change one, type the new value; to remove it, tick *Remove*.
+The address, the key and the header values are stored and never shown again: pages, the API, MCP, the audit log and error texts show the address masked, whether a key is set, and the header names. Only a person sets a key or headers (in the dashboard, or with the API): the MCP tools refuse them, and so will approval requests (#804). To change one, type the new value; to remove it, tick *Remove*. They belong to the server they were given for: moving the channel to an address on another server asks for them again, or to remove them.
+
+An instance channel serves several projects. Someone limited to some of them sees its deliveries and routing for those only.
 
 ## The generic body, version 1
 
