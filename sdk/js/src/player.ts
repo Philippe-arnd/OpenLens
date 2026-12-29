@@ -149,7 +149,8 @@ async function main(): Promise<void> {
   };
   speed.addEventListener("change", () => setSpeed(speed.value));
   addEventListener("keydown", (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || takesKey(e.target as HTMLElement, e.key)) return;
+    // The click map is one picture: the keys stay the page's.
+    if (root.dataset.heatmap || e.ctrlKey || e.metaKey || e.altKey || takesKey(e.target as HTMLElement, e.key)) return;
     const opts = [...speed.options].map((o) => o.value);
     const i = opts.indexOf(speed.value);
     const keys: Record<string, () => void> = {
@@ -212,6 +213,7 @@ async function main(): Promise<void> {
 
   // data-at is a UTC timestamp ("2026-11-22 01:22:01.1"): start 3 s before it.
   if (root.dataset.heatmap) {
+    help.hidden = true;
     await heatmapMode(rep, stage, bar, picture, root.dataset.heatmap, fit);
     return;
   }

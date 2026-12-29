@@ -63,6 +63,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The date of a comment on a recording** (#1277) is in your time zone, with its time. It was the day in UTC.
 - **The times of your questions to Ask** (#1277) are in your time zone. They were in UTC, without a word.
 - **The links of the *Replays* list** (#1277), to the recordings of one person and back to everyone, keep its order and its shortest active time.
+- **The click map over a recorded page** (#1277) no longer shows the controls of the player, and the keys scroll the page again. Space and the arrows played the recording under the map.
 <!-- 0.21 end -->
 
 ### Added

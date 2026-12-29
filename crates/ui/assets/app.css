@@ -277,6 +277,7 @@
     #ol-player .ol-help { display: none; }
   }
   @media (pointer: coarse) { #ol-player .ol-controls > button, #ol-player select { min-height: 44px; } #ol-player .ol-log button { min-height: 44px; } }
+  #ol-player [hidden] { display: none; }
   #ol-player .ol-time { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 92px; }
   #ol-player select { appearance: auto; padding: 4px 6px; background: var(--surface); }
   #ol-player label { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); }
