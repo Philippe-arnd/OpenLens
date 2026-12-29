@@ -180,9 +180,14 @@ pub(crate) const SERVER_ID: &str = openlens_event::names::SERVER_ID;
 
 /// An error's group (#522 shares it): its message with numbers, ids and
 /// quoted values masked, `@`, and its source file without query, line and
-/// column. Reads the columns `msg` and `source`.
+/// column. The addresses in the message are cut like capture cuts them
+/// ([`openlens_event::address::without_queries`]), so an error stored before
+/// that rule stays in the group of those after it. Reads the columns `msg`
+/// and `source`.
 pub(crate) const FINGERPRINT: &str = "concat( \
-     regexp_replace(regexp_replace(coalesce(msg, '(no message)'), '0x[0-9a-fA-F]+|[0-9a-fA-F-]{12,}|[0-9]+', 'N', 'g'), \
+     regexp_replace(regexp_replace(regexp_replace(coalesce(msg, '(no message)'), \
+                    '(?i)(https?://[^\\s?#\"''<>\\\\]*)[?#][^\\s\"''<>\\\\]*?((?::[0-9]{1,7}:[0-9]{1,7})?[)\\]},.;:]*)([\\s\"''<>\\\\]|$)', '\\1\\2\\3', 'g'), \
+                    '0x[0-9a-fA-F]+|[0-9a-fA-F-]{12,}|[0-9]+', 'N', 'g'), \
                     '''[^'']*''|\\\\\"[^\\\\]*\\\\\"', '…', 'g'), \
      ' @ ', coalesce(regexp_replace(regexp_replace(source, '[?#].*$', ''), ':[0-9]+:[0-9]+$', ''), '?'))";
 

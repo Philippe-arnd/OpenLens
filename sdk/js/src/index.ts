@@ -12,7 +12,7 @@ import { type At, authorLabel, failFacts, netFacts, personal, resourcePath, sele
 import { trackVitals } from "./vitals";
 import type { Bridge } from "./replay";
 import { Rage } from "./rage";
-import { Repeats, errorKey } from "./repeats";
+import { Repeats, errorKey, withoutQueries } from "./repeats";
 import { type Decision, type Draw, decide, drawEvents, sample, validRate } from "./sampling";
 import { type Sender, type Store, UnloadBudget, park, takeParked } from "./unload";
 import { mayAdopt, takeAnon, validSisters, withAnon } from "./link";
@@ -834,11 +834,12 @@ function pageview(left?: number): void {
 }
 
 /** Campaign parameters of the landing URL (#226): `utm_*` and the common
- * click ids, as `$utm_source`... (values cut to 100 characters). */
+ * click ids, as `$utm_source`... (values cut to 100 characters). Of an
+ * `fbclid` or a `msclkid`, only that there was one. */
 function utm(): Record<string, string> {
   const out: Record<string, string> = {};
   new URLSearchParams(location.search).forEach((v, k) => {
-    if (/^(utm_(source|medium|campaign|term|content)|gclid|fbclid|msclkid)$/.test(k)) out["$" + k] = v.slice(0, 100);
+    if (/^(utm_(source|medium|campaign|term|content)|gclid|fbclid|msclkid)$/.test(k)) out["$" + k] = /^(fb|ms)/.test(k) ? "1" : v.slice(0, 100);
   });
   return out;
 }
@@ -1013,9 +1014,9 @@ function autocapture(): void {
   const report = (kind: string, message: string, stack?: string, source?: string) =>
     once("$error", errorKey(kind, message, stack), {
       $kind: kind,
-      $message: message.slice(0, 500),
-      $stack: stack && stack.slice(0, 4000),
-      $source: source,
+      $message: withoutQueries(message.slice(0, 500)),
+      $stack: stack && withoutQueries(stack.slice(0, 4000)),
+      $source: source && withoutQueries(source),
     });
   addEventListener("error", (e) => {
     if (e instanceof ErrorEvent) report("error", e.message || "error", e.error && e.error.stack, `${e.filename}:${e.lineno}:${e.colno}`);

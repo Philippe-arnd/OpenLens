@@ -8,10 +8,13 @@
 //!
 //! Layer: L0 (see `docs/architecture.md`).
 
+use std::borrow::Cow;
+
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+pub mod address;
 pub mod ai;
 pub mod daily_id;
 pub mod facts;
@@ -508,8 +511,20 @@ fn normalize_event(
     {
         *p = clean_path(p);
     }
-    // What an error quotes may hold a secret (#1161, D-189).
+    // Where a link leads: a page, without its query string.
+    if name == names::CLICK {
+        clean_link(&mut props);
+    }
+    // What an error quotes may hold a secret (#1161, D-189), and the
+    // address of a page with its query string.
     if name == names::ERROR {
+        for key in ["$message", "$source", "$stack"] {
+            if let Some(Value::String(text)) = props.get_mut(key)
+                && let Cow::Owned(cut) = address::without_queries(text)
+            {
+                *text = cut;
+            }
+        }
         secrets::mask_properties(&mut props);
     }
 
@@ -612,6 +627,26 @@ pub fn clean_url(url: &str) -> String {
 /// [`clean_url`].
 pub fn clean_path(path: &str) -> String {
     path.split(['?', '#']).next().unwrap_or_default().to_owned()
+}
+
+/// The target of a clicked link (`$href`) as stored: like [`clean_path`],
+/// and none for a link that leads to no page (`mailto:`, `tel:`), which names
+/// a person. The browser SDK does the same since 0.19.1.
+fn clean_link(props: &mut Map<String, Value>) {
+    let Some(Value::String(href)) = props.get_mut("$href") else {
+        return;
+    };
+    *href = clean_path(href.trim());
+    let scheme = href
+        .split_once(':')
+        .map(|(scheme, _)| scheme)
+        .filter(|s| !s.contains('/'));
+    if href.is_empty()
+        || scheme
+            .is_some_and(|s| !s.eq_ignore_ascii_case("http") && !s.eq_ignore_ascii_case("https"))
+    {
+        props.remove("$href");
+    }
 }
 
 /// Remove a promoted dimension from the properties. Non-string scalars are
