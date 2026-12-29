@@ -70,6 +70,7 @@ test("a link says that it is one, not where it goes", () => {
   assert.equal(recorded("a", { href: "https://app.test/customers/jane-doe" }, "unmask").href, "#");
   assert.equal(recorded("form", { action: "/reset?token=s3cret" }).action, "#");
   assert.equal(recorded("link", { rel: "canonical", href: PAGE }).href, "#");
+  assert.deepEqual(recorded("link", { rel: "alternate", title: "Jane Doe" }), { rel: "alternate", title: "**** ***" });
   assert.equal(recorded("iframe", { rr_src: "https://pay.test/card?session=abc" }).rr_src, "https://pay.test/card");
   assert.ok(!("srcdoc" in recorded("iframe", { srcdoc: "<p>Dear Jane</p>" })));
   // Nor a document shown in the page, or where a custom element points.
@@ -87,7 +88,9 @@ test("what draws the page stays", () => {
     ["img", { src: "https://cdn.test/a.png?w=20", srcset: "https://cdn.test/a.png 2x", width: "20" }],
     ["div", { class: "card open", style: "color: red", id: "main", role: "dialog", "data-state": "open", "data-feature": "Save a note" }],
     ["progress", { value: "0.7", max: "12500000" }],
-    ["style", { _cssText: ".a { color: red }" }],
+    ["style", { _cssText: ".a { color: red }", title: "Night" }],
+    ["link", { rel: "alternate stylesheet", href: "https://cdn.test/n.css", title: "Night" }],
+    ["meta", { name: "color-scheme", content: "light dark" }],
     ["div", { rr_scrollTop: 120, rr_width: "33.3333333px" }],
     ["input", { type: "text", name: "user[address][street]", id: "field 2026122901", "aria-invalid": "true", "aria-expanded": "false" }],
     ["source", { srcset: "https://cdn.test/a.webp 2x", media: "(min-width: 600px)", sizes: "(max-width: 600px) 50vw, 100vw" }],
@@ -187,6 +190,74 @@ test("changes are masked like the first picture", () => {
   const choice = { type: 3, timestamp: 1, data: { source: 5, id: 8, text: "diabetes", isChecked: true } };
   scrub(choice, () => null, PAGE);
   assert.deepEqual(choice.data, { source: 5, id: 8, text: "********", isChecked: true });
+});
+
+test("what a drawing of the page points to is found again, with or without a query string", () => {
+  for (const href of ["https://app.test/app/list", "https://app.test/app/list#top", "https://app.test/#/list"]) {
+    const node = { type: 2, id: 2, tagName: "linearGradient", isSVG: true, attributes: { href: `${href.split("#")[0]}#g1` }, childNodes: [] };
+    scrub({ type: 2, timestamp: 1, data: { node } }, () => null, href);
+    assert.equal(node.attributes.href, "#g1", href);
+  }
+  // Another file, or the base of a page that names one.
+  const doc = { URL: "https://app.test/app/list?q=jane", baseURI: "https://app.test/app/" };
+  const set = { a: "https://app.test/app/icons.svg#g1", b: "https://app.test/app/#g1", c: "https://app.test/app/list?q=jane#g1" };
+  const e = { type: 3, timestamp: 1, data: { source: 0, attributes: Object.values(set).map((href) => ({ id: 5, attributes: { href } })) } };
+  scrub(e, () => ({ ...el("svg"), ownerDocument: doc }), PAGE);
+  assert.deepEqual(e.data.attributes.map((x) => x.attributes.href), ["https://app.test/app/icons.svg#g1", "#g1", "#g1"]);
+});
+
+test("a frame of the same site keeps nothing of its own query string", () => {
+  const url = "https://app.test/frame.html?tok=s3cret/z";
+  const doc = { URL: url, baseURI: url };
+  // One written by the page: its addresses start with the page's.
+  const inner = { URL: "about:srcdoc", baseURI: PAGE };
+  const css = (at: string) => `background: url("${at}img.png")`;
+  const els: Record<number, unknown> = { 20: doc, 30: inner, 5: { ...el("div"), ownerDocument: doc }, 6: { ...textIn(el("style")), ownerDocument: doc } };
+  // As rrweb adds a frame: its document, whole.
+  const frame = (id: number, at: string, page: string) => {
+    const style = { type: 2, id: id + 1, tagName: "div", attributes: { style: css(at) }, childNodes: [] };
+    const gradient = { type: 2, id: id + 2, tagName: "linearGradient", isSVG: true, attributes: { href: `${page}#g1` }, childNodes: [] };
+    return { parentId: 2, nextId: null, node: { type: 0, id, childNodes: [style, gradient] } };
+  };
+  const e = {
+    type: 3,
+    timestamp: 1,
+    data: {
+      source: 0,
+      adds: [frame(20, "https://app.test/frame.html?tok=s3cret/", url), frame(30, "https://app.test/", PAGE)],
+      attributes: [{ id: 5, attributes: { style: css("https://app.test/frame.html?tok=s3cret/") } }],
+      texts: [{ id: 6, value: css("https://app.test/frame.html?tok=s3cret/") }],
+    },
+  };
+  scrub(e, (id) => els[id] as El, PAGE);
+  for (const { node } of e.data.adds) {
+    assert.deepEqual(node.childNodes.map((c) => c.attributes), [{ style: css("https://app.test/") }, { href: "#g1" }]);
+  }
+  assert.equal(e.data.attributes[0]?.attributes.style, css("https://app.test/"));
+  assert.equal(e.data.texts[0]?.value, css("https://app.test/"));
+});
+
+test("a frame in a blocked or a masked part is blocked or masked with it", () => {
+  const within = (frameElement: El | null) => ({ getRootNode: () => ({ defaultView: { frameElement } }) });
+  const inBlocked = within(el("iframe", {}, "", el("user-card", {}, "block"))) as unknown as El;
+  const els: Record<number, El> = { 20: inBlocked, 5: { ...el("p"), ...within(el("iframe", {}, "block")) }, 6: { ...el("p"), ...within(null) } };
+  const e = {
+    type: 3,
+    timestamp: 1,
+    data: {
+      source: 0,
+      adds: [{ parentId: 2, nextId: null, node: { type: 0, id: 20, childNodes: [] } }],
+      attributes: [5, 6].map((id) => ({ id, attributes: { class: "open" } })),
+    },
+  };
+  scrub(e, (id) => els[id], PAGE);
+  assert.deepEqual(e.data.adds, []);
+  assert.deepEqual(e.data.attributes.map((x) => x.id), [6]);
+  assert.equal(mask("Jane", { ...el("b", {}, "unmask"), ...within(el("iframe", {}, "mask")) }), "****");
+  // The recorded page can be in a frame of another page: that one has no say.
+  const top = { getRootNode: () => ({ defaultView: Object.assign(globalThis, { frameElement: el("iframe", {}, "mask") }) }) };
+  assert.equal(mask("Menu", { ...el("b", {}, "unmask"), ...top }), "Menu");
+  Reflect.deleteProperty(globalThis, "frameElement");
 });
 
 test("a text directly under a shadow root is masked when it changes and when it is added", () => {
