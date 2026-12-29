@@ -28,6 +28,7 @@ mod assets;
 mod auth;
 mod board_cache;
 mod board_jobs;
+mod change_trail;
 mod check_ins;
 mod decisions_inbox;
 mod environments;

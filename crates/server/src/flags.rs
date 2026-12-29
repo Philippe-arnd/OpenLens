@@ -274,6 +274,7 @@ async fn admin_switch(
         Ok(_) => return err(StatusCode::NOT_FOUND, "no such flag"),
         Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
     }
+    let id = project.clone();
     let input = UpdateInput {
         project,
         key,
@@ -285,7 +286,10 @@ async fn admin_switch(
         rules: b.rules,
     };
     match Update::run(&state, &Caller::default(), input).await {
-        Ok(f) => Json(json!({ "flag": f })).into_response(),
+        Ok(f) => {
+            crate::privacy::audit(&state, &headers, Some(&id), "flag.save", &f.key);
+            Json(json!({ "flag": f })).into_response()
+        }
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }
@@ -304,7 +308,10 @@ async fn admin_put(
     }
     f.key = key;
     match save(&state, &project, &f).await {
-        Ok(()) => Json(json!({ "flag": f })).into_response(),
+        Ok(()) => {
+            crate::privacy::audit(&state, &headers, Some(&project), "flag.save", &f.key);
+            Json(json!({ "flag": f })).into_response()
+        }
         Err(e) => err(StatusCode::BAD_REQUEST, &e),
     }
 }
@@ -318,8 +325,12 @@ async fn admin_delete(
         return r;
     }
     let meta = state.meta.clone();
-    match tokio::task::spawn_blocking(move || meta.delete_flag(&project, &key)).await {
-        Ok(Ok(true)) => Json(json!({ "deleted": true })).into_response(),
+    let (p, k) = (project.clone(), key.clone());
+    match tokio::task::spawn_blocking(move || meta.delete_flag(&p, &k)).await {
+        Ok(Ok(true)) => {
+            crate::privacy::audit(&state, &headers, Some(&project), "flag.delete", &key);
+            Json(json!({ "deleted": true })).into_response()
+        }
         Ok(Ok(false)) => err(StatusCode::NOT_FOUND, "no such flag"),
         _ => err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -384,6 +395,7 @@ async fn page_update(
     _: crate::access::Session,
     _: crate::access::ProjectWire,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path((id, key)): Path<(String, String)>,
     Form(form): Form<FlagForm>,
 ) -> Response {
@@ -400,7 +412,10 @@ async fn page_update(
     }
     let f = f.clone();
     match save(&state, &id, &f).await {
-        Ok(()) => Redirect::to(&format!("/p/{id}/flags")).into_response(),
+        Ok(()) => {
+            crate::privacy::audit(&state, &headers, Some(&id), "flag.save", &f.key);
+            Redirect::to(&format!("/p/{id}/flags")).into_response()
+        }
         Err(e) => err(StatusCode::BAD_REQUEST, &e),
     }
 }
