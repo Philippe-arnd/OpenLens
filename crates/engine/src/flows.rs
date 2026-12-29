@@ -1,8 +1,10 @@
 //! Feature flow (#224): how sessions move between the features of the
 //! feature map, as a Sankey. Each session becomes its ordered features
 //! (repeats collapsed), cut at [`DEPTH`] steps, and ends in *success*
-//! (it reached a success event) or *exit*. Per step, the widest
-//! [`WIDTH`] nodes are kept and the rest fold into *Other*.
+//! (it reached a success event) or *exit*. A flow that starts at a chosen
+//! feature counts the successes from its first use on: one before it is not
+//! where that feature led. Per step, the widest [`WIDTH`] nodes are kept
+//! and the rest fold into *Other*.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -11,7 +13,7 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use crate::whole::{ASK, whole};
-use crate::{Filters, Result, lit, source, text};
+use crate::{Filters, Result, int, lit, source, text};
 
 /// Most steps shown.
 pub const DEPTH: usize = 5;
@@ -59,40 +61,43 @@ pub struct FlowQuery {
     /// Start at the first use of this feature (otherwise the session's
     /// first feature).
     pub from: Option<String>,
-    /// Only sessions that reached a success event.
+    /// Only sessions that reached a success event, from the first use of
+    /// `from` on.
     pub to_success: bool,
 }
 
-/// Fold sessions (each its ordered features, and whether it succeeded)
-/// into a [`Flow`]. Pure, so it is tested without data.
+/// One session: its features in order, and how many of them it had used
+/// when it last succeeded (none: it never did).
+pub type Session = (Vec<String>, Option<usize>);
+
+/// Fold sessions into a [`Flow`]. Pure, so it is tested without data.
 #[must_use]
-pub fn fold(sessions: &[(Vec<String>, bool)], q: &FlowQuery) -> Flow {
+pub fn fold(sessions: &[Session], q: &FlowQuery) -> Flow {
     let mut paths: Vec<Vec<String>> = Vec::new();
     let mut succeeded = 0;
-    for (features, ok) in sessions {
+    for (features, won) in sessions {
+        let (start, ok) = match &q.from {
+            None => (0, won.is_some()),
+            Some(from) => match features.iter().position(|f| f == from) {
+                Some(i) => (i, won.is_some_and(|used| used > i)),
+                None => continue,
+            },
+        };
         if q.to_success && !ok {
             continue;
         }
         let mut path: Vec<String> = Vec::new();
-        for f in features {
+        for f in &features[start..] {
             if path.last() != Some(f) {
                 path.push(f.clone());
-            }
-        }
-        if let Some(from) = &q.from {
-            match path.iter().position(|f| f == from) {
-                Some(i) => {
-                    path.drain(..i);
-                }
-                None => continue,
             }
         }
         if path.is_empty() {
             continue;
         }
         path.truncate(DEPTH);
-        path.push(if *ok { SUCCESS } else { EXIT }.to_owned());
-        if *ok {
+        path.push(if ok { SUCCESS } else { EXIT }.to_owned());
+        if ok {
             succeeded += 1;
         }
         paths.push(path);
@@ -205,22 +210,22 @@ pub async fn flows(
          ORDER BY session_id, timestamp LIMIT {ASK}"
     );
     let (rows, partial) = whole(q.sql(project, &sql).await?, "session_id");
-    let mut sessions: Vec<(Vec<String>, bool)> = Vec::new();
+    let mut sessions: Vec<Session> = Vec::new();
     let mut current: Option<String> = None;
     for r in &rows {
         let sid = text(r, "session_id");
         if sid != current {
-            sessions.push((Vec::new(), false));
+            sessions.push((Vec::new(), None));
             current = sid;
         }
         let Some(last) = sessions.last_mut() else {
             continue;
         };
-        if r.get("ok").and_then(serde_json::Value::as_i64) == Some(1) {
-            last.1 = true;
-        }
         if let Some(feat) = text(r, "feature") {
             last.0.push(feat);
+        }
+        if int(r, "ok") == 1 {
+            last.1 = Some(last.0.len());
         }
     }
     Ok(Flow {
@@ -234,8 +239,10 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
-    fn s(f: &[&str], ok: bool) -> (Vec<String>, bool) {
-        (f.iter().map(|x| (*x).to_owned()).collect(), ok)
+    /// A session that succeeded at its last feature, or never.
+    fn s(f: &[&str], ok: bool) -> Session {
+        let features = f.iter().map(|x| (*x).to_owned()).collect();
+        (features, ok.then_some(f.len()))
     }
 
     #[test]
@@ -296,7 +303,7 @@ mod tests {
                         "e".into(),
                         "g".into(),
                     ],
-                    false,
+                    None,
                 ));
             }
         }
@@ -304,6 +311,43 @@ mod tests {
         assert_eq!(f.steps[0].len(), WIDTH + 1, "8 kept + Other");
         assert!(f.steps[0].iter().any(|(n, _)| n == OTHER));
         assert_eq!(f.steps.len(), DEPTH + 1, "5 steps + the end");
+    }
+
+    /// What a session did before the feature the flow starts at is not
+    /// where that feature led it.
+    #[tokio::test]
+    async fn a_success_before_the_start_is_not_one_of_the_flow() {
+        use crate::whole::tests::{engine, event};
+        let map = "features:\n  - key: join\n    name: Join\n    success: joined\n  \
+                   - key: export\n    name: Export\n    success: exported\n";
+        let map = openlens_featuremap::parse(map).map.unwrap();
+        let session = |user: &str, steps: &[(&str, &str)]| {
+            (0..)
+                .zip(steps)
+                .map(|(i, (name, feature))| {
+                    let mut e = event(user, user, name);
+                    e.uuid = format!("{user}-{i}");
+                    e.feature = Some((*feature).to_owned());
+                    e.timestamp += chrono::Duration::seconds(i);
+                    e
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut all = session("ann", &[("joined", "join"), ("$click", "export")]);
+        all.extend(session(
+            "bob",
+            &[("joined", "join"), ("exported", "export")],
+        ));
+        let (_dir, q) = engine(&all, 100);
+        let read = async |from: Option<&str>, to_success| {
+            let from = from.map(str::to_owned);
+            let asked = FlowQuery { from, to_success };
+            let f = flows(&q, "p", Some(&map), &Filters::default(), &asked).await;
+            f.map(|f| (f.sessions, f.succeeded)).unwrap()
+        };
+        assert_eq!(read(None, false).await, (2, 2));
+        assert_eq!(read(Some("export"), false).await, (2, 1));
+        assert_eq!(read(Some("export"), true).await, (1, 1));
     }
 
     /// Past the engine's rows, the last session read is not shown as one

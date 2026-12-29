@@ -523,7 +523,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "flows",
             effect: Effect::ReadOnly,
-            description: "How sessions move between features, step by step: the nodes of each step and the links between them with their sessions, and how many sessions reached a success event. `from` (a feature key) starts at its first use; `to: success` keeps the sessions that reached one. `partial`: measured on part of the 30 days' sessions, each of them whole, because there are more of them than one read returns.",
+            description: "How sessions move between features, step by step: the nodes of each step and the links between them with their sessions, and how many sessions reached a success event. `from` (a feature key) starts at its first use, and only a success from then on counts; `to: success` keeps the sessions that reached one. `partial`: measured on part of the 30 days' sessions, each of them whole, because there are more of them than one read returns.",
             input_schema: json!({"type":"object","properties":filtered(json!({
                 "from":{"description":"A feature key: start the flows at its first use","type":"string"},
                 "to":{"description":"success keeps only the sessions that reached a success event","type":"string","enum":["success"]}
