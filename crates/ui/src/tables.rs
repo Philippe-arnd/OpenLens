@@ -356,6 +356,7 @@ mod tests {
     fn ev(ts: &str, event: &str) -> EventRow {
         EventRow {
             timestamp: ts.into(),
+            uuid: "e1".into(),
             event: event.into(),
             distinct_id: "u1".into(),
             role: None,

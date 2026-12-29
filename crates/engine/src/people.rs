@@ -107,7 +107,7 @@ pub async fn person_events(
     let since = (Utc::now() - Duration::days(90)).format("%Y-%m-%d");
     let mut params = openlens_sqlgen::Params::new();
     let sql = format!(
-        "SELECT CAST(timestamp AS VARCHAR) AS ts, event, distinct_id, role, path, feature, release, session_id \
+        "SELECT CAST(timestamp AS VARCHAR) AS ts, uuid, event, distinct_id, role, path, feature, release, session_id \
          FROM {src} WHERE date >= '{since}' AND distinct_id = {} ORDER BY timestamp DESC LIMIT {}",
         crate::bind(&mut params, distinct_id)?,
         limit.min(200)
@@ -119,6 +119,7 @@ pub async fn person_events(
         .iter()
         .map(|r| EventRow {
             timestamp: text(r, "ts").unwrap_or_default(),
+            uuid: text(r, "uuid").unwrap_or_default(),
             event: text(r, "event").unwrap_or_default(),
             distinct_id: text(r, "distinct_id").unwrap_or_default(),
             role: text(r, "role"),

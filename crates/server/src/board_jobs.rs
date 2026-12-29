@@ -277,44 +277,11 @@ pub(crate) fn start(state: &AppState, new: NewJob) -> Result<String, Refused> {
     }
     let task = {
         let (state, id) = (state.clone(), id.clone());
-        let slots = registry.slots.clone();
         let (project, filters, map) = (new.project, new.filters, new.map);
         async move {
-            let jobs = &state.caches.board_jobs;
-            let Ok(_turn) = slots.acquire_owned().await else {
-                return;
-            };
-            let mut go = false;
-            jobs.update(&id, |j| {
-                if j.state == JobState::Queued {
-                    j.state = JobState::Running;
-                    j.started = Some(Instant::now());
-                    go = true;
-                }
-            });
-            if !go {
-                return;
-            }
             let map = map.as_ref().map(|(m, v)| (m, *v));
-            let r = crate::boards::with_revenue(&state, &project, &filters, map).await;
-            jobs.update(&id, |j| {
-                if j.state != JobState::Running {
-                    return;
-                }
-                match r {
-                    Ok(done) => {
-                        j.state = JobState::Done;
-                        j.result = Some(Arc::new(done));
-                    }
-                    Err(e) => {
-                        tracing::warn!(project, err = %e, "board job failed");
-                        j.state = JobState::Failed;
-                        j.error = Some(e.to_string());
-                    }
-                }
-                j.ended = Some(Instant::now());
-                j.abort = None;
-            });
+            let board = crate::boards::with_revenue(&state, &project, &filters, map);
+            run(&state.caches.board_jobs, &id, board).await;
         }
     };
     let handle = tokio::spawn(task);
@@ -326,6 +293,51 @@ pub(crate) fn start(state: &AppState, new: NewJob) -> Result<String, Refused> {
         }
     });
     Ok(id)
+}
+
+/// Compute the queued job `id` when its turn comes, and keep how it ended:
+/// a computation that crashes fails its job, it never leaves it running.
+async fn run<E: std::fmt::Display>(
+    jobs: &BoardJobs,
+    id: &str,
+    board: impl Future<Output = Result<(Board, RevenueResult), E>>,
+) {
+    let Ok(_turn) = jobs.slots.acquire().await else {
+        return;
+    };
+    let mut go = false;
+    jobs.update(id, |j| {
+        if j.state == JobState::Queued {
+            j.state = JobState::Running;
+            j.started = Some(Instant::now());
+            go = true;
+        }
+    });
+    if !go {
+        return;
+    }
+    let done = match crate::rounds::caught("board job", board).await {
+        Some(r) => r.map_err(|e| e.to_string()),
+        None => Err("the computation crashed; the server's log says why".to_owned()),
+    };
+    jobs.update(id, |j| {
+        if j.state != JobState::Running {
+            return;
+        }
+        match done {
+            Ok(done) => {
+                j.state = JobState::Done;
+                j.result = Some(Arc::new(done));
+            }
+            Err(err) => {
+                tracing::warn!(project = %j.project, %err, "board job failed");
+                j.state = JobState::Failed;
+                j.error = Some(err);
+            }
+        }
+        j.ended = Some(Instant::now());
+        j.abort = None;
+    });
 }
 
 #[cfg(test)]
@@ -363,6 +375,26 @@ mod tests {
         purge(&mut m, now);
         assert!(!m.contains_key("old"));
         assert!(m.contains_key("new") && m.contains_key("run"));
+    }
+
+    #[tokio::test]
+    async fn a_job_that_crashes_is_failed_and_gives_its_place_back() {
+        let jobs = BoardJobs::default();
+        jobs.jobs
+            .lock()
+            .unwrap()
+            .insert("j".into(), job("j", JobState::Queued, None));
+        run(&jobs, "j", async {
+            if jobs.len() == 1 {
+                panic!("a computation that crashes");
+            }
+            Err::<(Board, RevenueResult), _>("not reached")
+        })
+        .await;
+        let j = jobs.get("u", "j").unwrap();
+        assert_eq!(j.state, JobState::Failed);
+        assert!(j.error.is_some() && j.ended.is_some());
+        assert_eq!(jobs.slots.available_permits(), RUNNING);
     }
 
     /// A registry full of recently finished jobs still takes a new one:

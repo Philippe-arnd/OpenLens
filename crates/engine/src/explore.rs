@@ -7,6 +7,9 @@ use super::*;
 pub struct EventRow {
     /// When.
     pub timestamp: String,
+    /// Its id: where the next page starts ([`EventQuery::before_id`]).
+    #[serde(skip)]
+    pub uuid: String,
     /// Event name.
     pub event: String,
     /// User.

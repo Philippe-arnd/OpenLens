@@ -78,6 +78,7 @@ mod instance_status_page;
 mod releases;
 mod replay;
 mod rollup_write;
+mod rounds;
 mod routes_api;
 mod s3;
 mod scopes;
@@ -352,6 +353,7 @@ type Job = fn(AppState) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()
 /// flush: events still reach Parquet every few seconds. Backups, the S3
 /// copy and compaction take turns on one lock, as they did in one loop.
 async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
+    use rounds::caught;
     use tokio::time::{MissedTickBehavior, interval_at};
     tokio::spawn(update::update_check());
     let heavy = Arc::new(tokio::sync::Mutex::new(()));
@@ -372,6 +374,8 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
     let flusher = tokio::spawn(async move {
         loop {
             t.tick().await;
+            // It holds no data: a flush that crashed must not stop the next.
+            st.flushing.clear_poison();
             let s = st.clone();
             match tokio::task::spawn_blocking(move || flush(&s)).await {
                 Ok(Ok(())) => {}
@@ -387,6 +391,8 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
         loop {
             t.tick().await;
             let _turn = lock.lock().await;
+            // It holds no data: a pass that crashed must not stop the next.
+            privacy::MAINTENANCE.clear_poison();
             let s = st.clone();
             match tokio::task::spawn_blocking(move || compact(&s)).await {
                 Ok(Ok(())) => {}
@@ -394,8 +400,8 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
                 Err(err) => tracing::error!(%err, "compaction crashed"),
             }
             // The route-stats window, after a disk measurement (#628).
-            capacity::refresh_window(&st).await;
-            roll_up(&st, chrono::Utc::now()).await;
+            caught("route-stats window", capacity::refresh_window(&st)).await;
+            caught("rollups", roll_up(&st, chrono::Utc::now())).await;
             started.send_replace(true);
         }
     });
@@ -408,7 +414,7 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
         let mut t = every(Duration::ZERO, Duration::from_secs(10));
         loop {
             t.tick().await;
-            boards::prewarm(&st).await;
+            caught("boards ahead", boards::prewarm(&st)).await;
         }
     });
     // S3 copy: 5 minutes after start, then hourly.
@@ -450,7 +456,7 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
         loop {
             t.tick().await;
             let _turn = lock.lock().await;
-            backups::tick(&st).await;
+            caught("backup", backups::tick(&st)).await;
         }
     });
     // OpenLens's own footprint (#990): a start counted now, then the
@@ -495,7 +501,7 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
     tokio::spawn(async move {
         loop {
             t.tick().await;
-            digest(st.clone()).await;
+            caught("digest", digest(st.clone())).await;
         }
     });
     // The flush task runs for the life of the process.

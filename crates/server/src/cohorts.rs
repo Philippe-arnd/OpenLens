@@ -27,7 +27,7 @@ pub(crate) fn spawn(state: AppState) {
         t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             t.tick().await;
-            pass(&state).await;
+            crate::rounds::caught("cohorts", pass(&state)).await;
         }
     });
 }
