@@ -30,8 +30,12 @@ const WHO: &str = "`population`, when present: some users of the app are measure
 /// The same for the comparisons, which take sessions and answers per person.
 const WHO_COMPARED: &str = "`population`, when present: some users are measured anonymously, with a new id every day, and are taken as another person each day. `people` is then higher than the people behind it, and the range can be a little too narrow.";
 
+/// The same for who counts people in SQL.
+const WHO_IN_SQL: &str = "A `distinct_id` of `cku_` or `ck_` and 20 hexadecimal digits is of somebody measured anonymously, signed in or a visitor, and changes every UTC day: over several days, `count(DISTINCT distinct_id)` counts the same person once a day. Count per `date` and give the average of the days, as the other tools do.";
+
 /// The tools with a note, and its paragraphs.
 pub(crate) const NOTES: &[(&str, &[&str])] = &[
+    ("sql", &[WHO_IN_SQL]),
     ("board", &[RANGES, OVER, SEEN, BEHIND, UNREAD, WHO]),
     ("kpi_report", &[RANGES, OVER, SEEN, BEHIND, WHO]),
     ("verify", &[SEEN]),

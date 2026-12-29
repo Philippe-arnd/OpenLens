@@ -81,7 +81,7 @@ A blocked script leaves no trace, so a 20% hole can read as a 20% drop. **Captur
 
 ### People measured anonymously
 
-An app can measure everybody anonymously and in detail only the people who choose it (D-295). Someone signed in and anonymous has a new id every UTC day, so OpenLens knows how many came each day, not who came back. From the first one on, the numbers of people of this app are of three kinds (D-322):
+An app can measure everybody anonymously and in detail only the people who choose it (D-295). Someone signed in and anonymous has a new id every UTC day, so OpenLens knows how many came each day, not who came back. While there is one in the last 16 weeks, the numbers of people of this app are of three kinds (D-322):
 
 | Kind | Who counts | Examples |
 | --- | --- | --- |
@@ -91,6 +91,7 @@ An app can measure everybody anonymously and in detail only the people who choos
 
 - **How the average is made:** each person counts once a day, and the sum is divided by the days of the period, less those before the first user (for a number of all visitors, less those before the first events). It is a whole number, at least 1 when somebody came. An error or a release is divided by the days from its first to its last event. Shares and rates are taken from the sums, before any rounding.
 - **What says it:** `population`, in every answer with numbers of people: `people` (how many shared detailed usage in the last 30 days), `share_of_daily_users` (their share of the users of a day) and `note`, the words shown on the pages too. These people chose to be measured, so they do not stand for the others. Without anybody anonymous there is no `population`.
+- **From when to when:** from the first event of somebody signed in and anonymous, robots left out, until the last 16 weeks hold none (D-323). OpenLens looks every hour, then each person counts once again over several days. After a trial, an admin does not have to wait: find the ids with `SELECT DISTINCT distinct_id FROM events WHERE distinct_id LIKE 'cku_%'`, and erase each one (`DELETE /api/projects/{project}/people/{id}/forget`).
 - **Who is not a user:** a visitor who is not signed in, and an anonymous member of your team, whose browser does not say that they are signed in. Someone who signs in during the day counts once, as a user.
 - **Days are UTC days**, for every reader. *Active users today* is the fuller of today and yesterday.
 - **A funnel, a path to a success and an experiment** follow someone for one day.

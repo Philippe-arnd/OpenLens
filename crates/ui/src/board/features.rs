@@ -124,7 +124,7 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
                             } }
                             tbody {
                                 @for (i, (x, signals)) in top.iter().enumerate() {
-                                    @let adoption = x.users as f64 / active as f64;
+                                    @let adoption = x.share.unwrap_or(x.users as f64 / active as f64);
                                     @let c = curve_of(&x.key);
                                     tr {
                                         th scope="row" {
@@ -203,7 +203,7 @@ fn tasks(pid: &str, f: &Filters, b: &Board) -> Markup {
                 p.muted.small { "No task done yet: a task is a feature with a success event in the feature map." }
             }
             @for x in &done {
-                @let rate = (x.completed_users as f64 / x.users as f64).min(1.0);
+                @let rate = x.success_rate.unwrap_or(0.0);
                 @let name = x.name.as_deref().unwrap_or(&x.key);
                 @let row = html! {
                     b { (name) }

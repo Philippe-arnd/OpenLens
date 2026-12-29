@@ -642,8 +642,8 @@ pub fn kpi_values(b: &FullBoard, kpi: &str) -> (Option<f64>, Vec<(String, f64)>)
             Some(f) => (
                 b.features
                     .iter()
-                    .find(|x| x.key == f && x.users > 0)
-                    .map(|x| x.completed_users as f64 / x.users as f64),
+                    .find(|x| x.key == f)
+                    .and_then(|x| x.success_rate),
                 Vec::new(),
             ),
             None => (None, Vec::new()),
