@@ -170,6 +170,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
+- **An S3 key that cannot delete ends each hourly pass at the first refusal**, and the log says why (D-285).
 - **Web Vitals count the best page loads**: a page where nothing moves reports a CLS of 0, and a visit of fast interactions reports its first one. The p75 of CLS and INP falls once an app loads the new SDK, with no change in the app.
 - **Placeholders and the labels of submit buttons read as stars in replays**, unless the app marks them `data-openlens-unmask` (D-289).
 - **Capture, recordings and imports answer 503 while the server cannot read who was erased**, instead of storing something about an erased person.
@@ -303,6 +304,12 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **Old days on S3 no longer get stuck** (D-285): after a backup is put back, when an erasure removed their daily tables, or when the S3 key cannot delete, erasures and exports go on and the disk does not fill up. An export no longer holds people forgotten since a day moved to S3.
+- **An export whose client stops reading no longer blocks the others**: after a minute it is cut with an error, and the next export runs.
+- **A busy metadata store no longer makes a good API token look revoked**: `/mcp` and the API answer 503 instead of 401, and the address is not locked out.
+- **The daily AI budget counts every call to the model**, also when the page was closed or timed out before the answer. A question that takes more than 110 seconds says so.
+- **An erasure that cannot read the linked anonymous ids drops what the person sends from then on**, and says to run it again. Before, it did nothing and their new events kept coming in.
+- **A person's page reads less**: the ids of their events, which it does not show, are no longer read over 90 days.
 - **Replays**: the end of a recording is no longer sent under the id of the next user who signs in, a session that starts after a pause has its own draw, a chunk that meets a restart or a network failure is sent again, and consent given again on the same page starts from a fresh picture.
 - **The heatmap is drawn over its own page**, single-page apps and hash routes included, or says that the recording has no picture of it.
 - **Typing a comment under a replay** no longer moves the player or loses letters.
