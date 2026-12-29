@@ -1,6 +1,8 @@
 // How events travel: one bad value, a server that is away, and the shutdown.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { OpenLens } from "../src/index.js";
 
 /** A client whose server answers what `answer(n)` says to its `n`th request:
@@ -62,6 +64,98 @@ test("a value that JSON cannot hold costs its property, and the other events are
   assert.equal(text.name, "half \ufffd", "half a character would make the server refuse the body");
   assert.equal(text.path, "C:\\ud83d");
   assert.equal(text.ok, "\u{1f600}");
+});
+
+test("what the server would refuse is said, not lost in silence", async () => {
+  const { ol, requests, errors } = client();
+  const nested = (lists, inner) => { for (let i = 0; i < lists; i++) inner = [inner]; return inner; };
+  // The server counts a text as 1 and takes 10.
+  ol.capture("u1", "deep", { fits: nested(9, "x"), empty: nested(9, []), over: nested(10, "x") });
+  // It takes 64 KB of properties, in UTF-8, without those it stores apart.
+  const room = 64 * 1024 - Buffer.byteLength('{"$lib":"node","text":""}');
+  ol.capture("u1", "fits", { text: "é".repeat(room / 2 - 1), $role: "r".repeat(2000) });
+  ol.capture("u1", "over", { text: "é".repeat(room / 2 + 1) });
+  ol.capture("u1", "$feedback", { $text: "a".repeat(100_000) }); // which it cuts itself
+  await ol.shutdown();
+  assert.deepEqual(requests.flatMap(names), ["deep", "fits", "$feedback"]);
+  const deep = requests[0][0].properties;
+  assert.deepEqual([deep.fits, deep.empty, deep.over], [nested(9, "x"), nested(9, []), undefined]);
+  assert.equal(errors.length, 2);
+  assert.match(errors[0].message, /"over" of "deep" left out/);
+  assert.match(errors[1].message, /"over" dropped: its properties pass 64 KB/);
+});
+
+test("the events that the server refuses in an answer 200 are counted", async () => {
+  const errors = [];
+  const answer = { accepted: 1, rejected: [{ index: 1, reason: "distinct_id is too long" }, { index: 2, reason: "distinct_id is too long" }] };
+  const fetch = async () => new Response(JSON.stringify(answer));
+  const ol = new OpenLens({ host: "http://x", key: "k", flushInterval: 60000, fetch, onError: (e) => errors.push(e.message) });
+  for (const id of ["u1", "a".repeat(300), "b".repeat(300)]) ol.capture(id, "a");
+  await ol.shutdown();
+  assert.deepEqual(errors, ["OpenLens: 2 events refused by the server"]);
+});
+
+test("a burst is sent whole while the server answers", async () => {
+  const { ol, requests, errors } = client(() => new Promise((r) => setTimeout(r, 2, 200)));
+  for (let i = 0; i < 20_000; i++) ol.capture("u1", `e${i}`);
+  await ol.shutdown();
+  assert.deepEqual(requests.flatMap(names), Array.from({ length: 20_000 }, (_, i) => `e${i}`));
+  assert.deepEqual(errors, []);
+});
+
+test("full batches go one after the other, without the timer", async () => {
+  const { ol, requests } = client(() => new Promise((r) => setTimeout(r, 2, 200)));
+  for (let i = 0; i < 1010; i++) ol.capture("u1", "a");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(requests.flat().length, 1010);
+  await ol.shutdown();
+});
+
+test("the queue has a bound in bytes too", async () => {
+  const { ol, errors } = client(() => 503);
+  for (let i = 0; i < 700; i++) ol.capture("u1", `e${i}`, { text: "x".repeat(60_000) });
+  await ol.flush();
+  assert.ok(ol.queue.length > 400 && ol.queue.reduce((sum, line) => sum + line.length, 0) <= 32_000_000);
+  assert.equal(JSON.parse(ol.queue.at(-1)).event, "e699", "the oldest go");
+  assert.ok(errors.some((e) => /dropped/.test(e.message)));
+  await ol.shutdown();
+});
+
+/** Runs a script with a client `ol` of a real server; its events, and how
+ * long it took. */
+async function script(code) {
+  const got = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const part of req) body += part;
+    got.push(...JSON.parse(body).batch.map((e) => e.event));
+    setTimeout(() => res.end('{"accepted":1,"rejected":[]}'), 5);
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const url = new URL("../src/index.js", import.meta.url);
+  const setup = `import { OpenLens } from ${JSON.stringify(url)}; const ol = new OpenLens({ host: "http://127.0.0.1:${server.address().port}", key: "k", timeout: 2000 });`;
+  const t0 = Date.now();
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `${setup} ${code}`], { stdio: ["ignore", "ignore", "inherit"] });
+  const status = await new Promise((r) => child.on("close", r));
+  server.closeAllConnections?.();
+  server.close();
+  return { got, status, ms: Date.now() - t0 };
+}
+
+test("a script that ends without shutdown() sends its events", async () => {
+  const burst = await script('for (let i = 0; i < 1010; i++) ol.capture("u1", "e" + i);');
+  assert.deepEqual([burst.status, burst.got.length, new Set(burst.got).size], [0, 1010, 1010]);
+  // An event captured after a shutdown, too.
+  const late = await script('ol.capture("u1", "a"); await ol.shutdown(); ol.capture("u1", "b");');
+  assert.deepEqual([late.status, late.got], [0, ["a", "b"]]);
+});
+
+test("a client does not keep a process alive", async () => {
+  // Its interval is 5 s. The second one cannot send, and says so each time.
+  const idle = await script("");
+  assert.ok(idle.status === 0 && idle.got.length === 0 && idle.ms < 4000, `${idle.ms} ms`);
+  const refused = await script('ol.host = "http://127.0.0.1:9"; ol.onError = () => ol.capture("u1", "noted"); ol.capture("u1", "a");');
+  assert.ok(refused.status === 0 && refused.ms < 4000, `${refused.ms} ms`);
 });
 
 test("shutdown waits for a request already running, and sends what came since", async () => {
@@ -170,6 +264,21 @@ test("nothing an error handler does breaks the SDK or loops", async () => {
   await new Promise((r) => setTimeout(r, 20));
   assert.ok(requests.length <= 2 && calls <= 2, `${requests.length} requests, ${calls} reports`);
   await ol.shutdown();
+});
+
+test("an error handler may capture and shut down", async () => {
+  let calls = 0;
+  const { ol, requests } = client(() => 400, {
+    onError: () => {
+      calls += 1;
+      ol.capture("u1", "noted");
+      if (calls < 50) void ol.shutdown();
+    },
+    flushAt: 1,
+  });
+  ol.capture("u1", "a");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(requests.length <= 2 && calls <= 2, `${requests.length} requests, ${calls} reports`);
 });
 
 test("the error of a wrong host does not quote the user", async () => {
