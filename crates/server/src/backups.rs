@@ -411,8 +411,10 @@ pub(crate) fn archive(dir: &Path, out: &Path) -> Result<(), String> {
         let failed = |e: std::io::Error| format!("{name}: {e}");
         // Streamed: a file can be larger than the memory.
         let file = std::fs::File::open(&p).map_err(failed)?;
-        let size = file.metadata().map_err(failed)?.len();
-        gz.write_all(&tar_head(&name, size)).map_err(failed)?;
+        let meta = file.metadata().map_err(failed)?;
+        let (size, written) = (meta.len(), meta.modified().map_err(failed)?);
+        let at = DateTime::<Utc>::from(written).timestamp();
+        gz.write_all(&tar_head(&name, size, at)).map_err(failed)?;
         let sent = std::io::copy(&mut file.take(size), &mut gz).map_err(failed)?;
         if sent != size {
             return Err(format!("{name}: it became shorter while it was read"));
@@ -453,23 +455,23 @@ fn tar_name(name: &str) -> Option<(&str, &str)> {
 }
 
 /// What goes before a file's bytes: its header, after a GNU long-name entry
-/// when the name does not fit in it.
-fn tar_head(name: &str, size: u64) -> Vec<u8> {
+/// when the name does not fit in it. `at` is when the file was written.
+fn tar_head(name: &str, size: u64, at: i64) -> Vec<u8> {
     if let Some((prefix, base)) = tar_name(name) {
-        return tar_header(prefix, base, size, b'0').to_vec();
+        return tar_header(prefix, base, size, b'0', at).to_vec();
     }
     let long = name.len() as u64 + 1;
-    let mut out = tar_header("", "././@LongLink", long, b'L').to_vec();
+    let mut out = tar_header("", "././@LongLink", long, b'L', at).to_vec();
     out.extend_from_slice(name.as_bytes());
     out.push(0);
     out.extend_from_slice(padding(long));
     let short = &name[..boundary(name, 100)];
-    out.extend_from_slice(&tar_header("", short, size, b'0'));
+    out.extend_from_slice(&tar_header("", short, size, b'0', at));
     out
 }
 
 /// One header block; `prefix` and `base` fit ([`tar_name`]).
-fn tar_header(prefix: &str, base: &str, size: u64, kind: u8) -> [u8; 512] {
+fn tar_header(prefix: &str, base: &str, size: u64, kind: u8, at: i64) -> [u8; 512] {
     let mut h = [0u8; 512];
     let put = |h: &mut [u8; 512], at: usize, s: &[u8]| h[at..at + s.len()].copy_from_slice(s);
     put(&mut h, 0, base.as_bytes());
@@ -483,8 +485,7 @@ fn tar_header(prefix: &str, base: &str, size: u64, kind: u8) -> [u8; 512] {
         h[124] = 0x80;
         put(&mut h, 128, &size.to_be_bytes());
     }
-    let mtime = Utc::now().timestamp().max(0);
-    put(&mut h, 136, format!("{mtime:011o}\0").as_bytes());
+    put(&mut h, 136, format!("{:011o}\0", at.max(0)).as_bytes());
     put(&mut h, 148, b"        ");
     h[156] = kind;
     put(&mut h, 257, b"ustar\0");
@@ -875,8 +876,9 @@ mod tests {
     #[test]
     fn a_file_over_8_gib_keeps_its_size_in_the_header() {
         let most = (1u64 << 33) - 1;
-        assert_eq!(&tar_header("", "a", most, b'0')[124..136], b"77777777777\0");
-        let h = tar_header("", "a", most + 1, b'0');
+        let head = |size: u64| tar_header("", "a", size, b'0', 0);
+        assert_eq!(&head(most)[124..136], b"77777777777\0");
+        let h = head(most + 1);
         assert_eq!(h[124], 0x80, "the base-256 mark");
         assert_eq!(h[125..128], [0, 0, 0]);
         assert_eq!(h[128..136], (most + 1).to_be_bytes());
@@ -908,6 +910,11 @@ mod tests {
         std::fs::create_dir_all(src.join("events/project=p")).unwrap();
         std::fs::write(src.join("events/project=p/a.parquet"), b"hello").unwrap();
         std::fs::write(src.join("meta.db"), b"db").unwrap();
+        let first = std::fs::File::options()
+            .write(true)
+            .open(src.join("events/project=p/a.parquet"));
+        let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        first.unwrap().set_modified(then).unwrap();
         let out = d.path().join("x.tar.gz");
         archive(&src, &out).unwrap();
         let mut raw = Vec::new();
@@ -917,6 +924,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(raw.len() % 512, 0);
+        let written = format!("{:011o}\0", 1_700_000_000);
+        assert_eq!(&raw[136..148], written.as_bytes(), "when it was written");
         let text = String::from_utf8_lossy(&raw);
         assert!(text.contains("2026-11-23T03-00-00Z/events/project=p/a.parquet"));
         assert!(text.contains("hello") && text.contains("ustar"));

@@ -14,6 +14,7 @@ mod person_day;
 mod reads;
 mod replaced;
 mod session_day;
+mod written;
 
 fn ev(project: &str, role: &str, days_ago: i64) -> Event {
     let ts = Utc::now() - Duration::days(days_ago);

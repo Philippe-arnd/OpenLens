@@ -102,6 +102,36 @@ async fn a_board_shows_the_blocks_it_could_read_and_names_the_other() {
     }
 }
 
+/// Ask starts from the numbers of the board, kept for a day. When they could
+/// not be read, it says so to the model and reads them at the next question.
+#[tokio::test]
+async fn ask_does_not_keep_a_brief_without_its_numbers() {
+    let mut h = harness();
+    let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let reply = Arc::new(Mutex::new("Ten.".to_owned()));
+    let base = super::voice::fake_model(sent.clone(), reply).await;
+    let form = format!("action=save&preset=ollama&base_url={base}");
+    let (s, page) = post_form_body(&h, "/settings/ai", &owner, &form).await;
+    assert_eq!(s, StatusCode::OK, "{page}");
+    let ask = async |h: &Harness| {
+        post_form(h, "/p/default/ask", &owner, "question=how+many").await;
+        sent.lock().unwrap().last().cloned().unwrap()
+    };
+    let works = h.state.query.clone();
+    h.state.query = works.failing_for_tests(&["AS dau, "]);
+    let numbers = "## Last 30 days";
+    let first = ask(&h).await;
+    assert!(!first.contains(numbers), "{first}");
+    assert!(first.contains("numbers of the last 30 days could not be read"));
+    h.state.query = works;
+    let second = ask(&h).await;
+    assert!(second.contains(numbers), "{second}");
+}
+
 /// The Heatmap tab opens the most viewed page. It said that no page was
 /// viewed yet when it could not read them.
 #[tokio::test]

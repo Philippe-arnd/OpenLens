@@ -181,6 +181,11 @@ fn catch_up(
                 fs::create_dir_all(parent)?;
             }
             fs::copy(&from, &to)?;
+            if rel.starts_with("replay") {
+                // The age of a recording is that of its last chunk.
+                let copied = fs::File::options().write(true).open(&to)?;
+                copied.set_modified(stamp.1)?;
+            }
             Ok(Some(stamp))
         };
         match copy() {
@@ -411,6 +416,21 @@ mod tests {
             "inside the data"
         );
         assert!(run(&data, &data.join("cold/x")).is_err(), "inside cold");
+    }
+
+    #[test]
+    fn a_copy_keeps_the_age_of_the_recordings() {
+        let d = tempfile::tempdir().unwrap();
+        let (data, out) = (d.path().join("data"), d.path().join("copy"));
+        let chunk = "replay/project=p/s1/00000.zst";
+        fs::create_dir_all(data.join(chunk).parent().unwrap()).unwrap();
+        fs::write(data.join(chunk), "chunk").unwrap();
+        let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let file = fs::File::options().write(true).open(data.join(chunk));
+        file.unwrap().set_modified(then).unwrap();
+        run(&data, &out).unwrap();
+        let copied = fs::metadata(out.join(chunk)).unwrap();
+        assert_eq!(copied.modified().unwrap(), then);
     }
 
     /// Recordings write a file every few seconds each. They must not keep a

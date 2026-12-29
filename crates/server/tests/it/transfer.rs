@@ -341,6 +341,35 @@ async fn an_import_does_not_bring_back_an_erased_person() {
     assert_eq!(count(&h, "default").await, 1);
 }
 
+/// The events of someone measured anonymously are imported, and nobody is
+/// kept under the id of a day.
+#[tokio::test]
+async fn an_id_of_one_day_is_not_imported_as_a_person() {
+    let h = harness();
+    let ids = ["ck_", "cku_"].map(|kind| format!("{kind}0123456789abcdef0123"));
+    let [visitor, user] = ids.each_ref();
+    let person = |id: &str| serde_json::json!({ "type": "person", "id": id, "role": "nurse" });
+    let body = format!(
+        "{}\n{}\n{}\n{}",
+        person(visitor),
+        person(user),
+        person("cku_17"),
+        saved(user, days_ago(9))
+    );
+    let (status, v) = import(&h, "default", body).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v["persons"], 1, "{v}");
+    assert_eq!(v["accepted_events"], 1, "{v}");
+    let refused = v["rejected"].as_array().unwrap();
+    assert_eq!(refused.len(), 2, "{v}");
+    assert!(refused[0]["reason"].as_str().unwrap().contains("one day"));
+    for id in &ids {
+        assert!(h.state.meta.person("default", id).unwrap().is_none());
+    }
+    let app = h.state.meta.person("default", "cku_17").unwrap();
+    assert_eq!(app.unwrap().role.as_deref(), Some("nurse"));
+}
+
 #[tokio::test]
 async fn a_day_on_s3_is_not_exported_as_an_empty_one() {
     let h = harness();

@@ -597,13 +597,14 @@ fn clean_opt(
 /// Query parameters kept in a stored page URL: campaign tags only.
 const KEPT_PARAMS: [&str; 2] = ["ref", "gclid"];
 
-/// A page URL as stored: no fragment, and no query parameter except
-/// campaign tags (`utm_*`, `ref`, `gclid`). Query strings carry reset tokens,
-/// magic links and e-mail addresses, which are never stored (docs/privacy.md).
+/// A page URL as stored: its host first after the scheme, no fragment, and
+/// no query parameter except campaign tags (`utm_*`, `ref`, `gclid`). Query
+/// strings carry reset tokens, magic links and e-mail addresses, which are
+/// never stored (docs/privacy.md).
 pub fn clean_url(url: &str) -> String {
-    let url = url.split('#').next().unwrap_or_default();
+    let url = from_host(url.split('#').next().unwrap_or_default());
     let Some((base, query)) = url.split_once('?') else {
-        return url.to_owned();
+        return url.into_owned();
     };
     let kept: Vec<&str> = query
         .split('&')
@@ -620,6 +621,21 @@ pub fn clean_url(url: &str) -> String {
         base.to_owned()
     } else {
         format!("{base}?{}", kept.join("&"))
+    }
+}
+
+/// `url` without what stands between its scheme and its host.
+fn from_host(url: &str) -> Cow<'_, str> {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.into();
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    match authority.rfind('@') {
+        // An address inside a path (`/go/https://…`) is not this one's.
+        Some(at) if !scheme.contains(['/', '?']) => {
+            format!("{scheme}://{}", rest.get(at + 1..).unwrap_or_default()).into()
+        }
+        _ => url.into(),
     }
 }
 
@@ -653,7 +669,7 @@ fn clean_link(props: &mut Map<String, Value>) {
     let Some(Value::String(href)) = props.get_mut("$href") else {
         return;
     };
-    *href = clean_path(href.trim());
+    *href = from_host(&clean_path(href.trim())).into_owned();
     let scheme = href
         .split_once(':')
         .map(|(scheme, _)| scheme)
