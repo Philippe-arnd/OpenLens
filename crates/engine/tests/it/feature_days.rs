@@ -63,7 +63,7 @@ fn seed(project: &str, anonymous: bool) -> Vec<Event> {
         });
     };
     for (i, days) in [0, 1, 4, 11, 29, 31, 38, 59].into_iter().enumerate() {
-        let at = |minutes| now - Duration::days(days) - Duration::minutes(50 - minutes);
+        let at = |minutes: i64| now - Duration::days(days) - Duration::minutes(50 - minutes);
         for n in 0..6 {
             let (who, first) = if anonymous && n < 3 {
                 (format!("cku_{:020x}", days * 16 + n), "$pageview")
