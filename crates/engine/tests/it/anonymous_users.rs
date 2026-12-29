@@ -1,0 +1,239 @@
+//! The numbers of people of an app whose users may be measured anonymously
+//! (#1234, D-322). Somebody signed in and anonymous is `cku_<hash>` for one
+//! UTC day, a visitor `ck_<hash>`, with the same hash for the same browser.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use chrono::{Duration, Utc};
+use openlens_engine::{Filters, board, population};
+use openlens_event::Event;
+use openlens_query::{IdentityRows, IdentitySource, Limits, QueryEngine};
+
+use super::alert_rules::{set, tick, view};
+use super::churn_rollup::rolled_copy;
+use super::lifecycle::store;
+use super::maintenance::TestHost;
+use super::users_rule::{Kind, Mixed, in_an_experiment, map, mixed, people, surfaces};
+
+const VISITOR: &str = "ck_";
+const USER: &str = "cku_";
+
+/// The id of the browser `n` for one day.
+fn id(kind: &str, n: i64) -> String {
+    format!("{kind}{n:020x}")
+}
+
+/// Who is identified in `project`, and that its first anonymous user came
+/// with the first of `evs`, as the server keeps it at ingestion.
+async fn identity(root: &Path, project: &str, evs: &[Event]) -> IdentitySource {
+    let files = QueryEngine::new(root, Limits::default());
+    let first = evs.iter().map(|e| e.timestamp).min().unwrap();
+    let rows = IdentityRows {
+        anonymous_since: Some(first.timestamp()),
+        ..files.identity_from_files(project).await.unwrap()
+    };
+    IdentitySource(Arc::new(move |_: &str| Ok(Some(rows.clone()))))
+}
+
+/// A host on `dir`, which holds `evs` of an app with anonymous users.
+async fn host_on(dir: tempfile::TempDir, evs: &[Event]) -> Mixed {
+    let who = identity(dir.path(), "p", evs).await;
+    let q = QueryEngine::new(dir.path(), Limits::default()).with_identity(who);
+    Mixed::of(dir, q)
+}
+
+async fn host(evs: &[Event]) -> Mixed {
+    host_on(store(evs).0, evs).await
+}
+
+/// Everything in one second, `days` ago, in the same order: no UTC day
+/// splits it.
+fn within_a_second(evs: &mut [Event], days: i64) {
+    let now = Utc::now();
+    let at = now - Duration::seconds(3) - Duration::days(days);
+    for e in evs {
+        e.timestamp = at - (now - e.timestamp) / 6_000;
+        e.received_at = e.timestamp;
+    }
+}
+
+/// `n` people who came in the browsers `from`, `from + 1`…
+fn in_browsers(kind: &str, n: Kind, from: i64) -> Vec<Event> {
+    let mut evs = people(&format!("browser{kind}"), n, None);
+    for e in &mut evs {
+        let i: i64 = e.distinct_id.rsplit('-').next().unwrap().parse().unwrap();
+        e.distinct_id = id(kind, from + i);
+    }
+    evs
+}
+
+/// One day with `detailed` people, 8 anonymous users, 24 visitors, the team
+/// and `$server`. The browser of a team member who is anonymous sends the
+/// mark of a visitor, so two of the visitors can be of the team; the id of
+/// another one is the app's own, and only looks like an anonymous user's.
+fn a_day(detailed: Kind) -> Vec<Event> {
+    let visitors = Kind {
+        came: 24,
+        used: 20,
+        done: 11,
+    };
+    let anonymous = Kind {
+        came: 8,
+        used: 7,
+        done: 3,
+    };
+    let mut evs = mixed(detailed, visitors);
+    for e in &mut evs {
+        if let Some(n) = e.distinct_id.strip_prefix("anon-") {
+            e.distinct_id = match n.parse::<i64>().unwrap() {
+                0 => "cku_17".into(),
+                n => id(VISITOR, 1_000 + n),
+            };
+        }
+    }
+    evs.extend(in_browsers(USER, anonymous, 1));
+    within_a_second(&mut evs, 0);
+    in_an_experiment(&mut evs);
+    evs
+}
+
+/// The numbers of a day count both kinds of users, on every surface: the 4
+/// in detail and the 8 anonymous ones are the 12 of the test without the
+/// mode, `every_surface_counts_the_same_users`.
+#[tokio::test]
+async fn a_day_counts_the_users_in_detail_and_the_anonymous_ones() {
+    let detailed = Kind {
+        came: 4,
+        used: 3,
+        done: 1,
+    };
+    let s = surfaces(&host(&a_day(detailed)).await).await;
+    s.are(12, 10, 4, 36);
+    assert_eq!(s.known, 4, "known from one day to the next");
+}
+
+/// The first person who shares detailed usage does not end the count of the
+/// others: every number of the day goes up by one.
+#[tokio::test]
+async fn one_more_user_in_detail_lowers_no_number_of_the_day() {
+    let one = Kind {
+        came: 1,
+        used: 1,
+        done: 1,
+    };
+    let after = a_day(one);
+    let mut before = after.clone();
+    before.retain(|e| e.distinct_id != "user-0" && e.distinct_id != "linked");
+    assert!(before.len() < after.len());
+
+    let s = surfaces(&host(&before).await).await;
+    s.are(8, 7, 3, 32);
+    assert_eq!(s.known, 0);
+    let s = surfaces(&host(&after).await).await;
+    s.are(9, 8, 4, 33);
+    assert_eq!(s.known, 1);
+}
+
+/// The same people for ten days: one in detail, 5 anonymous users and 3
+/// visitors, and one of the anonymous users starts each day logged out.
+fn ten_days() -> Vec<Event> {
+    let one = Kind {
+        came: 1,
+        used: 1,
+        done: 1,
+    };
+    let (anonymous, visitors) = (
+        Kind {
+            came: 5,
+            used: 5,
+            done: 1,
+        },
+        Kind {
+            came: 4,
+            used: 4,
+            done: 3,
+        },
+    );
+    let mut evs = Vec::new();
+    for day in 0..10 {
+        // New browsers each day, as far as the server can tell.
+        let browsers = day * 1_000;
+        let mut today = people("user", one, Some("{}"));
+        today.extend(in_browsers(USER, anonymous, browsers + 3));
+        today.extend(in_browsers(VISITOR, visitors, browsers));
+        within_a_second(&mut today, day);
+        for e in &mut today {
+            e.uuid = format!("{}-{day}", e.uuid);
+            e.session_id = e.session_id.as_ref().map(|s| format!("{s}-{day}"));
+        }
+        evs.extend(today);
+    }
+    in_an_experiment(&mut evs);
+    evs
+}
+
+/// Over several days, a number of people is the average of its days, from
+/// the events and from the daily tables: the same as today's, not 51 users.
+/// What follows people counts the one who can be, and says so.
+#[tokio::test]
+async fn several_days_are_the_average_of_the_days() {
+    let evs = ten_days();
+    let (dir, _) = store(&evs);
+    let (rolled, _) = rolled_copy(dir.path()).await;
+    for (from, dir) in [("events", dir), ("daily tables", rolled)] {
+        let host = host_on(dir, &evs).await;
+        surfaces(&host).await.are(6, 6, 2, 9);
+
+        let (q, m, f) = (&host.query, map(), Filters::default());
+        let b = board(q, "p", &f, Some((&m, 1))).await.unwrap();
+        assert_eq!((b.users.dau, b.users.known), (6, 1), "{from}");
+        // Somebody who comes every day: 1 of 1, not 1 of 6.
+        assert!((b.users.stickiness - 1.0).abs() < 1e-9, "{:?}", b.users);
+        let d = openlens_engine::digest(q, "p", Some((&m, 1)))
+            .await
+            .unwrap();
+        assert_eq!((d.users.now, d.users.before), (6, 6), "{from}");
+        assert_eq!((d.visitors.now, d.visitors.before), (9, 9), "{from}");
+
+        let p = population::of(q, "p", "production").await.unwrap();
+        assert_eq!(p.people, Some(1), "{from}");
+        let share = p.share_of_daily_users.unwrap();
+        assert!((share - 1.0 / 6.0).abs() < 1e-9, "{share}");
+        assert_eq!(b.population.as_ref(), Some(&p), "the board says the same");
+        assert_eq!(d.population.as_ref(), Some(&p), "and the digest");
+    }
+}
+
+/// An alert rule on active users reads the average too: a rule under 5
+/// would else never hold, and one over 10 always.
+#[tokio::test]
+async fn a_rule_counts_the_users_of_an_average_day() {
+    let (mut h, p) = TestHost::new();
+    let mut evs = ten_days();
+    for e in &mut evs {
+        e.project = p.id.clone();
+    }
+    super::alert_rules::store(&h, &evs);
+    h.set_identity(identity(h.data_dir(), &p.id, &evs).await);
+    let fields = serde_json::json!({"measure": "active_users", "window_minutes": 2_880,
+        "condition": "below", "value": 1});
+    set(&h, &p, "users", fields).await.unwrap();
+    tick(&h, &p, Utc::now()).await;
+    let check = view(&h, &p, "users").await.check.unwrap();
+    assert_eq!(check.value, Some(6.0), "{check:?}");
+}
+
+/// A project that never received the mark says nothing of it, and counts
+/// each person once.
+#[tokio::test]
+async fn a_project_without_anonymous_users_counts_each_person_once() {
+    let mut evs = ten_days();
+    evs.retain(|e| !e.distinct_id.starts_with(USER));
+    let (_dir, q) = store(&evs);
+    let b = board(&q, "p", &Filters::default(), None).await.unwrap();
+    assert_eq!((b.users.wau, b.users.mau, b.users.known), (1, 1, 1));
+    assert_eq!(b.users.anonymous, 40, "10 days of 4 visitors");
+    assert_eq!(b.population, None);
+    assert_eq!(population::of(&q, "p", "production").await, None);
+}
