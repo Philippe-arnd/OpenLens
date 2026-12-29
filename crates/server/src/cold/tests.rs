@@ -83,6 +83,7 @@ fn lifecycle_rules_are_read_safely() {
 fn the_tier_is_opt_in_and_refuses_a_bucket_that_forgets_too_soon() {
     let d = tempfile::tempdir().unwrap();
     let root = d.path();
+    let meta = meta();
     let today = NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
     let old = today - chrono::Duration::days(COLD_AFTER_DAYS + 5);
     let (mut w, _) =
@@ -92,7 +93,6 @@ fn the_tier_is_opt_in_and_refuses_a_bucket_that_forgets_too_soon() {
     put_rollup(root, old);
     let (url, store) = fake_store();
     let cfg = cfg(url);
-    let meta = meta();
     s3::sync(&cfg, root, &meta, &today.to_string()).unwrap();
     let old_dir = root.join(rel("p", old));
 
@@ -128,6 +128,7 @@ fn the_tier_is_opt_in_and_refuses_a_bucket_that_forgets_too_soon() {
 fn old_days_move_to_s3_only_when_verified_and_stay_erasable() {
     let d = tempfile::tempdir().unwrap();
     let root = d.path();
+    let meta = meta();
     let today = NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
     let old = today - chrono::Duration::days(COLD_AFTER_DAYS + 5);
     let recent = today - chrono::Duration::days(10);
@@ -145,7 +146,6 @@ fn old_days_move_to_s3_only_when_verified_and_stay_erasable() {
     }
     let (url, store) = fake_store();
     let cfg = cfg(url);
-    let meta = meta();
     let old_dir = root.join(rel("p", old));
 
     // Not uploaded yet: nothing leaves the disk.
