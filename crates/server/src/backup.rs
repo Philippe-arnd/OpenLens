@@ -154,6 +154,12 @@ fn catch_up(
         .collect();
     for rel in gone {
         fs::remove_file(dest.join(&rel)).map_err(|e| format!("{}: {e}", rel.display()))?;
+        // Its folders too, once empty: the one of a day says that it has files.
+        for dir in rel.ancestors().skip(1) {
+            if dir.as_os_str().is_empty() || fs::remove_dir(dest.join(dir)).is_err() {
+                break;
+            }
+        }
         copied.remove(&rel);
     }
     for rel in &now {
@@ -409,6 +415,8 @@ mod tests {
         write("wal/1.jsonl", "one");
         write(&segment("a"), "a");
         write(&segment("b"), "b");
+        let left = "events/project=p/date=2026-01-02";
+        write(&format!("{left}/d.parquet"), "d");
         let mut copied = BTreeMap::new();
         assert!(catch_up(&src, &dest, &mut copied).unwrap());
         // It would be "a" again if it was copied again.
@@ -416,12 +424,14 @@ mod tests {
         write("wal/1.jsonl", "one, two");
         write(&segment("c"), "c");
         fs::remove_file(src.join(segment("b"))).unwrap();
+        fs::remove_dir_all(src.join(left)).unwrap();
         assert!(catch_up(&src, &dest, &mut copied).unwrap());
         let read = |file: &str| fs::read_to_string(dest.join(file)).unwrap();
         assert_eq!(read("wal/1.jsonl"), "one, two");
         assert_eq!(read(&segment("a")), "not copied again");
         assert_eq!(read(&segment("c")), "c");
         assert_eq!(files(&dest).unwrap(), files(&src).unwrap());
+        assert!(!dest.join(left).exists(), "nor its folder");
     }
 
     #[test]
