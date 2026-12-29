@@ -6,15 +6,17 @@
 //! is overwritten, so a visitor can't be followed from one day to the next.
 
 use axum::http::HeaderMap;
-use ring::rand::{SecureRandom, SystemRandom};
+use rand::Rng;
 use sha2::{Digest, Sha256};
 
 const PLACEHOLDER: &str = "$cookieless";
 const SESSION_GAP: i64 = 30 * 60;
 
+/// `n` random bytes in hex, from the generator every token here comes from
+/// (seeded by the system): it has no failure to miss.
 pub(crate) fn random_hex(n: usize) -> String {
     let mut b = vec![0u8; n];
-    let _ = SystemRandom::new().fill(&mut b);
+    rand::rng().fill(&mut b[..]);
     hex::encode(b)
 }
 
