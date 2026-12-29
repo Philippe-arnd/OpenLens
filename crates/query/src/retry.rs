@@ -19,7 +19,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{Notify, RwLock, Semaphore};
 
 use crate::QueryError;
 
@@ -31,6 +31,20 @@ static IDLE: Notify = Notify::const_new();
 static RETRY: Semaphore = Semaphore::const_new(1);
 /// Longest wait for the other queries before running again anyway.
 const CALM: Duration = Duration::from_secs(10);
+
+/// Daily tables written so far ([`replacing`]).
+static WRITTEN: AtomicUsize = AtomicUsize::new(0);
+/// Held to write a daily table.
+static TABLES: RwLock<()> = RwLock::const_new(());
+
+/// Write a daily table with `write`, over the one that queries may be
+/// reading. Call it on a blocking thread.
+pub fn replacing<T>(write: impl FnOnce() -> T) -> T {
+    let _alone = TABLES.blocking_write();
+    let done = write();
+    WRITTEN.fetch_add(1, Ordering::SeqCst);
+    done
+}
 
 /// Counts a query as running while it lives.
 struct Running;

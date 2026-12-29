@@ -391,7 +391,10 @@ impl QueryEngine {
                 compute(&ctx, name, &schema, day, features).await
             };
             match tokio::time::timeout(limit, table).await {
-                Ok(batch) => out.push((name, batch?)),
+                Ok(batch) => {
+                    let table = openlens_storage::rollup::mark(batch?, features.map_version);
+                    out.push((name, table));
+                }
                 Err(_) => return Err(self.timed_out(limit)),
             }
         }

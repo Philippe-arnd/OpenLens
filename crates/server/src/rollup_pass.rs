@@ -1,5 +1,5 @@
-//! One table of a rollup pass, and when to try again one that failed
-//! (#1196, D-261).
+//! What a rollup pass has to do, one table of it, and when to try again one
+//! that failed (#1196, D-261).
 //!
 //! The tables of a closed day are computed and written one by one, so a
 //! board asked for meanwhile waits for one table, and a table that fails
@@ -7,14 +7,63 @@
 //! day is partly rolled up. That is safe because every reader chooses its
 //! closed days table by table (D-040): it takes a day from a table that has
 //! it, and from the events otherwise.
+//!
+//! It also leaves a table made with another feature map than the one in
+//! force. A pass makes those again once no day lacks a table (#1212, D-271),
+//! or each change of the map would send the boards back to the events.
 
 use std::collections::HashMap;
+use std::path::Path;
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use openlens_storage::rollup;
 
 use crate::AppState;
 use crate::rollup_write::{self, Outcome};
+
+/// The tables a pass has to compute for `project`, in the order to do them:
+/// those that closed days lack ([`rollup::missing`]), then those made with
+/// another feature map than the one in force ([`rollup::outdated`]). `None`
+/// when they cannot be told, which the log explains.
+pub(crate) async fn to_do(
+    state: &AppState,
+    project: &str,
+    now: DateTime<Utc>,
+) -> Option<Vec<Table>> {
+    let listed = match crate::read_map(state, project).await {
+        Ok(map) => {
+            let version = map.map(|(_, v)| v);
+            let (root, id) = (state.data_dir.clone(), project.to_owned());
+            // Not on an async worker: it opens files of every closed day.
+            let list = move || list(&root, &id, now, version).map_err(|e| e.to_string());
+            tokio::task::spawn_blocking(list)
+                .await
+                .unwrap_or_else(|err| Err(err.to_string()))
+        }
+        Err(err) => Err(err),
+    };
+    listed
+        .inspect_err(|err| tracing::warn!(project, %err, "rollups: cannot list the tables"))
+        .ok()
+}
+
+/// [`to_do`], with the feature map `version` in force.
+fn list(
+    root: &Path,
+    project: &str,
+    now: DateTime<Utc>,
+    version: Option<i64>,
+) -> openlens_storage::Result<Vec<Table>> {
+    let mut tables = Vec::new();
+    for day in rollup::missing(root, project, now)? {
+        let lacking = rollup::lacking(root, project, day);
+        tables.extend(lacking.into_iter().map(|name| (day, name)));
+    }
+    tables.extend(rollup::outdated(root, project, now, version)?);
+    // A table made from a part of a day's events would stay.
+    tables.retain(|(day, _)| !crate::cold::is_cold(root, project, *day));
+    Ok(tables)
+}
 
 /// Compute the table `name` of the closed `day`, never beside a board
 /// (#444), and write it.
@@ -34,7 +83,7 @@ pub(crate) async fn table(
     let quiet = state.boards.exclusive().await;
     let generation = rollup::generation();
     // Not `load_map`: taken for "no map", a map that cannot be read would
-    // leave a table that no reader uses and no pass computes again.
+    // leave a table that no reader uses until a pass makes it again.
     let map = match crate::read_map(state, project).await {
         Ok(m) => m,
         Err(err) => {
@@ -99,19 +148,19 @@ impl Retries {
             .retain(|id, _| projects.iter().any(|p| p.id == *id));
     }
 
-    /// The tables to try in this pass, among those the project `lacks` (in
-    /// the order to compute them): the ones that never failed first, then
-    /// the failed ones that have waited long enough.
-    pub(crate) fn due(&mut self, project: &str, mut lacks: Vec<Table>) -> Vec<Table> {
+    /// The tables to try in this pass, among all those the project has
+    /// [`to_do`]: the ones that never failed first, then the failed ones
+    /// that have waited long enough.
+    pub(crate) fn due(&mut self, project: &str, mut tables: Vec<Table>) -> Vec<Table> {
         let Some(waiting) = self.waiting.get_mut(project) else {
-            return lacks;
+            return tables;
         };
-        // No longer lacking: written since, or its day expired.
-        waiting.retain(|t, _| lacks.contains(t));
+        // Nothing to do any more: written since, or its day expired.
+        waiting.retain(|t, _| tables.contains(t));
         let pass = self.pass;
-        lacks.retain(|t| waiting.get(t).is_none_or(|f| f.next <= pass));
-        lacks.sort_by_key(|t| waiting.contains_key(t));
-        lacks
+        tables.retain(|t| waiting.get(t).is_none_or(|f| f.next <= pass));
+        tables.sort_by_key(|t| waiting.contains_key(t));
+        tables
     }
 
     /// `table` failed in this pass. It waits for the next pass, then for
@@ -136,8 +185,8 @@ mod tests {
     use super::*;
 
     /// The lock is free between two tables, so a feature map can be saved
-    /// then. A table made with the map before would never be used, nor
-    /// computed again (D-040).
+    /// then. A table made with the map before would not be used (D-040),
+    /// and would have to be made again.
     #[tokio::test]
     async fn a_table_is_made_with_the_map_in_force_when_its_turn_comes() {
         let dir = tempfile::tempdir().unwrap();

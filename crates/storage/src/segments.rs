@@ -160,7 +160,7 @@ pub(crate) fn day_of(dir: &Path) -> Option<chrono::NaiveDate> {
 }
 
 /// Whether `dir` holds a Parquet file.
-fn has_parquet(dir: &Path) -> bool {
+pub(crate) fn has_parquet(dir: &Path) -> bool {
     fs::read_dir(dir).is_ok_and(|entries| {
         entries
             .filter_map(|e| e.ok())
