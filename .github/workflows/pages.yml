@@ -53,10 +53,14 @@ jobs:
             echo "no screenshots attached to $TAG: docs/img as committed"
           fi
       - name: build
+        env:
+          TAG: ${{ steps.rel.outputs.tag }}
+          DATE: ${{ steps.rel.outputs.date }}
+          URL: ${{ steps.rel.outputs.url }}
         run: |
-          notes="docs/releases/${{ steps.rel.outputs.tag }}.md"
+          notes="docs/releases/$TAG.md"
           [ -f "$notes" ] || notes=release-body.md
-          python3 scripts/site/build.py "${{ steps.rel.outputs.tag }}" "${{ steps.rel.outputs.date }}" "${{ steps.rel.outputs.url }}" "$notes"
+          python3 scripts/site/build.py "$TAG" "$DATE" "$URL" "$notes"
       - name: SDK size badge (#302)
         run: mkdir -p _site/badges && node sdk/js/scripts/size.mjs --badge _site/badges/sdk-size.json
       - name: agent wiring badge (#305), from the latest green nightly CI

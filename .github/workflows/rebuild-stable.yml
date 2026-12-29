@@ -20,7 +20,10 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName')
+          # The highest version, not the last one published: that can be a
+          # hotfix of an older minor.
+          tags=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-pre-releases --limit 100 --json tagName -q '.[].tagName')
+          tag=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$tags" | sort -V | tail -n 1)
           [ -n "$tag" ] || { echo "no stable release yet"; exit 0; }
           echo "::notice::rebuilding $tag"
           gh workflow run release.yml -R "$GITHUB_REPOSITORY" --ref "$tag"
