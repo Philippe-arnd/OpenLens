@@ -373,6 +373,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The temporary files of large queries are in the data directory** (#1227), under `query-tmp`, and are deleted at each start. They take 8 GB at most. They were in the temporary directory of the system, where a crash left them.
 
 ### Fixed
+- **The comparisons of a large feature map come in seconds** (*Insights*, `insights`, the whole board): with 500 features and 50 roles, the server read the same rows again for each feature and role, on one core, for longer than all its queries.
 - **`verify` no longer takes its own test person for a user** (#1236): in an app that never calls `identify`, the second run said that users were identified.
 - **A page no longer waits for a number that the server is counting in the background** (#1193, D-310). That count could wait minutes behind other work, and the page with it. The page now counts the number itself.
 - **People › Retention no longer misses the oldest of its 90 days** (#1193, D-328). When the events of that day were gone, it was left out of the rhythm, and the page said that one older day could not be counted. The daily tables have it.
