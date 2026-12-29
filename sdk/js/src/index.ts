@@ -103,7 +103,8 @@ const MAX_QUEUE = 500;
 
 let cfg: Config | undefined;
 let state: State;
-let queue: Props[] = [];
+/** The events to send, each already written as JSON. */
+let queue: string[] = [];
 /** What the visitor answered, or how `init` starts; unset before both. */
 let consent: Config["consent"];
 /** The last `identify`, for a visitor who accepts later: in memory only. */
@@ -276,16 +277,34 @@ function touch(): void {
   save();
 }
 
+/** `props` without what JSON cannot write (a BigInt, an object that holds
+ * itself, a getter that throws): one bad property costs neither its event
+ * nor the others of the batch. */
+function writable(props: Props): Props {
+  const out: Props = {};
+  for (const k of Object.keys(props)) {
+    try {
+      JSON.stringify(props[k]);
+      out[k] = props[k];
+    } catch {
+      // Left out.
+    }
+  }
+  return out;
+}
+
 /** Queue an event of session `sid`. */
 function enqueue(event: string, sid: string, props: Props): void {
-  queue.push({
-    event,
-    distinct_id: state.uid || state.anon,
-    session_id: sid,
-    uuid: uuid(),
-    timestamp: new Date().toISOString(),
-    properties: { ...base(), ...props },
-  });
+  queue.push(
+    JSON.stringify({
+      event,
+      distinct_id: state.uid || state.anon,
+      session_id: sid,
+      uuid: uuid(),
+      timestamp: new Date().toISOString(),
+      properties: { ...base(), ...writable(props) },
+    }),
+  );
   if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
 }
 
@@ -470,7 +489,7 @@ export function identify(id: string, dims: Dimensions = {}): void {
   const anon = state.uid ? undefined : state.anon;
   const { created_at, seats, ...traits } = dims;
   // Another user takes over nothing of the one before.
-  state.dims = state.uid === String(id) ? { ...state.dims, ...traits } : traits;
+  state.dims = { ...(state.uid === String(id) ? state.dims : {}), ...writable(traits) };
   state.uid = String(id);
   const created = createdAt(created_at);
   const h = fnv(state.uid + JSON.stringify(state.dims) + (created || "") + (seats ?? ""));
@@ -533,7 +552,7 @@ export function flush(beacon = false): void {
   for (const r of repeats.take()) enqueue(r.event, r.sid, r.props);
   if (queue.length === 0) return;
   const batch = queue;
-  const body = JSON.stringify({ sent_at: new Date().toISOString(), batch });
+  const body = `{"sent_at":"${new Date().toISOString()}","batch":[${batch}]}`;
   queue = [];
   const url = `${cfg.host}/capture?key=${encodeURIComponent(cfg.key)}`;
   // The page is going away: send within the unload budget, or park it
