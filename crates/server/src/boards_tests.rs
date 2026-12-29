@@ -210,8 +210,9 @@ async fn a_heavy_board_is_served_while_it_rests() {
     super::board(&state, &p.id, &f, None).await.unwrap();
     assert_eq!(state.boards.computed(), 1, "it rests");
     // The page asked for the next one, which waits for its turn.
-    let waiting = state.boards.inner.refreshing.lock().unwrap().len();
-    assert_eq!(waiting, 1);
+    let waiting = state.boards.inner.busy.lock().unwrap().clone();
+    let key = super::key_of(&p.id, &f, None);
+    assert!(waiting.contains(&super::Work::Refresh(key)));
 
     // The same board, had it been light.
     set_took(&state, Duration::ZERO);

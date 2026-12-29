@@ -1,13 +1,13 @@
 //! What is kept of the boards, and for how long: see [`super`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use openlens_engine::{Board, Revenue};
 
-use super::Parts;
+use super::{Parts, Work};
 
 /// How long a result outlives new data while it is recomputed, at least
 /// ([`served_for`]). Also how often new data lands (the flush).
@@ -154,8 +154,8 @@ pub(super) struct Inner {
     pub(super) entries: Mutex<HashMap<Key, Entry>>,
     /// One lock per key being computed: the others wait on it.
     pub(super) flights: Mutex<HashMap<Key, Arc<tokio::sync::Mutex<()>>>>,
-    /// Keys refreshed in the background right now.
-    pub(super) refreshing: Mutex<std::collections::HashSet<Key>>,
+    /// What the background tasks work on right now.
+    pub(super) busy: Mutex<HashSet<Work>>,
     /// Read by every board being computed, written by a rollup pass
     /// ([`BoardCache::exclusive`]).
     pub(super) quiet: tokio::sync::RwLock<()>,
@@ -163,9 +163,6 @@ pub(super) struct Inner {
     pub(super) closed: crate::closed_days::ClosedDays,
     /// The last attempt at each key, kept past its entry.
     pub(super) attempts: Mutex<HashMap<Key, Attempt>>,
-    /// Boards whose recordings' frictions are being derived apart
-    /// (#1060).
-    pub(super) deriving: Mutex<std::collections::HashSet<String>>,
 }
 
 impl Default for BoardCache {
@@ -176,11 +173,10 @@ impl Default for BoardCache {
                 computed: AtomicU64::new(0),
                 entries: Mutex::new(HashMap::new()),
                 flights: Mutex::new(HashMap::new()),
-                refreshing: Mutex::new(std::collections::HashSet::new()),
+                busy: Mutex::new(HashSet::new()),
                 quiet: tokio::sync::RwLock::new(()),
                 closed: crate::closed_days::ClosedDays::default(),
                 attempts: Mutex::new(HashMap::new()),
-                deriving: Mutex::new(std::collections::HashSet::new()),
             }),
             jobs: false,
         }

@@ -60,12 +60,12 @@ mod busy;
 mod cache;
 mod detail;
 
-use busy::Busy;
+use busy::{Busy, Work};
 pub use cache::BoardCache;
 pub(crate) use cache::RevenueResult;
 #[cfg(test)]
 use cache::{Attempt, CAPACITY, MAX_AGE, STALE, rest_of, served_for};
-use cache::{End, Entry, Inner, Key, LIVE, fresh, servable};
+use cache::{End, Entry, Key, LIVE, fresh, servable};
 pub(crate) use detail::{Parts, for_job, full, full_if_read};
 
 /// The cache key of a board.
@@ -460,20 +460,13 @@ async fn compute(
 /// background and once at a time per project and filters: the next board
 /// reads them from the cache.
 fn derive_frictions(state: &AppState, project: &str, f: &Filters) {
-    let key = format!(
-        "{project}\n{}\n{}",
-        f.environment,
-        f.release.as_deref().unwrap_or_default()
-    );
-    let Some(busy) = Busy::with(&state.boards, |b| &b.deriving, key) else {
+    let (project, env) = (project.to_owned(), f.environment.clone());
+    let release = f.release.clone();
+    let work = Work::Frictions(project.clone(), env.clone(), release.clone());
+    let Some(busy) = Busy::with(&state.boards, work) else {
         return;
     };
-    let (state, project, env, release) = (
-        state.behind_pages(),
-        project.to_owned(),
-        f.environment.clone(),
-        f.release.clone(),
-    );
+    let state = state.behind_pages();
     tokio::spawn(async move {
         let _busy = busy;
         openlens_engine::commands::frictions::derive_board(
@@ -495,7 +488,7 @@ fn refresh_later(
     map: Option<(FeatureMap, i64)>,
     rest: Duration,
 ) {
-    let Some(busy) = Busy::with(&state.boards, |b| &b.refreshing, key.clone()) else {
+    let Some(busy) = Busy::with(&state.boards, Work::Refresh(key.clone())) else {
         return;
     };
     let state = state.behind_pages();
