@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::{FeatureHealth, Finding, Rung, measure};
 use crate::errors::SERVER_ID;
 use crate::inforce::FeatureRelease;
-use crate::population::{per_day, per_day_between};
+use crate::population::{all_per_day_between, per_day};
 use crate::{Filters, OCCURRENCES, Result, USER, int, source, text};
 
 /// One feature in depth (#240): its definition, health, numbers by role,
@@ -142,7 +142,7 @@ pub async fn feature_context(
          FROM {src} WHERE {w30} AND event = '$error' AND session_id IN \
          (SELECT DISTINCT session_id FROM {src} WHERE {w30} AND feature = {k}) \
          GROUP BY 1 ORDER BY u DESC, n DESC LIMIT 10",
-        people = per_day_between(
+        people = all_per_day_between(
             &format!("count(DISTINCT on_day(nullif(distinct_id, '{SERVER_ID}'), timestamp))"),
             "min(timestamp)",
             "max(timestamp)"

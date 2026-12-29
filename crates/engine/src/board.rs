@@ -355,11 +355,15 @@ pub(crate) async fn board_of(
         Ok::<_, EngineError>(if daily.on() {
             let (followed, known, everyone, users) =
                 long.read("users of the days", counted).await?;
-            let mean = |n: i64| Span::days(30).mean(daily, n);
+            let month = Span::days(30);
+            let mau = month.mean(daily, users);
             Month {
-                mau: mean(users),
+                mau,
                 known,
-                anonymous: mean(everyone - users),
+                // The rest of everybody who came on an average day; not
+                // nobody when a visitor came.
+                anonymous: (month.mean(daily.of_all(), everyone) - mau)
+                    .max(i64::from(everyone > users)),
                 followed,
             }
         } else {

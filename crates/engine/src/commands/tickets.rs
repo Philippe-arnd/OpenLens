@@ -647,7 +647,7 @@ impl Command for DraftTicket {
         )
         .await
         .map_err(Error::Invalid)?;
-        let existing = load(host.meta(), &p.id)
+        let existing = read(host.meta(), &p.id)?
             .into_iter()
             .find(|t| t.fp == d.ticket.fp && t.outcome.is_none())
             .and_then(|t| t.issue)

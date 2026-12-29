@@ -57,7 +57,7 @@ pub(crate) fn user_days(day: &str, only: &str) -> String {
 /// [`people_over`] for all visitors, users or not, in rows that also hold
 /// the server's events.
 pub(crate) fn visitors_over(day: &str, span: Span) -> String {
-    per_day(
+    all_per_day(
         &format!("count(DISTINCT CASE WHEN {NOT_SERVER} THEN on_day(distinct_id, {day}) END)"),
         span,
     )
@@ -72,6 +72,17 @@ pub(crate) fn per_day(n: &str, span: Span) -> String {
 /// read by the query.
 pub(crate) fn per_day_between(n: &str, first: &str, last: &str) -> String {
     format!("per_day_between({n}, {first}, {last})")
+}
+
+/// [`per_day`] of everybody who came, users or not: visitors came before the
+/// first user did, so these days count too.
+pub(crate) fn all_per_day(n: &str, span: Span) -> String {
+    format!("all_per_day({n}, {}, {})", span.start, span.end)
+}
+
+/// [`per_day_between`] of everybody who came, as [`all_per_day`].
+pub(crate) fn all_per_day_between(n: &str, first: &str, last: &str) -> String {
+    format!("all_per_day_between({n}, {first}, {last})")
 }
 
 /// The users of a day, from rows with their UTC `day` and `distinct_id`: the

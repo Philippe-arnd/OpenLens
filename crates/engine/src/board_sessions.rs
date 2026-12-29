@@ -315,7 +315,7 @@ impl SessionRows<'_> {
         let share = |x: &str| format!("CAST({} AS DOUBLE) / {}", once(x), once("sessions"));
         // With anonymous users, the average of the days the release was in
         // use (D-322).
-        let in_use = |n: &str| crate::population::per_day_between(n, "min(first)", "max(last)");
+        let (first, last) = ("min(first)", "max(last)");
         let releases = format!(
             "SELECT release, CAST(min(first) AS VARCHAR) AS first_seen, min(first) AS first_at, \
              {users} AS users, {visitors} AS visitors, {sessions} AS sessions, \
@@ -323,8 +323,16 @@ impl SessionRows<'_> {
              {errored} AS error_rate, {tasks} AS tasks_per_session, {ended} AS ended, \
              {with_task} AS with_task FROM ({people}) AS p \
              GROUP BY release ORDER BY min(first) DESC, release",
-            users = in_use("count(CASE WHEN as_user = 1 THEN person END)"),
-            visitors = in_use("count(CASE WHEN as_user = 0 THEN person END)"),
+            users = crate::population::per_day_between(
+                "count(CASE WHEN as_user = 1 THEN person END)",
+                first,
+                last
+            ),
+            visitors = crate::population::all_per_day_between(
+                "count(CASE WHEN as_user = 0 THEN person END)",
+                first,
+                last
+            ),
             sessions = once("sessions"),
             secs = once("secs"),
             stayed = once("stayed"),

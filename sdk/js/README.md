@@ -95,6 +95,7 @@ With the script tag, add `data-mode="anonymous"`.
 | Session replay | none | as set |
 | Surveys, mood check | none: the browser could not know that they were answered | as set |
 
+- **Update your OpenLens server first**, to 0.20 or later. An older one takes all the people signed in anonymously for one person.
 - **`identify` can stay on every page.** In the anonymous mode it sends no id and no trait, only that somebody is signed in. With `internal: true` it does not even say that, so your team is not counted among the users.
 - **Call `identify` as early as you can.** The events that wait to be sent, the first page view among them, then say that somebody is signed in too.
 - **An anonymous person counts as a user, for a day.** What needs to know them the next day (retention, churn, roles, accounts) counts the people measured in detail only, and OpenLens says so beside the numbers.
