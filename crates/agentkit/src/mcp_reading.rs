@@ -43,7 +43,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
             "State: rolling out, live at 95 % or more of the latest day's visitors (logged in or not, without the team unless nobody else came), superseded by a newer release, rolled back when an older release took the majority back. With deploy records, the release of the latest succeeded deploy is live and every release before it superseded, traffic or not: an old release still seen is open tabs, its share. For production, the time in staging comes from the same name or build fingerprint first seen in staging. With the deploy hook: each release's deploy time and last deploy status, the deploys recorded, and releases with no traffic whose deploy failed ('failed'), was rolled back, or is under way ('deploying').",
             NOT_JUDGED,
             "`latest`: the newest release of the environment compared with the 7 days before it, its measures by layer and its routes, key actions first; `release_report` gives every number.",
-            "`notes`: release notes of the newest releases recorded with a commit range (merged pull requests read from GitHub hourly, grouped Added/Fixed/Changed, with counts, and `touched`: the features their changed files touched), or `unavailable` saying why there are none.",
+            "`notes`: release notes of the newest releases recorded with a commit range, of `env` when given (merged pull requests read from GitHub hourly, grouped Added/Fixed/Changed, with counts, and `touched`: the features their changed files touched), or `unavailable` saying why there are none.",
         ],
     ),
     (

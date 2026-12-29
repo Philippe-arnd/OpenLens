@@ -14,6 +14,7 @@ use openlens_engine::release_git;
 use openlens_engine::release_write::{self, CONTEXT, Found, MAX_ATTEMPTS, WriteState};
 use openlens_engine::{Board, EngineError, Filters};
 use openlens_featuremap::FeatureMap;
+use openlens_meta::deploys::{Deploy, Range};
 use openlens_meta::{Meta, Project};
 use openlens_query::{Limits, QueryEngine};
 use serde_json::{Value, json};
@@ -304,6 +305,40 @@ async fn a_finding_is_written_once_and_a_second_pass_writes_nothing() {
     // No finding: nothing written either, whatever the numbers.
     assert!(release_write::write(&h, &p.id, &[]).await.is_empty());
     assert_eq!(h.calls(), before);
+}
+
+/// Staging was deployed many times since: the finding on production's
+/// release is still written, and its notes are still listed.
+#[tokio::test]
+async fn deploys_elsewhere_do_not_hide_a_production_release() {
+    let (h, p) = read_release(false).await;
+    let at = chrono::Utc::now().timestamp() + 60;
+    for n in 0..=release_git::LISTED {
+        let d = Deploy {
+            environment: "staging".into(),
+            release: Some(format!("s{n}")),
+            commit: Some(format!("{n:040x}")),
+            status: "succeeded".into(),
+            at,
+            source: "cli".into(),
+        };
+        let range = Range {
+            from: Some(FROM),
+            first_commit_at: None,
+        };
+        h.meta.record_release(&p.id, &d, &range, at).unwrap();
+    }
+    let listed = |environment: Option<&str>| -> Vec<String> {
+        let l = release_git::listed(&h, &p.id, environment);
+        l.releases.into_iter().map(|r| r.release).collect()
+    };
+    assert!(!listed(None).contains(&"v1.4".to_owned()));
+    assert_eq!(listed(Some("production")), ["v1.4"]);
+
+    let failures = release_write::write(&h, &p.id, &[found("healthy", 1)]).await;
+    assert!(failures.is_empty(), "{failures:?}");
+    let status = format!("/statuses/{C2}");
+    assert!(h.writes().iter().any(|c| c.url.ends_with(&status)));
 }
 
 #[tokio::test]

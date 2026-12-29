@@ -180,16 +180,12 @@ impl Command for List {
 
     async fn run<H: Host>(host: &H, caller: &Caller, input: ListInput) -> Result<Releases, Error> {
         let (mut r, p) = list(host, caller, &input).await?;
-        r.notes = crate::release_git::listed(host, &p.id);
+        let asked = input.environment.as_deref().map(str::trim);
+        let asked = asked.filter(|e| !e.is_empty());
+        r.notes = crate::release_git::listed(host, &p.id, asked);
         // One environment's newest release is compared: the one asked for,
         // or production.
-        let environment = input
-            .environment
-            .as_deref()
-            .map(str::trim)
-            .filter(|e| !e.is_empty())
-            .unwrap_or(releases::PRODUCTION)
-            .to_owned();
+        let environment = asked.unwrap_or(releases::PRODUCTION).to_owned();
         r.armed = crate::impact::armed(host.meta(), &p.id, &environment);
         let found = on_releases(host, &p.id, &r)?;
         if let Some(mut newest) = compare(host, &p.id, &environment, &r, None).await? {
