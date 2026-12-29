@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-318). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-332). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -299,6 +299,6 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-325](D-325.md) | 2026-12-29 | A decision on a next action names what the person read: approving, asking for more or dismissing is refused when the finding or its proposal changed since; without the mark, it is taken on the action as it is; amends D-236 | accepted |
 | [D-326](D-326.md) | 2026-12-29 | A feedback theme is kept only while each of its texts can be checked: no theme above 10,000 feedbacks in 90 days, nor after an erasure when the texts cannot be read; amends D-184 | accepted |
 | [D-327](D-327.md) | 2026-12-29 | What a project stores and cannot read any more says so, and an admin of every project starts it again from an empty one; the old content is set aside for 90 days, or until a person of the project is erased; an alert rule that cannot be read is named as not watching | accepted |
+| [D-328](D-328.md) | 2026-12-29 | People › Retention counts from two shared scans of `person_day`, one row per person and one per person and feature, in Rust, with no new table; weeks stay in the reader's time zone; amends D-226, D-227, D-267 | accepted |
 | [D-331](D-331.md) | 2026-12-29 | In the anonymous mode the browser says `x-openlens-session: $anonymous`, and a server SDK then reports the error without its user; a safety net: the app's server still names nobody by itself; amends D-084 | accepted |
 | [D-332](D-332.md) | 2026-12-29 | `verify`, `onboarding`, *Setup progress* and *Install* know an app that measures people anonymously by the events it sends, and ask it for no identity, role, linked visit, survey or mood check | accepted |
-| [D-328](D-328.md) | 2026-12-29 | People › Retention counts from two shared scans of `person_day`, one row per person and one per person and feature, in Rust, with no new table; weeks stay in the reader's time zone; amends D-226, D-227, D-267 | accepted |
