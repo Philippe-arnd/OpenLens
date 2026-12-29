@@ -301,6 +301,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **On a feature map with several hundred features, the goals and the flow of the sessions are shown again** (#1184): their queries were too long and were refused.
 - **One server per data directory** (D-284): a second one, or `openlens --version` in a running container, took over the first one's write-ahead log. `--help` and `--version` now answer, and an unknown argument is refused.
 - **Going back to an older version keeps the copy made before the upgrade** (D-284). Copies are named after the version they come from.
 - **An admin token or project key that ends with a newline works.**
