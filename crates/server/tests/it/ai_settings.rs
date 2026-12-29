@@ -103,6 +103,26 @@ async fn a_test_whose_answer_is_cut_does_not_say_it_works() {
     );
 }
 
+/// The box of the Ask page says what the project allows now.
+#[tokio::test]
+async fn the_person_level_box_shows_what_is_stored() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let form = "action=save&preset=custom&provider=openai-compatible&base_url=http://127.0.0.1:9/v1&model=m1";
+    assert_eq!(save(&h, &owner, form).await.0, StatusCode::OK);
+    let ticked = || async {
+        let page = body_text(get(&h, "/p/default/ask", Some(&owner), false).await).await;
+        let at = page.find("name=\"person_level\"").unwrap();
+        page[at..].split('>').next().unwrap().contains(" checked")
+    };
+    assert!(!ticked().await);
+    for (form, on) in [("person_level=on", true), ("", false)] {
+        let s = post_form(&h, "/p/default/ask/privacy", &owner, form).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(ticked().await, on, "{form:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_change_that_was_not_stored_is_an_error_and_not_audited() {
     let h = harness();

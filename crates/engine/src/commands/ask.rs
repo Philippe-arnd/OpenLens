@@ -271,7 +271,7 @@ pub fn sql_allowed(query: &str, person_level: bool) -> Result<(), String> {
 }
 
 /// Did an admin allow person-level detail for the project?
-fn person_level<H: Host>(host: &H, project: &str) -> bool {
+pub fn person_level<H: Host>(host: &H, project: &str) -> bool {
     host.meta()
         .project_setting(project, "ai_person_level")
         .ok()
