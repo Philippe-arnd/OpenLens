@@ -22,6 +22,20 @@ async fn render(state: &AppState, notice: Option<String>, error: Option<String>)
 /// The page after a refused save of the S3 copy (v3 B6): a 400, its
 /// dialog open with the error and what was typed (never the secret).
 async fn s3_failed(state: &AppState, f: &S3Form, error: String) -> Response {
+    s3_dialog(state, f, StatusCode::BAD_REQUEST, error).await
+}
+
+/// The page when the store took no write: a 500 with the error, never a
+/// notice that it is done.
+async fn not_stored(state: &AppState, error: impl std::fmt::Display) -> Response {
+    let error = format!("Not saved, nothing changed: {error}");
+    html_page(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        openlens_ui::storage(&view(state, None, Some(error)).await),
+    )
+}
+
+async fn s3_dialog(state: &AppState, f: &S3Form, status: StatusCode, error: String) -> Response {
     let mut v = view(state, None, Some(error)).await;
     let typed = |x: &str| Some(x.trim().to_owned()).filter(|x| !x.is_empty());
     v.bucket = typed(&f.bucket);
@@ -30,7 +44,7 @@ async fn s3_failed(state: &AppState, f: &S3Form, error: String) -> Response {
     v.prefix = typed(&f.prefix);
     v.access_key = typed(&f.access_key);
     v.failed = Some(openlens_ui::StorageForm::S3);
-    html_page(StatusCode::BAD_REQUEST, openlens_ui::storage(&v))
+    html_page(status, openlens_ui::storage(&v))
 }
 
 /// What the storage page shows.
@@ -143,9 +157,12 @@ pub(crate) async fn cold(
         .await;
     }
     let on = f.on.is_some();
-    let _ = state
+    if let Err(e) = state
         .meta
-        .set_setting(crate::cold::OPT_IN, if on { "on" } else { "" });
+        .set_setting(crate::cold::OPT_IN, if on { "on" } else { "" })
+    {
+        return not_stored(&state, e).await;
+    }
     crate::privacy::audit(
         &state,
         &headers,
@@ -197,8 +214,10 @@ pub(crate) async fn s3(
     }
     match f.action.as_str() {
         "remove" => {
-            for k in crate::s3::KEYS {
-                let _ = state.meta.set_setting(&format!("s3:{k}"), "");
+            let keys = crate::s3::KEYS.map(|k| format!("s3:{k}"));
+            let empty: Vec<(&str, &str)> = keys.iter().map(|k| (k.as_str(), "")).collect();
+            if let Err(e) = state.meta.set_settings(&empty) {
+                return not_stored(&state, e).await;
             }
             crate::privacy::audit(&state, &headers, None, "storage.s3_remove", "");
             render(
@@ -269,19 +288,25 @@ pub(crate) async fn s3(
             if f.secret.is_empty() && !had_secret {
                 return s3_failed(&state, &f, "Enter the secret key.".into()).await;
             }
-            let m = &state.meta;
-            let _ = m.set_setting("s3:bucket", bucket);
-            let _ = m.set_setting("s3:region", f.region.trim());
-            let _ = m.set_setting("s3:endpoint", endpoint);
-            let _ = m.set_setting("s3:prefix", f.prefix.trim().trim_matches('/'));
-            let _ = m.set_setting("s3:access_key", f.access_key.trim());
+            let sealed;
+            // All or none: a new bucket never goes with an old secret.
+            let mut set = vec![
+                ("s3:bucket", bucket),
+                ("s3:region", f.region.trim()),
+                ("s3:endpoint", endpoint),
+                ("s3:prefix", f.prefix.trim().trim_matches('/')),
+                ("s3:access_key", f.access_key.trim()),
+            ];
             if !f.secret.is_empty() {
-                match crate::secrets::seal(&state.data_dir, f.secret.trim()) {
-                    Ok(sealed) => {
-                        let _ = m.set_setting("s3:secret", &sealed);
-                    }
+                sealed = match crate::secrets::seal(&state.data_dir, f.secret.trim()) {
+                    Ok(sealed) => sealed,
                     Err(e) => return s3_failed(&state, &f, e).await,
-                }
+                };
+                set.push(("s3:secret", sealed.as_str()));
+            }
+            if let Err(e) = state.meta.set_settings(&set) {
+                let error = format!("Not saved, nothing changed: {e}");
+                return s3_dialog(&state, &f, StatusCode::INTERNAL_SERVER_ERROR, error).await;
             }
             crate::privacy::audit(&state, &headers, None, "storage.s3_save", bucket);
             render(&state, Some("Saved. Use *Test the connection* to check it; the next copy runs within the hour.".into()), None).await
@@ -309,13 +334,14 @@ pub(crate) async fn plan(
     headers: HeaderMap,
     Form(f): Form<PlanForm>,
 ) -> Response {
-    let p = crate::backups::Plan {
+    let mut p = crate::backups::Plan {
         schedule: f.schedule,
         hour: f.hour,
         weekday: f.weekday.unwrap_or(1),
         keep: f.keep,
         dir: f.dir.trim().to_owned(),
         to_s3: f.to_s3.as_deref() == Some("on"),
+        since: None,
     };
     if let Err(e) = p.validate() {
         // The plan's dialog comes back open with what was typed (v3 B6).
@@ -332,9 +358,12 @@ pub(crate) async fn plan(
         v.failed = Some(openlens_ui::StorageForm::Backups);
         return html_page(StatusCode::BAD_REQUEST, openlens_ui::storage(&v));
     }
+    p.start_from(&crate::backups::Plan::load(&state.meta), chrono::Utc::now());
     match serde_json::to_string(&p) {
         Ok(j) => {
-            let _ = state.meta.set_setting("backup:plan", &j);
+            if let Err(e) = state.meta.set_setting("backup:plan", &j) {
+                return not_stored(&state, e).await;
+            }
             crate::privacy::audit(&state, &headers, None, "backup.plan", &p.schedule);
             render(&state, Some("Backup plan saved.".into()), None).await
         }
@@ -363,29 +392,37 @@ pub(crate) async fn run_now(
 pub(crate) async fn latest(_: crate::access::Admin, State(state): State<AppState>) -> Response {
     let st = state.clone();
     let made = tokio::task::spawn_blocking(move || {
-        let dir = crate::backups::latest(&st).ok_or("no local backup yet")?;
+        let Some(dir) = crate::backups::latest(&st) else {
+            return Ok(None);
+        };
         let name = dir
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let out =
-            std::env::temp_dir().join(format!("openlens-{name}-{}.tar.gz", std::process::id()));
-        crate::backups::archive(&dir, &out)?;
-        Ok::<_, String>((out, name))
+        Ok::<_, String>(Some((crate::backups::packed(&dir)?, name)))
     })
-    .await;
-    let Ok(Ok((out, name))) = made else {
-        return html_page(
-            StatusCode::NOT_FOUND,
-            openlens_ui::message("No backup", "There is no local backup to download yet."),
-        );
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    let (file, name) = match made {
+        Ok(Some(made)) => made,
+        Ok(None) => {
+            return html_page(
+                StatusCode::NOT_FOUND,
+                openlens_ui::message("No backup", "There is no local backup to download yet."),
+            );
+        }
+        Err(e) => {
+            return html_page(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                openlens_ui::message(
+                    "No download",
+                    &format!("The latest backup could not be packed: {e}"),
+                ),
+            );
+        }
     };
-    let file = match tokio::fs::File::open(&out).await {
-        Ok(f) => f,
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    };
-    // Unlinked now; the open handle keeps streaming it.
-    let _ = std::fs::remove_file(&out);
+    let file = tokio::fs::File::from_std(file);
     let body = axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(file));
     let mut r = body.into_response();
     let h = r.headers_mut();

@@ -245,6 +245,13 @@ pub(crate) async fn switch(
     }
     if let Err(err) = themes::set(&state.meta, &id, on) {
         tracing::warn!(project = id, %err, "feedback themes switch not stored");
+        return crate::web::html_page(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            openlens_ui::message(
+                "Not saved",
+                &format!("The feedback themes could not be changed: {err}. Try again."),
+            ),
+        );
     }
     if !on {
         state.caches.themes_last_sent.remove(&id);

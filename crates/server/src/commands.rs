@@ -105,8 +105,9 @@ impl Host for AppState {
 
     fn set_github_token(&self, token: &str) -> Result<(), String> {
         let s = crate::secrets::seal(&self.data_dir, token)?;
-        let _ = self.meta.set_setting("github_token", &s);
-        Ok(())
+        self.meta
+            .set_setting("github_token", &s)
+            .map_err(|e| e.to_string())
     }
 
     fn random_hex(&self, bytes: usize) -> String {

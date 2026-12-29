@@ -85,6 +85,7 @@ mod unread;
 mod users;
 mod voice;
 mod welcome_account;
+mod write_errors;
 
 struct Harness {
     _dir: tempfile::TempDir,
