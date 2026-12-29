@@ -86,28 +86,49 @@ impl Scope {
         )
     }
 
-    /// One row per user: `role`, `fd` and `ld` (first and last active
-    /// days), `recent`, `before`, `cancelled` and `gone`.
-    fn users(&self) -> String {
-        self.gone(&format!(
-            "SELECT distinct_id, role, substr(first, 1, 10) AS fd, substr(last, 1, 10) AS ld, \
-             recent, before FROM ({}) u",
-            users_sql(&self.src, &self.w, USER, self.c)
-        ))
+    /// `rows` (one per user, with `distinct_id` and `seen`, their first day
+    /// in the window) with `fd`, the day of their first visit ever: NULL when
+    /// they were there before the window ([`WHOLE_DAYS`]).
+    fn dated(&self, rows: &str) -> String {
+        format!(
+            "SELECT s.*, CASE WHEN first_day >= '{from}' THEN first_day END AS fd FROM \
+             (SELECT w.*, least(w.seen, substr(CAST(p.first_seen AS VARCHAR), 1, 10)) AS first_day \
+              FROM persons p RIGHT JOIN ({rows}) w ON p.person = w.distinct_id) s",
+            from = self.ago(WHOLE_DAYS),
+        )
     }
 
-    /// The users per first and last active day (without `rk`: 91 days at
-    /// most, so 8,372 rows), then per role, the most users first, and
-    /// lifetime.
+    /// One row per user: `role`, `seen` and `ld` (first and last active
+    /// days in the window), `recent` and `before`.
+    fn active(&self) -> String {
+        format!(
+            "SELECT distinct_id, role, substr(first, 1, 10) AS seen, substr(last, 1, 10) AS ld, \
+             recent, before FROM ({}) u",
+            users_sql(&self.src, &self.w, USER, self.c)
+        )
+    }
+
+    /// [`Self::active`] with `fd`, `cancelled` and `gone`.
+    fn users(&self) -> String {
+        self.gone(&self.dated(&self.active()))
+    }
+
+    /// The users per day of their first visit and last active day (without
+    /// `rk`: 90 days at most, and none, so 8,372 rows), then per role, the
+    /// most users first, and lifetime. `at_start`: those of them active in
+    /// the window before the last one, who are counted at the start of it.
     fn lives(&self) -> String {
         format!(
             "SELECT *, sum(n) OVER (PARTITION BY rk) AS size FROM \
-             (SELECT rk, fd, ld, cancelled, life, gone, count(*) AS n FROM \
+             (SELECT rk, fd, ld, cancelled, life, gone, count(*) AS n, \
+              sum(CASE WHEN seen < '{start}' AND ld >= '{back}' THEN 1 ELSE 0 END) AS at_start FROM \
               (SELECT p.*, '=' || coalesce(role, '(none)') AS rk, \
                CAST(ld AS DATE) - CAST(fd AS DATE) AS life FROM ({users}) p) q \
               GROUP BY GROUPING SETS ((fd, ld, cancelled, life, gone), (rk, life, gone))) g \
              ORDER BY rk IS NOT NULL, size DESC, rk LIMIT {ASK}",
-            users = self.users()
+            users = self.users(),
+            start = self.ago(self.c),
+            back = self.ago(2 * self.c),
         )
     }
 
@@ -117,7 +138,7 @@ impl Scope {
         format!(
             "SELECT distinct_id, role, ld, recent, before, count(*) OVER () AS matched \
              FROM ({users}) p WHERE gone = 0{passes} ORDER BY ld, distinct_id LIMIT {MAX_QUIET}",
-            users = self.users(),
+            users = self.gone(&self.active()),
             passes = quiet.sql(self.today),
         )
     }
@@ -170,8 +191,9 @@ impl Scope {
         )
     }
 
-    /// Per feature, the users seen for [`EARLY_DAYS`] or more who used it
-    /// in their first [`EARLY_DAYS`], and of them the churned.
+    /// Per feature, the users who arrived in the window [`EARLY_DAYS`] ago
+    /// or more and used it in their first [`EARLY_DAYS`], and of them the
+    /// churned.
     fn early(&self) -> String {
         format!(
             "SELECT a.feature, count(*) AS adopters, sum(p.gone) AS gone FROM \
@@ -214,12 +236,13 @@ impl Scope {
         )
     }
 
-    /// The users and the churned per release of arrival, with the totals
-    /// over every release.
+    /// The users who arrived in the window and the churned per release of
+    /// arrival, with the totals over every release.
     fn arrivals(&self) -> String {
         let each = format!(
             "SELECT distinct_id, first_value(release ORDER BY timestamp) \
                FILTER (WHERE release IS NOT NULL) AS rel, \
+             substr(CAST(min(timestamp) AS VARCHAR), 1, 10) AS seen, \
              max(CASE WHEN {INTERACTION} THEN date END) AS ld \
              FROM {src} WHERE {w} AND {USER} GROUP BY distinct_id",
             src = self.src,
@@ -228,9 +251,9 @@ impl Scope {
         format!(
             "SELECT rel, n, gone, sum(n) OVER () AS all_n, sum(gone) OVER () AS all_gone FROM \
              (SELECT rel, count(*) AS n, sum(gone) AS gone FROM ({}) r \
-              WHERE rel IS NOT NULL AND ld IS NOT NULL GROUP BY rel) s \
+              WHERE rel IS NOT NULL AND ld IS NOT NULL AND fd IS NOT NULL GROUP BY rel) s \
              ORDER BY n DESC, rel LIMIT {RELEASES}",
-            self.gone(&each)
+            self.gone(&self.dated(&each))
         )
     }
 
@@ -430,11 +453,10 @@ pub async fn churn(
 }
 
 /// Fill the counts, the weeks, the survival and the roles from the rows of
-/// [`Scope::lives`]; returns the users first seen [`EARLY_DAYS`] ago or
-/// more, and of them the churned.
+/// [`Scope::lives`]; returns the users who arrived in the window
+/// [`EARLY_DAYS`] ago or more, and of them the churned.
 fn lifetimes(out: &mut ChurnReport, rows: &[Map<String, Value>], today: NaiveDate) -> (i64, i64) {
-    let c = out.window;
-    let start = today - Duration::days(c);
+    let start = today - Duration::days(out.window);
     let old = today - Duration::days(EARLY_DAYS);
     let mut eligible = (0, 0);
     let mut lives: Vec<(i64, bool)> = Vec::new();
@@ -442,18 +464,35 @@ fn lifetimes(out: &mut ChurnReport, rows: &[Map<String, Value>], today: NaiveDat
     let mut weeks: HashMap<String, i64> = HashMap::new();
     let mut leave: HashMap<i64, i64> = HashMap::new();
     for r in rows {
-        let (n, life, gone) = (int(r, "n"), int(r, "life"), int(r, "gone") > 0);
+        let (n, gone) = (int(r, "n"), int(r, "gone") > 0);
+        // None for those who were there before the window.
+        let life = r.get("life").and_then(Value::as_i64);
         if let Some(role) = text(r, "rk") {
             let role = role.strip_prefix('=').unwrap_or(&role).to_owned();
-            roles.entry(role).or_default().extend(alike(life, gone, n));
+            if let Some(life) = life {
+                roles.entry(role).or_default().extend(alike(life, gone, n));
+            }
             continue;
         }
         let date = |k: &str| text(r, k).as_deref().and_then(day);
-        let (Some(first), Some(last)) = (date("fd"), date("ld")) else {
+        let Some(last) = date("ld") else {
             continue;
         };
         out.users += n;
         out.cancelled += n * int(r, "cancelled");
+        let at_start = int(r, "at_start");
+        out.active_at_start += at_start;
+        if gone {
+            out.churned_recent += at_start;
+            let monday = last - Duration::days(i64::from(last.weekday().num_days_from_monday()));
+            *weeks
+                .entry(monday.format("%Y-%m-%d").to_string())
+                .or_default() += n;
+        }
+        let (Some(first), Some(life)) = (date("fd"), life) else {
+            continue;
+        };
+        out.arrived += n;
         lives.extend(alike(life, gone, n));
         if first >= start {
             out.new_recent += n;
@@ -462,17 +501,7 @@ fn lifetimes(out: &mut ChurnReport, rows: &[Map<String, Value>], today: NaiveDat
             eligible.0 += n;
             eligible.1 += if gone { n } else { 0 };
         }
-        if at_start(first, last, start, c) {
-            out.active_at_start += n;
-            if gone {
-                out.churned_recent += n;
-            }
-        }
         if gone {
-            let monday = last - Duration::days(i64::from(last.weekday().num_days_from_monday()));
-            *weeks
-                .entry(monday.format("%Y-%m-%d").to_string())
-                .or_default() += n;
             *leave.entry((life / 7).min(12)).or_default() += n;
         }
     }

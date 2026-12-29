@@ -33,7 +33,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-016](D-016.md) | 2026-11-22 | The Later list is built, as defaults or optional add-ons | amended by [D-031](D-031.md), [D-032](D-032.md) and [D-212](D-212.md) |
 | [D-017](D-017.md) | 2026-11-22 | A time zone per project | superseded by [D-018](D-018.md) (display) and [D-137](D-137.md) |
 | [D-018](D-018.md) | 2026-11-22 | Times follow the reader, the project's zone is the default | amended by [D-137](D-137.md) |
-| [D-019](D-019.md) | 2026-11-23 | An explicit cancel event, optional, in the feature map | accepted |
+| [D-019](D-019.md) | 2026-11-23 | An explicit cancel event, optional, in the feature map | amended by [D-275](D-275.md) |
 | [D-020](D-020.md) | 2026-11-23 | Ask runs server-side, without a script, and only proposes changes | accepted |
 | [D-021](D-021.md) | 2026-11-23 | Ask's SQL without person-level detail runs on an aggregate-only view | accepted |
 | [D-022](D-022.md) | 2026-11-24 | Ingestion limits follow the connection, and stop on a full disk | accepted |
@@ -79,7 +79,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-065](D-065.md) | 2026-11-27 | Metadata write transactions begin IMMEDIATE; a batch's identifies are one write | accepted |
 | [D-066](D-066.md) | 2026-11-27 | A release recorded by the deploy step is a succeeded deploy that keeps the start of its commit range | accepted |
 | [D-067](D-067.md) | 2026-11-27 | A release is judged against the release before it, once it has 30 sessions and 8 users or a day; one comparison for the verdict and the regression alert | amended by [D-162](D-162.md), [D-200](D-200.md) and [D-210](D-210.md) |
-| [D-068](D-068.md) | 2026-11-27 | Delivery metrics from the deploy hook when it reports, else from releases reaching live; lead time unknown until a commit range is recorded | amended by [D-210](D-210.md) and [D-267](D-267.md) |
+| [D-068](D-068.md) | 2026-11-27 | Delivery metrics from the deploy hook when it reports, else from releases reaching live; lead time unknown until a commit range is recorded | amended by [D-210](D-210.md), [D-267](D-267.md) and [D-275](D-275.md) |
 | [D-069](D-069.md) | 2026-11-26 | The release agent kit reads through the API: release layers are reported apart from `ok`, map entries come from map health, and a flag is ready to remove once settled for 14 days | amended by [D-092](D-092.md), [D-218](D-218.md) |
 | [D-070](D-070.md) | 2026-11-27 | A release's map version is recorded once; drift reads the current release; days that count nobody are named | accepted |
 | [D-071](D-071.md) | 2026-11-27 | A query out of memory beside others runs once more after them; a failed board is logged | amended by [D-267](D-267.md) and [D-269](D-269.md) |
@@ -250,3 +250,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-269](D-269.md) | 2026-12-29 | A block of the board that cannot be read leaves the others: the page and the API name it and say why, what decides from a board refuses it, and the board is computed again soon; amends D-071, D-264 | accepted |
 | [D-271](D-271.md) | 2026-12-29 | After a change of the feature map, the four daily tables that depend on it are made again in the background for every closed day that has its events, the newest days first; a mark in the file says which map made it; amends D-040, D-148 | accepted |
 | [D-272](D-272.md) | 2026-12-29 | Events that come after a day was rolled up reach its daily tables: once a day at most for those of an SDK that was offline, while the days of an import are read from their events until they are rolled up again; amends D-025 | accepted |
+| [D-275](D-275.md) | 2026-12-29 | What was there before the days a read covers is not taken for new: how long users stay is measured from their first visit ever, over those who arrived in the window; someone with no other day in it came back; a release there on the first day is not a change; amends D-019, D-068 | accepted |

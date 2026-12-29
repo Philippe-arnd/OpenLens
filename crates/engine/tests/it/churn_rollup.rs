@@ -223,7 +223,7 @@ async fn the_retention_curve_is_the_churn_reports_on_rolled_days() {
         let r = churn(&q, "p", map, f, Quiet::default()).await.unwrap();
         told.push(Stay {
             window: r.window,
-            users: r.users,
+            users: r.arrived,
             survival: r.survival,
             median_days: r.median_days,
         });
@@ -241,5 +241,94 @@ async fn the_retention_curve_is_the_churn_reports_on_rolled_days() {
         for ((map, f), told) in asked.into_iter().zip(&told) {
             assert_eq!(&stay(&q, "p", map, f).await.unwrap(), told, "{f:?}");
         }
+    }
+}
+
+/// Someone who was there before the 90 days is no new user, and how long
+/// they stay was not followed from the start (D-275). They count in the
+/// churn rate and change nothing of the lifetimes, on the Churn page, on the
+/// board and on Retention.
+#[tokio::test]
+async fn long_time_customers_are_not_new_users() {
+    use openlens_engine::churn::{Quiet, Stay, churn, stay};
+
+    let newcomers = [
+        ("left-early", "member", 60, vec![60, 58]),
+        ("left-late", "member", 70, vec![70, 40]),
+        ("stays", "member", 50, vec![50, 30, 3]),
+        ("new", "member", 5, vec![5, 1]),
+    ];
+    let customers = [
+        ("old-left", "admin", 200, vec![88, 80]),
+        ("old-gone", "admin", 200, vec![60, 20]),
+        ("old-stays", "admin", 200, vec![85, 40, 20, 2]),
+        ("old-back", "admin", 200, vec![4]),
+    ];
+    let app = |people: &[(&str, &str, i64, Vec<i64>)]| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+        let mut evs = Vec::new();
+        for (user, role, identified, days) in people {
+            let mut on = |event, days_ago: i64, feature| {
+                let e = E {
+                    user,
+                    role,
+                    session: user,
+                    event,
+                    mins_ago: days_ago * 24 * 60,
+                    feature,
+                    release: "v1",
+                    props: "{}",
+                };
+                evs.push(mk(&e, evs.len()));
+            };
+            on("$identify", *identified, None);
+            for d in days {
+                let first = *d == days[0] && *user != "left-early";
+                on("$pageview", *d, first.then_some("share"));
+            }
+        }
+        w.append(&evs).unwrap();
+        w.flush().unwrap();
+        dir
+    };
+    let f = Filters::default();
+    let page = async |q: &QueryEngine| churn(q, "p", None, &f, Quiet::default()).await.unwrap();
+
+    let few = app(&newcomers);
+    let few = page(&QueryEngine::new(few.path(), Limits::default())).await;
+    let all = app(&[newcomers, customers].concat());
+    let (rolled, _) = rolled_copy(all.path()).await;
+    for root in [all.path(), rolled.path()] {
+        let q = QueryEngine::new(root, Limits::default());
+        let r = page(&q).await;
+        assert_eq!((few.users, r.users), (4, 8));
+        assert!(r.active_at_start > few.active_at_start, "{r:?}");
+        assert!(r.churned_recent > few.churned_recent, "{r:?}");
+        let lifetimes = |r: &openlens_engine::ChurnReport| {
+            format!(
+                "{} {} {:?} {:?} {:?} {:?} {:?} {:?}",
+                r.arrived,
+                r.new_recent,
+                r.survival,
+                r.median_days,
+                r.leave_week,
+                r.lift,
+                r.by_release,
+                r.by_role,
+            )
+        };
+        assert_eq!(lifetimes(&r), lifetimes(&few));
+        assert!(r.median_days.is_some() && !r.lift.is_empty(), "{r:?}");
+
+        let (line, of_page) = line_and_page(&q).await;
+        assert_eq!(line, of_page);
+        let told = Stay {
+            window: r.window,
+            users: r.arrived,
+            survival: r.survival,
+            median_days: r.median_days,
+        };
+        assert_eq!(stay(&q, "p", None, &f).await.unwrap(), told);
     }
 }

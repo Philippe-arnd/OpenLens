@@ -112,6 +112,10 @@ pub struct ChurnReport {
     /// (week start YYYY-MM-DD, users whose last active day fell that week
     /// and who have churned), oldest first.
     pub by_week: Vec<(String, i64)>,
+    /// Users whose first visit ever is in the window. Only they are followed
+    /// from the start, so `survival`, `median_days`, `leave_week`, `lift`,
+    /// `by_release` and `by_role` are about them (D-275).
+    pub arrived: i64,
     /// Survival: (days since first visit, share still active), Kaplan–Meier.
     pub survival: Vec<(i64, f64)>,
     /// Median lifetime in days, when the curve crosses one half.
@@ -191,6 +195,11 @@ pub struct WinBack {
 /// active is given.
 const SURVIVAL_AT: [i64; 12] = [0, 1, 2, 3, 7, 14, 21, 30, 45, 60, 75, 90];
 
+/// The days of the window that are read whole. Only a first visit on one of
+/// them is followed from the start: someone who was there before is no new
+/// user, and how long they stay is not known (D-275).
+const WHOLE_DAYS: i64 = 89;
+
 /// Days of life in which adoption is measured.
 const EARLY_DAYS: i64 = 14;
 /// The friction of requests the visitor interrupted (#971): the page was
@@ -200,7 +209,8 @@ pub const INTERRUPTED_KIND: &str = "Requests interrupted by the visitor";
 
 /// Per feature, the churn of its early adopters and of the others (pure).
 /// `adopters`: (feature, its early adopters, of them churned); `eligible`:
-/// the users first seen 14 days ago or more, and of them the churned.
+/// the users who arrived in the window 14 days ago or more, and of them the
+/// churned.
 #[must_use]
 pub fn lift(adopters: &[(String, i64, i64)], eligible: (i64, i64)) -> Vec<Lift> {
     let mut out: Vec<Lift> = adopters
@@ -337,8 +347,8 @@ pub struct ChurnLine {
     pub active_at_start: i64,
     /// Of them, churned since.
     pub churned_recent: i64,
-    /// Median lifetime in days (Kaplan–Meier), when the curve crosses
-    /// one half.
+    /// Median lifetime in days (Kaplan–Meier) of the users who arrived in
+    /// the window, when the curve crosses one half.
     pub median_days: Option<i64>,
     /// The churn rate, `churned_recent` over `active_at_start`.
     pub churn_rate: Option<f64>,
@@ -394,12 +404,6 @@ pub(crate) fn life(
         idle,
         gone: idle > c || cancelled,
     })
-}
-
-/// Active in the window before the last one, which starts at `start`:
-/// counted at its start.
-fn at_start(first: NaiveDate, last: NaiveDate, start: NaiveDate, c: i64) -> bool {
-    first < start && last >= start - Duration::days(c)
 }
 
 /// The first day the Kaplan–Meier curve of `lives` falls under one half.

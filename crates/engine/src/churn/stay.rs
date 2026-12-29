@@ -9,17 +9,17 @@ use chrono::Utc;
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
-use super::line::user_rows;
+use super::line::{life_sql, user_rows};
 use super::{SURVIVAL_AT, median_days, survival};
 use crate::board_detail::role_of;
 use crate::{Filters, Result, int, source};
 
-/// How long the users of the last 90 days stay.
+/// How long the users who arrived in the last 90 days stay (D-275).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Stay {
     /// The churn window used (days).
     pub window: i64,
-    /// Users counted.
+    /// Users counted: those whose first visit ever is in the 90 days.
     pub users: i64,
     /// (days since the first visit, share still active), Kaplan–Meier.
     pub survival: Vec<(i64, f64)>,
@@ -51,14 +51,17 @@ pub async fn stay(
     let days = crate::releases::rolled_days(q, project, now).await?;
     let rolled = crate::board_people::with_interactions(q, project, &days).await?;
     let rows = user_rows((&src, &role), &rolled, f, now, &cancel)?;
-    // At most 91 lifetimes, gone or not. Someone who only cancelled has none.
+    let today = now.timestamp().div_euclid(86_400);
+    // At most 90 lifetimes, gone or not. Someone who only cancelled has none.
     let sql = format!(
         "SELECT life, gone, count(*) AS n FROM \
-         (SELECT max(ld) - min(fd) AS life, \
-          CASE WHEN {today} - max(ld) > {window} OR max(cancelled) > 0 THEN 1 ELSE 0 END AS gone \
-          FROM ({rows}) AS d GROUP BY distinct_id) AS u \
+         (SELECT {life} AS life, \
+          CASE WHEN {today} - u.ld > {window} OR u.cancelled > 0 THEN 1 ELSE 0 END AS gone \
+          FROM persons p RIGHT JOIN \
+          (SELECT distinct_id, min(fd) AS fd, max(ld) AS ld, max(cancelled) AS cancelled \
+           FROM ({rows}) AS d GROUP BY distinct_id) AS u ON p.person = u.distinct_id) AS l \
          WHERE life IS NOT NULL GROUP BY life, gone",
-        today = now.timestamp().div_euclid(86_400),
+        life = life_sql(today),
     );
     let mut lives: Vec<(i64, bool)> = Vec::new();
     for r in &q.sql(project, &sql).await?.rows {

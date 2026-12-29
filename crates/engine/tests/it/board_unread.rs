@@ -22,7 +22,7 @@ const HALVES: [&[(BoardBlock, &str)]; 2] = [
         ),
         (BoardBlock::Mood, "THEN 1 ELSE 0 END) AS shown"),
         (BoardBlock::Server, "AS route, sum("),
-        (BoardBlock::Churn, "SELECT rk, ld - fd AS life"),
+        (BoardBlock::Churn, "SELECT u.rk AS rk"),
         (BoardBlock::AgentVisitors, "SELECT s.agent AS agent"),
     ],
     &[
