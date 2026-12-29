@@ -19,16 +19,11 @@
  */
 import { Replayer } from "rrweb";
 
-import { type Ev, type Gap, gapAt, gaps, idleLabel, toActive, toReal } from "./gaps";
+import { clockAt, type Ev, fmt, type Gap, gapAt, gaps, idleLabel, toActive, toReal } from "./gaps";
 import { keepDrawn, needsFocus, pictureOf, takesKey } from "./player-rules";
 
 const root = document.getElementById("ol-player");
 const src = root?.dataset.src;
-
-function fmt(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, text = ""): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -104,6 +99,11 @@ async function main(): Promise<void> {
   const story = document.getElementById("ol-story");
   const steps = [...(story?.querySelectorAll<HTMLAnchorElement>("a[data-t]") ?? [])].map((a) => ({ t: Number(a.dataset.t) || 0, a }));
   let step0: HTMLAnchorElement | undefined;
+  // The panel and the comments under the player read the time its clock
+  // reads; their links keep the real offset.
+  for (const a of document.querySelectorAll<HTMLElement>("#ol-story a[data-t], a.ol-c-at[data-t]")) {
+    (a.querySelector(".at") ?? a).textContent = clockAt(idle, Number(a.dataset.t) || 0);
+  }
   const show = () => {
     let t = rep.getCurrentTime();
     const gap = playing ? gapAt(idle, t) : undefined;

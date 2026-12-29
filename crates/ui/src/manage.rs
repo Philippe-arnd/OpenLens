@@ -903,7 +903,7 @@ pub fn player(
                     ol.comment-list {
                         @for c in comments {
                             li id={ "c" (c.id) } {
-                                a.ol-c-at href={ (base) "?t=" (c.at_ms) "#c" (c.id) } { (duration(c.at_ms as f64 / 1000.0)) }
+                                a.ol-c-at href={ (base) "?t=" (c.at_ms) "#c" (c.id) } data-t=(c.at_ms) { (duration(c.at_ms as f64 / 1000.0)) }
                                 " "
                                 span.comment-body { (c.body) }
                                 span.muted.small { " — " (c.author) " · " (local_time(&c.created_at, view.tz, false)) }
@@ -972,6 +972,8 @@ mod tests {
             .into_string()
         };
         assert!(page("UTC").contains("2026-11-01"));
+        // The player writes its own clock from it.
+        assert!(page("UTC").contains("data-t=\"0\""));
         assert!(page("Europe/Paris").contains("2026-11-02"));
     }
 

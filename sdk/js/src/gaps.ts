@@ -81,6 +81,17 @@ export function toActive(gs: readonly Gap[], t: number): number {
   return Math.max(0, a);
 }
 
+/** A time as "m:ss". */
+export function fmt(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/** Real offset `t` as the player's clock reads it: active time, "m:ss". */
+export function clockAt(gs: readonly Gap[], t: number): string {
+  return fmt(toActive(gs, t));
+}
+
 /** Real offset of active time `a`; a position on a gap lands after it. */
 export function toReal(gs: readonly Gap[], a: number): number {
   let t = Math.max(0, a);
