@@ -17,6 +17,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - In an app with such people, a number of people over several days (weekly and monthly users, reach, the users of a feature, of a release or of an error) is the average of its days. So it falls once, when the first anonymous user arrives.
   - What follows people from one day to another (retention, churn, lifecycle, rhythm, accounts, stickiness, revenue per user) counts the people measured in detail.
   - The pages, the API and the agent tools say so with the same words, in `population`: how many people share detailed usage, and their share of the users of a day.
+  - A ticket says it too, under its evidence: *2 users* there are those of an average day.
   - It lasts while the last 16 weeks hold somebody signed in and anonymous (D-323). OpenLens looks every hour: an app that stops the mode, or an admin who erases the person of a trial, gets the totals back.
   - Nothing changes for an app without anonymous users.
 - **What OpenLens sees** (#1099, D-241): of the pages the server served, the share a browser reported, overall, per page and per day, with its range and its change. A blocked script no longer reads as a drop.

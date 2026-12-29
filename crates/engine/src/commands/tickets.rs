@@ -474,6 +474,14 @@ pub async fn draft<H: Host>(
     for e in &evidence {
         md.push_str(&format!("- {e}\n"));
     }
+    // The issue is read away from the pages, which say whom they count.
+    if let Some(who) = b
+        .population
+        .as_ref()
+        .filter(|_| !matches!(kind, "release" | "route"))
+    {
+        md.push_str(&format!("\n{}\n", who.note));
+    }
     md.push_str("\n## Links\n\n");
     for l in links.iter().filter(|l| !l.is_empty()) {
         md.push_str(&format!("- {l}\n"));
