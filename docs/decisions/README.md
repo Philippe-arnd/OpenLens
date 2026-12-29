@@ -239,3 +239,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-254](D-254.md) | 2026-12-28 | An instance admin sets the GitHub repository of a project, since every project shares the token; an agent files `tickets.target` as an approval request; amends D-130, D-166 | accepted |
 | [D-255](D-255.md) | 2026-12-28 | A proposal made with a `read` token takes the place of nothing: a `write` token replaces it, and only a `write` token answers what a person asked; amends D-114, D-236 | accepted |
 | [D-259](D-259.md) | 2026-12-28 | A ticket's closing day may be one day ahead of UTC, the agent's local day; it is kept as today in UTC; amends D-166 | accepted |
+| [D-272](D-272.md) | 2026-12-29 | An imported event without a `uuid` gets one from its content, so sending it again stores it once; the daily tables of a day that an import wrote to are made again; amends D-025 | accepted |

@@ -80,6 +80,7 @@ mod time_zone;
 mod token_owners;
 mod totp;
 mod tracking_plan;
+mod transfer;
 mod unhappy;
 mod unread;
 mod users;

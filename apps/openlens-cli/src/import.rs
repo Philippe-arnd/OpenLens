@@ -2,6 +2,8 @@
 //! server takes once each. Moved out of `main.rs` as is (file length,
 //! #307).
 
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::path::Path;
 
 use openlens_agentkit::Body;
@@ -24,6 +26,22 @@ fn rejections(v: &Value, before: usize) -> Vec<Value> {
         }
     }
     all
+}
+
+/// `line` with how many times the chunks before had it, when they did. The
+/// server counts the same lines of a chunk as so many events, but cannot tell
+/// a line that comes back in a later chunk from one sent again (D-272).
+fn repeated(line: &str, before: usize) -> Cow<'_, str> {
+    if before == 0 {
+        return Cow::Borrowed(line);
+    }
+    match serde_json::from_str::<Value>(line) {
+        Ok(Value::Object(mut o)) if o.get("type") != Some(&json!("person")) => {
+            o.insert("repeat".into(), json!(before));
+            Cow::Owned(Value::Object(o).to_string())
+        }
+        _ => Cow::Borrowed(line),
+    }
 }
 
 /// `POST /api/projects/{project}/import`, chunk by chunk. `Ok(false)` when
@@ -62,8 +80,17 @@ fn send(
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     let (mut events, mut persons, mut skipped) = (0i64, 0i64, 0usize);
     let (mut rejected, mut sample) = (0usize, Vec::new());
+    // How many times the chunks sent so far had each line.
+    let mut sent: HashMap<&str, usize> = HashMap::new();
     for (k, chunk) in lines.chunks(CHUNK).enumerate() {
-        let (status, v) = c.call("POST", &path, Some(Body::Raw(chunk.join("\n"))))?;
+        let body: Vec<Cow<'_, str>> = chunk
+            .iter()
+            .map(|l| repeated(l, sent.get(l).copied().unwrap_or(0)))
+            .collect();
+        for l in chunk {
+            *sent.entry(*l).or_default() += 1;
+        }
+        let (status, v) = c.call("POST", &path, Some(Body::Raw(body.join("\n"))))?;
         match status {
             200 => {
                 events += v["accepted_events"].as_i64().unwrap_or(0);
@@ -137,6 +164,18 @@ mod tests {
         }
         let (c, _) = scripted(Vec::new());
         assert!(send(&c, "p", "\n", &[]).unwrap().1, "an empty file");
+    }
+
+    #[test]
+    fn a_line_that_comes_back_in_a_later_chunk_says_so() {
+        let event = r#"{"event":"saved","distinct_id":"1"}"#;
+        assert_eq!(repeated(event, 0), event, "sent as it is");
+        let again: Value = serde_json::from_str(&repeated(event, 2)).unwrap();
+        assert_eq!(again["repeat"], 2);
+        assert_eq!(again["event"], "saved");
+        for other in [r#"{"type":"person","id":"1"}"#, "not json"] {
+            assert_eq!(repeated(other, 2), other);
+        }
     }
 
     #[test]

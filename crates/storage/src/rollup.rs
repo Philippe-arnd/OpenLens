@@ -401,6 +401,77 @@ pub fn write(
     Ok(true)
 }
 
+/// Left in a closed day's directory by an import into that day (D-272): its
+/// tables, if any, were computed without the events imported.
+const OUTDATED: &str = ".outdated";
+
+/// The tables that a day's events no longer give once their click details
+/// are trimmed ([`crate::CLICK_DETAIL_DAYS`]).
+const CLICK_TABLES: [&str; 2] = ["click_q", "label_q"];
+
+/// Say that events were imported into `day`, so that [`refresh`] has its
+/// tables computed again. Call it once the events are in the day's files.
+/// Does nothing for a day that is not closed, which has no table yet, nor
+/// for one past retention, whose tables stay as they are.
+pub fn outdated(root: &Path, project: &str, day: NaiveDate, now: DateTime<Utc>) -> Result<()> {
+    if day > last_closed(now) || day < first_kept(now) {
+        return Ok(());
+    }
+    let dir = day_dir(root, project, day)?;
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join(OUTDATED), "")?;
+    sync_dir(&dir)
+}
+
+/// The first UTC day whose events are kept at `now`.
+fn first_kept(now: DateTime<Utc>) -> NaiveDate {
+    (now - chrono::Duration::days(crate::EVENT_RETENTION_DAYS)).date_naive()
+}
+
+/// Delete the tables of the days [`outdated`] marked: the next pass computes
+/// them again from the events. A table that the events can no longer give is
+/// kept as it is: every table of a day past retention, or of one whose
+/// events are in the cold tier, and [`CLICK_TABLES`] once the clicks are
+/// trimmed. Returns the days changed. The caller holds the maintenance lock.
+pub fn refresh(root: &Path, project: &str, now: DateTime<Utc>) -> Result<Vec<NaiveDate>> {
+    let dir = rollups_dir(root, project)?;
+    let mut changed = Vec::new();
+    if !dir.is_dir() {
+        return Ok(changed);
+    }
+    let untrimmed = (now - chrono::Duration::days(crate::CLICK_DETAIL_DAYS)).date_naive();
+    let cold = root.join("cold").join(format!("project={project}"));
+    for entry in fs::read_dir(&dir)? {
+        let path = entry?.path();
+        let mark = path.join(OUTDATED);
+        if !mark.is_file() {
+            continue;
+        }
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let day = name
+            .strip_prefix("date=")
+            .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+        if let Some(day) = day
+            && day >= first_kept(now)
+            && !cold.join(name).exists()
+        {
+            // A table being computed now was computed without them too.
+            bump();
+            for (table, _) in tables() {
+                let file = path.join(format!("{table}.parquet"));
+                if file.is_file() && (day >= untrimmed || !CLICK_TABLES.contains(&table)) {
+                    fs::remove_file(file)?;
+                }
+            }
+            sync_dir(&path)?;
+            changed.push(day);
+        }
+        // Last: a crash before this does the day once more.
+        fs::remove_file(&mark)?;
+    }
+    Ok(changed)
+}
+
 /// Delete all of a project's rollups (they are rebuilt from the events).
 pub fn drop_project(root: &Path, project: &str) -> Result<()> {
     let dir = rollups_dir(root, project)?;
@@ -519,6 +590,35 @@ mod tests {
 
     fn day(s: &str) -> NaiveDate {
         NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+    }
+
+    /// An import into a closed day has its tables made again, but never the
+    /// ones that the events left cannot give.
+    #[test]
+    fn a_day_that_got_imported_events_is_rolled_up_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let now = "2026-03-10T12:00:00Z".parse().unwrap();
+        let (near, far, cold) = (day("2026-03-01"), day("2026-01-01"), day("2025-10-01"));
+        for d in [near, far, cold] {
+            fs::create_dir_all(root.join(format!("events/project=p/date={d}"))).unwrap();
+            // Another test may erase in between: the write is refused then.
+            while !write(root, "p", d, generation(), &all(None)).unwrap() {}
+        }
+        fs::create_dir_all(root.join("cold/project=p")).unwrap();
+        fs::write(root.join("cold/project=p/date=2025-10-01"), "").unwrap();
+        assert!(refresh(root, "p", now).unwrap().is_empty(), "nothing new");
+        for d in [near, far, cold, day("2026-03-10")] {
+            outdated(root, "p", d, now).unwrap();
+        }
+        let mut changed = refresh(root, "p", now).unwrap();
+        changed.sort();
+        assert_eq!(changed, [far, near]);
+        assert_eq!(lacking(root, "p", near).len(), tables().len());
+        let left = lacking(root, "p", far);
+        assert!(left.contains(&"person_day") && !left.contains(&"click_q"));
+        assert!(has(root, "p", cold).unwrap(), "its events are on S3");
+        assert!(refresh(root, "p", now).unwrap().is_empty(), "done once");
     }
 
     #[test]

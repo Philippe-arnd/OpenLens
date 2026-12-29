@@ -554,6 +554,11 @@ fn compact(state: &AppState) -> Result<(), String> {
             Ok(days) => state.boards.closed().days_changed(&p.id, days),
             Err(err) => tracing::warn!(project = %p.id, %err, "compaction failed"),
         }
+        // Closed days that got imported events are rolled up again (D-272).
+        match openlens_storage::rollup::refresh(&state.data_dir, &p.id, now) {
+            Ok(days) => state.boards.closed().days_changed(&p.id, days),
+            Err(err) => tracing::warn!(project = %p.id, %err, "rollups: refresh failed"),
+        }
         // People forgotten lately: rewritten out again, in case a
         // restore or a late flush brought rows back (#230).
         let recent = state
