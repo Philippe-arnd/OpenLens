@@ -2,9 +2,12 @@
 // Events are queued and sent in batches (every `flushInterval` ms or
 // `flushAt` events). Errors never throw into the app: they go to `onError`.
 
+// Node 18 has no global `crypto` in modules.
+import { randomUUID } from "node:crypto";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import diagnostics from "node:diagnostics_channel";
 import { AsyncLocalStorage, AsyncResource } from "node:async_hooks";
+import { MAX_BATCH, MAX_BODY, encodeEvent } from "./batch.js";
 import { contentType, followRouters, routeOf, safeCall } from "./routes.js";
 import { TraceFilters } from "./seen.js";
 
@@ -71,6 +74,8 @@ export const MONITOR_AGENTS = [
 ];
 /** Distinct (method, route, status code) keys kept per window: a bound on memory. */
 const MAX_STATS_KEYS = 500;
+/** Events kept while the server is away: past it, the oldest go. */
+const MAX_QUEUE = 5000;
 /** Same error message sent at most this many times per minute. */
 const MAX_SAME_ERROR = 5;
 /** Sampling resolution of the event-loop delay histogram, ms (#610): every
@@ -141,17 +146,40 @@ export class OpenLens {
     this.release = opts.release || detectRelease(process.env);
     this.environment = opts.environment ?? process.env.NODE_ENV ?? "production";
     this.flushAt = opts.flushAt ?? 50;
-    this.onError = opts.onError ?? (() => {});
+    // Nothing the app's handler does stops the SDK: an error of its own, or
+    // a call to flush() (`reporting`), which would fail and report again.
+    const onError = opts.onError ?? (() => {});
+    this.reporting = false;
+    this.onError = (e) => {
+      const before = this.reporting;
+      this.reporting = true;
+      try {
+        onError(e);
+      } catch {
+        // the app's own handler failed
+      } finally {
+        this.reporting = before;
+      }
+    };
     // Every call gives up after `timeout` ms: a server that does not answer
     // must not hold what the app awaits.
     const send = opts.fetch ?? globalThis.fetch;
-    const timeout = opts.timeout ?? 5000;
-    this.fetch = (url, init) => send(url, { ...init, signal: AbortSignal.timeout(timeout) });
+    this.timeout = opts.timeout ?? 5000;
+    this.fetch = (url, init) => send(url, { ...init, signal: AbortSignal.timeout(this.timeout) });
     // The stats window (#628, D-091): an explicit `statsWindowSeconds`
     // (60, 300 or 600) wins; else the one the server advertises; else 10 minutes.
     this.statsWindowOverride = windowMs(opts.statsWindowSeconds);
     this.statsWindowMs = this.statsWindowOverride ?? STATS_WINDOW_MS;
     this.queue = [];
+    // Events the full queue lost since the last report.
+    this.dropped = 0;
+    /** The requests being sent, one at a time. @type {Promise<void> | undefined} */
+    this.sending = undefined;
+    // The last request failed and its events are queued again: the timer
+    // tries again, a full queue does not.
+    this.failing = false;
+    // When `shutdown()` stops starting requests (ms).
+    this.deadline = Infinity;
     /** @type {Map<string, any>} */
     this.stats = new Map();
     /** @type {Map<string, any>} */
@@ -164,7 +192,10 @@ export class OpenLens {
     // The request each data-store call belongs to (#772): opened by
     // `express()`, read by `instrumentPg` and the outgoing-call listeners.
     this.requests = new AsyncLocalStorage();
-    this.timer = setInterval(() => void this.flush(), opts.flushInterval ?? 5000);
+    this.timer = setInterval(() => {
+      this.collect(false);
+      void this.send();
+    }, opts.flushInterval ?? 5000);
     this.timer.unref?.();
   }
 
@@ -219,7 +250,10 @@ export class OpenLens {
       for (const [k, v] of Object.entries(dims.properties || {}).slice(0, 20)) {
         if (v !== undefined && v !== null && v !== "") q.set(`p.${k.toLowerCase()}`, String(v));
       }
-      const r = await this.fetch(`${this.host}/flags?${q}`);
+      // Built apart: the error of a wrong `host` quotes the URL it was given.
+      const url = new URL(`${this.host}/flags`);
+      url.search = q.toString();
+      const r = await this.fetch(url.href);
       if (!r.ok) throw new Error(`OpenLens: flags returned ${r.status}`);
       const j = await r.json();
       return Array.isArray(j.flags) && j.flags.includes(flag);
@@ -784,18 +818,31 @@ export class OpenLens {
 
   /** @private Queue one event. */
   push(event, distinctId, properties, sessionId, timestamp) {
-    const props = { $lib: "node", $environment: this.environment, ...properties };
-    if (this.release) props.$release = this.release;
-    const ev = {
-      event,
-      distinct_id: String(distinctId),
-      uuid: crypto.randomUUID(),
-      timestamp: (timestamp || new Date()).toISOString(),
-      properties: props,
-    };
-    if (sessionId) ev.session_id = String(sessionId);
-    this.queue.push(ev);
-    if (this.queue.length >= this.flushAt) void this.flush();
+    try {
+      const props = { $lib: "node", $environment: this.environment, ...properties };
+      if (this.release) props.$release = this.release;
+      const ev = {
+        event: String(event),
+        distinct_id: String(distinctId),
+        uuid: randomUUID(),
+        timestamp: (timestamp || new Date()).toISOString(),
+        properties: props,
+      };
+      if (sessionId) ev.session_id = String(sessionId);
+      this.queue.push(ev);
+      this.bound();
+      if (this.queue.length >= this.flushAt && !this.failing && !this.reporting) void this.send();
+    } catch (e) {
+      this.onError(e);
+    }
+  }
+
+  /** @private Keep the latest MAX_QUEUE events. */
+  bound() {
+    const over = this.queue.length - MAX_QUEUE;
+    if (over <= 0) return;
+    this.queue.splice(0, over);
+    this.dropped += over;
   }
 
   /** @private At most MAX_SAME_ERROR of one message per minute. */
@@ -923,28 +970,76 @@ export class OpenLens {
     }
   }
 
-  /** Send queued events now. */
-  async flush(all = false) {
+  /** @private Queue the stats of closed windows (of the open ones too when `all`). */
+  collect(all) {
     this.sampleRuntime();
     this.drainRuntime(all);
     this.drainStats(all);
     this.drainClientStats(all);
-    if (this.queue.length === 0) return;
-    const batch = this.queue.splice(0, this.queue.length);
-    try {
-      const r = await this.fetch(`${this.host}/capture`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-openlens-key": this.key },
-        body: JSON.stringify({ sent_at: new Date().toISOString(), batch }),
-      });
-      if (!r.ok) this.onError(new Error(`OpenLens capture failed: HTTP ${r.status}`));
-      else this.followWindow(r);
-    } catch (e) {
-      this.onError(e);
+  }
+
+  /** Send queued events now, once the request being sent has ended. */
+  async flush(all = false) {
+    if (this.reporting) return;
+    this.collect(all);
+    if (this.sending) await this.sending;
+    await this.send();
+  }
+
+  /** @private Send what is queued, one request at a time: joins the one running. Never rejects. */
+  send() {
+    this.sending ??= this.sendQueue().catch(this.onError).finally(() => {
+      this.sending = undefined;
+    });
+    return this.sending;
+  }
+
+  /** @private The events queued now, in as many requests as they need. When
+   * the server is away (no answer, 429, 5xx), they are queued again, with
+   * the same uuids, so none counts twice; what it refuses is dropped. */
+  async sendQueue() {
+    for (let left = this.queue.length; left > 0 && this.queue.length > 0 && Date.now() < this.deadline; ) {
+      const taken = this.queue.splice(0, Math.min(left, MAX_BATCH));
+      const events = [];
+      const lines = [];
+      let size = 0;
+      while (taken.length > 0) {
+        const line = encodeEvent(taken[0], this.onError);
+        size += Buffer.byteLength(line) + 1;
+        if (lines.length > 0 && size > MAX_BODY) break;
+        events.push(taken.shift());
+        lines.push(line);
+      }
+      this.queue.unshift(...taken);
+      left -= events.length;
+      try {
+        const r = await this.fetch(`${this.host}/capture`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-openlens-key": this.key },
+          body: `{"sent_at":${JSON.stringify(new Date())},"batch":[${lines.join(",")}]}`,
+        });
+        this.failing = r.status === 429 || r.status >= 500;
+        if (r.ok) this.followWindow(r);
+        else this.onError(new Error(`OpenLens capture failed: HTTP ${r.status}`));
+      } catch (e) {
+        this.failing = true;
+        this.onError(e);
+      }
+      if (this.failing) {
+        this.queue.unshift(...events);
+        this.bound();
+        break;
+      }
+    }
+    if (this.dropped > 0) {
+      this.onError(new Error(`OpenLens: ${this.dropped} events dropped, the oldest of a full queue`));
+      this.dropped = 0;
     }
   }
 
-  /** Flush and stop the timer (call on shutdown). */
+  /** Send everything, the requests already running included, and stop the
+   * timer (call on shutdown). When the server does not answer, it gives up
+   * after two `timeout`s at most. */
   async shutdown() {
     clearInterval(this.timer);
     for (const [name, fn, ch] of this.outgoing || []) {
@@ -956,7 +1051,10 @@ export class OpenLens {
       }
     }
     this.outgoing = undefined;
+    this.deadline = Date.now() + this.timeout;
     await this.flush(true);
+    this.deadline = Infinity;
+    if (this.queue.length > 0 && !this.failing) this.onError(new Error(`OpenLens: ${this.queue.length} events not sent before the shutdown`));
     this.runtime?.loop?.disable();
     this.runtime = undefined;
   }
