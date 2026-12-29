@@ -376,6 +376,13 @@ async fn aggregate_sql_only_counts_the_keys_and_gives_numbers_or_times() {
     let q = QueryEngine::new(dir.path(), Limits::default());
     let ask = async |sql: &str| q.sql_aggregate("c", "events", b"project key", sql).await;
 
+    // The value of the row a query stops at is not in its error.
+    let e = ask("SELECT sum(CAST(feature AS BIGINT)) AS n FROM events")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("failed on some of the rows"), "{e}");
+
     let (counted, subquery, value, window) = (
         "can only be counted",
         "subqueries are not allowed",

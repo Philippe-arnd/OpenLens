@@ -518,7 +518,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - Footer links are underlined, so the *Security update available* notice (red) stays distinguishable from the footer text in the dark theme (WCAG 2.2 AA, axe `link-in-text-block`) (#957).
 
 ### Security
-- **Ask's SQL without person-level detail checks every part of a query** (D-292): people and sessions can only be counted, functions give numbers or times, and a `FILTER` that keeps 1 to 4 people leaves its row out.
+- **Ask's SQL without person-level detail checks every part of a query** (D-292): people and sessions can only be counted, functions give numbers or times, and a `FILTER` that keeps 1 to 4 people leaves its row out. An error no longer quotes the value of a row.
 - **Replays mask every attribute they do not know** (D-289): any attribute that is not in the list of the decision is masked unless it holds one short word. Text written directly in a web component's shadow root is masked when it changes too, and a part marked `data-openlens-block` or `data-openlens-mask` stays so inside its shadow roots.
 - **Error texts of the server SDKs no longer name the user**: they give the path and the status, never the query.
 - **Consent holds from the first moment** (D-288): with `consent: "pending"`, the browser SDK writes nothing to the device and asks the server for nothing until the visitor accepts. After a no, `identify` keeps and sends nothing. A no given before `init` counts, and Do Not Track, Global Privacy Control and robots win over a yes.

@@ -7,8 +7,9 @@
 //! `user_key` (and sessions through `session_key`), a keyed hash that only
 //! lives for this project. The plan must end in an aggregate and has no
 //! window function and no subquery. Its aggregates are numbers or times,
-//! the keys are only counted, and every row about fewer than [`MIN_USERS`]
-//! people is dropped (D-292).
+//! the keys are only counted, and a row is dropped when its group, or what
+//! one of its `FILTER`s keeps, is fewer than [`MIN_USERS`] people (D-292).
+//! A condition inside a function is not held to that number.
 
 use std::sync::Arc;
 
@@ -26,6 +27,8 @@ use datafusion::logical_expr::{
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
+use crate::QueryError;
+
 /// Groups with fewer distinct people than this are left out of the result.
 pub const MIN_USERS: i64 = 5;
 
@@ -35,6 +38,29 @@ const KEYS_ARE_COUNTED: &str = "`user_key` and `session_key` can only be counted
 
 /// What a query with a subquery is told.
 const NO_SUBQUERY: &str = "subqueries are not allowed: aggregate directly over `events`";
+
+/// What a query that failed on a row is told.
+const FAILED_ON_A_ROW: &str = "the query failed on some of the rows: a conversion or a \
+     calculation does not work for every value (use TRY_CAST, or leave those rows out in WHERE)";
+
+/// The error of a query that was running, without the value of the row it
+/// stopped at. What is about the plan, the memory or a file names no value,
+/// and says whether a second attempt can work ([`crate::retry`]).
+pub(crate) fn without_values(e: QueryError) -> QueryError {
+    const NAMES_NO_VALUE: [&str; 5] = [
+        "Error during planning: ",
+        "This feature is not implemented: ",
+        "Resources exhausted: ",
+        "Parquet error: ",
+        "Object Store error: ",
+    ];
+    match e {
+        QueryError::Rejected(m) if !NAMES_NO_VALUE.iter().any(|a| m.starts_with(a)) => {
+            QueryError::Rejected(FAILED_ON_A_ROW.into())
+        }
+        e => e,
+    }
+}
 
 /// Name of the hashing function, only registered where the view is built.
 pub(crate) const PSEUDONYM_FN: &str = "openlens_pseudonym";
