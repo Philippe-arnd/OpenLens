@@ -3,7 +3,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
-use super::{api_error, plain_http_ok};
+use super::api_error;
+use super::client::plain_http_ok;
 
 /// A client, and the server it calls: one scripted answer (status, body)
 /// per request, in order. `None` closes the connection without an answer,
@@ -65,12 +66,14 @@ fn template(path: &str) -> String {
 }
 
 /// An id or a key typed with a `/` or a `?` cannot change the address: no
-/// path segment of `main.rs` is a name put in as it is, they go through
-/// `query_value`.
+/// path segment of `main.rs` or `flags.rs` is a name put in as it is, they
+/// go through `query_value`.
 #[test]
 fn no_path_segment_is_put_in_unencoded() {
-    for lit in include_str!("main.rs")
-        .split('"')
+    let sources = [include_str!("main.rs"), include_str!("flags.rs")];
+    for lit in sources
+        .iter()
+        .flat_map(|s| s.split('"'))
         .filter(|l| l.starts_with("/api/"))
     {
         let path = lit.split('?').next().unwrap_or("");
@@ -111,6 +114,7 @@ fn every_path_the_cli_calls_is_in_the_contract() {
     for src in [
         include_str!("main.rs"),
         include_str!("export.rs"),
+        include_str!("flags.rs"),
         include_str!("../../../crates/agentkit/src/mcp.rs"),
         include_str!("../../../crates/agentkit/src/agent_kit.rs"),
     ] {
