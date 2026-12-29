@@ -340,17 +340,12 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A project folder that cannot be written no longer holds back the others.** Their events were stored again every ten seconds, or not at all. Only the events of that day wait now, and the log names the day. The imports, the erasures and the backups of the others go on.
 - **The server starts after a crash that cut its log inside an accented character.** It refused to until someone edited the file.
 - **A full disk no longer fills up with unfinished files**, one at each try to write.
-- **The session counts of days past the 400 days of events stay** when an event of such a day arrives, from an import for example. They were replaced by the counts of that one event.
 - **A stored file that cannot be read stops the compaction of its day only**, no longer that of the whole project.
 - **Moving a host's past events to another environment** can be run again after it stopped half-way: the board no longer keeps the old environment for the days already moved.
-- **A day kept on S3 is not counted from the few events that reached it since.** The board names it among the days it cannot count.
-- **A board query that ran out of memory** waits for the memory of its first attempt before the second one. It could fail again for nothing.
-- **Free-form queries (Ask, SQL, agents):** a mistake in the text is told at once, also during an import, and two queries that run again no longer wait for each other.
+- **When the daily counts of a day kept on S3 cannot be read**, the board names that day among those it cannot count. It counted it from the few events that had reached it since.
 - **A board no longer fails when many feature maps are read while it is computed**, nor when a person is erased or an old day deleted meanwhile.
-- **An import keeps the place of a row whose time cannot be read**, so such a row no longer makes the rest of a file imported by 0.19.0 count twice.
-- **An upgrade copy cut by a crash** no longer stays on the disk.
+- **Upgrade copies cut by a kill** are removed before the next one is made. A server killed several times during an upgrade could fill its disk with them.
 - **Recordings:** the 30-day deletion goes on past a folder it cannot read, and the recordings of an erased person go at the next pass when the erasure stopped before them.
-- **The MCP server accepts a tool call with `arguments: []` or `""`** as one without arguments.
 - **A backup of a large app under constant traffic ends.** Each flush made it start over, every ten seconds, and it gave up after ten tries. It now copies what changed since the pass before, and only that.
 - **The board reads every feature and role of the map**, not the first twelve: a feature in use is no longer given as unused, and a goal on its success rate has a value.
 - **A day without any session is no longer named as not available** once its events are gone, and a day whose completed tasks cannot be read is now named.
