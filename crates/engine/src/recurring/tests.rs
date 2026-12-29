@@ -144,6 +144,33 @@ fn currencies_convert_with_the_maps_rates_or_stay_apart() {
 }
 
 #[test]
+fn a_currency_that_brought_nothing_does_not_refuse_the_goal() {
+    let now = day(2026, 5, 20);
+    let usd = |c: SubscriptionChange| SubscriptionChange {
+        currency: "USD".to_owned(),
+        ..c
+    };
+    let mut rows = vec![
+        sub("pays", day(2026, 4, 2), 100.0),
+        // Gone a year ago, and a trial.
+        usd(sub("left", day(2025, 5, 1), 80.0)),
+        usd(sub("left", day(2025, 6, 1), 0.0)),
+        usd(SubscriptionChange {
+            status: "trialing".to_owned(),
+            ..sub("tries", day(2026, 5, 2), 500.0)
+        }),
+    ];
+    let w = weeks(&sorted(rows.clone()), None, now);
+    assert_eq!(w.refused, None);
+    assert_eq!((w.currency.as_deref(), w.now), (Some("EUR"), Some(100.0)));
+    // One that paid during these weeks is in the series: still refused.
+    rows.push(usd(sub("stopped", day(2026, 4, 20), 80.0)));
+    rows.push(usd(sub("stopped", day(2026, 5, 10), 0.0)));
+    let w = weeks(&sorted(rows), None, now);
+    assert!(w.refused.is_some() && w.now.is_none(), "{w:?}");
+}
+
+#[test]
 fn weeks_start_with_the_first_subscription_and_none_gives_no_value() {
     assert_eq!(weeks(&[], None, day(2026, 5, 20)).now, None);
     let rows = [sub("a", day(2026, 5, 6), 10.0)];

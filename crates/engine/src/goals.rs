@@ -9,7 +9,7 @@
 //! retention and a feature's adoption, each offered only when its data
 //! exists.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::{Datelike, NaiveDate};
 use openlens_featuremap::{FeatureMap, RevenueSettings};
@@ -370,7 +370,9 @@ pub fn fold_revenue(
     today: NaiveDate,
 ) -> RevenueWeeks {
     let mut per_day: BTreeMap<NaiveDate, f64> = BTreeMap::new();
-    let mut currencies: BTreeSet<String> = BTreeSet::new();
+    // Each currency, and whether it brought anything: a free order in
+    // another one does not mix two.
+    let mut currencies: BTreeMap<String, bool> = BTreeMap::new();
     for (d, cur, amt) in rows {
         if !amt.is_finite() {
             continue;
@@ -379,21 +381,30 @@ pub fn fold_revenue(
             continue;
         };
         let (c, v) = crate::revenue::shown(settings, cur.clone(), *amt);
-        currencies.insert(c);
+        *currencies.entry(c).or_default() |= v.abs() > f64::EPSILON;
         *per_day.entry(day).or_default() += v;
     }
     let mut out = RevenueWeeks::default();
     let Some(first) = per_day.keys().next().copied() else {
         return out;
     };
-    if currencies.len() > 1 {
+    let paid: Vec<&str> = currencies
+        .iter()
+        .filter(|(_, paid)| **paid)
+        .map(|(c, _)| c.as_str())
+        .collect();
+    if paid.len() > 1 {
         out.refused = Some(format!(
             "amounts come in several currencies ({}) and the feature map's `revenue:` rates do not convert them into one",
-            currencies.into_iter().collect::<Vec<_>>().join(", ")
+            paid.join(", ")
         ));
         return out;
     }
-    out.currency = currencies.into_iter().next();
+    out.currency = paid
+        .first()
+        .copied()
+        .or_else(|| currencies.keys().next().map(String::as_str))
+        .map(str::to_owned);
     let trailing = |end: NaiveDate| -> f64 {
         per_day
             .range(end - chrono::Duration::days(29)..=end)
