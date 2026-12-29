@@ -661,3 +661,34 @@ async fn addresses_that_differ_by_an_id_are_one_page() {
         .unwrap();
     assert_eq!((errors.sessions, errors.with_errors), (20, 20));
 }
+
+/// Too many slow first bytes to read them all: the latest are read, the
+/// same ones each time.
+#[tokio::test]
+async fn the_latest_slow_first_bytes_are_kept() {
+    use openlens_storage::{FlushPolicy, Writer};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    // The server was slow two days ago, and the connection since.
+    for (days, connect, server) in [(2, 10, 2000), (1, 2000, 10)] {
+        let mut slow = on("export", "/export", "production", 3000);
+        for e in &mut slow {
+            e.uuid = format!("{days}-{}", e.uuid);
+            e.event = "$vital".into();
+            e.timestamp -= chrono::Duration::days(days);
+            e.properties = format!(
+                r#"{{"$name":"TTFB","$value":2030,"$rating":"poor","$wait":10,"$dns":10,"$connect":{connect},"$server":{server}}}"#
+            );
+        }
+        w.append(&slow).unwrap();
+        w.flush().unwrap();
+    }
+    let q = openlens_query::QueryEngine::new(dir.path(), openlens_query::Limits::default());
+    let w = crate::Filters::default().clause(DAYS).unwrap();
+    let by = read::first_bytes(&q, "p", "events", &w, &["/export".to_owned()])
+        .await
+        .unwrap();
+    let b = &by["/export"];
+    let parts: Vec<(&str, i64)> = b.parts.iter().map(|p| (p.part, p.samples)).collect();
+    assert_eq!(parts, [("connection", 3000), ("server", 2000)]);
+}

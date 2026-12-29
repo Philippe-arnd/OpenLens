@@ -444,8 +444,8 @@ pub(crate) async fn speed(
 }
 
 /// The slow first bytes of `pages` (routes), last [`DAYS`] days, as TTFB's
-/// breakdown per page (#958).
-async fn first_bytes(
+/// breakdown per page (#958); the latest when there are too many.
+pub(super) async fn first_bytes(
     q: &QueryEngine,
     project: &str,
     src: &str,
@@ -460,7 +460,7 @@ async fn first_bytes(
         "SELECT {ROUTE_SQL} AS page, vital_value AS v, ttfb_wait AS wait, ttfb_dns AS dns, ttfb_connect AS connect, \
          ttfb_server AS server, net_rtt AS rtt, net_type AS network \
          FROM {src} WHERE {w} AND event = '$vital' AND vital_name = 'TTFB' AND vital_value > {good} \
-         AND {ROUTE_SQL} IN ({l}) LIMIT {}",
+         AND {ROUTE_SQL} IN ({l}) ORDER BY timestamp DESC, uuid LIMIT {}",
         crate::ttfb::MAX_SAMPLES
     );
     let mut by: BTreeMap<String, Vec<Sample>> = BTreeMap::new();
