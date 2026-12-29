@@ -120,8 +120,10 @@ let consent: Config["consent"];
 /** The last `identify` whose event has not left, for a visitor who accepts
  * later: in memory only. */
 let who: [string, Dimensions] | undefined;
-/** Stopped by a no in another tab: a yes there starts this one again. */
-let paused = false;
+/** Stopped by another tab. 1: it emptied the browser, and the SDK that
+ * writes there again starts this one. 2: it said that the visitor refused,
+ * and only their yes does. */
+let paused = 0;
 /** The mode the app asked for, kept for `init` when it comes first. */
 let mode: Config["mode"];
 /** The anonymous mode is on (D-295). */
@@ -601,8 +603,14 @@ export function reset(): void {
  * kept for it. Yes starts what waited for it; no also removes what the SDK
  * kept in the browser. */
 export function setConsent(granted: boolean): void {
+  answer(granted);
+  tell(undefined, consent);
+}
+
+/** The visitor's answer, given here or in another tab. */
+function answer(granted: boolean): void {
   const before = consent;
-  paused = false;
+  paused = 0;
   if (cfg && refuses()) granted = false;
   consent = granted ? "granted" : "denied";
   if (!cfg) return;
@@ -620,7 +628,6 @@ export function setConsent(granted: boolean): void {
   }
   // The recorder stops and empties its buffer (#327), or starts afresh.
   wake();
-  tell(undefined, consent);
 }
 
 /** Measure the person anonymously or in detail from now on (D-295), without
@@ -688,7 +695,7 @@ function listen(): void {
     return;
   }
   tabs.onmessage = (e) => {
-    const [on, said, theirs] = e.data as [boolean?, Config["consent"]?, string?];
+    const [on, said, theirs, live] = e.data as [boolean?, Config["consent"]?, string?, boolean?];
     if (on === !anonymous) {
       if (!on) {
         // Who is there now is what that tab says, not what this one knew.
@@ -697,23 +704,24 @@ function listen(): void {
       }
       change(on);
     }
-    if (said === "denied") pause();
-    else if (said && paused) setConsent(true);
+    if (said === "denied") pause(2);
+    else if (said ? paused : live && paused === 1) answer(true);
   };
 }
 
-/** Tell the other open tabs the mode, if it was set, and the visitor's
- * answer: a yes starts again those that the change has stopped. */
-function tell(on?: boolean, said: Config["consent"] = consent === "granted" ? consent : undefined): void {
-  if (tabs) tabs.postMessage([on, said, on === false && JSON.stringify(state)]);
+/** Tell the other open tabs the mode, if it was set, and what the visitor
+ * `said`, if they did. `live`: this tab measures, so those that the change
+ * has stopped go on; how a page starts is no yes for the others. */
+function tell(on?: boolean, said?: Config["consent"], live = consent === "granted"): void {
+  if (tabs) tabs.postMessage([on, said, on === false && JSON.stringify(state), live]);
 }
 
-/** The visitor said no in another tab, which emptied the browser: nothing
- * is captured, sent or written back here either, until a yes. */
-function pause(): void {
-  if (consent !== "granted") return;
+/** Another tab emptied the browser, or said no: nothing is captured, sent or
+ * written back here either, until it says otherwise. */
+function pause(why = 1): void {
+  if (consent !== "granted" && !paused) return;
   consent = "denied";
-  paused = true;
+  paused = Math.max(paused, why);
   wake();
 }
 
@@ -1194,7 +1202,8 @@ export function init(config: Config): void {
   if (!config.host || !config.key) return;
   cfg = { ...config, host: config.host.replace(/\/$/, ""), release: config.release || detectRelease() };
   // The visitor's answer wins over how the app starts; a no wins over all.
-  const refused = consent === "denied";
+  const said = consent;
+  const refused = said === "denied";
   consent = refused || config.consent === "denied" || refuses() ? "denied" : consent || config.consent || "granted";
   try {
     build = buildFingerprint(pageAssets(), location.origin, config.host);
@@ -1213,10 +1222,9 @@ export function init(config: Config): void {
   if (mode != null) {
     listen();
     // Whatever is not the one word that allows more.
-    if (mode !== "detailed") {
-      turn(true);
-      tell(true, refused ? consent : undefined);
-    }
+    const nameless = mode !== "detailed";
+    if (nameless) turn(true);
+    tell(nameless || undefined, said === consent ? said : undefined);
   }
   arrive();
   if (consent === "denied") return;
@@ -1252,7 +1260,7 @@ function start(): void {
     addEventListener("storage", (e) => {
       if (e.key !== storageKey() || anonymous) return;
       if (!e.newValue) pause();
-      else if (paused) setConsent(true);
+      else if (paused === 1) answer(true);
     });
   } else if (auto && sawPage) pageview();
   if (consent !== "granted") return;

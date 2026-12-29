@@ -346,6 +346,38 @@ test("a no wins over the mode, here and in the other tabs", async () => {
   b.sdk.shutdown();
 });
 
+test("a tab stopped by a no waits for a yes, not for a page that starts", async () => {
+  for (const config of [ANONYMOUS, DETAILED]) {
+    const a = await open();
+    a.sdk.init(DETAILED);
+    const b = await open({ kept: a.kept });
+    b.sdk.init(DETAILED);
+    await b.events();
+    a.sdk.setConsent(false);
+    b.fire("storage", undefined, { key: KEY, newValue: null });
+    await settled();
+    const sent = b.requests.length;
+
+    const c = await open({ kept: a.kept });
+    c.sdk.init(config);
+    await settled();
+    c.sdk.setMode("detailed");
+    b.fire("storage", undefined, { key: KEY, newValue: c.kept[KEY] });
+    await settled();
+    b.sdk.track("refused");
+    b.sdk.flush();
+    await settled();
+    assert.equal(b.requests.length, sent, config.mode);
+
+    c.sdk.setConsent(true);
+    await settled();
+    b.sdk.track("accepted");
+    assert.equal((await b.events("accepted")).length, 1, config.mode);
+    assert.deepEqual(await b.events("refused"), []);
+    for (const p of [a, b, c]) p.sdk.shutdown();
+  }
+});
+
 test("Do Not Track and Global Privacy Control win over the detailed mode", async () => {
   for (const navigator of [{ doNotTrack: "1" }, { globalPrivacyControl: true }]) {
     const p = await open({ navigator, kept: from0191() });
