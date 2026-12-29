@@ -28,6 +28,42 @@ fn an_erased_person_is_in_no_file_of_the_store() {
     assert!(kept("seen:199"));
 }
 
+/// A version before 0.21 deleted a row and left its bytes in the file.
+#[test]
+fn what_an_older_version_deleted_leaves_the_file_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("meta.db");
+    let kept = |what: &str| {
+        let files = std::fs::read_dir(dir.path()).unwrap();
+        files.into_iter().any(|f| {
+            let bytes = std::fs::read(f.unwrap().path()).unwrap();
+            bytes.windows(what.len()).any(|w| w == what.as_bytes())
+        })
+    };
+    // Long enough for the new tables not to take all its pages.
+    let old = "PRAGMA journal_mode=WAL; PRAGMA secure_delete=OFF; \
+               CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL); \
+               INSERT INTO settings VALUES ('kept', 'x'), \
+                 ('gone', replace(hex(zeroblob(300000)), '00', 'id-of-ana ')); \
+               DELETE FROM settings WHERE key = 'gone';";
+    Connection::open(&path).unwrap().execute_batch(old).unwrap();
+    let store = openlens_meta::Meta::open(&path).unwrap();
+    assert!(kept("id-of-ana"), "opening it is not enough");
+    assert!(store.to_rewrite().unwrap());
+
+    // Something else writes: it is not done, and not said to be.
+    let other = Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(store.rewrite().is_err());
+    assert!(store.to_rewrite().unwrap());
+    other.execute_batch("ROLLBACK").unwrap();
+
+    store.rewrite().unwrap();
+    assert!(!kept("id-of-ana"));
+    assert!(!store.to_rewrite().unwrap());
+    assert_eq!(store.setting("kept").unwrap().as_deref(), Some("x"));
+}
+
 /// A read that uses the log keeps it from being emptied, for a short time and
 /// not for good: the store remembers that it is still to do.
 #[test]

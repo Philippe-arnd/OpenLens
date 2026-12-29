@@ -17,6 +17,9 @@ const LOG_WAIT: Duration = Duration::from_millis(300);
 /// How long any other write waits: what the connection is opened with.
 const WRITE_WAIT: Duration = Duration::from_secs(5);
 
+/// The setting that says that the store was written again (D-370).
+const REWRITTEN: &str = "store_rewritten";
+
 impl Meta {
     /// Put the log in the store and cut it to nothing, to call after an
     /// erasure. `false` when a read kept it from it: the log is then still to
@@ -52,6 +55,33 @@ impl Meta {
     /// before it did it.
     pub fn log_to_empty(&self) -> Option<u32> {
         self.log_marks.load(Relaxed).checked_sub(1)
+    }
+
+    /// Whether [`Meta::rewrite`] is still to do: a version before 0.21 left
+    /// what it deleted in the free parts of the file.
+    ///
+    /// # Errors
+    /// When the store cannot be read.
+    pub fn to_rewrite(&self) -> Result<bool> {
+        Ok(self.setting(REWRITTEN)?.is_none())
+    }
+
+    /// Write the whole store again with what it holds and nothing else, then
+    /// empty its log. It takes up to the size of the store twice on the disk,
+    /// for its temporary file and for its log, and every write waits
+    /// meanwhile: once in the life of a store, before the server answers. It
+    /// is remembered only when it is done; stopped halfway, the store is as
+    /// it was.
+    ///
+    /// # Errors
+    /// When there is no room, or when something else uses the store.
+    pub fn rewrite(&self) -> Result<()> {
+        // Not in a transaction: SQLite refuses it there.
+        self.with(|c| Ok(c.execute_batch("VACUUM")?))?;
+        self.set_setting(REWRITTEN, "1")?;
+        // When this fails, the mark stays and the pass of each minute does it.
+        let _ = self.empty_log();
+        Ok(())
     }
 
     /// Change the setting `key` with `change`, which reads the stored value

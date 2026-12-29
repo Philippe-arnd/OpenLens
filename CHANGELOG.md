@@ -22,6 +22,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **An admin can unlink a member from single sign-on** without removing them: *Unlink single sign-on* on the member's page, or `PATCH /api/users/{id}` with `unlink_sign_in: true`. Their sessions end, and the next single sign-on with their email links the account it comes from.
 - Erasing a person also takes their id out of the accounts and the rules of the flags, and a flag that was only for them stays for nobody when it is switched on again (D-367).
 - What is deleted from `meta.db` is overwritten, and an erasure empties its log (D-368).
+- The first start of 0.21 takes longer: after the copy in `backups/upgrade/`, it writes `meta.db` again, once, without what was deleted from it before (D-370). It needs free space for twice the size of that file; without it, the server starts all the same, says so in its log and tries again at the next start.
 - In the cookieless mode, a visitor has one id from the first second of a UTC day.
 - The limit of 5 people in Ask counts the people with a daily id as many as on an average day of the group (D-369). A group with few of them a day is left out: ask about a shorter time or a wider group.
 
