@@ -868,7 +868,7 @@ pub(crate) async fn live(
     let keep = serde_urlencoded::from_str::<Vec<(String, String)>>(&raw)
         .unwrap_or_default()
         .into_iter()
-        .filter(|(k, _)| ["env", "role", "release", "internal"].contains(&k.as_str()))
+        .filter(|(k, _)| ["env", "role", "release", "internal", "tz"].contains(&k.as_str()))
         .collect::<Vec<_>>();
     let query = if keep.is_empty() {
         String::new()
