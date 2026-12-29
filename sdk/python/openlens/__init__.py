@@ -589,11 +589,12 @@ class OpenLens:
             return False
 
     def forget(self, who: str, reason: str = "leave") -> None:
-        """Erase a person: everything OpenLens holds about them (D-300,
-        D-301). "leave": they close their account, and nothing about this id
-        is ever kept again. "withdraw": they take back the detailed
-        measurement, and may accept again later; change the mode in the
-        browser first.
+        """Erase a person: what they did, their profile, their recordings,
+        and the rest of the list in docs/privacy.md (D-300, D-301). What your
+        team wrote about them, such as a ticket, stays. "leave": they close
+        their account, and nothing about this id is ever kept again.
+        "withdraw": they take back the detailed measurement, and may accept
+        again later; change the mode in the browser first.
 
         The one call that raises: it returns only once OpenLens says that it
         is done, and raises a `ForgetError` otherwise. It sends the same call

@@ -623,6 +623,23 @@ pub fn clean_url(url: &str) -> String {
     }
 }
 
+/// `url`, as [`clean_url`] leaves it, with `1` for the value of its click id
+/// (`gclid`): it says that an advert led there, not which click.
+#[must_use]
+pub fn without_click_id(url: &str) -> String {
+    let Some((base, query)) = url.split_once('?') else {
+        return url.to_owned();
+    };
+    let noted: Vec<&str> = query
+        .split('&')
+        .map(|kv| match kv.split_once('=') {
+            Some((key, _)) if key.eq_ignore_ascii_case("gclid") => "gclid=1",
+            _ => kv,
+        })
+        .collect();
+    format!("{base}?{}", noted.join("&"))
+}
+
 /// A page's path as stored: no query string and no fragment, like
 /// [`clean_url`].
 pub fn clean_path(path: &str) -> String {

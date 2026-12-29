@@ -566,7 +566,7 @@ pub(super) fn outcomes(
                 // when the accounts could not be read (D-281).
                 @if let Some(a) = &b.accounts {
                     (kpi_to(&accounts_href, "Active accounts", accounts_tile(a), html! {}))
-                } @else {
+                } @else if !super::few_people(b) {
                     @if beside.accounts {
                         (kpi_to(&accounts_href, "Active accounts", unread_tile(), html! {}))
                     }

@@ -277,6 +277,17 @@ impl Meta {
         })
     }
 
+    /// Delete every comment pinned to a replay, whoever wrote them. Returns
+    /// how many.
+    pub fn delete_replay_comments(&self, project: &str, session: &str) -> Result<usize> {
+        self.with(|c| {
+            Ok(c.execute(
+                "DELETE FROM replay_comments WHERE project = ?1 AND session = ?2",
+                params![project, session],
+            )?)
+        })
+    }
+
     /// Delete a comment if `user_id` wrote it or `admin`. Returns false when
     /// there was nothing they may delete.
     pub fn delete_replay_comment(

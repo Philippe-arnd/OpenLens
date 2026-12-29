@@ -8,16 +8,22 @@
 //! In the anonymous mode (#1233, D-295) a second placeholder says that
 //! somebody is signed in, never who: `cku_` and the same hash. Only the
 //! server makes these ids (D-296).
+//!
+//! Someone the app names (`identify`) keeps the app's id. Nothing stored
+//! leads from that id to the daily one: they share no event and no session
+//! (D-304).
 
+use std::collections::HashMap;
 use std::net::IpAddr;
 
 use axum::http::HeaderMap;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use openlens_engine::population;
 use openlens_event::Event;
 use openlens_event::daily_id::{self, HASH, USER, VISITOR};
 use openlens_meta::Meta;
 use rand::Rng;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::AppState;
@@ -26,7 +32,12 @@ use crate::AppState;
 const PLACEHOLDER: &str = "$cookieless";
 /// What it sends for somebody signed in, in the anonymous mode.
 const SIGNED_IN: &str = "$cookieless_user";
+/// The click id of a page's address, as the SDK sends it.
+const CLICK_ID: &str = "$gclid";
 const SESSION_GAP: i64 = 30 * 60;
+/// How long before `identify` a page may have started and still be the page
+/// of the person named: the browser sends what waits every 5 seconds.
+const SAME_PAGE: TimeDelta = TimeDelta::seconds(10);
 
 /// `n` random bytes in hex, from the generator every token here comes from
 /// (seeded by the system): it has no failure to miss.
@@ -113,34 +124,111 @@ fn in_session(e: &Event) -> bool {
     e.session_id.as_deref() == Some(PLACEHOLDER)
 }
 
-/// Does this event link a daily id to a login?
-fn links(e: &Event) -> bool {
-    e.event == openlens_event::names::IDENTIFY
-        && crate::identity::anon_of(&e.properties).is_some_and(is_daily)
-}
-
-/// The session of visitor `id` for a batch received at `t` (Unix seconds):
-/// the open one, or a new one after [`SESSION_GAP`]. None when no event of
-/// the batch belongs to a session: what a page does on its own in a tab
-/// nobody uses does not keep one open.
-fn session(
-    open: &crate::cache::Bounded<String, (String, i64)>,
-    events: &[Event],
-    id: &str,
-    t: i64,
-) -> Option<String> {
-    if !events.iter().any(in_session) {
+/// The kind of the daily id that this event links to a login, if it does.
+fn linked_kind(e: &Event) -> Option<&'static str> {
+    if e.event != openlens_event::names::IDENTIFY {
         return None;
     }
-    open.update(id.to_owned(), |e| {
-        let mut e = e.unwrap_or_else(|| (format!("cks_{}", random_hex(8)), t));
-        if t - e.1 > SESSION_GAP {
-            e.0 = format!("cks_{}", random_hex(8));
+    crate::identity::anon_of(&e.properties).and_then(kind)
+}
+
+/// Does this event link a daily id to a login?
+fn links(e: &Event) -> bool {
+    linked_kind(e).is_some()
+}
+
+/// Change the properties of `e`; those that are no object stay.
+fn edit(e: &mut Event, change: impl FnOnce(&mut serde_json::Map<String, Value>)) {
+    if let Ok(Value::Object(mut p)) = serde_json::from_str(&e.properties) {
+        change(&mut p);
+        e.properties = Value::Object(p).to_string();
+    }
+}
+
+/// An advert's click id lasts for longer than a day, and its seller knows
+/// whose click it was. Beside a daily id, only that there was one is kept.
+fn forget_click(e: &mut Event) {
+    if let Some(url) = e.url.as_mut().filter(|u| u.contains('?')) {
+        *url = openlens_event::without_click_id(url);
+    }
+    if e.properties.contains(CLICK_ID) {
+        edit(e, |p| {
+            if let Some(id) = p.get_mut(CLICK_ID) {
+                *id = "1".into();
+            }
+        });
+    }
+}
+
+/// Keep nothing beside a daily id that leads to the person, whoever sent it.
+/// In a small team a role, an account or a plan names somebody (D-295).
+fn name_nobody(e: &mut Event) {
+    (e.role, e.account, e.plan) = (None, None, None);
+    forget_click(e);
+}
+
+/// [`name_nobody`] for the daily ids of the `events` that are imported.
+pub(crate) fn clean_imported(events: &mut [Event]) {
+    for e in events.iter_mut().filter(|e| is_daily(&e.distinct_id)) {
+        name_nobody(e);
+    }
+}
+
+/// Give to the person that `$identify` names what the page did just before,
+/// in the same request. An app says who is signed in on every page it loads,
+/// after the first page view: without this, each page of a signed-in person
+/// would also be the visit of somebody else (D-304). What came earlier, or
+/// before somebody else, stays a visitor's.
+fn name_the_page(events: &mut [Event]) {
+    let mut start = 0;
+    for i in 0..events.len() {
+        let (before, rest) = events.split_at_mut(i);
+        let Some(e) = rest.first() else { return };
+        if kind(&e.distinct_id) == Some(VISITOR) {
+            continue;
         }
-        e.1 = t;
-        let sid = e.0.clone();
-        (Some(e), sid)
-    })
+        if linked_kind(e) == Some(VISITOR) && !is_daily(&e.distinct_id) {
+            let page = before.iter_mut().skip(start);
+            for v in page.filter(|v| e.timestamp - v.timestamp <= SAME_PAGE) {
+                v.distinct_id.clone_from(&e.distinct_id);
+            }
+        }
+        start = i + 1;
+    }
+}
+
+/// Give its session to each event of a batch received at `t` (Unix seconds)
+/// that is in one: the open session, or a new one after [`SESSION_GAP`].
+/// The daily ids of the visitor `id` share theirs, so an anonymous sign-in
+/// goes on with it; a person the app names has their own (D-304). An event
+/// without a session does not keep one open: that is what a page does on its
+/// own in a tab nobody uses.
+fn give_sessions(
+    open: &crate::cache::Bounded<String, (String, i64)>,
+    events: &mut [Event],
+    id: &str,
+    t: i64,
+) {
+    let mut given: HashMap<String, Option<String>> = HashMap::new();
+    for e in events.iter_mut().filter(|e| in_session(e)) {
+        let of = if is_daily(&e.distinct_id) {
+            id.to_owned()
+        } else {
+            format!("{id} {}", e.distinct_id)
+        };
+        let sid = given.entry(of).or_insert_with_key(|of| {
+            open.update(of.clone(), |s| {
+                let mut s = s.unwrap_or_else(|| (format!("cks_{}", random_hex(8)), t));
+                if t - s.1 > SESSION_GAP {
+                    s.0 = format!("cks_{}", random_hex(8));
+                }
+                s.1 = t;
+                let sid = s.0.clone();
+                (Some(s), sid)
+            })
+        });
+        e.session_id.clone_from(sid);
+    }
 }
 
 /// Replace the placeholders of cookieless events (no-op otherwise).
@@ -162,27 +250,21 @@ pub(crate) fn resolve(
     let id = Client::of(peer, headers)
         .visitor(&state.meta, &project, now)
         .unwrap_or_else(|| format!("{VISITOR}{}", random_hex(HASH / 2)));
-    // By the visitor's id for everybody: signing in goes on with the session.
-    let sid = session(&state.caches.cookieless, events, &id, now.timestamp());
+    name_the_page(events);
     let hash = id.strip_prefix(VISITOR).unwrap_or(&id);
     for e in events.iter_mut() {
         if let Some(kind) = kind(&e.distinct_id) {
             e.distinct_id = format!("{kind}{hash}");
-        }
-        if in_session(e) {
-            e.session_id.clone_from(&sid);
+            name_nobody(e);
         }
         // The daily id must never become a durable link to a login.
-        if links(e)
-            && let Ok(serde_json::Value::Object(mut p)) =
-                serde_json::from_str::<serde_json::Value>(&e.properties)
-        {
-            p.remove("$anon_distinct_id");
-            if let Ok(s) = serde_json::to_string(&serde_json::Value::Object(p)) {
-                e.properties = s;
-            }
+        if links(e) {
+            edit(e, |p| {
+                p.remove("$anon_distinct_id");
+            });
         }
     }
+    give_sessions(&state.caches.cookieless, events, &id, now.timestamp());
 }
 
 /// Is `e` of somebody signed in and anonymous, robots left out?
@@ -331,7 +413,9 @@ mod tests {
         };
         let (used, alone) = (event(Some(super::PLACEHOLDER)), event(None));
         let at = |minute: i64, batch: &[openlens_event::Event]| {
-            super::session(&open, batch, "ck_1", minute * 60)
+            let mut batch = batch.to_vec();
+            super::give_sessions(&open, &mut batch, "ck_1", minute * 60);
+            batch.into_iter().find_map(|e| e.session_id)
         };
         let first = at(0, std::slice::from_ref(&used));
         assert!(first.is_some());
@@ -343,6 +427,50 @@ mod tests {
             later.is_some() && later != first,
             "31 minutes after the last use"
         );
+    }
+
+    /// The first page view of a load goes with the person that the page then
+    /// names. Nothing else does.
+    #[test]
+    fn a_page_is_of_the_person_it_names() {
+        let mut second = 0;
+        let mut event = |id: &str, after: i64, anon: &str| {
+            let mut e = crate::jobs_tests::view("p", chrono::NaiveDate::default());
+            second += after;
+            e.timestamp += chrono::TimeDelta::seconds(second);
+            e.distinct_id = id.to_owned();
+            if !anon.is_empty() {
+                e.event = "$identify".into();
+                e.properties = format!(r#"{{"$anon_distinct_id":"{anon}"}}"#);
+            }
+            e
+        };
+        let (visitor, signed_in) = (super::PLACEHOLDER, super::SIGNED_IN);
+        let mut events = [
+            event(visitor, 0, ""),
+            // Eleven seconds later: the browser could not send for a while.
+            event(visitor, 11, ""),
+            event("ana", 10, visitor),
+            event("ana", 1, ""),
+            // She leaves, and somebody else signs in.
+            event(visitor, 1, ""),
+            event("bo", 1, visitor),
+            // The anonymous mode, then the detailed one (D-296).
+            event(visitor, 1, ""),
+            event(signed_in, 1, ""),
+            event(visitor, 1, ""),
+            event("cy", 1, "device-1"),
+            event(visitor, 1, ""),
+            event("cy", 1, signed_in),
+            event(visitor, 1, ""),
+            event(signed_in, 1, visitor),
+        ];
+        super::name_the_page(&mut events);
+        let ids: Vec<&str> = events.iter().map(|e| e.distinct_id.as_str()).collect();
+        assert_eq!(ids[..6], [visitor, "ana", "ana", "ana", "bo", "bo"]);
+        let left = [visitor, signed_in, visitor, "cy", visitor, "cy"];
+        assert_eq!(ids[6..12], left);
+        assert_eq!(ids[12..], [visitor, signed_in]);
     }
 
     #[test]

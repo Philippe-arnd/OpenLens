@@ -1,6 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use super::*;
 
+/// [`super::erase`] of recordings about which nothing is kept elsewhere.
+fn erase(root: &Path, project: &str, people: &HashMap<String, i64>) -> Result<usize> {
+    super::erase(root, project, people, |_| Ok(()))
+}
+
 #[test]
 fn active_time_counts_input_and_skips_idle_gaps() {
     let input = |t: i64| serde_json::json!({"type": 3, "timestamp": t, "data": {"source": 2}});
@@ -271,6 +276,32 @@ fn an_erasure_that_cannot_look_at_a_recording_says_so() {
     assert_eq!(erase(d.path(), "p", &ids(&["ann"])).unwrap(), 0);
     assert!(!dir.join("a").exists());
     assert!(dir.join("c").exists());
+}
+
+#[test]
+fn a_recording_stays_until_what_is_kept_about_it_is_gone() {
+    let d = tempfile::tempdir().unwrap();
+    for (session, who) in [("a", "ann"), ("b", "ann"), ("c", "bob")] {
+        append(d.path(), "p", session, who, 0, &raw("[]"), Utc::now()).unwrap();
+    }
+    let left = |session: &str| exists(d.path(), "p", session);
+    let refused = |s: &str| {
+        if s == "a" {
+            Err("locked".into())
+        } else {
+            Ok(())
+        }
+    };
+    let err = super::erase(d.path(), "p", &ids(&["ann"]), refused).unwrap_err();
+    assert!(matches!(&err, Error::Kept(s, _) if s == "a"), "{err}");
+    assert!(left("a") && !left("b") && left("c"));
+    let mut told = Vec::new();
+    let done = super::erase(d.path(), "p", &ids(&["ann"]), |s| {
+        told.push(s.to_owned());
+        Ok(())
+    });
+    assert_eq!((done.unwrap(), told), (1, vec!["a".to_owned()]));
+    assert!(!left("a") && left("c"));
 }
 
 #[test]

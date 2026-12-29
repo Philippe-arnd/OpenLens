@@ -150,6 +150,34 @@ impl Meta {
         })
     }
 
+    /// Change the flag definitions of a project, all of them or none.
+    /// `change` is given each key and its JSON, and returns the new JSON, or
+    /// nothing to leave it. It runs under the writer lock, so no other change
+    /// comes between: it must not call the store.
+    pub fn edit_flags(
+        &self,
+        project: &str,
+        mut change: impl FnMut(&str, &str) -> Option<String>,
+    ) -> Result<()> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            let all: Vec<(String, String)> = tx
+                .prepare("SELECT key, json FROM flags WHERE project = ?1 ORDER BY key")?
+                .query_map([project], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            for (key, json) in &all {
+                if let Some(json) = change(key, json) {
+                    tx.execute(
+                        "UPDATE flags SET json = ?3, updated_at = ?4 WHERE project = ?1 AND key = ?2",
+                        params![project, key, json, Utc::now().to_rfc3339()],
+                    )?;
+                }
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
     /// Delete a flag; true when it existed.
     pub fn delete_flag(&self, project: &str, key: &str) -> Result<bool> {
         self.with(|c| {
