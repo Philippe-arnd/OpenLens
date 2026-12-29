@@ -123,7 +123,7 @@ impl Command for Health {
         // with a success event declared.
         let completion = async {
             match feature.success.as_deref() {
-                Some(ok) => Some(read::completion(q, &p.id, &src, &f, &key, ok).await),
+                Some(ok) => Some(read::completion(q, &p.id, &map, &days, &f, &key, ok).await),
                 None => None,
             }
         };

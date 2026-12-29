@@ -1,8 +1,9 @@
-//! The measures of a feature's health (#1062, D-169), read from the
-//! events: its pages, who used it, its tasks, the errors on its pages,
-//! its use per role and the speed of its pages (main content shown with
-//! the cause of a slow one, and the response to a click). Every query
-//! runs over [`crate::source`] with the filters' parameters.
+//! The measures of a feature's health (#1062, D-169): its pages, who used
+//! it, its tasks, the errors on its pages, its use per role and the speed
+//! of its pages (main content shown with the cause of a slow one, and the
+//! response to a click). Its people and its sessions come from the daily
+//! tables for the closed days that have them ([`MapDays`]); everything
+//! else runs over [`crate::source`], with the filters' parameters.
 
 use std::collections::BTreeMap;
 
@@ -21,11 +22,6 @@ use crate::population::{people_days, user_days};
 use crate::ttfb::{Sample, TtfbBreakdown};
 use crate::vital_parts::PHASES;
 use crate::{Filters, Result, Span, USER, float, int, text};
-
-/// The instant that splits the window from the one before.
-fn cut() -> String {
-    crate::before(Utc::now(), DAYS * 86_400)
-}
 
 /// `pages` as a SQL list of literals; none when empty.
 fn list(pages: &[String]) -> Result<Option<String>> {
@@ -169,35 +165,39 @@ pub(crate) async fn usage(
 /// reached its success event `success` (a success event counts for the
 /// feature it resolves to), now and before. A session crossing the cut
 /// counts in both windows, as with the errors. One still open counts in
-/// none: its task may be completed yet (D-252).
+/// none: its task may be completed yet (D-252). The sessions of a closed
+/// day come from its daily table (`days`). Its `successes` count the
+/// success event of any feature, so this one is read from the events.
 pub(crate) async fn completion(
     q: &QueryEngine,
     project: &str,
-    src: &str,
+    m: &FeatureMap,
+    days: &MapDays,
     f: &Filters,
     key: &str,
     success: &str,
 ) -> Result<Completion> {
     let q = q.with_params(&f.params()?);
-    let (w, k, ok, cut) = (
-        f.clause(2 * DAYS)?,
-        crate::lit(key)?,
-        crate::lit(success)?,
-        cut(),
-    );
     let sql = format!(
         "SELECT sum(cur) AS sessions, sum(cur_ok) AS completed, \
          sum(prev) AS prev_sessions, sum(prev_ok) AS prev_completed FROM \
-         (SELECT max(CASE WHEN timestamp >= {cut} THEN 1 ELSE 0 END) AS cur, \
-          max(CASE WHEN timestamp >= {cut} AND event = {ok} THEN 1 ELSE 0 END) AS cur_ok, \
-          max(CASE WHEN timestamp < {cut} THEN 1 ELSE 0 END) AS prev, \
-          max(CASE WHEN timestamp < {cut} AND event = {ok} THEN 1 ELSE 0 END) AS prev_ok \
-          FROM {src} WHERE {w} AND feature = {k} AND session_id IS NOT NULL \
+         (SELECT max(cur) AS cur, max(prev) AS prev, max(cur_ok) AS cur_ok, max(prev_ok) AS prev_ok \
+          FROM (SELECT session_id, last_ts, CASE WHEN cur THEN 1 ELSE 0 END AS cur, \
+                 CASE WHEN cur THEN 0 ELSE 1 END AS prev, 0 AS cur_ok, 0 AS prev_ok FROM {sessions} \
+                UNION ALL SELECT session_id, timestamp AS last_ts, 0 AS cur, 0 AS prev, \
+                 CASE WHEN timestamp >= {cut} THEN 1 ELSE 0 END AS cur_ok, \
+                 CASE WHEN timestamp < {cut} THEN 1 ELSE 0 END AS prev_ok \
+                 FROM {src} WHERE {w} AND event = {ok} AND feature = {k} AND session_id IS NOT NULL) r \
           GROUP BY session_id HAVING {still} = 0) s",
-        still = crate::session_over::still("timestamp", Utc::now())
+        sessions = days.sessions_of(m, f, key)?,
+        cut = days.cut(),
+        src = crate::source(Some(m)),
+        w = days.clause(f)?,
+        ok = crate::lit(success)?,
+        k = crate::lit(key)?,
+        still = crate::session_over::still("last_ts", Utc::now())
     );
-    let r = q.sql(project, &sql).await?;
-    let row = r.rows.first().cloned().unwrap_or_default();
+    let row = first(&q, project, &sql).await?;
     Ok(Completion {
         sessions: int(&row, "sessions"),
         completed: int(&row, "completed"),

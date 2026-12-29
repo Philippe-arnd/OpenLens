@@ -10,9 +10,12 @@
 //! - Session rows (`session_feature_day`, D-054): one per session and
 //!   feature, with the first use and the successes, over 30 days; the
 //!   relations are added up in SQL from them, with no cap on sessions.
+//!   A feature's health reads the sessions of one feature, over 60 days
+//!   split at 30.
 //!
 //! The split, merge and step order suggestions, drift, coverage and the
-//! pages, errors, sessions and flags of a feature still read the events.
+//! pages, errors, sessions and flags of a feature's page still read the
+//! events.
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use openlens_featuremap::FeatureMap;
