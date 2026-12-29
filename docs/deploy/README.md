@@ -148,7 +148,7 @@ Open the server and sign in with the owner link or the admin token. OpenLens cre
 1. *Your admin account*.
 2. *Connect your coding agent*: **Create the agent token** makes a `write` token for every project, never the admin token. It shows the one-line MCP setup (`claude mcp add --transport http openlens https://<your-domain>/mcp …`) and the prompt to paste. Your reverse proxy must pass `/mcp` with its `Authorization` header and bodies up to 4 MB.
 3. *First app connected*: the first event arrived.
-4. *App wired*: users identified with their role, a feature map pushed, a release recorded.
+4. *App wired*: users identified with their role, or signed in and measured anonymously, a feature map pushed, a release recorded.
 
 ## Already on OpenTelemetry
 
