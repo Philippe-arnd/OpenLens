@@ -4,6 +4,17 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+<!-- 0.21 -->
+### Added
+- **Route labels from your own OpenTelemetry** (#1277, D-355): the attribute `openlens.label` on `http.server.request.duration` splits a route's numbers, as `express({ label })` does in the Node SDK, with the same rule for what a label may be. The Python, Go, Ruby and PHP SDKs send no route stats, so this is the way to a label there, where the instrumentation lets an app add an attribute (see `sdk/SERVER.md`).
+
+### Fixed
+- **Source maps of dynamic routes** (#1277): a bundle whose file name has brackets, parentheses or a `$`, such as `[id]-3f9a.js`, is taken, and its errors show the original file and line, also when the stack writes the name as `%5Bid%5D-3f9a.js`.
+- **`openlens-cli flows --from`** (#1277) sends the feature as it was typed. It dropped `&`, `#` and spaces, so it asked for another feature.
+- **`openlens-cli import --format csv`** (#1277) reads a file that starts with a byte order mark and quotes its first header. Every row was refused when that column was one of the event, the user or the time. When it was another one, its property had quotes in its name: such a file, imported again, counts its events again under the right name.
+- **Python SDK** (#1277): an app's own subclass of `ProxyHandler`, in the opener that it installed, is used as it is. The SDK put the plain one in its place, without what the app had added.
+- **Browser SDK** (#1277): with two tabs in the detailed mode, a logout in one just before it turns anonymous is a logout in the other too. The other tab still counted as somebody signed in, and going back to the detailed mode there found the person again.
+
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.
   - In the anonymous mode the browser keeps nothing, no session is recorded, and `identify` sends no id and no trait: only that somebody is signed in. What an older version kept in the browser is removed.
