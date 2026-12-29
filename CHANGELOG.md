@@ -179,6 +179,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Withdrawing is not leaving** (#1235, D-301): `?reason=withdraw` on that call erases what the person did until then and drops it when it comes late, but measures them again once they accept again. Without a reason, they leave: whatever their id sends later is dropped, as before.
 
 ### Changed
+- **People › Retention opens faster on a very large app** (#1193, D-328). Its cohorts, survival curve, rhythm, growth and active days each grouped 90 days of people again. They now share two reads of the daily tables. No new table, no setting.
+- **After a change of the feature map, the rhythm, the growth and the active days count all your days** (#1193, D-328). They left out the old days that were counted with an earlier map and whose events are gone, while the cohorts and the survival curve of the same page counted them. The four now count the same people, so these numbers can go up once. The numbers per feature still leave these days out, and the page says how many.
 - **The flags of a browser that keeps no id hold for the day** (#1233, D-296). With `cookieless`, a flag at 10 % was on for all visitors or for nobody. It is now decided by the visitor's daily id, so it is on for a tenth of them and stays the same until midnight UTC. Behind no proxy, everybody still gets one answer.
 - **A session recording keeps no query string in any address it holds** (D-298): those of stylesheets, images and media, and those written in a style, are cut like the page's own. The replay looks the same. An app with an older SDK gets this with the server.
 - **The browser script may take 11 KiB gzipped, up from 10 KiB** (#1233, D-297), for the two modes. It is at 10.5 KiB now.
