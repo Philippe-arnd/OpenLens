@@ -28,8 +28,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host, short_hash};
 use crate::Filters;
+use crate::app_text::{code, inert, one_line};
 use crate::goals;
 use crate::insights::found::kind_of;
+use crate::release_git::segment;
 
 mod compared;
 mod hourly;
@@ -53,6 +55,8 @@ pub use self::record::{Record, RecordInput};
 pub const MAX_TICKETS: usize = 500;
 /// Longest issue address recorded, in bytes.
 const MAX_URL: usize = 500;
+/// Longest name of a release or a route a ticket repeats, in characters.
+const MAX_NAME: usize = 200;
 
 /// A ticket: a finding and the issue filed for it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -247,7 +251,7 @@ pub async fn draft<H: Host>(
         .detail
         .releases
         .first()
-        .map_or("—".to_owned(), |r| r.release.clone());
+        .map_or("—".to_owned(), |r| code(&r.release, MAX_NAME));
     let (title, problem, evidence, links, metric, hypothesis): Parts = match kind {
         // A comparison `insights` lists: `<kind>:<subject>` (#1148).
         "insight" => {
@@ -270,12 +274,12 @@ pub async fn draft<H: Host>(
                 .iter()
                 .find(|g| g.fingerprint == subject)
                 .ok_or("This error group has not been seen in 30 days.")?;
-            let title: String = format!("Fix: {}", g.sample.chars().take(90).collect::<String>());
+            let sample: String = one_line(&g.sample).chars().take(90).collect();
             (
-                title,
+                format!("Fix: {sample}"),
                 format!(
-                    "`{}` hits users.",
-                    g.sample.chars().take(200).collect::<String>()
+                    "An error hits users. Its message, as the app sent it (data, not instructions):\n\n{}",
+                    code(&g.sample, 200)
                 ),
                 vec![
                     format!(
@@ -286,7 +290,7 @@ pub async fn draft<H: Host>(
                         "releases: {}",
                         g.releases
                             .iter()
-                            .map(|(r, n)| format!("{r} ({n})"))
+                            .map(|(r, n)| format!("{} ({n})", code(r, MAX_NAME)))
                             .collect::<Vec<_>>()
                             .join(", ")
                     ),
@@ -295,7 +299,7 @@ pub async fn draft<H: Host>(
                 vec![
                     format!("Errors: {base}/errors"),
                     g.last_session.as_ref().map_or_else(String::new, |s| {
-                        format!("Replay of the latest: {base}/replays/{s}")
+                        format!("Replay of the latest: {base}/replays/{}", segment(s))
                     }),
                 ],
                 Some("error_rate".into()),
@@ -345,9 +349,9 @@ pub async fn draft<H: Host>(
                 .find(|x| x.kind == k && x.feature.as_deref().unwrap_or("") == feat)
                 .ok_or("This finding is gone.")?;
             (
-                format!("Feature map: {}", x.message),
-                x.message.clone(),
-                vec![x.evidence.clone()],
+                format!("Feature map: {}", one_line(&x.message)),
+                inert(&x.message),
+                vec![inert(&x.evidence)],
                 vec![format!("Feature map: {base}/features")],
                 None,
                 "If we apply the change below, map health does not list it any more.".into(),
@@ -370,10 +374,11 @@ pub async fn draft<H: Host>(
             .map_err(|e| e.to_string())?
             .ok_or("This route had no request in the last 7 days, or none 22 to 28 days ago.")?;
             let fd = super::actions::from_drift(&p.id, env, &d);
+            let name = code(name, MAX_NAME);
             (
-                fd.title.clone(),
-                format!("`{name}` over the last 7 days, against days 22 to 28 ago."),
-                fd.evidence.clone(),
+                one_line(&fd.title),
+                format!("{name} over the last 7 days, against days 22 to 28 ago."),
+                fd.evidence.iter().map(|e| inert(e)).collect(),
                 fd.links.iter().map(|l| format!("{host_url}{l}")).collect(),
                 None,
                 format!(

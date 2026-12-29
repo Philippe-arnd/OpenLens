@@ -25,6 +25,7 @@ pub mod ai_outcomes;
 pub mod analysed;
 /// Comparisons that may be read at any time (#1095, D-243).
 pub mod anytime;
+mod app_text;
 /// Who uses a project: solo (2 identified users at most) or normal (#1002, D-160).
 pub mod audience;
 mod board;

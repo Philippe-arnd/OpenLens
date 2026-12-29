@@ -7,13 +7,17 @@ use openlens_featuremap::FeatureMap;
 use openlens_meta::Meta;
 
 use super::Finding;
+use crate::app_text::{code, inert, one_line};
 use crate::commands::tickets::Parts;
 use crate::findings::{self, Kind};
+use crate::release_git::segment;
 
 /// The kind of these actions.
 pub(crate) const KIND: &str = "finding";
 /// Numbers of the finding an action repeats at most.
 const NUMBERS: usize = 5;
+/// Longest release name a ticket repeats, in characters.
+const NAME: usize = 200;
 
 /// What an action or a ticket says of it. An account is not named: the
 /// text stays after the account no longer has enough people (D-117).
@@ -106,17 +110,18 @@ pub(crate) fn regressed(
     let (headline, evidence) = said(f);
     let step = f.latest.said.next_step.as_deref();
     Ok((
-        format!("Fix the regression of {release}"),
-        headline,
-        evidence,
+        format!("Fix the regression of {}", one_line(release)),
+        inert(&headline),
+        evidence.iter().map(|e| inert(e)).collect(),
         vec![
-            format!("Releases: {base}/releases?env={env}"),
+            format!("Releases: {base}/releases?env={}", segment(env)),
             format!("Focus board: {base}"),
         ],
         None,
         format!(
-            "If we fix what {release} broke{}, the finding no longer holds and can be closed.",
-            step.map_or_else(String::new, |s| format!(" ({s})"))
+            "If we fix what {} broke{}, the finding no longer holds and can be closed.",
+            code(release, NAME),
+            step.map_or_else(String::new, |s| format!(" ({})", inert(s)))
         ),
     ))
 }
@@ -152,11 +157,14 @@ pub(crate) fn draft(
     let at = page(pid, &f);
     let at = at.strip_prefix(&format!("/p/{pid}")).unwrap_or("");
     Ok((
-        title.clone(),
-        title,
-        evidence,
+        one_line(&title),
+        inert(&title),
+        evidence.iter().map(|e| inert(e)).collect(),
         vec![format!("Where to look: {base}{at}")],
         metric,
-        format!("If we act on it ({step}), the finding no longer holds and can be closed."),
+        format!(
+            "If we act on it ({}), the finding no longer holds and can be closed.",
+            inert(step)
+        ),
     ))
 }

@@ -4,6 +4,7 @@
 //! change would touch. Its ticket is drafted, never posted.
 
 use super::*;
+use crate::app_text::{inert, one_line};
 use crate::commands::impact::{GetImpact, ImpactInput};
 
 /// Options a proposal gives at most.
@@ -113,10 +114,10 @@ fn last_seen(pid: &str, f: &Finding, host: &str) -> Draft {
     let fp = id_of(pid, &f.kind, &f.subject);
     let mut md = format!(
         "## Problem\n\n{}\n\n## Evidence (OpenLens, when it was last seen)\n\n",
-        f.title
+        inert(&f.title)
     );
     for e in &f.evidence {
-        md.push_str(&format!("- {e}\n"));
+        md.push_str(&format!("- {}\n", inert(e)));
     }
     md.push_str("\n## Links\n\n");
     for l in &f.links {
@@ -130,7 +131,7 @@ fn last_seen(pid: &str, f: &Finding, host: &str) -> Draft {
             fp,
             kind: f.kind.clone(),
             subject: f.subject.clone(),
-            title: f.title.chars().take(200).collect(),
+            title: one_line(&f.title).chars().take(200).collect(),
             metric: None,
             baseline: None,
             baseline_n: 0,
