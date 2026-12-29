@@ -539,6 +539,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A cold day whose events were all erased no longer fails after a backup is put back** (#1227). S3 keeps the names of the files that a rewrite deleted, so the day is found empty instead of lost.
 - **A backup that crashes no longer stops the next ones until a restart** (#1227). It is a failed backup like another: in the history, tried again within the hour, and emailed to the admins.
 - **Moving past events to another environment leaves the days that are on S3 only as they are** (#1227). When such a day had events that came late, the move deleted its daily tables, and nothing could make them again.
+- **An import refuses a line whose time is more than an hour in the future** (D-309, #1227). It was counted as accepted and stored as something that happened today. The answer names the line and the reason.
 
 ### Security
 - **Ask's SQL without person-level detail checks every part of a query** (D-292): people and sessions can only be counted, functions give numbers or times, and a `FILTER` that keeps 1 to 4 people leaves its row out. An error no longer quotes the value of a row.

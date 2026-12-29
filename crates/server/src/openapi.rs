@@ -229,7 +229,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/import",
         "write",
-        "Import past events (JSON lines; a row of an export is one). `timestamp` is RFC 3339: an event without one that can be read is refused. Sending a line again is safe: an event without a `uuid` gets one from its content, so it is stored once. The same line twice in a request is two events; `repeat` (a number) says how many times the requests before had it. Lines about an erased person are refused.",
+        "Import past events (JSON lines; a row of an export is one). `timestamp` is RFC 3339: an event without one that can be read, or more than an hour in the future, is refused. Sending a line again is safe: an event without a `uuid` gets one from its content, so it is stored once. The same line twice in a request is two events; `repeat` (a number) says how many times the requests before had it. Lines about an erased person are refused.",
     ),
     (
         "GET",

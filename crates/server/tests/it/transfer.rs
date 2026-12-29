@@ -136,6 +136,43 @@ async fn a_line_without_a_time_that_can_be_read_is_refused() {
     assert_eq!(count(&h, "default").await, 2);
 }
 
+/// A time in the future is refused too, with its reason: kept, it would be
+/// something that happened today. A clock may be a little ahead.
+#[tokio::test]
+async fn a_line_from_the_future_is_refused() {
+    let h = harness();
+    let hours = |n: i64| chrono::Utc::now() + chrono::Duration::hours(n);
+    let person = |id: &str, field: &str, at: chrono::DateTime<chrono::Utc>| {
+        let mut line = serde_json::json!({ "type": "person", "id": id });
+        line[field] = at.to_rfc3339().into();
+        line
+    };
+    let lines = [
+        saved("u1", hours(24)),
+        person("u2", "created_at", hours(24 * 365)),
+        person("u3", "last_seen_at", hours(24)),
+        saved("u4", hours(0) + chrono::Duration::minutes(30)),
+    ];
+    let body: Vec<String> = lines.iter().map(ToString::to_string).collect();
+    let (status, v) = import(&h, "default", body.join("\n")).await;
+    assert_eq!(status, StatusCode::OK);
+    let refused = v["rejected"].as_array().unwrap();
+    let numbers: Vec<_> = refused.iter().map(|r| r["line"].as_i64()).collect();
+    assert_eq!(numbers, [Some(1), Some(2), Some(3)], "{v}");
+    assert!(
+        refused
+            .iter()
+            .all(|r| r["reason"].as_str().unwrap().contains("future")),
+        "{v}"
+    );
+    assert_eq!(
+        (&v["accepted_events"], &v["persons"]),
+        (&1.into(), &0.into())
+    );
+    assert_eq!(count(&h, "default").await, 1);
+    assert!(h.state.meta.person("default", "u2").unwrap().is_none());
+}
+
 /// A day exported from one server and imported on another keeps its pages,
 /// its people and its properties.
 #[tokio::test]
