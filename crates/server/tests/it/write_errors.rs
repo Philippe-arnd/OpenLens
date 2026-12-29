@@ -89,5 +89,5 @@ async fn the_feedback_themes_and_the_github_token_report_a_failed_write() {
     let (status, page) = post_form_body(&h, "/p/default/feedback/themes", &owner, "on=on").await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert!(page.contains("Not saved"));
-    assert!(openlens_engine::commands::Host::set_github_token(&h.state, "ghp_test_1").is_err());
+    assert!(openlens_engine::commands::Host::set_github_token(&*h.state, "ghp_test_1").is_err());
 }
