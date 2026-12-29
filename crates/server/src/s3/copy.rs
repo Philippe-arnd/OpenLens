@@ -184,6 +184,9 @@ fn copy_day(
         .replace('\\', "/");
     let mut sent = 0;
     if have != want {
+        // A table has the same name whoever made it: what a deleted project
+        // left goes before or after, not meanwhile (`cold::leftovers`).
+        let _turn = stamp.then(crate::cold::turn);
         if !stamp {
             let mut names = sent_names(dir);
             names.extend(files.iter().map(|f| name_of(f)));

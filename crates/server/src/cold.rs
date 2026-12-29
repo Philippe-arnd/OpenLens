@@ -19,8 +19,9 @@ use crate::s3::{self, Config, MARK, SENT};
 
 mod back;
 mod bucket;
+pub(crate) mod leftovers;
 mod turns;
-pub(crate) use back::{project_bytes, restore_project};
+pub(crate) use back::{cold_size, restore_all, restore_project};
 use bucket::objects;
 use turns::locked;
 pub(crate) use turns::{Turn, turn};
@@ -951,4 +952,4 @@ pub(crate) fn expire(cfg: &Config, root: &Path, today: NaiveDate) -> Result<usiz
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

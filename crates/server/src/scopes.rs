@@ -123,6 +123,8 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
         "/api/users",
         "/api/tokens",
         "/api/capacity",
+        // What the S3 destination holds (#1227).
+        "/api/storage",
         // The instance status page's settings (#803).
         "/api/status-page",
     ]

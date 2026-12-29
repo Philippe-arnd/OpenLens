@@ -419,6 +419,13 @@ pub(super) enum Command {
         #[command(subcommand)]
         action: crate::status_page::StatusPageCmd,
     },
+    /// The S3 destination (#1227, admin token): what it holds that no
+    /// project reads and its deletion, and the way back to the disk for the
+    /// days that are there only.
+    Storage {
+        #[command(subcommand)]
+        action: crate::storage::StorageCmd,
+    },
     /// Is the app up? (`up`, `down`, `maintenance`, `unknown`, `off`, with
     /// open incidents and maintenance windows.) Exits non-zero when down:
     /// handy right after a deploy.

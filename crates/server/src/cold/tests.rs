@@ -3,7 +3,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::*;
 
-mod store;
+mod on_request;
+pub(crate) mod store;
 use store::{During, Store, cfg, fake_store, fake_store_with};
 
 fn event(day: NaiveDate, who: &str, n: u32) -> openlens_event::Event {
@@ -344,6 +345,10 @@ impl Tier {
         put_rollup(self.root(), self.old);
         self.sync().unwrap();
         assert_eq!(self.offload(), 1);
+    }
+    /// The cold days of `p` and their bytes.
+    fn size(&self) -> (usize, u64) {
+        cold_size(&self.cfg, self.root(), &self.meta, Some("p")).unwrap()
     }
     fn rows(&self) -> usize {
         openlens_storage::count_rows(self.root(), "p").unwrap()
@@ -865,7 +870,7 @@ fn a_new_project_reads_nothing_of_a_deleted_one() {
     t.meta.create_project("p", None).unwrap();
     bucket::drop_foreign_markers(t.root(), &t.meta).unwrap();
     assert!(days().is_empty(), "nor a marker made again from S3");
-    assert_eq!(project_bytes(&t.cfg, t.root(), &t.meta, "p").unwrap(), 0);
+    assert_eq!(t.size(), (0, 0));
     assert_eq!(t.restore().unwrap(), 0);
     assert_eq!(on_s3(&t.store, t.old), left);
 

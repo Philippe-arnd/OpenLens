@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::s3::Config;
 
-pub(super) type Store = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
+pub(crate) type Store = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
 
 fn decode(s: &str) -> String {
     let b = s.as_bytes();
@@ -25,7 +25,7 @@ fn decode(s: &str) -> String {
 }
 
 /// What to run while a request waits for its answer.
-pub(super) type During = Arc<Mutex<Option<(&'static str, Box<dyn FnOnce() + Send>)>>>;
+pub(crate) type During = Arc<Mutex<Option<(&'static str, Box<dyn FnOnce() + Send>)>>>;
 
 /// Entries on one page of a listing, few enough for every test to turn pages.
 const PAGE: usize = 2;
@@ -52,13 +52,15 @@ fn page(items: &[(String, String)], query: &str) -> Vec<u8> {
 /// An S3 endpoint that keeps objects: PUT (whole or in parts), GET, DELETE
 /// and list-type=2. It refuses to store a key that contains the text of the
 /// object `__refuse__`, and to delete while there is an object `__keep__`.
-pub(super) fn fake_store() -> (String, Store) {
+/// The text of the object `__modified__` is when every object was last sent,
+/// instead of now.
+pub(crate) fn fake_store() -> (String, Store) {
     fake_store_with(During::default())
 }
 
 /// [`fake_store`] that runs what `during` holds before it answers the next
 /// request of that method for an object, or for a list when it is `"LIST"`.
-pub(super) fn fake_store_with(during: During) -> (String, Store) {
+pub(crate) fn fake_store_with(during: During) -> (String, Store) {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     let store: Store = Arc::default();
@@ -186,12 +188,16 @@ pub(super) fn fake_store_with(during: During) -> (String, Store) {
                         .find_map(|kv| kv.strip_prefix("prefix="))
                         .map(decode)
                         .unwrap_or_default();
+                    let at = store.get("__modified__").map_or_else(
+                        || chrono::Utc::now().to_rfc3339(),
+                        |at| String::from_utf8_lossy(at).into_owned(),
+                    );
                     let items: Vec<(String, String)> = store
                         .iter()
                         .filter(|(k, _)| k.starts_with(&prefix))
                         .map(|(k, v)| {
                             let x = format!(
-                                "<Contents><Key>{k}</Key><Size>{}</Size></Contents>",
+                                "<Contents><Key>{k}</Key><LastModified>{at}</LastModified><Size>{}</Size></Contents>",
                                 v.len()
                             );
                             (k.clone(), x)
@@ -216,7 +222,7 @@ pub(super) fn fake_store_with(during: During) -> (String, Store) {
     (url, store)
 }
 
-pub(super) fn cfg(url: String) -> Config {
+pub(crate) fn cfg(url: String) -> Config {
     Config {
         bucket: "lens".into(),
         region: "auto".into(),

@@ -907,6 +907,24 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "What the disk budget gives (D-088): recordings kept per project a day, with its floor (300), ceiling and reason; replay and event retention, fixed whatever the disk (D-015); the budget (80 % of the data volume minus other files, or `OPENLENS_DISK_BUDGET`), the volume, what OpenLens uses, and each project's bytes a day and share. `derived` is false when the floor applies because the volume or the disk could not be measured. OpenLens's own footprint (#990): `memory` (the process's resident memory `rss_bytes` and its peak `peak_bytes` from /proc/self/status, not the container's cgroup figure, and `started_at`; null where the system does not report it) and `history`, one row per UTC day for 90 days (`samples`, `rss_min_bytes`, `rss_mean_bytes`, `rss_max_bytes`, `data_bytes`, `restarts`).",
     ),
     (
+        "GET",
+        "/api/storage",
+        "admin",
+        "What the S3 destination holds, read from the bucket now (#1227): `cold_tier`, `cold_days` (days of events that are on S3 only), `leftovers` (per project id, the files that no project here reads: `objects`, `bytes`, `days`, `first_day`, `last_day`, and `reused` when a newer project here has the id), `running` (the action under way) and `error` (why the last one stopped before its end). 422 without a destination.",
+    ),
+    (
+        "DELETE",
+        "/api/storage/leftovers/{project}",
+        "admin",
+        "Delete what S3 holds under this project id that no project here reads, as listed by `GET /api/storage`. There is no undo. 202: it runs in the background.",
+    ),
+    (
+        "POST",
+        "/api/storage/bring-back",
+        "admin",
+        "Bring the days of events that are on S3 only back to the disk. 202 with `days` and `bytes`: it runs in the background. 422 while the cold tier is on, or without twice their size free on the disk.",
+    ),
+    (
         "PATCH",
         "/api/users/{id}",
         "admin",

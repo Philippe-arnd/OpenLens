@@ -624,17 +624,35 @@ pub(crate) fn list(cfg: &Config, prefix: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// `(key, size)` of the objects under `prefix` (below the configured
-/// prefix) (#326).
-pub(crate) fn list_sized(cfg: &Config, prefix: &str) -> Result<Vec<(String, u64)>, String> {
+/// One object of a listing.
+pub(crate) struct Object {
+    /// Its key, below the configured prefix.
+    pub key: String,
+    /// Its bytes.
+    pub size: u64,
+    /// When it was last sent, if S3 says so.
+    pub modified: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// The objects under `prefix` (below the configured prefix).
+pub(crate) fn list_objects(cfg: &Config, prefix: &str) -> Result<Vec<Object>, String> {
     let mut out = Vec::new();
     pages(cfg, prefix, false, |text| {
         out.extend(text.split("<Contents>").skip(1).filter_map(|c| {
-            let size = tag(c, "Size")?.parse().ok()?;
-            Some((below(cfg, &tag(c, "Key")?), size))
+            Some(Object {
+                key: below(cfg, &tag(c, "Key")?),
+                size: tag(c, "Size")?.parse().ok()?,
+                modified: tag(c, "LastModified").and_then(|at| at.parse().ok()),
+            })
         }));
     })?;
     Ok(out)
+}
+
+/// `(key, size)` of [`list_objects`] (#326).
+pub(crate) fn list_sized(cfg: &Config, prefix: &str) -> Result<Vec<(String, u64)>, String> {
+    let all = list_objects(cfg, prefix)?.into_iter();
+    Ok(all.map(|o| (o.key, o.size)).collect())
 }
 
 /// The immediate "sub-directories" under `prefix` (a `/`-delimited

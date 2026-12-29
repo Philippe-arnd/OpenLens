@@ -3,7 +3,7 @@
 //! sealed), its test and status, the backup plan, its history, *Back up
 //! now* and the latest copy as a download. Admins only.
 
-use axum::extract::{Form, State};
+use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::commands::{Caller, Command};
@@ -124,15 +124,53 @@ async fn view(
         )
         .await
         .map_err(|e| e.to_string()),
+        s3: {
+            let asked = crate::s3_asked::asked(state);
+            openlens_ui::S3Holdings {
+                running: asked.running,
+                error: asked.error,
+                ..Default::default()
+            }
+        },
         notice,
         error,
         failed: None,
     }
 }
 
+#[derive(Deserialize)]
+pub(crate) struct PageQuery {
+    /// Given: the bucket is read too (#1227).
+    #[serde(default)]
+    look: Option<String>,
+    #[serde(default)]
+    confirm: Option<String>,
+    #[serde(default)]
+    item: Option<String>,
+}
+
 /// `GET /settings/storage`.
-pub(crate) async fn page(_: crate::access::Admin, State(state): State<AppState>) -> Response {
-    render(&state, None, None).await
+pub(crate) async fn page(
+    _: crate::access::Admin,
+    State(state): State<AppState>,
+    Query(q): Query<PageQuery>,
+) -> Response {
+    use openlens_engine::commands::storage::{Get, NoInput};
+    let mut v = view(&state, None, None).await;
+    if q.look.is_some() {
+        let read = Get::run(&state, &Caller::default(), NoInput {}).await;
+        v.s3.read = Some(read.map_err(|e| e.to_string()));
+        v.s3.pending = openlens_ui::Pending::parse(q.confirm.as_deref(), q.item.as_deref());
+    }
+    html_page(StatusCode::OK, openlens_ui::storage(&v))
+}
+
+/// The page after an action of [`crate::s3_asked`].
+pub(crate) async fn after(state: &AppState, done: Result<String, String>) -> Response {
+    match done {
+        Ok(notice) => render(state, Some(notice), None).await,
+        Err(why) => render(state, None, Some(why)).await,
+    }
 }
 
 #[derive(Deserialize)]
@@ -224,7 +262,7 @@ fn strands_cold_days(state: &AppState, f: &S3Form) -> Option<String> {
     };
     (days > 0).then(|| {
         format!(
-            "{days} days of events are on S3 only: this destination is the way back to them. Turn the cold tier off, then export the data of one person in each project: that brings the project's days back to this server."
+            "{days} days of events are on S3 only: this destination is the way back to them. Turn the cold tier off, then use *Bring them back* on this page."
         )
     })
 }

@@ -84,6 +84,7 @@ mod rollup_write;
 mod rounds;
 mod routes_api;
 mod s3;
+mod s3_asked;
 mod scopes;
 mod sdk_bundles;
 pub mod secrets;
@@ -229,6 +230,7 @@ pub fn router(state: AppState) -> Router {
         .merge(alert_rules_page::routes())
         .merge(learnings::routes())
         .merge(capacity::routes())
+        .merge(s3_asked::routes())
         .merge(portfolio::routes())
         .merge(setup::routes())
         .merge(approvals::routes())

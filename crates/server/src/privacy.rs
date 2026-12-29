@@ -349,14 +349,8 @@ fn bring_back(state: &AppState, project: &str) -> Result<Option<crate::cold::Tur
         return Ok(None);
     };
     let restore = || -> Result<crate::cold::Turn, String> {
-        // Room for the cold days twice over, or nothing is fetched
-        // (review of v0.3.0): an export must not fill the disk.
-        let need = crate::cold::project_bytes(&cfg, root, &state.meta, project)?;
-        if let Some((free, _)) = (state.disk_space)(root)
-            && free < need.saturating_mul(2)
-        {
-            return Err(format!("{need} bytes on S3 do not fit on this disk"));
-        }
+        let (_, need) = crate::cold::cold_size(&cfg, root, &state.meta, Some(project))?;
+        crate::s3_asked::room(state, need)?;
         let (_, turn) = crate::cold::restore_project(&cfg, root, &state.meta, project)?;
         Ok(turn)
     };

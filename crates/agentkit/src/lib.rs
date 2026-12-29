@@ -26,6 +26,7 @@ mod mcp_reading;
 mod mcp_schema;
 mod mcp_status_page;
 mod mcp_steps;
+mod mcp_storage;
 mod mcp_tokens;
 mod verify;
 
