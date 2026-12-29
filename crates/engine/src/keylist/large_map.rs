@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Duration, Utc};
 use openlens_event::Event;
-use openlens_featuremap::{FeatureMap, MAX_FEATURES};
+use openlens_featuremap::{FeatureMap, MAX_FEATURES, MAX_ROLES};
 use openlens_query::QueryEngine;
 use serde_json::{Value, json};
 
@@ -32,6 +32,15 @@ fn required(i: usize) -> String {
 /// key, a success event, an area, the feature before it and a target, and
 /// as many declared events and required properties as a map holds.
 fn map(n: usize) -> FeatureMap {
+    parsed(&features(n))
+}
+
+fn parsed(yaml: &str) -> FeatureMap {
+    let parsed = openlens_featuremap::parse(yaml);
+    parsed.map.unwrap_or_else(|| panic!("{:?}", parsed.issues))
+}
+
+fn features(n: usize) -> String {
     let mut yaml = String::from("features:\n");
     for i in 0..n {
         yaml.push_str(&format!(
@@ -51,8 +60,7 @@ fn map(n: usize) -> FeatureMap {
             ));
         }
     }
-    let parsed = openlens_featuremap::parse(&yaml);
-    parsed.map.unwrap_or_else(|| panic!("{:?}", parsed.issues))
+    yaml
 }
 
 /// Ann uses the two first features and completes the first, three days ago
@@ -199,4 +207,69 @@ async fn the_largest_map_says_of_two_features_what_a_small_one_says() {
     assert_eq!(large["ai"][0]["rates"]["success"]["count"], 1);
     let below: Vec<&Value> = large["below"].as_array().unwrap().iter().collect();
     assert_eq!(below.len(), 2, "{below:?}");
+}
+
+/// The board reads every declared feature and role in use, however many
+/// others the app sends: a list is cut where it is shown.
+#[tokio::test]
+async fn every_declared_feature_and_role_in_use_is_on_the_board() {
+    let mut yaml = String::from("roles:\n");
+    for i in 0..MAX_ROLES {
+        yaml.push_str(&format!("  - key: role-{i:02}\n    match: [raw-{i:02}]\n"));
+    }
+    yaml.push_str(&features(MAX_FEATURES));
+    let m = parsed(&yaml);
+    let used = |user: String, feature: String, role: String| {
+        let mut e = event(&user, &user, "$pageview");
+        e.uuid = format!("{user}-{feature}");
+        e.feature = Some(feature);
+        e.role = Some(role);
+        e
+    };
+    // One person for each feature of the map, ten for each of its roles.
+    let mut all: Vec<Event> = (0..MAX_FEATURES)
+        .map(|i| {
+            let role = format!("raw-{:02}", i % MAX_ROLES);
+            used(format!("user-{i}"), key(i), role)
+        })
+        .collect();
+    let of_a_role = (MAX_FEATURES / MAX_ROLES) as i64;
+    // Two for each of many features it does not have, and more than ten for
+    // each of many role values that match none.
+    for i in 0..6 * MAX_FEATURES {
+        let (feature, role) = (i % (3 * MAX_FEATURES), i % (5 * MAX_ROLES));
+        all.push(used(
+            format!("other-{i}"),
+            format!("unknown-{feature}"),
+            format!("unknown-{role}"),
+        ));
+    }
+    let (_dir, q) = engine(&all, openlens_query::Limits::default().max_rows);
+    let f = Filters::default();
+
+    let board = Box::pin(crate::board(&q, "p", &f, Some((&m, 1))))
+        .await
+        .unwrap();
+    let declared: Vec<_> = board.features.iter().filter(|x| x.declared).collect();
+    assert_eq!(declared.len(), MAX_FEATURES);
+    for x in declared {
+        assert_eq!((x.uses, x.users), (1, 1), "{}", x.key);
+    }
+    // The most used come first, declared or not.
+    assert!(!board.features[0].declared);
+    assert!(board.features.is_sorted_by(|x, y| x.users >= y.users));
+
+    let bar = crate::filter_options(&q, "p", &f, Some(&m)).await.unwrap();
+    let matrix = crate::role_matrix(&q, "p", &m, None, &f).await.unwrap();
+    for (what, roles) in [
+        ("board", &board.roles),
+        ("filter bar", &bar.roles),
+        ("feature map", &matrix.roles),
+    ] {
+        assert_eq!(roles.len(), MAX_ROLES, "{what}");
+        assert!(roles.iter().all(|r| r.users == of_a_role), "{what}");
+    }
+    // The values of no role are named after them.
+    assert!(board.role_gaps.iter().all(|(_, n)| *n > of_a_role));
+    assert!(!matrix.gaps.is_empty());
 }

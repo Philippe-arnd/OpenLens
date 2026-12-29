@@ -273,6 +273,10 @@ async fn run_tool(
                             x.key, x.uses, x.users, x.completed_users
                         ));
                     }
+                    if b.features.len() > MAX_ROWS {
+                        let more = b.features.len() - MAX_ROWS;
+                        t.push_str(&format!("\n({more} more features not shown)"));
+                    }
                     (t, Some(("Focus board".into(), base)))
                 }
                 Err(e) => (failed(&e), None),

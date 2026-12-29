@@ -22,7 +22,7 @@ pub struct FeaturePaths {
 /// Users per role and per role × feature, last 30 days, every role.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct RoleMatrix {
-    /// Users per canonical role, most first (12 at most).
+    /// Users per canonical role, most first.
     pub roles: Vec<RoleUsers>,
     /// (role, feature, users).
     pub cells: Vec<(String, String, i64)>,
@@ -151,10 +151,7 @@ pub async fn role_matrix(
         now,
     };
     let rows = people.rows(&any_role, 30)?;
-    let roles_sql = format!(
-        "SELECT role, count(DISTINCT distinct_id) AS users FROM {rows} WHERE {USER} \
-         GROUP BY role ORDER BY users DESC LIMIT 12"
-    );
+    let roles_sql = crate::board::roles_sql(&format!("{rows} WHERE {USER}"));
     let cells_sql = format!(
         "SELECT role, feature, count(DISTINCT distinct_id) AS users FROM {rows} \
          WHERE role IS NOT NULL AND feature IS NOT NULL AND {USER} GROUP BY role, feature"
