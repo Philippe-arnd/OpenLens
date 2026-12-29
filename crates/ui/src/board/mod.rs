@@ -176,6 +176,7 @@ fn block_name(block: BoardBlock) -> &'static str {
         BoardBlock::Churn => "churn rate",
         BoardBlock::FlagCohorts => "sessions with each flag",
         BoardBlock::AgentVisitors => "sessions by agents",
+        BoardBlock::Detail => "what is computed on demand",
     }
 }
 

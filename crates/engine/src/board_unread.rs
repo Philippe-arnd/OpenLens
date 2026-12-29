@@ -38,6 +38,8 @@ pub enum BoardBlock {
     FlagCohorts,
     /// [`Board::agent_visitors`].
     AgentVisitors,
+    /// [`Detail`]: every part computed on demand (D-276).
+    Detail,
 }
 
 impl BoardBlock {
@@ -56,6 +58,7 @@ impl BoardBlock {
             Self::Churn => "churn",
             Self::FlagCohorts => "flag_cohorts",
             Self::AgentVisitors => "agent_visitors",
+            Self::Detail => "detail",
         }
     }
 }
@@ -123,17 +126,8 @@ impl Unread {
         if matches!(err, EngineError::InvalidFilter(_)) {
             return Err(err);
         }
-        let reason = match &err {
-            EngineError::Query(QueryError::Timeout(_)) => UnreadReason::TimeLimit,
-            EngineError::Query(QueryError::TooBig) => UnreadReason::Memory,
-            _ => UnreadReason::Error,
-        };
         if !self.0.iter().any(|u| u.block == block) {
-            self.0.push(UnreadBlock {
-                block,
-                reason,
-                error: err.to_string(),
-            });
+            self.0.push(UnreadBlock::of(block, &err));
         }
         Ok(None)
     }
@@ -141,6 +135,22 @@ impl Unread {
     /// The blocks that failed, for [`Board::unread`].
     pub(crate) fn blocks(self) -> Vec<UnreadBlock> {
         self.0
+    }
+}
+
+impl UnreadBlock {
+    /// `block`, which `err` kept from being read.
+    fn of(block: BoardBlock, err: &EngineError) -> Self {
+        let reason = match err {
+            EngineError::Query(QueryError::Timeout(_)) => UnreadReason::TimeLimit,
+            EngineError::Query(QueryError::TooBig) => UnreadReason::Memory,
+            _ => UnreadReason::Error,
+        };
+        Self {
+            block,
+            reason,
+            error: err.to_string(),
+        }
     }
 }
 
@@ -170,6 +180,18 @@ impl Board {
 }
 
 impl FullBoard {
+    /// The board `home` alone, when `err` kept its parts on demand from
+    /// being computed: they are named as a block that could not be read, so
+    /// nothing is decided from it either.
+    #[must_use]
+    pub fn without_parts(mut home: Board, err: &EngineError) -> Self {
+        home.unread.push(UnreadBlock::of(BoardBlock::Detail, err));
+        Self {
+            home,
+            detail: Detail::default(),
+        }
+    }
+
     /// As JSON, without the keys of the blocks that could not be read:
     /// `unread` names them, and none is given as empty.
     #[must_use]
@@ -181,6 +203,12 @@ impl FullBoard {
                 if u.block == BoardBlock::Vitals {
                     // It explains the vitals.
                     keys.remove("vitals_why");
+                }
+                // Several keys, and not one of that name.
+                if u.block == BoardBlock::Detail
+                    && let Ok(Value::Object(parts)) = serde_json::to_value(&self.detail)
+                {
+                    keys.retain(|key, _| !parts.contains_key(key));
                 }
             }
         }
@@ -264,5 +292,31 @@ mod tests {
             ])
         );
         assert!(json["users"].is_object());
+    }
+
+    /// The parts on demand are missing together: none of their keys is
+    /// there, and those of the home page are (D-276).
+    #[test]
+    fn the_json_of_a_board_without_its_parts_names_them_and_keeps_the_rest() {
+        let keys = |v: Value| -> Vec<String> { v.as_object().unwrap().keys().cloned().collect() };
+        let parts = keys(serde_json::to_value(Detail::default()).unwrap());
+        let home = keys(serde_json::to_value(Board::default()).unwrap());
+        assert!(parts.len() > 5 && home.len() > 5);
+
+        let slow = QueryError::Timeout(std::time::Duration::from_secs(120));
+        let b = FullBoard::without_parts(Board::default(), &slow.into());
+        let json = b.json();
+        for key in &parts {
+            assert!(json.get(key).is_none(), "{key} looks read, and empty");
+        }
+        for key in &home {
+            assert!(json.get(key).is_some(), "{key} was read");
+        }
+        assert!(json["users"].get("resurrected").is_none());
+        assert_eq!(
+            json["unread"],
+            serde_json::json!([{ "block": "detail", "reason": "time_limit" }])
+        );
+        assert!(b.all_read().is_err(), "nothing is decided from it");
     }
 }
