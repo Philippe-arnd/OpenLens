@@ -156,6 +156,10 @@ fn tools() -> Vec<Tool> {
     ]
 }
 
+/// How the `sql` tool counts people as the other tools do, when some are
+/// measured anonymously (D-322).
+const SQL_PER_DAY: &str = "In `sql`, a user measured anonymously has another user_key every UTC day: count(DISTINCT user_key) over several days counts them once a day. Count per `date` and give the average of the days, as people a day.";
+
 /// The project brief (about 1.5k tokens), rebuilt daily and when the map
 /// changes: it sits in the cached prefix.
 async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
@@ -182,7 +186,7 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
             words(b.sessions.bounce_rate), words(b.sessions.error_rate)
         ));
         if let Some(p) = &b.population {
-            s.push_str(&format!("{}\n", p.note));
+            s.push_str(&format!("{}\n{SQL_PER_DAY}\n", p.note));
         }
         if !b.detail.releases.is_empty() {
             s.push_str("releases (newest first): release\tusers\tsessions\terror rate\tbounce\n");
