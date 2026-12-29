@@ -237,6 +237,49 @@ test("the chunks handed over leave room for the events, and the others wait", as
   assert.deepEqual(all.map((e) => (e.data as { n: number }).n).sort(), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
+test("a chunk that is lost is followed by a new picture, once the server is back", async () => {
+  const pictures = (p: ReturnType<typeof page>, from = 0) => p.sent.slice(from).filter((c) => types(c)?.includes(2)).length;
+  // Lost for want of room: the oldest goes, and it is the picture.
+  let p = page();
+  p.server.status = "down";
+  for (let i = 0; i < 5; i++) {
+    p.happens(i, 300_000);
+    await p.tick();
+  }
+  p.server.status = 200;
+  let from = p.sent.length;
+  for (let i = 0; i < 4; i++) await p.tick();
+  assert.equal(pictures(p, from), 1, "one, not one a chunk");
+  // Lost for want of tries.
+  p = page();
+  p.server.status = "down";
+  for (let i = 0; i < 10; i++) await p.tick();
+  p.server.status = 200;
+  from = p.sent.length;
+  p.happens();
+  for (let i = 0; i < 4; i++) await p.tick();
+  assert.equal(pictures(p, from), 1);
+  // Not while the server refuses: the picture could be what is too large.
+  p = page();
+  p.server.status = "down";
+  for (let i = 0; i < 10; i++) await p.tick();
+  p.server.status = 413;
+  from = p.sent.length;
+  for (let i = 0; i < 4; i++) {
+    p.happens();
+    await p.tick();
+  }
+  assert.equal(pictures(p, from), 0);
+  // Nothing lost: no other picture.
+  p = page();
+  p.server.status = "down";
+  await p.tick();
+  p.server.status = 200;
+  from = p.sent.length;
+  for (let i = 0; i < 4; i++) await p.tick();
+  assert.equal(pictures(p, from), 1, "the first picture, sent again");
+});
+
 test("without consent nothing is recorded or sent; given again, it starts from a fresh picture", async () => {
   const p = page();
   p.server.status = "down";

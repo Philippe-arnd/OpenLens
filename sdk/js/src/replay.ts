@@ -128,11 +128,17 @@ export function start(b: Bridge, rr: Recorder = record): void {
 
   // Chunks to send again, with the tries each has left.
   let unsent: { body: string; left: number }[] = [];
+  // Is a chunk lost? What follows it cannot be drawn without a new picture.
+  let lost = false;
   const hold = (body: string, left: number) => {
-    if (!left || !b.allowed()) return;
-    unsent.push({ body, left: left - 1 });
+    if (!b.allowed()) return;
+    if (left) unsent.push({ body, left: left - 1 });
+    else lost = true;
     let n = unsent.reduce((sum, x) => sum + x.body.length, 0);
-    while (unsent.length > 1 && n > UNSENT_CHARS) n -= unsent.shift()?.body.length ?? 0;
+    while (unsent.length > 1 && n > UNSENT_CHARS) {
+      n -= unsent.shift()?.body.length ?? 0;
+      lost = true;
+    }
   };
 
   /** Send a chunk; `left` tries remain if the server cannot take it now. */
@@ -143,7 +149,14 @@ export function start(b: Bridge, rr: Recorder = record): void {
       post(url, { method: "POST", body: payload, keepalive, headers: { "content-type": "text/plain" } }).then(
         // The same answers as the events' queue: a chunk that is refused
         // (too large, not valid) would be refused again.
-        (r) => (r.status >= 500 || r.status === 429 ? hold(body, left) : then?.()),
+        (r) => {
+          if (r.status >= 500 || r.status === 429) return hold(body, left);
+          if (lost && r.status < 400) {
+            lost = false;
+            if (stop) rr.takeFullSnapshot(true);
+          }
+          then?.();
+        },
         () => hold(body, left),
       );
     if (!unloading && typeof CompressionStream !== "undefined") {
