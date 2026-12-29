@@ -780,6 +780,11 @@ fn float(row: &Map<String, Value>, k: &str) -> f64 {
 fn text(row: &Map<String, Value>, k: &str) -> Option<String> {
     row.get(k).and_then(Value::as_str).map(str::to_owned)
 }
+/// `s`, the body of a JSON string cut out of `properties`, with its escapes
+/// undone; as it is when it is not one.
+fn unescaped(s: String) -> String {
+    serde_json::from_str(&format!("\"{s}\"")).unwrap_or(s)
+}
 
 use vitals::rating;
 
