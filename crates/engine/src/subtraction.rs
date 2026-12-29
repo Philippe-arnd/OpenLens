@@ -32,6 +32,7 @@ use serde::Serialize;
 use crate::analysed::Noted;
 use crate::candidates::Candidate;
 use crate::commands::Host;
+use crate::deploys::Status;
 use crate::maphealth::{FeatureHealth, MapHealth};
 use crate::{Filters, Result, int, text};
 
@@ -327,7 +328,7 @@ fn effort_unknown(r: &Releases, env: &str) -> Option<String> {
     }
     if r.deployed == 0 {
         return Some(format!(
-            "no release of `{env}` was recorded in {EFFORT_DAYS} days: record each deploy with `openlens-cli release` or the deploy hook"
+            "no release of `{env}` was recorded in {EFFORT_DAYS} days as deployed: record each deploy with `openlens-cli release` or the deploy hook"
         ));
     }
     if r.matched.is_empty() {
@@ -562,7 +563,9 @@ pub fn added(
 }
 
 /// The releases of `env` deployed in the last [`EFFORT_DAYS`] days, as
-/// matched to features (metadata only, no query).
+/// matched to features (metadata only, no query). One whose deploy failed
+/// or has only started is not out: the next one has its changes, and would
+/// count them again.
 fn releases<H: Host>(host: &H, project: &str, env: &str, now: DateTime<Utc>) -> Releases {
     let meta = host.meta();
     let since = now.timestamp() - EFFORT_DAYS * 86_400;
@@ -574,7 +577,7 @@ fn releases<H: Host>(host: &H, project: &str, env: &str, now: DateTime<Utc>) -> 
         };
     };
     for d in deploys {
-        if d.environment != env {
+        if d.environment != env || Status::parse(&d.status) != Some(Status::Succeeded) {
             continue;
         }
         if let Some(r) = d.release.filter(|r| !names.contains(r)) {
