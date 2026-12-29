@@ -382,6 +382,24 @@ test("a page that starts costs the other tabs nothing of what they did not send"
   b.sdk.shutdown();
 });
 
+test("another tab that goes back to the detailed mode goes on with the same recording", async () => {
+  const a = await open({ kept: from0191() });
+  a.sdk.init(DETAILED);
+  const b = await open({ kept: a.kept });
+  b.sdk.init(DETAILED);
+  await b.events();
+  a.sdk.setMode("anonymous");
+  await settled();
+  assert.deepEqual(Object.keys(b.kept), ["theme"]);
+  b.sdk.setMode("detailed");
+  assert.equal(JSON.parse(b.kept[KEY]!).sid, "s-1");
+  // From 0, its chunks would take the place of the first ones.
+  assert.equal(b.kept["openlens_rseq_s-1"], "4");
+  assert.equal(b.kept[`${KEY}_survey_nps`], "1");
+  a.sdk.shutdown();
+  b.sdk.shutdown();
+});
+
 test("a tab stopped by a no waits for a yes, not for a page that starts", async () => {
   for (const config of [ANONYMOUS, DETAILED]) {
     const a = await open();
