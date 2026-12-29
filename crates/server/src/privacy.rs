@@ -291,6 +291,8 @@ async fn forget_person(
     who: &str,
     reason: Reason,
 ) -> Result<(usize, usize, usize), (StatusCode, String)> {
+    // As the id of an event is.
+    let who = who.trim();
     // No event has such an id, or many people's events have it: those a
     // server sends about nobody.
     if who.is_empty()
@@ -379,7 +381,7 @@ pub(crate) async fn forget(
     Path((project, who)): Path<(String, String)>,
     Form(f): Form<ConfirmForm>,
 ) -> Response {
-    if f.confirm.trim() != who {
+    if f.confirm.trim() != who.trim() {
         return html_page(
             StatusCode::BAD_REQUEST,
             openlens_ui::message(
