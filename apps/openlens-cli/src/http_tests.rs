@@ -101,6 +101,28 @@ fn sql_and_verify_encode_the_project_id() {
     }
 }
 
+/// A feature is asked by its whole name, whatever it holds.
+#[test]
+fn flows_send_the_feature_as_it_was_typed() {
+    let (c, seen) = scripted(vec![Some((200, "{}".to_owned()))]);
+    let line = [
+        "openlens-cli",
+        "--server",
+        c.server.as_str(),
+        "--token",
+        "t",
+        "flows",
+    ];
+    let line = line
+        .into_iter()
+        .chain(["--from", "R&D #1+é", "--to-success"]);
+    let cli = <super::Cli as clap::Parser>::try_parse_from(line).unwrap();
+    assert!(super::run(cli).unwrap());
+    let seen = seen.lock().unwrap();
+    let query = "?from=R%26D%20%231%2B%C3%A9&to=success ";
+    assert!(seen[0].contains(query), "{}", seen[0]);
+}
+
 /// `login-link` alone is the owner's link: a role or projects with no
 /// email would end in one, open to everything.
 #[test]
