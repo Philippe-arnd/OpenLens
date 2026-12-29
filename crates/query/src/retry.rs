@@ -1,11 +1,18 @@
-//! A query that lost a segment runs once more (#459), and so does one
-//! that ran out of the shared pool, when more of it can be had (D-071,
-//! D-267).
+//! A query that lost a file runs once more: a segment (#459), or a daily
+//! table made again meanwhile (D-271). So does one that ran out of the
+//! shared pool, when more of it can be had (D-071, D-267).
 //!
 //! Compaction, click trimming and erasure replace a day's files while
 //! queries run. A query that listed the day before the rewrite then opens a
 //! file that is gone, and failed with a storage error. The listing is not
 //! cached (#272), so the same query run again sees the new files.
+//!
+//! A daily table made again keeps its name. A query that listed it before
+//! reads the new file with the size and the footer of the old one, and
+//! fails with an error that does not say so. Any error counts then, once a
+//! table was written since the query started ([`replacing`]). No table is
+//! written while the query runs again: after a change of the feature map,
+//! hundreds are made one after the other, and it could lose another one.
 //!
 //! A board runs some forty queries, several at a time, in one memory pool
 //! (D-033, D-051). A step of a query gets an equal share of the pool, which
@@ -27,7 +34,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{Notify, RwLock, Semaphore};
 
 use crate::QueryError;
 
@@ -39,6 +46,22 @@ static IDLE: Notify = Notify::const_new();
 static RETRY: Semaphore = Semaphore::const_new(1);
 /// Longest wait for the other queries before running again anyway.
 const CALM: Duration = Duration::from_secs(10);
+
+/// Daily tables written so far ([`replacing`]).
+static WRITTEN: AtomicUsize = AtomicUsize::new(0);
+/// Held to write a daily table, and shared by the queries that run again
+/// because a file was replaced.
+static TABLES: RwLock<()> = RwLock::const_new(());
+
+/// Write a daily table with `write`, over the one that queries may be
+/// reading: those that fail for it run once more. Call it on a blocking
+/// thread, since it waits for the queries already running again.
+pub fn replacing<T>(write: impl FnOnce() -> T) -> T {
+    let _alone = TABLES.blocking_write();
+    let done = write();
+    WRITTEN.fetch_add(1, Ordering::SeqCst);
+    done
+}
 
 /// Counts a query as running while it lives.
 struct Running;
@@ -107,17 +130,19 @@ pub(crate) fn segment_gone(e: &QueryError) -> bool {
     }
 }
 
-/// Run `attempt`, and again if a segment was gone, or if it ran out of
-/// memory and can get more of it as `second` says: once for each reason.
-/// `attempt` is told whether to run alone.
+/// Run `attempt`, and again if a file was replaced meanwhile (D-271), or if
+/// it ran out of memory and can get more of it as `second` says: once for
+/// each reason. `attempt` is told whether to run alone.
 pub(crate) async fn once_more<T, F, Fut>(second: Second, mut attempt: F) -> Result<T, QueryError>
 where
     F: FnMut(bool) -> Fut,
     Fut: Future<Output = Result<T, QueryError>>,
 {
+    let written = WRITTEN.load(Ordering::SeqCst);
     let (mut replaced, mut starved, mut alone) = (false, false, false);
-    // Held until the end by a free-form query that ran out of memory.
-    let mut _turn = None;
+    // Held until the end: by a query that lost a file, so that no daily
+    // table is written, and by a free-form one that ran out of memory.
+    let (mut _no_table, mut _turn) = (None, None);
     loop {
         let (r, crowded) = {
             let _running = Running::start();
@@ -126,8 +151,14 @@ where
             (r, RUNNING.load(Ordering::SeqCst) > 1)
         };
         match r {
-            Err(e) if !replaced && segment_gone(&e) => {
-                tracing::debug!(%e, "a segment was replaced during the query; running it again");
+            Err(e @ (QueryError::Rejected(_) | QueryError::Storage(_))) if !replaced => {
+                // Taken once the table being written, if any, is there.
+                let no_table = TABLES.read().await;
+                if !segment_gone(&e) && WRITTEN.load(Ordering::SeqCst) == written {
+                    return Err(e);
+                }
+                tracing::debug!(%e, "a file was replaced during the query; running it again");
+                _no_table = Some(no_table);
                 replaced = true;
             }
             Err(QueryError::TooBig) if !starved && second.gets_more(crowded) => {
@@ -196,6 +227,25 @@ mod tests {
         assert!(r.is_err());
         assert_eq!(calls, 2);
         assert!(!segment_gone(&QueryError::TooBig));
+
+        // A daily table written meanwhile (D-271), whatever the error says.
+        let mut calls = 0;
+        let r = once_more(Second::AfterOthers, |_| {
+            calls += 1;
+            let first = calls == 1;
+            async move {
+                if first {
+                    let write = || replacing(|| ());
+                    tokio::task::spawn_blocking(write).await.unwrap();
+                    Err(QueryError::Rejected("Corrupt footer".into()))
+                } else {
+                    Ok(7)
+                }
+            }
+        })
+        .await;
+        assert_eq!(r.unwrap(), 7);
+        assert_eq!(calls, 2);
     }
 
     /// D-071: out of memory while another query ran, the query runs again

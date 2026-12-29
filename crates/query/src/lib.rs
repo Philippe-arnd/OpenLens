@@ -38,6 +38,7 @@ mod json;
 mod reads;
 pub use reads::{QueryReads, Reads};
 mod retry;
+pub use retry::replacing;
 mod rollup;
 pub use openlens_storage::DaySize;
 pub use openlens_storage::rollup::last_closed;
@@ -140,7 +141,8 @@ fn merged(
 /// DataFusion caches directory listings by default, with no expiry. A shared
 /// runtime would then never see the segments written after the first query
 /// (new events, compacted days), until a restart: the listing cache is off.
-/// Parquet footers stay cached: a segment file never changes once written.
+/// Parquet footers stay cached: a segment file never changes once written,
+/// and a daily table made again (D-271) has another date, which is checked.
 fn runtime_builder(memory: usize) -> RuntimeEnvBuilder {
     RuntimeEnvBuilder::new()
         .with_memory_pool(Arc::new(FairSpillPool::new(memory)))

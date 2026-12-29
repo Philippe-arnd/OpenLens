@@ -10,6 +10,7 @@ use openlens_storage::{FlushPolicy, Writer};
 
 mod person_day;
 mod reads;
+mod replaced;
 mod session_day;
 
 fn ev(project: &str, role: &str, days_ago: i64) -> Event {

@@ -619,11 +619,12 @@ const ROLLUPS_PER_PASS: usize = 7;
 /// for others, and a project's pass is over before the next one is due.
 const PASS_LIMIT: Duration = Duration::from_secs(300);
 
-/// Roll up the closed days lacking a rollup table (#322, #451), a few per
-/// pass, computing only the tables a day lacks, one by one (#1196, D-261).
-/// A table that fails is left to a later pass (`retries`) and stops nothing
-/// else; one whose events were erased meanwhile is done on the next pass.
-/// Returns the days that got their last table.
+/// Roll up closed days, a few tables per pass, one by one (#1196, D-261):
+/// the tables a day lacks (#322, #451), then those made with another feature
+/// map than the one in force (#1212, D-271). A table that fails is left to a
+/// later pass (`retries`) and stops nothing else; one whose events were
+/// erased meanwhile is done on the next pass. Returns the days that got
+/// their last table.
 async fn roll_up(
     state: &AppState,
     now: chrono::DateTime<chrono::Utc>,
@@ -642,25 +643,18 @@ async fn roll_up(
     let most = ROLLUPS_PER_PASS * rollup::tables().len();
     let mut complete = 0;
     for p in projects {
-        let days = match rollup::missing(&state.data_dir, &p.id, now) {
-            Ok(d) => d,
-            Err(err) => {
-                tracing::warn!(project = %p.id, %err, "rollups: cannot list days");
-                continue;
-            }
+        let Some(tables) = rollup_pass::to_do(state, &p.id, now).await else {
+            continue;
         };
-        let lacks = |day| rollup::lacking(&state.data_dir, &p.id, day);
-        let tables = days
-            .into_iter()
-            .flat_map(|day| lacks(day).into_iter().map(move |table| (day, table)))
-            .collect();
+        let whole = |day| rollup::lacking(&state.data_dir, &p.id, day).is_empty();
         let started = std::time::Instant::now();
         for (day, table) in retries.due(&p.id, tables).into_iter().take(most) {
             if started.elapsed() >= PASS_LIMIT {
                 break;
             }
+            let was_whole = whole(day);
             match rollup_pass::table(state, &p.id, day, table).await {
-                Outcome::Written => complete += usize::from(lacks(day).is_empty()),
+                Outcome::Written => complete += usize::from(!was_whole && whole(day)),
                 Outcome::Refused => {}
                 Outcome::Failed => retries.failed(&p.id, (day, table)),
                 Outcome::Stop => return complete,
