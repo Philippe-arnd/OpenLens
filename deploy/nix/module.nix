@@ -66,8 +66,8 @@ in
       environment = {
         OPENLENS_DATA_DIR = "/var/lib/openlens";
         OPENLENS_ADDR = cfg.address;
-        # As deploy/systemd/openlens.service: files that a query too big for
-        # its memory writes must not count in MemoryMax, as on a tmpfs.
+        # As deploy/systemd/openlens.service: the temporary files of the
+        # database must not count in MemoryMax, as on a tmpfs.
         TMPDIR = "/var/tmp";
       }
       // lib.optionalAttrs (cfg.publicUrl != null) { OPENLENS_PUBLIC_URL = cfg.publicUrl; };

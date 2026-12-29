@@ -17,10 +17,11 @@
 //! it for active time and the session digest (#961), never its text. Ids are restricted to a safe alphabet, so they can be
 //! used as path components, and every size is bounded.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{DateTime, Utc};
 use serde::de::{SeqAccess, Visitor};
@@ -321,15 +322,23 @@ pub fn append(
     Ok(packed.len() as u64)
 }
 
+/// Write `path` whole or not at all. Two writers of the same file (the two
+/// first chunks of a recording) each have a temporary file of their own: the
+/// last one to finish stays.
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let tmp = path.with_extension("tmp");
-    {
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let n = WRITES.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("{n}.tmp"));
+    let write = || -> std::io::Result<()> {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
-    }
-    fs::rename(tmp, path)?;
-    Ok(())
+        fs::rename(&tmp, path)
+    };
+    write().map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.into()
+    })
 }
 
 /// The most recently updated recordings of a project, newest first,
@@ -525,18 +534,19 @@ fn cache_active(path: &Path, limit: u64) -> Result<(u64, u64)> {
     Ok((secs, read))
 }
 
-/// Delete every recording of one person (#230), `ids` being theirs and the
-/// anonymous ones linked to it. Returns how many.
+/// Delete the recordings of `people` (#230), each with the moment
+/// (microseconds since the Unix epoch, UTC) before which theirs go, by when
+/// a recording started: `i64::MAX` for all of them (D-301). Returns how many.
 ///
 /// # Errors
 /// When the recordings cannot be listed, or one of them cannot be looked at
 /// or deleted: some of the person's may be left, so they are not erased.
 /// The others are deleted all the same.
-pub fn erase(root: &Path, project: &str, ids: &HashSet<String>) -> Result<usize> {
+pub fn erase(root: &Path, project: &str, people: &HashMap<String, i64>) -> Result<usize> {
     let mut erased = 0;
     let mut failed = None;
     for (session, path) in sessions(&project_dir(root, project)?)? {
-        match erase_one(&session, &path, ids) {
+        match erase_one(&session, &path, people) {
             Ok(true) => erased += 1,
             Ok(false) => {}
             Err(e) if gone(&e) => {}
@@ -548,14 +558,15 @@ pub fn erase(root: &Path, project: &str, ids: &HashSet<String>) -> Result<usize>
     failed.map_or(Ok(erased), Err)
 }
 
-/// Delete the recording at `path` if its owner is among `ids`.
-fn erase_one(session: &str, path: &Path, ids: &HashSet<String>) -> Result<bool> {
+/// Delete the recording at `path` if its owner is among `people` and it
+/// started before their moment.
+fn erase_one(session: &str, path: &Path, people: &HashMap<String, i64>) -> Result<bool> {
     let raw = match fs::read(path.join("info.json")) {
         Ok(raw) => raw,
         Err(e) if e.kind() == ErrorKind::NotFound => {
-            // Chunks without it are what a deletion that stopped half-way
-            // left: nothing says whose they are, and nobody can open them.
-            if !chunk_files(path)?.is_empty() {
+            // A file without it is what a deletion that stopped half-way
+            // left: nothing says whose it is, and nobody can open it.
+            if has_leftovers(path)? {
                 fs::remove_dir_all(path)?;
             }
             return Ok(false);
@@ -564,11 +575,39 @@ fn erase_one(session: &str, path: &Path, ids: &HashSet<String>) -> Result<bool> 
     };
     let info: Info =
         serde_json::from_slice(&raw).map_err(|_| Error::UnknownOwner(session.to_owned()))?;
-    let theirs = ids.contains(&info.distinct_id);
+    let theirs = people
+        .get(&info.distinct_id)
+        .is_some_and(|until| info.started.timestamp_micros() < *until);
     if theirs {
         fs::remove_dir_all(path)?;
     }
     Ok(theirs)
+}
+
+/// Whether the folder of a recording holds a finished file. A `.tmp` alone
+/// is the first file of a recording that is only starting.
+fn has_leftovers(dir: &Path) -> Result<bool> {
+    for entry in fs::read_dir(dir)? {
+        if entry?.path().extension().is_none_or(|x| x != "tmp") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// When the oldest event of a chunk happened (milliseconds since the Unix
+/// epoch), or `None` when none of them says.
+pub fn oldest(chunk: &str) -> Option<i64> {
+    let mut oldest: Option<i64> = None;
+    each_event(chunk.as_bytes(), |raw| {
+        if let Ok(Head {
+            timestamp: Some(t), ..
+        }) = serde_json::from_str::<Head>(raw)
+        {
+            oldest = Some(oldest.map_or(t, |o| o.min(t)));
+        }
+    });
+    oldest
 }
 
 /// Days a recording is kept after its last chunk. Fixed by design (D-015):

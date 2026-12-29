@@ -552,7 +552,7 @@ fn a_cached_session_is_read_back_and_goes_with_its_recording() {
     assert_eq!(derive::cached(root, "p", list, 1).1.len(), 1);
 
     // Erasing the person's recordings takes the cache along.
-    openlens_replay::erase(root, "p", &["ann".to_owned()].into()).unwrap();
+    openlens_replay::erase(root, "p", &[("ann".to_owned(), i64::MAX)].into()).unwrap();
     assert!(
         openlens_replay::read_derived(root, "p", "s1", derive::NAME)
             .unwrap()

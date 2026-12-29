@@ -2,8 +2,102 @@
 
 use super::*;
 
+/// What the name of every stored conversation starts with.
+const CONVERSATION: &str = "ask:";
+
 pub(super) fn history_key(user: &str) -> String {
-    format!("ask:{}", crate::short_hash(user))
+    format!("{CONVERSATION}{}", crate::short_hash(user))
+}
+
+/// Delete the conversations of `project` that name one of `ids`, people
+/// erased (D-303). Blocking.
+pub(crate) fn forget_people<'a>(
+    state: &AppState,
+    project: &str,
+    ids: impl Iterator<Item = &'a String>,
+) -> Result<(), String> {
+    let ids: Vec<Named> = ids.map(|id| Named::new(id)).collect();
+    let n = state
+        .meta
+        .delete_project_settings(project, CONVERSATION, |stored| {
+            // One that cannot be read is no conversation any more.
+            serde_json::from_str(stored).map_or(true, |v: Value| says(&v, &ids))
+        })
+        .map_err(|e| e.to_string())?;
+    if n > 0 {
+        tracing::info!(
+            project,
+            conversations = n,
+            "Ask: conversations that named someone erased are deleted"
+        );
+    }
+    Ok(())
+}
+
+/// [`forget_people`] for those erased while a turn was computed, since the
+/// data were at `generation`: it may name them.
+pub(super) fn forget_lately(
+    state: &AppState,
+    project: &str,
+    generation: u64,
+) -> Result<(), String> {
+    if !state.boards.erased_since(project, generation) {
+        return Ok(());
+    }
+    // Longer than a question takes.
+    let since = chrono::Utc::now() - chrono::Duration::hours(1);
+    let gone = state
+        .meta
+        .forgotten_since(project, since.timestamp())
+        .map_err(|e| e.to_string())?;
+    forget_people(state, project, gone.keys())
+}
+
+/// An id as a conversation may hold it, in lower case: as it is, and as an
+/// address of the dashboard has it.
+struct Named([String; 2]);
+
+impl Named {
+    fn new(id: &str) -> Self {
+        let in_address = id
+            .bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                    char::from(b.to_ascii_lowercase()).to_string()
+                } else {
+                    format!("%{b:02x}")
+                }
+            })
+            .collect();
+        Self([id.to_lowercase(), in_address])
+    }
+
+    /// Whether `text`, in lower case, has the id as a word of its own: `42`
+    /// is not in `1420`.
+    fn is_in(&self, text: &str) -> bool {
+        let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+        self.0.iter().filter(|id| !id.is_empty()).any(|id| {
+            text.char_indices().any(|(at, _)| {
+                text[at..]
+                    .strip_prefix(id.as_str())
+                    .is_some_and(|rest| !letter(rest.chars().next()))
+                    && !letter(text[..at].chars().next_back())
+            })
+        })
+    }
+}
+
+/// Whether a text of `v`, at any depth, names one of `ids`.
+fn says(v: &Value, ids: &[Named]) -> bool {
+    match v {
+        Value::String(s) => {
+            let s = s.to_lowercase();
+            ids.iter().any(|id| id.is_in(&s))
+        }
+        Value::Array(a) => a.iter().any(|v| says(v, ids)),
+        Value::Object(o) => o.values().any(|v| says(v, ids)),
+        _ => false,
+    }
 }
 
 /// The turns of the last 30 days in a stored conversation.
@@ -179,6 +273,42 @@ mod tests {
         });
         assert_eq!(usage(&state, "p"), Ok(1500));
         assert_eq!(history(&state, "p", "u").unwrap().len(), 25);
+    }
+
+    #[tokio::test]
+    async fn a_conversation_that_names_someone_erased_is_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path());
+        let keep = |user: &str, text: &str| {
+            change_history(&state, "p", user, |all| {
+                all.push(turn("Who left?".into()));
+                all.push(turn(text.into()));
+            })
+            .unwrap();
+        };
+        keep("said", "**Ana B** opened it twice.");
+        keep("address", "See /p/p/people/ana%20b.");
+        keep("other", "Johana Barr opened it.");
+        // Another project, where the same id is someone else.
+        change_history(&state, "q", "said", |all| all.push(turn("ana b".into()))).unwrap();
+        state
+            .meta
+            .set_project_setting("p", "ask_model", "ana b")
+            .unwrap();
+        forget_people(&state, "p", [&"ana b".to_owned()].into_iter()).unwrap();
+        let left = |project: &str, user: &str| history(&state, project, user).unwrap().len();
+        assert_eq!(
+            ["said", "address", "other"].map(|u| left("p", u)),
+            [0, 0, 2]
+        );
+        assert_eq!(left("q", "said"), 1);
+        assert!(
+            state
+                .meta
+                .project_setting("p", "ask_model")
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[tokio::test]

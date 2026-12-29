@@ -24,7 +24,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     (
         "POST",
         "/api/projects",
-        "admin",
+        "write",
         "Create a project; returns its key and snippet.",
     ),
     (
@@ -133,7 +133,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "DELETE",
         "/api/projects/{project}/people/{who}/forget",
         "admin",
-        "Erase a person everywhere.",
+        "Erase a person and the anonymous ids linked to them (events, recordings, profile, Ask conversations that name them), or finish an erasure that stopped. `reason`: `leave` (default: what the id sends later is dropped for ever) or `withdraw` (from detailed measurement: what the person does after this call is kept, D-301). Also open to an `erase` token of this project (D-300), which is only told `done`; an admin gets the counts too. 200: done, also for someone unknown or erased before. 429, 5xx or no answer: not known to be finished, send the same call again, after `Retry-After` when there is one. Another 4xx: the call is wrong.",
     ),
     (
         "GET",

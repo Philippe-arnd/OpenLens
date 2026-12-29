@@ -692,7 +692,13 @@ async fn a_project_that_cannot_be_written_stops_no_other_one() {
         };
         assert!(import("blocked").is_err(), "its events wait in the log");
         import(&project).unwrap();
-        let forgotten = crate::privacy::forget_blocking(&state, &project, "u1", vec![]);
+        let forgotten = crate::privacy::forget_blocking(
+            &state,
+            &project,
+            "u1",
+            vec![],
+            openlens_meta::FOR_EVER,
+        );
         assert_eq!(forgotten.unwrap().1, 2);
         assert!(crate::flush_now(&state).is_err());
     };

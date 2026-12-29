@@ -287,7 +287,10 @@ mod tests {
             let first = calls == 1;
             async move {
                 if first {
-                    let (root, ids) = (std::path::Path::new(""), ["bob".to_owned()].into());
+                    let (root, ids) = (
+                        std::path::Path::new(""),
+                        [("bob".to_owned(), i64::MAX)].into(),
+                    );
                     assert!(openlens_storage::erase(root, "not a project", &ids).is_err());
                     Err(QueryError::Rejected("Corrupt footer".into()))
                 } else {

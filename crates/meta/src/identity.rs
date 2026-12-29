@@ -52,11 +52,7 @@ const CHUNK: usize = 2_000;
 /// Record one `$identify`; true when it changed a table.
 fn record_one(tx: &Connection, project: &str, row: &Identified) -> Result<bool> {
     let (person, anon, first_seen, internal) = row;
-    let forgotten = |id: &str| -> Result<bool> {
-        Ok(tx
-            .prepare_cached("SELECT 1 FROM forgotten WHERE project = ?1 AND distinct_id = ?2")?
-            .exists(params![project, id])?)
-    };
+    let forgotten = |id: &str| forget::dropped_in(tx, project, id, *first_seen);
     // Erased people are not brought back by a late write.
     if forgotten(person)? {
         return Ok(false);
@@ -136,6 +132,11 @@ impl Meta {
             let tx = c.unchecked_transaction()?;
             let mut changed = false;
             for s in seen {
+                // The batch was checked before this transaction: an erasure
+                // may have come in between.
+                if forget::dropped_in(&tx, project, s.distinct_id, s.at.timestamp_micros())? {
+                    continue;
+                }
                 changed |= crate::projects::identify_in(&tx, project, s)?;
             }
             for row in rows {

@@ -164,6 +164,68 @@ async fn no_route_serves_someone_it_should_not() {
     assert!(leaks.is_empty(), "{leaks:#?}");
 }
 
+/// A token that only erases people (D-300) is refused by every route but
+/// one, its own project's.
+#[tokio::test]
+async fn a_token_that_erases_people_opens_no_other_route() {
+    let h = harness();
+    let its = ["default".to_owned()];
+    let owner = openlens_meta::OWNER;
+    let made = h
+        .state
+        .meta
+        .create_api_token("erase", Some(&its), "x", owner);
+    let bearer = format!("Bearer {}", made.unwrap().1);
+    const ITS: &str = "/api/projects/{project}/people/{who}/forget";
+    let (mut leaks, mut opened) = (Vec::new(), 0);
+    // `HEAD` is answered like the `GET` of a route.
+    let heads = ROUTES.iter().filter(|r| r.0 == "GET");
+    let heads = heads.map(|(_, path, access)| ("HEAD", *path, *access));
+    for (method, path, access) in ROUTES.iter().copied().chain(heads) {
+        let api = path.starts_with("/api/") || path == "/metrics" || path == "/mcp";
+        // Nobody is asked for a token there.
+        if access == Public && !api {
+            continue;
+        }
+        let call = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
+        let kind = if api {
+            "application/json"
+        } else {
+            "application/x-www-form-urlencoded"
+        };
+        let req = Request::builder()
+            .method(method)
+            .uri(sample(path))
+            .header("content-type", kind)
+            .header("accept", "application/json, text/event-stream")
+            .header("sec-fetch-site", "same-origin")
+            .header("authorization", &bearer)
+            // What the server itself says of a token it has checked.
+            .header("x-openlens-scope-projects", "default")
+            .body(Body::from(if path == "/mcp" { call } else { "" }))
+            .unwrap();
+        let r = router(h.state.clone()).oneshot(req).await.unwrap();
+        let to = r.headers().get("location").and_then(|v| v.to_str().ok());
+        let to = to.unwrap_or("").to_owned();
+        let status = r.status();
+        if method == "DELETE" && path == ITS {
+            assert_eq!(status, StatusCode::OK);
+            opened += 1;
+            continue;
+        }
+        let refused = if path.starts_with("/api/") || path == "/metrics" {
+            status == StatusCode::FORBIDDEN
+        } else {
+            status.is_client_error() || (status.is_redirection() && to.starts_with("/login"))
+        };
+        if !refused {
+            leaks.push(format!("{method} {path}: {status} {to}"));
+        }
+    }
+    assert!(leaks.is_empty(), "{leaks:#?}");
+    assert_eq!(opened, 1);
+}
+
 #[tokio::test]
 async fn read_only_roles_post_on_shared_routes_only() {
     // Comments, timeline notes and Ask are open to every role that sees

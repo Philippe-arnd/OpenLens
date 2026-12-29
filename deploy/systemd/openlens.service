@@ -24,8 +24,8 @@ StateDirectory=openlens
 StateDirectoryMode=0750
 Environment=OPENLENS_DATA_DIR=/var/lib/openlens
 Environment=OPENLENS_ADDR=127.0.0.1:8686
-# A query too big for its memory continues in files here. /tmp is often a
-# tmpfs, whose files count in MemoryMax.
+# The temporary files of the database go here. /tmp is often a tmpfs, whose
+# files count in MemoryMax.
 Environment=TMPDIR=/var/tmp
 EnvironmentFile=-/etc/openlens/openlens.env
 ExecStart=/opt/openlens/current/openlens
