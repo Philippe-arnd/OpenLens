@@ -299,3 +299,22 @@ async fn a_timeline_that_cannot_be_read_is_an_error() {
         }
     }
 }
+
+/// A note or a comment that the store cannot delete is not somebody
+/// else's.
+#[tokio::test]
+async fn a_delete_that_fails_does_not_say_not_yours() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    for (table, uri) in [
+        ("notes", "/p/default/timeline/1/delete"),
+        ("replay_comments", "/p/default/replays/s1/comments/1/delete"),
+    ] {
+        let (s, _) = post_form_body(&h, uri, &owner, "confirm=delete").await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{uri}: there is none");
+        h.state.meta.lose_table_for_tests(table).unwrap();
+        let (s, html) = post_form_body(&h, uri, &owner, "confirm=delete").await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{uri}: {html}");
+        assert!(html.contains("could not be deleted now"), "{html}");
+    }
+}

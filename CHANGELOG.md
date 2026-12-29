@@ -63,6 +63,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A link to the old name of a feature keeps its tab and its filters** (#1277). It opened the *Overview* tab of production, whatever the link asked.
 - **A feature map that cannot be read says so** (#1277). The page looked like a project without a map and offered to write one, the page of a feature said that there was no such feature, and the API said to push a map. They answer 503 now. A version that does not exist answers 404, not an empty map.
 - **A timeline that cannot be read says so** (#1277). The page said that nothing was on it yet, and the API gave an empty list. They answer 503 now.
+- **A note or a replay comment that could not be deleted says so** (#1277), when the store failed. The page said that it was somebody else's.
 <!-- 0.21 end -->
 
 ### Added

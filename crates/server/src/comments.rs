@@ -82,7 +82,12 @@ pub(crate) async fn delete(
             .await;
     match ok {
         Ok(Ok(true)) => Redirect::to(&format!("/p/{project}/replays/{session}")).into_response(),
-        _ => html_page(
+        Ok(Err(e)) => html_page(
+            StatusCode::SERVICE_UNAVAILABLE,
+            openlens_ui::message("The comment could not be deleted now", &e.to_string()),
+        ),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Ok(Ok(false)) => html_page(
             StatusCode::FORBIDDEN,
             openlens_ui::message(
                 "Not yours",

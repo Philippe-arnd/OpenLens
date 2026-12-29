@@ -239,7 +239,11 @@ pub(crate) async fn delete(
     }
     match state.meta.delete_note(&id, nid, &v.id, v.admin) {
         Ok(true) => Redirect::to(&format!("/p/{id}/timeline")).into_response(),
-        _ => html_page(
+        Err(e) => html_page(
+            StatusCode::SERVICE_UNAVAILABLE,
+            openlens_ui::message("The note could not be deleted now", &e.to_string()),
+        ),
+        Ok(false) => html_page(
             StatusCode::FORBIDDEN,
             openlens_ui::message(
                 "Not yours",
