@@ -392,6 +392,15 @@ async fn a_release_and_an_error_are_averaged_over_their_own_days() {
         let r = r.unwrap();
         assert_eq!((r.users, r.all_visitors), (users, users), "{release}");
     }
+    // The change is the one of the averages, 4 then 7/3, and not of the whole
+    // numbers shown: 42% fewer and not 50% (#1277).
+    let change = |release: &str| {
+        let r = list.releases.iter().find(|r| r.release == release);
+        r.unwrap().users_change
+    };
+    assert_eq!(change("v1"), None);
+    let v2 = change("v2").unwrap();
+    assert!((v2 - (7.0 / 3.0 - 4.0) / 4.0).abs() < 1e-9, "{v2}");
 
     let b = board(q, "p", &f, Some((&m, 1))).await.unwrap();
     let v2 = b

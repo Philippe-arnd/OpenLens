@@ -37,7 +37,7 @@ mod visitors;
 
 pub(crate) use charts::{bar_with, barcell, tenth};
 // The board's deltas, also on the Releases page (#549).
-pub(crate) use tiles::{Kpi, delta, delta_mark, kpi_tile};
+pub(crate) use tiles::{Kpi, delta, delta_mark, kpi_tile, relative};
 
 /// The board page before its content (#301): the layout and a waiting
 /// panel, sent while a cold board is computed. `wait`: the seconds the

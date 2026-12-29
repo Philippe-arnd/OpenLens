@@ -654,6 +654,7 @@ mod tests {
             first_seen: String::new(),
             last_seen: String::new(),
             users: 1,
+            users_change: None,
             all_visitors: 1,
             events: 1,
             staging_secs: None,

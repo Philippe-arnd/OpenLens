@@ -163,7 +163,9 @@ pub fn releases(
                             td.num {
                                 (x.users)
                                 @if let Some(prev) = before(i) {
-                                    @if let Some(d) = crate::board::delta(x.users as f64, prev.users as f64) {
+                                    // The change of the averages when they are ones: not of
+                                    // the whole numbers shown.
+                                    @if let Some(d) = x.users_change.map(crate::board::relative).or_else(|| crate::board::delta(x.users as f64, prev.users as f64)) {
                                         br; (crate::board::delta_mark(&d)) span.muted.small { " vs " (prev.release) }
                                     }
                                 }
@@ -295,6 +297,7 @@ mod tests {
             first_seen: "2026-11-20 10:00".into(),
             last_seen: "2026-11-21 10:00".into(),
             users: 8,
+            users_change: None,
             all_visitors: 12,
             events: 8,
             staging_secs: Some(90_000),
@@ -308,6 +311,7 @@ mod tests {
             release: "v3".into(),
             state: State::Failed,
             users: 0,
+            users_change: None,
             all_visitors: 0,
             events: 0,
             deployed_at: None,
@@ -376,6 +380,7 @@ mod tests {
             first_seen: "2026-11-10 10:00".into(),
             last_seen: "2026-11-20 10:00".into(),
             users: 10,
+            users_change: None,
             all_visitors: 15,
             events: 50,
             staging_secs: None,
@@ -398,7 +403,7 @@ mod tests {
             days: 90,
             timezone: "UTC".into(),
             measure: "distinct visitors per day, logged in or not",
-            releases: vec![new, old],
+            releases: vec![new.clone(), old.clone()],
             deploys: Vec::new(),
             deploy_hook: None,
             notes: Default::default(),
@@ -437,6 +442,19 @@ mod tests {
             "{v2}"
         );
         assert!(!v1.contains("class=\"delta "), "{v1}");
+        // Averages of days: the change made before they were rounded.
+        let averages = Releases {
+            releases: vec![
+                Release {
+                    users_change: Some(-0.42),
+                    ..new
+                },
+                old,
+            ],
+            ..r
+        };
+        let averages = releases(&p, &averages, None, &hook).into_string();
+        assert!(averages.contains("−42%") && html.contains("+100%"));
         assert!(
             !html.contains("style=")
                 && !crate::palette_script::without_palette(&html).contains("<script")
@@ -460,6 +478,7 @@ mod tests {
             first_seen: "2026-11-10 10:00".into(),
             last_seen: "2026-11-20 10:00".into(),
             users: 10,
+            users_change: None,
             all_visitors: 15,
             events: 50,
             staging_secs: None,
