@@ -9,7 +9,9 @@ name: Self-hosting recipes
 #   openlens-compose-update against a local registry: no-op, update, and a
 #   crashing image rolled back;
 # - Swarm: deploy/swarm/openlens.yaml in a one-node swarm: deploy, update
-#   by deploying the stack again, and a crashing image rolled back by Swarm.
+#   by deploying the stack again, and a crashing image rolled back by Swarm;
+# - Nix: the package and the NixOS module, evaluated and not built
+#   (scripts/ci/nix-eval.sh).
 # Not covered here: openlens-update between two signed releases (it needs
 # GitHub releases with provenance, from 0.6.0 on) and a Swarm task that runs
 # but never turns healthy (its start period is 15 minutes).
@@ -20,6 +22,9 @@ on:
       - deploy/docker/**
       - deploy/swarm/**
       - deploy/nomad/**
+      - deploy/nix/**
+      - flake.nix
+      - scripts/ci/nix-eval.sh
       - docs/deploy/docker.md
       - .github/workflows/deploy-recipes.yml
   push:
@@ -54,6 +59,17 @@ jobs:
           shellcheck deploy/systemd/install.sh deploy/systemd/openlens-update deploy/docker/openlens-compose-update
           deploy/swarm/openlens-swarm-update deploy/nomad/openlens-nomad-update
       - run: docker compose -f deploy/swarm/openlens.yaml config -q
+
+  nix:
+    name: Nix package and module, evaluated
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: scripts/ci/nix-eval.sh
 
   systemd:
     name: systemd unit in a systemd container
@@ -297,7 +313,7 @@ jobs:
 
   report:
     name: open an issue when a recipe breaks
-    needs: [lint, systemd, compose, swarm]
+    needs: [lint, nix, systemd, compose, swarm]
     if: failure() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -313,5 +329,5 @@ jobs:
             gh issue comment "$open" -R "$GITHUB_REPOSITORY" --body "Failed again ($GITHUB_EVENT_NAME, ${GITHUB_SHA::7}): $RUN"
           else
             gh issue create -R "$GITHUB_REPOSITORY" --title "Self-hosting recipes broken on main ($(date -u +%F))" \
-              --body "A recipe of deploy/ (systemd, Compose updater or Swarm) failed its test: $RUN"
+              --body "A recipe of deploy/ (Nix, systemd, Compose updater or Swarm) failed its test: $RUN"
           fi
