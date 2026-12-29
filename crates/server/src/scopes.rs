@@ -191,6 +191,12 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
             .strip_prefix("/api/projects/")
             .and_then(|rest| rest.split_once('/'))
             .is_some_and(|(_, tail)| tail == "mood");
+    // A document that cannot be read is given as it is stored, the approval
+    // requests included (#1227, D-327).
+    let documents = path
+        .strip_prefix("/api/projects/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(_, tail)| tail == "unreadable" || tail.starts_with("unreadable/"));
     let repository = is_repository(path) && !matches!(*method, Method::GET | Method::HEAD);
     let instance_channels = (path == "/api/alert-channels"
         || path.starts_with("/api/alert-channels/"))
@@ -202,6 +208,7 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
         || relabel
         || approvals
         || mood
+        || documents
         || repository
         // It cannot be undone: an admin's, or that of a token made for it
         // (D-300).

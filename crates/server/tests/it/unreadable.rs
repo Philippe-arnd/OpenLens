@@ -1,0 +1,136 @@
+//! What a project stores and cannot read any more (#1227, D-327): it says
+//! so, and an admin of every project starts it again from an empty one.
+
+use serde_json::{Value, json};
+
+use super::alert_rules::call;
+use super::*;
+
+const LIST: &str = "/api/projects/default/unreadable";
+const CUT: &str = "[{\"id\":\"ana wrote thi";
+
+fn reset(document: &str) -> String {
+    format!("{LIST}/{document}/reset")
+}
+
+fn stored(h: &Harness, name: &str) -> Option<String> {
+    h.state.meta.project_setting("default", name).unwrap()
+}
+
+fn store(h: &Harness, name: &str, content: &str) {
+    let meta = &h.state.meta;
+    meta.set_project_setting("default", name, content).unwrap();
+}
+
+async fn list(h: &Harness) -> Value {
+    let (s, v) = call(h, "GET", LIST, "adm_test", Value::Null).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    v
+}
+
+/// Start `document` again, with the mark the list gives now.
+async fn start_again(h: &Harness, document: &str) -> Value {
+    let v = list(h).await;
+    let all = v["unreadable"].as_array().unwrap();
+    let one = all.iter().find(|u| u["document"] == document).unwrap();
+    let body = json!({ "mark": one["mark"] });
+    let (s, v) = call(h, "POST", &reset(document), "adm_test", body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    v
+}
+
+#[tokio::test]
+async fn a_document_that_cannot_be_read_is_started_again_and_its_content_is_kept() {
+    let h = harness();
+    store(&h, "goals", CUT);
+    store(&h, "tickets", "[]");
+    let v = list(&h).await;
+    assert_eq!(v["unreadable"].as_array().unwrap().len(), 1, "{v}");
+    let one = &v["unreadable"][0];
+    assert_eq!(
+        (&one["document"], &one["content"]),
+        (&json!("goals"), &json!(CUT))
+    );
+    let mark = one["mark"].clone();
+
+    // One that can be read, one that does not exist, and no mark.
+    for (document, mark) in [
+        ("tickets", mark.clone()),
+        ("api_key", mark.clone()),
+        ("goals", json!("")),
+    ] {
+        let body = json!({ "mark": mark });
+        let (s, v) = call(&h, "POST", &reset(document), "adm_test", body).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{document}: {v}");
+    }
+    // Changed since it was listed.
+    let later = format!("{CUT}s");
+    store(&h, "goals", &later);
+    let body = json!({ "mark": mark });
+    let (s, v) = call(&h, "POST", &reset("goals"), "adm_test", body).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert_eq!(stored(&h, "goals").as_deref(), Some(later.as_str()));
+    assert_eq!(stored(&h, "tickets").as_deref(), Some("[]"));
+    assert_eq!(list(&h).await["set_aside"], json!([]));
+
+    let old = start_again(&h, "goals").await;
+    assert_eq!(old["content"], json!(later));
+    assert_eq!(stored(&h, "goals"), None);
+    let v = list(&h).await;
+    assert_eq!(v, json!({ "unreadable": [], "set_aside": [old] }));
+
+    let log = h.state.meta.audit_log(20).unwrap();
+    let said: Vec<&str> = log
+        .iter()
+        .filter(|e| e.3 == "document.reset")
+        .map(|e| e.4.as_str())
+        .collect();
+    assert_eq!(said, ["goals"], "its name, never its content");
+}
+
+#[tokio::test]
+async fn only_an_admin_token_for_every_project_reads_or_resets() {
+    let h = harness();
+    store(&h, "goals", CUT);
+    let mark = list(&h).await["unreadable"][0]["mark"].clone();
+    for (scope, projects) in [
+        ("read", Value::Null),
+        ("write", Value::Null),
+        ("admin", json!(["default"])),
+    ] {
+        let mut body = json!({ "scope": scope, "label": "x" });
+        if !projects.is_null() {
+            body["projects"] = projects;
+        }
+        let (s, v) = call(&h, "POST", "/api/tokens", "adm_test", body).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let token = v["token"].as_str().unwrap();
+        let (s, v) = call(&h, "GET", LIST, token, Value::Null).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{scope}: {v}");
+        assert!(!v.to_string().contains("ana wrote"), "{scope}: {v}");
+        let body = json!({ "mark": mark });
+        let (s, v) = call(&h, "POST", &reset("goals"), token, body).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{scope}: {v}");
+    }
+    let email = format!("lea{}example.com", '@');
+    let who = json!({ "email": email, "role": "admin", "projects": ["default"] });
+    let admin = invite(&h, who).await;
+    let r = get(&h, LIST, Some(&admin), false).await;
+    assert!(!r.status().is_success(), "an admin of this project only");
+    assert_eq!(stored(&h, "goals").as_deref(), Some(CUT));
+}
+
+#[tokio::test]
+async fn an_erasure_deletes_what_was_set_aside_in_the_project() {
+    let h = harness();
+    store(&h, "tickets", CUT);
+    start_again(&h, "tickets").await;
+    h.state.meta.create_project("Shop", None).unwrap();
+    for (project, left) in [("shop", 1), ("default", 0)] {
+        let path = format!("/api/projects/{project}/people/ana/forget");
+        let (s, v) = call(&h, "DELETE", &path, "adm_test", Value::Null).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let v = list(&h).await;
+        assert_eq!(v["set_aside"].as_array().unwrap().len(), left, "{project}");
+    }
+}

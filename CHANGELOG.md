@@ -575,6 +575,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Moving past events to another environment leaves the days that are on S3 only as they are** (#1227). When such a day had events that came late, the move deleted its daily tables, and nothing could make them again.
 - **An import refuses a line whose time is more than an hour in the future** (D-309, #1227). It was counted as accepted and stored as something that happened today. The answer names the line and the reason.
 - **Merging the files of a day takes a bounded memory whatever the size of its events** (#1227). It waited for 64,000 events before it wrote them, which is 4 GB when each has 64 kB of properties. It now also writes after 64 MB.
+- **A list or a setting that cannot be read can be started again** (#1227, D-327): goals, objectives, next actions, tickets, approval requests, alert settings and availability targets. Their page failed for ever. It now links to [the two calls](docs/deploy/README.md#when-a-list-or-a-setting-cannot-be-read) with which an admin of every project lists such documents and starts one again from an empty one. The old content is set aside for 90 days, or until a person of the project is erased.
 
 ### Security
 - **Ask's SQL without person-level detail checks every part of a query** (D-292): people and sessions can only be counted, functions give numbers or times, and a `FILTER` that keeps 1 to 4 people leaves its row out. An error no longer quotes the value of a row.
