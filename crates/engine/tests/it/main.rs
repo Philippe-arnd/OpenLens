@@ -36,6 +36,7 @@ mod dependencies;
 mod digest_map_change;
 mod event_pages;
 mod evidence;
+mod explore;
 mod instance_status_page;
 mod jobs;
 mod journeys;

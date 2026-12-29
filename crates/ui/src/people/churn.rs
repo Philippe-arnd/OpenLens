@@ -30,8 +30,9 @@ pub struct ChurnExtras {
     pub churn_event: Option<String>,
     /// Answers of surveys shown on it.
     pub exit: Vec<openlens_engine::SurveyResults>,
-    /// Flags made from the quiet users.
-    pub audiences: Vec<Audience>,
+    /// Flags made from the quiet users; none when they, or who was
+    /// active, could not be read.
+    pub audiences: Option<Vec<Audience>>,
 }
 
 /// The difference `d` of two shares in points, with its range.
@@ -205,12 +206,14 @@ pub fn churn(
                     }
                 }
                 (quiet(pid, f, c, x))
-                @if !x.audiences.is_empty() {
-                    (TableCard {
+                @match x.audiences.as_deref() {
+                    None => p.muted { "The win-back flags cannot be read now." },
+                    Some([]) => {}
+                    Some(audiences) => (TableCard {
                         label: "Win-back flags",
                         head: html! { h2 { "Win-back flags" } },
                         cols: &[Col::Shown("Flag"), Col::Num("Nudged"), Col::Num("Active, last 7 days"), Col::Num("Held out"), Col::Num("Active, last 7 days")],
-                        body: html! { @for a in &x.audiences {
+                        body: html! { @for a in audiences {
                             tr {
                                 th scope="row" { a href={ "/p/" (pid) "/flags-edit?key=" (url_enc(&a.flag)) } { code { (a.flag) } } @if !a.enabled { " " span.tag { "off" } } }
                                 td.num { (a.treated) } td.num { strong { (pct(a.treated_active as f64 / a.treated.max(1) as f64)) } }
@@ -218,7 +221,7 @@ pub fn churn(
                             }
                         } },
                         foot: html! {},
-                    }.render())
+                    }.render()),
                 }
                 (secondary(c, x))
             }
