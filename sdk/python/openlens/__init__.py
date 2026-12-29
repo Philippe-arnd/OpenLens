@@ -175,10 +175,40 @@ def _fits(event: str, line: bytes, props: dict[str, Any]) -> bool:
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """urllib sends every header to where a redirect leads: the token goes to
-    the host it was given for, nowhere else. A redirect is then an error."""
+    """What is sent goes to the host given, nowhere else: urllib makes a
+    redirected POST a GET without the events, which any page answers, and gives
+    the token to where it leads. A redirect is then an error."""
 
     def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def _send_to_host(req: urllib.request.Request, timeout: float) -> Any:
+    return urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout)
+
+
+def _leads_to(location: Optional[str], url: str, path: str) -> str:
+    """" to <address>" for a redirect of `url`: the one to give as `host` when
+    it leads to the same `path`, else the site alone. Never its query, nor
+    another path: they may name someone."""
+    try:
+        to = urllib.parse.urlsplit(urllib.parse.urljoin(url, location or ""))
+        if not location or not to.hostname:
+            return ""
+        base = to.path[: -len(path)] if to.path.endswith(path) else ""
+        return f" to {to.scheme}://{to.netloc.rpartition('@')[2]}{base}"
+    except ValueError:
+        return ""
+
+
+def _refused_by(answer: bytes) -> Optional[int]:
+    """How many events the server took but could not store: a name or an id too
+    long. None when the answer is not the one of `/capture`: a page that
+    something in front of it gave."""
+    try:
+        said = json.loads(answer)
+        return len(said.get("rejected") or []) if isinstance(said["accepted"], int) else None
+    except Exception:  # noqa: BLE001 - not JSON, or another one
         return None
 
 
@@ -258,6 +288,9 @@ class OpenLens:
         # The last request failed and its events are queued again: the
         # thread tries again at its interval, a full queue does not wake it.
         self._failing = False
+        # What `on_error` was told of an answer that is not OpenLens's: a
+        # mistake of the settings is said once, until OpenLens answers.
+        self._misled: Optional[str] = None
         self._send_lock = threading.Lock()  # one request at a time
         self._sender: Optional[int] = None  # the thread that holds it
         self._deadline = math.inf  # when shutdown() stops starting requests
@@ -441,7 +474,7 @@ class OpenLens:
             if q:
                 url += f"?{urllib.parse.urlencode(q)}"
             req = urllib.request.Request(url, data=b"", method="POST", headers={"x-openlens-key": self.key})
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            with _send_to_host(req, self.timeout) as r:
                 r.read()
             return True
         except Exception as e:  # noqa: BLE001 - never raise into the app
@@ -486,7 +519,7 @@ class OpenLens:
             url = f"{self.host}/api/projects/{urllib.parse.quote(self.project, safe='')}/subscriptions"
             headers = {"content-type": "application/json", "authorization": f"Bearer {self.token}"}
             req = urllib.request.Request(url, data=data, method="POST", headers=headers)
-            with urllib.request.build_opener(_NoRedirect).open(req, timeout=self.timeout) as r:
+            with _send_to_host(req, self.timeout) as r:
                 r.read()
             return True
         except Exception as e:  # noqa: BLE001 - never raise into the app
@@ -578,8 +611,9 @@ class OpenLens:
 
     def _send(self, wait: float = -1) -> None:
         """Send the events queued now, in as many requests as they need. When
-        the server is away (no answer, 429, 5xx) they are queued again, with
-        the same uuids, so none counts twice; what it refuses is dropped."""
+        the server is away (no answer, 429, 5xx, or something else answers in
+        its place) they are queued again, with the same uuids, so none counts
+        twice; what it refuses is dropped."""
         self._own()
         if self._sender == threading.get_ident():
             return  # `on_error` called flush(): it would fail and report again
@@ -629,25 +663,30 @@ class OpenLens:
         """Send one batch; False when the server is away and may take it later."""
         body = b'{"sent_at":"%s","batch":[%s]}' % (_now().encode(), b",".join(lines))
         headers = {"content-type": "application/json", "x-openlens-key": self.key}
+        url = f"{self.host}/capture"
         try:
-            req = urllib.request.Request(f"{self.host}/capture", data=body, method="POST", headers=headers)
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                answer = r.read()
+            req = urllib.request.Request(url, data=body, method="POST", headers=headers)
+            with _send_to_host(req, self.timeout) as r:
+                status, refused = r.status, _refused_by(r.read())
+            other = "but not as OpenLens does: check `host` and the proxy in front of it"
         except Exception as e:  # noqa: BLE001
-            code = e.code if isinstance(e, urllib.error.HTTPError) else 500
-            # Known before the report: the app goes on capturing.
-            self._failing = code == 429 or code >= 500
-            self._fail(e)
-            return not self._failing
-        self._failing = False
-        # What the server took but could not store: a name or an id too long.
-        try:
-            refused = len(json.loads(answer)["rejected"])
-        except Exception:  # noqa: BLE001 - an answer that does not say
-            refused = 0
+            status, refused = e.code if isinstance(e, urllib.error.HTTPError) else 500, None
+            if not isinstance(e, urllib.error.HTTPError) or not 300 <= status < 400:
+                # Known before the report: the app goes on capturing.
+                self._failing = status == 429 or status >= 500
+                if not self._failing:
+                    self._misled = None
+                self._fail(e)
+                return not self._failing
+            other = f"a redirect{_leads_to(e.headers.get('location'), url, '/capture')}: `host` must be the final address of OpenLens"
+            e.close()
+        self._failing = refused is None
+        said, self._misled = self._misled, f"answered HTTP {status}, {other}" if refused is None else None
+        if self._misled and self._misled != said:
+            self._report(RuntimeError(f"OpenLens: /capture {self._misled}"))
         if refused:
             self._report(RuntimeError(f"OpenLens: {refused} events refused by the server"))
-        return True
+        return not self._failing
 
     def _fail(self, e: Exception) -> None:
         """A failed request goes to `on_error`. An HTTP error holds the
@@ -685,7 +724,8 @@ class OpenLens:
                 if thread is not threading.current_thread():  # `on_error` called it
                     thread.join(timeout=self.timeout)
             self._send(wait=self.timeout)
-            if self._queue and not self._failing:
+            # A server that is away was reported by this last try.
+            if self._queue and (not self._failing or self._misled):
                 self._report(TimeoutError(f"OpenLens: {len(self._queue)} events not sent before the shutdown"))
         except Exception as e:  # noqa: BLE001 - never raise into the app
             self._report(e)

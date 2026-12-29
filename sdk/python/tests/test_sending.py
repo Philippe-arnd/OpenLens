@@ -23,9 +23,10 @@ from openlens import OpenLens
 
 
 @contextmanager
-def server(answer=lambda n: 200, body=None):
+def server(answer=lambda n: 200, body=None, location=None):
     """A server that answers its nth request with the status `answer(n)` and
-    `body`; yields its address and the batches it got."""
+    `body`; yields its address and the batches it got. A redirect leads to
+    `location`, and a GET says that one was followed."""
     batches = []
     lock = threading.Lock()
 
@@ -38,9 +39,18 @@ def server(answer=lambda n: 200, body=None):
             with lock:
                 batches.append(batch)
                 n = len(batches)
-            self.send_response(answer(n))
+            status = answer(n)
+            self.send_response(status)
+            if location and 300 <= status < 400:
+                self.send_header("location", location)
             self.end_headers()
-            self.wfile.write(json.dumps(body or {}).encode())
+            self.wfile.write(json.dumps(body or {"accepted": len(batch)}).encode())
+
+        def do_GET(self):
+            batches.append([{"event": "GET"}])
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"accepted":1}')
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     srv.daemon_threads = True
@@ -233,6 +243,37 @@ class SendingTest(unittest.TestCase):
             ol.capture("u1", "b")
             ol.shutdown()
         self.assertEqual([names(b) for b in batches], [["a"], ["b"]])
+
+    def test_events_wait_when_something_else_answers_and_it_is_said_once(self):
+        site = "https://lens.example.com"
+        for status, location, body, said in (
+            (301, f"https://user:pw{chr(64)}lens.example.com/ol/capture?key=s3cr3t", None, f"HTTP 301, a redirect to {site}/ol: "),
+            (302, "https://sso.example.com/login/user-42?next=s3cr3t", None, "HTTP 302, a redirect to https://sso.example.com: "),
+            (302, "/login?next=s3cr3t", None, "HTTP 302, a redirect to http://127.0.0.1:"),
+            (308, None, None, "HTTP 308, a redirect: "),
+            (200, None, {"page": "Sign in"}, "HTTP 200, but not as OpenLens does"),
+        ):
+            errors = []
+            with server(lambda n: status, body, location) as (host, batches):
+                ol = OpenLens(host=host, key="k", flush_interval=60, on_error=lambda e: errors.append(str(e)))
+                ol.capture("u1", "a")
+                ol.flush()
+                ol.capture("u1", "b")
+                ol.flush()
+                self.assertEqual([names(b) for b in batches], [["a"], ["a", "b"]], "kept, and no redirect was followed")
+                self.assertEqual(len(errors), 1, "said once")
+                self.assertIn(said, errors[0])
+                for private in ("s3cr3t", "user", "pw"):
+                    self.assertNotIn(private, errors[0])
+                with server() as (right, taken):
+                    ol.host = right
+                    ol.flush()
+                    self.assertEqual([names(b) for b in taken], [["a", "b"]], "sent when OpenLens answers")
+                ol.host = host
+                ol.capture("u1", "c")
+                ol.shutdown()
+            self.assertEqual(len(errors), 3, "said again, with what is lost at the end")
+            self.assertIn("1 events not sent", errors[2])
 
     def test_shutdown_starts_no_request_after_its_time_even_on_a_slow_server(self):
         errors = []

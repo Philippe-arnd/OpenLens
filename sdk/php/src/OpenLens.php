@@ -70,6 +70,9 @@ final class OpenLens
     private int $dropped = 0;
     /** The last request failed and its events are queued again. */
     private bool $failing = false;
+    /** What onError was told of an answer that is not OpenLens's: a mistake of
+     * the settings is said once, until OpenLens answers. */
+    private ?string $misled = null;
     /** onError is running. */
     private bool $reporting = false;
     /** The process the queue belongs to. */
@@ -113,7 +116,8 @@ final class OpenLens
                 if ($this->fresh > 0) {
                     $this->flush();
                 }
-                if ($this->queue !== [] && !$this->failing) {
+                // A server that is away was reported by the last try.
+                if ($this->queue !== [] && (!$this->failing || $this->misled !== null)) {
                     $this->report(new \RuntimeException('OpenLens: ' . count($this->queue) . ' events not sent before the end of the script'));
                 }
             });
@@ -391,6 +395,7 @@ final class OpenLens
             $this->queue = [];
             $this->bytes = $this->fresh = $this->dropped = 0;
             $this->failing = false;
+            $this->misled = null;
         }
     }
 
@@ -559,9 +564,9 @@ final class OpenLens
 
     /**
      * Send queued events now, in as many requests as they need, for about two
-     * timeouts at most. When the server is away (no answer, 429, 5xx) they
-     * are queued again, with the same uuids, so none counts twice; what it
-     * refuses is dropped.
+     * timeouts at most. When the server is away (no answer, 429, 5xx, or
+     * something else answers in its place) they are queued again, with the
+     * same uuids, so none counts twice; what it refuses is dropped.
      */
     public function flush(): void
     {
@@ -607,23 +612,86 @@ final class OpenLens
     private function post(array $lines): bool
     {
         try {
-            $answer = json_decode($this->request('POST', '/capture', '{"sent_at":"' . self::now() . '","batch":[' . implode(',', $lines) . ']}'), true);
-            // What the server took but could not store: a name or an id too long.
-            $refused = is_array($answer) && is_array($answer['rejected'] ?? null) ? count($answer['rejected']) : 0;
-            if ($refused > 0) {
-                $this->report(new \RuntimeException("OpenLens: {$refused} events refused by the server"));
-            }
-            return true;
+            [$status, $said, $headers] = $this->exchange('POST', '/capture', '{"sent_at":"' . self::now() . '","batch":[' . implode(',', $lines) . ']}');
         } catch (\Throwable $e) {
             $this->report($e);
-            $status = $e->getCode();
-            return $status !== 0 && $status !== 429 && $status < 500;
+            return false;
         }
+        $answer = json_decode($said, true);
+        $misled = match (true) {
+            $status >= 300 && $status < 400 => 'a redirect' . self::leadsTo($headers['location'] ?? '', $this->host, '/capture') . ': the host must be the final address of OpenLens',
+            $status >= 200 && $status < 300 && !is_int($answer['accepted'] ?? null) => 'but not as OpenLens does: check the host and the proxy in front of it',
+            default => null,
+        };
+        if ($misled !== null) {
+            $before = $this->misled;
+            $this->misled = "answered HTTP {$status}, {$misled}";
+            if ($this->misled !== $before) {
+                $this->report(new \RuntimeException("OpenLens: /capture {$this->misled}"));
+            }
+            return false;
+        }
+        if ($status < 200 || $status >= 400) {
+            $away = $status < 200 || $status === 429 || $status >= 500;
+            $this->misled = $away ? $this->misled : null;
+            $this->report(self::refusal('POST', '/capture', $status));
+            return !$away;
+        }
+        $this->misled = null;
+        // What the server took but could not store: a name or an id too long.
+        $refused = is_array($answer['rejected'] ?? null) ? count($answer['rejected']) : 0;
+        if ($refused > 0) {
+            $this->report(new \RuntimeException("OpenLens: {$refused} events refused by the server"));
+        }
+        return true;
     }
 
-    /** The answer; an exception whose code is the status, 0 without an answer.
-     * Its text never has the query, which names the user. */
+    /** The answer; an exception whose code is the status, 0 without an answer. */
     private function request(string $method, string $path, ?string $body, ?string $auth = null): string
+    {
+        [$status, $answer] = $this->exchange($method, $path, $body, $auth);
+        if ($status < 200 || $status >= 300) {
+            throw self::refusal($method, $path, $status);
+        }
+        return $answer;
+    }
+
+    /** Its text never has the query, which names the user. */
+    private static function refusal(string $method, string $path, int $status): \RuntimeException
+    {
+        [$shown] = explode('?', $path, 2);
+        return new \RuntimeException("OpenLens: {$method} {$shown} returned {$status}", $status);
+    }
+
+    /**
+     * " to <address>" for a redirect: the one to give as host when it leads to
+     * the same path, else the site alone. Never its query, nor another path:
+     * they may name someone.
+     */
+    private static function leadsTo(string $location, string $host, string $path): string
+    {
+        $to = $location === '' ? false : parse_url($location);
+        $from = parse_url($host) ?: [];
+        if ($to === false) {
+            return '';
+        }
+        if (!isset($to['host'])) { // on the same site
+            $to = array_diff_key($from, ['path' => 1]) + $to;
+        }
+        if (!isset($to['host'])) {
+            return '';
+        }
+        $base = str_ends_with($to['path'] ?? '', $path) ? substr($to['path'], 0, -strlen($path)) : '';
+        return ' to ' . ($to['scheme'] ?? $from['scheme'] ?? 'https') . '://' . $to['host'] . (isset($to['port']) ? ":{$to['port']}" : '') . $base;
+    }
+
+    /**
+     * One request: the status (0 when there is none), the body and the headers
+     * of the answer, their names in lowercase. An exception, whose text never
+     * has the query, when there is no answer.
+     * @return array{int, string, array<string, string>}
+     */
+    private function exchange(string $method, string $path, ?string $body, ?string $auth = null): array
     {
         $headers = $auth ?? "x-openlens-key: {$this->key}\r\n";
         if ($body !== null) {
@@ -635,9 +703,10 @@ final class OpenLens
             'content' => $body ?? '',
             'timeout' => $this->timeout,
             'ignore_errors' => true,
-            // PHP sends every header to where a redirect leads: the token
-            // goes to the host it was given for, nowhere else.
-            'follow_location' => $auth === null ? 1 : 0,
+            // What is sent goes to the host given, nowhere else: PHP makes a
+            // redirected POST a GET without the events, which any page
+            // answers, and sends every header to where it leads.
+            'follow_location' => $method === 'GET' ? 1 : 0,
         ]]);
         [$shown] = explode('?', $path, 2);
         $err = null;
@@ -656,21 +725,18 @@ final class OpenLens
             throw new \RuntimeException("OpenLens: {$method} {$shown}: {$why}");
         }
         // PHP < 8.4 sets $http_response_header in this scope.
-        $status = 0;
         $lines = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
+        [$status, $got] = [0, []];
         foreach ($lines as $line) {
-            // One for each redirect followed: the last is the answer.
             if (preg_match('#^HTTP/\S+ (\d{3})#', $line, $m) === 1) {
-                $status = (int) $m[1];
-                if ($method === 'POST' && in_array($status, [301, 302, 303], true)) {
-                    break; // followed as a GET, without the body
-                }
+                // One for each redirect followed: the last is the answer.
+                [$status, $got] = [(int) $m[1], []];
+            } elseif (str_contains($line, ':')) {
+                [$name, $value] = explode(':', $line, 2);
+                $got[strtolower($name)] = trim($value);
             }
         }
-        if ($status < 200 || $status >= 300) {
-            throw new \RuntimeException("OpenLens: {$method} {$shown} returned {$status}", $status);
-        }
-        return $res;
+        return [$status, $res, $got];
     }
 
     /** At most $n bytes, without a UTF-8 character cut in the middle (no mbstring). */

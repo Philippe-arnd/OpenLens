@@ -179,8 +179,12 @@ type Client struct {
 	cfg  Config
 	host string
 	http *http.Client
-	stop chan struct{}
-	done chan struct{}
+	// direct is http without redirects, for what is sent: of a POST, a
+	// redirect makes a GET without the events, which any page answers. Nor
+	// does a token go to another host than the one given.
+	direct *http.Client
+	stop   chan struct{}
+	done   chan struct{}
 	// wake tells the background goroutine that the queue is full enough.
 	wake chan struct{}
 	once sync.Once
@@ -197,6 +201,9 @@ type Client struct {
 	// failing: the last request failed and its events are queued again. The
 	// goroutine tries again at its interval, a full queue does not wake it.
 	failing bool
+	// misled is what OnError was told of an answer that is not OpenLens's: a
+	// mistake of the settings is said once, until OpenLens answers.
+	misled string
 	// deadline is when Shutdown stops starting requests; zero: never.
 	deadline time.Time
 	// ended: Shutdown is over, only Flush sends.
@@ -246,8 +253,10 @@ func New(cfg Config) (*Client, error) {
 	if hc == nil {
 		hc = &http.Client{Timeout: cfg.Timeout}
 	}
+	direct := *hc
+	direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	c := &Client{
-		cfg: cfg, host: strings.TrimRight(cfg.Host, "/"), http: hc,
+		cfg: cfg, host: strings.TrimRight(cfg.Host, "/"), http: hc, direct: &direct,
 		stop: make(chan struct{}), done: make(chan struct{}), wake: make(chan struct{}, 1),
 	}
 	go c.loop()
@@ -602,7 +611,7 @@ func (c *Client) CheckIn(ctx context.Context, slug string, o CheckInOptions) boo
 		return false
 	}
 	req.Header.Set("x-openlens-key", c.cfg.Key)
-	resp, err := c.http.Do(req)
+	resp, err := c.direct.Do(req)
 	if err != nil {
 		c.cfg.OnError(err)
 		return false
@@ -660,10 +669,7 @@ func (c *Client) Subscription(ctx context.Context, s SubscriptionChange) bool {
 	}
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set("authorization", "Bearer "+c.cfg.Token)
-	// The token goes to the host given, nowhere else: a redirect is an error.
-	direct := *c.http
-	direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := direct.Do(req)
+	resp, err := c.direct.Do(req)
 	if err != nil {
 		c.cfg.OnError(err)
 		return false
@@ -849,9 +855,10 @@ func (c *Client) Flush() {
 }
 
 // send sends the events queued now, in as many requests as they need. When the
-// server is away (no answer, 429, 5xx) they are queued again, with the same
-// UUIDs, so none counts twice; what it refuses is dropped. It returns what to
-// tell OnError once nothing is held here: OnError may call Shutdown.
+// server is away (no answer, 429, 5xx, or something else answers in its place)
+// they are queued again, with the same UUIDs, so none counts twice; what it
+// refuses is dropped. It returns what to tell OnError once nothing is held
+// here: OnError may call Shutdown.
 func (c *Client) send() (told []error) {
 	c.sending.Lock()
 	defer c.sending.Unlock()
@@ -865,8 +872,17 @@ func (c *Client) send() (told []error) {
 		}
 		left -= len(lines)
 		away, err := c.post(lines)
+		var other misled
 		c.mu.Lock()
 		c.failing = away
+		if errors.As(err, &other) {
+			if c.misled == other.Error() {
+				err = nil // said already
+			}
+			c.misled = other.Error()
+		} else if !away {
+			c.misled = ""
+		}
 		if away {
 			for _, line := range lines {
 				c.bytes += len(line)
@@ -913,6 +929,26 @@ func (c *Client) take(most int) [][]byte {
 	return lines
 }
 
+// misled is the error of an answer that is not OpenLens's.
+type misled string
+
+func (m misled) Error() string { return "openlens: /capture " + string(m) }
+
+// leadsTo is " to <address>" for a redirect of path: the one to give as Host
+// when it leads to the same path, else the site alone. Never its query, nor
+// another path: they may name someone.
+func leadsTo(resp *http.Response, path string) string {
+	to, err := resp.Location()
+	if err != nil || to.Host == "" {
+		return ""
+	}
+	base, same := strings.CutSuffix(to.EscapedPath(), path)
+	if !same {
+		base = ""
+	}
+	return " to " + to.Scheme + "://" + to.Host + base
+}
+
 // post sends one batch; away: the server may take it later.
 func (c *Client) post(lines [][]byte) (away bool, err error) {
 	var body bytes.Buffer
@@ -928,22 +964,33 @@ func (c *Client) post(lines [][]byte) (away bool, err error) {
 	}
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set("x-openlens-key", c.cfg.Key)
-	resp, err := c.http.Do(req)
+	resp, err := c.direct.Do(req)
 	if err != nil {
 		return true, err
 	}
 	defer resp.Body.Close()
-	answer, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode >= 300 {
-		away = resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
-		return away, fmt.Errorf("openlens: capture returned %d", resp.StatusCode)
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	status := resp.StatusCode
+	switch {
+	case status >= 400:
+		away = status == http.StatusTooManyRequests || status >= 500
+		return away, fmt.Errorf("openlens: capture returned %d", status)
+	case status >= 300:
+		return true, misled(fmt.Sprintf("answered HTTP %d, a redirect%s: Host must be the final address of OpenLens", status, leadsTo(resp, "/capture")))
+	case err != nil:
+		return true, err
 	}
-	// What the server took but could not store: a name or an id too long.
-	var refused struct {
+	// Rejected: what the server took but could not store, a name or an id too
+	// long. Accepted is there in each of its answers.
+	var taken struct {
+		Accepted *int              `json:"accepted"`
 		Rejected []json.RawMessage `json:"rejected"`
 	}
-	if json.Unmarshal(answer, &refused) == nil && len(refused.Rejected) > 0 {
-		return false, fmt.Errorf("openlens: %d events refused by the server", len(refused.Rejected))
+	if json.Unmarshal(answer, &taken) != nil || taken.Accepted == nil {
+		return true, misled(fmt.Sprintf("answered HTTP %d, but not as OpenLens does: check Host and the proxy in front of it", status))
+	}
+	if n := len(taken.Rejected); n > 0 {
+		return false, fmt.Errorf("openlens: %d events refused by the server", n)
 	}
 	return false, nil
 }
@@ -989,7 +1036,8 @@ func (c *Client) Shutdown() {
 	}
 	c.mu.Lock()
 	unsent := 0
-	if !c.failing {
+	// A server that is away was reported by this last try.
+	if !c.failing || c.misled != "" {
 		unsent = len(c.queue)
 	}
 	c.mu.Unlock()

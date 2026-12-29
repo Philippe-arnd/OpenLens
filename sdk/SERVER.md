@@ -81,6 +81,8 @@ PHP has no background thread: events are sent every 50 events and at the end of 
 
 **Events wait for the server to come back** (D-290). When a batch gets no answer, a 429 or a 5xx, its events are queued again and sent later, in order and with the same ids, so none counts twice: 5 seconds later, or in PHP after 50 more events and at the end of the request. Meanwhile at most 5,000 events are kept (1,000 in PHP); past that the oldest go, and `onError` is told how many. A batch that the server refuses for another reason is dropped, and `onError` gets the status.
 
+**`host` must be the final address of OpenLens** (D-319). What the SDK sends goes there and follows no redirect: not from `http` to `https` either. When a redirect answers, or a page that is not OpenLens's (a proxy that asks to sign in), the events wait as above, and `onError` is told once, with the address to use when the redirect gives it. Only reading a flag follows a redirect.
+
 **A burst waits for its turn:** while the server answers, up to 50,000 events may be queued, one request of at most 500 events after the other. At any time the queue holds at most 32 MB (8 MB in PHP, which sends as it goes). `shutdown` starts no request after one timeout and waits for the one that runs, so it ends within about two; the end of the program does the same. With a large queue and a slow server that may be too short: the events left are lost, and `onError` is told how many. After a large burst, call `flush` first: it sends all that is queued, as long as the server answers (in PHP it gives up after about two timeouts).
 
 **A value that JSON cannot hold costs its property, nothing else:** the event is sent without it, with the others, and `onError` is told the names of the event and of the property, never the value. That is a value that contains itself, one that nests more than 10 deep, one whose own conversion to JSON or to text fails, and NaN or an infinite number (`null` in Node, as `JSON.stringify` writes them). Dates are sent as RFC 3339, and a Python date without a time zone is read as UTC, in `created_at` and a subscription's `at` too; in PHP, format the dates of your own properties (`$date->format(DATE_ATOM)`). Text that is not valid Unicode keeps its other characters. A Node `BigInt` is a number, or text when a number would round it; other types are sent as each language's JSON writes them, or as text in Python and Ruby.
@@ -198,7 +200,7 @@ In a web framework, call it from the framework's own error-reporting hook (one p
 
 ## Subscriptions
 
-For an app that sells subscriptions (#1102). Call it from your billing webhooks each time a subscription starts, changes or ends, and OpenLens shows recurring revenue month by month. It needs an **API token** with the `write` scope, best limited to the project (Settings → API tokens). The project key is public, so it cannot write revenue. Keep the token on the server, and give the server's final address as `host`: the token does not follow a redirect to another host.
+For an app that sells subscriptions (#1102). Call it from your billing webhooks each time a subscription starts, changes or ends, and OpenLens shows recurring revenue month by month. It needs an **API token** with the `write` scope, best limited to the project (Settings → API tokens). The project key is public, so it cannot write revenue. Keep the token on the server, and give the server's final address as `host`: the token follows no redirect.
 
 ```js
 const ol = new OpenLens({ host, key, token: process.env.OPENLENS_BILLING_TOKEN, project: "shop" });

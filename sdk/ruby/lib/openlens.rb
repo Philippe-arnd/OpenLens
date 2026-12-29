@@ -411,7 +411,10 @@ module OpenLens
       thread.join(@timeout) if thread&.alive? && !thread.equal?(Thread.current)
       deliver
       left = @queue.size
-      report(RuntimeError.new("OpenLens: #{left} events not sent before the shutdown")) if left.positive? && !@failing
+      # A server that is away was reported by this last try.
+      return unless left.positive? && (!@failing || @misled)
+
+      report(RuntimeError.new("OpenLens: #{left} events not sent before the shutdown"))
     rescue StandardError => e
       report(e)
     ensure
@@ -433,6 +436,9 @@ module OpenLens
       # The last request failed and its events are queued again: the thread
       # tries again at its interval, a full queue does not wake it.
       @failing = false
+      # What on_error was told of an answer that is not OpenLens's: a mistake
+      # of the settings is said once, until OpenLens answers.
+      @misled = nil
       @send_lock = Mutex.new # one request at a time
       @deadline = Float::INFINITY # when shutdown stops starting requests
       @closing = nil # the thread that is in shutdown
@@ -476,8 +482,9 @@ module OpenLens
     end
 
     # Send the events queued now, in as many requests as they need. When the
-    # server is away (no answer, 429, 5xx) they are queued again, with the
-    # same uuids, so none counts twice; what it refuses is dropped.
+    # server is away (no answer, 429, 5xx, or something else answers in its
+    # place) they are queued again, with the same uuids, so none counts twice;
+    # what it refuses is dropped.
     def deliver
       @lock.synchronize { after_fork }
       return if @send_lock.owned? # on_error called flush: it would fail and report again
@@ -539,22 +546,53 @@ module OpenLens
         h.post(uri.request_uri, body, "content-type" => "application/json", "x-openlens-key" => @key)
       end
       code = res.code.to_i
-      @failing = code == 429 || code >= 500
+      refused = refused_by(res.body) if code < 300
+      other = if code.between?(300, 399)
+                "a redirect#{leads_to(res["location"], uri, "/capture")}: host: must be the final address of OpenLens"
+              elsif code < 300 && refused.nil?
+                "but not as OpenLens does: check host: and the proxy in front of it"
+              end
+      @failing = !other.nil? || code == 429 || code >= 500
+      return misled("answered HTTP #{code}, #{other}") if other
+
+      @misled = nil unless @failing
       return report(RuntimeError.new("OpenLens: capture returned #{code}")) if code >= 300
 
-      refused = refused_by(res.body)
       report(RuntimeError.new("OpenLens: #{refused} events refused by the server")) if refused.positive?
     rescue StandardError => e
       @failing = true
       report(e)
     end
 
+    def misled(how)
+      return if @misled == how
+
+      @misled = how
+      report(RuntimeError.new("OpenLens: /capture #{how}"))
+    end
+
     # How many events the server took but could not store: a name or an id too
-    # long. 0 when its answer does not say.
+    # long. nil when the answer is not the one of /capture: a page that
+    # something in front of it gave.
     def refused_by(answer)
-      JSON.parse(answer)["rejected"].size
+      said = JSON.parse(answer)
+      said["rejected"].to_a.size if said["accepted"].is_a?(Integer)
     rescue StandardError
-      0
+      nil
+    end
+
+    # " to <address>" for a redirect of uri: the one to give as host: when it
+    # leads to the same path, else the site alone. Never its query, nor another
+    # path: they may name someone.
+    def leads_to(location, uri, path)
+      to = URI.join(uri.to_s, location)
+      return "" unless to.is_a?(URI::HTTP) && to.host
+
+      port = to.port == to.default_port ? "" : ":#{to.port}"
+      base = to.path.end_with?(path) ? to.path.delete_suffix(path) : ""
+      " to #{to.scheme}://#{to.host}#{port}#{base}"
+    rescue StandardError # none, or not an address
+      ""
     end
 
     def report(error)

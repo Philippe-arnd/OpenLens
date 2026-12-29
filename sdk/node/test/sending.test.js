@@ -15,7 +15,7 @@ function client(answer = () => 200, opts = {}) {
     requests.push(batch);
     const status = await answer(requests.length);
     if (status instanceof Error) throw status;
-    return { ok: status < 300, status };
+    return status instanceof Response ? status : new Response('{"accepted":1,"rejected":[]}', { status });
   };
   const ol = new OpenLens({ host: "http://x", key: "k", flushInterval: 60000, fetch, onError: (e) => errors.push(e), ...opts });
   return { ol, requests, errors };
@@ -222,6 +222,33 @@ test("what the server refuses is dropped, not sent again", async () => {
   await ol.shutdown();
   assert.deepEqual(requests.map(names), [["a"], ["b"]]);
   assert.equal(errors.length, 1);
+});
+
+test("events wait when something else answers in place of OpenLens, and it is said once", async () => {
+  const moved = (status, location) => () => new Response(null, { status, headers: { location } });
+  for (const [other, said] of [
+    [moved(301, "https://user:pw@lens.example.com/ol/capture?key=s3cr3t"), /HTTP 301, a redirect to https:\/\/lens\.example\.com\/ol: /],
+    [moved(308, "/capture?key=s3cr3t"), /HTTP 308, a redirect to http:\/\/x: /],
+    [moved(302, "https://sso.example.com/login/user-42?next=s3cr3t"), /HTTP 302, a redirect to https:\/\/sso\.example\.com: /],
+    [moved(302, "http://"), /HTTP 302, a redirect: /],
+    [() => new Response("<html>Sign in</html>"), /HTTP 200, but not as OpenLens does/],
+    [() => new Response("{}"), /HTTP 200, but not as OpenLens does/],
+  ]) {
+    const { ol, requests, errors } = client((n) => (n === 3 ? 200 : other()));
+    ol.capture("u1", "a");
+    await ol.flush();
+    ol.capture("u1", "b");
+    await ol.flush();
+    assert.equal(errors.length, 1, "said once");
+    assert.match(errors[0].message, said);
+    assert.doesNotMatch(errors[0].message, /s3cr3t|user|pw/);
+    await ol.flush();
+    assert.deepEqual(requests.map(names), [["a"], ["a", "b"], ["a", "b"]], "kept, and sent when OpenLens answers");
+    ol.capture("u1", "c");
+    await ol.shutdown();
+    assert.equal(errors.length, 3, "said again, with what is lost at the end");
+    assert.match(errors[2].message, /1 events not sent/);
+  }
 });
 
 test("the queue has a bound: the oldest events go, and the loss is reported", async () => {

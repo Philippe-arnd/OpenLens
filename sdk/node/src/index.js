@@ -177,9 +177,12 @@ export class OpenLens {
     };
     // Every call gives up after `timeout` ms: a server that does not answer
     // must not hold what the app awaits.
+    // A redirect is followed for a question only: of a POST, it makes a GET
+    // without the events, which any page answers.
     const send = opts.fetch ?? globalThis.fetch;
     this.timeout = opts.timeout ?? 5000;
-    this.fetch = (url, init) => send(url, { ...init, signal: AbortSignal.timeout(this.timeout) });
+    this.fetch = (url, init) =>
+      send(url, { ...init, redirect: init?.method ? "manual" : "follow", signal: AbortSignal.timeout(this.timeout) });
     // The stats window (#628, D-091): an explicit `statsWindowSeconds`
     // (60, 300 or 600) wins; else the one the server advertises; else 10 minutes.
     this.statsWindowOverride = windowMs(opts.statsWindowSeconds);
@@ -194,6 +197,9 @@ export class OpenLens {
     // The last request failed and its events are queued again: the timer
     // tries again, a full queue does not.
     this.failing = false;
+    // What `onError` was told of an answer that is not OpenLens's: a mistake
+    // of the settings is said once, until OpenLens answers.
+    this.misled = undefined;
     // When `shutdown()` stops starting requests (ms).
     this.deadline = Infinity;
     /** @type {Map<string, any>} */
@@ -1037,8 +1043,9 @@ export class OpenLens {
   }
 
   /** @private The events queued now, in as many requests as they need. When
-   * the server is away (no answer, 429, 5xx), they are queued again, with
-   * the same uuids, so none counts twice; what it refuses is dropped.
+   * the server is away (no answer, 429, 5xx, or something else answers in its
+   * place), they are queued again, with the same uuids, so none counts twice;
+   * what it refuses is dropped.
    * True when the server took all of the last request. */
   async sendQueue() {
     let taken = false;
@@ -1046,21 +1053,29 @@ export class OpenLens {
       const { lines, size } = this.take(Math.min(left, MAX_BATCH));
       left -= lines.length;
       try {
-        const r = await this.fetch(`${this.host}/capture`, {
+        const url = `${this.host}/capture`;
+        const r = await this.fetch(url, {
           method: "POST",
           headers: { "content-type": "application/json", "x-openlens-key": this.key },
           body: `{"sent_at":${JSON.stringify(new Date())},"batch":[${lines.join(",")}]}`,
         });
-        this.failing = r.status === 429 || r.status >= 500;
-        taken = r.ok;
-        if (r.ok) {
-          this.followWindow(r);
-          const refused = await refusedBy(r);
-          if (refused > 0) {
-            taken = false;
-            this.onError(new Error(`OpenLens: ${refused} events refused by the server`));
-          }
-        } else this.onError(new Error(`OpenLens capture failed: HTTP ${r.status}`));
+        const refused = r.ok ? refusedBy(await r.text()) : 0;
+        taken = r.ok && refused === 0;
+        const misled = isRedirect(r)
+          ? `answered HTTP ${r.status}, a redirect${leadsTo(r, url, "/capture")}: \`host\` must be the final address of OpenLens`
+          : refused === undefined
+            ? `answered HTTP ${r.status}, but not as OpenLens does: check \`host\` and the proxy in front of it`
+            : undefined;
+        this.failing = misled !== undefined || r.status === 429 || r.status >= 500;
+        if (misled !== undefined) {
+          if (misled !== this.misled) this.onError(new Error(`OpenLens: /capture ${misled}`));
+          this.misled = misled;
+        } else {
+          if (!this.failing) this.misled = undefined;
+          if (r.ok) this.followWindow(r);
+          if (!r.ok) this.onError(new Error(`OpenLens capture failed: HTTP ${r.status}`));
+          else if (refused > 0) this.onError(new Error(`OpenLens: ${refused} events refused by the server`));
+        }
       } catch (e) {
         this.failing = true;
         taken = false;
@@ -1116,18 +1131,39 @@ export class OpenLens {
     this.deadline = Date.now() + this.timeout;
     await this.flush();
     this.deadline = Infinity;
-    if (this.queue.length > 0 && !this.failing) this.onError(new Error(`OpenLens: ${this.queue.length} events not sent before the shutdown`));
+    // A server that is away was reported by this last try.
+    if (this.queue.length > 0 && (!this.failing || this.misled)) this.onError(new Error(`OpenLens: ${this.queue.length} events not sent before the shutdown`));
   }
 }
 
 /** How many events of a batch the server took but could not store: a name or
- * an id too long. 0 when its answer does not say. */
-async function refusedBy(response) {
+ * an id too long. `undefined` when the answer is not the one of `/capture`: a
+ * page that something in front of it gave. */
+function refusedBy(answer) {
   try {
-    const { rejected } = await response.json();
+    const { accepted, rejected } = JSON.parse(answer);
+    if (typeof accepted !== "number") return undefined;
     return Array.isArray(rejected) ? rejected.length : 0;
   } catch {
-    return 0;
+    return undefined;
+  }
+}
+
+/** Is it a redirect, not followed? Some runtimes hide its status. */
+function isRedirect(response) {
+  return (response.status >= 300 && response.status < 400) || response.type === "opaqueredirect";
+}
+
+/** " to <address>" for a redirect of `url`: the one to give as `host` when it
+ * leads to the same `path`, else the site alone. Never its query, nor another
+ * path: they may name someone. */
+function leadsTo(response, url, path) {
+  try {
+    const to = new URL(response.headers.get("location"), url);
+    const base = to.pathname.endsWith(path) ? to.pathname.slice(0, -path.length) : "";
+    return ` to ${to.protocol}//${to.host}${base}`;
+  } catch {
+    return "";
   }
 }
 
