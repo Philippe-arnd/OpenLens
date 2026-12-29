@@ -369,6 +369,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Fixed
 - **An error's addresses are kept without what follows `?` or `#`,** in its message, its stack and its source, whatever SDK sent it. The line and the column stay, so source maps read them as before. The groups of errors do not split: one whose message holds such an address is named without it from now on, so a ticket recorded on it may have to be recorded again.
+- A clicked link keeps its page only, also from a browser SDK older than 0.19.1, and none for `mailto:` and `tel:`. Of an `fbclid` or a `msclkid`, only the channel is kept.
 - **A page no longer waits for the server's own work** (#1227, D-310). On a small server, a board computed again, the alerts or a daily table could take both of the places that queries have. One is now always left to the pages.
 - **The live numbers of a large app stay recent on a small server** (#1193, D-316). When a board was computed at the same moment as another one, it took much longer, and then rested in proportion: nothing new showed for several minutes. One slow computation no longer counts.
 - **Goals cost much less to follow** (#1227, D-311). Every hour, a project with a goal had its whole board computed. The server now reads only the numbers that its goals and guardrails need, with the same values.

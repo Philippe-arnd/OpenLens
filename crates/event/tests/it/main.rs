@@ -661,6 +661,28 @@ fn the_addresses_of_an_error_lose_their_query() {
     }
 }
 
+/// Browser SDKs before 0.19.1 send the target of a link as the page writes
+/// it.
+#[test]
+fn a_clicked_link_says_which_page_it_leads_to_and_nothing_else() {
+    for (sent, kept) in [
+        ("https://a.example/b?x=1#c", Some("https://a.example/b")),
+        ("/reset#token-abc", Some("/reset")),
+        ("/at/10:30", Some("/at/10:30")),
+        ("mailto:someone.private", None),
+        ("tel:0612345678", None),
+        ("#top", None),
+    ] {
+        let batch = CaptureBatch {
+            batch: vec![raw("$click", json!({"$tag": "a", "$href": sent}))],
+            ..Default::default()
+        };
+        let out = normalize_batch("p", batch, Utc::now()).unwrap();
+        let props: serde_json::Value = serde_json::from_str(&out.events[0].properties).unwrap();
+        assert_eq!(props.get("$href").and_then(|v| v.as_str()), kept, "{sent}");
+    }
+}
+
 /// Under a name of a secret, a value that is no text is masked too; what
 /// holds nothing stays, since it explains the error.
 #[test]

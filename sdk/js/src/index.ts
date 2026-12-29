@@ -834,11 +834,12 @@ function pageview(left?: number): void {
 }
 
 /** Campaign parameters of the landing URL (#226): `utm_*` and the common
- * click ids, as `$utm_source`... (values cut to 100 characters). */
+ * click ids, as `$utm_source`... (values cut to 100 characters). Of an
+ * `fbclid` or a `msclkid`, only that there was one. */
 function utm(): Record<string, string> {
   const out: Record<string, string> = {};
   new URLSearchParams(location.search).forEach((v, k) => {
-    if (/^(utm_(source|medium|campaign|term|content)|gclid|fbclid|msclkid)$/.test(k)) out["$" + k] = v.slice(0, 100);
+    if (/^(utm_(source|medium|campaign|term|content)|gclid|fbclid|msclkid)$/.test(k)) out["$" + k] = /^(fb|ms)/.test(k) ? "1" : v.slice(0, 100);
   });
   return out;
 }

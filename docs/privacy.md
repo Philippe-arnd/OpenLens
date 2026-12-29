@@ -43,7 +43,7 @@ When an uptime check gets no answer, the server tells an app that is down from i
 
 - IP addresses (used for the country and the rate limit, then dropped).
 - Raw user agents and referrer paths.
-- Query strings, except the campaign tags `utm_*`, `ref` and `gclid`, kept in the page URL (see *Events* above).
+- Query strings, except the campaign tags `utm_*`, `ref` and `gclid`, kept in the page URL (see *Events* above). Of an `fbclid` or a `msclkid`, only the channel it tells is kept.
 - Input values in recordings.
 
 ## Retention (fixed, D-015)
