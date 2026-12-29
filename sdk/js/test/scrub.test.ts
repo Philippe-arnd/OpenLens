@@ -139,6 +139,15 @@ test("no address of a recording keeps its query string", () => {
   for (const [tag, attrs, want] of cut) assert.deepEqual(recorded(tag, { ...attrs }), want, JSON.stringify(attrs));
   assert.equal(recorded("use", { href: "/icons.svg?sig=1#save" }, "", true).href, "/icons.svg#save");
   assert.equal(recorded("rect", { fill: "url(/paint.svg?sig=1#g)" }, "", true).fill, "url(/paint.svg#g)");
+  const set = (q: string) => `image-set(linear-gradient(rgba(0, 0, 0, 0.5), red) 1x, url("a.png${q && "?sig=(1)"}") 2x, "b.png${q}" 3x), url(c.png${q}), url(d\\).png${q}); content: "Why?"`;
+  assert.equal(recorded("div", { style: `background: ${set("?sig=1")}` }).style, `background: ${set("")}`);
+  const steps = { attributeName: "href", values: "/a.png?sig=1;/b.png?sig=2#x; /c.png", from: "/a.png?sig=1", to: "/b.png?sig=2", by: "url(/c.svg?sig=1#g)" };
+  assert.deepEqual(recorded("animate", steps, "", true), { attributeName: "href", values: "/a.png;/b.png#x; /c.png", from: "/a.png", to: "/b.png", by: "url(/c.svg#g)" });
+  // Where the app shows its texts, they stay.
+  const shown = { "data-src": "/me.png?sig=1", content: "https://app.test/p?sig=1", title: "Delete it?", "aria-label": "Really?!", "data-ask": '{"text":"Why?"}' };
+  const { "data-src": address, content, ...texts } = recorded("img", { ...shown }, "unmask");
+  assert.deepEqual([address, content].map((v) => /sig/.test(String(v))), [false, false]);
+  assert.deepEqual(texts, { title: "Delete it?", "aria-label": "Really?!", "data-ask": '{"text":"Why?"}' });
 
   // The text of a style, when it is drawn and when it changes.
   const style = { type: 2, id: 2, tagName: "style", attributes: {}, childNodes: [{ type: 3, id: 3, textContent: ".a { mask: url(/a.svg?sig=1) }" }] };

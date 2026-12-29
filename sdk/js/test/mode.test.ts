@@ -1,7 +1,7 @@
 // The two modes (#1233, D-295, D-296): what the anonymous one sends and
 // keeps, and what a switch leaves on each side.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
 import { CONFIG, type Options, type Page, open, settled, storage } from "./page";
 
@@ -206,6 +206,36 @@ test("the detailed mode finds the flags the browser kept, before the server answ
   p.sdk.shutdown();
 });
 
+test("the pages seen before the one that changes the mode stay, for a visitor", async () => {
+  for (const consent of ["granted", "pending"] as const) {
+    const p = await open({ url: "https://app.example.com/?utm_source=news" });
+    p.sdk.init({ ...ANONYMOUS, consent });
+    // Back on the first page in the end: it counts again, its first view stays.
+    for (const to of ["/pricing", "/"]) {
+      history.pushState(null, "", to);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    p.sdk.track("$vital", { $name: "LCP", $pathname: "/pricing" });
+    p.sdk.track("$vital", { $name: "CLS", $pathname: "/" });
+    p.sdk.setMode("detailed");
+    p.sdk.setConsent(true);
+    const seen = (await p.events()).map((e) => [e.event, e.properties.$pathname, e.distinct_id === "$cookieless"]);
+    assert.deepEqual(
+      seen,
+      [
+        ["$pageview", "/", true],
+        ["$scroll", "/", true],
+        ["$pageview", "/pricing", true],
+        ["$scroll", "/pricing", true],
+        ["$vital", "/pricing", true],
+        ["$pageview", "/", false],
+      ],
+      consent,
+    );
+    p.sdk.shutdown();
+  }
+});
+
 test("nobody is found again after a logout in the anonymous mode", async () => {
   for (const dims of [{}, { internal: true }]) {
     const p = await open();
@@ -240,6 +270,32 @@ test("nobody is found again after a logout in the anonymous mode", async () => {
   p.sdk.track("after");
   assert.equal((await p.events("after"))[0]?.distinct_id, "a-1");
   p.sdk.shutdown();
+});
+
+test("a logout in the anonymous mode is one in the other tabs too", async () => {
+  const a = await open();
+  a.sdk.init(DETAILED);
+  a.sdk.identify("user-1");
+  await a.events();
+  const b = await open({ kept: a.kept });
+  b.sdk.init(DETAILED);
+  b.sdk.identify("user-1");
+  await b.events();
+  a.sdk.setMode("anonymous");
+  await settled();
+  b.sdk.track("there");
+  assert.equal((await b.events("there"))[0]?.distinct_id, "$cookieless_user");
+  a.sdk.reset();
+  await settled();
+  b.sdk.track("left");
+  assert.equal((await b.events("left"))[0]?.distinct_id, "$cookieless");
+  // Somebody else, on the same screen, does not find them again.
+  b.sdk.setMode("detailed");
+  b.sdk.track("after");
+  assert.doesNotMatch(String((await b.events("after"))[0]?.distinct_id), /user-1|cookieless/);
+  assert.equal(JSON.parse(b.kept[KEY]!).uid, undefined);
+  a.sdk.shutdown();
+  b.sdk.shutdown();
 });
 
 test("the other open tabs follow, both ways", async () => {
@@ -346,6 +402,92 @@ test("a no wins over the mode, here and in the other tabs", async () => {
   b.sdk.shutdown();
 });
 
+test("a page that starts costs the other tabs nothing of what they did not send", async () => {
+  // The browser tells the removal before or after the tabs tell the mode.
+  for (const first of ["storage", "mode"]) {
+    const a = await open();
+    a.sdk.init(DETAILED);
+    a.sdk.identify("user-1");
+    a.sdk.track("unsent");
+    // The app reads the choice after `init`, on every page.
+    const b = await open({ kept: a.kept });
+    b.sdk.init(ANONYMOUS);
+    const emptied = () => a.fire("storage", undefined, { key: KEY, newValue: null });
+    if (first === "storage") emptied();
+    await settled();
+    if (first === "mode") emptied();
+    b.sdk.setMode("detailed");
+    await settled();
+    a.sdk.track("after");
+    const sent = await a.events();
+    assert.deepEqual(names(sent), ["$pageview", "$identify", "unsent", "after"], first);
+    assert.deepEqual(sent.slice(1).map((e) => e.distinct_id), ["user-1", "user-1", "user-1"], first);
+    a.sdk.shutdown();
+    b.sdk.shutdown();
+  }
+  // It starts with the visitor's no: nothing more leaves the others.
+  const a = await open();
+  a.sdk.init(DETAILED);
+  a.sdk.track("unsent");
+  const b = await open({ kept: a.kept });
+  b.sdk.setConsent(false);
+  b.sdk.init(ANONYMOUS);
+  await settled();
+  assert.deepEqual(await a.events(), []);
+  a.sdk.shutdown();
+  b.sdk.shutdown();
+});
+
+test("another tab that goes back to the detailed mode goes on with the same recording", async () => {
+  const a = await open({ kept: from0191() });
+  a.sdk.init(DETAILED);
+  const b = await open({ kept: a.kept });
+  b.sdk.init(DETAILED);
+  await b.events();
+  a.sdk.setMode("anonymous");
+  await settled();
+  assert.deepEqual(Object.keys(b.kept), ["theme"]);
+  b.sdk.setMode("detailed");
+  assert.equal(JSON.parse(b.kept[KEY]!).sid, "s-1");
+  // From 0, its chunks would take the place of the first ones.
+  assert.equal(b.kept["openlens_rseq_s-1"], "4");
+  assert.equal(b.kept[`${KEY}_survey_nps`], "1");
+  a.sdk.shutdown();
+  b.sdk.shutdown();
+});
+
+test("a tab stopped by a no waits for a yes, not for a page that starts", async () => {
+  for (const config of [ANONYMOUS, DETAILED]) {
+    const a = await open();
+    a.sdk.init(DETAILED);
+    const b = await open({ kept: a.kept });
+    b.sdk.init(DETAILED);
+    await b.events();
+    a.sdk.setConsent(false);
+    b.fire("storage", undefined, { key: KEY, newValue: null });
+    await settled();
+    const sent = b.requests.length;
+
+    const c = await open({ kept: a.kept });
+    c.sdk.init(config);
+    await settled();
+    c.sdk.setMode("detailed");
+    b.fire("storage", undefined, { key: KEY, newValue: c.kept[KEY] });
+    await settled();
+    b.sdk.track("refused");
+    b.sdk.flush();
+    await settled();
+    assert.equal(b.requests.length, sent, config.mode);
+
+    c.sdk.setConsent(true);
+    await settled();
+    b.sdk.track("accepted");
+    assert.equal((await b.events("accepted")).length, 1, config.mode);
+    assert.deepEqual(await b.events("refused"), []);
+    for (const p of [a, b, c]) p.sdk.shutdown();
+  }
+});
+
 test("Do Not Track and Global Privacy Control win over the detailed mode", async () => {
   for (const navigator of [{ doNotTrack: "1" }, { globalPrivacyControl: true }]) {
     const p = await open({ navigator, kept: from0191() });
@@ -424,6 +566,30 @@ test("anonymous: no survey, since the browser cannot know it was answered", asyn
   p.sdk.setMode("detailed");
   await settled();
   assert.ok(p.window.__openlensSurvey);
+  p.sdk.shutdown();
+});
+
+test("a survey about to show does not once the mode is anonymous, and is asked later", async () => {
+  const p = await open({
+    answer: (url) => (url.includes("/flags?") ? new Response('{"surveys":[{"key":"nps","question":"?","kind":"rating","choices":[],"trigger":"$pageview"}]}') : undefined),
+  });
+  let shown = 0;
+  p.window.__openlensSurveyShow = () => shown++;
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    p.sdk.init({ ...DETAILED, replay: false });
+    await settled();
+    p.sdk.setMode("anonymous");
+    mock.timers.tick(1200);
+    assert.equal(shown, 0);
+    p.sdk.setMode("detailed");
+    await settled();
+    mock.timers.tick(1200);
+    assert.equal(shown, 1);
+  } finally {
+    mock.timers.reset();
+    delete p.window.__openlensSurveyShow;
+  }
   p.sdk.shutdown();
 });
 

@@ -120,8 +120,10 @@ let consent: Config["consent"];
 /** The last `identify` whose event has not left, for a visitor who accepts
  * later: in memory only. */
 let who: [string, Dimensions] | undefined;
-/** Stopped by a no in another tab: a yes there starts this one again. */
-let paused = false;
+/** Stopped by another tab. 1: it emptied the browser, and the SDK that
+ * writes there again starts this one. 2: it said that the visitor refused,
+ * and only their yes does. */
+let paused = 0;
 /** The mode the app asked for, kept for `init` when it comes first. */
 let mode: Config["mode"];
 /** The anonymous mode is on (D-295). */
@@ -440,7 +442,12 @@ function maybeSurvey(event: string): void {
     __openlensSurveyShow?: () => void;
   };
   w.__openlensSurvey = { survey: s, answer: (v) => close({ $answer: v }), dismiss: () => close({ $dismissed: true }) };
-  setTimeout(() => (w.__openlensSurveyShow ? w.__openlensSurveyShow() : script("/s.js")), 1200);
+  setTimeout(() => {
+    // The anonymous mode, or a no, may have come meanwhile.
+    if (anonymous || consent !== "granted") surveyOpen = false;
+    else if (w.__openlensSurveyShow) w.__openlensSurveyShow();
+    else script("/s.js");
+  }, 1200);
 }
 
 /** A search in the app and how many results it gave. Its text is sent only when it found nothing. */
@@ -583,8 +590,14 @@ function sign(internal?: boolean): void {
 /** Forget the user (call on logout). A no-op while nobody is identified, so
  * calling it on every logged-out page load does not mint a new visitor. */
 export function reset(): void {
+  // In the anonymous mode nothing in the browser tells the other tabs.
+  if (leave() && anonymous) tell(undefined, "left");
+}
+
+/** The user logged out, here or in another tab. False if there was none. */
+function leave(): boolean {
   who = undefined;
-  if (!cfg || !(state.uid || state.user)) return;
+  if (!cfg || !(state.uid || state.user)) return false;
   // Nor is that user found again by a yes or by the detailed mode.
   for (const name of ["", "_flags", "_variants"]) delete removed[storageKey() + name];
   flush();
@@ -595,14 +608,21 @@ export function reset(): void {
   keep("_variants", (activeVariants = {}));
   activeSurveys = [];
   loadFlags();
+  return true;
 }
 
 /** Grant or withdraw consent at runtime. An answer given before `init` is
  * kept for it. Yes starts what waited for it; no also removes what the SDK
  * kept in the browser. */
 export function setConsent(granted: boolean): void {
+  answer(granted);
+  tell(undefined, consent);
+}
+
+/** The visitor's answer, given here or in another tab. */
+function answer(granted: boolean): void {
   const before = consent;
-  paused = false;
+  paused = 0;
   if (cfg && refuses()) granted = false;
   consent = granted ? "granted" : "denied";
   if (!cfg) return;
@@ -620,7 +640,6 @@ export function setConsent(granted: boolean): void {
   }
   // The recorder stops and empties its buffer (#327), or starts afresh.
   wake();
-  tell(undefined, consent);
 }
 
 /** Measure the person anonymously or in detail from now on (D-295), without
@@ -661,9 +680,20 @@ function turn(on: boolean, here?: boolean): void {
     move();
     removed[storageKey()] = JSON.stringify(state);
   } else {
-    // The app reads the choice just after `init`: the page counts once, in
-    // detail. What else was done stays anonymous.
-    if (here && lastPath) queue = queue.filter((e) => !/^\{"event":"\$(pageview|scroll|vital)"/.test(e));
+    // The app reads the choice just after `init`: this page counts once, in
+    // detail. The pages seen before it, and what else was done, stay anonymous.
+    if (here && lastPath) {
+      let again = true;
+      queue = queue
+        .reverse()
+        .filter((e) => {
+          const { event, properties } = JSON.parse(e) as { event: string; properties: Props };
+          const drop = again && /^\$(pageview|scroll|vital)$/.test(event) && properties.$pathname === route();
+          if (event === "$pageview") again = false;
+          return !drop;
+        })
+        .reverse();
+    }
     flush();
   }
   anonymous = on;
@@ -678,6 +708,9 @@ function turn(on: boolean, here?: boolean): void {
   } else load(JSON.parse(removed[storageKey()] || "null"));
 }
 
+/** What a tab tells the others of the person: their answer, or a logout. */
+type Said = Config["consent"] | "left";
+
 /** Follow the other open tabs that use a mode. */
 function listen(): void {
   if (tabs) return;
@@ -688,32 +721,45 @@ function listen(): void {
     return;
   }
   tabs.onmessage = (e) => {
-    const [on, said, theirs] = e.data as [boolean?, Config["consent"]?, string?];
+    const [on, said, theirs, live, starts] = e.data as [boolean?, Said?, Record<string, string>?, boolean?, boolean?];
+    if (said === "left") {
+      if (anonymous) leave();
+      return;
+    }
+    // Stopped by the change, which emptied the browser, and not by a no.
+    const back = paused === 1 && live;
     if (on === !anonymous) {
-      if (!on) {
-        // Who is there now is what that tab says, not what this one knew.
-        who = undefined;
-        removed[storageKey()] = theirs!;
+      if (back) {
+        paused = 0;
+        consent = "granted";
       }
+      // Nobody chose anything: what was done here in detail is still sent.
+      if (starts && said !== "denied") flush();
+      // Who is there now is what that tab says, not what this one knew.
+      if (!on) who = undefined;
+      Object.assign(removed, theirs);
       change(on);
     }
-    if (said === "denied") pause();
-    else if (said && paused) setConsent(true);
+    if (said === "denied") pause(2);
+    else if (paused && (said || back)) answer(true);
   };
 }
 
-/** Tell the other open tabs the mode, if it was set, and the visitor's
- * answer: a yes starts again those that the change has stopped. */
-function tell(on?: boolean, said: Config["consent"] = consent === "granted" ? consent : undefined): void {
-  if (tabs) tabs.postMessage([on, said, on === false && JSON.stringify(state)]);
+/** Tell the other open tabs the mode, if it was set, and what the visitor
+ * `said`, if they did. With the mode goes who is there now, or what was taken
+ * out of the browser: any of them may put it back, and the numbers of the
+ * replay chunks go on. `live`: those that the change has stopped go on; how a
+ * page `starts` is no yes for the others. */
+function tell(on?: boolean, said?: Said, live = consent === "granted", starts?: boolean): void {
+  if (tabs) tabs.postMessage([on, said, on ? removed : on === false && { [storageKey()]: JSON.stringify(state) }, live, starts]);
 }
 
-/** The visitor said no in another tab, which emptied the browser: nothing
- * is captured, sent or written back here either, until a yes. */
-function pause(): void {
-  if (consent !== "granted") return;
+/** Another tab emptied the browser, or said no: nothing is captured, sent or
+ * written back here either, until it says otherwise. */
+function pause(why = 1): void {
+  if (consent !== "granted" && !paused) return;
   consent = "denied";
-  paused = true;
+  paused = Math.max(paused, why);
   wake();
 }
 
@@ -1194,7 +1240,8 @@ export function init(config: Config): void {
   if (!config.host || !config.key) return;
   cfg = { ...config, host: config.host.replace(/\/$/, ""), release: config.release || detectRelease() };
   // The visitor's answer wins over how the app starts; a no wins over all.
-  const refused = consent === "denied";
+  const said = consent;
+  const refused = said === "denied";
   consent = refused || config.consent === "denied" || refuses() ? "denied" : consent || config.consent || "granted";
   try {
     build = buildFingerprint(pageAssets(), location.origin, config.host);
@@ -1213,10 +1260,10 @@ export function init(config: Config): void {
   if (mode != null) {
     listen();
     // Whatever is not the one word that allows more.
-    if (mode !== "detailed") {
-      turn(true);
-      tell(true, refused ? consent : undefined);
-    }
+    const nameless = mode !== "detailed";
+    if (nameless) turn(true);
+    // It stopped the others only if there was something to take away.
+    tell(nameless || undefined, said === consent ? said : undefined, consent !== "denied" && state.last > 0, true);
   }
   arrive();
   if (consent === "denied") return;
@@ -1252,7 +1299,7 @@ function start(): void {
     addEventListener("storage", (e) => {
       if (e.key !== storageKey() || anonymous) return;
       if (!e.newValue) pause();
-      else if (paused) setConsent(true);
+      else if (paused === 1) answer(true);
     });
   } else if (auto && sawPage) pageview();
   if (consent !== "granted") return;
