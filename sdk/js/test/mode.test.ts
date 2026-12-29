@@ -206,6 +206,36 @@ test("the detailed mode finds the flags the browser kept, before the server answ
   p.sdk.shutdown();
 });
 
+test("the pages seen before the one that changes the mode stay, for a visitor", async () => {
+  for (const consent of ["granted", "pending"] as const) {
+    const p = await open({ url: "https://app.example.com/?utm_source=news" });
+    p.sdk.init({ ...ANONYMOUS, consent });
+    // Back on the first page in the end: it counts again, its first view stays.
+    for (const to of ["/pricing", "/"]) {
+      history.pushState(null, "", to);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    p.sdk.track("$vital", { $name: "LCP", $pathname: "/pricing" });
+    p.sdk.track("$vital", { $name: "CLS", $pathname: "/" });
+    p.sdk.setMode("detailed");
+    p.sdk.setConsent(true);
+    const seen = (await p.events()).map((e) => [e.event, e.properties.$pathname, e.distinct_id === "$cookieless"]);
+    assert.deepEqual(
+      seen,
+      [
+        ["$pageview", "/", true],
+        ["$scroll", "/", true],
+        ["$pageview", "/pricing", true],
+        ["$scroll", "/pricing", true],
+        ["$vital", "/pricing", true],
+        ["$pageview", "/", false],
+      ],
+      consent,
+    );
+    p.sdk.shutdown();
+  }
+});
+
 test("nobody is found again after a logout in the anonymous mode", async () => {
   for (const dims of [{}, { internal: true }]) {
     const p = await open();

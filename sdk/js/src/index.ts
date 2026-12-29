@@ -675,9 +675,20 @@ function turn(on: boolean, here?: boolean): void {
     move();
     removed[storageKey()] = JSON.stringify(state);
   } else {
-    // The app reads the choice just after `init`: the page counts once, in
-    // detail. What else was done stays anonymous.
-    if (here && lastPath) queue = queue.filter((e) => !/^\{"event":"\$(pageview|scroll|vital)"/.test(e));
+    // The app reads the choice just after `init`: this page counts once, in
+    // detail. The pages seen before it, and what else was done, stay anonymous.
+    if (here && lastPath) {
+      let again = true;
+      queue = queue
+        .reverse()
+        .filter((e) => {
+          const { event, properties } = JSON.parse(e) as { event: string; properties: Props };
+          const drop = again && /^\$(pageview|scroll|vital)$/.test(event) && properties.$pathname === route();
+          if (event === "$pageview") again = false;
+          return !drop;
+        })
+        .reverse();
+    }
     flush();
   }
   anonymous = on;
