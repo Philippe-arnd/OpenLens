@@ -113,6 +113,18 @@ fn a_role_or_projects_need_the_email_they_are_for() {
     assert!(parses(&["--email", "ann", "--role", "admin"]));
 }
 
+/// A new link for an admin with no `--role` must not say `viewer`: the
+/// server would change the access they have.
+#[test]
+fn a_role_left_out_is_not_sent_as_viewer() {
+    let line = ["openlens-cli", "login-link", "--email", "ann"];
+    let cli = <super::Cli as clap::Parser>::try_parse_from(line).unwrap();
+    let super::Command::LoginLink { role, projects, .. } = cli.command else {
+        panic!("another command");
+    };
+    assert_eq!((role, projects), (None, None));
+}
+
 /// An answer the server cut is printed as such.
 #[test]
 fn sql_reads_whether_the_server_cut_the_answer() {
