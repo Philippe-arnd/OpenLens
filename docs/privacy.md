@@ -101,9 +101,9 @@ The SDK also sends nothing when the browser sends Do Not Track or Global Privacy
 
 ## Cookieless mode
 
-Add `data-cookieless` to the script tag (or `init({ cookieless: true })`). The SDK then writes nothing to the device (no cookie, no localStorage; its state stays in memory), and the server turns each anonymous visitor into a hash of a salt that changes every UTC day, the project, the address and the user agent; the address is not stored, and yesterday's salt is overwritten, so a visitor can't be followed from one day to the next. A session continues while the visitor is active within 30 minutes. Logged-in users keep their own id, but the daily id is never linked to it. Session replay is off in this mode.
+Add `data-cookieless` to the script tag (or `init({ cookieless: true })`). The SDK then writes nothing to the device (no cookie, no localStorage; its state stays in memory), and the server turns each anonymous visitor into a hash of a salt that changes every UTC day, the project, the address and the user agent; the address is not stored, and yesterday's salt is overwritten, so a visitor can't be followed from one day to the next. A session continues while the visitor is active within 30 minutes. Logged-in users keep their own id, but the daily id is never linked to it: they share no event and no session. A session is split at the sign-in, and what a page did just before it calls `identify` is stored under the person's id only (D-304). Session replay is off in this mode.
 
-What it changes: anonymous visitors count as new every day (returning visitors, retention and churn rely on logged-in users), and behind no proxy (no `X-Forwarded-For`) every request counts as a new visitor.
+What it changes: anonymous visitors count as new every day (returning visitors, retention and churn rely on logged-in users), a visit with a sign-in in the middle counts as two sessions, and behind no proxy (no `X-Forwarded-For`) every request counts as a new visitor.
 
 ## Anonymous by default, detailed by choice
 
