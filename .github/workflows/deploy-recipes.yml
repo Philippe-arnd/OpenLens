@@ -19,6 +19,7 @@ on:
       - deploy/systemd/**
       - deploy/docker/**
       - deploy/swarm/**
+      - deploy/nomad/**
       - docs/deploy/docker.md
       - .github/workflows/deploy-recipes.yml
   push:
@@ -49,7 +50,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: shellcheck deploy/systemd/openlens-update deploy/docker/openlens-compose-update
+      - run: >-
+          shellcheck deploy/systemd/install.sh deploy/systemd/openlens-update deploy/docker/openlens-compose-update
+          deploy/swarm/openlens-swarm-update deploy/nomad/openlens-nomad-update
       - run: docker compose -f deploy/swarm/openlens.yaml config -q
 
   systemd:

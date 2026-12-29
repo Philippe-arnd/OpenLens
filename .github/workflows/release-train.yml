@@ -70,7 +70,10 @@ jobs:
           tag="v$v"
           { echo "version=$v"; echo "tag=$tag"; echo "commit=$commit"; } >> "$GITHUB_OUTPUT"
           git rev-parse -q --verify "refs/tags/$tag" >/dev/null && skip "$tag already exists"
-          unreleased=$(scripts/release/unreleased.sh HEAD "$prev" | grep -c '^- ' || true)
+          # On its own line: an error there stops the train, and is not taken
+          # for a release with nothing new.
+          entries=$(scripts/release/unreleased.sh HEAD "$prev")
+          unreleased=$(grep -c '^- ' <<< "$entries" || true)
           [ "$unreleased" -gt 0 ] || skip "nothing new under [Unreleased] since ${prev:-the start}"
           for l in release-blocker release-hold; do
             n=$(gh issue list -R "$GITHUB_REPOSITORY" --label "$l" --state open --json number -q 'length')
