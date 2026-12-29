@@ -906,7 +906,7 @@ pub fn player(
                                 a.ol-c-at href={ (base) "?t=" (c.at_ms) "#c" (c.id) } { (duration(c.at_ms as f64 / 1000.0)) }
                                 " "
                                 span.comment-body { (c.body) }
-                                span.muted.small { " — " (c.author) " · " (c.created_at.get(..10).unwrap_or(&c.created_at)) }
+                                span.muted.small { " — " (c.author) " · " (local_time(&c.created_at, view.tz, false)) }
                                 @if may_delete(c) {
                                     " "
                                     a.btn.ghost href=(crate::detail::confirm_item_href(&base, Confirm::Delete, &c.id.to_string())) aria-label="Delete this comment" { "Delete…" }
@@ -933,6 +933,48 @@ pub fn player(
 
 #[cfg(test)]
 mod tests {
+    /// Just before midnight UTC is the next day in Paris.
+    #[test]
+    fn a_comment_has_the_day_of_the_reader() {
+        let c = openlens_meta::ReplayComment {
+            id: 1,
+            session: "s1".into(),
+            at_ms: 0,
+            user_id: "owner".into(),
+            author: "owner".into(),
+            body: "Here".into(),
+            created_at: "2026-11-01T23:30:00.5+00:00".into(),
+        };
+        let page = |tz: &str| {
+            let view = crate::ReplayView {
+                recordings: &[],
+                digest: Err("not read"),
+                tz,
+            };
+            let p = crate::ProjectInfo {
+                id: "d",
+                name: "D",
+                key: "k",
+            };
+            let viewer = crate::RowActions {
+                me: None,
+                pending: None,
+            };
+            super::player(
+                &p,
+                "s1",
+                None,
+                None,
+                std::slice::from_ref(&c),
+                viewer,
+                &view,
+            )
+            .into_string()
+        };
+        assert!(page("UTC").contains("2026-11-01"));
+        assert!(page("Europe/Paris").contains("2026-11-02"));
+    }
+
     #[test]
     fn the_rate_reason_names_the_budget_in_force() {
         let floor = openlens_engine::replay_rate::DAILY_BUDGET;

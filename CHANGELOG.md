@@ -60,6 +60,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Browser SDK** (#1277): with two tabs in the detailed mode, a logout in one just before it turns anonymous is a logout in the other too. The other tab still counted as somebody signed in, and going back to the detailed mode there found the person again.
 - **The labels of a curve's axis on the board** (#1277) are the values of its lines. A share that goes up to 10% showed 0, 2, 5, 8 and 10% for lines at 0, 2.5, 5, 7.5 and 10%.
 - **A certificate that expires is no longer called a regression** (#1277) on the Uptime page and on the board. On the timeline, neither are an error budget, a job and the check of an environment.
+- **The date of a comment on a recording** (#1277) is in your time zone, with its time. It was the day in UTC.
 <!-- 0.21 end -->
 
 ### Added
