@@ -101,6 +101,7 @@ With the script tag, add `data-mode="anonymous"`.
 - **To anonymous:** the recording stops, what was not sent is dropped, and everything the SDK kept in the browser is removed, also what an older version kept.
 - **The other open tabs follow**, if they gave a mode too. One that never did stops when the browser is emptied, as after `setConsent(false)`.
 - Do Not Track, Global Privacy Control and `setConsent` win over the mode.
+- **Your server must follow the choice too.** The server SDKs send a user's id each time they are given one: give them none for a person in the anonymous mode ([how](https://github.com/Philippe-arnd/OpenLens/blob/main/sdk/SERVER.md#people-measured-anonymously)).
 
 ## Privacy
 

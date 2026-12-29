@@ -94,6 +94,83 @@ async fn route_stats_are_summed_per_route_shown_and_kept_out_of_user_activity() 
     assert_eq!(bad_days.status(), StatusCode::BAD_REQUEST);
 }
 
+/// #1239: the labels of a route split its requests and never add to them.
+/// One that may name somebody is not stored; past the most that are given,
+/// the others are one; a route without a label has none.
+#[tokio::test]
+async fn the_labels_of_a_route_split_its_requests() {
+    use openlens_engine::routes::MAX_LABELS;
+
+    let h = harness();
+    let mut events = Vec::new();
+    let mut point = |route: &str, label: Option<&str>, status: i64, count: i64, bucket: usize| {
+        let mut buckets = [0; 15];
+        buckets[bucket] = count;
+        let uuid = u32::try_from(events.len()).unwrap() + 1;
+        let mut e = stats(uuid, status, count, buckets);
+        e["properties"]["http.route"] = route.into();
+        if let Some(l) = label {
+            e["properties"]["$request_label"] = l.into();
+        }
+        events.push(e);
+    };
+    point("/mcp", Some("mcp:list_tasks"), 200, 60, 2);
+    point("/mcp", Some("mcp:list_tasks"), 500, 20, 2);
+    point("/mcp", Some("mcp:export"), 200, 10, 9);
+    point("/mcp", Some("user:42"), 200, 3, 2);
+    point("/mcp", None, 200, 7, 2);
+    point("/api/items", None, 200, 5, 2);
+    for i in 0..MAX_LABELS + 9 {
+        point("/api/many", Some(&format!("tool-{i}")), 200, 2, 2);
+    }
+    let sent = events.len();
+    let body = serde_json::json!({ "key": h.key, "batch": events }).to_string();
+    let (status, v) = post(&h, "/capture", body.into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["accepted"], sent);
+    openlens_server::flush_now(&h.state).unwrap();
+
+    let r = get(&h, "/api/projects/default/routes?days=1", None, true).await;
+    let text = body_text(r).await;
+    assert!(!text.contains("user:42"), "{text}");
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let route = |path: &str| {
+        let list = v["routes"].as_array().unwrap();
+        list.iter().find(|r| r["route"] == path).cloned().unwrap()
+    };
+    let requests = |labels: &serde_json::Value| -> i64 {
+        let list = labels.as_array().unwrap();
+        list.iter().map(|l| l["requests"].as_i64().unwrap()).sum()
+    };
+
+    let mcp = route("/mcp");
+    let labels = &mcp["labels"];
+    assert_eq!(mcp["requests"], 100);
+    assert_eq!(mcp["errors"], 20);
+    assert_eq!(requests(labels), 93, "all but those without a label");
+    let names: Vec<&str> = labels
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|l| l["label"].as_str())
+        .collect();
+    assert_eq!(names, ["mcp:list_tasks", "mcp:export", "(other)"]);
+    assert_eq!(labels[0]["requests"], 80);
+    assert_eq!(labels[0]["errors"], 20);
+    assert!(labels[1]["p95_ms"].as_f64() > labels[0]["p95_ms"].as_f64());
+
+    let many = route("/api/many");
+    let labels = &many["labels"];
+    assert_eq!(labels.as_array().unwrap().len(), MAX_LABELS + 1);
+    assert_eq!(labels[MAX_LABELS]["label"], "(other)");
+    assert_eq!(Some(requests(labels)), many["requests"].as_i64());
+    assert!(route("/api/items").get("labels").is_none());
+
+    let cookie = login_cookie(&h).await;
+    let page = body_text(get(&h, "/p/default/routes", Some(&cookie), false).await).await;
+    assert!(page.contains("mcp:list_tasks") && page.contains("without a label"));
+}
+
 /// #624: the Errors page tags each group Browser or Server, filters on
 /// it, and a server error sent with a recorded browser session links to
 /// that replay. A value it does not know shows every group.
