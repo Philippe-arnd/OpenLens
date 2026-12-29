@@ -359,6 +359,37 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
     }
 }
 
+/// The rows come by the share that reached value: the top channel is the
+/// one with the most users, not the first row.
+#[test]
+fn the_top_channel_is_the_one_that_brought_the_most_users() {
+    let row = |value: &str, users, reached| AcquisitionRow {
+        value: value.into(),
+        users,
+        reached,
+        ..AcquisitionRow::default()
+    };
+    let top = |rows: &[AcquisitionRow]| {
+        let html = render(acquisition(
+            &project(),
+            &Board::default(),
+            &Filters::default(),
+            rows,
+            "channel",
+            false,
+        ));
+        part(&html, "Top channel", "reached value").to_owned()
+    };
+    let html = top(&[
+        row("newsletter", 2, 2),
+        row("search", 40, 10),
+        row("ads", 40, 5),
+    ]);
+    // On equal users, the one whose users reached value more often.
+    assert!(html.contains("search") && html.contains("25%"), "{html}");
+    assert!(html.contains("of its 40 users"), "{html}");
+}
+
 /// D-266: amounts counted a while ago say when, and so does their absence:
 /// a first payment may have come since.
 #[test]
@@ -372,6 +403,10 @@ fn revenue_says_when_its_amounts_were_counted() {
     let mut b = Board::default();
     assert!(!dated(&b, Some(&paid)) && !dated(&b, None));
     b.long_computed_at = Some(at.with_timezone(&chrono::Utc));
+    assert!(dated(&b, Some(&paid)) && dated(&b, None));
+    // A board kept from before new data: its own hour, for the same reason.
+    b.long_computed_at = None;
+    b.computed_at = Some(at.with_timezone(&chrono::Utc));
     assert!(dated(&b, Some(&paid)) && dated(&b, None));
 }
 
