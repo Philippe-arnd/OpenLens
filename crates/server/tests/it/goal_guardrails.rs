@@ -26,6 +26,14 @@ async fn a_guardrail_limit_that_is_not_a_number_is_refused() {
         assert!(html.contains("is a number, such as"), "{html}");
         assert!(stored().is_null(), "{typed}: nothing is set");
     }
+    // So is a number of releases: the date was taken instead.
+    for typed in ["three", "2.5", "-1"] {
+        let form = format!("{goal}&releases={typed}");
+        let (s, html) = post_form_body(&h, "/p/default/goals", &owner, &form).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{typed}");
+        assert!(html.contains("is a whole number, such as"), "{html}");
+        assert!(stored().is_null(), "{typed}: nothing is set");
+    }
     let form = format!("{goal}&guard1_limit=1000");
     let s = post_form(&h, "/p/default/goals", &owner, &form).await;
     assert_eq!(s, StatusCode::SEE_OTHER);
