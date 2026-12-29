@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-284). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-285). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -45,7 +45,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-028](D-028.md) | 2026-11-24 | Page rollups, and clicks lose their detail after 30 days | amended by [D-158](D-158.md) |
 | [D-029](D-029.md) | 2026-11-24 | One long query at a time; compacted days sorted for pruning | amended by [D-138](D-138.md) |
 | [D-030](D-030.md) | 2026-11-24 | The API contract: `/api/v1`, a typed route table, closed error codes | accepted |
-| [D-031](D-031.md) | 2026-11-24 | With S3 set, old event days live on S3 only | amended by [D-032](D-032.md) and [D-270](D-270.md) |
+| [D-031](D-031.md) | 2026-11-24 | With S3 set, old event days live on S3 only | amended by [D-032](D-032.md), [D-270](D-270.md) and [D-285](D-285.md) |
 | [D-032](D-032.md) | 2026-11-25 | The cold tier is an explicit opt-in, guarded by the bucket's lifecycle | accepted |
 | [D-033](D-033.md) | 2026-11-25 | The query budget follows the container, with no setting | amended by [D-097](D-097.md) and [D-133](D-133.md) |
 | [D-034](D-034.md) | 2026-11-25 | Environments: host rules on the server, and an unknown host is not production | accepted |
@@ -248,7 +248,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-267](D-267.md) | 2026-12-29 | Each query of a board has two minutes, and one that runs out of memory runs again alone on one thread; people are put on one row before they are counted, task times are exact, and the release states, the delivery metrics, the filter bar and the survival curve read the daily tables in every zone; amends D-068, D-071, D-072, D-074, D-262 | accepted |
 | [D-268](D-268.md) | 2026-12-29 | `session_day` says how a session started (the stored id of its first event, its first page view), and the board's anonymous traffic reads it for closed days; each kept day is rolled up once more for that table; amends D-041, D-111 | accepted |
 | [D-269](D-269.md) | 2026-12-29 | A block of the board that cannot be read leaves the others: the page and the API name it and say why, what decides from a board refuses it, and the board is computed again soon; amends D-071, D-264 | amended by [D-276](D-276.md) and [D-281](D-281.md) |
-| [D-270](D-270.md) | 2026-12-29 | The S3 copy follows the disk: a file replaced here and the days of a deleted project are deleted there at the next hourly copy; an object this server did not send is never deleted as replaced; amends D-016, D-031 | accepted |
+| [D-270](D-270.md) | 2026-12-29 | The S3 copy follows the disk: a file replaced here and the days of a deleted project are deleted there at the next hourly copy; an object this server did not send is never deleted as replaced; amends D-016, D-031 | amended by [D-285](D-285.md) |
 | [D-271](D-271.md) | 2026-12-29 | After a change of the feature map, the four daily tables that depend on it are made again in the background for every closed day that has its events, the newest days first; a mark in the file says which map made it; amends D-040, D-148 | accepted |
 | [D-272](D-272.md) | 2026-12-29 | Events that come after a day was rolled up reach its daily tables: once a day at most for those of an SDK that was offline, while the days of an import are read from their events until they are rolled up again; amends D-025 | accepted |
 | [D-273](D-273.md) | 2026-12-29 | A new account gets a random id; the failure budget covers every place that reads a bearer token; an access check that cannot read the store refuses; amends D-141 | accepted |
@@ -263,3 +263,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-282](D-282.md) | 2026-12-29 | An import refuses an event whose time it cannot read, and knows the chunks of 0.19.0; `flags set` changes only what is given | accepted |
 | [D-283](D-283.md) | 2026-12-29 | A tool call is checked against the types its tool declares before the tool runs; a tool that makes several changes reads all its arguments first and says which changes were made when a later one fails; `verify` and `propose_action` are not announced as read-only | accepted |
 | [D-284](D-284.md) | 2026-12-29 | One server per data directory: a second one does not start, and only `openlens` without an argument starts one; going back to an older version deletes no upgrade copy, and the copies are named after the version they come from | accepted |
+| [D-285](D-285.md) | 2026-12-29 | What the cold tier does when S3, the disk and the markers disagree: a backup put back, a day without its daily tables, a key that cannot delete; amends D-031, D-270 | accepted |

@@ -49,7 +49,7 @@ fn page(items: &[(String, String)], query: &str) -> Vec<u8> {
 
 /// An S3 endpoint that keeps objects: PUT (whole or in parts), GET, DELETE
 /// and list-type=2. It refuses to store a key that contains the text of the
-/// object `__refuse__`.
+/// object `__refuse__`, and to delete while there is an object `__keep__`.
 fn fake_store() -> (String, Store) {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
@@ -120,6 +120,9 @@ fn fake_store() -> (String, Store) {
                 "PUT" => {
                     store.insert(key, body);
                     ("200 OK", Vec::new())
+                }
+                "DELETE" if store.contains_key("__keep__") => {
+                    ("403 Forbidden", b"<Code>AccessDenied</Code>".to_vec())
                 }
                 "DELETE" => {
                     store.remove(&key);
@@ -361,13 +364,15 @@ fn old_days_move_to_s3_only_when_verified_and_stay_erasable() {
         .find(|k| k.contains(&format!("date={old}")))
         .cloned()
         .unwrap();
-    let saved = store.lock().unwrap().remove(&k).unwrap();
+    store.lock().unwrap().remove(&k).unwrap();
     assert_eq!(
         offload(&cfg, root, &meta, today, &HashSet::new()).unwrap(),
         0
     );
     assert!(old_dir.is_dir());
-    store.lock().unwrap().insert(k, saved);
+    // The next copy sends it again.
+    s3::sync(&cfg, root, &meta, &today.to_string()).unwrap();
+    assert!(store.lock().unwrap().contains_key(&k));
     // Verified: the old day goes, the recent one stays.
     assert_eq!(
         offload(&cfg, root, &meta, today, &HashSet::new()).unwrap(),
@@ -397,7 +402,7 @@ fn old_days_move_to_s3_only_when_verified_and_stay_erasable() {
     let ids: HashSet<String> = ["bob".to_owned()].into();
     assert_eq!(erase(&cfg, root, "p", &ids).unwrap(), 1);
     assert!(!old_dir.exists());
-    restore_project(&cfg, root, "p").unwrap();
+    restore_project(&cfg, root, &meta, "p").unwrap();
     assert_eq!(
         openlens_storage::count_rows(root, "p").unwrap(),
         2,
@@ -485,6 +490,33 @@ impl Tier {
             &HashSet::new(),
         )
         .unwrap()
+    }
+    fn restore(&self) -> Result<usize, String> {
+        restore_project(&self.cfg, self.root(), &self.meta, "p")
+    }
+    fn erase(&self, who: &str) -> Result<usize, String> {
+        let ids: HashSet<String> = [who.to_owned()].into();
+        erase(&self.cfg, self.root(), "p", &ids)
+    }
+    /// The bucket refuses to delete, or does not any more.
+    fn refuse_deletes(&self, on: bool) {
+        let mut store = self.store.lock().unwrap();
+        if on {
+            store.insert("__keep__".into(), Vec::new());
+        } else {
+            store.remove("__keep__");
+        }
+    }
+    fn marker(&self) -> PathBuf {
+        marker(self.root(), "p", self.old)
+    }
+    /// Ann's and bob's events of `old`, on S3 only.
+    fn cold(&self) {
+        let events = [event(self.old, "ann", 1), event(self.old, "bob", 2)];
+        put_events(self.root(), &events);
+        put_rollup(self.root(), self.old);
+        self.sync().unwrap();
+        assert_eq!(self.offload(), 1);
     }
     fn rows(&self) -> usize {
         openlens_storage::count_rows(self.root(), "p").unwrap()
@@ -632,7 +664,7 @@ fn late_events_join_a_cold_day() {
     assert_eq!(on_s3(&t.store, t.old).len(), 2, "the cold part stays");
     assert_eq!(t.offload(), 1);
     assert_eq!(t.rows(), 0);
-    restore_project(&t.cfg, t.root(), "p").unwrap();
+    t.restore().unwrap();
     assert_eq!(t.rows(), 2);
 }
 
@@ -652,24 +684,38 @@ fn a_day_whose_tables_went_during_the_checks_does_not_move() {
 }
 
 /// Before 0.19.1 the objects a rewrite replaced stayed on S3.
-fn two_versions(t: &Tier) -> String {
-    put_events(t.root(), &[event(t.old, "ann", 1), event(t.old, "bob", 2)]);
-    put_rollup(t.root(), t.old);
-    let dir = t.root().join(rel("p", t.old));
+fn two_versions(t: &Tier, day: NaiveDate) -> String {
+    put_events(t.root(), &[event(day, "ann", 1), event(day, "bob", 2)]);
+    put_rollup(t.root(), day);
+    let dir = t.root().join(rel("p", day));
     let first = s3::day_files(&dir).unwrap().remove(0);
-    let key = format!("prod/{}/{}", rel("p", t.old), s3::name_of(&first));
+    let key = format!("prod/{}/{}", rel("p", day), s3::name_of(&first));
     let body = fs::read(&first).unwrap();
     t.store.lock().unwrap().insert(key, body);
     let ids: HashSet<String> = ["bob".to_owned()].into();
-    openlens_storage::erase_day(t.root(), "p", t.old, &ids).unwrap();
-    t.meta.forget("p", &["bob".to_owned()]).unwrap();
+    openlens_storage::erase_day(t.root(), "p", day, &ids).unwrap();
     s3::name_of(&first)
+}
+
+/// Days as 0.19.0 left them: the marker names the files, S3 holds one more.
+fn left_by_0_19_0(t: &Tier, days: &[NaiveDate]) -> Vec<String> {
+    let first = days.iter().map(|day| two_versions(t, *day)).collect();
+    t.sync().unwrap();
+    for day in days {
+        let dir = t.root().join(rel("p", *day));
+        let to = marker(t.root(), "p", *day);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::write(&to, s3::listing(&s3::day_files(&dir).unwrap())).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+    }
+    first
 }
 
 #[test]
 fn a_day_with_older_versions_on_s3_is_put_in_order_before_it_moves() {
     let t = Tier::new();
-    let first = two_versions(&t);
+    let first = two_versions(&t, t.old);
+    t.meta.forget("p", &["bob".to_owned()]).unwrap();
     t.sync().unwrap();
     assert_eq!(on_s3(&t.store, t.old).len(), 2);
     assert_eq!(t.offload(), 0, "S3 lists a file the disk does not have");
@@ -677,29 +723,22 @@ fn a_day_with_older_versions_on_s3_is_put_in_order_before_it_moves() {
     t.sync().unwrap();
     assert!(!on_s3(&t.store, t.old).contains(&first));
     assert_eq!(t.offload(), 1);
-    restore_project(&t.cfg, t.root(), "p").unwrap();
+    t.restore().unwrap();
     assert_eq!(t.rows(), 1);
 }
 
 #[test]
 fn a_cold_day_with_older_versions_is_put_in_order() {
     let t = Tier::new();
-    let first = two_versions(&t);
-    t.sync().unwrap();
-    // As 0.19.0 left it: the marker names the files, S3 holds one more.
-    let dir = t.root().join(rel("p", t.old));
-    let names = s3::listing(&s3::day_files(&dir).unwrap());
-    let to = marker(t.root(), "p", t.old);
-    fs::create_dir_all(to.parent().unwrap()).unwrap();
-    fs::write(&to, names).unwrap();
-    fs::remove_dir_all(&dir).unwrap();
+    let first = left_by_0_19_0(&t, &[t.old]).remove(0);
+    t.meta.forget("p", &["bob".to_owned()]).unwrap();
 
     assert_eq!(put_in_order(&t.cfg, t.root(), &t.meta).unwrap(), 1);
-    assert!(!dir.exists());
+    assert!(!t.root().join(rel("p", t.old)).exists());
     let left = on_s3(&t.store, t.old);
     assert!(left.len() == 1 && !left.contains(&first), "{left:?}");
     assert_eq!(put_in_order(&t.cfg, t.root(), &t.meta).unwrap(), 0, "once");
-    restore_project(&t.cfg, t.root(), "p").unwrap();
+    t.restore().unwrap();
     assert_eq!(t.rows(), 1, "ann once, bob gone");
 }
 
@@ -712,11 +751,11 @@ fn a_cold_day_s3_does_not_list_keeps_its_marker() {
     assert_eq!(t.offload(), 1);
     let mut elsewhere = t.cfg.clone();
     elsewhere.prefix = "elsewhere/".into();
-    assert!(restore_project(&elsewhere, t.root(), "p").is_err());
+    assert!(restore_project(&elsewhere, t.root(), &t.meta, "p").is_err());
     assert!(!t.root().join(rel("p", t.old)).exists());
     assert_eq!(cold_days(t.root()), [("p".to_owned(), t.old)]);
     // The right destination again: nothing was lost.
-    restore_project(&t.cfg, t.root(), "p").unwrap();
+    t.restore().unwrap();
     assert_eq!(t.rows(), 1);
 }
 
@@ -753,4 +792,129 @@ fn the_s3_copy_of_a_deleted_project_goes_and_no_other() {
     assert!(!store.keys().any(|k| k.contains("project=p/")));
     assert!(store.keys().any(|k| k.contains("project=p-2/")));
     assert!(!crate::purge::copy_pending(t.root(), "p"));
+}
+
+/// D-285. A backup put back names the files that a later rewrite replaced.
+#[test]
+fn a_cold_day_rewritten_since_the_backup_is_still_read() {
+    let t = Tier::new();
+    t.cold();
+    let backup = fs::read(t.marker()).unwrap();
+    assert_eq!(t.erase("bob").unwrap(), 1);
+    let now = on_s3(&t.store, t.old);
+    fs::write(t.marker(), &backup).unwrap();
+    // Neither an erasure nor an export stops there.
+    assert_eq!(t.erase("bob").unwrap(), 0);
+    assert_eq!(marked(t.root(), "p", t.old).unwrap(), now);
+    fs::write(t.marker(), &backup).unwrap();
+    t.restore().unwrap();
+    assert_eq!(t.rows(), 1);
+}
+
+#[test]
+fn a_cold_day_without_one_of_its_files_does_not_come_back() {
+    let t = Tier::new();
+    t.cold();
+    let first = on_s3(&t.store, t.old);
+    put_events(t.root(), &[event(t.old, "carl", 3)]);
+    t.sync().unwrap();
+    assert_eq!(t.offload(), 1);
+    let gone = format!("prod/{}/{}", rel("p", t.old), first.first().unwrap());
+    let kept = t.store.lock().unwrap().remove(&gone).unwrap();
+    assert!(t.restore().is_err(), "carl's file alone is not the day");
+    assert_eq!(cold_days(t.root()), [("p".to_owned(), t.old)]);
+    t.store.lock().unwrap().insert(gone, kept);
+    t.restore().unwrap();
+    assert_eq!(t.rows(), 3);
+}
+
+#[test]
+fn a_day_comes_back_without_the_people_forgotten_meanwhile() {
+    let t = Tier::new();
+    t.cold();
+    // The hourly pass did not erase bob from the cold days yet.
+    t.meta.forget("p", &["bob".to_owned()]).unwrap();
+    t.restore().unwrap();
+    assert_eq!(t.rows(), 1);
+    assert!(cold_days(t.root()).is_empty());
+    t.sync().unwrap();
+    assert_eq!(on_s3(&t.store, t.old), on_disk(t.root(), t.old));
+}
+
+/// D-285. An erasure deletes the tables of a day with events on the disk,
+/// here one that came late, and no table is made for a cold day.
+#[test]
+fn a_cold_day_that_lost_its_tables_stays_on_the_disk_until_they_are_made() {
+    let t = Tier::new();
+    t.cold();
+    put_events(t.root(), &[event(t.old, "carl", 3)]);
+    fs::remove_dir_all(t.root().join("rollups")).unwrap();
+    assert_eq!(t.erase("bob").unwrap(), 1);
+    assert!(cold_days(t.root()).is_empty());
+    assert_eq!(t.rows(), 2, "ann and carl, the whole day");
+    t.sync().unwrap();
+    assert_eq!(on_s3(&t.store, t.old), on_disk(t.root(), t.old));
+    assert_eq!(t.offload(), 0);
+    put_rollup(t.root(), t.old);
+    assert_eq!(t.offload(), 1);
+}
+
+#[test]
+fn a_bucket_that_refuses_to_delete_does_not_fill_the_disk() {
+    let t = Tier::new();
+    let days = [t.old, t.old + chrono::Duration::days(1)];
+    left_by_0_19_0(&t, &days);
+    t.meta.forget("p", &["bob".to_owned()]).unwrap();
+    t.refuse_deletes(true);
+    let order = || put_in_order(&t.cfg, t.root(), &t.meta);
+    assert!(order().is_err());
+    assert!(t.erase("bob").is_err());
+    assert_eq!(t.rows(), 0, "S3 has the new files: none stays here");
+    // The first day came back, and the pass ended there.
+    let settled = |day| read_marker(t.root(), "p", day).unwrap().unwrap().settled;
+    assert!(!days.iter().any(|d| settled(*d)));
+    assert_eq!(on_s3(&t.store, days[1]).len(), 2);
+    t.refuse_deletes(false);
+    assert_eq!(order().unwrap(), 2);
+    for day in days {
+        assert_eq!(on_s3(&t.store, day).len(), 1);
+        assert!(settled(day));
+    }
+}
+
+#[test]
+fn a_day_waiting_for_its_old_objects_to_go_is_read_from_s3_once() {
+    let t = Tier::new();
+    two_versions(&t, t.old);
+    t.sync().unwrap();
+    t.refuse_deletes(true);
+    let mark = t.root().join(rel("p", t.old)).join(MARK);
+    assert_eq!(t.offload(), 0);
+    assert!(!mark.exists(), "read, to be sent again");
+    assert!(t.sync().is_err());
+    assert_eq!(t.offload(), 0);
+    assert!(mark.exists(), "not read again");
+    t.refuse_deletes(false);
+    t.sync().unwrap();
+    assert_eq!(t.offload(), 1);
+}
+
+#[test]
+fn days_that_cannot_go_back_to_s3_are_few_on_the_disk() {
+    let t = Tier::new();
+    let days: Vec<NaiveDate> = (0..=IN_ORDER_PER_PASS as i64)
+        .map(|n| t.old - chrono::Duration::days(n))
+        .collect();
+    left_by_0_19_0(&t, &days);
+    t.store
+        .lock()
+        .unwrap()
+        .insert("__refuse__".into(), b"date=".to_vec());
+    for _ in 0..2 {
+        assert_eq!(put_in_order(&t.cfg, t.root(), &t.meta).unwrap(), 0);
+        let back = days
+            .iter()
+            .filter(|d| t.root().join(rel("p", **d)).is_dir());
+        assert_eq!(back.count(), IN_ORDER_PER_PASS);
+    }
 }
