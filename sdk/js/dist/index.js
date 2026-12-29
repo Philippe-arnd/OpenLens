@@ -920,7 +920,7 @@ function listen() {
       if (starts && said !== "denied") flush();
       Object.assign(removed, theirs);
       const { uid } = state;
-      if (on2) load(JSON.parse(removed[storageKey()]));
+      if (on2) load(JSON.parse(removed[storageKey()] || "null"));
       if (!on2 || state.uid !== uid) who = void 0;
       change(on2);
     }
