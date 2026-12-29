@@ -7,7 +7,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 ## Adding a decision
 
 1. Take the next free number: one more than the highest in the index, whose rows are not all in number order. Never reuse a gap.
-1. Take the next free number: one more than the highest in the index (today D-333). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-334). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -306,3 +306,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-331](D-331.md) | 2026-12-29 | In the anonymous mode the browser says `x-openlens-session: $anonymous`, and a server SDK then reports the error without its user; a safety net: the app's server still names nobody by itself; amends D-084 | accepted |
 | [D-332](D-332.md) | 2026-12-29 | `verify`, `onboarding`, *Setup progress* and *Install* know an app that measures people anonymously by the events it sends, and ask it for no identity, role, linked visit, survey or mood check | accepted |
 | [D-333](D-333.md) | 2026-12-29 | A shared board or digest gives a ticket by its number or as *A ticket*, never by its title (owner decision); amends D-212 | accepted |
+| [D-334](D-334.md) | 2026-12-29 | The comments pinned to a recording are deleted with it, those of recordings already expired too; it cannot be undone (owner decision) | accepted |

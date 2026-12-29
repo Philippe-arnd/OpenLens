@@ -134,6 +134,22 @@ fn prune_keeps_recent_recordings_only() {
     assert_eq!(prune(d.path(), "nobody", later).unwrap(), 0);
 }
 
+#[test]
+fn a_recording_is_missing_only_where_the_others_can_be_seen() {
+    let d = tempfile::tempdir().unwrap();
+    let both = || vec!["here".to_owned(), "gone".to_owned()];
+    // No folder: nothing says that they were deleted.
+    assert!(missing(d.path(), "p", both()).unwrap().is_empty());
+    append(d.path(), "p", "here", "u", 0, &raw("[]"), Utc::now()).unwrap();
+    assert_eq!(missing(d.path(), "p", both()).unwrap(), ["gone"]);
+    assert!(missing(d.path(), "p", Vec::new()).unwrap().is_empty());
+    // What cannot be listed is not gone.
+    let dir = d.path().join("replay/project=p");
+    fs::remove_dir_all(&dir).unwrap();
+    fs::write(&dir, "no folder").unwrap();
+    assert!(missing(d.path(), "p", both()).is_err());
+}
+
 /// Several folders of each kind: their order is the filesystem's.
 #[cfg(unix)]
 #[test]
