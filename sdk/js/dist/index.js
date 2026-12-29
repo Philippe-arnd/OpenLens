@@ -403,10 +403,9 @@ function park(store, item) {
   if (bytes(item.body) > PARK_CAP) return;
   const list = read(store, item.at);
   list.push(item);
-  let total = list.reduce((n, p) => n + bytes(p.body), 0);
-  while (total > PARK_CAP) {
+  while (bytes(list.map((p) => p.body).join("")) > PARK_CAP) {
     const i = list.findIndex((p) => /\/r\?/.test(p.url));
-    total -= bytes(list.splice(i < 0 ? 0 : i, 1)[0].body);
+    list.splice(Math.max(i, 0), 1);
   }
   try {
     store.setItem(KEY, JSON.stringify(list));
