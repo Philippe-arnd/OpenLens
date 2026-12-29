@@ -27,6 +27,8 @@ final class OpenLens
     public const SERVER_ID = '$server';
     /** The header the browser SDK adds to its own requests: the session id. */
     public const SESSION_HEADER = 'x-openlens-session';
+    /** What it says when the browser SDK measures the person anonymously (D-331). */
+    private const ANONYMOUS = '$anonymous';
     /** Variables hosts set to the deployed commit, in order of preference (#495). */
     public const COMMIT_VARS = ['SOURCE_COMMIT', 'GITHUB_SHA', 'VERCEL_GIT_COMMIT_SHA', 'CF_PAGES_COMMIT_SHA', 'RENDER_GIT_COMMIT', 'HEROKU_SLUG_COMMIT'];
     /** At most this many errors with one message per minute. */
@@ -156,11 +158,12 @@ final class OpenLens
 
     /**
      * `traceId` of the incoming W3C traceparent (read, never written) and
-     * `sessionId` from the browser SDK's x-openlens-session header, for
+     * `sessionId` from the browser SDK's x-openlens-session header, or
+     * `anonymous` when that header says so, for
      * captureException. Takes $_SERVER (HTTP_TRACEPARENT) or a header array
      * (PSR-7 getHeaders() included).
      * @param array<string, mixed> $headers
-     * @return array{traceId?: string, sessionId?: string}
+     * @return array{traceId?: string, sessionId?: string, anonymous?: bool}
      */
     public static function requestContext(array $headers): array
     {
@@ -181,16 +184,20 @@ final class OpenLens
         if (preg_match('/^[A-Za-z0-9_-]{1,100}$/D', $sid) === 1) {
             $ctx['sessionId'] = $sid;
         }
+        if ($sid === self::ANONYMOUS) {
+            $ctx['anonymous'] = true;
+        }
         return $ctx;
     }
 
     /**
      * Report a server exception. It is sent as `$error` with `$kind: "server"`,
      * so it is grouped and compared per release like a browser
-     * error. `sessionId` and `traceId` come from requestContext($_SERVER);
+     * error. `sessionId`, `traceId` and `anonymous` (`distinctId` is then not
+     * sent) come from requestContext($_SERVER);
      * `route` is the route template (`/entries/{id}`), never the raw URL.
      * Never throws.
-     * @param array{distinctId?: string, sessionId?: string, traceId?: string, route?: string, method?: string, properties?: array<string, mixed>} $context
+     * @param array{distinctId?: string, sessionId?: string, traceId?: string, anonymous?: bool, route?: string, method?: string, properties?: array<string, mixed>} $context
      */
     public function captureException(\Throwable $e, array $context = []): void
     {
@@ -287,7 +294,7 @@ final class OpenLens
         }
         $sid = $context['sessionId'] ?? '';
         $session = is_string($sid) && preg_match('/^[A-Za-z0-9_-]{1,100}$/D', $sid) === 1 ? $sid : null;
-        $distinct = $context['distinctId'] ?? '';
+        $distinct = empty($context['anonymous']) ? $context['distinctId'] ?? '' : '';
         $this->push(is_string($distinct) && $distinct !== '' ? $distinct : self::SERVER_ID, '$error', $props, $session);
     }
 

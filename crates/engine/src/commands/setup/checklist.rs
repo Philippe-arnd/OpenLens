@@ -102,7 +102,11 @@ pub(super) fn release_seen(meta: &openlens_meta::Meta, project: &str) -> Option<
 pub(super) struct Facts {
     pub(super) events: bool,
     pub(super) app_url: Option<String>,
+    /// Somebody was identified with a role.
     pub(super) roles: bool,
+    /// Since when people sign in and are measured anonymously (#1236,
+    /// D-332), in Unix seconds: the app names nobody on purpose.
+    pub(super) anonymous_since: Option<i64>,
     pub(super) map_version: Option<i64>,
     /// The SDK sends a release (#834, #864): what the verdicts need.
     pub(super) release: bool,
@@ -130,6 +134,11 @@ impl Facts {
     /// What deserves an alert was decided: a rule, or none at all (#1142).
     pub(super) fn rules_settled(&self) -> bool {
         self.rules > 0 || self.rules_declined.is_some()
+    }
+
+    /// The app says who signs in: identified with a role, or anonymously.
+    pub(super) fn people(&self) -> bool {
+        self.roles || self.anonymous_since.is_some()
     }
 }
 
@@ -160,6 +169,7 @@ pub(super) fn facts<H: Host>(host: &H, project: &str) -> Facts {
             .flatten()
             .filter(|u| !u.is_empty()),
         roles,
+        anonymous_since: meta.anonymous_users_since(project).ok().flatten(),
         map_version: meta.feature_map(project).ok().flatten().map(|(v, _)| v),
         // #864: the required step is the SDK's release tag (#834); a
         // recorded deploy is its own, optional step.
@@ -214,6 +224,21 @@ fn alerts_detail(f: &Facts) -> Option<String> {
         ));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// What was seen of the people who sign in, when they are measured
+/// anonymously (#1236).
+fn people_detail(f: &Facts) -> Option<String> {
+    let since = chrono::DateTime::from_timestamp(f.anonymous_since?, 0)?;
+    Some(format!(
+        "Measured anonymously since {}: the app names nobody, {}",
+        since.format("%-d %b %Y"),
+        if f.roles {
+            "except the people measured in detail"
+        } else {
+            "and nothing more is needed"
+        }
+    ))
 }
 
 /// Where the alert rules stand (#1142): how many are set, or who said that
@@ -275,11 +300,15 @@ pub(super) fn checklist(id: &str, name: &str, f: &Facts) -> ProjectSetup {
         ),
         step(
             "roles",
-            "Users identified, with their role",
+            if f.anonymous_since.is_some() {
+                "Signed-in people counted"
+            } else {
+                "Users identified, with their role"
+            },
             By::Agent,
             true,
-            f.roles,
-            None,
+            f.people(),
+            people_detail(f),
         ),
         step(
             "release",
@@ -438,6 +467,29 @@ mod tests {
                 .all(|st| st.by == By::Human)
         );
         assert!(s.done < s.total);
+    }
+
+    /// #1236, D-332: people measured anonymously on purpose do that step
+    /// too, and it says what was seen.
+    #[test]
+    fn anonymous_people_need_no_role() {
+        let mut f = Facts {
+            anonymous_since: Some(1_798_502_400),
+            ..Facts::default()
+        };
+        let people = |f: &Facts| {
+            let s = checklist("a", "Shop", f);
+            s.steps.into_iter().find(|st| st.key == "roles")
+        };
+        let said = |f: &Facts, words: &str| {
+            people(f).is_some_and(|st| {
+                st.done && st.how.is_none() && st.detail.is_some_and(|d| d.contains(words))
+            })
+        };
+        assert!(said(&f, "anonymously since 29 Dec 2026") && said(&f, "nothing more"));
+        f.roles = true;
+        assert!(said(&f, "in detail"));
+        assert!(people(&Facts::default()).is_some_and(|st| !st.done && st.detail.is_none()));
     }
 
     /// #857: the required steps come in the order things happen (the

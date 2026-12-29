@@ -1207,7 +1207,7 @@ function once(event, key, props, own = {}) {
   after(event);
 }
 function traced(rawUrl) {
-  if (consent !== "granted") return false;
+  if (consent !== "granted" && !anonymous) return false;
   try {
     const o = new URL(rawUrl, location.href).origin;
     return o === location.origin || (cfg.traceOrigins || []).some((t) => t.replace(/\/$/, "") === o);
@@ -1216,7 +1216,8 @@ function traced(rawUrl) {
   }
 }
 function linkHeaders(h) {
-  if (!bare() && !idle() && !h.get("x-openlens-session")) h.set("x-openlens-session", state.sid);
+  const says = anonymous ? "$anonymous" : !bare() && !idle() && state.sid;
+  if (says && !h.get("x-openlens-session")) h.set("x-openlens-session", says);
   const m = /^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/.exec((h.get("traceparent") || "").trim());
   return m && !/^0+$/.test(m[1]) ? m[1] : void 0;
 }

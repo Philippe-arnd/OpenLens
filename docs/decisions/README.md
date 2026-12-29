@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-318). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-332). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -95,7 +95,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-081](D-081.md) | 2026-11-26 | No speculation rules: no prerender or prefetch on hover | accepted |
 | [D-082](D-082.md) | 2026-11-27 | Backend signal: server errors as `$error`, route stats aggregated in the SDK, trace headers same-origin by default | accepted |
 | [D-083](D-083.md) | 2026-11-27 | Server routes in the verdict and the alerts: fixed rules, key actions in the map, no new setting | amended by [D-204](D-204.md) |
-| [D-084](D-084.md) | 2026-11-27 | OpenTelemetry alignment: trace context read, never written; semantic-convention names | accepted |
+| [D-084](D-084.md) | 2026-11-27 | OpenTelemetry alignment: trace context read, never written; semantic-convention names | amended by [D-331](D-331.md) |
 | [D-085](D-085.md) | 2026-11-27 | OTLP metrics ingestion: `http.server.request.duration` over OTLP/HTTP, no spans | accepted |
 | [D-086](D-086.md) | 2026-11-27 | Job check-ins: one endpoint, a learned schedule, three alerts, one availability switch | amended by [D-204](D-204.md) and [D-253](D-253.md) |
 | [D-087](D-087.md) | 2026-11-27 | Runtime health per release: `$runtime_stats` from the Node SDK, restarts judged, memory and loop delay shown | accepted |
@@ -300,3 +300,5 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-326](D-326.md) | 2026-12-29 | A feedback theme is kept only while each of its texts can be checked: no theme above 10,000 feedbacks in 90 days, nor after an erasure when the texts cannot be read; amends D-184 | accepted |
 | [D-327](D-327.md) | 2026-12-29 | What a project stores and cannot read any more says so, and an admin of every project starts it again from an empty one; the old content is set aside for 90 days, or until a person of the project is erased; an alert rule that cannot be read is named as not watching | accepted |
 | [D-328](D-328.md) | 2026-12-29 | People › Retention counts from two shared scans of `person_day`, one row per person and one per person and feature, in Rust, with no new table; weeks stay in the reader's time zone; amends D-226, D-227, D-267 | accepted |
+| [D-331](D-331.md) | 2026-12-29 | In the anonymous mode the browser says `x-openlens-session: $anonymous`, and a server SDK then reports the error without its user; a safety net: the app's server still names nobody by itself; amends D-084 | accepted |
+| [D-332](D-332.md) | 2026-12-29 | `verify`, `onboarding`, *Setup progress* and *Install* know an app that measures people anonymously by the events it sends, and ask it for no identity, role, linked visit, survey or mood check | accepted |

@@ -10,6 +10,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - What a person did anonymously is never linked to them after they choose the detailed mode. When they leave it, what was not sent yet is dropped. The other open tabs of the app follow.
   - Do Not Track, Global Privacy Control and `setConsent` win over the mode. An app that gives no mode measures what it did before.
   - The server SDKs do not know the mode: they send a user's id each time they are given one. Give them none for a person who did not choose the detailed mode, starting with `express({ user })` (see `sdk/SERVER.md`, *People measured anonymously*).
+- **The setup knows the anonymous mode** (#1236, D-332). `verify`, `onboarding`, *Setup progress* and *Settings → Install* no longer ask for `identify`, a role or a linked visit when the app says that somebody is signed in without saying who. They say what they saw. An app that does neither still gets that advice.
+- **A guide and texts for an app that measures people anonymously** (#1236): the agent guide asks the owner first, then says how to keep the choice, change it and erase. `docs/privacy.md` has the mode among the profiles, with what is lost, and texts to reuse for the app's privacy page and its setting.
+- **A server error of a person measured anonymously names nobody** (#1236, D-331): the browser says so in `x-openlens-session`, and the Node, Python, Go, Ruby and PHP SDKs then leave the user out. The route and the release stay. A page load says nothing: `user` must return nothing for these people.
 - **People measured anonymously count as users** (#1234, D-322). One person who chose the detailed mode no longer takes everybody else out of the active users, the use of the features, map health and the other numbers of users.
   - In an app with such people, a number of people over several days (weekly and monthly users, reach, the users of a feature, of a release or of an error) is the average of its days. So it falls once, when the first anonymous user arrives.
   - What follows people from one day to another (retention, churn, lifecycle, rhythm, accounts, stickiness, revenue per user) counts the people measured in detail.
@@ -370,6 +373,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The temporary files of large queries are in the data directory** (#1227), under `query-tmp`, and are deleted at each start. They take 8 GB at most. They were in the temporary directory of the system, where a crash left them.
 
 ### Fixed
+- **`verify` no longer takes its own test person for a user** (#1236): in an app that never calls `identify`, the second run said that users were identified.
 - **A page no longer waits for a number that the server is counting in the background** (#1193, D-310). That count could wait minutes behind other work, and the page with it. The page now counts the number itself.
 - **People › Retention no longer misses the oldest of its 90 days** (#1193, D-328). When the events of that day were gone, it was left out of the rhythm, and the page said that one older day could not be counted. The daily tables have it.
 - **A page no longer waits for the server's own work** (#1227, D-310). On a small server, a board computed again, the alerts or a daily table could take both of the places that queries have. One is now always left to the pages.

@@ -346,3 +346,38 @@ func TestCaptureException(t *testing.T) {
 		t.Fatalf("repeats rate-limited (%d), panic reported once (%d)", same, panics)
 	}
 }
+
+// Somebody measured anonymously (#1236, D-331): the error names nobody, and
+// keeps its route and release.
+func TestTheErrorOfAnAnonymousPersonNamesNobody(t *testing.T) {
+	var mu sync.Mutex
+	errs := map[string]map[string]any{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b struct{ Batch []map[string]any }
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		mu.Lock()
+		defer mu.Unlock()
+		for _, e := range b.Batch {
+			errs[e["properties"].(map[string]any)["http.route"].(string)] = e
+		}
+	}))
+	defer srv.Close()
+	ol, _ := New(Config{Host: srv.URL, Key: "pk_t", Release: "v7", FlushInterval: time.Minute})
+	for route, session := range map[string]string{"/anonymous": "$anonymous", "/detailed": "s1"} {
+		h := http.Header{}
+		h.Set("X-OpenLens-Session", session)
+		ctx := RequestContext(h)
+		ctx.Route, ctx.DistinctID = route, "u7"
+		ol.CaptureException(errors.New(route), ctx)
+	}
+	ol.Shutdown()
+	mu.Lock()
+	defer mu.Unlock()
+	quiet, named := errs["/anonymous"], errs["/detailed"]
+	if quiet["distinct_id"] != ServerID || quiet["session_id"] != nil || quiet["properties"].(map[string]any)["$release"] != "v7" {
+		t.Fatalf("anonymous: %v", quiet)
+	}
+	if named["distinct_id"] != "u7" || named["session_id"] != "s1" {
+		t.Fatalf("detailed: %v", named)
+	}
+}

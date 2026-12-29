@@ -95,9 +95,9 @@ fn explain(s: &ProjectSetup, key: &str) -> (&'static str, Action) {
             Action::AppUrl,
         ),
         "roles" => (
-            "Each signed-in user is identified with their role: numbers split by role, and a visitor's earlier visits join the person.",
+            "The app says who signs in. In detail: each user is identified with their role, numbers split by role, and earlier visits join the person. Anonymously: only that somebody is signed in.",
             prompt(format!(
-                "In {name} (OpenLens project `{id}`), call openlens.identify(user.id, {{ role }}) right after sign-in and account creation, with the app's real role field. Then run the MCP tool `verify`."
+                "In {name} (OpenLens project `{id}`), call openlens.identify(user.id, {{ role }}) right after sign-in and account creation, with the app's real role field, and leave the SDK's `mode` as it is: the anonymous mode sends neither the id nor the role. Then run the MCP tool `verify`."
             )),
         ),
         "map" => (
