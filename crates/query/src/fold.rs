@@ -107,8 +107,8 @@ impl QueryEngine {
         self.timed(
             sql,
             Box::pin(async {
-                let ctx = self.context(project).await?;
-                let query = bind(plan(&ctx, sql).await?, &self.params)?;
+                let (ctx, daily) = self.context(project).await?;
+                let query = bind(plan(&ctx, sql, Some(daily)).await?, &self.params)?;
                 let mut batches = start(query, self.reads.as_ref().map(|r| (r, sql))).await?;
                 let mut out = T::default();
                 while let Some(batch) = batches.next().await {

@@ -493,7 +493,9 @@ async fn value<H: Host>(host: &H, project: &str, m: &FeatureMap, f: &Filters) ->
     let q = &host.query().with_params(&f.params()?);
     let w = f.clause(VALUE_DAYS)?;
     let src = crate::source(Some(m));
-    let active = format!("SELECT {} AS n FROM events WHERE {w}", crate::USERS);
+    // With anonymous users, of an average day, as the users of a feature.
+    let users = crate::population::users_over("timestamp", crate::Span::days(VALUE_DAYS));
+    let active = format!("SELECT {users} AS n FROM events WHERE {w}");
     let accounts = format!(
         "SELECT feature, count(DISTINCT account) AS n FROM {src} WHERE {w} \
          AND feature IS NOT NULL AND account IS NOT NULL GROUP BY feature"

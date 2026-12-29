@@ -150,8 +150,9 @@ pub async fn board_detail(
         sessions90: sessions.rows(&any_release, Span::days(90))?,
     };
     let role_features_sql = format!(
-        "SELECT role, feature, count(DISTINCT distinct_id) AS users FROM {} \
+        "SELECT role, feature, {} AS users FROM {} \
          WHERE role IS NOT NULL AND feature IS NOT NULL AND {USER} GROUP BY role, feature",
+        crate::population::people_over("day", period),
         people.rows_in(&any_role, period)?
     );
     let successes = successes(m);

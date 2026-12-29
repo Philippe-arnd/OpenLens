@@ -13,8 +13,9 @@ use openlens_sqlgen::Params;
 use super::{Measure, Subject};
 use crate::dependencies::{self, DependencyStat};
 use crate::errors::{FINGERPRINT, INTERRUPTED, SERVER_ID, TRACE_ID};
+use crate::population::per_day_between;
 use crate::routes::{self, RouteStat};
-use crate::{EngineError, NOT_SERVER, Result, before, bind, float, int, text};
+use crate::{EngineError, NOT_SERVER, Result, Span, before, bind, float, int, text};
 
 /// Route and host statistics are stamped with the start of their window
 /// and sent when it ends, ten minutes at most: they are read this many
@@ -57,6 +58,19 @@ impl Slot {
             before(self.from, 0),
             before(self.to, 0)
         )
+    }
+
+    /// `n`, people counted once a day over the window, as a number of
+    /// people: the average of its days with anonymous users (D-322).
+    fn average(self, n: &str, now: DateTime<Utc>) -> String {
+        crate::population::per_day(n, self.ago(now))
+    }
+
+    fn ago(self, now: DateTime<Utc>) -> Span {
+        Span {
+            start: (now - self.from).num_seconds(),
+            end: (now - self.to).num_seconds(),
+        }
     }
 }
 
@@ -194,21 +208,35 @@ async fn counted(
     let mut params = Params::new();
     let mut notes: Vec<Option<String>> = vec![None; asks.len()];
     let mut cols = Vec::new();
+    let now = Utc::now();
     for (i, a) in asks.iter().enumerate() {
         let s = a.slot.sql();
         cols.push(match measure {
             Measure::ActiveUsers => {
-                format!("count(DISTINCT CASE WHEN {s} THEN distinct_id END) AS v{i}")
+                let of = format!(
+                    "count(DISTINCT CASE WHEN {s} THEN on_day(distinct_id, timestamp) END)"
+                );
+                format!("{} AS v{i}", a.slot.average(&of, now))
             }
             Measure::ErrorSessions => format!(
                 "count(DISTINCT CASE WHEN {s} AND event = '$error' THEN session_id END) AS v{i}, \
                  count(DISTINCT CASE WHEN {s} THEN session_id END) AS s{i}"
             ),
-            Measure::FailedRequests => format!(
-                "count(DISTINCT CASE WHEN {s} AND {} \
-                 THEN distinct_id END) AS v{i}, count(DISTINCT CASE WHEN {s} THEN distinct_id END) AS s{i}",
-                failed()
-            ),
+            Measure::FailedRequests => {
+                let of = |only: &str| {
+                    a.slot.average(
+                        &format!(
+                            "count(DISTINCT CASE WHEN {s}{only} THEN on_day(distinct_id, timestamp) END)"
+                        ),
+                        now,
+                    )
+                };
+                format!(
+                    "{} AS v{i}, {} AS s{i}",
+                    of(&format!(" AND {}", failed())),
+                    of("")
+                )
+            }
             Measure::SuccessEvent => {
                 let key = a.subject.as_deref().unwrap_or_default();
                 match success(map, key) {
@@ -520,12 +548,13 @@ pub(crate) async fn new_errors(
     };
     let w = within(&[month]).ok_or(EngineError::InvalidFilter("window"))?;
     let sql = format!(
-        "WITH e AS (SELECT nullif(distinct_id, '{SERVER_ID}') AS uid, timestamp, error_message AS msg, \
+        "WITH e AS (SELECT on_day(nullif(distinct_id, '{SERVER_ID}'), timestamp) AS uid, timestamp, error_message AS msg, \
            error_source AS source FROM events WHERE {w} AND event = '$error' AND NOT is_internal(distinct_id)), \
          g AS (SELECT uid, timestamp, msg, {FINGERPRINT} AS fp FROM e) \
          SELECT fp, min(msg) AS sample, CAST(min(timestamp) AS VARCHAR) AS first_seen, \
-         count(DISTINCT uid) AS users FROM g GROUP BY fp HAVING min(timestamp) >= {since} \
+         {users} AS users FROM g GROUP BY fp HAVING min(timestamp) >= {since} \
          ORDER BY users DESC, fp LIMIT {MAX_ERRORS}",
+        users = per_day_between("count(DISTINCT uid)", "min(timestamp)", "max(timestamp)"),
         since = before(from, 0),
     );
     Ok(rows_of(&q.sql(project, &sql).await?.rows))
@@ -629,7 +658,8 @@ pub(crate) async fn series(
             let who = who(m);
             let (cols, only) = match m {
                 Measure::ActiveUsers => {
-                    ("count(DISTINCT distinct_id) AS v".to_owned(), String::new())
+                    let of = "count(DISTINCT on_day(distinct_id, timestamp)) AS v";
+                    (of.to_owned(), String::new())
                 }
                 Measure::ErrorSessions => (
                     "count(DISTINCT CASE WHEN event = '$error' THEN session_id END) AS v, \
@@ -639,8 +669,8 @@ pub(crate) async fn series(
                 ),
                 Measure::FailedRequests => (
                     format!(
-                        "count(DISTINCT CASE WHEN {} THEN distinct_id END) AS v, \
-                         count(DISTINCT distinct_id) AS s",
+                        "count(DISTINCT CASE WHEN {} THEN on_day(distinct_id, timestamp) END) AS v, \
+                         count(DISTINCT on_day(distinct_id, timestamp)) AS s",
                         failed()
                     ),
                     String::new(),
@@ -675,6 +705,7 @@ pub(crate) async fn series(
         }
     };
     let r = q.with_params(&params).sql(project, &sql).await?;
+    let (daily, now) = (q.daily(project).await?, Utc::now());
     let cut = named.is_empty()
         && matches!(m.subject(), Subject::AnyRoute | Subject::AnyHost)
         && r.rows.len() >= ANY_ROWS;
@@ -712,8 +743,19 @@ pub(crate) async fn series(
                 }
             }
             _ => {
-                if let Some(g) = out.get_mut(i) {
-                    *g = figure(m, int(row, "v"), int(row, "s"));
+                if let Some(o) = out.get_mut(i) {
+                    let of = |k: &str| match m {
+                        Measure::ActiveUsers | Measure::FailedRequests => {
+                            let at = i64::try_from(i).unwrap_or(i64::MAX);
+                            let slot = Slot {
+                                from: g.at(at),
+                                to: g.at(at.saturating_add(1)),
+                            };
+                            slot.ago(now).mean(daily, int(row, k))
+                        }
+                        _ => int(row, k),
+                    };
+                    *o = figure(m, of("v"), of("s"));
                 }
             }
         }
@@ -796,15 +838,21 @@ pub(crate) async fn first_errors(
         to: now,
     };
     let w = within(&[read]).ok_or(EngineError::InvalidFilter("window"))?;
+    let soon = format!("g.timestamp < f.first + INTERVAL '{window} seconds'");
     let sql = format!(
-        "WITH e AS (SELECT nullif(distinct_id, '{SERVER_ID}') AS uid, timestamp, error_message AS msg, \
+        "WITH e AS (SELECT on_day(nullif(distinct_id, '{SERVER_ID}'), timestamp) AS uid, timestamp, error_message AS msg, \
            error_source AS source FROM events WHERE {w} AND event = '$error' AND NOT is_internal(distinct_id)), \
          g AS (SELECT uid, timestamp, msg, {FINGERPRINT} AS fp FROM e), \
          f AS (SELECT fp, min(timestamp) AS first, min(msg) AS sample FROM g GROUP BY fp \
            HAVING min(timestamp) >= {since}) \
          SELECT f.fp AS fp, f.sample AS sample, CAST(f.first AS VARCHAR) AS first_seen, \
-         count(DISTINCT CASE WHEN g.timestamp < f.first + INTERVAL '{window} seconds' THEN g.uid END) AS users \
+         {users} AS users \
          FROM g JOIN f ON g.fp = f.fp GROUP BY f.fp, f.sample, f.first ORDER BY users DESC LIMIT 1000",
+        users = per_day_between(
+            &format!("count(DISTINCT CASE WHEN {soon} THEN g.uid END)"),
+            "f.first",
+            &format!("max(CASE WHEN {soon} THEN g.timestamp END)")
+        ),
         since = before(from, 0),
     );
     Ok(rows_of(&q.sql(project, &sql).await?.rows))

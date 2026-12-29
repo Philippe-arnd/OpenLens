@@ -127,6 +127,8 @@ mod people;
 mod person_days;
 pub mod person_story;
 pub mod plans;
+/// Whom a number of people counts, with anonymous users (#1234, D-322).
+pub mod population;
 /// The 95% range of a rate or a change, and careful rankings (#1097, D-240).
 pub mod ranges;
 pub mod reach;
@@ -757,6 +759,10 @@ pub struct Board {
     /// number of the board; none without any, or outside production.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_visitors: Option<agent_visitors::AgentVisitors>,
+    /// Whom its numbers of people stand for, when some users are measured
+    /// anonymously (D-322): those of several days are then daily averages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub population: Option<population::Population>,
     /// Set at each serving (D-264): when these numbers were computed, when
     /// that is over a minute ago and newer events are not in them yet.
     /// None: they are live.
@@ -909,7 +915,8 @@ pub(crate) fn lookups(m: &FeatureMap) -> (String, String) {
 /// every number called "users". A user is an identified person (`persons`);
 /// a project that never identified anyone outside its team counts every
 /// visitor. The `$server` pseudo user of server events (#593 D) is never a
-/// user. The team is left out by the filters' clause, unless it is asked
+/// user. Somebody signed in and anonymous is one, for a day: a number over
+/// several days, or that follows people, is in [`population`] (D-322). The team is left out by the filters' clause, unless it is asked
 /// for ([`Filters::internal`]).
 ///
 /// `is_user` is a function of the query layer, which holds the rule, so it
@@ -927,11 +934,15 @@ pub(crate) const USERS: &str =
 /// #593 D): server events tied to no user are no visitor either.
 pub(crate) const NOT_SERVER: &str = "distinct_id <> '$server'";
 
-/// Whether the project identified anyone outside its team (the `persons`
-/// table is cached): `openlens-cli verify` identifies a test person marked
-/// internal, which must not end the fallback of [`USER`] (#1163). Only for
-/// what depends on the answer itself; to count users, use [`USER`].
+/// Whether the project said that anyone outside its team signed in, in
+/// detail (the `persons` table is cached) or anonymously: `openlens-cli
+/// verify` identifies a test person marked internal, which must not end the
+/// fallback of [`USER`] (#1163). Only for what depends on the answer itself;
+/// to count users, use [`USER`].
 pub(crate) async fn any_person(q: &QueryEngine, project: &str) -> Result<bool> {
+    if q.daily(project).await?.on() {
+        return Ok(true);
+    }
     let rows = q
         .sql(
             project,

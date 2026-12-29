@@ -287,8 +287,9 @@ pub(crate) async fn features(
     );
     let users = |span: Span| -> Result<String> {
         Ok(format!(
-            "SELECT feature AS key, count(DISTINCT distinct_id) AS n FROM {} \
+            "SELECT feature AS key, {} AS n FROM {} \
              WHERE feature IN ({list}) AND {USER} GROUP BY 1",
+            crate::population::people_over("day", span),
             r.people.rows_in(f, span)?
         ))
     };

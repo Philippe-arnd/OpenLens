@@ -11,8 +11,9 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use crate::keylist::among;
+use crate::population::FOLLOWED;
 use crate::whole::{ASK, cut};
-use crate::{Filters, Result, USER, int, lit, source, text};
+use crate::{Filters, Result, int, lit, source, text};
 
 /// Revenue figures in one currency.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -24,9 +25,11 @@ pub struct Money {
     pub total: f64,
     /// Success events with an amount.
     pub orders: i64,
-    /// Users who paid.
+    /// Users who paid. With anonymous users, those measured in detail
+    /// (D-322).
     pub payers: i64,
-    /// Total per active user of the window.
+    /// Total per active user of the window. With anonymous users, what those
+    /// measured in detail paid, over how many of them were active.
     pub per_active_user: f64,
 }
 
@@ -137,17 +140,32 @@ pub async fn revenue(
          GROUP BY GROUPING SETS ((cur, event), (cur, role), (cur, release)) \
          ORDER BY event IS NULL, orders DESC, role, release, cur LIMIT {ASK}"
     );
+    let only = if q.daily(project).await?.on() {
+        format!(" WHERE {FOLLOWED}")
+    } else {
+        String::new()
+    };
     let payers_sql = format!(
         "SELECT shown, count(DISTINCT distinct_id) AS n FROM \
-         (SELECT distinct_id, {shown} AS shown FROM {paid}) s GROUP BY shown",
+         (SELECT distinct_id, {shown} AS shown FROM {paid}{only}) s GROUP BY shown",
         shown = shown_sql(settings, "cur")?,
     );
     let active_sql =
-        format!("SELECT count(DISTINCT distinct_id) AS n FROM {src} WHERE {w} AND {USER}");
-    let (rows, payers, active) = futures::join!(
+        format!("SELECT count(DISTINCT distinct_id) AS n FROM {src} WHERE {w} AND {FOLLOWED}");
+    // What the people measured in detail paid: the rest has no person.
+    let own_sql = (!only.is_empty())
+        .then(|| format!("SELECT cur, sum(amt) AS amt FROM {paid}{only} GROUP BY cur LIMIT {ASK}"));
+    let own = async {
+        match &own_sql {
+            Some(sql) => q.sql(project, sql).await.map(Some),
+            None => Ok(None),
+        }
+    };
+    let (rows, payers, active, own) = futures::join!(
         q.sql(project, &sql),
         q.sql(project, &payers_sql),
-        q.sql(project, &active_sql)
+        q.sql(project, &active_sql),
+        own
     );
     let rows = rows?;
     let partial = cut(&rows);
@@ -161,6 +179,16 @@ pub async fn revenue(
         .filter_map(|r| Some((text(r, "shown")?, int(r, "n"))))
         .collect();
     let active = active?.rows.first().map_or(0, |r| int(r, "n")).max(1);
+    let own: Option<BTreeMap<String, f64>> = own?.map(|r| {
+        let mut by: BTreeMap<String, f64> = BTreeMap::new();
+        for r in &r.rows {
+            if let Some(amt) = r.get("amt").and_then(serde_json::Value::as_f64) {
+                let (c, v) = shown(settings, text(r, "cur"), amt);
+                *by.entry(c).or_default() += v;
+            }
+        }
+        by
+    });
     let feature_of = |event: &str| -> String {
         successes
             .iter()
@@ -204,10 +232,13 @@ pub async fn revenue(
         .into_iter()
         .map(|(currency, (total, orders))| Money {
             payers: payers.get(&currency).copied().unwrap_or(0),
+            per_active_user: own
+                .as_ref()
+                .map_or(total, |o| o.get(&currency).copied().unwrap_or(0.0))
+                / active as f64,
             currency,
             total,
             orders,
-            per_active_user: total / active as f64,
         })
         .collect();
     t.sort_by(|a, b| b.total.total_cmp(&a.total));

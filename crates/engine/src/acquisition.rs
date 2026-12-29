@@ -100,8 +100,9 @@ pub async fn acquisition(
         among("event", successes.iter().map(String::as_str))?
     };
     let churn = map.map_or(14, |m| i64::from(m.churn_days()));
-    // Who is a user: the one rule (docs/kpis.md, D-191).
-    let known = "is_user(u.distinct_id)";
+    // Who is a user: the one rule (docs/kpis.md, D-191). Coming back and
+    // churn follow people, so somebody anonymous is neither (D-322).
+    let known = "is_followed(u.distinct_id)";
     let sql = format!(
         "WITH t AS (SELECT distinct_id, first_value({key} ORDER BY {order}) AS v FROM {src} \
                WHERE {w} AND event = '$pageview' AND acq_channel IS NOT NULL GROUP BY distinct_id), \
@@ -111,7 +112,7 @@ pub async fn acquisition(
          s AS (SELECT person, COALESCE(signed_up, first_seen) AS signup FROM persons) \
          SELECT coalesce(t.v, '(none)') AS g, \
          sum(CASE WHEN {known} THEN 1 ELSE 0 END) AS users, \
-         sum(CASE WHEN {known} THEN 0 ELSE 1 END) AS visitors, \
+         sum(CASE WHEN is_user(u.distinct_id) THEN 0 ELSE 1 END) AS visitors, \
          sum(CASE WHEN {known} AND s.signup >= {start} THEN 1 ELSE 0 END) AS signed_up, \
          sum(CASE WHEN {known} THEN u.ok ELSE 0 END) AS reached, \
          sum(CASE WHEN {known} AND u.days >= 2 THEN 1 ELSE 0 END) AS returned, \

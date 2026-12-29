@@ -183,3 +183,63 @@ async fn the_flags_of_a_browser_that_keeps_no_id_hold_for_the_day() {
         assert_eq!(half_is_on(&h, None, "$cookieless_user").await, first);
     }
 }
+
+/// The JSON that `uri` answers, after the events sent before it.
+async fn read(h: &Harness, uri: &str) -> serde_json::Value {
+    openlens_server::flush_now(&h.state).unwrap();
+    let r = get(h, uri, None, true).await;
+    assert_eq!(r.status(), StatusCode::OK, "{uri}");
+    serde_json::from_str(&body_text(r).await).unwrap()
+}
+
+/// D-322: until the first anonymous user, the visitors of an app where
+/// nobody signs in are its users, and no answer has a `population`. The
+/// first one changes both at once: no number kept from before is shown.
+#[tokio::test]
+async fn the_first_anonymous_user_changes_who_counts_and_every_answer_says_so() {
+    const BOARD: &str = "/api/projects/default/board";
+    const AUDIENCE: &str = "/api/projects/default/audience";
+    let h = harness();
+    openlens_server::identity::backfill(&h.state, "default")
+        .await
+        .unwrap();
+    let visitor = serde_json::json!([view("$cookieless")]);
+    send(&h, "198.51.100.23", visitor.clone()).await;
+    let board = read(&h, BOARD).await;
+    assert_eq!(board["users"]["mau"], 1, "{}", board["users"]);
+    assert_eq!(board["users"]["anonymous"], 0, "{}", board["users"]);
+    let audience = read(&h, AUDIENCE).await;
+    assert_eq!(audience["audience"]["users"], 1);
+    for answer in [&board, &audience] {
+        assert_eq!(answer.get("population"), None);
+    }
+
+    // The same browser signs in, and another one stays a visitor.
+    send(
+        &h,
+        "198.51.100.23",
+        serde_json::json!([view("$cookieless_user")]),
+    )
+    .await;
+    send(&h, "198.51.100.24", visitor).await;
+    let board = read(&h, BOARD).await;
+    assert_eq!(board["users"]["mau"], 1, "{}", board["users"]);
+    assert_eq!(board["users"]["anonymous"], 1, "{}", board["users"]);
+    let audience = read(&h, AUDIENCE).await;
+    assert_eq!(audience["audience"]["users"], 1);
+    assert_eq!(audience["audience"]["all_visitors"], 2);
+    let said = &board["population"];
+    assert_eq!(said["people"], 0, "nobody shares detailed usage yet");
+    assert_eq!(&audience["population"], said, "the same words everywhere");
+
+    // And the page, in the words of the API.
+    let owner = login_cookie(&h).await;
+    let note = said["note"].as_str().unwrap();
+    for page in ["/p/default/audience", "/p/default"] {
+        let html = body_text(get(&h, page, Some(&owner), false).await).await;
+        assert!(html.contains(note), "{page}: {note}");
+    }
+    // Not where nobody is counted.
+    let html = body_text(get(&h, "/p/default/settings/alerts", Some(&owner), false).await).await;
+    assert!(!html.contains(note));
+}
