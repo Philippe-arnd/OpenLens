@@ -205,11 +205,21 @@ export function contentType(res) {
   }
 }
 
-/** What the app's function says of a request, as a short text. */
+/** Is this a promise, from a function of the app that is `async`? The SDK does
+ * not wait for one, so its failure is caught here: Node ends a process whose
+ * promise fails with nobody to hear it. */
+export function unawaited(v) {
+  if (typeof v?.then !== "function") return false;
+  v.then(undefined, () => {});
+  return true;
+}
+
+/** What the app's function says of a request, as a short text. A promise says
+ * nothing: its value comes too late. */
 export function safeCall(fn, ...request) {
   try {
     const v = fn(...request);
-    return v === undefined || v === null || v === "" ? undefined : String(v).slice(0, 200);
+    return v === undefined || v === null || v === "" || unawaited(v) ? undefined : String(v).slice(0, 200);
   } catch {
     return undefined;
   }
