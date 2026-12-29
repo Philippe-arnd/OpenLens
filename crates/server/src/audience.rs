@@ -321,6 +321,10 @@ pub(crate) fn enrich(
                 ref_host.as_deref(),
                 own.as_deref(),
             );
+            // They tell one click from another, and only that there was one
+            // is read, here.
+            props.remove("$fbclid");
+            props.remove("$msclkid");
             props.remove("$referrer");
             props.remove("$ref_host");
             props.remove("$channel");
