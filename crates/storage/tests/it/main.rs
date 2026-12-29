@@ -10,6 +10,7 @@ use openlens_storage::{FlushPolicy, Writer, clean_urls, compact, count_rows, val
 
 mod compaction;
 mod relabel;
+mod returned;
 
 fn ev(project: &str, ts: chrono::DateTime<Utc>) -> Event {
     Event {
