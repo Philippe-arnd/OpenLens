@@ -65,6 +65,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **How often a rule on a job would have fired** (#1277) is counted as the alerts are: several slow runs in a row are one, and the rule's hours, its wait and its minimum of runs count.
 - **An alert rule on any route or any host no longer misses the worst one of an app that has thousands** (#1277). What one read could not hold was left out, those with the fewest requests first. Each rule now reads its own window, and one that is still too wide says that it was not read.
 - **The proposed alert rules say when some may be missing** (#1277): a rule whose history could not be read was left out without a word. The page says it, and `complete` is false in the API.
+- **An account that could not be read no longer passes for one that nobody uses** (#1277). In an app with more than 10,000 accounts, those left out of the read showed no active user and came first in the order of the last activity. The page and the API (`unread`) now say how many they are, and a survey for the accounts at risk leaves them out. They also say when how people feel could not be read (`mood_unread`).
 <!-- 0.21 end -->
 
 ### Added
