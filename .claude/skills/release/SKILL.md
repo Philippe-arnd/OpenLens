@@ -12,10 +12,12 @@ PRs only on `main`, no deploy of a production instance without the owner.
 ## How a release happens by itself
 Every Tuesday at 06:17 UTC, `.github/workflows/release-train.yml` releases
 the next version (`scripts/release/next-version.sh`: the next minor after
-the last stable tag, or a higher `Cargo.toml` version set by a PR) when
-`[Unreleased]` in `CHANGELOG.md` has entries the last release did not have,
-the last nightly CI and image runs on `main` are green, and no open issue
-is labelled `release-blocker` or `release-hold`. It only tags `main` and
+the last stable tag, or a higher `Cargo.toml` version set by a PR) on the
+commit that the last full CI run on `main` tested (the nightly, or `ci.yml`
+run by hand), not on the head of `main`. It does so when that run and the
+last image run of the same commit are green, `[Unreleased]` in
+`CHANGELOG.md` has entries the last release did not have, and no open issue
+is labelled `release-blocker` or `release-hold`. It only tags and
 starts `publish.yml`, `release.yml`, `k8s.yml`, `npm.yml` and `pypi.yml`: no commit
 and no PR on `main` (#808, D-140). The builds take their version from the
 tag. After the release is published, `screenshots.yml`
@@ -23,8 +25,9 @@ attaches the README and site images to the release (no PR), and
 `pages.yml` rebuilds the product page with them.
 
 ## Ask: "release now" / "what would be released?"
-1. `gh workflow run release-train.yml -f dry_run=true`, then read its notice: it says why it would or would not release.
-2. To release now: `gh workflow run release-train.yml -f dry_run=false`.
+1. `gh workflow run release-train.yml -f dry_run=true`, then read its notice: it says why it would or would not release, at which commit, and how many newer commits on `main` are not in it.
+2. To take the head of `main`: `gh workflow run ci.yml --ref main` and `gh workflow run release.yml --ref main`, wait until both are green, then do step 1 again.
+3. To release now: `gh workflow run release-train.yml -f dry_run=false`.
 
 ## Ask: "hold the release"
 Open (or label) an issue with `release-hold` and say why. Remove the label to let the next Tuesday go. Use `release-blocker` for a bug that must be fixed first.
