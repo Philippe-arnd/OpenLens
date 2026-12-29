@@ -235,8 +235,10 @@ pub(crate) async fn section(state: &AppState, headers: &HeaderMap, p: &Project) 
             reports.push(r);
         }
     }
+    let unread = reports.iter().any(|r| r.target_unread.is_some());
     let view = openlens_ui::AvailabilityView {
         reports,
+        repair: unread.then_some(crate::documents::HOW),
         admin: crate::auth::viewer(state, headers).is_some_and(|v| v.admin),
     };
     Some(openlens_ui::availability_card(&p.id, &view))

@@ -163,7 +163,7 @@ async fn subject<H: Host>(
             name.to_owned()
         }
         Kind::Ticket => {
-            if !tickets::stored(host.meta(), &p.id)
+            if !tickets::read(host.meta(), &p.id)?
                 .iter()
                 .any(|t| t.fp == name)
             {

@@ -9,10 +9,15 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use openlens_event::Event;
 
 use crate::{Result, StorageError, sync_dir};
+
+/// A sync of the log at least this long is said in the server's log: every
+/// capture under way waits for it.
+const SLOW_SYNC: Duration = Duration::from_millis(500);
 
 /// Group commit for the WAL (#333). Appends write under the writer's lock
 /// and return a ticket; [`Durable::wait`] then makes the ticket durable
@@ -85,7 +90,13 @@ impl Durable {
         s.syncs += 1;
         let (file, target) = (s.file.clone(), s.written);
         drop(s);
+        let started = Instant::now();
         let synced = file.sync_data();
+        let took = started.elapsed();
+        if took >= SLOW_SYNC {
+            let ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
+            tracing::warn!(ms, "event log: the disk was slow to sync, captures waited");
+        }
         let mut s = self.lock()?;
         s.syncing = false;
         if synced.is_ok() {

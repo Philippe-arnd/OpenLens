@@ -99,7 +99,6 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
             detail_url(pid, &format!("{path}?tab={}", v.tab), fl)
         }
     };
-    let share = |a: i64, n: i64| pct(a as f64 / n.max(1) as f64);
     // The health summary replaces the purpose under the name on the Overview tab
     // (#1062); the other tabs keep the purpose.
     let health = v.health.filter(|_| v.tab == "overview");
@@ -165,12 +164,11 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                     h2.sun { (icon("flag")) "Flags on while it was used" }
                     @if v.ctx.flags.is_empty() { p.muted { "No flag was on during its use in the last 30 days." } }
                     @else {
-                        @let all = v.ctx.health.as_ref().map_or(0, |h| h.users);
                         table.plain {
                             thead { tr { th { "Flag" } (th_num("Users with it on")) (th_num("Succeeded")) } }
                             tbody { @for x in &v.ctx.flags {
                                 tr { th scope="row" { a href={ "/p/" (pid) "/flags-edit?key=" (url_enc(&x.flag)) } { code { (x.flag) } } }
-                                     td.num { (compact(x.users)) @if all > 0 { br; span.muted.small { (share(x.users, all)) " of its users" } } }
+                                     td.num { (compact(x.users)) @if let Some(share) = x.share { br; span.muted.small { (pct(share)) " of its users" } } }
                                      td.num { @if f.success.is_some() { (pct(x.success_rate.unwrap_or(0.0))) } @else { span.muted { "—" } } } }
                             } }
                         }
