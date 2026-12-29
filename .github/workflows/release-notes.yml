@@ -44,18 +44,29 @@ jobs:
           skip() { echo "::notice::no draft: $1"; exit 0; }
           [ -f "$file" ] && skip "$file exists"
           prev=$(git tag --list 'v*' --sort=-v:refname | grep -v -- - | head -1)
-          n=$(scripts/release/unreleased.sh "" "$prev" | grep -c '^- ' || true)
+          # On its own line: an error there is not "nothing new".
+          entries=$(scripts/release/unreleased.sh "" "$prev")
+          n=$(grep -c '^- ' <<< "$entries" || true)
           [ "$n" -gt 0 ] || skip "nothing new under [Unreleased]"
           draft="$RUNNER_TEMP/draft.md"
           scripts/release/draft-notes.sh "$v" > "$draft"
           { echo "### Draft of $file"; echo; cat "$draft"; } >> "$GITHUB_STEP_SUMMARY"
           [ "$DRY" = true ] && skip "dry run"
           title="Release notes for v$v (draft)"
-          body=$(printf 'A draft of the notes of v%s from the CHANGELOG, updated each Monday. To publish your own notes, add them as `%s` in a PR before Tuesday 06:17 UTC (reword the highlights, add what users must know before upgrading); otherwise the release train uses the CHANGELOG. Close this issue once v%s is out.\n\n---\n\n%s\n' "$v" "$file" "$v" "$(cat "$draft")")
+          # A file, since Linux refuses an argument of 128 KiB, and at most the
+          # 65,536 characters of an issue: the run summary has the whole draft.
+          body="$RUNNER_TEMP/body.md"
+          printf 'A draft of the notes of v%s from the CHANGELOG, updated each Monday. To publish your own notes, add them as `%s` in a PR before Tuesday 06:17 UTC (reword the highlights, add what users must know before upgrading); otherwise the release train uses the CHANGELOG. Close this issue once v%s is out.\n\n---\n\n' "$v" "$file" "$v" > "$body"
+          if [ "$(wc -c < "$draft")" -le 60000 ]; then
+            cat "$draft" >> "$body"
+          else
+            head -c 60000 "$draft" | sed '$d' >> "$body"
+            printf '\n**Cut here: too long for an issue.** The whole draft is in the summary of [this run](%s).\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> "$body"
+          fi
           n=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
             -q "[.[] | select(.title == \"$title\")][0].number // empty")
           if [ -n "$n" ]; then
-            gh issue edit "$n" -R "$GITHUB_REPOSITORY" --body "$body"
+            gh issue edit "$n" -R "$GITHUB_REPOSITORY" --body-file "$body"
           else
-            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body-file "$body"
           fi

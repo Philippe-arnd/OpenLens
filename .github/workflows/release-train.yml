@@ -3,12 +3,14 @@ name: Release train
 # Stable releases without a person (#197). Every Tuesday morning (after
 # Monday's dependency updates had a day of nightlies), tag the next version
 # (scripts/release/next-version.sh: the next minor after the last stable
-# tag, or a higher version set in Cargo.toml by a PR) when:
+# tag, or a higher version set in Cargo.toml by a PR). The commit is the one
+# the last full CI run on main tested (the nightly, or a run by hand), not
+# the head of main: what was merged since waits for the next run. When:
+# - that CI run is green, and so is the last image run of the same commit
+#   (it includes the upgrade check from the previous release);
 # - [Unreleased] in the CHANGELOG has entries the last release did not have;
-# - the last nightly CI and image runs on main are green (the image run
-#   includes the upgrade check from the previous release);
 # - no open issue carries `release-blocker` or `release-hold`.
-# Then: tag main and start the publish workflows (binaries, chart, image,
+# Then: tag it and start the publish workflows (binaries, chart, image,
 # which redeploys Coolify, npm, screenshots). Nothing is committed to main
 # (#808): the builds take their version from the tag, and the deploy files
 # and screenshots are generated at publication.
@@ -45,29 +47,46 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          skip() { echo "::notice::no release: $1"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          # The commit to release: the one of the last full CI run on main.
+          # A push to main runs no browser e2e, so it does not count.
+          last=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --limit 100 --json event,conclusion,headSha \
+            -q '[.[] | select(.event == "schedule" or .event == "workflow_dispatch")][0] | "\(.conclusion) \(.headSha)"')
+          c="${last% *}" commit="${last#* }"
+          [ "$c" = success ] || skip "the last full ci.yml run on main is '$c'"
+          # Its image: from the nightly, or from the build release of that
+          # commit (the same checks). A cancelled run says nothing.
+          c=$(gh run list -R "$GITHUB_REPOSITORY" --workflow release.yml --commit "$commit" --limit 20 --json conclusion \
+            -q '[.[] | select(.conclusion != "cancelled")][0].conclusion // "missing"')
+          [ "$c" = success ] || skip "the last release.yml run of ${commit::7}, the commit ci.yml tested, is '$c'"
+          prev=$(git tag --list 'v*' --sort=-v:refname | grep -v -- - | head -1)
+          if [ -n "$prev" ] && git merge-base --is-ancestor "$commit" "$prev"; then
+            skip "${commit::7}, the last commit tested, is already in $prev"
+          fi
+          behind=$(git rev-list --count "$commit..HEAD")
+          # The version and the notes are read at that commit too.
+          git checkout -q --detach "$commit"
           v=$(scripts/release/next-version.sh)
           tag="v$v"
-          echo "version=$v" >> "$GITHUB_OUTPUT"; echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          skip() { echo "::notice::no release: $1"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          { echo "version=$v"; echo "tag=$tag"; echo "commit=$commit"; } >> "$GITHUB_OUTPUT"
           git rev-parse -q --verify "refs/tags/$tag" >/dev/null && skip "$tag already exists"
-          prev=$(git tag --list 'v*' --sort=-v:refname | grep -v -- - | head -1)
-          unreleased=$(scripts/release/unreleased.sh HEAD "$prev" | grep -c '^- ' || true)
+          # On its own line: an error there stops the train, and is not taken
+          # for a release with nothing new.
+          entries=$(scripts/release/unreleased.sh HEAD "$prev")
+          unreleased=$(grep -c '^- ' <<< "$entries" || true)
           [ "$unreleased" -gt 0 ] || skip "nothing new under [Unreleased] since ${prev:-the start}"
-          for wf in ci.yml release.yml; do
-            c=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$wf" --branch main --event schedule --limit 1 --json conclusion -q '.[0].conclusion')
-            [ "$c" = success ] || skip "last nightly $wf on main is '$c'"
-          done
           for l in release-blocker release-hold; do
             n=$(gh issue list -R "$GITHUB_REPOSITORY" --label "$l" --state open --json number -q 'length')
             [ "$n" = 0 ] || skip "$n open issue(s) labelled $l"
           done
-          echo "::notice::releasing $tag ($unreleased changelog entries)"
+          echo "::notice::releasing $tag at ${commit::7} ($unreleased changelog entries; $behind newer commits on main are not in it)"
           echo "go=true" >> "$GITHUB_OUTPUT"
       - name: release
         if: steps.d.outputs.go == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.d.outputs.tag }}
+          COMMIT: ${{ steps.d.outputs.commit }}
         run: |
           set -euo pipefail
           git config user.name "openlens-release-train"
@@ -80,8 +99,8 @@ jobs:
           #    tags go in one atomic push: no half-tagged release. The
           #    `v*` triggers do not match `sdk/go/v*`, and a token push
           #    starts nothing anyway.
-          git tag -a "$TAG" -m "OpenLens $TAG"
-          git tag -a "sdk/go/$TAG" -m "OpenLens Go SDK $TAG"
+          git tag -a "$TAG" -m "OpenLens $TAG" "$COMMIT"
+          git tag -a "sdk/go/$TAG" -m "OpenLens Go SDK $TAG" "$COMMIT"
           git push --atomic origin "$TAG" "sdk/go/$TAG"
           # Warm the Go proxy so `go get …@$TAG` resolves at once. Best
           # effort: the release is already out, a miss only warns.

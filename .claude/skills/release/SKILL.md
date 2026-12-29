@@ -12,10 +12,12 @@ PRs only on `main`, no deploy of a production instance without the owner.
 ## How a release happens by itself
 Every Tuesday at 06:17 UTC, `.github/workflows/release-train.yml` releases
 the next version (`scripts/release/next-version.sh`: the next minor after
-the last stable tag, or a higher `Cargo.toml` version set by a PR) when
-`[Unreleased]` in `CHANGELOG.md` has entries the last release did not have,
-the last nightly CI and image runs on `main` are green, and no open issue
-is labelled `release-blocker` or `release-hold`. It only tags `main` and
+the last stable tag, or a higher `Cargo.toml` version set by a PR) on the
+commit that the last full CI run on `main` tested (the nightly, or `ci.yml`
+run by hand), not on the head of `main`. It does so when that run and the
+last image run of the same commit are green, `[Unreleased]` in
+`CHANGELOG.md` has entries the last release did not have, and no open issue
+is labelled `release-blocker` or `release-hold`. It only tags and
 starts `publish.yml`, `release.yml`, `k8s.yml`, `npm.yml` and `pypi.yml`: no commit
 and no PR on `main` (#808, D-140). The builds take their version from the
 tag. After the release is published, `screenshots.yml`
@@ -23,8 +25,9 @@ attaches the README and site images to the release (no PR), and
 `pages.yml` rebuilds the product page with them.
 
 ## Ask: "release now" / "what would be released?"
-1. `gh workflow run release-train.yml -f dry_run=true`, then read its notice: it says why it would or would not release.
-2. To release now: `gh workflow run release-train.yml -f dry_run=false`.
+1. `gh workflow run release-train.yml -f dry_run=true`, then read its notice: it says why it would or would not release, at which commit, and how many newer commits on `main` are not in it.
+2. To take the head of `main`: `gh workflow run ci.yml --ref main` and `gh workflow run release.yml --ref main`, wait until both are green, then do step 1 again.
+3. To release now: `gh workflow run release-train.yml -f dry_run=false`.
 
 ## Ask: "hold the release"
 Open (or label) an issue with `release-hold` and say why. Remove the label to let the next Tuesday go. Use `release-blocker` for a bug that must be fixed first.
@@ -36,7 +39,7 @@ Open (or label) an issue with `release-hold` and say why. Remove the label to le
 - A draft arrives by itself on Monday (`release-notes.yml`, issue "Release notes for vX.Y.Z (draft)"): start from it, and add the file in a PR. `scripts/release/draft-notes.sh X.Y.Z` prints the same draft locally.
 
 ## Hotfix on an older minor
-1. `git checkout -b release/X.Y vX.Y.Z` (the last tag of that minor), cherry-pick the fix, add a `## [X.Y.(Z+1)] - date` CHANGELOG section (the notes use it). No version to edit: the builds take it from the tag.
+1. `git checkout -b release/X.Y vX.Y.Z` (the last tag of that minor), cherry-pick the fix, add a `## [X.Y.(Z+1)] - date` CHANGELOG section (the notes use it). No version to edit: the builds take it from the tag. A tag runs the workflows of its own commit, so bring the current ones: `git checkout origin/main -- .github/workflows/release.yml .github/workflows/publish.yml .github/workflows/npm.yml`. With them the hotfix moves only `:X.Y`; `latest` and the major channel stay on the highest version.
 2. Push the branch and tag `vX.Y.(Z+1)` on it, with the Go SDK tag `sdk/go/vX.Y.(Z+1)` on the same commit, both in one push (`git push --atomic origin vX.Y.(Z+1) sdk/go/vX.Y.(Z+1)`). The same goes for a pre-release tag pushed by hand. The train does this by itself. A tag pushed by a person starts the workflows; one pushed with a workflow token starts nothing, then run *Release* (`publish.yml`) with `tag` set, and `release.yml`, `k8s.yml`, `npm.yml` and `pypi.yml` (with `dry_run=false`) on the tag.
 
 ## A release is done when
