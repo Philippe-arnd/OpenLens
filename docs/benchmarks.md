@@ -63,7 +63,7 @@ Pages, the API, the scripts and the assets are compressed (gzip or Brotli, which
 
 The uncompressed (on-disk) size is not recorded: the image config does not carry it, and it is not measured by pulling the image here.
 
-**Assets**, at `main` `ef2be9e` (2026-11-30): bytes of each embedded file, and compressed at the highest levels (`gzip -9`, `brotli -q 11`). The server compresses at the library's default level (#674), so its bytes on the wire are somewhat larger (see "Transfer sizes" above); these are the floor.
+**Assets**, at `main` `ef2be9e` (2026-11-30): bytes of each embedded file, and compressed at the highest levels (`gzip -9`, `brotli -q 11`). The server compresses at the library's default level (#674), so its bytes on the wire are somewhat larger (see "Transfer sizes" above); these are the floor. The scripts of `sdk/js` were measured again for 0.20, with the two modes (2026-12-29, D-297); the budget of `openlens.min.js` is 11,264 bytes gzipped.
 
 | File | Served at | Raw | gzip -9 | Brotli -q 11 |
 | --- | --- | --- | --- | --- |
@@ -71,10 +71,10 @@ The uncompressed (on-disk) size is not recorded: the image config does not carry
 | `crates/ui/assets/copy.js` | dashboard script | 999 | 515 | 395 |
 | `crates/ui/assets/password-toggle.js` | `/assets/password-toggle/<hash>.js` | 1,166 | 611 | 459 |
 | `crates/ui/assets/tz.js` | dashboard script | 685 | 479 | 360 |
-| `sdk/js/dist/openlens-player.min.js` | `/assets/player.js` (replay player) | 291,808 | 91,666 | 62,357 |
+| `sdk/js/dist/openlens-player.min.js` | `/assets/player.js` (replay player) | 293,881 | 92,400 | 62,987 |
 | `sdk/js/dist/openlens-player.min.css` | replay player CSS | 3,171 | 1,673 | 1,358 |
-| `sdk/js/dist/openlens.min.js` | `/c.js` (every customer page) | 23,127 | 9,205 | 8,386 |
-| `sdk/js/dist/openlens-replay.min.js` | `/r.js`, `/sdk/r/<hash>.js` (recorder) | 200,916 | 64,091 | 40,395 |
+| `sdk/js/dist/openlens.min.js` | `/c.js` (every customer page) | 25,218 | 10,724 | 9,786 |
+| `sdk/js/dist/openlens-replay.min.js` | `/r.js`, `/sdk/r/<hash>.js` (recorder) | 207,707 | 67,108 | 43,086 |
 | `sdk/js/dist/openlens-survey.min.js` | `/s.js`, `/sdk/s/<hash>.js` (survey widget) | 2,720 | 1,298 | 1,047 |
 
 The first-party dashboard scripts (rule 12) take 1,605 bytes gzipped together, against a budget of 2 kB each and 8 kB in all. `/c.js` serves `openlens.min.js` with `/r.js` and `/s.js` replaced by the hashed URLs (#675), a few bytes more.

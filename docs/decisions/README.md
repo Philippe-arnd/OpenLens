@@ -17,7 +17,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 |---|---|---|---|
 | [D-001](D-001.md) | 2026-11-21 | Rust + DataFusion + Parquet, single binary | accepted |
 | [D-002](D-002.md) | 2026-11-21 | Licence AGPL-3.0-only; dependencies limited to a permissive allowlist | accepted |
-| [D-003](D-003.md) | 2026-11-21 | Rust everywhere except the browser SDK (UI part superseded by D-011) | amended by [D-011](D-011.md) (its UI part is superseded) |
+| [D-003](D-003.md) | 2026-11-21 | Rust everywhere except the browser SDK (UI part superseded by D-011) | amended by [D-011](D-011.md) (its UI part is superseded) and [D-297](D-297.md) |
 | [D-004](D-004.md) | 2026-11-21 | Roles and features are first-class concepts | accepted |
 | [D-005](D-005.md) | 2026-11-21 | Agent wiring returns plans, not free-form edits (superseded by D-013) | superseded by [D-013](D-013.md) |
 | [D-006](D-006.md) | 2026-11-21 | The feature map is an explicit file that agents maintain in the app repo | accepted |
@@ -265,7 +265,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-284](D-284.md) | 2026-12-29 | One server per data directory: a second one does not start, and only `openlens` without an argument starts one; going back to an older version deletes no upgrade copy, and the copies are named after the version they come from | accepted |
 | [D-285](D-285.md) | 2026-12-29 | What the cold tier does when S3, the disk and the markers disagree: a backup put back, a day without its daily tables, a key that cannot delete; amends D-031, D-270 | accepted |
 | [D-288](D-288.md) | 2026-12-29 | In the browser, everything waits for the visitor's yes: with consent pending nothing is kept nor asked of the server, flags included; `setConsent(false)` removes what the SDK had kept and stops the other open tabs, a yes in the same page puts it back, an answer given before `init` counts, and Do Not Track and Global Privacy Control win over a yes | accepted |
-| [D-289](D-289.md) | 2026-12-29 | A recording masks the texts, the link addresses and the values held in attributes, and names its pages without their query string; the heatmap overlay draws over no other page | accepted |
+| [D-289](D-289.md) | 2026-12-29 | A recording masks the texts, the link addresses and the values held in attributes, and names its pages without their query string; the heatmap overlay draws over no other page | amended by [D-298](D-298.md) |
 | [D-290](D-290.md) | 2026-12-29 | The server SDKs keep, up to a bound, the events that a server that is away did not take and send them again with the same ids; the caller never waits, one bad value costs its property, and mounted routers are named by their template; amends D-120 | accepted |
 | [D-291](D-291.md) | 2026-12-29 | Recipes taken from `main` follow `:latest`; the Nix package reads its version from the tag of its archive; no updater tries a failed image twice, and a rollback deletes nothing before its replacement is complete | accepted |
 | [D-292](D-292.md) | 2026-12-29 | Ask's aggregate-only SQL counts the keys and gives numbers or times: no key in any other expression, no text or list from a function, no subquery, and a `FILTER` that keeps 1 to 4 people leaves the row out; amends D-021 | accepted |
@@ -276,5 +276,8 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-312](D-312.md) | 2026-12-29 | One record per project, one per attempt at a board and one set of background work beside the kept boards; the project with the most kept numbers makes room for the others; the numbers of a past range, the longest age and the emptying after an erasure stay; amends D-072, D-266 | accepted |
 | [D-313](D-313.md) | 2026-12-29 | A board that could not be computed again says why, on its page, in the API (`refresh_failed`) and in the portfolio (`board_failed`), never on a shared page; amends D-118, D-269 | accepted |
 | [D-316](D-316.md) | 2026-12-29 | A board rests for 4 times the shorter of its last two computations, so one slowed down by the work beside it does not hold the live numbers back; amends D-264 | accepted |
+| [D-296](D-296.md) | 2026-12-29 | The two modes in the browser: a change drops what was seen in detail and links nothing to what was anonymous, the other open tabs follow; only the server makes the daily ids, none is a person, and the flags of a browser that keeps no id are decided by it for the day | accepted |
+| [D-297](D-297.md) | 2026-12-29 | The browser script may take 11 KiB, for the two modes; amends D-003 | accepted |
+| [D-298](D-298.md) | 2026-12-29 | A recording keeps no query string in any address it holds; amends D-289 | accepted |
 | [D-314](D-314.md) | 2026-12-29 | The people who left a feature unfinished, asked by a follow-up question without a step, are read from the daily tables for the days that are over; amends D-279 | accepted |
 | [D-315](D-315.md) | 2026-12-29 | A list of releases that is too long keeps those most people came with: half of its 500 places, and 100 per day behind the states; the other places go to the latest ones; amends D-049 | accepted |

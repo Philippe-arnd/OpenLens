@@ -225,6 +225,9 @@ pub struct Caches {
     /// Projects known to have a release in their events (#834): what
     /// spares ingestion a metadata read per batch.
     pub(crate) release_seen: Bounded<String, ()>,
+    /// Projects known to have anonymous people who are signed in (D-295),
+    /// for the same reason.
+    pub(crate) anonymous_users_seen: Bounded<String, ()>,
     /// The releases whose events reached the files, by a key of their
     /// project, environment and name (a day): one that is not here is new
     /// (#1199, D-266).
@@ -302,6 +305,7 @@ impl Default for Caches {
             release_builds: Bounded::new(10_000, 60 * MIN),
             release_days_full: Bounded::new(10_000, 10 * MIN),
             release_seen: Bounded::new(10_000, 60 * MIN),
+            anonymous_users_seen: Bounded::new(10_000, 60 * MIN),
             releases_landed: Bounded::new(10_000, 24 * 60 * MIN),
             board_jobs: crate::board_jobs::BoardJobs::default(),
             otlp_series: Bounded::new(crate::otlp::SERIES_CAP, crate::otlp::SERIES_TTL),
@@ -341,6 +345,7 @@ impl Caches {
         self.release_builds.remove_where(its);
         self.release_days_full.remove_where(its);
         self.release_seen.remove_where(its);
+        self.anonymous_users_seen.remove_where(its);
         self.handbook.remove_where(its);
         self.imported.remove_where(|(p, _)| p == project);
     }
@@ -377,6 +382,7 @@ impl Caches {
             ("replay_rates", n(self.replay_rates.len())),
             ("release_builds", n(self.release_builds.len())),
             ("release_seen", n(self.release_seen.len())),
+            ("anonymous_users_seen", n(self.anonymous_users_seen.len())),
             ("releases_landed", n(self.releases_landed.len())),
             ("board_jobs", n(self.board_jobs.len())),
             ("otlp_series", n(self.otlp_series.len())),

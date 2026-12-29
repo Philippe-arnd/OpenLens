@@ -1,0 +1,370 @@
+// The two modes (#1233, D-295, D-296): what the anonymous one sends and
+// keeps, and what a switch leaves on each side.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { CONFIG, type Options, type Page, open, settled, storage } from "./page";
+
+const KEY = "openlens_pk_t";
+const LENS = "https://lens.example.com";
+const AUTO = { ...CONFIG, autocapture: true, replay: true } as const;
+const ANONYMOUS = { ...AUTO, mode: "anonymous" } as const;
+const DETAILED = { ...AUTO, mode: "detailed" } as const;
+const FLAGS: Options["answer"] = (url) => (url.includes("/flags?") ? new Response('{"flags":["f"],"replay_rate":1}') : undefined);
+const names = (events: { event: string }[]) => events.map((e) => e.event);
+
+/** All a page sent: addresses, bodies and headers. */
+const wire = (p: Page) => JSON.stringify(p.requests.map((r) => [r.url, r.body, r.headers && [...new Headers(r.headers)]]));
+
+/** A browser as 0.19.1 left it: a known user, `ago` ms after the last use. */
+const from0191 = (ago = 1000) =>
+  storage({
+    theme: "dark",
+    [KEY]: JSON.stringify({ anon: "a-1", uid: "user-1", dims: { role: "admin", account: "acme" }, sid: "s-1", last: Date.now() - ago, ih: "h", iday: "2026-12-01" }),
+    [`${KEY}_flags`]: '["mine"]',
+    [`${KEY}_variants`]: "{}",
+    [`${KEY}_rate`]: "1",
+    [`${KEY}_srate`]: "1",
+    [`${KEY}_survey_nps`]: "1",
+    [`${KEY}_mood`]: "1",
+    "openlens_rseq_s-1": "4",
+    openlens_unsent: JSON.stringify([{ url: `${LENS}/r?key=pk_t`, body: '{"distinct_id":"user-1","events":["parked"]}', at: Date.now() }]),
+  });
+
+test("anonymous: somebody is signed in, and nothing says who", async () => {
+  const p = await open({ answer: FLAGS });
+  p.sdk.init(ANONYMOUS);
+  p.sdk.track("visited");
+  p.sdk.identify("user-1", { role: "admin", account: "acme", plan: "pro", seats: 7, created_at: "2020-02-02", properties: { beta: "yes" } });
+  p.sdk.track("used");
+  p.sdk.reset();
+  p.sdk.track("left");
+  const sent = await p.events();
+  assert.deepEqual(names(sent), ["$pageview", "visited", "used", "left"]);
+  assert.deepEqual(sent.map((e) => e.distinct_id), ["$cookieless", "$cookieless", "$cookieless_user", "$cookieless"]);
+  assert.ok(sent.every((e) => e.session_id === "$cookieless"));
+  assert.ok(p.flags().length > 0 && p.flags().every((u) => u.searchParams.get("distinct_id")!.startsWith("$cookieless")));
+  assert.doesNotMatch(wire(p), /user-1|admin|acme|"pro"|2020-02-02|beta|x-openlens-session/);
+  assert.deepEqual([Object.keys(p.kept), Object.keys(sessionStorage)], [[], []]);
+  assert.equal(p.window.__openlensReplay, undefined);
+  p.sdk.shutdown();
+});
+
+test("anonymous: the team stays out of the users, however it is named", async () => {
+  const p = await open();
+  p.sdk.init(ANONYMOUS);
+  p.sdk.identify("staff", { internal: true });
+  p.sdk.identify("staff", { role: "admin" });
+  p.sdk.track("tested");
+  p.sdk.identify("customer", {});
+  p.sdk.track("used");
+  const [tested] = await p.events("tested");
+  assert.equal(tested?.distinct_id, "$cookieless");
+  assert.equal(tested?.properties.$internal, undefined);
+  assert.equal((await p.events("used"))[0]?.distinct_id, "$cookieless_user");
+  p.sdk.shutdown();
+});
+
+test("anonymous: a browser that holds the data of 0.19.1 is emptied, and none of it is sent", async () => {
+  for (const consent of ["granted", "pending", "denied"] as const) {
+    const p = await open({ kept: from0191() });
+    p.sdk.init({ ...ANONYMOUS, consent });
+    assert.deepEqual(Object.keys(p.kept), ["theme"], consent);
+    p.sdk.track("used");
+    const sent = await p.events();
+    if (consent === "granted") assert.equal(sent.at(-1)?.distinct_id, "$cookieless_user");
+    else assert.deepEqual(p.requests, []);
+    p.fire("pagehide");
+    await settled();
+    assert.doesNotMatch(wire(p), /user-1|acme|parked|s-1|mine/);
+    assert.deepEqual(Object.keys(p.kept), ["theme"]);
+    p.sdk.shutdown();
+  }
+});
+
+test("to detailed and back, without a reload", async () => {
+  const p = await open({ answer: FLAGS });
+  p.sdk.init(ANONYMOUS);
+  p.sdk.identify("user-1", { role: "admin" });
+  p.sdk.track("before");
+  await p.events();
+
+  p.sdk.setMode("detailed");
+  p.sdk.track("during");
+  const [login] = await p.events("$identify");
+  const [during] = await p.events("during");
+  assert.equal(login?.distinct_id, "user-1");
+  assert.equal(login?.properties.$role, "admin");
+  // Linked to the visitor the detailed mode began with, not to the day's.
+  assert.doesNotMatch(String(login?.properties.$anon_distinct_id), /cookieless/);
+  assert.notEqual(during?.session_id, "$cookieless");
+  assert.equal(JSON.parse(p.kept[KEY]!).uid, "user-1");
+  const recorder = p.window.__openlensReplay as { allowed(): boolean; wake?: () => void };
+  assert.equal(recorder.allowed(), true);
+
+  // Not sent yet: dropped.
+  p.sdk.track("unsent");
+  const heard: boolean[] = [];
+  recorder.wake = () => heard.push(recorder.allowed());
+  p.sdk.setMode("anonymous");
+  assert.deepEqual([heard.at(-1), Object.keys(p.kept)], [false, []]);
+  // The flags were that user's, until the server answers for the day's id.
+  assert.equal(p.sdk.isEnabled("f"), false);
+  await settled();
+  p.sdk.track("after");
+  p.sdk.flush();
+  await settled();
+  const sent = await p.events();
+  assert.deepEqual(names(sent).filter((n) => !n.startsWith("$")), ["before", "during", "after"]);
+  assert.equal(sent.at(-1)?.distinct_id, "$cookieless_user");
+  assert.equal(sent.at(-1)?.properties.$role, undefined);
+  assert.equal(sent.at(-1)?.properties.$flags, "f");
+  p.fire("pagehide");
+  assert.deepEqual(Object.keys(p.kept), []);
+  p.sdk.shutdown();
+});
+
+test("a request that fails after the switch does not bring back what was seen in detail", async () => {
+  let fail: () => void = () => {};
+  let away = true;
+  const p = await open({ kept: from0191(), answer: (url) => (away && !url.includes("/flags?") ? new Promise((_, no) => (fail = ((f) => () => (f(), no(new Error("offline"))))(fail))) : undefined) });
+  p.sdk.init({ ...DETAILED, autocapture: false });
+  p.sdk.track("seen");
+  p.sdk.flush();
+  p.sdk.setMode("anonymous");
+  const before = p.requests.length;
+  away = false;
+  fail();
+  await settled();
+  p.sdk.flush();
+  p.fire("pagehide");
+  await settled();
+  assert.doesNotMatch(JSON.stringify(p.requests.slice(before)), /seen|parked|user-1/);
+  assert.deepEqual(Object.keys(p.kept), ["theme"]);
+  p.sdk.shutdown();
+});
+
+test("an app that reads the choice just after init counts the page once, for the visitor it knew", async () => {
+  const p = await open({ kept: from0191(), answer: FLAGS });
+  p.sdk.init(ANONYMOUS);
+  p.sdk.track("signed_up");
+  p.sdk.setMode("detailed");
+  const sent = await p.events();
+  assert.deepEqual(sent.map((e) => [e.event, e.distinct_id]), [["signed_up", "$cookieless_user"], ["$pageview", "user-1"]]);
+  assert.equal(sent[1]?.session_id, "s-1", "the same session, so the same recording");
+  assert.equal(p.kept["openlens_rseq_s-1"], "4", "and its chunks go on");
+  assert.equal(p.kept[`${KEY}_survey_nps`], "1");
+  // What the page before could not send was seen in detail, and is.
+  assert.ok(p.requests.some((r) => r.body?.includes("parked")));
+  p.sdk.shutdown();
+});
+
+test("nobody is found again after a logout in the anonymous mode", async () => {
+  for (const dims of [{}, { internal: true }]) {
+    const p = await open();
+    p.sdk.init(DETAILED);
+    p.sdk.identify("user-1", dims);
+    await p.events();
+    p.sdk.setMode("anonymous");
+    p.sdk.reset();
+    p.sdk.setMode("detailed");
+    p.sdk.track("after");
+    const [after] = await p.events("after");
+    assert.doesNotMatch(String(after?.distinct_id), /user-1|cookieless/);
+    assert.equal(JSON.parse(p.kept[KEY]!).uid, undefined);
+    p.sdk.shutdown();
+  }
+  // A visitor nobody signed in stays the same one, though some apps call
+  // `reset` on every page without a login.
+  const kept = storage({ [KEY]: '{"anon":"a-1","dims":{},"sid":"s-1","last":1}' });
+  const p = await open({ kept });
+  p.sdk.init(ANONYMOUS);
+  p.sdk.reset();
+  p.sdk.setMode("detailed");
+  p.sdk.track("after");
+  assert.equal((await p.events("after"))[0]?.distinct_id, "a-1");
+  p.sdk.shutdown();
+});
+
+test("the other open tabs follow, both ways", async () => {
+  // The browser tells the removal before or after the tabs tell the mode.
+  for (const first of ["storage", "mode"]) {
+    const a = await open();
+    a.sdk.init(DETAILED);
+    a.sdk.identify("user-1");
+    const b = await open({ kept: a.kept });
+    b.sdk.init(DETAILED);
+    b.sdk.identify("user-1");
+    await b.events();
+    const emptied = () => b.fire("storage", undefined, { key: KEY, newValue: null });
+
+    b.sdk.track("unsent");
+    a.sdk.setMode("anonymous");
+    if (first === "storage") emptied();
+    await settled();
+    if (first === "mode") emptied();
+    b.sdk.track("hidden");
+    assert.equal((await b.events("hidden"))[0]?.distinct_id, "$cookieless_user", first);
+    assert.deepEqual(await b.events("unsent"), []);
+    assert.deepEqual(Object.keys(b.kept), []);
+
+    // Somebody else signs in there, and chooses the detailed mode.
+    a.sdk.identify("user-2");
+    a.sdk.setMode("detailed");
+    await settled();
+    b.sdk.track("shown");
+    const [shown] = await b.events("shown");
+    assert.equal(shown?.distinct_id, "user-2");
+    assert.equal(shown?.session_id, JSON.parse(a.kept[KEY]!).sid);
+    assert.equal((await b.events("$pageview")).length, 1, "that page was not opened again");
+    a.sdk.shutdown();
+    b.sdk.shutdown();
+  }
+});
+
+test("a tab that follows to the detailed mode keeps the page view it did not send yet", async () => {
+  const a = await open();
+  a.sdk.init(ANONYMOUS);
+  a.sdk.identify("user-1");
+  const b = await open({ kept: a.kept });
+  b.sdk.init(ANONYMOUS);
+  await settled();
+  a.sdk.setMode("detailed");
+  await settled();
+  // It was seen before the change, and nobody opens that page again.
+  assert.deepEqual((await b.events("$pageview")).map((e) => e.distinct_id), ["$cookieless"]);
+  b.sdk.track("used");
+  assert.equal((await b.events("used"))[0]?.distinct_id, "user-1");
+  a.sdk.shutdown();
+  b.sdk.shutdown();
+});
+
+test("a tab opened in the anonymous mode empties the browser: the others turn anonymous, they do not stop", async () => {
+  const a = await open();
+  a.sdk.init(DETAILED);
+  await a.events();
+  const b = await open({ kept: a.kept });
+  b.sdk.init(ANONYMOUS);
+  a.fire("storage", undefined, { key: KEY, newValue: null });
+  await settled();
+  a.sdk.track("still");
+  assert.equal((await a.events("still"))[0]?.distinct_id, "$cookieless");
+  // A tab that did not hear in time writes its state: nobody chose anything.
+  b.fire("storage", undefined, { key: KEY, newValue: '{"anon":"a-1","dims":{},"sid":"s-1","last":1}' });
+  b.sdk.track("other");
+  assert.equal((await b.events("other"))[0]?.distinct_id, "$cookieless");
+  a.sdk.shutdown();
+  b.sdk.shutdown();
+});
+
+test("a no wins over the mode, here and in the other tabs", async () => {
+  const a = await open();
+  a.sdk.init(ANONYMOUS);
+  const b = await open({ kept: a.kept });
+  b.sdk.init(ANONYMOUS);
+  await b.events();
+  a.sdk.setConsent(false);
+  await settled();
+  const sent = b.requests.length;
+  // Neither a mode chosen there nor here is a yes.
+  a.sdk.setMode("detailed");
+  await settled();
+  b.sdk.setMode("anonymous");
+  await settled();
+  a.sdk.identify("user-1");
+  for (const p of [a, b]) {
+    p.sdk.track("refused");
+    p.sdk.flush();
+    p.fire("pagehide");
+  }
+  await settled();
+  assert.equal(b.requests.length, sent);
+  assert.doesNotMatch(wire(a), /refused|user-1/);
+  assert.deepEqual(Object.keys(a.kept), []);
+
+  a.sdk.setConsent(true);
+  await settled();
+  b.sdk.track("accepted");
+  assert.equal((await b.events("accepted")).length, 1);
+  a.sdk.shutdown();
+  b.sdk.shutdown();
+});
+
+test("Do Not Track and Global Privacy Control win over the detailed mode", async () => {
+  for (const navigator of [{ doNotTrack: "1" }, { globalPrivacyControl: true }]) {
+    const p = await open({ navigator, kept: from0191() });
+    p.sdk.init(ANONYMOUS);
+    p.sdk.setMode("detailed");
+    p.sdk.identify("user-1");
+    p.sdk.setConsent(true);
+    p.sdk.track("x");
+    p.sdk.flush();
+    await settled();
+    assert.deepEqual(p.requests, []);
+    assert.deepEqual(Object.keys(p.kept), ["theme"]);
+    p.sdk.shutdown();
+  }
+});
+
+test("a mode chosen before the answer or before init holds", async () => {
+  const p = await open({ kept: from0191() });
+  p.sdk.init({ ...ANONYMOUS, consent: "pending" });
+  p.sdk.setMode("detailed");
+  assert.deepEqual([Object.keys(p.kept), p.requests], [["theme"], []]);
+  p.sdk.setConsent(true);
+  assert.deepEqual((await p.events()).map((e) => [e.event, e.distinct_id, e.session_id]), [["$pageview", "user-1", "s-1"]]);
+  p.sdk.shutdown();
+
+  const early = await open({ kept: from0191() });
+  early.sdk.setMode("anonymous");
+  early.sdk.init(DETAILED);
+  early.sdk.track("x");
+  assert.equal((await early.events("x"))[0]?.distinct_id, "$cookieless_user");
+  early.sdk.shutdown();
+
+  // A word nobody knows allows nothing more.
+  const typo = await open();
+  typo.sdk.init({ ...AUTO, mode: "Detailed" as "detailed" });
+  typo.sdk.track("x");
+  assert.equal((await typo.events("x"))[0]?.distinct_id, "$cookieless");
+  typo.sdk.shutdown();
+});
+
+test("an app without a mode opens no channel and works as before", async () => {
+  const p = await open();
+  let opened = 0;
+  const Channel = p.window.BroadcastChannel as new (n: string) => object;
+  p.window.BroadcastChannel = class extends Channel {
+    constructor(n: string) {
+      super(n);
+      opened++;
+    }
+  };
+  p.sdk.init(CONFIG);
+  p.sdk.identify("user-1");
+  await p.events();
+  assert.equal(opened, 0);
+  // The `cookieless` option keeps sending what `identify` is given.
+  p.sdk.shutdown();
+  const c = await open();
+  c.sdk.init({ ...CONFIG, cookieless: true });
+  c.sdk.identify("user-1", { role: "admin" });
+  const [login] = await c.events("$identify");
+  assert.deepEqual([login?.distinct_id, login?.properties.$role], ["user-1", "admin"]);
+  c.sdk.shutdown();
+});
+
+test("anonymous: no survey, since the browser cannot know it was answered", async () => {
+  const p = await open({
+    answer: (url) => (url.includes("/flags?") ? new Response('{"surveys":[{"key":"nps","question":"?","kind":"rating","choices":[],"trigger":"$pageview"}]}') : undefined),
+  });
+  p.window.__openlensSurvey = undefined;
+  p.sdk.init(ANONYMOUS);
+  await settled();
+  p.sdk.track("$pageview");
+  assert.equal(p.window.__openlensSurvey, undefined);
+  p.sdk.setMode("detailed");
+  await settled();
+  assert.ok(p.window.__openlensSurvey);
+  p.sdk.shutdown();
+});
