@@ -739,7 +739,7 @@ function listen(): void {
       // Who is there now is what that tab says, not what this one knew: a
       // logout there may be too recent, and the browser is empty by now.
       const { uid } = state;
-      if (on) load(JSON.parse(removed[storageKey()]!));
+      if (on) load(JSON.parse(removed[storageKey()] || "null"));
       if (!on || state.uid !== uid) who = undefined;
       change(on);
     }
