@@ -27,6 +27,11 @@ async fn a_long_chain_is_refused_and_a_short_one_answers() {
         (long("SELECT 1", " UNION ALL SELECT 1"), "too many UNIONs"),
         (long("SELECT 1 AS n", " |> WHERE true"), "too many UNIONs"),
         (long(events, ", events"), "too many tables"),
+        (long("SELECT *", ", *") + " FROM events", "too many `*`"),
+        (
+            long("SELECT e.*", ", e.*") + " FROM events e",
+            "too many `*`",
+        ),
         (long(events, " NATURAL JOIN events"), "too many tables"),
         (long("", "EXPLAIN ") + "SELECT 1", "only a SELECT"),
         (long("EXPLAIN SELECT 1", "+1"), "too many operators"),
