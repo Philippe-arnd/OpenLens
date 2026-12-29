@@ -20,10 +20,6 @@ use super::*;
 /// Reads of a few named events are not concerned (`openlens_query::Reads`).
 const ALLOWED: &[(&str, &str)] = &[
     (
-        "first_value(distinct_id ORDER BY timestamp",
-        "anonymous traffic: until `session_day` says how a session started (#1207)",
-    ),
-    (
         "count(DISTINCT distinct_id) AS everyone",
         "release states outside UTC: until they read `person_day` (#1207)",
     ),

@@ -126,7 +126,10 @@ pub fn person_day_schema() -> SchemaRef {
 /// last column each gained (#937, D-148): a day whose file lacks it is
 /// rolled up again, as if the table were missing, while it still has its
 /// events.
-const WIDENED: [(&str, &str); 1] = [("person_day", "last_interaction_ts")];
+const WIDENED: [(&str, &str); 2] = [
+    ("person_day", "last_interaction_ts"),
+    ("session_day", "landing_channel"),
+];
 
 /// Whether the file of table `name` in the day directory `dir` was
 /// written before the table gained columns ([`WIDENED`]). A file that
@@ -152,6 +155,13 @@ fn narrow(dir: &Path, name: &str) -> bool {
 /// rule), `errors` (`$error` events) and `tasks` (as in `person_day`). The
 /// person is the merged one and the role the raw one, as in `person_day`;
 /// `map_version` is the version of the feature map that decided the tasks.
+///
+/// How the session started that day came after the table (#1207, D-268):
+/// `first_id` is the id its first event was *stored* with, which says
+/// whether it started logged out, and `landing_ts`, `landing_path` and
+/// `landing_channel` are its first page view (null without one). A reader
+/// tells a day rolled up before them by a null `first_id`. They leave with
+/// the day's events ([`forget_starts`]).
 pub fn session_day_schema() -> SchemaRef {
     Arc::new(Schema::new(vec![
         Field::new("session_id", DataType::Utf8, true),
@@ -165,6 +175,10 @@ pub fn session_day_schema() -> SchemaRef {
         Field::new("errors", DataType::Int64, true),
         Field::new("tasks", DataType::Int64, true),
         Field::new("map_version", DataType::Int64, true),
+        Field::new("first_id", DataType::Utf8, true),
+        Field::new("landing_ts", ts(), true),
+        Field::new("landing_path", DataType::Utf8, true),
+        Field::new("landing_channel", DataType::Utf8, true),
     ]))
 }
 
@@ -474,6 +488,59 @@ pub(crate) fn erase(root: &Path, project: &str, ids: &HashSet<String>) -> Result
         }
     }
     Ok(changed)
+}
+
+/// The columns of `session_day` that say how a session started (#1207).
+const STARTS: [&str; 4] = ["first_id", "landing_ts", "landing_path", "landing_channel"];
+
+/// Take [`STARTS`] out of the days before `cutoff`, whose events are gone.
+/// The counts of a day stay as long as its project (D-026), but the page
+/// that someone opened leaves with the event that said so (D-015, D-268).
+/// A day that fails does not keep the others from it. Returns the days
+/// changed. The caller holds the maintenance lock.
+pub(crate) fn forget_starts(root: &Path, project: &str, cutoff: NaiveDate) -> Result<usize> {
+    let dir = rollups_dir(root, project)?;
+    if !dir.is_dir() {
+        return Ok(0);
+    }
+    let (mut changed, mut failed) = (0, None);
+    for entry in fs::read_dir(&dir)? {
+        let path = entry?.path();
+        if crate::segments::day_of(&path).is_none_or(|day| day >= cutoff) {
+            continue;
+        }
+        match without_starts(&path) {
+            Ok(true) => changed += 1,
+            Ok(false) => {}
+            Err(err) => failed = Some(err),
+        }
+    }
+    failed.map_or(Ok(changed), Err)
+}
+
+/// Rewrite the `session_day` of a day's directory without [`STARTS`], as a
+/// release before them wrote it. Returns whether it had any.
+fn without_starts(day: &Path) -> Result<bool> {
+    let file = day.join("session_day.parquet");
+    if !file.is_file() {
+        return Ok(false);
+    }
+    let reader = ParquetRecordBatchReaderBuilder::try_new(fs::File::open(&file)?)?;
+    let schema = reader.schema().clone();
+    let kept: Vec<usize> = (0..schema.fields().len())
+        .filter(|&i| !STARTS.contains(&schema.field(i).name().as_str()))
+        .collect();
+    if kept.len() == schema.fields().len() {
+        return Ok(false);
+    }
+    let mut batches = Vec::new();
+    for b in reader.build()? {
+        batches.push(b?.project(&kept)?);
+    }
+    let schema = Arc::new(schema.project(&kept)?);
+    let batch = arrow::compute::concat_batches(&schema, &batches)?;
+    write_parquet_as(day, "session_day", &batch)?;
+    Ok(true)
 }
 
 /// The table `name` of a day's directory without the rows of `ids`, or

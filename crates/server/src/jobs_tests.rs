@@ -153,24 +153,26 @@ async fn a_table_that_fails_leaves_the_others_and_is_the_only_one_done_again() {
         complete += super::roll_up(&state, now, &mut retries).await;
     }
     assert_eq!((complete, lacking()), (0, vec![first]));
-    // A mark in the others, which computing them again would erase
-    // (`person_day` is opened to see its columns, so it is left alone).
-    let marked: Vec<_> = rollup::tables()
+    // A date on the others, which computing them again would change. Their
+    // content stays: a table that gained columns is opened to see them.
+    let long_ago = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+    let dated: Vec<_> = rollup::tables()
         .into_iter()
         .map(|(name, _)| name)
-        .filter(|name| ![first, "person_day"].contains(name))
+        .filter(|name| *name != first)
         .collect();
-    for name in &marked {
-        std::fs::write(file(name), "as it was").unwrap();
+    for name in &dated {
+        let table = std::fs::File::options().write(true).open(file(name));
+        table.unwrap().set_modified(long_ago).unwrap();
     }
     std::fs::remove_dir(file(first)).unwrap();
     for _ in 0..3 {
         complete += super::roll_up(&state, now, &mut retries).await;
     }
     assert_eq!((complete, lacking()), (1, vec![]));
-    for name in marked {
-        let content = std::fs::read(file(name)).unwrap();
-        assert_eq!(content, b"as it was", "{name} was computed again");
+    for name in dated {
+        let written = std::fs::metadata(file(name)).unwrap().modified().unwrap();
+        assert_eq!(written, long_ago, "{name} was computed again");
     }
 }
 

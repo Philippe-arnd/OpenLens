@@ -72,6 +72,11 @@ const FEEDBACK_RECORDED: &str = "$feedback_recorded";
 /// nothing is rewritten. The typed columns read the text on rows
 /// stored before they existed (#449, see `typed`).
 fn events_view_sql(merge: bool) -> String {
+    view_sql(merge, None)
+}
+
+/// [`events_view_sql`], with the column `extra` over the stored row `r`.
+fn view_sql(merge: bool, extra: Option<&str>) -> String {
     let mut cols: Vec<String> = openlens_storage::event_schema()
         .fields()
         .iter()
@@ -85,6 +90,7 @@ fn events_view_sql(merge: bool) -> String {
         .collect();
     // `country`, `device`, `os`… read from page views' properties (#951).
     cols.extend(typed::audience());
+    cols.extend(extra.map(str::to_owned));
     // Server request, runtime and client stats (#593, #610, #608) and
     // trace filters (#959) are aggregates, not user activity: the board, the rollups and every KPI read `events`,
     // so they never see them. Nor recorded feedback (#1130), which is
