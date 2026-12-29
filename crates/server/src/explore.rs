@@ -599,33 +599,35 @@ fn waiting(p: &openlens_meta::Project, title: &str, doing: &str) -> maud::Markup
 }
 
 /// Answers of the surveys shown on the map's `churn_event` (an exit
-/// survey, #269).
+/// survey, #269); none when they, or the surveys, could not be read.
 async fn exit_answers(
     state: &AppState,
     project: &str,
     churn_event: Option<&str>,
-) -> Vec<openlens_engine::SurveyResults> {
+) -> Option<Vec<openlens_engine::SurveyResults>> {
     let Some(ev) = churn_event else {
-        return Vec::new();
+        return Some(Vec::new());
     };
-    let keys: Vec<String> = crate::surveys::load(state, project)
-        .await
+    let unread = |err: &String| {
+        tracing::warn!(project, %err, "the answers of the exit survey could not be read");
+    };
+    let surveys = crate::surveys::read(state, project).await;
+    let keys: Vec<String> = surveys
+        .inspect_err(unread)
+        .ok()?
         .into_iter()
         .filter(|s| s.trigger == ev)
         .map(|s| s.key)
         .collect();
     if keys.is_empty() {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    crate::surveys::results(state, project)
+    let mut answers = crate::surveys::results(state, project)
         .await
-        .unwrap_or_else(|err| {
-            tracing::warn!(project, %err, "the answers of the exit survey could not be read");
-            Vec::new()
-        })
-        .into_iter()
-        .filter(|r| keys.contains(&r.key))
-        .collect()
+        .inspect_err(unread)
+        .ok()?;
+    answers.retain(|r| keys.contains(&r.key));
+    Some(answers)
 }
 
 /// Flags made from the quiet users (#269): how many of the treated and

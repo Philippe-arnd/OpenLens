@@ -113,7 +113,7 @@ fn churn_with(
     let x = ChurnExtras {
         admin: false,
         churn_event: None,
-        exit: Vec::new(),
+        exit: Some(Vec::new()),
         audiences,
     };
     render(churn(
@@ -136,7 +136,7 @@ fn the_churn_chart_is_named_after_what_it_counts() {
     let x = ChurnExtras {
         admin: false,
         churn_event: None,
-        exit: Vec::new(),
+        exit: Some(Vec::new()),
         audiences: Some(Vec::new()),
     };
     let html = render(churn(
@@ -204,7 +204,7 @@ fn a_lifetime_nobody_was_followed_for_is_not_known() {
         let x = ChurnExtras {
             admin: false,
             churn_event: None,
-            exit: Vec::new(),
+            exit: Some(Vec::new()),
             audiences: Some(Vec::new()),
         };
         let html = render(churn(
@@ -243,7 +243,7 @@ fn quiet_users_are_listed_by_the_readers_limits() {
         let x = ChurnExtras {
             admin: true,
             churn_event: None,
-            exit: Vec::new(),
+            exit: Some(Vec::new()),
             audiences: Some(Vec::new()),
         };
         render(churn(
