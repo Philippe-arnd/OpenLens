@@ -26,6 +26,13 @@ pub(crate) fn redact(path: &str) -> Cow<'_, str> {
     if path.starts_with("/s/") {
         return "/s/<token>".into();
     }
+    if path
+        .strip_prefix("/check-in/")
+        .is_some_and(|rest| rest.contains('/'))
+    {
+        return "/check-in/<key>/<slug>".into();
+    }
+    // After every rule about a secret: it keeps what comes before the id.
     if let Some((before, who)) = path.split_once("/people/") {
         // Only what a route has after the id: an id may hold a `/`.
         let action = ["/forget", "/export.json"]
@@ -34,10 +41,7 @@ pub(crate) fn redact(path: &str) -> Cow<'_, str> {
             .unwrap_or_default();
         return format!("{before}/people/<person>{action}").into();
     }
-    match path.strip_prefix("/check-in/") {
-        Some(rest) if rest.contains('/') => "/check-in/<key>/<slug>".into(),
-        _ => path.into(),
-    }
+    path.into()
 }
 
 #[cfg(test)]
@@ -53,6 +57,7 @@ mod tests {
     fn a_check_in_key_is_never_logged() {
         let p = redact("/check-in/olk_secretkey/nightly-export");
         assert!(!p.contains("olk_secretkey"));
+        assert!(!redact("/check-in/olk_secretkey/people/x").contains("olk_secretkey"));
         // The SDK form has no key in its path: logged as it is.
         assert_eq!(
             redact("/check-in/nightly-export"),
