@@ -23,10 +23,17 @@ const BEHIND: &str = "`computed_at`, when present: the numbers are over a minute
 /// The blocks missing from a board (D-269).
 const UNREAD: &str = "`unread`, when present, names the blocks the server could not read this time, with the reason. Such a block has no key: it is unknown, not empty (`detail` stands for retention, releases, readiness, task times, users per role and feature, journeys and funnels). Say so, and ask again in a few minutes.";
 
+/// Whom the numbers of people count (#1234, D-322), for the tools that serve
+/// them. The answer says it in its own words.
+const WHO: &str = "`population`, when present: some users of the app are measured anonymously. Its `note` says which numbers of people are the average of their days, and which count only the `people` who share detailed usage (`share_of_daily_users` of the users of a day). Repeat it when you give one of these numbers, and never take these people for all users: they chose to share.";
+
+/// The same for the comparisons, which take sessions and answers per person.
+const WHO_COMPARED: &str = "`population`, when present: some users are measured anonymously, with a new id every day, and are taken as another person each day. `people` is then higher than the people behind it, and the range can be a little too narrow.";
+
 /// The tools with a note, and its paragraphs.
 pub(crate) const NOTES: &[(&str, &[&str])] = &[
-    ("board", &[RANGES, OVER, SEEN, BEHIND, UNREAD]),
-    ("kpi_report", &[RANGES, OVER, SEEN, BEHIND]),
+    ("board", &[RANGES, OVER, SEEN, BEHIND, UNREAD, WHO]),
+    ("kpi_report", &[RANGES, OVER, SEEN, BEHIND, WHO]),
     ("verify", &[SEEN]),
     (
         "accounts",
@@ -35,6 +42,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
             "Order: the fall or the share is ranked by the careful end of its range, so a small account does not lead on two or three people.",
             "`team`, when the app sends `invite_sent`, `invite_accepted` or `seats` (#1103): `invitations` (`sent` and `accepted` in the last 30 days; `accepted_of_sent`: of those sent with an `invite_id`, accepted since, absent when none had an id), `seats` (`used` is its known users, `paid` the last number the app sent), `reached_success` (members who reached a success event of the map in 30 days, with its share), `days_to_three_members` (first member's signup to the third's). `invitations` on the list is the whole app's, small accounts included. These are counts: none of them says an account does well or badly.",
             "`recurring`, when the app's server records subscriptions (#1102): what the account pays a month `now` and paid 30 days ago (`before`), per currency. Paid seats then come from its subscriptions.",
+            WHO,
         ],
     ),
     (
@@ -51,6 +59,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
             NOT_JUDGED,
             "`latest`: the newest release of the environment compared with the 7 days before it, its measures by layer and its routes, key actions first; `release_report` gives every number.",
             "`notes`: release notes of the newest releases recorded with a commit range, of `env` when given (merged pull requests read from GitHub hourly, grouped Added/Fixed/Changed, with counts, and `touched`: the features their changed files touched), or `unavailable` saying why there are none.",
+            WHO,
         ],
     ),
     (
@@ -61,6 +70,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
             "`baseline` says what it is compared with: the 7 days before its first event, `before_days` days (1 to 28), or the release named in `with`. Each check has `current` with its sample `n`, `previous` with `n_previous`, the `difference`, and for a share (`share`: 0 to 1) its `interval` and its `p_value`, both valid at whatever moment and however often you read them; they take sessions as independent, so when a few people make most of them, read `evidence_compare` with `basis: release`, which measures that. An interval that holds 0 does not say that nothing moved: with a few sessions it is wide, and the honest conclusion is `not_enough_evidence`. A p-value is a number, not a rule: among many checks a few are small by chance. Checks: sessions with errors, bounce rate, completed tasks (a session counts for a task 30 minutes after its last event there), sessions per user, LCP/INP/CLS p75 with the public rating, the success rate of each feature with a success event (those the release's code change touched first; `current.touched`), goals and guardrails with the bar your user set, each server route's 5xx share and p95 (key actions first), process restarts per day, the error groups first seen in the release (20 listed, all in `current.new_errors`), and the not great answers to the mood check from 3 answers.",
             "`touched_by`: per feature, the releases that changed its code between the baseline and this one: when several did, a difference is not this release's alone. `dependencies`: each external host called on both sides. `runtime`: memory and event-loop delay next to before.",
             "`notes`: the release's notes from GitHub (state `ready`: its merged pull requests grouped Added/Fixed/Changed with number, title and URL, the range's commit, PR and file counts with `_more` for those not kept, the tag; any other state, with `reason`: no GitHub link, no commit range, not read yet, or the reads failed). `notes.touched`: the features whose map `paths` the release's changed files are in (state `ready`, with files per feature and `note` saying how many changed files match no feature), or `reason` why not (`no_paths`: the map in force for the release declares no code paths, see `openlens-cli rules`; `no_map`; `pending`). `notes.write_back`: what was written back to GitHub for a production release once a finding concludes on it, and again when the finding is revised (commit status `openlens/release`, a note in the GitHub release, one comment per pull request, an issue when it says regressed; nothing without a finding), with `state` (off, waiting, writing, written, denied when the token lacks a permission, failed) and `reason`.",
+            WHO,
         ],
     ),
     (
@@ -171,6 +181,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
             "Fixed definitions (docs/kpis.md): visitor (anonymous visitors never linked, plus the accounts whose anonymous visits were linked) → account created (signup in the window: `created_at` from identify or import, else the first identify) → invited (of them, those who sent `invite_accepted` in the window; listed only when there is one) → activated (reached a success event of the map) → paid (revenue on a success event) → retained (of the accounts older than the churn window, active in the last 7 days; `retention` also has `judged` and `churned`).",
             "Every stage after visitor is a signup cohort: people who signed up before the window are in none of them, and `existing` (`active`, `retained_7d`, `churned`, same churn rule) counts them when the window ends now; when no account was created, `note` says why (for example `no signup in this window; 1 existing user active`). Only the stages with data are listed: an internal tool (everyone logged in) has no visitor stage, a project without revenue no paid stage.",
             "`visitor_rate.rate` is the visitor → account rate, a lower bound (linked accounts ÷ (never-linked visitors + linked accounts)), with `upper` (every account created ÷ (visitors + accounts)); in cookieless mode it is not available and says why. `groups` is the split asked with `by`. The board's Lifecycle block shows the same numbers for the same filters.",
+            WHO,
         ],
     ),
     (
@@ -201,6 +212,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
             "A candidate is one comparison: `a` and `b` (`who`, `value`, `n` the people, sessions or measurements behind it; `n` 0: a fixed limit, or nothing measured), `difference` (a less b, in `unit`), its 95% `interval` and `p`, how likely a difference this large is by chance alone; null when it cannot be computed (`difference` too, when nothing was measured in `b`). `sessions` are examples to read with `session_digest`. A small sample gives a wide interval: it is listed all the same.",
             "Many comparisons at once always give some small `p` by chance. `families` says how many were made per kind, and `false_discovery_cutoff`: of the comparisons with a `p` at or under it, about 5% are chance; null when none is. It is information: nothing is hidden by it.",
             "`compared` were made, `matched` pass your `limits`, `left_out` of them are not listed: raise `limit` or narrow. `audience` is `solo` (2 identified users at most over 30 days) or `normal`; with a solo audience the comparisons between people are left out and `readiness` is null. `readiness.unhappy` gives the size of both groups of the mood check, and `why` when a side has under 3 answers. `unavailable` names what could not be read.",
+            WHO,
         ],
     ),
     (
@@ -243,6 +255,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
             "There is no verdict: `summary` says who uses it and how many of its targets it meets, `facts` what was measured, each with its sample and window, and you conclude. A small sample is not hidden, so read it with each number. `unchecked` lists what could not be read (no recording, no measurement, no rating): it is not fine, it is unknown.",
             "`targets` are the bar the owner set in the map (D-173): each is met, missed or unchecked (nothing measured), with its value, its sample and, for a share, the 95% `interval` of the value. `completion` counts a session 30 minutes after its last event on the feature, so its sample can be under the feature's sessions. A missed target is a fact, but an interval that holds the target says the sample does not settle it yet. `missed` says each missed one in a sentence. `target_drafts` are the stricter targets its last 30 days support, to propose to a person before writing them with `set_feature`.",
             "`signals` are the five tiles (used by, sessions with errors, struggle, speed, feedback), and a sixth, how people feel (the mood check's net score on its pages with its range, last 30 days, D-178), when its pages asked; `measures.mood` gives its counts. A signal is `good` or `bad` only by a target, or by the public Web Vitals ratings for the speed. An AI feature has one more, AI answers (the share accepted, with its range; `measures.ai` as `ai_outcomes` returns it): a number that never weighs either. `pages` gives each page's speed and, when slow, its cause in words (the server, the visitor's network, the connection, redirects, a late or heavy main content, a late draw). `frictions` are its groups as `frictions` returns them (its clicks and every moment on its pages, last 14 days), `roles` its use per role. Use, errors, speed and feedback: last 30 days.",
+            WHO,
         ],
     ),
     (
@@ -251,6 +264,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
             "`before` and `after` are the two sides (for a flag: without it, with it): their days, people, units (`of`), units that had it (`count`) and `rate`. `higher_is_better` says which way is good. `read.difference` is after minus before; `low` to `high` holds the true difference at every look, but for a share `false_alarm` of comparisons. A range on both sides of zero says the data do not tell yet, not that nothing changed. `size.range_inside`: the whole range is smaller than `effect`, both ways; `range_beyond`: larger than it, one way.",
             "`evidence` is how many times better the data fit a difference than none; it passes 1 / `false_alarm` when `excludes_zero`. `looks` is the same read at the end of each day; `first_excluded` the first day zero was outside. For a flag, `adjusted` is the same difference with what each person already did in the 28 days before taken out (CUPED): a narrower range when people stay alike, or `why` not. `spread` over 1: the same people come back, so their sessions count for less.",
             "What the range does not cover: a release or a period is compared with other days, so the season, the audience or another change can explain a difference; only a flag given at random rules them out. Changing `from`, `effect` or the measure after a look, or trying many measures, raises the false alarms again. To see whether a gain lasts, compare its first weeks with the later ones (`base_from`, `base_to`, `from`). A session still open is left out until 30 minutes after its last event.",
+            WHO_COMPARED,
         ],
     ),
     (
@@ -259,6 +273,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
             "`traffic` is what the last 28 whole days hold behind the measure (fewer when the app is younger: `days`): people, units a day, the share now, `spread` (over 1: the same people come back, so their units count for less) and `explained`, how much of the differences between people their 28 days before explain. Every number supposes the traffic stays like that.",
             "`ways` come quickest first. `detectable` is the smallest true change the way shows in `days`, with the chance `power`; `days_needed` the days it needs for a change of `effect`, null past a year. Both are what `evidence_compare` needs to exclude zero, looking whenever you want. `flag_adjusted` is CUPED, given when people's earlier days help. `flag_everyone` reads the flag on the whole app instead of the people who reached the feature. `answers` measures how people feel, not `measure`. `read_sessions` is no test and has no number.",
             "`measurable` false means no test of this measure sees a change of `effect` in `days`: `summary` says it in a sentence. Then expect a larger change, wait longer, choose a measure that happens more often, or ship and read sessions. Do not lower `power` or raise `false_alarm` only to get a yes.",
+            WHO_COMPARED,
         ],
     ),
     (
@@ -275,6 +290,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
             "`median_days` is the median, over the `sample` (people active on 3 days or more, of the `used_by` who came), of the mean number of days between two active days: one vote per person. `low` and `high` are its 95% range. `rhythm` is the nearest of a day, a week and a month, given only when the whole range agrees; otherwise it is null and `why` says why (under 6 people, or a range over two rhythms). Days are UTC days.",
             "`windows` are the periods that fit the rhythm: `period_days` to compare with the period before, `churn_after_days`, `cohort_days`. `learnt` false means today's windows, because the rhythm is not known. Nothing changes by itself: `churn_in_force` is the churn window the numbers use, and `churn_after_days` in the feature map changes it. Agree with your owner before you change it.",
             "A feature's `declared` is its `cadence` in the map. `differs` true means people come back at another rhythm: it can be a wrong declaration, or a feature that does not serve as often as it should. `unavailable_days` could not be counted.",
+            WHO,
         ],
     ),
     (
@@ -283,6 +299,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
             "A period is `period_days` whole UTC days, the last one ending yesterday; `period_from` says where it comes from: `rhythm` (learnt from the app), `default` (the rhythm is not known, 7 days) or `asked`. Active means one interaction or more, so `people` can be under the board's active users, which count any event.",
             "`active_days` counts the people active on 1, 2 … N days: the first number came once, the last ones are the core. `roles` and `features` are the same per role and feature, those with 3 people or more; someone with two roles counts in both.",
             "`growth` has one entry per period, oldest first: `new` (first use), `back` (after a period or more without use), `stayed`, `left` (active in the period before, not in this one). `change` = `active` − `before` = `new` + `back` − `left`, always. `quick_ratio` is (`new` + `back`) ÷ `left`, null when nobody left. With `feature`, new means new to the feature in the days read. `accounts` is the same for accounts, null when the app sends none or when `notes` says why. `unavailable_days` could not be counted.",
+            WHO,
         ],
     ),
     (

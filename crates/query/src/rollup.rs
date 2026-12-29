@@ -393,7 +393,7 @@ impl QueryEngine {
             // A page's query that runs out of memory beside it runs again.
             let _running = crate::retry::Running::start();
             let table = async {
-                let ctx = self.context(project).await?;
+                let (ctx, _) = self.context(project).await?;
                 compute(&ctx, name, &schema, day, features).await
             };
             match tokio::time::timeout(limit, table).await {

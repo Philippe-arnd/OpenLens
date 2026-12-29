@@ -241,12 +241,14 @@ impl Meta {
         Ok(since.and_then(|at| at.parse().ok()))
     }
 
-    /// Note that such an event was received at `at`. Only the first is kept.
-    pub fn note_anonymous_user(&self, project: &str, at: i64) -> Result<()> {
+    /// Note that such an event was received at `at`. Only the first is kept:
+    /// true when it is this one.
+    pub fn note_anonymous_user(&self, project: &str, at: i64) -> Result<bool> {
         if self.anonymous_users_since(project)?.is_some() {
-            return Ok(());
+            return Ok(false);
         }
-        self.set_project_setting(project, ANONYMOUS_USERS, &at.to_string())
+        self.set_project_setting(project, ANONYMOUS_USERS, &at.to_string())?;
+        Ok(true)
     }
 
     /// The project with this id.

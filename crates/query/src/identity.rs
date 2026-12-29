@@ -22,7 +22,7 @@ use datafusion::datasource::MemTable;
 use datafusion::logical_expr::{ColumnarValue, ScalarUDF, Volatility, create_udf};
 use datafusion::prelude::SessionContext;
 
-use crate::{ALIAS_TTL, QueryEngine, QueryError, internal};
+use crate::{ALIAS_TTL, Daily, QueryEngine, QueryError, internal};
 
 /// `person_aliases(anon, person)`: anonymous ids that were later identified.
 ///
@@ -72,6 +72,10 @@ pub struct IdentityRows {
     pub aliases: Vec<(String, String)>,
     /// Every identified person.
     pub persons: Vec<PersonRow>,
+    /// When the project first received somebody signed in and anonymous
+    /// (#1233), in seconds since 1970; none if it never did, and none when
+    /// the rows come from the files, which do not say it.
+    pub anonymous_since: Option<i64>,
 }
 
 /// Reads a project's identity tables kept at ingestion. `Ok(None)` means
@@ -100,6 +104,8 @@ pub(crate) struct Identity {
     pub(crate) internal: internal::Internal,
     /// Who counts as a user, for `is_user` (#1163).
     pub(crate) users: Arc<internal::Users>,
+    /// How people are counted over several days (#1234).
+    pub(crate) daily: Daily,
     /// The same aliases as a lookup, anon id to user, shared by every query.
     pub(crate) lookup: Arc<HashMap<String, String>>,
     /// Read from the [`IdentitySource`], not derived from the files.
@@ -236,13 +242,20 @@ fn build(rows: &IdentityRows, from_source: bool) -> Result<Identity, QueryError>
     );
     let users = Arc::new(internal::Users::new(
         rows.persons.iter().map(|p| (p.person.as_str(), p.internal)),
+        rows.anonymous_since.is_some(),
     ));
+    let identified = rows.persons.iter().filter(|p| !p.internal);
+    let daily = Daily::new(
+        rows.anonymous_since,
+        identified.map(|p| p.first_seen.div_euclid(1_000_000)).min(),
+    );
     let lookup: HashMap<String, String> = rows.aliases.iter().cloned().collect();
     Ok(Identity {
         aliases: Arc::new(aliases),
         persons: Arc::new(persons),
         internal,
         users,
+        daily,
         lookup: Arc::new(lookup),
         from_source,
     })
@@ -307,7 +320,19 @@ impl QueryEngine {
         let persons = person_rows(&collect(ctx, PERSONS_SQL).await?);
         let mut aliases: Vec<(String, String)> = aliases.into_iter().collect();
         aliases.sort();
-        Ok(IdentityRows { aliases, persons })
+        Ok(IdentityRows {
+            aliases,
+            persons,
+            anonymous_since: None,
+        })
+    }
+
+    /// How the people of `project` are counted over several days (#1234):
+    /// read with its identity, so it adds no query.
+    pub async fn daily(&self, project: &str) -> Result<Daily, QueryError> {
+        let ctx = self.session()?;
+        self.register_raw(&ctx, project)?;
+        Ok(self.identity(project, &ctx).await?.daily)
     }
 
     /// The `person_aliases` and `persons` tables of `project`, read at most

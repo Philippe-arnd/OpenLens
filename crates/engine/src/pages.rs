@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{Filters, NOT_SERVER, Result, float, int, text, unescaped};
+use crate::{Filters, Result, float, int, text, unescaped};
 use openlens_query::QueryEngine;
 
 /// The device class of a click, from the viewport width the SDK sends
@@ -163,8 +163,9 @@ pub async fn pages(
     let q = &q.with_params(&f.params()?);
     let w = f.clause(30)?;
     let views_sql = format!(
-        "SELECT path, count(*) AS views, count(DISTINCT CASE WHEN {NOT_SERVER} THEN distinct_id END) AS visitors FROM {src} \
-         WHERE {w} AND event = '$pageview' AND path IS NOT NULL GROUP BY path ORDER BY views DESC LIMIT {PAGES}"
+        "SELECT path, count(*) AS views, {visitors} AS visitors FROM {src} \
+         WHERE {w} AND event = '$pageview' AND path IS NOT NULL GROUP BY path ORDER BY views DESC LIMIT {PAGES}",
+        visitors = crate::population::visitors_over("timestamp", crate::Span::days(30)),
     );
     let scroll_sql = format!(
         "SELECT path, approx_median(d) AS med, avg(CASE WHEN d >= 50 THEN 1.0 ELSE 0.0 END) AS half, \

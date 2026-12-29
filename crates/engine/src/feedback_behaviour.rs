@@ -165,12 +165,13 @@ async fn did(
         "WITH u AS (SELECT distinct_id, {ok} AS ok, \
                 max(CASE WHEN event = '$error' THEN 1 ELSE 0 END) AS err, \
                 max(CASE WHEN event = '$click' AND properties LIKE '%\"$rage\":true%' THEN 1 ELSE 0 END) AS rage \
-              FROM {src} WHERE {w} AND feature = {k} AND {server} GROUP BY distinct_id), \
+              FROM {src} WHERE {w} AND feature = {k} AND {server}{lasting} GROUP BY distinct_id), \
          s AS (SELECT distinct_id, max(timestamp) AS seen FROM events WHERE {w} \
                AND distinct_id IN (SELECT distinct_id FROM u) GROUP BY distinct_id) \
          SELECT u.distinct_id AS who, u.ok, u.err, u.rage, {gone} AS gone \
          FROM u LEFT JOIN s ON u.distinct_id = s.distinct_id LIMIT {limit}",
         server = crate::NOT_SERVER,
+        lasting = crate::population::lasting(q.daily(project).await?),
         limit = MAX_USERS + 1,
     );
     let read = q.with_params(&params).sql(project, &sql).await?;
@@ -289,6 +290,9 @@ pub(crate) async fn fill(
         return;
     };
     let src = crate::source(Some(map));
+    // What somebody did over the period follows them: not somebody whose id
+    // changes every day (D-322). Unknown, the read below fails as well.
+    let daily = q.daily(project).await.unwrap_or_default();
     let churn = i64::from(map.churn_days());
     let left_before = (days > churn).then(|| {
         (chrono::Utc::now() - chrono::Duration::days(churn))
@@ -317,6 +321,7 @@ pub(crate) async fn fill(
                     .iter()
                     .filter(|i| refs.contains(i.uuid.as_str()) && !i.distinct_id.is_empty())
                     .map(|i| i.distinct_id.as_str())
+                    .filter(|id| !daily.on() || !openlens_event::daily_id::is_daily(id))
                     .collect()
             })
             .collect();

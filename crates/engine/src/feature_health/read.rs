@@ -15,9 +15,10 @@ use super::{
     slow_cause,
 };
 use crate::maphealth::ROUTE_SQL;
+use crate::population::{people_over, per_day, user_days};
 use crate::ttfb::{Sample, TtfbBreakdown};
 use crate::vital_parts::PHASES;
-use crate::{Filters, Result, USER, float, int, text};
+use crate::{Filters, Result, Span, USER, float, int, text};
 
 /// The instant that splits the window from the one before.
 fn cut() -> String {
@@ -88,15 +89,31 @@ pub(crate) async fn usage(
         Some(s) => crate::lit(s)?,
         None => "NULL".to_owned(),
     };
+    let before = Span {
+        start: 2 * DAYS * 86_400,
+        end: DAYS * 86_400,
+    };
+    let now = |and: &str| {
+        let only = format!("timestamp >= {cut}{and}");
+        per_day(&user_days("timestamp", &only), Span::days(DAYS))
+    };
+    let prev = |and: &str| {
+        let only = format!("timestamp < {cut}{and}");
+        per_day(&user_days("timestamp", &only), before)
+    };
+    let (used, reached) = (format!(" AND feature = {k}"), format!(" AND event = {ok}"));
     let sql = format!(
-        "SELECT count(DISTINCT CASE WHEN {USER} AND timestamp >= {cut} THEN distinct_id END) AS active, \
-         count(DISTINCT CASE WHEN {USER} AND timestamp < {cut} THEN distinct_id END) AS prev_active, \
-         count(DISTINCT CASE WHEN {USER} AND timestamp >= {cut} AND feature = {k} THEN distinct_id END) AS users, \
-         count(DISTINCT CASE WHEN {USER} AND timestamp < {cut} AND feature = {k} THEN distinct_id END) AS prev_users, \
-         count(DISTINCT CASE WHEN {USER} AND timestamp >= {cut} AND event = {ok} THEN distinct_id END) AS success, \
-         count(DISTINCT CASE WHEN {USER} AND timestamp < {cut} AND event = {ok} THEN distinct_id END) AS prev_success, \
+        "SELECT {active} AS active, {prev_active} AS prev_active, \
+         {users} AS users, {prev_users} AS prev_users, \
+         {success} AS success, {prev_success} AS prev_success, \
          sum(CASE WHEN timestamp >= {cut} AND feature = {k} THEN 1 ELSE 0 END) AS uses \
-         FROM {src} WHERE {w}"
+         FROM {src} WHERE {w}",
+        active = now(""),
+        prev_active = prev(""),
+        users = now(&used),
+        prev_users = prev(&used),
+        success = now(&reached),
+        prev_success = prev(&reached),
     );
     let r = q.sql(project, &sql).await?;
     let row = r.rows.first().cloned().unwrap_or_default();
@@ -202,10 +219,14 @@ pub(crate) async fn roles(
     let q = q.with_params(&f.params()?);
     let (w, k) = (f.clause(DAYS)?, crate::lit(key)?);
     let sql = format!(
-        "SELECT role, count(DISTINCT distinct_id) AS active, \
-         count(DISTINCT CASE WHEN feature = {k} THEN distinct_id END) AS users \
+        "SELECT role, {active} AS active, {users} AS users \
          FROM {src} WHERE {w} AND {USER} AND role IS NOT NULL GROUP BY role \
-         ORDER BY users DESC, active DESC, role LIMIT {MAX_ROLES}"
+         ORDER BY users DESC, active DESC, role LIMIT {MAX_ROLES}",
+        active = people_over("timestamp", Span::days(DAYS)),
+        users = per_day(
+            &user_days("timestamp", &format!("feature = {k}")),
+            Span::days(DAYS)
+        ),
     );
     Ok(q.sql(project, &sql)
         .await?

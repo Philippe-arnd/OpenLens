@@ -17,7 +17,7 @@ use super::churn_rollup::rolled_copy;
 use super::lifecycle::{ev, store};
 
 /// The feature every kind of person uses, and one nobody uses.
-fn map() -> FeatureMap {
+pub(super) fn map() -> FeatureMap {
     parse(
         "roles:\n  - key: member\n    match: [member]\n\
          features:\n  - key: search\n    name: Search\n    entry: { routes: ['/search'] }\n    success: search_done\n\
@@ -29,14 +29,14 @@ fn map() -> FeatureMap {
 
 /// How many people of a kind came, used *search* and reached its success.
 #[derive(Clone, Copy)]
-struct Kind {
-    came: usize,
-    used: usize,
-    done: usize,
+pub(super) struct Kind {
+    pub(super) came: usize,
+    pub(super) used: usize,
+    pub(super) done: usize,
 }
 
 /// The events of `n` people named `name-0`, `name-1`…, one session each.
-fn people(name: &str, n: Kind, identify: Option<&str>) -> Vec<Event> {
+pub(super) fn people(name: &str, n: Kind, identify: Option<&str>) -> Vec<Event> {
     let mut evs = Vec::new();
     for i in 0..n.came {
         let (who, s) = (format!("{name}-{i}"), format!("s-{name}-{i}"));
@@ -60,7 +60,7 @@ fn people(name: &str, n: Kind, identify: Option<&str>) -> Vec<Event> {
 /// Everyone who can be mistaken for a user (#1170): identified users, the
 /// last of whom started logged out (a linked anonymous id), anonymous
 /// visitors, two people of the team, and the `$server` pseudo user.
-fn mixed(users: Kind, visitors: Kind) -> Vec<Event> {
+pub(super) fn mixed(users: Kind, visitors: Kind) -> Vec<Event> {
     let mut evs = people("user", users, Some("{}"));
     let last = format!("user-{}", users.came - 1);
     let s = format!("s-{last}");
@@ -253,15 +253,20 @@ async fn a_visitor_who_comes_back_is_not_a_user_back_after_a_gap() {
 }
 
 /// A host with the events of a test and the map of [`map`].
-struct Mixed {
+pub(super) struct Mixed {
     dir: tempfile::TempDir,
-    query: QueryEngine,
+    pub(super) query: QueryEngine,
     meta: Meta,
 }
 
 impl Mixed {
     fn new(evs: &[Event]) -> Self {
         let (dir, query) = store(evs);
+        Self::of(dir, query)
+    }
+
+    /// The events in `dir`, read by `query`.
+    pub(super) fn of(dir: tempfile::TempDir, query: QueryEngine) -> Self {
         let meta = Meta::in_memory().unwrap();
         assert_eq!(meta.create_project("p", None).unwrap().id, "p");
         Self { dir, query, meta }
@@ -628,31 +633,50 @@ async fn the_team_takes_no_rollout_share_unless_it_is_alone() {
     assert_eq!(d.environments[0].changes, 1, "v1 reached live: {d:?}");
 }
 
-/// #1170: every surface that says "users" gives the same number for the
-/// same people. A new surface that counts users joins this test.
-#[tokio::test]
-async fn every_surface_counts_the_same_users() {
-    let (users, visitors) = (
-        Kind {
-            came: 12,
-            used: 10,
-            done: 4,
-        },
-        Kind {
-            came: 24,
-            used: 20,
-            done: 11,
-        },
-    );
-    let mut evs = mixed(users, visitors);
-    recent(&mut evs);
-    for e in &mut evs {
+/// The numbers that count people on every surface, by the people they count.
+/// A new surface that counts users joins one of the lists.
+pub(super) struct Surfaces {
+    /// Users of the app.
+    pub(super) app: Vec<(&'static str, i64)>,
+    /// Users of *search*.
+    pub(super) feature: Vec<(&'static str, i64)>,
+    /// Users of *search* who reached its success.
+    pub(super) success: Vec<(&'static str, i64)>,
+    /// All visitors, users included.
+    pub(super) everyone: Vec<(&'static str, i64)>,
+    /// The users of the board known from one day to the next.
+    pub(super) known: i64,
+}
+
+impl Surfaces {
+    /// Every surface gives these numbers.
+    pub(super) fn are(&self, app: i64, feature: i64, success: i64, everyone: i64) {
+        for (what, list, expected) in [
+            ("users of the app", &self.app, app),
+            ("users of the feature", &self.feature, feature),
+            ("users who succeeded", &self.success, success),
+            ("all visitors", &self.everyone, everyone),
+        ] {
+            for (surface, n) in list {
+                assert_eq!(*n, expected, "{what}: {surface}");
+            }
+        }
+    }
+}
+
+/// Every event with the flag `beta` and in the arm `a` of `exp`, for the
+/// surfaces that read them.
+pub(super) fn in_an_experiment(evs: &mut [Event]) {
+    for e in evs {
         e.flags = Some("beta".into());
         if e.event != "$identify" {
             e.properties = r#"{"$variants":"exp=a"}"#.into();
         }
     }
-    let host = Mixed::new(&evs);
+}
+
+/// Read every surface of `host`.
+pub(super) async fn surfaces(host: &Mixed) -> Surfaces {
     let (q, f) = (&host.query, Filters::default());
     let mut m = map();
     m.features[0].steps = vec!["$click".into()];
@@ -689,10 +713,10 @@ async fn every_surface_counts_the_same_users() {
         release: "v1".into(),
         ..ReportInput::default()
     };
-    let verdict = ReleaseReport::run(&host, &Caller::default(), input)
+    let verdict = ReleaseReport::run(host, &Caller::default(), input)
         .await
         .unwrap();
-    let health = search_health(&host).await;
+    let health = search_health(host).await;
     let member = |list: &[openlens_engine::RoleUsers]| {
         list.iter()
             .find(|r| r.role.as_deref() == Some("member"))
@@ -705,88 +729,104 @@ async fn every_surface_counts_the_same_users() {
     };
     let release = releases.releases.iter().find(|r| r.release == "v1");
 
-    let of_the_app = [
-        ("board, monthly", b.users.mau),
-        ("board, weekly", b.users.wau),
-        ("board, known", b.users.known),
-        ("board, role", member(&b.roles)),
-        ("board, release", b.detail.releases[0].users),
-        ("board, flag", b.flag_cohorts[0].with.users),
-        ("filter bar, role", member(&bar.roles)),
-        ("who uses what", member(&matrix.roles)),
-        ("digest", digest.users.now),
-        ("audience", audience.users),
-        ("breakdown", row(&by_role, "member")),
-        ("live", live.users_30m),
-        ("live, role", live.roles[0].1),
-        ("releases", release.map_or(0, |r| r.users)),
-        ("release verdict", verdict.current.users),
-        ("feature health, active", health.measures.use_.active),
-        ("feature health, role", health.roles[0].active),
-    ];
-    for (surface, n) in of_the_app {
-        assert_eq!(n, 12, "users of the app: {surface}");
-    }
-
     let search = b.features.iter().find(|x| x.key == "search").unwrap();
     let search_map = mapped.features.iter().find(|x| x.key == "search").unwrap();
-    let of_the_feature = [
-        ("board", search.users),
-        ("board, role", b.detail.role_features[0].2),
-        ("board, funnel", b.detail.funnels[0].steps[0].users),
-        ("who uses what", matrix.cells[0].2),
-        ("breakdown", row(&by_feature, "search")),
-        ("live", live.features[0].1),
-        ("feature health", health.measures.use_.users),
-        ("feature health, role", health.roles[0].users),
-        ("map health", search_map.users),
-        ("feature page, role", ctx.roles[0].1),
-        ("feature page, flag", ctx.flags[0].users),
-        ("feature page, release", ctx.releases[0].users),
-        ("feature map page", map_page.uses[0].2),
-    ];
-    for (surface, n) in of_the_feature {
-        assert_eq!(n, 10, "users of the feature: {surface}");
-    }
-
+    let curve = b
+        .curves
+        .as_ref()
+        .and_then(|c| c.features.iter().find(|x| x.key == "search"));
     let journey = b
         .detail
         .journeys
         .iter()
         .find(|j| j.success == "search_done");
-    let of_the_success = [
-        ("board", search.completed_users),
-        ("board, funnel", b.detail.funnels[0].steps[1].users),
-        ("board, journey", journey.map_or(0, |j| j.users)),
-        (
-            "feature health",
-            health.measures.use_.success.map_or(0, |s| s.0),
-        ),
-        ("map health", search_map.success_users),
-        ("feature page, role", ctx.roles[0].2),
-        ("feature page, flag", ctx.flags[0].success_users),
-        ("feature page, release", ctx.releases[0].success_users),
-    ];
-    for (surface, n) in of_the_success {
-        assert_eq!(n, 4, "users who succeeded: {surface}");
-    }
-
-    // The counts of everyone, side by side: the team and the server in none.
     let arms = openlens_engine::variant_readout(q, "p", Some(m), &f, "exp", &[])
         .await
         .unwrap();
-    let everyone = [
-        ("board", b.users.mau + b.users.anonymous),
-        ("digest", digest.visitors.now),
-        ("audience", audience.all_visitors),
-        ("live", live.all_visitors_30m),
-        ("board, release", b.detail.releases[0].all_visitors),
-        ("releases", release.map_or(0, |r| r.all_visitors)),
-        ("experiment arm", arms[0].all_visitors),
-    ];
-    for (surface, n) in everyone {
-        assert_eq!(n, 36, "all visitors: {surface}");
+    Surfaces {
+        app: vec![
+            ("board, monthly", b.users.mau),
+            ("board, weekly", b.users.wau),
+            ("board, role", member(&b.roles)),
+            ("board, release", b.detail.releases[0].users),
+            ("board, flag", b.flag_cohorts[0].with.users),
+            ("filter bar, role", member(&bar.roles)),
+            ("who uses what", member(&matrix.roles)),
+            ("digest", digest.users.now),
+            ("audience", audience.users),
+            ("breakdown", row(&by_role, "member")),
+            ("live", live.users_30m),
+            ("live, role", live.roles[0].1),
+            ("releases", release.map_or(0, |r| r.users)),
+            ("release verdict", verdict.current.users),
+            ("feature health, active", health.measures.use_.active),
+            ("feature health, role", health.roles[0].active),
+        ],
+        feature: vec![
+            ("board", search.users),
+            ("board, role", b.detail.role_features[0].2),
+            ("board, funnel", b.detail.funnels[0].steps[0].users),
+            ("who uses what", matrix.cells[0].2),
+            ("breakdown", row(&by_feature, "search")),
+            ("live", live.features[0].1),
+            ("feature health", health.measures.use_.users),
+            ("feature health, role", health.roles[0].users),
+            ("map health", search_map.users),
+            ("feature page, role", ctx.roles[0].1),
+            ("feature page, flag", ctx.flags[0].users),
+            ("feature page, release", ctx.releases[0].users),
+            ("feature map page", map_page.uses[0].2),
+            ("board, curve", curve.map_or(0, |x| x.now)),
+        ],
+        success: vec![
+            ("board", search.completed_users),
+            ("board, funnel", b.detail.funnels[0].steps[1].users),
+            ("board, journey", journey.map_or(0, |j| j.users)),
+            (
+                "feature health",
+                health.measures.use_.success.map_or(0, |s| s.0),
+            ),
+            ("map health", search_map.success_users),
+            ("feature page, role", ctx.roles[0].2),
+            ("feature page, flag", ctx.flags[0].success_users),
+            ("feature page, release", ctx.releases[0].success_users),
+        ],
+        everyone: vec![
+            ("board", b.users.mau + b.users.anonymous),
+            ("digest", digest.visitors.now),
+            ("audience", audience.all_visitors),
+            ("live", live.all_visitors_30m),
+            ("board, release", b.detail.releases[0].all_visitors),
+            ("releases", release.map_or(0, |r| r.all_visitors)),
+            ("experiment arm", arms[0].all_visitors),
+        ],
+        known: b.users.known,
     }
+}
+
+/// #1170: every surface that says "users" gives the same number for the
+/// same people, and the counts of everyone are side by side: the team and
+/// the server are in none.
+#[tokio::test]
+async fn every_surface_counts_the_same_users() {
+    let (users, visitors) = (
+        Kind {
+            came: 12,
+            used: 10,
+            done: 4,
+        },
+        Kind {
+            came: 24,
+            used: 20,
+            done: 11,
+        },
+    );
+    let mut evs = mixed(users, visitors);
+    recent(&mut evs);
+    in_an_experiment(&mut evs);
+    let s = surfaces(&Mixed::new(&evs)).await;
+    s.are(12, 10, 4, 36);
+    assert_eq!(s.known, 12, "board, known");
 }
 
 /// #1170, D-195: journeys are kept an hour, but not across the first
