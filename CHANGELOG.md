@@ -170,7 +170,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
-- **Capture, short links and imports answer 503 while the server cannot read who was erased**, instead of storing the events of an erased person. The SDKs send the batch again.
+- **Capture, recordings and imports answer 503 while the server cannot read who was erased**, instead of storing something about an erased person.
 - **One full export runs at a time on a server**: another one waits up to 60 seconds, then gets a 503 to try again later. A day that is on S3 only answers 409.
 - **A user whose last project was deleted sees no project.** If you go back to 0.19.0, give these users a project before you save their page there: that version reads an empty list as every project.
 - **`openlens-cli flags set` and `surveys set` change only the options given** (D-282): `--on` and `--off` are the switch, so a flag that is off stays off when its rollout changes. An empty value clears a list.
