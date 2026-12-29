@@ -228,7 +228,8 @@ impl Size {
                 }
             };
             for item in &select.projection {
-                let made_of = self.made_of(item);
+                // A value counts too: what is made of it grows as fast.
+                let made_of = self.made_of(item).max(1);
                 match item {
                     SelectItem::ExprWithAlias { alias, .. } => out.set(named(alias), made_of),
                     SelectItem::UnnamedExpr(Expr::Identifier(name)) => {
