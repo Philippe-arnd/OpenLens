@@ -118,6 +118,8 @@ pub fn events(
                 label { "Page " input type="text" name="path" value=[eq.path.as_deref()] placeholder="/settings" maxlength="200"; }
                 label.sm { "Period "
                     select name="days" {
+                        // A link can ask for another period: Apply keeps it.
+                        @if ![1, 7, 30, 90].contains(&days) { option value=(days) selected { (days) " days" } }
                         @for (d, l) in [(1, "24 hours"), (7, "7 days"), (30, "30 days"), (90, "90 days")] {
                             option value=(d) selected[days == d] { (l) }
                         }
@@ -217,6 +219,34 @@ mod tests {
             release: None,
             session_id: None,
         }
+    }
+
+    /// A period that is not in the list stays when *Apply* is pressed.
+    #[test]
+    fn the_period_of_a_link_is_an_option_of_the_form() {
+        let p = ProjectInfo {
+            id: "d",
+            name: "D",
+            key: "k",
+        };
+        let chosen = |days: Option<i64>| {
+            let eq = openlens_engine::EventQuery {
+                days,
+                limit: 100,
+                ..Default::default()
+            };
+            let f = Filters::default();
+            let html = render(events(&p, &Board::default(), &[], &[], &f, &eq, None));
+            let select = &html[html.find("<select name=\"days\"").unwrap()..];
+            let select = &select[..select.find("</select>").unwrap()];
+            assert_eq!(select.matches(" selected").count(), 1, "{select}");
+            let option = select.split("<option").find(|o| o.contains(" selected"));
+            option.unwrap().to_owned()
+        };
+        for days in [1, 14, 30, 60] {
+            assert!(chosen(Some(days)).contains(&format!("value=\"{days}\"")));
+        }
+        assert!(chosen(None).contains("value=\"30\""));
     }
 
     /// A later page links back to the first one with every filter kept
