@@ -57,6 +57,28 @@ fn revenue_or_accounts_that_could_not_be_read_have_a_tile_that_says_so() {
     assert_eq!(shared_page(&failed), shared_page(&b));
 }
 
+/// D-313: a board that could not be computed again says why, to the people
+/// of the project. A share link shows the page as it was.
+#[test]
+fn a_board_that_could_not_be_computed_again_says_why() {
+    let b = full();
+    assert!(!page(&b).contains("could not be computed again"));
+    for why in [
+        UnreadReason::TimeLimit,
+        UnreadReason::Memory,
+        UnreadReason::Error,
+    ] {
+        let stuck = Board {
+            refresh_failed: Some(why),
+            ..b.clone()
+        };
+        let html = page(&stuck);
+        let said = between(&html, "could not be computed again: ", "</p>");
+        assert!(said.contains(why.words()), "{said}");
+        assert_eq!(shared_page(&stuck), shared_page(&b));
+    }
+}
+
 /// A board with nothing in the blocks of [`NOTHING`].
 fn quiet() -> Board {
     let mut b = Board {

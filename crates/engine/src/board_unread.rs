@@ -69,7 +69,7 @@ impl Serialize for BoardBlock {
     }
 }
 
-/// Why a block could not be read.
+/// Why a block, or a whole board, could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnreadReason {
@@ -82,6 +82,16 @@ pub enum UnreadReason {
 }
 
 impl UnreadReason {
+    /// Why `err` came instead of numbers.
+    #[must_use]
+    pub fn of(err: &EngineError) -> Self {
+        match err {
+            EngineError::Query(QueryError::Timeout(_)) => Self::TimeLimit,
+            EngineError::Query(QueryError::TooBig) => Self::Memory,
+            _ => Self::Error,
+        }
+    }
+
     /// It in words, after the name of a block.
     #[must_use]
     pub fn words(self) -> &'static str {
@@ -152,14 +162,9 @@ impl Unread {
 impl UnreadBlock {
     /// `block`, which `err` kept from being read.
     fn of(block: BoardBlock, err: &EngineError) -> Self {
-        let reason = match err {
-            EngineError::Query(QueryError::Timeout(_)) => UnreadReason::TimeLimit,
-            EngineError::Query(QueryError::TooBig) => UnreadReason::Memory,
-            _ => UnreadReason::Error,
-        };
         Self {
             block,
-            reason,
+            reason: UnreadReason::of(err),
             error: err.to_string(),
         }
     }

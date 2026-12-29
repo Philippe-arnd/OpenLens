@@ -2,8 +2,6 @@
 //! its days gives what the board computes from the events, a person erased
 //! leaves it, and a day lacking only this table gets only this table.
 
-use std::collections::HashSet;
-
 use chrono::{DateTime, NaiveDate, Utc};
 use datafusion::arrow::record_batch::RecordBatch;
 use openlens_query::{DayFeatures, INTERACTION, QueryEngine};
@@ -343,7 +341,7 @@ async fn sessions_reassembled_from_their_days_match_the_events() {
             .join(format!("date={}", DAYS[0])),
     )
     .unwrap();
-    let bob: HashSet<String> = ["bob".to_owned()].into();
+    let bob = openlens_storage::People::from([("bob".to_owned(), i64::MAX)]);
     openlens_storage::erase(root, "a", &bob).unwrap();
     assert!(rollup::has(root, "a", day(DAYS[0])).unwrap());
     assert!(!rollup::has(root, "a", day(DAYS[1])).unwrap());

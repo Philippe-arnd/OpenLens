@@ -39,7 +39,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "tokens",
             effect: Effect::ReadOnly,
-            description: "The instance's API tokens (never their values), the same list as Settings → API tokens: per token its id, label, scope (read, write, admin), projects (null: every project), owner (a member's id, `owner`, or null for a token made before tokens had owners) and owner_name, created_at, last_used and last_client (null: never used), and `unused` (not used for 90 days: worth revoking; tokens never expire on their own). `without_owner` counts the tokens with no owner. Every token stays within its owner's rights: a disabled member's tokens are refused until they are enabled, a removed member's are revoked. Needs the admin token.",
+            description: "The instance's API tokens (never their values), the same list as Settings → API tokens: per token its id, label, scope (read, write, admin, or erase: only erases people, in its one project), projects (null: every project), owner (a member's id, `owner`, or null for a token made before tokens had owners) and owner_name, created_at, last_used and last_client (null: never used), and `unused` (not used for 90 days: worth revoking; tokens never expire on their own). `without_owner` counts the tokens with no owner. Every token stays within its owner's rights: a disabled member's tokens are refused until they are enabled, a removed member's are revoked. Needs the admin token.",
             input_schema: json!({"type":"object","properties":{
                 "owner": {"description": "Only this owner's tokens: a team member's id or email, `owner`, or `none` for the tokens without owner", "type": "string"}
             }}),
@@ -47,10 +47,10 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "create_token",
             effect: Effect::Additive,
-            description: "Create an API token for a team member, within their rights: its projects must be among the member's (a token for every project needs a member who sees every project) and only an admin may own an `admin` token, and only an admin or an App maintainer a `write` token (a viewer, `read` only). The value is returned once and never shown again: hand it to its owner through a private channel, never in a ticket or a log. Needs the admin token.",
+            description: "Create an API token for a team member, within their rights: its projects must be among the member's (a token for every project needs a member who sees every project) and only an admin may own an `admin` token, and only an admin or an App maintainer a `write` token (a viewer, `read` only). `erase` is for the server of an app that erases people by itself (#1235): it makes one call, `DELETE /api/projects/{project}/people/{id}/forget`, in exactly one project, reads nothing, and its owner is an admin (`owner` lasts longest: a member's tokens go with them). The value is returned once and never shown again: hand it to its owner through a private channel, never in a ticket or a log. Needs the admin token.",
             input_schema: json!({"type":"object","properties":{
-                "scope": {"description": "read (enough for an MCP client), write (also changes projects: wiring, map, releases, flags) or admin", "type": "string", "enum": ["read", "write", "admin"]},
-                "projects": {"description": "The projects it may reach (none: every project)", "type": "array", "items": {"type": "string"}, "maxItems": 100},
+                "scope": {"description": "read (enough for an MCP client), write (also changes projects: wiring, map, releases, flags), admin, or erase (only erases people, in one project)", "type": "string", "enum": ["read", "write", "admin", "erase"]},
+                "projects": {"description": "The projects it may reach. Left out: every project; an empty list is refused. `erase`: exactly one", "type": "array", "items": {"type": "string"}, "maxItems": 100},
                 "label": {"description": "What it is for, shown in the list (at most 100 characters)", "type": "string", "maxLength": 100},
                 "owner": {"description": "Who it belongs to (default: the owner of the token this server runs with). A team member's id or email, or `owner`", "type": "string"}
             },"required":["scope","label"]}),

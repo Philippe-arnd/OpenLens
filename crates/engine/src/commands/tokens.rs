@@ -8,7 +8,7 @@
 //! entries.
 
 use chrono::{DateTime, Utc};
-use openlens_meta::{ApiToken, Meta, MetaError, OWNER};
+use openlens_meta::{ApiToken, ERASE, Meta, MetaError, OWNER};
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
@@ -143,9 +143,11 @@ impl Command for List {
 /// The input of `tokens.create`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateInput {
-    /// `read`, `write` or `admin`.
+    /// `read`, `write`, `admin`, or `erase`: a token that only erases
+    /// people, in exactly one project (D-300).
     pub scope: String,
-    /// The projects it may reach; none or empty: every project.
+    /// The projects it may reach; left out: every project. An empty list is
+    /// refused.
     #[serde(default)]
     pub projects: Option<Vec<String>>,
     /// What it is for.
@@ -188,19 +190,26 @@ impl Command for Create {
                 Error::Invalid("a token needs an owner: name a team member".into())
             })?,
         };
-        // Empty means every project, except for an App maintainer with no
-        // project yet (#841, D-134): their token then names none, and may
-        // only create one.
-        let maintainer = meta
-            .user(&owner)
-            .ok()
-            .flatten()
-            .is_some_and(|u| u.role == "maintainer");
-        let projects = if maintainer {
-            input.projects
-        } else {
-            input.projects.filter(|p| !p.is_empty())
+        // An empty list is never every project: the store refuses it, except
+        // for an App maintainer with no project yet (#841, D-134). Their
+        // token names none, also when it asks for all of theirs, and may only
+        // create one.
+        let nothing_yet = || {
+            let user = meta.user(&owner).ok().flatten();
+            user.is_some_and(|u| u.role == "maintainer" && u.projects.is_some_and(|p| p.is_empty()))
         };
+        let projects = match input.projects {
+            None if nothing_yet() => Some(Vec::new()),
+            given => given,
+        };
+        if input.scope == ERASE {
+            // A wrong name would make a token that erases nobody.
+            for id in projects.iter().flatten() {
+                if host.project(id.trim()).await.is_none() {
+                    return Err(Error::Invalid(format!("there is no project {id}")));
+                }
+            }
+        }
         let (info, token) = meta
             .create_api_token(
                 &input.scope,

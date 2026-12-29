@@ -37,6 +37,7 @@ mod check_ins;
 mod decisions_inbox;
 mod digest_mail;
 mod environments;
+mod erasure;
 mod event_pages;
 mod evidence;
 mod feature_health;

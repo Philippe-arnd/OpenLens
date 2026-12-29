@@ -1,4 +1,5 @@
 use super::*;
+use crate::Filters;
 use std::collections::BTreeSet;
 
 fn s(v: &[(&str, f64)]) -> Vec<(String, f64)> {

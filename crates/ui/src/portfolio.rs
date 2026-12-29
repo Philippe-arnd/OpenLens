@@ -102,6 +102,9 @@ fn row(r: &Row) -> Markup {
             th scope="row" {
                 a href=(r.board_url) { (r.name) }
                 @if let Some(s) = r.board_age_secs { br; span.muted.small { "Board " (age(s)) } }
+                @if let (Some(_), Some(why)) = (&r.outcomes, r.board_failed) {
+                    br; span.muted.small { "Not computed again: " (why.words()) }
+                }
             }
             @match &r.outcomes {
                 Some(o) => {
@@ -116,15 +119,25 @@ fn row(r: &Row) -> Markup {
                     td.num { @match o.speed_ms { Some(ms) => { (format!("{:.1}", ms / 1000.0)) " s" }, None => span.muted { "—" } } }
                     td.num { (felt(o.mood.as_ref())) }
                 }
-                None => td colspan="7" {
-                    span.tag { (icon("clock")) "Computing" }
-                    " "
-                    span.muted.small {
-                        "Its board is not ready yet"
-                        @if let Some(s) = r.last_compute_secs { " (about " (s) " s last time)" }
-                        ". Open it to see it now."
+                None => {
+                    td colspan="7" {
+                        @if let Some(why) = r.board_failed {
+                            span.tag { (icon("alert")) "Not computed" }
+                            " "
+                            span.muted.small {
+                                "Its board could not be computed in full: " (why.words()) ". Open it to try now."
+                            }
+                        } @else {
+                            span.tag { (icon("clock")) "Computing" }
+                            " "
+                            span.muted.small {
+                                "Its board is not ready yet"
+                                @if let Some(s) = r.last_compute_secs { " (about " (s) " s last time)" }
+                                ". Open it to see it now."
+                            }
+                        }
                     }
-                },
+                }
             }
             td.small { (release(pid, r.latest_release.as_ref())) }
             td.small { (goals(pid, r)) }
@@ -183,6 +196,7 @@ mod tests {
             board_age_secs: kept.then_some(120),
             visitors_age_secs: None,
             last_compute_secs: Some(3),
+            board_failed: None,
             outcomes: kept.then(|| Outcomes {
                 reach: 42,
                 ..Outcomes::default()
@@ -214,6 +228,26 @@ mod tests {
         .into_string();
         assert!(html.contains("not enough data: 2 sessions"), "{html}");
         assert!(!html.contains("0.00"), "no zero value is shown");
+    }
+
+    /// D-313: a board that failed is not "computing", and one kept from
+    /// before says why it is not newer.
+    #[test]
+    fn a_board_that_failed_says_why() {
+        let why = openlens_engine::UnreadReason::TimeLimit;
+        let page = |kept: bool, board_failed| {
+            let shop = Row {
+                board_failed,
+                ..r("shop", kept)
+            };
+            row(&shop).into_string()
+        };
+        assert!(page(false, None).contains("Computing"));
+        let none = page(false, Some(why));
+        assert!(none.contains(why.words()) && !none.contains("Computing"));
+        let old = page(true, Some(why));
+        assert!(old.contains(why.words()) && old.contains("42"), "{old}");
+        assert!(!page(true, None).contains(why.words()));
     }
 
     #[test]
