@@ -22,7 +22,7 @@ use super::users_rule::{
     Kind, Mixed, in_an_experiment, map, mixed, people, search_health, surfaces,
 };
 
-const VISITOR: &str = "ck_";
+pub(super) const VISITOR: &str = "ck_";
 pub(super) const USER: &str = "cku_";
 
 /// The id of the browser `n` for one day.

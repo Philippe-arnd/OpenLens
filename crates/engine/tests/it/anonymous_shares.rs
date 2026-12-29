@@ -4,12 +4,12 @@
 
 use chrono::{Duration, Utc};
 use openlens_engine::{
-    Filters, History, Window, audience, board, digest, digest_markdown, digest_week,
-    feature_context, releases, role_matrix,
+    Filters, History, Touch, Window, acquisition, audience, board, digest, digest_markdown,
+    digest_week, feature_context, never_linked, releases, role_matrix,
 };
 use openlens_event::Event;
 
-use super::anonymous_users::{USER, four_a_day, host, id};
+use super::anonymous_users::{USER, VISITOR, four_a_day, host, id};
 use super::lifecycle::ev;
 use super::users_rule::{Kind, map};
 
@@ -90,6 +90,28 @@ async fn the_audience_keeps_the_counts_its_shares_are_made_from() {
     let a = audience(&without, "p", None, &f).await.unwrap();
     assert!(a.days.is_none());
     assert_eq!(a.counted().countries, rows(39, 1));
+}
+
+/// Three channels that each brought a visitor on half of the days: half a
+/// visitor a day each, shown as 1, and 2 in all.
+#[tokio::test]
+async fn the_visitors_never_linked_are_added_up_before_the_rounding() {
+    let mut evs = came(&[2, 1, 2, 1, 2, 1, 2, 1, 2, 1]);
+    let channels = ["search", "email", "social"];
+    for (n, e) in (0i64..).zip(evs.iter_mut()) {
+        e.distinct_id = id(VISITOR, n);
+        e.properties = format!(r#"{{"$channel":"{}"}}"#, channels[n as usize % 3]);
+    }
+    let in_the_mode = host(&evs).await;
+    let (_dir, without) = super::lifecycle::store(&evs);
+    for (q, each, all) in [(&in_the_mode.query, 1, 2), (&without, 5, 15)] {
+        let rows = acquisition(q, "p", None, &Filters::default(), "channel", Touch::First)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert!(rows.iter().all(|r| r.visitors == each), "{rows:?}");
+        assert_eq!(never_linked(&rows), all, "{rows:?}");
+    }
 }
 
 /// *Who uses what*: one of 4 people used search on one day of ten, which is

@@ -444,6 +444,24 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
     }
 }
 
+/// The tile of the visitors never linked adds up the averages of the rows,
+/// and not their numbers, each rounded up to 1.
+#[test]
+fn the_visitors_never_linked_are_added_up_before_the_rounding() {
+    let row = AcquisitionRow {
+        value: "search".into(),
+        visitors: 1,
+        visitor_days: 5,
+        visitors_average: Some(0.5),
+        ..AcquisitionRow::default()
+    };
+    let (p, b, f) = (project(), Board::default(), Filters::default());
+    let rows = [row.clone(), row.clone(), row];
+    let html = render(acquisition(&p, &b, &f, &rows, "channel", false));
+    let said = "0 signups for 2 visitors never linked";
+    assert!(html.contains(said), "{html}");
+}
+
 /// The rows come by the share that reached value: the top channel is the
 /// one with the most users, not the first row.
 #[test]
