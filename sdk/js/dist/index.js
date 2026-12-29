@@ -518,7 +518,7 @@ var state;
 var queue = [];
 var consent;
 var who;
-var paused = false;
+var paused = 0;
 var mode;
 var anonymous = false;
 var tabs;
@@ -722,8 +722,8 @@ function maybeSurvey(event) {
 function search(query, opts) {
   track("$search", searchProps(query, opts.results));
 }
-function aiOutcome(feature2, outcome, answer) {
-  track("$ai_outcome", aiProps(feature2, outcome, answer));
+function aiOutcome(feature2, outcome, answer2) {
+  track("$ai_outcome", aiProps(feature2, outcome, answer2));
 }
 function feature(key, props) {
   track("$feature", { ...writable(props), $feature: key });
@@ -822,8 +822,12 @@ function reset() {
   loadFlags();
 }
 function setConsent(granted) {
+  answer(granted);
+  tell(void 0, consent);
+}
+function answer(granted) {
   const before = consent;
-  paused = false;
+  paused = 0;
   if (cfg && refuses()) granted = false;
   consent = granted ? "granted" : "denied";
   if (!cfg) return;
@@ -839,7 +843,6 @@ function setConsent(granted) {
     flush();
   }
   wake();
-  tell(void 0, consent);
 }
 function setMode(to) {
   mode = to;
@@ -887,7 +890,7 @@ function listen() {
     return;
   }
   tabs.onmessage = (e) => {
-    const [on2, said, theirs] = e.data;
+    const [on2, said, theirs, live] = e.data;
     if (on2 === !anonymous) {
       if (!on2) {
         who = void 0;
@@ -895,17 +898,17 @@ function listen() {
       }
       change(on2);
     }
-    if (said === "denied") pause();
-    else if (said && paused) setConsent(true);
+    if (said === "denied") pause(2);
+    else if (said ? paused : live && paused === 1) answer(true);
   };
 }
-function tell(on2, said = consent === "granted" ? consent : void 0) {
-  if (tabs) tabs.postMessage([on2, said, on2 === false && JSON.stringify(state)]);
+function tell(on2, said, live = consent === "granted") {
+  if (tabs) tabs.postMessage([on2, said, on2 === false && JSON.stringify(state), live]);
 }
-function pause() {
-  if (consent !== "granted") return;
+function pause(why = 1) {
+  if (consent !== "granted" && !paused) return;
   consent = "denied";
-  paused = true;
+  paused = Math.max(paused, why);
   wake();
 }
 function flush(beacon = false) {
@@ -1252,7 +1255,8 @@ function init(config) {
   if (cfg || typeof window === "undefined") return;
   if (!config.host || !config.key) return;
   cfg = { ...config, host: config.host.replace(/\/$/, ""), release: config.release || detectRelease() };
-  const refused = consent === "denied";
+  const said = consent;
+  const refused = said === "denied";
   consent = refused || config.consent === "denied" || refuses() ? "denied" : consent || config.consent || "granted";
   try {
     build = buildFingerprint(pageAssets(), location.origin, config.host);
@@ -1270,10 +1274,9 @@ function init(config) {
   mode = mode != null ? mode : config.mode;
   if (mode != null) {
     listen();
-    if (mode !== "detailed") {
-      turn(true);
-      tell(true, refused ? consent : void 0);
-    }
+    const nameless = mode !== "detailed";
+    if (nameless) turn(true);
+    tell(nameless || void 0, said === consent ? said : void 0);
   }
   arrive();
   if (consent === "denied") return;
@@ -1301,7 +1304,7 @@ function start() {
     addEventListener("storage", (e) => {
       if (e.key !== storageKey() || anonymous) return;
       if (!e.newValue) pause();
-      else if (paused) setConsent(true);
+      else if (paused === 1) answer(true);
     });
   } else if (auto && sawPage) pageview();
   if (consent !== "granted") return;
