@@ -35,6 +35,8 @@ use identity::{AliasCache, person_of_udf};
 pub use identity::{IdentityFn, IdentityRows, IdentitySource, PersonRow};
 mod internal;
 mod json;
+mod kept;
+pub use kept::{Dated, Kept};
 mod reads;
 pub use reads::{QueryReads, Reads};
 mod retry;
@@ -282,6 +284,11 @@ pub struct QueryEngine {
     alone: bool,
     /// Where this copy notes what its queries read (#1205): tests only.
     reads: Option<Reads>,
+    /// Results kept for longer than one board (#1199), shared by every copy
+    /// of the engine.
+    kept: Arc<Kept>,
+    /// Whether the numbers over a month are among them ([`Self::keeps_long`]).
+    long: bool,
 }
 
 impl QueryEngine {
@@ -310,7 +317,27 @@ impl QueryEngine {
             cold: false,
             alone: false,
             reads: None,
+            kept: Arc::default(),
+            long: false,
         }
+    }
+
+    /// The results kept for longer than one board.
+    pub fn kept(&self) -> &Kept {
+        &self.kept
+    }
+
+    /// This engine, whose readers may keep the numbers over a month in
+    /// proportion to what they cost (D-266): the server's. Any other reads
+    /// them each time, so a test sees the events it has just written,
+    /// however slow its machine.
+    pub fn keeping_long(self) -> Self {
+        Self { long: true, ..self }
+    }
+
+    /// Whether the numbers over a month may be kept ([`Self::keeping_long`]).
+    pub fn keeps_long(&self) -> bool {
+        self.long
     }
 
     /// The data root this engine reads: what identifies its data in a

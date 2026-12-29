@@ -207,6 +207,12 @@ pub fn kpi_report(b: &Value, breakdown: Value) -> Value {
         "releases": top("releases", 2),
         "total_events": b["total_events"],
     });
+    // When they were computed, when that matters (D-264, D-266).
+    for at in ["computed_at", "long_computed_at"] {
+        if !b[at].is_null() {
+            report[at] = b[at].clone();
+        }
+    }
     // Plans (#712, D-113): only when the map declares them.
     if !b["plans"].is_null() {
         report["plans"] = b["plans"].clone();
@@ -397,6 +403,17 @@ mod tests {
             suggestions(&h, Some(1))["suggestions"][0]["patch"] == json!("patch 0"),
             "the finding without a fix is skipped"
         );
+    }
+
+    /// The report is as old as its board (D-264, D-266), and says so.
+    #[test]
+    fn the_kpi_report_says_when_its_numbers_were_computed() {
+        let live = kpi_report(&json!({"users": {"mau": 3}}), Value::Null);
+        assert!(live.get("computed_at").is_none() && live.get("long_computed_at").is_none());
+        let old = json!({"computed_at": "13:20", "long_computed_at": "13:05"});
+        let report = kpi_report(&old, Value::Null);
+        assert_eq!(report["computed_at"], "13:20");
+        assert_eq!(report["long_computed_at"], "13:05");
     }
 
     /// A solo audience (#1002, D-160) leads the insights, and its

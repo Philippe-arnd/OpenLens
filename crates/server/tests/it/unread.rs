@@ -27,7 +27,7 @@ async fn flags_that_cannot_be_read_are_an_error_not_an_empty_list() {
 }
 
 /// The address of a new link to the board.
-async fn board_link(h: &Harness) -> String {
+pub(super) async fn board_link(h: &Harness) -> String {
     let owner = login_cookie(h).await;
     let form = "scope=board&days=30";
     let (s, page) = post_form_body(h, "/p/default/settings/share", &owner, form).await;

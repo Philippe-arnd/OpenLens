@@ -8,7 +8,7 @@
 
 use chrono::NaiveDate;
 use openlens_engine::{
-    Window, board_detail, board_reusing, churn, filter_options, retention_cohorts, rhythm,
+    Long, Window, board_detail, board_reusing, churn, filter_options, retention_cohorts, rhythm,
     rollups::day_features, use_shape,
 };
 use openlens_featuremap::FeatureMap;
@@ -206,7 +206,8 @@ async fn a_board_reads_closed_days_from_the_daily_tables() {
             ..Filters::default()
         };
         let m = Some((&map, 1));
-        let b = board_reusing(&q, "p", &f, m, None).await.unwrap();
+        let long = Long::of(&q, "p", &f, Some(1)).await;
+        let b = board_reusing(&q, "p", &f, m, None, &long).await.unwrap();
         home.extend(reads.take());
         board_detail(&q, "p", &f, m, &b).await.unwrap();
         parts.extend(reads.take());
