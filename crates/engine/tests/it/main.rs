@@ -78,6 +78,7 @@ mod sql_quote;
 mod stats_windows;
 mod status_page;
 mod stored_totals;
+mod subtraction_unread;
 mod task_times;
 mod tickets;
 mod typed_facts;

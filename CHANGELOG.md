@@ -60,6 +60,17 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Python SDK** (#1277): an app's own subclass of `ProxyHandler`, in the opener that it installed, is used as it is. The SDK put the plain one in its place, without what the app had added.
 - **Browser SDK** (#1277): with two tabs in the detailed mode, a logout in one just before it turns anonymous is a logout in the other too. The other tab still counted as somebody signed in, and going back to the detailed mode there found the person again.
 - The agent tool `set_flag` says what its `accounts` do: the flag is always on for them, and nobody else is kept out. To reach one account only, use a rule.
+- **An alert on a feature no longer ends when the feature map cannot be read for a moment** (#1277). The rule took it for a feature that had left the map, said that all was well, then alerted again at the next check.
+- **Changing a rule after its pause ended no longer announces its alert twice** (#1277). Making it urgent, or changing how long it waits, closed the open incident without a word, and the next check opened it again.
+- **The cost of the features says when the releases cannot be read** (#1277). It said that no release was recorded, or counted fewer changed files than there were.
+- **A proposed rule on a feature's target says when the last 7 days could not be read** (#1277), and no longer that nothing was measured.
+- **How often a rule on a job would have fired** (#1277) is counted as the alerts are: several slow runs in a row are one, and the rule's hours, its wait and its minimum of runs count.
+- **An alert rule on any route or any host no longer misses the worst one of an app that has thousands** (#1277). What one read could not hold was left out, those with the fewest requests first. Each rule now reads its own window, and one that is still too wide says that it was not read.
+- **The proposed alert rules say when some may be missing** (#1277): a rule whose history could not be read was left out without a word. The page says it, and `complete` is false in the API.
+- **An account that could not be read no longer passes for one that nobody uses** (#1277). In an app with more than 10,000 accounts, those left out of the read showed no active user and came first in the order of the last activity. The page and the API (`unread`) now say how many they are, and a survey for the accounts at risk leaves them out. They also say when how people feel could not be read (`mood_unread`).
+- **Where the time of a slow first byte goes** (#1277) is read from the latest 5,000 slow measurements when there are more. Any 5,000 were taken, so the answer could change from one read to the next.
+- **The cost of the features counts the releases that are out** (#1277). One whose deploy failed counted too, and its changes counted again with the next release.
+- **The people of a feedback theme are compared with the feature's users** (#1277), counted as everywhere. The visitors who never signed in were among them, in an app that says who its people are.
 <!-- 0.21 end -->
 
 ### Added

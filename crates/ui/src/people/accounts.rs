@@ -112,7 +112,11 @@ pub(super) fn section(pid: &str, f: &Filters, x: &Accounts) -> Markup {
                     (compact(x.small.active)) " active in the last 30 days."
                 }
             }
-            @if x.truncated { p.muted.small { "Only part of the accounts could be read." } }
+            @if x.truncated { p.muted.small {
+                "Only part of the accounts could be read."
+                @if x.unread > 0 { " Not shown, as what their people did is not known: " (x.unread) "." }
+            } }
+            @if x.mood_unread { p.muted.small { "How people feel could not be read for every account." } }
             p.muted.small { "Last " (x.days) " days in " (x.environment) ". Active: the share of an account's known users who used the app; the change is in points of that share. Users lost: active in the 30 days before and not since. Each share has its 95% range on hover, and accounts are ordered by what their size supports." }
             @if asked { p.muted.small { "How people feel: the mood check's net score with its range, shown once at least 3 different people in the account answered." } }
         }

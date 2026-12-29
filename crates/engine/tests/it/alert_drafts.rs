@@ -275,3 +275,38 @@ async fn unreadable_targets_do_not_drop_the_budget_draft() {
     let d = budget().await.unwrap();
     assert_eq!(d.evidence, openlens_engine::slo::TARGETS_UNREAD);
 }
+
+/// A draft left out because something could not be read is said.
+#[tokio::test]
+async fn drafts_are_not_complete_when_something_could_not_be_read() {
+    let (mut h, p) = TestHost::new();
+    store(&h, &office_weeks());
+    let all = propose(&h, &p, None, chrono_tz::UTC, at(END)).await;
+    assert!(all.complete && all.drafts.iter().any(|d| d.key == "errors"));
+    // The hosts the app calls.
+    h.fail_queries(&["$client_stats"]);
+    assert!(
+        !propose(&h, &p, None, chrono_tz::UTC, at(END))
+            .await
+            .complete
+    );
+    // The history of one draft.
+    h.fail_queries(&["THEN session_id END) AS v"]);
+    let some = propose(&h, &p, None, chrono_tz::UTC, at(END)).await;
+    assert!(!some.complete);
+    assert!(some.drafts.iter().all(|d| d.key != "errors"));
+    assert!(some.drafts.iter().any(|d| d.key == "silence"));
+}
+
+/// A feature map that cannot be read may hold drafts.
+#[tokio::test]
+async fn drafts_are_not_complete_without_the_map() {
+    let (h, p) = TestHost::new();
+    store(&h, &office_weeks());
+    h.lose_map();
+    assert!(
+        !propose(&h, &p, None, chrono_tz::UTC, at(END))
+            .await
+            .complete
+    );
+}

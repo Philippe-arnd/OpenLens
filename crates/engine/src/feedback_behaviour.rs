@@ -31,7 +31,7 @@ use crate::candidates::Family;
 use crate::feedback::{FeedbackGroup, FeedbackItem};
 use crate::feedback_themes::Store;
 use crate::stats::{self, FDR};
-use crate::{Filters, Result, int, text};
+use crate::{Filters, Result, USER, int, text};
 
 /// The fewest people on a side for a comparison: what fewer did is not
 /// told (D-178, D-253).
@@ -94,7 +94,8 @@ impl Compared {
 pub struct Behaviour {
     /// The theme's people over the period (those with a known id).
     pub people: i64,
-    /// Of them, those who used the feature: those compared.
+    /// Of them, the users of the feature (D-191: a visitor is none once the
+    /// app says who its people are): those compared.
     pub users: i64,
     /// The feature's other users over the period.
     pub others: i64,
@@ -165,12 +166,11 @@ async fn did(
         "WITH u AS (SELECT distinct_id, {ok} AS ok, \
                 max(CASE WHEN event = '$error' THEN 1 ELSE 0 END) AS err, \
                 max(CASE WHEN event = '$click' AND properties LIKE '%\"$rage\":true%' THEN 1 ELSE 0 END) AS rage \
-              FROM {src} WHERE {w} AND feature = {k} AND {server}{lasting} GROUP BY distinct_id), \
+              FROM {src} WHERE {w} AND feature = {k} AND {USER}{lasting} GROUP BY distinct_id), \
          s AS (SELECT distinct_id, max(timestamp) AS seen FROM events WHERE {w} \
                AND distinct_id IN (SELECT distinct_id FROM u) GROUP BY distinct_id) \
          SELECT u.distinct_id AS who, u.ok, u.err, u.rage, {gone} AS gone \
          FROM u LEFT JOIN s ON u.distinct_id = s.distinct_id LIMIT {limit}",
-        server = crate::NOT_SERVER,
         lasting = crate::population::lasting(q.daily(project).await?),
         limit = MAX_USERS + 1,
     );
@@ -232,7 +232,7 @@ pub(crate) fn behaviour(
     b.others = rest.len() as i64;
     if b.users < MIN_PEOPLE {
         b.why = Some(format!(
-            "Only {} of its {} people used the feature over the period: no comparison.",
+            "Only {} of its {} people are users of the feature over the period: no comparison.",
             b.users, b.people
         ));
         return b;
@@ -448,5 +448,49 @@ mod tests {
         // Too many users to read.
         let b = behaviour(&three, None, &ALL);
         assert!(why(&b).contains("more than"));
+    }
+
+    /// The feature's users are counted as everywhere (D-191): once somebody
+    /// is identified, a visitor is not one of them.
+    #[tokio::test]
+    async fn a_visitor_is_not_one_of_the_features_other_users() {
+        use openlens_storage::{FlushPolicy, Writer};
+        let ts = chrono::Utc::now() - chrono::Duration::days(1);
+        let ev = |event: &str, who: &str| openlens_event::Event {
+            uuid: format!("{event}-{who}"),
+            project: "p".into(),
+            event: event.into(),
+            distinct_id: who.into(),
+            session_id: Some(format!("s-{who}")),
+            timestamp: ts,
+            received_at: ts,
+            url: None,
+            path: Some("/export".into()),
+            feature: Some("export".into()),
+            role: None,
+            account: None,
+            plan: None,
+            environment: "production".into(),
+            release: None,
+            flags: None,
+            properties: "{}".into(),
+        };
+        let mut all: Vec<_> = ["ann", "bob", "visitor", "$server"]
+            .map(|who| ev("$pageview", who))
+            .into();
+        let read = async |all: &[openlens_event::Event]| {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+            w.append(all).unwrap();
+            w.flush().unwrap();
+            let q = QueryEngine::new(dir.path(), openlens_query::Limits::default());
+            let f = Filters::default();
+            let users = did(&q, "p", "events", &f, "export", None, 30, None).await;
+            users.unwrap().unwrap().into_keys().collect::<Vec<_>>()
+        };
+        // Nobody is identified: every visitor is a user.
+        assert_eq!(read(&all).await, ["ann", "bob", "visitor"]);
+        all.extend(["ann", "bob"].map(|who| ev("$identify", who)));
+        assert_eq!(read(&all).await, ["ann", "bob"]);
     }
 }

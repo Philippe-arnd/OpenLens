@@ -72,6 +72,7 @@ fn releases() -> Releases {
             r(&[("editor", 1)]),
         ],
         unmatched: Some("their changed files are read from GitHub and matched every hour".into()),
+        unread: false,
     }
 }
 
@@ -263,6 +264,7 @@ fn effort_is_unknown_without_a_link_a_release_or_a_match() {
         deployed: 3,
         matched: Vec::new(),
         unmatched: Some("no feature map was saved when they came out".into()),
+        unread: false,
     };
     let s = review(&m, &h, &unmatched, &value(), "production");
     assert!(

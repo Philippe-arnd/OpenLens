@@ -329,6 +329,7 @@ fn got(a: &Ask, key: &str, rows: &[Row]) -> Got {
                 value: Some(r.v),
                 sample: r.s,
                 note: r.page.as_deref().map(crate::digest_week::clean),
+                unread: false,
             },
         );
     }
@@ -342,6 +343,7 @@ fn got(a: &Ask, key: &str, rows: &[Row]) -> Got {
         value: (s > 0).then_some(v * of / s.max(1) as f64),
         sample: s,
         note: None,
+        unread: false,
     }
 }
 

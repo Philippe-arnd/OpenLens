@@ -349,13 +349,14 @@ pub(crate) async fn feature(
 
 /// The answers per account over the last `days` days in `f`'s
 /// environment, with the different people who gave them (#1120): only an
-/// answer sent with its account counts, the team's own left out.
+/// answer sent with its account counts, the team's own left out. And
+/// whether the read was cut: other accounts have answers too.
 pub(crate) async fn per_account(
     q: &QueryEngine,
     project: &str,
     f: &Filters,
     days: i64,
-) -> Result<BTreeMap<String, (Answers, i64)>> {
+) -> Result<(BTreeMap<String, (Answers, i64)>, bool)> {
     let q = q.with_params(&f.params()?);
     let w = f.clause(days)?;
     let sql = format!(
@@ -366,12 +367,13 @@ pub(crate) async fn per_account(
         per_level(),
         level()
     );
-    Ok(q.sql(project, &sql)
-        .await?
+    let r = q.sql(project, &sql).await?;
+    let felt = r
         .rows
         .iter()
         .filter_map(|r| Some((text(r, "account")?, (answers_of(r), int(r, "people")))))
-        .collect())
+        .collect();
+    Ok((felt, r.truncated))
 }
 
 /// `who`'s latest answers over the last 90 days, newest first, at most

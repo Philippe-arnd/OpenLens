@@ -119,6 +119,9 @@ pub(crate) struct Got {
     pub sample: i64,
     /// Which route or host, or why there is none.
     pub note: Option<String>,
+    /// There were too many routes or hosts to read: the worst one may be
+    /// missing, so it says nothing.
+    pub unread: bool,
 }
 
 /// An error group first seen lately.
@@ -199,16 +202,19 @@ fn figure(measure: Measure, v: i64, s: i64) -> Got {
             value: (s > 0).then_some(v as f64 * 100.0 / s.max(1) as f64),
             sample: s,
             note: None,
+            unread: false,
         },
         Measure::FailedRequests => Got {
             value: Some(v as f64),
             sample: s,
             note: None,
+            unread: false,
         },
         _ => Got {
             value: Some(v as f64),
             sample: v,
             note: None,
+            unread: false,
         },
     }
 }
@@ -492,6 +498,7 @@ fn pick<S: Stat>(a: &Ask, parts: &Parts, rows: &[(usize, S)]) -> Got {
                 value: s.figure(a.measure),
                 sample: s.count(),
                 note: None,
+                unread: false,
             },
         );
     }
@@ -512,12 +519,50 @@ fn pick<S: Stat>(a: &Ask, parts: &Parts, rows: &[(usize, S)]) -> Got {
             value: Some(*v),
             sample: *c,
             note: Some(n.clone()),
+            unread: false,
         },
     )
 }
 
+/// The statistics of some windows, by part.
+struct StatRows<S> {
+    parts: Parts,
+    rows: Vec<(usize, S)>,
+    /// Every subject was asked, and there are more rows than one read holds.
+    cut: bool,
+}
+
+/// The rows of `slots` that `sql` and `row` read, for the `named` subjects;
+/// every one when none is named.
+async fn stat_rows<S: Stat>(
+    q: &QueryEngine,
+    project: &str,
+    slots: &[Slot],
+    name: &str,
+    named: &[&str],
+    sql: &impl Fn(&str, &str) -> String,
+    row: &impl Fn(&serde_json::Map<String, serde_json::Value>) -> Option<S>,
+) -> Result<StatRows<S>> {
+    let parts = Parts::of(slots);
+    let w = within(slots).ok_or(EngineError::InvalidFilter("window"))?;
+    let mut params = Params::new();
+    let sql = only(&sql(&w, &parts.sql()), name, named, &mut params)?;
+    let r = q.with_params(&params).sql(project, &sql).await?;
+    Ok(StatRows {
+        parts,
+        cut: named.is_empty() && (r.truncated || r.rows.len() >= ANY_ROWS),
+        rows: r
+            .rows
+            .iter()
+            .filter_map(|r| Some((text(r, "part")?.parse().ok()?, row(r)?)))
+            .collect(),
+    })
+}
+
 /// The figures of `asks` from the statistics that `sql` and `row` read:
-/// one read for the subjects named, one for the rules that name none.
+/// one read for the subjects named, one for the rules that name none. When
+/// that one is cut, each of these rules reads its own window: one row per
+/// route or host. Cut again, the rule is not read.
 async fn stat_figures<S: Stat>(
     q: &QueryEngine,
     project: &str,
@@ -533,24 +578,33 @@ async fn stat_figures<S: Stat>(
             .enumerate()
             .filter(|(_, a)| a.subject.is_none() == any)
             .collect();
+        if these.is_empty() {
+            continue;
+        }
         let slots: Vec<Slot> = these.iter().map(|(_, a)| a.slot.late()).collect();
-        let Some(w) = within(&slots) else { continue };
-        let parts = Parts::of(&slots);
         let named: BTreeSet<&str> = these
             .iter()
             .filter_map(|(_, a)| a.subject.as_deref())
             .collect();
         let named: Vec<&str> = named.into_iter().collect();
-        let mut params = Params::new();
-        let sql = only(&sql(&w, &parts.sql()), name, &named, &mut params)?;
-        let rows = q.with_params(&params).sql(project, &sql).await?.rows;
-        let rows: Vec<(usize, S)> = rows
-            .iter()
-            .filter_map(|r| Some((text(r, "part")?.parse().ok()?, row(r)?)))
-            .collect();
+        let all = stat_rows(q, project, &slots, name, &named, &sql, &row).await?;
         for (i, a) in these {
+            let got = if all.cut {
+                let own = [a.slot.late()];
+                let alone = stat_rows(q, project, &own, name, &[], &sql, &row).await?;
+                if alone.cut {
+                    Got {
+                        unread: true,
+                        ..Got::default()
+                    }
+                } else {
+                    pick(a, &alone.parts, &alone.rows)
+                }
+            } else {
+                pick(a, &all.parts, &all.rows)
+            };
             if let Some(g) = out.get_mut(i) {
-                *g = pick(a, &parts, &rows);
+                *g = got;
             }
         }
     }

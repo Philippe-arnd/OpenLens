@@ -281,7 +281,9 @@ pub async fn members<H: Host>(
             .meta()
             .account_plans(project)
             .map_err(|e| openlens_query::QueryError::Storage(e.to_string()))?;
-        let (activity, _) = accounts::activity(host.query(), project, &f, now, None).await?;
+        let (activity, cut) = accounts::activity(host.query(), project, &f, now, None).await?;
+        // An account the read was cut before is not one at risk.
+        let (known, _) = accounts::readable(known, &activity, cut);
         let keep = Keep {
             idle_days: target.idle_days.map(i64::from),
             min_drop: target.min_drop.map(f64::from),

@@ -217,9 +217,11 @@ impl<'a> Act<'a> {
     }
 }
 
-/// The parts of a rule that decide what it fires on.
+/// The parts of a rule that decide what it fires on. Its state is not one:
+/// a pause that is over is still stored as one.
 fn watched(r: &Rule) -> Rule {
     Rule {
+        state: State::Active,
         urgent: false,
         wait_minutes: 0,
         paused_until: None,
@@ -283,7 +285,10 @@ fn change<H: Host>(
         ));
     }
     let same = match (before, after) {
-        (Some((b, _)), Some(a)) => a.state_at(now) == State::Active && watched(b) == watched(a),
+        (Some((b, _)), Some(a)) => {
+            let on = |r: &Rule| r.state_at(now) == State::Active;
+            on(a) && on(b) && watched(b) == watched(a)
+        }
         _ => false,
     };
     if !same {

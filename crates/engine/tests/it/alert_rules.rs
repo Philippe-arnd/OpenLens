@@ -9,8 +9,9 @@ use openlens_engine::commands::rules::{
 };
 use openlens_engine::commands::{Caller, Command, Error, Host};
 use openlens_engine::rules::pass::{self, Outcome};
-use openlens_engine::rules::{MAX_RULES, State};
+use openlens_engine::rules::{Condition, MAX_RULES, Rule, State};
 use openlens_meta::Project;
+use openlens_meta::alert_rules::NewChange;
 use serde_json::json;
 
 use super::*;
@@ -175,6 +176,39 @@ async fn a_paused_rule_sends_nothing_and_resumes_at_the_end() {
     assert!(view(&h, &p, "silence").await.check.is_none());
     tick(&h, &p, now + Duration::minutes(62)).await;
     assert_eq!(h.sent().len(), 1);
+}
+
+/// A pause that is over is still stored: making the rule urgent then does
+/// not close its incident, which would be announced again.
+#[tokio::test]
+async fn a_change_after_a_pause_keeps_the_incident_open() {
+    let (h, p) = TestHost::new();
+    let now = Utc::now();
+    let paused = Rule {
+        state: State::Paused,
+        condition: Condition::Nothing,
+        paused_until: Some((now - Duration::minutes(5)).timestamp()),
+        ..Rule::default()
+    };
+    let json = serde_json::to_string(&paused).unwrap();
+    let new = NewChange {
+        at: now.timestamp() - 3600,
+        author: "agent",
+        action: "pause",
+        reason: "migration",
+        before: None,
+        after: Some(&json),
+    };
+    assert!(h.meta().change_alert_rule(&p.id, "silence", &new).unwrap());
+    tick(&h, &p, now).await;
+    assert_eq!(h.sent().len(), 1);
+    set(&h, &p, "silence", json!({"urgent": true}))
+        .await
+        .unwrap();
+    let open = h.meta().open_incident(&p.id, "rule:silence").unwrap();
+    assert!(open.is_some());
+    tick(&h, &p, now + Duration::minutes(5)).await;
+    assert_eq!(h.sent().len(), 1, "{:?}", h.sent());
 }
 
 #[tokio::test]
@@ -562,4 +596,62 @@ async fn a_null_state_never_turns_a_rule_into_a_draft() {
     let kept = view(&h, &p, "silence").await.rule;
     assert_eq!((kept.state, kept.window_minutes), (State::Active, 60));
     assert!(set(&h, &p, "new", every_field).await.is_err());
+}
+
+/// The requests of `n` routes `/<name>-<i>`, `mins` minutes before `now`.
+fn routes_at(
+    name: &str,
+    n: usize,
+    (status, count): (i64, i64),
+    now: DateTime<Utc>,
+    mins: i64,
+) -> Vec<Event> {
+    (0..n)
+        .map(|i| {
+            let mut buckets = vec![0; openlens_engine::routes::BUCKETS];
+            buckets[3] = count;
+            let props = json!({"http.request.method": "GET", "http.route": format!("/{name}-{i}"),
+                "http.response.status_code": status, "count": count, "sum": 1.0, "min": 0.03,
+                "max": 0.05, "bucket_counts": buckets});
+            let t = now - Duration::minutes(mins);
+            let mut e = ev(i, "$request_stats", "$server", t, &props.to_string());
+            e.uuid = format!("{name}-{i}-{mins}");
+            e.session_id = None;
+            e
+        })
+        .collect()
+}
+
+/// A rule on any route sees the worst one, even when it has the fewest
+/// requests and all the windows together are too much for one read. When
+/// its own window is too much, it is not read.
+#[tokio::test]
+async fn a_cut_read_of_the_routes_never_misses_the_worst_one_in_silence() {
+    let (mut h, p) = TestHost::new();
+    h.limit_rows(8);
+    let now = Utc::now();
+    let mut evs = Vec::new();
+    for mins in [20, 50] {
+        evs.extend(routes_at("good", 5, (200, 100), now, mins));
+        evs.extend(routes_at("bad", 1, (500, 1), now, mins));
+    }
+    store(&h, &evs);
+    for (key, window) in [("hour", 60), ("half", 30)] {
+        let rule = json!({"measure": "route_5xx", "value": 50, "window_minutes": window});
+        set(&h, &p, key, rule).await.unwrap();
+    }
+    tick(&h, &p, now).await;
+    for key in ["hour", "half"] {
+        let c = view(&h, &p, key).await.check.unwrap();
+        assert_eq!(
+            (c.outcome, c.value),
+            (Outcome::Firing, Some(100.0)),
+            "{key}"
+        );
+    }
+    store(&h, &routes_at("more", 6, (200, 100), now, 20));
+    tick(&h, &p, now + Duration::minutes(1)).await;
+    let c = view(&h, &p, "hour").await.check.unwrap();
+    assert_eq!(c.outcome, Outcome::NotRead);
+    assert!(c.text.contains("too many routes"), "{}", c.text);
 }

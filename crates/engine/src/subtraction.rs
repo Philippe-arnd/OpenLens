@@ -32,6 +32,7 @@ use serde::Serialize;
 use crate::analysed::Noted;
 use crate::candidates::Candidate;
 use crate::commands::Host;
+use crate::deploys::Status;
 use crate::maphealth::{FeatureHealth, MapHealth};
 use crate::{Filters, Result, int, text};
 
@@ -76,6 +77,8 @@ pub struct Releases {
     pub matched: Vec<Vec<(String, i64)>>,
     /// Why the newest release not matched is not, when none is.
     pub unmatched: Option<String>,
+    /// The releases, or what one of them changed, could not be read.
+    pub unread: bool,
 }
 
 /// How to retire a feature as a measured change.
@@ -317,12 +320,15 @@ fn effort_of(f: &Feature, r: &Releases) -> Effort {
 
 /// Why no feature's effort is known, when none is.
 fn effort_unknown(r: &Releases, env: &str) -> Option<String> {
+    if r.unread {
+        return Some("the releases could not be read now: try again in a moment".to_owned());
+    }
     if !r.linked {
         return Some("no GitHub repository is linked, so the files each release changed are not read: an instance admin links the app's repository on the Tickets page".to_owned());
     }
     if r.deployed == 0 {
         return Some(format!(
-            "no release of `{env}` was recorded in {EFFORT_DAYS} days: record each deploy with `openlens-cli release` or the deploy hook"
+            "no release of `{env}` was recorded in {EFFORT_DAYS} days as deployed: record each deploy with `openlens-cli release` or the deploy hook"
         ));
     }
     if r.matched.is_empty() {
@@ -557,13 +563,21 @@ pub fn added(
 }
 
 /// The releases of `env` deployed in the last [`EFFORT_DAYS`] days, as
-/// matched to features (metadata only, no query).
+/// matched to features (metadata only, no query). One whose deploy failed
+/// or has only started is not out: the next one has its changes, and would
+/// count them again.
 fn releases<H: Host>(host: &H, project: &str, env: &str, now: DateTime<Utc>) -> Releases {
     let meta = host.meta();
     let since = now.timestamp() - EFFORT_DAYS * 86_400;
     let mut names: Vec<String> = Vec::new();
-    for d in meta.deploys(project, since).unwrap_or_default() {
-        if d.environment != env {
+    let Ok(deploys) = meta.deploys(project, since) else {
+        return Releases {
+            unread: true,
+            ..Releases::default()
+        };
+    };
+    for d in deploys {
+        if d.environment != env || Status::parse(&d.status) != Some(Status::Succeeded) {
             continue;
         }
         if let Some(r) = d.release.filter(|r| !names.contains(r)) {
@@ -591,7 +605,8 @@ fn releases<H: Host>(host: &H, project: &str, env: &str, now: DateTime<Utc>) -> 
                     "the map in force for them declares no `paths`: have the app's agents add them".to_owned()
                 });
             }
-            Ok(None) | Err(_) => {
+            Err(_) => out.unread = true,
+            Ok(None) => {
                 out.unmatched.get_or_insert_with(|| {
                     "their changed files are read from GitHub and matched every hour".to_owned()
                 });

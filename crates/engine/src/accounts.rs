@@ -231,6 +231,13 @@ pub struct Accounts {
     pub invitations: Option<crate::teams::Invitations>,
     /// More accounts than one read returns: the list is partial.
     pub truncated: bool,
+    /// Known accounts left out of everything here, because the read was cut
+    /// before them: what their people did is not known.
+    pub unread: usize,
+    /// How their people feel could not be read, or not for every account:
+    /// one without `mood` may have some.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mood_unread: bool,
     /// Why the list is empty, when it is.
     pub note: Option<String>,
 }
@@ -254,6 +261,27 @@ pub struct Activity {
     pub last: Option<String>,
 }
 
+/// The known users of an account per plan: `(account, plan, users)`.
+pub type Known = (String, Option<String>, i64);
+
+/// The `known` accounts whose `activity` is known, and how many are not:
+/// when the read was `cut`, an account that is not in it may be active, and
+/// must not pass for one that nobody uses.
+#[must_use]
+pub fn readable(
+    known: Vec<Known>,
+    activity: &BTreeMap<String, Activity>,
+    cut: bool,
+) -> (Vec<Known>, usize) {
+    if !cut {
+        return (known, 0);
+    }
+    let (kept, left): (Vec<Known>, Vec<Known>) =
+        known.into_iter().partition(|k| activity.contains_key(&k.0));
+    let left: std::collections::BTreeSet<String> = left.into_iter().map(|k| k.0).collect();
+    (kept, left.len())
+}
+
 /// An account's known users: the total, and how many per plan.
 type KnownUsers<'a> = (i64, Vec<(Option<&'a str>, i64)>);
 
@@ -262,7 +290,7 @@ type KnownUsers<'a> = (i64, Vec<(Option<&'a str>, i64)>);
 /// by [`Sort::Users`].
 #[must_use]
 pub fn assemble(
-    known: &[(String, Option<String>, i64)],
+    known: &[Known],
     activity: &BTreeMap<String, Activity>,
     today: NaiveDate,
 ) -> (Vec<AccountHealth>, SmallAccounts) {
@@ -375,7 +403,7 @@ pub async fn activity(
                FROM events WHERE {w} AND account IS NOT NULL AND account <> '' \
                AND {FOLLOWED} AND {INTERACTION} \
                GROUP BY account, distinct_id) u \
-         GROUP BY account"
+         GROUP BY account ORDER BY seen DESC, account"
     );
     let r = q.sql(project, &sql).await?;
     let map = r
