@@ -287,6 +287,15 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **Alert rules on failed requests**: the team's own network problems are no longer taken off the customers' count, so a rule fires when it should.
+- **Revenue goals**: a currency that brought nothing (a trial, an old cancelled subscription, a free order) no longer refuses the goal as "several currencies".
+- **Goals on `success:<feature>`**: the weekly trend counts users only, as the value does. On an app with anonymous visitors, the trend, the suggested target and the projection move.
+- **Lifecycle by plan**: a person who changed plan is in the group of their last plan, not of the last one by name.
+- **Experiments**: an arm counts what each person did from their first event with the variant, not over the whole 30 days (D-280). Value rate, error rate and sessions move.
+- **Map health counts every address**, not the 2,000 used most. On an app with more, the number of pages and clicks goes up and the share covered usually goes down; `partial` says which findings are measured on a part.
+- **Releases**: restarts a day are no longer shown as 0.0 before they are known.
+- **Feature page**: `$server` is no longer counted among the people an error hit.
+- **Subtraction review**: it says when the revenue could not be read (`revenue_unread`), instead of showing none.
 - **The S3 copy and the cold days keep every event, once**: a day that comes back from S3 has no old version of its files, files of any size are read back and sent, listings of more than 1,000 objects are read whole, and events that arrive while a day moves are kept.
   - A day that fails no longer stops the copy of the others, and a new destination gets every closed day again. When S3 does not list all of a day, reading it back fails and the day stays marked as on S3.
 - **Backups are whole or absent**: one that stops halfway is removed and never replaces an older one, a folder that cannot be read is an error, and archives take long file names and files over 8 GiB.
