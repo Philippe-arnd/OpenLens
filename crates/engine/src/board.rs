@@ -17,9 +17,7 @@
 use super::*;
 use crate::board_blocks::{Block, Blocks, only};
 use crate::board_unread::Unread;
-use crate::population::{
-    FOLLOWED, people_days, people_over, user_days, users_of_a_day, users_over,
-};
+use crate::population::{FOLLOWED, people_days, user_days, users_of_a_day, users_over};
 use crate::ranges::Range;
 use crate::unavailable::Table;
 
@@ -365,6 +363,7 @@ pub(crate) async fn board_of(
                 anonymous: (month.mean(daily.of_all(), everyone) - mau)
                     .max(i64::from(everyone > users)),
                 followed,
+                days: users,
             }
         } else {
             let once = async {
@@ -377,6 +376,7 @@ pub(crate) async fn board_of(
                 known,
                 anonymous,
                 followed: mau,
+                days: mau,
             }
         })
     };
@@ -491,7 +491,7 @@ pub(crate) async fn board_of(
         None => "SELECT CAST(NULL AS VARCHAR) AS event, 0 AS n, 0 AS users WHERE false".to_owned(),
         Some((_, event)) => format!(
             "SELECT event, sum(events) AS n, {} AS users FROM {} GROUP BY event",
-            users_over("first_ts", span(30)),
+            user_days("first_ts", ""),
             success_reads.rows_in(f, span(30), event)?
         ),
     };
@@ -502,7 +502,7 @@ pub(crate) async fn board_of(
             let users = |s: Span| -> Result<String> {
                 Ok(format!(
                     "SELECT {} AS n FROM {} WHERE {USER}",
-                    people_over("day", s),
+                    people_days("day"),
                     people.rows_in(f, s)?
                 ))
             };
@@ -607,6 +607,8 @@ pub(crate) async fn board_of(
     }
     b.sessions_7d = week?.map(|w| w.rows.first().map(sessions_of).unwrap_or_default());
     let agent_span = span(30);
+    // Whom the use of the features is a share of, before the average.
+    let mut active_days = month.days;
     if let Some(w) = win {
         let estimate = match &costed {
             Some((rolled, first)) => {
@@ -622,12 +624,13 @@ pub(crate) async fn board_of(
         window.estimate = estimate;
         if let Some((now_users, before_users, before_sessions)) = compared? {
             let n = |r: Option<&Map<String, Value>>| r.map_or(0, |r| int(r, "n"));
+            active_days = n(now_users.rows.first());
             window.current = Period {
-                users: n(now_users.rows.first()),
+                users: w.current.mean(daily, active_days),
                 sessions: b.sessions.clone(),
             };
             window.previous = Period {
-                users: n(before_users.rows.first()),
+                users: w.previous.mean(daily, n(before_users.rows.first())),
                 sessions: before_sessions
                     .rows
                     .first()
@@ -659,18 +662,26 @@ pub(crate) async fn board_of(
             })
         })
         .collect();
+    // The shares are made before the averages of anonymous users.
+    let part = |n: i64, of: i64| (of > 0).then(|| (n as f64 / of as f64).min(1.0));
+    let counted = |users: i64, user_days: i64| if daily.on() { user_days } else { users };
     b.features = features?
         .rows
         .iter()
-        .map(|r| FeatureUse {
-            key: text(r, "key").unwrap_or_default(),
-            name: None,
-            uses: int(r, "uses"),
-            users: int(r, "users"),
-            completed: 0,
-            completed_users: 0,
-            user_days: int(r, "user_days"),
-            declared: false,
+        .map(|r| {
+            let (users, user_days) = (int(r, "users"), int(r, "user_days"));
+            FeatureUse {
+                key: text(r, "key").unwrap_or_default(),
+                name: None,
+                uses: int(r, "uses"),
+                users,
+                completed: 0,
+                completed_users: 0,
+                user_days,
+                share: part(counted(users, user_days), active_days),
+                success_rate: None,
+                declared: false,
+            }
         })
         .collect();
     // The most used first, declared or not.
@@ -693,12 +704,17 @@ pub(crate) async fn board_of(
                         .sum()
                 })
             };
-            let (completed, completed_users) = (of("n"), of("users"));
+            let (completed, reached) = (of("n"), of("users"));
+            let completed_users = agent_span.mean(daily, reached);
             match b.features.iter_mut().find(|x| x.key == decl.key) {
                 Some(x) => {
                     x.name = Some(decl.name.clone());
                     x.completed = completed;
                     x.completed_users = completed_users;
+                    x.success_rate = decl
+                        .success
+                        .as_ref()
+                        .and_then(|_| part(reached, counted(x.users, x.user_days)));
                     x.declared = true;
                 }
                 None => b.features.push(FeatureUse {
@@ -709,6 +725,8 @@ pub(crate) async fn board_of(
                     completed,
                     completed_users,
                     user_days: 0,
+                    share: part(0, active_days),
+                    success_rate: None,
                     declared: true,
                 }),
             }
@@ -824,6 +842,9 @@ struct Month {
     /// Different people of the month: `mau` counts them, but for anonymous
     /// users.
     followed: i64,
+    /// `mau` before the average: with anonymous users, each person once a
+    /// day.
+    days: i64,
 }
 
 impl Month {

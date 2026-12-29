@@ -18,6 +18,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - What follows people from one day to another (retention, churn, lifecycle, rhythm, accounts, stickiness, revenue per user) counts the people measured in detail.
   - The pages, the API and the agent tools say so with the same words, in `population`: how many people share detailed usage, and their share of the users of a day.
   - A shared board or digest leaves out what comes from fewer than 3 such people, such as churn, accounts, roles and the mood check, and says why.
+  - Shares and rates are made from the days, before the averages are rounded to whole people, and the API gives them: `share` and `success_rate` for each feature of the board, `share` in a feature's health, `success_rate` per flag and per release of a feature.
+  - A ticket says it too, under its evidence: *2 users* there are those of an average day.
+  - It lasts while the last 16 weeks hold somebody signed in and anonymous (D-323). OpenLens looks every hour: an app that stops the mode, or an admin who erases the person of a trial, gets the totals back.
   - Nothing changes for an app without anonymous users.
 - **What OpenLens sees** (#1099, D-241): of the pages the server served, the share a browser reported, overall, per page and per day, with its range and its change. A blocked script no longer reads as a drop.
   - It is `capture_coverage` in `board`, `kpi_report` and `verify`, and a line under the board's tiles. It needs a server SDK; without one it is unknown and says why.

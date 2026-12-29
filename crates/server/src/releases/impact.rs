@@ -47,7 +47,14 @@ async fn read(
         return crate::apierr::json(StatusCode::BAD_REQUEST, BODY);
     };
     input.project = id;
-    answer(GetImpact::run(&state, &Caller::default(), input).await)
+    let got = GetImpact::run(&state, &Caller::default(), input).await;
+    let env = got.as_ref().ok().map(|i| i.environment.clone());
+    let mut r = answer(got);
+    if let Some(env) = env {
+        r.extensions_mut()
+            .insert(crate::population::Environment(env));
+    }
+    r
 }
 
 /// `PUT /api/projects/{id}/impact/{commit}` (bearer, write):

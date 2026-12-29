@@ -10,13 +10,13 @@
 //!   detail ([`FOLLOWED`]).
 //!
 //! What is read says so with [`Population`], in the same words on the pages,
-//! in the API and in the agent tools. A project that never received anybody
-//! anonymous keeps its queries and its numbers: each person counts once
-//! over the whole time, and there is no [`Population`].
+//! in the API and in the agent tools. A project that holds nobody anonymous
+//! ([`anonymous_left`]) keeps its queries and its numbers: each person counts
+//! once over the whole time, and there is no [`Population`].
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use openlens_event::daily_id;
 use openlens_query::{Daily, QueryEngine};
 use serde::Serialize;
@@ -259,7 +259,7 @@ fn percent(share: f64) -> String {
 }
 
 /// Whom the numbers of `project` stand for in `environment`; none for a
-/// project that never received anybody anonymous, which reads nothing. It
+/// project that holds nobody anonymous (D-323), which reads nothing. It
 /// reads the daily tables, and the events of the days still open; when it
 /// cannot, the words come without the numbers.
 pub async fn of(q: &QueryEngine, project: &str, environment: &str) -> Option<Population> {
@@ -276,6 +276,36 @@ pub async fn of(q: &QueryEngine, project: &str, environment: &str) -> Option<Pop
         read.await
     };
     Some(got.unwrap_or_else(|_| Population::new(None, 0, 0)))
+}
+
+/// The days over which OpenLens counts people by itself, at most: the 16
+/// weeks of a goal's trend. Only a date range that somebody asks for is
+/// longer. The cold tier leaves these days on the disk.
+pub const COUNTED_DAYS: i64 = 112;
+
+/// The first of the last [`COUNTED_DAYS`] days.
+#[must_use]
+pub fn first_counted(now: DateTime<Utc>) -> NaiveDate {
+    (now - chrono::Duration::days(COUNTED_DAYS)).date_naive()
+}
+
+/// Is there an event of somebody signed in and anonymous in the last
+/// [`COUNTED_DAYS`] days of `project`, robots left out (D-323)? It reads
+/// until it finds one. The bounds of the id leave out the files, and the
+/// parts of files, that can hold none.
+///
+/// # Errors
+/// A failed query, or a file that cannot be read.
+pub async fn anonymous_left(q: &QueryEngine, project: &str, now: DateTime<Utc>) -> Result<bool> {
+    let sql = format!(
+        "SELECT 1 AS n FROM raw_events WHERE date >= '{first}' \
+         AND distinct_id >= '{id}' AND distinct_id < '{id}g' \
+         AND {USER} AND NOT {FOLLOWED} AND environment <> '{robots}' LIMIT 1",
+        first = first_counted(now),
+        id = daily_id::USER,
+        robots = crate::environments::BOT_ENVIRONMENT,
+    );
+    Ok(!q.sql(project, &sql).await?.rows.is_empty())
 }
 
 /// For how long it is given again at least: every page and answer shows it.
