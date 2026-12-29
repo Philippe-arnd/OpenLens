@@ -171,6 +171,7 @@ fn long_numbers(b: &Board, revenue: bool) -> Vec<&'static str> {
         ("visitors", b.visitors.is_some()),
         ("active accounts", b.accounts.is_some()),
         ("revenue", revenue),
+        ("releases", !b.newest_releases.is_empty()),
     ]
     .into_iter()
     .filter_map(|(name, shown)| shown.then_some(name))

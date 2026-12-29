@@ -4,6 +4,8 @@
 //! release always wins and becomes the fingerprint's name for later events.
 //! Names are cached, so a known fingerprint costs no metadata read.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use chrono::{DateTime, Utc};
 use openlens_event::Event;
 use serde::Deserialize;
@@ -156,6 +158,30 @@ pub(crate) fn note_seen(state: &AppState, events: &[Event]) {
             }
         }
         state.caches.release_seen.insert(ev.project.clone(), ());
+    }
+}
+
+/// The events of these `releases` (per project, a key of each) are now in
+/// the files. The board keeps the releases for up to an hour when they take
+/// long to read: one never seen has them read again with the next board
+/// (#1199, D-266).
+///
+/// Whoever has the public key can send new names all day. Nothing is read
+/// here, so the most they get is boards that each read the releases, as
+/// every board did before they were kept.
+pub(crate) fn note_landed(state: &AppState, releases: BTreeMap<String, BTreeSet<u64>>) {
+    let landed = &state.caches.releases_landed;
+    for (project, keys) in releases {
+        let mut new = false;
+        for key in keys {
+            if landed.get(&key).is_none() {
+                landed.insert(key, ());
+                new = true;
+            }
+        }
+        if new {
+            openlens_engine::new_release(&state.query, &project);
+        }
     }
 }
 

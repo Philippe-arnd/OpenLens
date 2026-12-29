@@ -3,7 +3,8 @@
 
 use std::time::Duration;
 
-use openlens_engine::{EngineError, Filters, Long, Window, board_reusing};
+use openlens_engine::releases::traffic;
+use openlens_engine::{EngineError, Filters, Long, Window, board_reusing, new_release};
 
 use super::dataset;
 
@@ -86,4 +87,31 @@ async fn a_board_shows_the_kept_users_of_the_month_beside_live_ones() {
     let (live, before) = users(None).await;
     assert_eq!((live.mau, live.known, live.wau), (3, 3, 3));
     assert!(!before);
+}
+
+/// D-266: when they take long to read, a board gives the releases as they
+/// were read last, until events come in for one that nobody had seen.
+#[tokio::test]
+async fn a_board_shows_the_kept_releases_until_a_new_one_comes() {
+    let (_dir, q) = dataset();
+    let q = q.keeping_long();
+    // An earlier board read them before the first of them came out.
+    let earlier = Long::of(&q, "p", &Filters::default(), None).await;
+    let none = async { slowly(traffic(&q, "p", "UTC", Some("elsewhere")).await?).await };
+    earlier.read_window("releases", none).await.unwrap();
+
+    let f = Filters {
+        window: Window::Rolling,
+        ..Filters::default()
+    };
+    let shown = async || {
+        let long = Long::of(&q, "p", &f, None).await;
+        let b = board_reusing(&q, "p", &f, None, None, &long).await.unwrap();
+        (b.window.unwrap().releases, long.oldest().is_some())
+    };
+    let (kept, before) = shown().await;
+    assert!(kept.is_empty(), "{kept:?}");
+    assert!(before, "read before the board");
+    new_release(&q, "p");
+    assert_eq!(shown().await.0, ["v2", "v1"]);
 }

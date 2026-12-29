@@ -162,7 +162,8 @@ pub async fn board_reusing(
     // (D-161), or a date range or past release they ask for (D-060); a
     // board filtered on one release already reads that release, and keeps
     // the fixed windows, as every other caller.
-    let win = board_window::resolve(q, project, f, now).await?;
+    let states = long.releases(&f.environment, &f.tz);
+    let win = board_window::resolve_with(states, f, now).await?;
     // The comparison reaches twice the window back (more for a range in
     // the past).
     let back = win

@@ -524,6 +524,7 @@ fn flush(state: &AppState) -> Result<(), String> {
                 Ok(n) => {
                     state.metrics.flushed(n, started.elapsed().as_millis());
                     tracing::debug!(n, "flushed events to parquet");
+                    capture::releases::note_landed(state, pending.releases());
                     for project in pending.projects() {
                         state.boards.bump(&project);
                     }
@@ -670,7 +671,9 @@ pub fn flush_now(state: &AppState) -> Result<usize, String> {
     let mut w = state.writer.lock().map_err(|_| "writer lock poisoned")?;
     let projects = w.buffered_projects();
     let days = w.buffered_days();
+    let releases = w.buffered_releases();
     let n = w.flush().map_err(|e| e.to_string())?;
+    capture::releases::note_landed(state, releases);
     for project in projects {
         state.boards.bump(&project);
     }

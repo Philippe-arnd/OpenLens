@@ -205,6 +205,7 @@ fn a_board_dates_the_long_numbers_that_it_shows() {
     let mut b = full();
     let at = chrono::DateTime::parse_from_rfc3339("2026-12-28T13:05:00Z").unwrap();
     b.long_computed_at = Some(at.with_timezone(&chrono::Utc));
+    b.newest_releases.clear();
     assert!(!page(&b).contains("Numbers from"));
     b.users.known = 40;
     b.accounts = Some(openlens_engine::board_focus::AccountsTile::default());
@@ -217,7 +218,8 @@ fn a_board_dates_the_long_numbers_that_it_shows() {
     );
     // Without a window, its active users are those of the last 30 days.
     b.window = None;
-    assert!(page(&b).contains(" for active users, known users,"));
+    b.newest_releases = vec![marker("v2", "2026-12-28 09:00")];
+    assert!(page(&b).contains(" for active users, known users, active accounts, releases."));
 }
 
 #[test]

@@ -19,7 +19,7 @@
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 
 use super::*;
-use crate::releases::{Release, State};
+use crate::releases::{Release, State, Traffic};
 
 /// The default window, in days of 24 hours (D-161, as D-149).
 pub const DAYS: i64 = 7;
@@ -116,6 +116,17 @@ pub(crate) async fn resolve(
     f: &Filters,
     now: DateTime<Utc>,
 ) -> Result<Option<Resolved>> {
+    let states = crate::releases::traffic(q, project, &f.tz, Some(&f.environment));
+    resolve_with(states, f, now).await
+}
+
+/// [`resolve`] with the releases that `states` reads, asked for only by a
+/// window that needs them: a board gives those it keeps (D-266).
+pub(crate) async fn resolve_with(
+    states: impl Future<Output = Result<Traffic>>,
+    f: &Filters,
+    now: DateTime<Utc>,
+) -> Result<Option<Resolved>> {
     // A range is checked before any query runs.
     let range = match &f.window {
         Window::Fixed => return Ok(None),
@@ -125,7 +136,7 @@ pub(crate) async fn resolve(
     };
     // The release states (D-049): the picker, a past release's bounds and
     // the markers, all from this one read.
-    let rs = crate::releases::releases(q, project, &f.tz, Some(&f.environment), &[], &[]).await?;
+    let rs = states.await?.releases(&[], &[]);
     let mut r = match (range, &f.window) {
         (Some(r), _) => r,
         (None, Window::Since { release }) => {

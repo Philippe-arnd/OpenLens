@@ -205,7 +205,7 @@ pub use feature_signals::{FeatureRow, Signal};
 pub use flows::{Flow, FlowLink, FlowQuery, flows};
 pub use inforce::{History, MapAt};
 pub use insights::{CohortStats, FlagCohort, Funnel, FunnelStep, Journey, Readiness};
-pub use long::Long;
+pub use long::{Long, new_release};
 pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};
 pub use pages::{
@@ -748,8 +748,9 @@ pub struct Board {
     pub computed_at: Option<chrono::DateTime<Utc>>,
     /// When the oldest of its long numbers was counted (D-266), when that is
     /// over a minute ago and before the rest: `users.mau`, `users.known`,
-    /// `users.anonymous`, `visitors` and `accounts`, and the revenue shown
-    /// with it. None: they are as recent as the others.
+    /// `users.anonymous`, `visitors`, `accounts` and
+    /// `window.releases_in_window`, and the revenue shown with it. None:
+    /// they are as recent as the others.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub long_computed_at: Option<chrono::DateTime<Utc>>,
     /// Closed UTC days the board reads that it cannot count (#489, D-070):
