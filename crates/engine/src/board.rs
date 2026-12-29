@@ -17,6 +17,7 @@
 use super::*;
 use crate::board_unread::Unread;
 use crate::ranges::Range;
+use crate::unavailable::Table;
 
 /// What the filter bar of a page needs, without the board (#329): the
 /// environments, the roles (with the unmatched ones apart, as on the
@@ -199,13 +200,22 @@ pub async fn board_reusing(
         board_people::rolled_days_back(q, project, "session_feature_day", version, now, back),
         board_people::rolled_days_back(q, project, "success_day", version, now, back),
     )?;
+    // Completed tasks are success events when the map declares them;
+    // without a map, every feature use counts.
+    let tasks = board_sessions::success_features(map.map(|(m, _)| m), None)?;
     // A day with neither its events nor rollups made with the map in
     // force counts nobody: the board names it (#489, D-070).
+    let mut tables = vec![Table::sessions(&rolled_sessions)];
+    if tasks.is_some() {
+        tables.push(Table::session_features(&rolled_features));
+        tables.push(Table::successes(&rolled_successes));
+    }
     let unavailable = crate::unavailable::days(
         q,
         project,
         (now - Duration::days(back - 1)).date_naive(),
-        &[&rolled_people, &rolled_sessions, &rolled_successes],
+        &rolled_people,
+        &tables,
         now,
     )
     .await?;
@@ -229,9 +239,6 @@ pub async fn board_reusing(
     // A period block's span: its fixed days, or the board's window.
     let span = |days: i64| win.as_ref().map_or(Span::days(days), |w| w.current);
     let role = map.map_or_else(|| "role".to_owned(), |(m, _)| lookups(m).0);
-    // Completed tasks are success events when the map declares them;
-    // without a map, every feature use counts.
-    let tasks = board_sessions::success_features(map.map(|(m, _)| m), None)?;
     let task = tasks
         .as_ref()
         .map_or("feature IS NOT NULL", |(_, event)| event.as_str());

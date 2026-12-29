@@ -277,7 +277,7 @@ pub async fn read(
     // events are gone, whatever their rollups.
     let gone = if account.is_some() || (whole && ask.accounts) {
         let from = (now - chrono::Duration::days(back)).date_naive();
-        crate::unavailable::days(q, project, from, &[&[]], now).await?
+        crate::unavailable::days(q, project, from, &[], &[], now).await?
     } else {
         Vec::new()
     };
