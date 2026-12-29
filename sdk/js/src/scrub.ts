@@ -17,7 +17,7 @@
 import { pageAddress } from "./route";
 
 /** The part of an element this module reads (a DOM `Element` fits; a text
- * node has neither `closest` nor attributes). */
+ * node or a document has neither `closest` nor attributes). */
 export interface El {
   tagName: string;
   closest(selector: string): unknown;
@@ -25,6 +25,15 @@ export interface El {
   parentElement?: unknown;
   ownerSVGElement?: unknown;
   getRootNode?(): unknown;
+  ownerDocument?: unknown;
+}
+
+/** What is read of a document, or of a shadow root for `host`. */
+interface Root {
+  URL?: string;
+  baseURI?: string;
+  host?: El;
+  defaultView?: { frameElement?: El | null } | null;
 }
 
 type Attrs = Record<string, unknown>;
@@ -64,11 +73,16 @@ interface Data {
 /** What the app keeps out of the recordings. */
 export const BLOCKED = "[data-openlens-block],[data-openlens-ignore]";
 
-/** The element whose shadow root holds `n`, if any. */
-const host = (n: El | null | undefined) => (n?.getRootNode?.() as { host?: El } | undefined)?.host;
+/** The element whose shadow root or frame holds `n`, if any. The frame the
+ * recorded page itself is in belongs to another page. */
+function host(n: El | null | undefined): El | null | undefined {
+  const root = n?.getRootNode?.() as Root | undefined;
+  const view = root?.defaultView;
+  return root?.host ?? (view === (globalThis as unknown) ? undefined : view?.frameElement);
+}
 
 /** Is `el` in a part marked with `selector`? `closest` stops at the edge of
- * a shadow root: this goes on from the element that holds it. */
+ * a shadow root or of a frame: this goes on from the element that holds it. */
 function inside(el: El | null | undefined, selector: string): boolean {
   for (; el; el = host(el)) if (el.closest(selector)) return true;
   return false;
@@ -139,6 +153,7 @@ function attributes(a: Attrs, tag: string, svg: boolean, find: Find, cut: (v: st
   // An attribute of the element, which a change may not list.
   const of = (name: string) => String(a[name] ?? find()?.getAttribute(name) ?? "").toLowerCase();
   const gauge = /^(progress|meter|li)$/.test(tag);
+  const sheet = () => tag === "style" || (tag === "link" && /style|preload/.test(of("rel")));
   for (const name of Object.keys(a)) {
     const v = a[name];
     // Removed (null), a style's changes, or rrweb's own numbers.
@@ -161,9 +176,10 @@ function attributes(a: Attrs, tag: string, svg: boolean, find: Find, cut: (v: st
       a[name] = pageAddress(v);
     } else if (/^(xlink:)?href$/.test(name)) {
       // A stylesheet, or a part of a drawing (`#gradient`, an icon).
-      const draws = svg ? tag !== "a" : tag === "link" && /style|preload/.test(of("rel"));
-      a[name] = draws ? cut(v) : "#";
-    } else if (stays(name, tag, svg)) {
+      a[name] = (svg ? tag !== "a" : sheet()) ? cut(v) : "#";
+    } else if (stays(name, tag, svg) || (name === "title" && sheet()) || (tag === "meta" && name === "content" && of("name") === "color-scheme")) {
+      // The last two say which stylesheets apply together, and light or
+      // dark: not texts.
       a[name] = cut(v);
     } else if (TEXTS.has(name) || !WORD.test(v)) {
       a[name] = mask(v, find());
@@ -171,18 +187,19 @@ function attributes(a: Attrs, tag: string, svg: boolean, find: Find, cut: (v: st
   }
 }
 
-/** Takes the query string of the page at `href` out of the addresses rrweb
- * completed with it: `#gradient` becomes the page's address and `#gradient`,
- * and in a style `img.png` goes after the last `/`, even one of the query. */
+/** Puts back the addresses rrweb completed with that of the page at `href`,
+ * without its query string: `#gradient` becomes the page's address and
+ * `#gradient`, and in a style `img.png` goes after the last `/`, even one of
+ * the query. */
 function cutter(href: string): (v: string) => string {
   const page = href.split("#")[0] ?? "";
   const query = page.indexOf("?") + 1;
-  if (!query) return (v) => v;
-  const start = page.slice(0, query);
+  const start = query ? page.slice(0, query) : `${page}#`;
   const folder = page.slice(0, start.lastIndexOf("/") + 1);
   return (v) => {
     if (!v.includes(start)) return v;
     v = v.split(`${page}#`).join("#");
+    if (!query) return v;
     for (let i = page.lastIndexOf("/"); i >= query; i = page.lastIndexOf("/", i - 1)) v = v.split(page.slice(0, i + 1)).join(folder);
     return v.split(page).join("");
   };
@@ -193,8 +210,23 @@ function cutter(href: string): (v: string) => string {
 export function scrub(e: RecEvent, find: (id: number) => El | null | undefined, href: string): void {
   const d = e.data as Data | undefined;
   if (!d) return;
-  const cut = cutter(href);
+  // One per document: a frame has its own address, and an empty one that of
+  // the page around it as its base.
+  const cuts = new Map<unknown, (v: string) => string>();
+  const cutOf = (id: number | undefined) => {
+    const n = find(id ?? -1);
+    const doc = (n?.ownerDocument ?? n) as Root | null | undefined;
+    let cut = cuts.get(doc);
+    if (!cut) {
+      const all = [...new Set([href, doc?.URL ?? href, doc?.baseURI ?? href])].map(cutter);
+      cut = all.length > 1 ? (v) => all.reduce((s, f) => f(s), v) : all[0]!;
+      cuts.set(doc, cut);
+    }
+    return cut;
+  };
   const nodes = (root: SNode) => {
+    // The frames of a document are not in its tree: each is added apart.
+    const cut = cutOf(root.id);
     const todo = [root];
     for (let n = todo.pop(); n; n = todo.pop()) {
       const { id = -1, tagName } = n;
@@ -214,7 +246,7 @@ export function scrub(e: RecEvent, find: (id: number) => El | null | undefined, 
     // And it masks a text by the element around it: directly under a shadow
     // root there is none.
     const text = (v: unknown, id: number | undefined) =>
-      typeof v !== "string" ? v : find(id ?? -1)?.parentElement ? cut(v) : stars(v);
+      typeof v !== "string" ? v : find(id ?? -1)?.parentElement ? cutOf(id)(v) : stars(v);
     d.adds = d.adds?.filter((x) => recorded(x.node.id));
     d.attributes = d.attributes?.filter((x) => recorded(x.id));
     d.texts = d.texts?.filter((x) => recorded(x.id));
@@ -225,7 +257,7 @@ export function scrub(e: RecEvent, find: (id: number) => El | null | undefined, 
     for (const x of d.attributes ?? []) {
       const el = find(x.id);
       const tag = el?.tagName.toLowerCase() ?? "";
-      attributes(x.attributes, tag, tag === "svg" || !!el?.ownerSVGElement, () => el, cut);
+      attributes(x.attributes, tag, tag === "svg" || !!el?.ownerSVGElement, () => el, cutOf(x.id));
     }
     for (const x of d.texts ?? []) x.value = text(x.value, x.id);
   } else if (e.type === 3 && d.source === 5) {
