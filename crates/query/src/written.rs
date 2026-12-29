@@ -31,9 +31,8 @@ const READS: usize = 300;
 /// The most columns in one expression, once each column of an inner query is
 /// replaced by what it is made of.
 const COLUMNS: usize = 100_000;
-/// The most calls in one another that the parser reads a second time when it
-/// cannot make sense of them: twice the time for each.
-const RETRIED: usize = 10;
+/// The most calls with a syntax of their own in one another.
+const SPECIAL: usize = 10;
 
 type Seen = ControlFlow<&'static str>;
 
@@ -44,7 +43,7 @@ pub(crate) fn check(sql: &str) -> Result<(), QueryError> {
     let tokens = Tokenizer::new(&GenericDialect {}, sql).tokenize();
     let brackets = |all: Vec<Token>| all.iter().filter(|t| **t == Token::LBracket).count();
     if let Ok(all) = tokens {
-        if retried(&all) > RETRIED {
+        if special(&all) > SPECIAL {
             return refused(
                 "the query has too many calls such as CAST, FLOOR or EXTRACT in one another, or of INTERVAL without a quoted value (10 at most)",
             );
@@ -69,10 +68,9 @@ pub(crate) fn check(sql: &str) -> Result<(), QueryError> {
     Ok(())
 }
 
-/// How many times over the parser may read a part of the query: the calls it
-/// has a syntax of their own for, in one another, and each `INTERVAL` whose
-/// value is no text or number, as `INTERVAL '7 days'` has.
-fn retried(tokens: &[Token]) -> usize {
+/// The calls that the parser has a syntax of their own for, in one another, and
+/// each `INTERVAL` whose value is no text or number, as `INTERVAL '7 days'` has.
+fn special(tokens: &[Token]) -> usize {
     let mut tokens = tokens
         .iter()
         .filter(|t| !matches!(t, Token::Whitespace(_)))

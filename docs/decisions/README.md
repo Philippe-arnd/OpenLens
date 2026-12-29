@@ -307,3 +307,5 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-332](D-332.md) | 2026-12-29 | `verify`, `onboarding`, *Setup progress* and *Install* know an app that measures people anonymously by the events it sends, and ask it for no identity, role, linked visit, survey or mood check | accepted |
 | [D-365](D-365.md) | 2026-12-29 | An address in a recording or an error is kept down to its host and its path; after `#`, a recording keeps one short word; adds to D-298 | accepted |
 | [D-366](D-366.md) | 2026-12-29 | An SQL query is measured with its `WITH` parts and its inner columns put in place, before it is planned: 300 reads, 100,000 columns in one, 10 special calls in one another | accepted |
+| [D-367](D-367.md) | 2026-12-29 | An erased person leaves the lists of users and accounts and the rules of the flags; `(erased)` stands for them where an empty list would reach everyone | accepted |
+| [D-368](D-368.md) | 2026-12-29 | What is deleted from `meta.db` is overwritten (`secure_delete`), and an erasure empties its log | accepted |

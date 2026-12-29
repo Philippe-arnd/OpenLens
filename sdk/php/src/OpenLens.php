@@ -100,7 +100,7 @@ final class OpenLens
     public function __construct(string $host, string $key, #[\SensitiveParameter] array $options = [])
     {
         if ($host === '' || $key === '') {
-            $options = []; // a trace has the arguments as they are now
+            $options = [];
             throw new \InvalidArgumentException('OpenLens: host and key are required');
         }
         $this->host = rtrim($host, '/');
@@ -790,7 +790,7 @@ final class OpenLens
      * of the answer, their names in lowercase. An exception, whose text has
      * `$shown` or the path without its query, when there is no answer.
      * `$as` names the token to send ('token' or 'eraseToken') in place of the
-     * public key: a trace has the arguments of each call.
+     * public key.
      * @return array{int, string, array<string, string>}
      */
     private function exchange(string $method, #[\SensitiveParameter] string $path, ?string $body, ?string $as = null, ?float $timeout = null, ?string $shown = null): array
