@@ -30,6 +30,7 @@ mod board_cache;
 mod board_jobs;
 mod check_ins;
 mod decisions_inbox;
+mod digest_mail;
 mod environments;
 mod evidence;
 mod feature_health;

@@ -860,6 +860,23 @@ pub async fn alert_tick(state: &AppState, minute: u64) {
     alerts::tick(state, minute).await;
 }
 
+/// Send the weekly digest to `to` through the mail server at `url`, as the
+/// background job does at `now` (tests).
+#[doc(hidden)]
+pub async fn digest_for_tests(
+    state: &AppState,
+    url: &str,
+    to: &[String],
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    let mail = digest::Mail {
+        url: url.to_owned(),
+        to: to.to_vec(),
+        from: to.first().cloned().unwrap_or_default(),
+    };
+    Box::pin(digest::send_week(state, &mail, now)).await;
+}
+
 /// Run the start-up step of #1143 now (tests): whether it is done.
 #[doc(hidden)]
 pub async fn stop_judged_alerts(state: &AppState) -> bool {
