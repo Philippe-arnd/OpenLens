@@ -289,7 +289,7 @@ async fn an_import_and_a_recording_follow_a_withdrawal_too() {
 
 /// A flag's list of users keeps nobody who is erased, whatever the reason,
 /// nor the anonymous ids linked to them. An empty list is everyone, so the
-/// flag that loses its last user is switched off.
+/// flag that loses its last user is switched off, and is for nobody after.
 #[tokio::test]
 async fn a_flag_does_not_keep_someone_who_is_erased() {
     let h = harness();
@@ -324,11 +324,12 @@ async fn a_flag_does_not_keep_someone_who_is_erased() {
         assert_eq!(s, StatusCode::OK, "{v}");
     }
     let none = serde_json::json!([]);
+    let nobody = serde_json::json!(["(erased)"]);
     let after = [
         (true, serde_json::json!(["bo"])),
-        (true, none.clone()),
-        (false, none.clone()),
-        (false, none),
+        (true, none),
+        (false, nobody.clone()),
+        (false, nobody),
     ];
     assert_eq!(flags(), after);
     // The audit log says which flags, and never who.
@@ -340,6 +341,48 @@ async fn a_flag_does_not_keep_someone_who_is_erased() {
     let off = |key: &str| format!("{key}: nobody is left in its list, so it is off");
     let (theirs, withdrawn) = (off("theirs"), off("withdrawn"));
     assert_eq!(said, ["both", "both", theirs.as_str(), withdrawn.as_str()]);
+}
+
+/// Nor do the accounts and the rules of a flag, which is on for nobody more
+/// than before.
+#[tokio::test]
+async fn a_flag_that_names_someone_erased_elsewhere_reaches_no_one_else() {
+    let h = harness();
+    let token = erase_token(&h).await;
+    let meta = &h.state.meta;
+    let flag = serde_json::json!({
+        "key": "beta", "enabled": true, "rollout": 100, "accounts": ["ana", "acme"],
+        "rules": [
+            { "property": "customer", "op": "in", "values": ["Ana"] },
+            { "property": "team", "op": "not_in", "values": ["ana", "red"] },
+            { "property": "plan", "op": "in", "values": ["ana"] },
+        ],
+    });
+    meta.save_flag("default", "beta", &flag.to_string())
+        .unwrap();
+    let path = "/api/projects/default/people/ana/forget";
+    let (s, v) = api_as(&h, "DELETE", path, &token, "").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let stored = meta.flags("default").unwrap().remove(0);
+    let flag: openlens_flags::Flag = serde_json::from_str(&stored).unwrap();
+    assert_eq!(flag.validate(), Ok(()), "it can still be changed");
+    assert_eq!(
+        (flag.enabled, &flag.accounts[..]),
+        (true, &["acme".to_owned()][..])
+    );
+    let values: Vec<&[String]> = flag.rules.iter().map(|r| &r.values[..]).collect();
+    // A plan is not a person, whatever its name.
+    assert_eq!(values, [&["(erased)"][..], &["red", "(erased)"], &["ana"]]);
+    let on = |customer: &str| {
+        let properties = [("customer", customer), ("team", "blue"), ("plan", "ana")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()));
+        flag.is_on(&openlens_flags::Subject {
+            distinct_id: "bo",
+            properties: &properties,
+            ..Default::default()
+        })
+    };
+    assert!(!on("bo") && !on(""));
 }
 
 /// What the team wrote on a recording goes with it.
