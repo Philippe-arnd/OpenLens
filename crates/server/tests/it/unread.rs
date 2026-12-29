@@ -231,6 +231,8 @@ async fn answers_that_cannot_be_read_do_not_look_like_no_answer() {
     let page = html(&h).await;
     assert!(page.contains("The answers could not be read now") && page.contains("Useful?"));
     assert!(!page.contains("0 answers"), "{page}");
+    // In the words of the board, not those of the error.
+    assert!(page.contains("more memory than the server gives a query"));
     let r = get(&h, "/api/projects/default/surveys", None, true).await;
     assert_eq!(r.status(), StatusCode::OK);
     let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();

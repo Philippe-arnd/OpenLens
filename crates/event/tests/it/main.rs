@@ -176,6 +176,8 @@ fn an_address_starts_at_its_host() {
             "https://app.test:8080/a?ref=x",
         ),
         (named("app.test"), "https://app.test"),
+        (named("app.test/a").replace("https:", ""), "//app.test/a"),
+        ("//app.test/\x40bob".to_owned(), "//app.test/\x40bob"),
         (
             "https://app.test/\x40bob".to_owned(),
             "https://app.test/\x40bob",

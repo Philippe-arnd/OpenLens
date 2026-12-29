@@ -148,10 +148,9 @@ pub(crate) fn forget_blocking(
     flushed?;
     conversations?;
     set_aside.map_err(|e| e.to_string())?;
-    match state.meta.empty_log() {
-        Ok(true) => {}
-        Ok(false) => tracing::warn!(project, "the log of meta.db is in use: not emptied"),
-        Err(err) => tracing::warn!(project, %err, "the log of meta.db was not emptied"),
+    // When it does not work now, the next minute tries again.
+    if let Err(err) = state.meta.empty_log() {
+        tracing::warn!(project, %err, "the log of meta.db was not emptied");
     }
     Ok((ids.len(), events, replays))
 }

@@ -89,7 +89,8 @@ async fn project(state: &AppState, id: &str) -> Option<openlens_meta::Project> {
         .ok()?
 }
 
-/// The answers of every survey, or why they cannot be read.
+/// The answers of every survey, or why they cannot be read, in words for
+/// anyone who may open the page: the error itself is for the server's log.
 pub(crate) async fn results(
     state: &AppState,
     project: &str,
@@ -103,7 +104,10 @@ pub(crate) async fn results(
         &openlens_engine::Filters::default(),
     )
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|err| {
+        tracing::warn!(project, %err, "the answers of the surveys could not be read");
+        openlens_engine::UnreadReason::of(&err).words().to_owned()
+    })
 }
 
 async fn admin_list(

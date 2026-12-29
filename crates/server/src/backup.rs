@@ -103,27 +103,34 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     Ok(out)
 }
 
+/// Refuse `what`, which takes `need` bytes, when the volume of `dest` has no
+/// room for it. One that does not say its free space (`None`) is tried.
+pub fn room(what: &str, need: u64, dest: &Path, space: Option<(u64, u64)>) -> Result<(), String> {
+    use openlens_engine::capacity::bytes_text;
+    match space {
+        Some((free, _)) if need > free => Err(format!(
+            "not enough disk space for {what}: it takes {}, and the volume of {} has {} left",
+            bytes_text(need),
+            dest.display(),
+            bytes_text(free),
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Refuse a copy of the data dir `src` that the volume of `dest` has no room
 /// for, before it is made: stopped halfway, it has filled the volume, which is
 /// often the one that takes the events. No other limit is set here, and a
 /// volume that does not say its free space (`None`) is tried.
 fn fits(src: &Path, dest: &Path, space: Option<(u64, u64)>) -> Result<(), String> {
-    use openlens_engine::capacity::bytes_text;
-    let Some((free, _)) = space else {
+    if space.is_none() {
         return Ok(());
-    };
+    }
     let size = |rel: &Path| fs::metadata(src.join(rel)).map_or(0, |m| m.len());
     let trees: u64 = files(src)?.iter().map(|rel| size(rel)).sum();
     let need = trees + size(Path::new("meta.db"));
-    if need <= free {
-        return Ok(());
-    }
-    Err(format!(
-        "not enough disk space for the copy: it takes {}, and the volume of {} has {} left. Free some space, or keep fewer copies there",
-        bytes_text(need),
-        dest.display(),
-        bytes_text(free),
-    ))
+    room("the copy", need, dest, space)
+        .map_err(|e| format!("{e}. Free some space, or keep fewer copies there"))
 }
 
 /// Copy the data dir `src` into `dest`. Returns the number of files copied.

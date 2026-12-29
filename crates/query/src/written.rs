@@ -28,8 +28,8 @@ const PARTS: usize = 100;
 /// The most tables and `UNION`s once each part named by `WITH` is put where it
 /// is read.
 const READS: usize = 300;
-/// The most columns in one expression, once each column of an inner query is
-/// replaced by what it is made of.
+/// The most columns, values and calls in one expression, once each column of an
+/// inner query is replaced by what it is made of.
 const COLUMNS: usize = 100_000;
 /// The most calls with a syntax of their own in one another.
 const SPECIAL: usize = 10;
@@ -155,6 +155,9 @@ struct Size {
     columns: HashMap<String, usize>,
     /// The same for one whose name is not known: at least this, for all.
     others: usize,
+    /// The same for its conditions and its order, which are no columns, with
+    /// those of the parts that it reads: they end up side by side.
+    conditions: usize,
 }
 
 impl Size {
@@ -188,7 +191,8 @@ impl Size {
         self.others = self.others.max(other.others);
     }
 
-    /// How many columns `part` of a query that reads these is made of.
+    /// How many columns, values and calls `part` of a query that reads these is
+    /// made of.
     fn made_of(&self, part: &impl Visit) -> usize {
         let mut n = 0_usize;
         let _ = visit_expressions(part, |e| {
@@ -197,7 +201,7 @@ impl Size {
                 Expr::CompoundIdentifier(path) => path.last(),
                 _ => None,
             };
-            n = n.saturating_add(name.map_or(0, |name| self.column(&named(name))));
+            n = n.saturating_add(name.map_or(1, |name| self.column(&named(name))));
             ControlFlow::<()>::Continue(())
         });
         n
@@ -207,6 +211,7 @@ impl Size {
     fn of(&self, query: &Query) -> Self {
         let mut out = Self {
             reads: self.reads.max(1),
+            conditions: self.conditions,
             ..Self::default()
         };
         let mut parts = vec![&*query.body];
@@ -242,6 +247,23 @@ impl Size {
                     _ => out.others = out.others.max(made_of),
                 }
             }
+            // These may use the names that this part gives, too.
+            let mut all = self.clone();
+            for (name, made_of) in &out.columns {
+                all.set(name.clone(), *made_of);
+            }
+            let conditions = [
+                self.made_of(&select.selection),
+                all.made_of(&select.group_by),
+                all.made_of(&select.having),
+                all.made_of(&select.qualify),
+                all.made_of(&query.order_by),
+            ];
+            let joins = select.from.iter().flat_map(|from| &from.joins);
+            out.conditions = joins
+                .map(|join| self.made_of(&join.join_operator))
+                .chain(conditions)
+                .fold(out.conditions, usize::saturating_add);
         }
         // The columns of a `UNION` have the names of its first part.
         if matches!(&*query.body, SetExpr::SetOperation { .. }) {
@@ -290,6 +312,7 @@ impl Depth {
         };
         let all = &mut query.size;
         all.reads = all.reads.saturating_add(size.reads);
+        all.conditions = all.conditions.saturating_add(size.conditions);
         all.add_columns(size);
         at_most(
             READS,
@@ -370,7 +393,7 @@ impl Visitor for Depth {
         let mut size = done.size.of(query);
         at_most(
             COLUMNS,
-            size.longest(),
+            size.longest().max(size.conditions),
             "the columns of the query are made of too many others, from one inner query to the next: use each one fewer times",
         )?;
         if let Some(outer) = self.queries.last_mut()

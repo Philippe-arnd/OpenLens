@@ -349,6 +349,15 @@ fn build_state(
         upgrade::Outcome::Fresh | upgrade::Outcome::Same => {}
     }
     let meta = openlens_meta::Meta::open(&data_dir.join("meta.db")).map_err(|e| e.to_string())?;
+    // After the copy, and before anything else uses the store. It is no
+    // reason not to start (D-370).
+    match upgrade::rewrite_store(&meta, &data_dir, openlens_server::disk_space) {
+        Ok(true) => tracing::info!("meta.db written again, without what was deleted from it"),
+        Ok(false) => {}
+        Err(err) => {
+            tracing::warn!(%err, "meta.db could not be written again without what was deleted from it; the next start tries again");
+        }
+    }
     // #844 (D-134): write tokens a viewer owns read only now; say so once.
     if let Ok(n @ 1..) = meta.viewer_write_tokens() {
         tracing::info!(

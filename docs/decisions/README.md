@@ -322,3 +322,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-367](D-367.md) | 2026-12-29 | An erased person leaves the lists of users and accounts and the rules of the flags; `(erased)` stands for them where an empty list would reach everyone | accepted |
 | [D-368](D-368.md) | 2026-12-29 | What is deleted from `meta.db` is overwritten (`secure_delete`), and an erasure empties its log | accepted |
 | [D-369](D-369.md) | 2026-12-29 | The limit of 5 people in Ask counts the people with a daily id as many as on an average day; amends D-292 | accepted |
+| [D-370](D-370.md) | 2026-12-29 | `meta.db` is written again once, at the first start of 0.21 after the copy, without what older versions deleted from it; a failure never stops the start | accepted |

@@ -497,7 +497,8 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
         }
     });
     // OpenLens's own footprint (#990): a start counted now, then the
-    // resident memory sampled every minute into today's row.
+    // resident memory sampled every minute into today's row. The same minute
+    // empties the log of `meta.db` when something in it must go (D-368).
     let st = state.clone();
     let mut t = every(Duration::ZERO, Duration::from_secs(60));
     tokio::spawn(async move {
@@ -506,7 +507,11 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
         loop {
             t.tick().await;
             let s = st.clone();
-            if let Err(err) = tokio::task::spawn_blocking(move || self_usage::sample(&s)).await {
+            let minute = move || {
+                cookieless::empty_log(&s.meta);
+                self_usage::sample(&s);
+            };
+            if let Err(err) = tokio::task::spawn_blocking(minute).await {
                 tracing::warn!(%err, "footprint sample crashed");
             }
         }

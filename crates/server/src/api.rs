@@ -604,6 +604,11 @@ async fn update_user(
         return err(StatusCode::BAD_REQUEST, "timezone must be an IANA name");
     }
     let meta = state.meta.clone();
+    let unlinked = if b.unlink_sign_in {
+        ", single sign-on unlinked"
+    } else {
+        ""
+    };
     let res = tokio::task::spawn_blocking(move || {
         let Some(u) = meta.user(&id)? else {
             return Ok(None);
@@ -636,7 +641,7 @@ async fn update_user(
                 &headers,
                 None,
                 "user.update",
-                &format!("{} (api)", u.email),
+                &format!("{} (api{unlinked})", u.email),
             );
             Json(json!({ "user": u })).into_response()
         }

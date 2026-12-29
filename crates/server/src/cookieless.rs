@@ -59,7 +59,8 @@ fn serving(stored: Option<&str>, today: &str) -> Option<String> {
     (day == today || next().as_deref() == Some(day)).then(|| salt.to_owned())
 }
 
-/// Today's salt, made once when the day changes (the old one is overwritten).
+/// Today's salt, made once when the day changes (the old one is overwritten,
+/// and [`empty_log`] takes it out of the log).
 pub(crate) fn salt(meta: &Meta, today: &str) -> String {
     const KEY: &str = "cookieless_salt";
     let stored = meta.setting(KEY).ok().flatten();
@@ -71,11 +72,33 @@ pub(crate) fn salt(meta: &Meta, today: &str) -> String {
         made = serving(stored, today).is_none();
         made.then(|| format!("{today}:{}", random_hex(16)))
     });
-    if made && let Err(err) = meta.empty_log() {
-        tracing::warn!(%err, "the log of meta.db was not emptied");
+    if made {
+        // Not here: a request does not wait for the reads under way.
+        meta.mark_log();
     }
     let stored = stored.ok().flatten();
     serving(stored.as_deref(), today).unwrap_or_else(|| random_hex(16))
+}
+
+/// Empty the log of `meta.db` when something in it must go: an old salt, or
+/// someone an erasure could not take out of it. Every minute, until it is
+/// done. Blocking.
+pub(crate) fn empty_log(meta: &Meta) {
+    if meta.log_to_empty().is_none() {
+        return;
+    }
+    let why = match meta.empty_log() {
+        Ok(true) => return,
+        Ok(false) => "a read uses it".to_owned(),
+        Err(err) => err.to_string(),
+    };
+    // One failure is a long read; five in a row are worth a line.
+    if let Some(tries) = meta.log_to_empty()
+        && tries > 0
+        && tries.is_multiple_of(5)
+    {
+        tracing::warn!(tries, why, "the log of meta.db is still not emptied");
+    }
 }
 
 /// The visitor id for this request today.
@@ -524,6 +547,12 @@ mod tests {
                 .contains(&s1),
             "yesterday's salt is gone"
         );
+        // The request only says that the log is to empty; the minute does it.
+        assert_eq!(m.log_to_empty(), Some(0));
+        super::empty_log(&m);
+        assert_eq!(m.log_to_empty(), None);
+        super::salt(&m, "2026-11-24");
+        assert_eq!(m.log_to_empty(), None, "the same salt");
         // A clock that was wrong and is set back starts again.
         assert_ne!(super::salt(&m, "2026-11-01"), s2);
     }
