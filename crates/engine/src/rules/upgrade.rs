@@ -243,7 +243,13 @@ fn project(meta: &Meta, p: &Project, now: i64) -> Result<usize, MetaError> {
         .and_then(|j| serde_json::from_str(&j).ok())
         .unwrap_or_default();
     let on = |name: &str| settings.get(name).and_then(Value::as_bool).unwrap_or(true);
-    let target = crate::slo::target(meta, &p.id, crate::maintenance::PRODUCTION).is_some();
+    let target = match crate::slo::read_target(meta, &p.id, crate::maintenance::PRODUCTION) {
+        Ok(t) => t.is_some(),
+        // The upgrade runs once: the alert that was on is not lost without
+        // a word. A draft watches nothing until somebody accepts it.
+        Err(MetaError::Invalid(_)) => true,
+        Err(e) => return Err(e),
+    };
     let mut made = 0;
     for f in former(on, target, !jobs.is_empty()) {
         let Ok(json) = serde_json::to_string(&f.rule) else {
