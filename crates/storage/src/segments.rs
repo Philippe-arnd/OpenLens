@@ -220,6 +220,15 @@ pub fn days_without_events(
     Ok(out)
 }
 
+/// The first UTC day `project` has events of, on this disk or on S3 only;
+/// none when nothing is stored. Only directories are listed.
+pub fn first_day(root: &Path, project: &str) -> Result<Option<chrono::NaiveDate>> {
+    let events = listed(&project_dir(root, project)?)?;
+    let tables = listed(&crate::rollup::rollups_dir(root, project)?)?;
+    let days = events.iter().chain(&tables);
+    Ok(days.filter_map(|dir| day_of(dir)).min())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,5 +283,7 @@ mod tests {
         file(cold_marker(root, "p", day(2)));
         let without = days_without_events(root, "p", day(1), day(3)).unwrap();
         assert_eq!(without, [day(1), day(2)]);
+        assert_eq!(first_day(root, "p").unwrap(), Some(day(1)));
+        assert_eq!(first_day(root, "nothing").unwrap(), None);
     }
 }

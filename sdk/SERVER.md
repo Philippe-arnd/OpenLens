@@ -277,7 +277,7 @@ Same rule in Go (leave `DistinctID` empty), Ruby (`distinct_id: nil`) and PHP (`
 
 ## Forget a person
 
-For an app that must erase what it knows about someone (D-300, D-320). It needs an API token of its own, with the `erase` scope and this one project (Settings → API tokens): it erases people of that project and can do nothing else. Keep it on the server. It is not the key, which is public, nor the `token` of the subscriptions.
+For an app that must erase what it knows about someone (D-300, D-320). It needs an API token of its own, with the `erase` scope and this one project (Settings → API tokens): it erases people of that project and can do nothing else. Keep it on the server. It is not the key, which is public, nor the `token` of the subscriptions. The OpenLens server must be 0.20 or later: an older one makes no such token, and the call fails.
 
 ```js
 const ol = new OpenLens({ host, key, eraseToken: process.env.OPENLENS_ERASE_TOKEN, project: "shop" });
