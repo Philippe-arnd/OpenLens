@@ -356,6 +356,156 @@ async fn aggregate_sql_hides_people_and_small_groups() {
     );
 }
 
+/// Aggregate-only SQL counts people and never tells them apart (D-292):
+/// what each refused form is told, and what still answers.
+#[tokio::test]
+async fn aggregate_sql_only_counts_the_keys_and_gives_numbers_or_times() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let mut rows = Vec::new();
+    for i in 0..7 {
+        let mut e = ev("c", "member", 0);
+        e.uuid = format!("c-{i}");
+        e.distinct_id = format!("person-{i}");
+        e.session_id = (i > 0).then(|| format!("s-{i}"));
+        e.feature = Some(if i < 6 { "export" } else { "rare" }.into());
+        rows.push(e);
+    }
+    w.append(&rows).unwrap();
+    w.flush().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let ask = async |sql: &str| q.sql_aggregate("c", "events", b"project key", sql).await;
+
+    let (counted, subquery, value, window) = (
+        "can only be counted",
+        "subqueries are not allowed",
+        "must give a number or a time",
+        "window functions",
+    );
+    for (why, refused) in [
+        // A key in a condition, on the rows or on the groups.
+        (counted, "SELECT count(*) FROM events WHERE user_key < '8'"),
+        (
+            counted,
+            "SELECT count(*) FROM events e WHERE e.session_key LIKE '0%'",
+        ),
+        (
+            counted,
+            "SELECT count(*) FROM events HAVING max(user_key) < '8'",
+        ),
+        // In the FILTER of a function, that of the count of people included.
+        (
+            counted,
+            "SELECT count(*) FILTER (WHERE session_key = '0') FROM events",
+        ),
+        (
+            counted,
+            "SELECT count(DISTINCT user_key) FILTER (WHERE user_key < '8') FROM events",
+        ),
+        // In its order.
+        (
+            counted,
+            "SELECT first_value(timestamp ORDER BY user_key) FROM events",
+        ),
+        (
+            counted,
+            "SELECT approx_percentile_cont(0.5) WITHIN GROUP (ORDER BY ascii(user_key)) FROM events",
+        ),
+        // In a distinct count of anything but the column.
+        (
+            counted,
+            "SELECT count(DISTINCT concat(user_key, path)) FROM events",
+        ),
+        (
+            counted,
+            "SELECT count(DISTINCT CASE WHEN role = 'member' THEN user_key END) FROM events",
+        ),
+        // In the groups, under a name or not.
+        (
+            counted,
+            "SELECT count(*) FROM events GROUP BY user_key < '8'",
+        ),
+        (
+            counted,
+            "SELECT substr(user_key, 1, 1) AS k, count(*) FROM events GROUP BY k",
+        ),
+        (
+            counted,
+            "SELECT count(*) FROM events GROUP BY ROLLUP (substr(user_key, 1, 1))",
+        ),
+        // Renamed first.
+        (
+            "no sub-query is allowed under FROM",
+            "SELECT count(DISTINCT k) FROM (SELECT user_key AS k FROM events) t",
+        ),
+        // A subquery, wherever an expression goes.
+        (
+            subquery,
+            "SELECT count(*) FROM events WHERE EXISTS (SELECT 1 FROM events)",
+        ),
+        (
+            subquery,
+            "SELECT count(*) FROM events WHERE path = ANY (SELECT path FROM events)",
+        ),
+        (
+            subquery,
+            "SELECT count(*) FILTER (WHERE path IN (SELECT path FROM events)) FROM events",
+        ),
+        (
+            subquery,
+            "SELECT count(*) FROM events GROUP BY path IN (SELECT path FROM events)",
+        ),
+        (
+            subquery,
+            "SELECT count(*) FROM events HAVING count(*) > (SELECT count(*) FROM events)",
+        ),
+        // The values of single events.
+        (value, "SELECT array_agg(path) FROM events"),
+        (value, "SELECT array_agg(timestamp) FROM events"),
+        (value, "SELECT string_agg(path, ',') FROM events"),
+        (value, "SELECT min(path) FROM events"),
+        (value, "SELECT first_value(path) FROM events"),
+        (
+            window,
+            "SELECT feature, sum(count(*)) OVER () FROM events GROUP BY feature",
+        ),
+    ] {
+        let said = ask(refused).await.map(|r| r.rows).unwrap_err().to_string();
+        assert!(said.contains(why), "{refused}: {said}");
+    }
+
+    // One row of one number.
+    let number = async |sql: &str| {
+        let rows = ask(sql).await.unwrap_or_else(|e| panic!("{sql}: {e}")).rows;
+        rows.first().map(|r| r["n"].clone())
+    };
+    // The people a FILTER keeps are a group as well: too few of them are left
+    // out, and nobody is a number like another.
+    let of = |feature: &str, what: &str| {
+        format!("SELECT {what} FILTER (WHERE feature = '{feature}') AS n FROM events")
+    };
+    for what in ["count(*)", "count(DISTINCT user_key)"] {
+        assert_eq!(number(&of("export", what)).await, Some(6.into()), "{what}");
+        assert_eq!(number(&of("rare", what)).await, None, "{what}");
+        assert_eq!(number(&of("none", what)).await, Some(0.into()), "{what}");
+    }
+    // What the tool's description says to write.
+    let day = Utc::now() - Duration::days(1);
+    let documented = format!(
+        "SELECT feature, count(DISTINCT user_key) AS n, count(DISTINCT session_key) AS sessions, \
+         avg(length(path)) AS path_len FROM events WHERE date >= '{}' \
+         GROUP BY feature HAVING count(DISTINCT user_key) > 5 ORDER BY n DESC LIMIT 20",
+        day.format("%Y-%m-%d")
+    );
+    assert_eq!(number(&documented).await, Some(6.into()));
+    let with_a_session = "SELECT count(*) AS n FROM events WHERE session_key IS NOT NULL";
+    assert_eq!(number(with_a_session).await, Some(6.into()));
+    for time in ["min(timestamp)", "max(date)"] {
+        let said = number(&format!("SELECT {time} AS n FROM events")).await;
+        assert!(said.is_some_and(|n| n.is_string()), "{time}");
+    }
+}
+
 /// Rollups (#322) answer like the raw events in any time zone, people
 /// merged with their anonymous visits included, and go away when someone
 /// is erased.

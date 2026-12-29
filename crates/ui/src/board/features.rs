@@ -87,19 +87,13 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
         .take(TOP)
         .map(|x| (x, b.feature_signals(x)))
         .collect();
-    // The declared features nobody used: named under the list, with the
-    // engine's words for it.
-    let unused: Vec<&FeatureUse> = b
+    // The declared features nobody used, where the map does not expect it:
+    // named under the list, with the engine's words for it.
+    let unused: Vec<(&FeatureUse, &str)> = b
         .features
         .iter()
-        .filter(|x| x.declared && x.uses == 0)
+        .filter_map(|x| Some((x, b.not_used(x)?)))
         .collect();
-    let unused_label = unused.first().and_then(|x| {
-        b.feature_signals(x)
-            .into_iter()
-            .find(|s| s.label.starts_with("Not used"))
-            .map(|s| s.label)
-    });
     let curve_of = |key: &str| {
         b.curves
             .as_ref()
@@ -155,10 +149,10 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
                             "Of the " (compact(active)) " users active " (super::period(b, "in the last 30 days")) "."
                         }
                     }
-                    @if let Some(label) = &unused_label {
+                    @if let Some((_, label)) = unused.first() {
                         p.muted.small.pad {
                             (label) ": "
-                            @for (i, x) in unused.iter().enumerate() {
+                            @for (i, (x, _)) in unused.iter().enumerate() {
                                 @if i > 0 { ", " }
                                 (feature_link(pid, &x.key, x.name.as_deref().unwrap_or(&x.key), x.declared, f))
                             }

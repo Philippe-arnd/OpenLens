@@ -20,6 +20,7 @@ use openlens_query::QueryEngine;
 
 use crate::keylist::{among, recoded};
 use crate::relations::{Counts, MAX_PAIRS, MAX_PER_SESSION, Pair, Relation};
+use crate::unavailable::Table;
 use crate::whole::MAX_KEYS;
 use crate::{Filters, Result, USER, USERS, board_people, int, lit, lookups, source, text};
 
@@ -61,7 +62,8 @@ impl MapDays {
     /// events left, and no rollups made with the map in force (#489, D-070).
     pub(crate) async fn unavailable(&self, q: &QueryEngine, project: &str) -> Result<Vec<String>> {
         let from = (self.now - Duration::days(59)).date_naive();
-        crate::unavailable::days(q, project, from, &[&self.person, &self.sessions], self.now).await
+        let others = [Table::session_features(&self.sessions)];
+        crate::unavailable::days(q, project, from, &self.person, &others, self.now).await
     }
 
     /// A table of people rows over the last 60 days: `distinct_id`, `role`

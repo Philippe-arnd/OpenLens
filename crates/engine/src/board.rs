@@ -17,6 +17,27 @@
 use super::*;
 use crate::board_unread::Unread;
 use crate::ranges::Range;
+use crate::unavailable::Table;
+
+/// Features read at most: every one a map can declare, and as many others.
+/// A guard on memory, not what a page shows: each reader cuts the list to
+/// its own length.
+const FEATURES: usize = 2 * openlens_featuremap::MAX_FEATURES;
+
+/// Role values read at most: every role a map can declare, and three times
+/// as many raw values that match none. A guard, as [`FEATURES`].
+const ROLES: usize = 4 * openlens_featuremap::MAX_ROLES;
+
+/// The users of each role of `rows` (what follows `FROM`), the most first.
+/// The raw values that match no role (`unmatched:…`) come after the roles,
+/// so no number of them pushes one out.
+pub(crate) fn roles_sql(rows: &str) -> String {
+    format!(
+        "SELECT role, {USERS} AS users, \
+         CASE WHEN role LIKE 'unmatched:%' THEN 1 ELSE 0 END AS gap FROM {rows} \
+         GROUP BY role ORDER BY gap, users DESC LIMIT {ROLES}"
+    )
+}
 
 /// What the filter bar of a page needs, without the board (#329): the
 /// environments, the roles (with the unmatched ones apart, as on the
@@ -52,10 +73,7 @@ pub async fn filter_options(
             " UNION ALL SELECT person AS distinct_id, {role} AS role FROM person_day WHERE {w}"
         ));
     }
-    let roles_sql = format!(
-        "SELECT role, {USERS} AS users FROM ({people}) AS people \
-         GROUP BY role ORDER BY users DESC LIMIT 12"
-    );
+    let roles_sql = roles_sql(&format!("({people}) AS people"));
     let (roles, releases, stored) = futures::join!(
         q.sql(project, &roles_sql),
         newest_releases(q, project, f, &src, &role, &rolled, board_window::NEWEST),
@@ -199,13 +217,22 @@ pub async fn board_reusing(
         board_people::rolled_days_back(q, project, "session_feature_day", version, now, back),
         board_people::rolled_days_back(q, project, "success_day", version, now, back),
     )?;
+    // Completed tasks are success events when the map declares them;
+    // without a map, every feature use counts.
+    let tasks = board_sessions::success_features(map.map(|(m, _)| m), None)?;
     // A day with neither its events nor rollups made with the map in
     // force counts nobody: the board names it (#489, D-070).
+    let mut tables = vec![Table::sessions(&rolled_sessions)];
+    if tasks.is_some() {
+        tables.push(Table::session_features(&rolled_features));
+        tables.push(Table::successes(&rolled_successes));
+    }
     let unavailable = crate::unavailable::days(
         q,
         project,
         (now - Duration::days(back - 1)).date_naive(),
-        &[&rolled_people, &rolled_sessions, &rolled_successes],
+        &rolled_people,
+        &tables,
         now,
     )
     .await?;
@@ -229,9 +256,6 @@ pub async fn board_reusing(
     // A period block's span: its fixed days, or the board's window.
     let span = |days: i64| win.as_ref().map_or(Span::days(days), |w| w.current);
     let role = map.map_or_else(|| "role".to_owned(), |(m, _)| lookups(m).0);
-    // Completed tasks are success events when the map declares them;
-    // without a map, every feature use counts.
-    let tasks = board_sessions::success_features(map.map(|(m, _)| m), None)?;
     let task = tasks
         .as_ref()
         .map_or("feature IS NOT NULL", |(_, event)| event.as_str());
@@ -323,23 +347,28 @@ pub async fn board_reusing(
     // success events count actions, on all traffic (#1165, D-192). Each
     // person is put on one row per feature, then counted: the people and the
     // days that two `count(DISTINCT …)` hold for a feature have to fit in
-    // memory, and those of a large app did not (D-267).
+    // memory, and those of a large app did not (D-267). The declared ones
+    // come first, so no number of others pushes one out: without its row, a
+    // feature in use would be said to be unused.
+    let declared = keylist::among(
+        "feature",
+        map.iter()
+            .flat_map(|(m, _)| m.features.iter().map(|x| x.key.as_str())),
+    )?;
     let features_sql = format!(
         "SELECT feature AS key, sum(uses) AS uses, \
          sum(CASE WHEN {USER} THEN 1 ELSE 0 END) AS users, \
-         sum(CASE WHEN {USER} THEN days ELSE 0 END) AS user_days FROM \
+         sum(CASE WHEN {USER} THEN days ELSE 0 END) AS user_days, \
+         CASE WHEN {declared} THEN 1 ELSE 0 END AS declared FROM \
          (SELECT feature, distinct_id, sum(uses) AS uses, count(*) AS days FROM \
           (SELECT feature, distinct_id, day, sum(events) AS uses FROM {p_features} \
            WHERE feature IS NOT NULL GROUP BY feature, distinct_id, day) AS d \
           GROUP BY feature, distinct_id) AS p \
-         GROUP BY feature ORDER BY users DESC, uses DESC LIMIT 12"
+         GROUP BY feature ORDER BY declared DESC, users DESC, uses DESC LIMIT {FEATURES}"
     );
     // A role only visitors carry keeps its row, with no user: the filter
     // bar offers it.
-    let roles_sql = format!(
-        "SELECT role, {USERS} AS users FROM {p_roles} \
-         GROUP BY role ORDER BY users DESC LIMIT 12"
-    );
+    let roles_sql = roles_sql(&p_roles);
     // The latest releases, by name: the ones the window read, else a read of
     // their own.
     let newest = async {
@@ -588,6 +617,12 @@ pub async fn board_reusing(
             declared: false,
         })
         .collect();
+    // The most used first, declared or not.
+    b.features.sort_by(|x, y| {
+        (y.users, y.uses)
+            .cmp(&(x.users, x.uses))
+            .then_with(|| x.key.cmp(&y.key))
+    });
     let success_rows = success?.rows;
     if let Some((m, version)) = map {
         b.map_version = Some(version);

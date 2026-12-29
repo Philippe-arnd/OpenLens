@@ -633,7 +633,8 @@ pub struct Board {
     pub curves: Option<Curves>,
     /// Web Vitals at p75, last 7 days.
     pub vitals: Vec<Vital>,
-    /// Most used features, last 30 days.
+    /// The features used in the last 30 days, the most used first, then the
+    /// declared ones nobody used.
     pub features: Vec<FeatureUse>,
     /// Users per role, last 30 days.
     pub roles: Vec<RoleUsers>,

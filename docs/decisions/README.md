@@ -7,6 +7,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 ## Adding a decision
 
 1. Take the next free number: one more than the highest in the index (today D-291). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-292). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -35,7 +36,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-018](D-018.md) | 2026-11-22 | Times follow the reader, the project's zone is the default | amended by [D-137](D-137.md) |
 | [D-019](D-019.md) | 2026-11-23 | An explicit cancel event, optional, in the feature map | amended by [D-275](D-275.md) |
 | [D-020](D-020.md) | 2026-11-23 | Ask runs server-side, without a script, and only proposes changes | accepted |
-| [D-021](D-021.md) | 2026-11-23 | Ask's SQL without person-level detail runs on an aggregate-only view | accepted |
+| [D-021](D-021.md) | 2026-11-23 | Ask's SQL without person-level detail runs on an aggregate-only view | amended by [D-292](D-292.md) |
 | [D-022](D-022.md) | 2026-11-24 | Ingestion limits follow the connection, and stop on a full disk | accepted |
 | [D-023](D-023.md) | 2026-11-24 | The board's snapshot cap stays at 4 M rows; larger apps wait for daily rollups | accepted |
 | [D-024](D-024.md) | 2026-11-24 | What a beta release promises | accepted |
@@ -268,3 +269,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-289](D-289.md) | 2026-12-29 | A recording masks the texts, the link addresses and the values held in attributes, and names its pages without their query string; the heatmap overlay draws over no other page | accepted |
 | [D-290](D-290.md) | 2026-12-29 | The server SDKs keep, up to a bound, the events that a server that is away did not take and send them again with the same ids; the caller never waits, one bad value costs its property, and mounted routers are named by their template; amends D-120 | accepted |
 | [D-291](D-291.md) | 2026-12-29 | Recipes taken from `main` follow `:latest`; the Nix package reads its version from the tag of its archive; no updater tries a failed image twice, and a rollback deletes nothing before its replacement is complete | accepted |
+| [D-292](D-292.md) | 2026-12-29 | Ask's aggregate-only SQL counts the keys and gives numbers or times: no key in any other expression, no text or list from a function, no subquery, and a `FILTER` that keeps 1 to 4 people leaves the row out; amends D-021 | accepted |

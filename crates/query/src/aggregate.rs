@@ -5,9 +5,10 @@
 //! person-level column: no ids, URLs, properties or account, and no
 //! `persons` or `person_aliases` table. People are counted through
 //! `user_key` (and sessions through `session_key`), a keyed hash that only
-//! lives for this project. The plan must end in an aggregate, has no
-//! window function, and every group of fewer than [`MIN_USERS`] people is
-//! dropped.
+//! lives for this project. The plan must end in an aggregate and has no
+//! window function and no subquery. Its aggregates are numbers or times,
+//! the keys are only counted, and every row about fewer than [`MIN_USERS`]
+//! people is dropped (D-292).
 
 use std::sync::Arc;
 
@@ -15,7 +16,8 @@ use arrow::array::{Array, ArrayRef, StringArray, StringBuilder};
 use arrow::datatypes::DataType;
 use datafusion::common::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
 use datafusion::error::DataFusionError;
-use datafusion::functions_aggregate::expr_fn::count_distinct;
+use datafusion::functions_aggregate::count::count_udaf;
+use datafusion::logical_expr::expr::AggregateFunction;
 use datafusion::logical_expr::expr_rewriter::normalize_col;
 use datafusion::logical_expr::{
     Aggregate, ColumnarValue, Expr, Filter, LogicalPlan, Projection, ScalarUDF, Volatility, col,
@@ -26,6 +28,13 @@ use sha2::Sha256;
 
 /// Groups with fewer distinct people than this are left out of the result.
 pub const MIN_USERS: i64 = 5;
+
+/// What a query that uses a key for anything else is told.
+const KEYS_ARE_COUNTED: &str = "`user_key` and `session_key` can only be counted: \
+     count(DISTINCT user_key), with conditions on the other columns in WHERE or FILTER";
+
+/// What a query with a subquery is told.
+const NO_SUBQUERY: &str = "subqueries are not allowed: aggregate directly over `events`";
 
 /// Name of the hashing function, only registered where the view is built.
 pub(crate) const PSEUDONYM_FN: &str = "openlens_pseudonym";
@@ -94,7 +103,10 @@ fn has_subquery(e: &Expr) -> bool {
     e.exists(|x| {
         Ok(matches!(
             x,
-            Expr::ScalarSubquery(_) | Expr::Exists(_) | Expr::InSubquery(_)
+            Expr::ScalarSubquery(_)
+                | Expr::Exists(_)
+                | Expr::InSubquery(_)
+                | Expr::SetComparison(_)
         ))
     })
     .unwrap_or(true)
@@ -102,6 +114,33 @@ fn has_subquery(e: &Expr) -> bool {
 
 fn is_pseudonym_column(e: &Expr) -> bool {
     matches!(e, Expr::Column(c) if c.name == "user_key" || c.name == "session_key")
+}
+
+/// Whether `e` reads `user_key` or `session_key`. Asking if there is one
+/// (`IS NULL`, `IS NOT NULL`) does not: it says nothing of who it is.
+fn reads_key(e: &Expr) -> bool {
+    let mut read = false;
+    let walked = e.apply(|x| {
+        Ok(match x {
+            Expr::IsNull(k) | Expr::IsNotNull(k) if is_pseudonym_column(k) => {
+                TreeNodeRecursion::Jump
+            }
+            x if is_pseudonym_column(x) => {
+                read = true;
+                TreeNodeRecursion::Stop
+            }
+            _ => TreeNodeRecursion::Continue,
+        })
+    });
+    walked.is_err() || read
+}
+
+/// `e` without the names given to it.
+fn unaliased(e: &Expr) -> &Expr {
+    match e {
+        Expr::Alias(a) => unaliased(&a.expr),
+        e => e,
+    }
 }
 
 /// Is `e` exactly `openlens_pseudonym(<source>)` aliased `alias`, the shape
@@ -134,7 +173,10 @@ fn check_input_shape(mut node: &LogicalPlan) -> Result<(), String> {
         match node {
             LogicalPlan::Filter(f) => {
                 if has_subquery(&f.predicate) {
-                    return Err("subqueries are only allowed below the aggregate".into());
+                    return Err(NO_SUBQUERY.into());
+                }
+                if reads_key(&f.predicate) {
+                    return Err(KEYS_ARE_COUNTED.into());
                 }
                 node = &f.input;
             }
@@ -166,35 +208,55 @@ fn check_input_shape(mut node: &LogicalPlan) -> Result<(), String> {
     }
 }
 
-/// NSEC-01: `array_agg`, `string_agg`, `min`, `max`, `first_value` and
-/// `last_value` on `user_key` or `session_key` would hand back the raw
-/// pseudonym of people in groups that are too small to show, or let a
-/// caller list pseudonyms to target one at a time in a later query. Only
-/// `count(DISTINCT …)`, which is how the threshold itself counts people,
-/// is allowed on these columns.
-fn check_pseudonym_functions(exprs: &[Expr]) -> Result<(), String> {
-    for e in exprs {
-        let mut offender = None;
-        e.apply(|x| {
-            if let Expr::AggregateFunction(af) = x {
-                let touches_pseudonym = af
-                    .params
-                    .args
-                    .iter()
-                    .any(|a| a.exists(|x| Ok(is_pseudonym_column(x))).unwrap_or(true));
-                if touches_pseudonym
-                    && !(af.func.name().eq_ignore_ascii_case("count") && af.params.distinct)
-                {
-                    offender = Some(af.func.name().to_owned());
-                    return Ok(TreeNodeRecursion::Stop);
-                }
-            }
-            Ok(TreeNodeRecursion::Continue)
-        })
-        .map_err(|e| e.to_string())?;
-        if let Some(name) = offender {
+/// What the aggregate itself may hold (NSEC-01, D-292), in every place where
+/// it takes an expression (its groups, and the arguments, the `FILTER` and
+/// the order of each function):
+/// - no subquery;
+/// - `user_key` and `session_key` only as `count(DISTINCT …)` of the bare
+///   column, which is how the threshold itself counts people, or as a group
+///   of their own, which holds one person and is dropped;
+/// - functions that give a number or a time. A text or a list would be the
+///   values of single events, which `GROUP BY` gives for enough people.
+fn check_aggregate(a: &Aggregate) -> Result<(), String> {
+    if a.group_expr.iter().chain(&a.aggr_expr).any(has_subquery) {
+        return Err(NO_SUBQUERY.into());
+    }
+    let mut groups = a.group_expr.iter().flat_map(|e| match e {
+        Expr::GroupingSet(sets) => sets.distinct_expr(),
+        e => vec![e],
+    });
+    if groups.any(|e| !is_pseudonym_column(unaliased(e)) && reads_key(e)) {
+        return Err(KEYS_ARE_COUNTED.into());
+    }
+    // The fields of the groups come first, then one per function.
+    let fields = a.schema.fields();
+    let functions = fields
+        .iter()
+        .skip(fields.len().saturating_sub(a.aggr_expr.len()));
+    for (e, field) in a.aggr_expr.iter().zip(functions) {
+        let Expr::AggregateFunction(f) = unaliased(e) else {
+            return Err("aggregate the rows (GROUP BY, count, sum, avg)".into());
+        };
+        let (name, p) = (f.func.name(), &f.params);
+        let counts_keys = name.eq_ignore_ascii_case("count")
+            && p.distinct
+            && matches!(p.args.as_slice(), [k] if is_pseudonym_column(k));
+        if (!counts_keys && p.args.iter().any(reads_key))
+            || p.filter.as_deref().is_some_and(reads_key)
+            || p.order_by.iter().any(|by| reads_key(&by.expr))
+        {
+            return Err(KEYS_ARE_COUNTED.into());
+        }
+        // `date` is a text, and the first and last days are times.
+        let a_day = matches!(name, "min" | "max")
+            && matches!(p.args.as_slice(), [Expr::Column(c)] if c.name == "date");
+        let kind = field.data_type();
+        let measures = kind.is_numeric()
+            || kind.is_temporal()
+            || matches!(kind, DataType::Boolean | DataType::Null);
+        if !measures && !a_day {
             return Err(format!(
-                "only count(DISTINCT …) is allowed on `user_key` or `session_key`, not {name}(…)"
+                "{name}(…) must give a number or a time here: put the column in GROUP BY to read its values"
             ));
         }
     }
@@ -221,7 +283,7 @@ pub(crate) fn guard(plan: LogicalPlan) -> Result<LogicalPlan, String> {
         match node {
             LogicalPlan::Aggregate(a) => {
                 check_input_shape(&a.input)?;
-                check_pseudonym_functions(&a.aggr_expr)?;
+                check_aggregate(a)?;
                 break;
             }
             LogicalPlan::Projection(_)
@@ -230,7 +292,7 @@ pub(crate) fn guard(plan: LogicalPlan) -> Result<LogicalPlan, String> {
             | LogicalPlan::Limit(_)
             | LogicalPlan::SubqueryAlias(_) => {
                 if node.expressions().iter().any(has_subquery) {
-                    return Err("subqueries are only allowed below the aggregate".into());
+                    return Err(NO_SUBQUERY.into());
                 }
                 let inputs = node.inputs();
                 let [input] = inputs.as_slice() else {
@@ -259,16 +321,46 @@ pub(crate) fn guard(plan: LogicalPlan) -> Result<LogicalPlan, String> {
     })
 }
 
-/// The same aggregate, without the groups of fewer than [`MIN_USERS`].
+/// The distinct `FILTER` conditions of the aggregate functions `exprs`.
+fn filters_of(exprs: &[Expr]) -> Vec<&Expr> {
+    let mut out: Vec<&Expr> = Vec::new();
+    for e in exprs {
+        if let Expr::AggregateFunction(f) = unaliased(e)
+            && let Some(filter) = f.params.filter.as_deref()
+            && !out.contains(&filter)
+        {
+            out.push(filter);
+        }
+    }
+    out
+}
+
+/// The same aggregate, without the rows about fewer than [`MIN_USERS`]
+/// people: those of the group, and those that each `FILTER` keeps in it,
+/// unless it keeps nobody.
 fn threshold(a: Aggregate) -> datafusion::error::Result<LogicalPlan> {
-    let users = normalize_col(count_distinct(col("user_key")), &a.input)?.alias(USERS_COL);
+    let people = |filter: Option<Box<Expr>>| {
+        let count = AggregateFunction::new_udf(
+            count_udaf(),
+            vec![col("user_key")],
+            true,
+            filter,
+            vec![],
+            None,
+        );
+        normalize_col(Expr::AggregateFunction(count), &a.input)
+    };
     let mut aggr = a.aggr_expr.clone();
-    aggr.push(users);
+    aggr.push(people(None)?.alias(USERS_COL));
+    let mut keep = col(USERS_COL).gt_eq(lit(MIN_USERS));
+    for (i, filter) in filters_of(&a.aggr_expr).into_iter().enumerate() {
+        let name = format!("{USERS_COL}_{i}");
+        aggr.push(people(Some(Box::new(filter.clone())))?.alias(name.as_str()));
+        let kept = || col(name.as_str());
+        keep = keep.and(kept().eq(lit(0_i64)).or(kept().gt_eq(lit(MIN_USERS))));
+    }
     let wide = Aggregate::try_new(a.input.clone(), a.group_expr.clone(), aggr)?;
-    let kept = Filter::try_new(
-        col(USERS_COL).gt_eq(lit(MIN_USERS)),
-        Arc::new(LogicalPlan::Aggregate(wide)),
-    )?;
+    let kept = Filter::try_new(keep, Arc::new(LogicalPlan::Aggregate(wide)))?;
     let columns = a.schema.columns().into_iter().map(Expr::Column).collect();
     Ok(LogicalPlan::Projection(Projection::try_new(
         columns,
