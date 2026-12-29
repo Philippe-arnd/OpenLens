@@ -8,7 +8,7 @@
 # fails.
 services:
   openlens:
-    # A channel: :latest, or a minor such as :0.6 (never :edge).
+    # A channel: :latest, or a minor such as :0.19 (never :edge).
     image: ghcr.io/philippe-arnd/openlens:0.11
     environment:
       OPENLENS_PUBLIC_URL: https://analytics.example.com

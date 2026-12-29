@@ -33,8 +33,8 @@ The image `ghcr.io/philippe-arnd/openlens` is public, for `linux/amd64` and `lin
 
 | Tag | What it follows |
 | --- | --- |
-| `:latest` | the newest stable release |
-| `:0.6` | patches of one minor version: fixes, no behaviour change (recommended for hands-off updates) |
+| `:latest` | the newest stable release (recommended for hands-off updates) |
+| `:X.Y` | patches of one minor version: fixes, no behaviour change. Only the latest minor gets security fixes ([SECURITY.md](../../SECURITY.md#supported-versions)), and there is a new one about every week |
 | `:0` | every release of one major version. Before 1.0, the same as `:latest`; from 1.0 on, `:1` follows 1.x without breaking changes |
 | `:vX.Y.Z` | one release, never moves |
 | `:edge` | `main`, for testing only |

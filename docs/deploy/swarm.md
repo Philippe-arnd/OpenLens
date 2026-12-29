@@ -26,7 +26,7 @@ What the stack sets:
 
 ## Updates
 
-The stack follows a channel: a minor such as `:0.19` (patches only) or `:latest`, never `:edge`. Swarm pins the image to its digest at deploy time and does not look at the tag again by itself. `openlens-swarm-update` asks GHCR for the digest behind the tag of the stack file and deploys the stack again when it is a new one. With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) installed, it checks the image signature first ([Verify what you run](README.md#verify-what-you-run)). On a manager node:
+The stack follows a channel: a minor such as `:0.19` (patches only, and no security fix once the next minor is out) or `:latest`, never `:edge`. Swarm pins the image to its digest at deploy time and does not look at the tag again by itself. `openlens-swarm-update` asks GHCR for the digest behind the tag of the stack file and deploys the stack again when it is a new one. With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) installed, it checks the image signature first ([Verify what you run](README.md#verify-what-you-run)). On a manager node:
 
 ```sh
 sudo curl -fsSL -o /usr/local/bin/openlens-swarm-update \

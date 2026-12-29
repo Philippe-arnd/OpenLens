@@ -4,8 +4,9 @@
      then Docker → Add Container → Template: openlens. -->
 <Container version="2">
   <Name>openlens</Name>
-  <!-- A channel: a minor such as :0.6 (patches only) or :latest; never :edge. -->
-  <Repository>ghcr.io/philippe-arnd/openlens:0.6</Repository>
+  <!-- A channel: :latest, or a minor such as :0.19 (patches only, and no
+       security fix once the next minor is out); never :edge. -->
+  <Repository>ghcr.io/philippe-arnd/openlens:latest</Repository>
   <Registry>https://github.com/Philippe-arnd/OpenLens/pkgs/container/openlens</Registry>
   <Network>bridge</Network>
   <Privileged>false</Privileged>
