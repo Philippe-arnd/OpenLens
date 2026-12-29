@@ -3,7 +3,8 @@
 # OpenLens server SDK for Ruby: a thin client over the HTTP API.
 #
 # Standard library only. Events are queued and sent in batches from a
-# background thread, started by the first event of each process; errors never
+# background thread, started by the first event of each process, and what is
+# left goes when the process ends (not after exit! or a kill); errors never
 # raise into the app (they go to on_error).
 #
 #   ol = OpenLens::Client.new(host: "https://lens.example.com", key: "pk_...", release: "v1.4.2")
@@ -14,6 +15,9 @@
 #
 # Server errors: ol.capture_exception(e) in a rescue, or ol.capture_uncaught
 # once at start-up for crashes.
+#
+# In a signal handler (trap), shutdown works and a capture does not: Ruby lets
+# it take no lock.
 require "date"
 require "json"
 require "net/http"
@@ -34,12 +38,22 @@ module OpenLens
   # At most this many errors with one message per minute.
   MAX_SAME_ERROR = 5
   # Events kept while the server is away: past it, the oldest go.
-  MAX_QUEUE = 5000
+  MAX_AWAY = 5000
+  # Events and bytes that may wait at all, in a burst: a bound on memory.
+  MAX_QUEUE = 50_000
+  MAX_QUEUE_BYTES = 32_000_000
   # Most events and bytes in one request: the server takes 1,000 and 1 MiB.
   MAX_BATCH = 500
   MAX_BODY = 900_000
-  # Deepest lists and hashes sent: the server refuses a whole body past 128.
-  MAX_DEPTH = 100
+  # Deepest value the server stores: 1 for a text or a number, and 1 more for
+  # each list or hash around it.
+  MAX_DEPTH = 10
+  # Most bytes the server stores of one event's properties.
+  MAX_PROPERTIES = 64 * 1024
+  # Properties it stores apart: they do not count in that size.
+  APART = %w[$current_url $pathname $feature $role $account $plan $environment $release $flags].freeze
+  # Events whose long texts it cuts itself.
+  CUT = %w[$feedback $mood $mood_shown $ai_outcome $search invite_sent invite_accepted].freeze
   TRACEPARENT = /\A([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}\z/.freeze
   TRACE_ID = /\A[0-9a-f]{32}\z/.freeze
   SESSION_ID = /\A[A-Za-z0-9_-]{1,100}\z/.freeze
@@ -95,10 +109,13 @@ module OpenLens
     value.respond_to?(:iso8601) ? value.iso8601 : value.to_s
   end
 
-  # The value as JSON can hold it: a date in RFC 3339, another type as its own
-  # to_json gives it (its text by default). Raises for what has no such form:
-  # not a finite number, a list that contains itself or is too deep.
-  def self.plain(value, inside = [])
+  # The value as JSON can hold it, `inside` so many lists and hashes: a date in
+  # RFC 3339, another type as its own to_json gives it (its text by default).
+  # Raises for what has no such form or is too deep, as is a list that contains
+  # itself.
+  def self.plain(value, inside = 0)
+    raise ArgumentError, "too deep" if inside == MAX_DEPTH
+
     case value
     when nil, true, false then value
     when Integer
@@ -110,15 +127,10 @@ module OpenLens
 
       value
     when String, Symbol then text(value.to_s)
-    when Hash, Array
-      raise ArgumentError, "too deep" if inside.size == MAX_DEPTH || inside.any? { |outer| outer.equal?(value) }
-
-      within = inside + [value]
-      return value.map { |v| plain(v, within) } if value.is_a?(Array)
-
-      value.to_h { |k, v| [text(k.to_s), plain(v, within)] }
+    when Array then value.map { |v| plain(v, inside + 1) }
+    when Hash then value.to_h { |k, v| [text(k.to_s), plain(v, inside + 1)] }
     else
-      value.respond_to?(:iso8601) ? value.iso8601 : plain(JSON.parse(JSON.generate(value)), inside + [value])
+      value.respond_to?(:iso8601) ? value.iso8601 : plain(JSON.parse(JSON.generate(value)), inside)
     end
   end
 
@@ -130,7 +142,21 @@ module OpenLens
     value.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub
   end
 
+  # Would the server store an event of this size?
+  def self.fits?(event, line, props)
+    return true if line.bytesize <= MAX_PROPERTIES || CUT.include?(event)
+
+    counted = props.reject { |k, v| APART.include?(k) && !v.nil? && !v.is_a?(Array) && !v.is_a?(Hash) }
+    JSON.generate(counted, max_nesting: 0).bytesize <= MAX_PROPERTIES
+  end
+
   class Client
+    # A script that ends without shutdown: the threads end with it. Runs after
+    # what the app does at its own exit, since it was registered before.
+    ALL = ObjectSpace::WeakMap.new
+    private_constant :ALL
+    at_exit { ALL.keys.each { |client| client.send(:shutdown_at_exit) } }
+
     def initialize(host:, key:, release: nil, environment: nil, flush_at: 50,
                    flush_interval: 5.0, timeout: 5.0, on_error: nil, token: nil, project: "default")
       raise ArgumentError, "OpenLens: host and key are required" if host.to_s.empty? || key.to_s.empty?
@@ -152,6 +178,7 @@ module OpenLens
       @seen_errors = {}
       @lock = Mutex.new
       reset
+      ALL[self] = true
     end
 
     # Record an event for a user.
@@ -210,8 +237,9 @@ module OpenLens
       # Copied now: the app may change its lists before they are sent.
       (properties || {}).each do |k, v|
         props[OpenLens.text(k.to_s)] = OpenLens.plain(v)
-      rescue StandardError
-        report(ArgumentError.new("OpenLens: property #{k} of #{event} left out: it cannot be written as JSON"))
+      rescue StandardError, SystemStackError # a to_json that calls itself
+        report(ArgumentError.new("OpenLens: property \"#{k}\" of \"#{event}\" left out: " \
+                                 "it cannot be written as JSON, or nests too deep"))
       end
       item = {
         "event" => OpenLens.text(event.to_s),
@@ -221,12 +249,19 @@ module OpenLens
         "properties" => props
       }
       item["session_id"] = session_id if session_id
+      line = JSON.generate(item, max_nesting: 0) # bounded by OpenLens.plain
+      unless OpenLens.fits?(event.to_s, line, props)
+        return report(ArgumentError.new("OpenLens: event \"#{event}\" dropped: its properties pass 64 KB"))
+      end
+
       failed = @lock.synchronize do
         after_fork
-        @queue << item
+        @queue << line
+        @bytes += line.bytesize
         bound
-        error = @thread ? nil : start
-        if @queue.size >= @flush_at && !@failing
+        error = @thread&.alive? ? nil : start
+        # Not for an error handler that captures: it would go on for ever.
+        if @queue.size >= @flush_at && !@failing && !@send_lock.owned?
           @woken = true
           @signal.broadcast
         end
@@ -334,33 +369,64 @@ module OpenLens
       deliver
     end
 
-    # Send what is left and stop the background thread (call on exit). When
-    # the server does not answer, it gives up after about two timeouts.
+    # Send what is left and stop the background thread. It gives up after about
+    # two timeouts, and reports the events it could not send. Called when the
+    # process ends, if the app did not.
     def shutdown
-      @deadline = clock + @timeout
+      return if @closing.equal?(Thread.current) # on_error called it, to say what this one could not send
+      return finish unless in_trap?
+
+      # The code that the signal interrupted may hold a lock, and it goes on
+      # after the handler only: nothing to wait for then.
+      held = @lock.owned? || @send_lock.owned?
+      Thread.new { finish }.join(held ? 0 : 2 * @timeout)
+    rescue StandardError => e # no thread left
+      report(e)
+    end
+
+    private
+
+    def shutdown_at_exit
+      # Events came since the last shutdown, or a signal handler started one.
+      shutdown if @thread || @closing
+    end
+
+    # Ruby lets a signal handler take no lock.
+    def in_trap?
+      Mutex.new.synchronize { false }
+    rescue ThreadError
+      true
+    end
+
+    def finish
       thread = @lock.synchronize do
         after_fork
+        @closing = Thread.current
+        @deadline = clock + @timeout
         running = @thread
         @thread = nil
         @signal.broadcast
         running
       end
-      thread&.join(@timeout)
+      thread.join(@timeout) if thread&.alive? && !thread.equal?(Thread.current)
       deliver
-      @deadline = Float::INFINITY
       left = @queue.size
       report(RuntimeError.new("OpenLens: #{left} events not sent before the shutdown")) if left.positive? && !@failing
+    rescue StandardError => e
+      report(e)
+    ensure
+      @deadline = Float::INFINITY
+      @closing = nil
     end
-
-    private
 
     # An empty queue and no thread: a new client, or a forked process.
     def reset
       @pid = Process.pid
-      @queue = []
+      @queue = [] # each event as JSON
+      @bytes = 0
       @dropped = 0 # by the full queue, since the last report
-      # The background thread, as long as it is this one; nil: the next event
-      # starts one.
+      # The background thread, as long as it is this one; nil, or one that
+      # ended: the next event starts one.
       @thread = nil
       @signal = ConditionVariable.new
       @woken = false
@@ -369,6 +435,7 @@ module OpenLens
       @failing = false
       @send_lock = Mutex.new # one request at a time
       @deadline = Float::INFINITY # when shutdown stops starting requests
+      @closing = nil # the thread that is in shutdown
     end
 
     # A forked worker (Puma with preload_app!) has none of its parent's
@@ -377,13 +444,13 @@ module OpenLens
       reset if @pid != Process.pid
     end
 
-    # Keep the latest MAX_QUEUE events. Under @lock.
+    # Keep the latest events. Under @lock.
     def bound
-      over = @queue.size - MAX_QUEUE
-      return unless over.positive?
-
-      @queue.shift(over)
-      @dropped += over
+      most = @failing ? MAX_AWAY : MAX_QUEUE
+      while @queue.size > most || @bytes > MAX_QUEUE_BYTES
+        @bytes -= @queue.shift.bytesize
+        @dropped += 1
+      end
     end
 
     # Start the background thread; the error when it cannot. Under @lock.
@@ -418,15 +485,13 @@ module OpenLens
       @send_lock.synchronize do
         left = @queue.size
         while left.positive? && clock < @deadline
-          batch = @lock.synchronize { @queue.shift([left, MAX_BATCH].min) }
-          break if batch.empty?
+          lines = take([left, MAX_BATCH].min)
+          break if lines.empty?
 
-          lines = encode(batch)
           left -= lines.size
-          put_back(batch.drop(lines.size))
-          @failing = !post(lines)
+          post(lines)
           if @failing
-            put_back(batch.first(lines.size))
+            put_back(lines)
             break
           end
         end
@@ -441,30 +506,32 @@ module OpenLens
       report(e)
     end
 
-    # The first events of the batch as JSON, as many as one body takes.
-    def encode(batch)
-      lines = []
-      size = 0
-      batch.each do |item|
-        line = JSON.generate(item, max_nesting: 0) # bounded by OpenLens.plain
-        size += line.bytesize + 1
-        break if !lines.empty? && size > MAX_BODY
+    # Take the events of one request from the queue.
+    def take(most)
+      @lock.synchronize do
+        n = size = 0
+        while n < most && n < @queue.size
+          more = @queue[n].bytesize
+          break if n.positive? && size + more + n > MAX_BODY
 
-        lines << line
+          size += more
+          n += 1
+        end
+        @bytes -= size
+        @queue.shift(n)
       end
-      lines
     end
 
-    def put_back(items)
-      return if items.empty?
-
+    def put_back(lines)
       @lock.synchronize do
-        @queue.unshift(*items)
+        @queue.unshift(*lines)
+        @bytes += lines.sum(&:bytesize)
         bound
       end
     end
 
-    # Send one batch; false when the server is away and may take it later.
+    # Send one batch. @failing: the server is away and may take it later; known
+    # before the report, since the app goes on capturing.
     def post(lines)
       uri = URI("#{@host}/capture")
       body = "{\"sent_at\":\"#{now}\",\"batch\":[#{lines.join(",")}]}"
@@ -472,13 +539,22 @@ module OpenLens
         h.post(uri.request_uri, body, "content-type" => "application/json", "x-openlens-key" => @key)
       end
       code = res.code.to_i
-      return true if code < 300
+      @failing = code == 429 || code >= 500
+      return report(RuntimeError.new("OpenLens: capture returned #{code}")) if code >= 300
 
-      report(RuntimeError.new("OpenLens: capture returned #{code}"))
-      code != 429 && code < 500
+      refused = refused_by(res.body)
+      report(RuntimeError.new("OpenLens: #{refused} events refused by the server")) if refused.positive?
     rescue StandardError => e
+      @failing = true
       report(e)
-      false
+    end
+
+    # How many events the server took but could not store: a name or an id too
+    # long. 0 when its answer does not say.
+    def refused_by(answer)
+      JSON.parse(answer)["rejected"].size
+    rescue StandardError
+      0
     end
 
     def report(error)

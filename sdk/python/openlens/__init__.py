@@ -1,8 +1,9 @@
 """OpenLens server SDK for Python: a thin client over the HTTP API.
 
 Standard library only. Events are queued and sent in batches from a
-background thread, started by the first event of each process; errors never
-raise into the app (they go to `on_error`).
+background thread, started by the first event of each process, and what is
+left goes when the process ends; errors never raise into the app (they go to
+`on_error`).
 
     from openlens import OpenLens
     ol = OpenLens(host="https://lens.example.com", key="pk_...", release="v1.4.2")
@@ -18,9 +19,11 @@ Server errors: `ol.capture_exception(err)` in an `except` block, or
 
 from __future__ import annotations
 
+import atexit
 import json
 import math
 import os
+import queue
 import re
 import sys
 import sysconfig
@@ -54,12 +57,22 @@ COMMIT_VARS = (
 #: At most this many errors with one message per minute.
 MAX_SAME_ERROR = 5
 #: Events kept while the server is away: past it, the oldest go.
-MAX_QUEUE = 5000
+MAX_AWAY = 5000
+#: Events and bytes that may wait at all, in a burst: a bound on memory.
+MAX_QUEUE = 50_000
+MAX_QUEUE_BYTES = 32_000_000
 #: Most events and bytes in one request: the server takes 1,000 and 1 MiB.
 MAX_BATCH = 500
 MAX_BODY = 900_000
-#: Deepest lists and mappings sent: the server refuses a whole body past 128.
-MAX_DEPTH = 100
+#: Deepest value the server stores: 1 for a text or a number, and 1 more for
+#: each list or mapping around it.
+MAX_DEPTH = 10
+#: Most bytes the server stores of one event's properties.
+MAX_PROPERTIES = 64 * 1024
+#: Properties it stores apart: they do not count in that size.
+_APART = {"$current_url", "$pathname", "$feature", "$role", "$account", "$plan", "$environment", "$release", "$flags"}
+#: Events whose long texts it cuts itself.
+_CUT = {"$feedback", "$mood", "$mood_shown", "$ai_outcome", "$search", "invite_sent", "invite_accepted"}
 
 _FULL_SHA = re.compile(r"^[0-9a-fA-F]{13,64}$")
 _TRACEPARENT = re.compile(r"^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
@@ -125,10 +138,12 @@ def _moment(v: Any) -> str:
     return v.isoformat() if hasattr(v, "isoformat") else str(v)
 
 
-def _plain(v: Any, inside: tuple[int, ...] = ()) -> Any:
+def _plain(v: Any, inside: int = 0) -> Any:
     """`v` as JSON can hold it: a date in RFC 3339, another type as its text.
-    Raises for what has no such form: not a finite number, a list that
-    contains itself or is too deep, a `__str__` that fails."""
+    Raises for what has no such form: not a finite number, a list that is too
+    deep (one that contains itself is), a `__str__` that fails."""
+    if inside >= MAX_DEPTH:
+        raise ValueError("too deep")
     if v is None or isinstance(v, (bool, str)):
         return v
     if isinstance(v, (int, float)):
@@ -136,15 +151,27 @@ def _plain(v: Any, inside: tuple[int, ...] = ()) -> Any:
             raise ValueError("not a finite number")
         return v
     if isinstance(v, (Mapping, list, tuple, set, frozenset)):
-        if len(inside) == MAX_DEPTH or id(v) in inside:
-            raise ValueError("too deep")
-        inside += (id(v),)
+        inside += 1
         if isinstance(v, Mapping):
             return {k if isinstance(k, str) else str(k): _plain(x, inside) for k, x in v.items()}
         return [_plain(x, inside) for x in v]
     if isinstance(v, datetime):
         return _moment(v)
     return v.isoformat() if isinstance(v, (date, clock_time)) else str(v)
+
+
+def _encode(v: Any) -> bytes:
+    """JSON as the server measures it. Half of a character, as in a file name
+    that is not UTF-8, would make it refuse the whole body."""
+    return json.dumps(v, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
+
+
+def _fits(event: str, line: bytes, props: dict[str, Any]) -> bool:
+    """Would the server store an event of this size?"""
+    if len(line) <= MAX_PROPERTIES or event in _CUT:
+        return True
+    apart = {k for k in _APART if isinstance(props.get(k), (str, int, float))}
+    return len(_encode({k: v for k, v in props.items() if k not in apart})) <= MAX_PROPERTIES
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -164,9 +191,21 @@ def _after_fork() -> None:
 
 
 # A forked worker (gunicorn --preload, Celery) has none of its parent's
-# threads, and maybe a lock that one of them held.
+# threads, and maybe a lock that one of them held. What forks without Python
+# (uWSGI) does not call this: see `_own`.
 if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_after_fork)
+
+
+def _at_exit() -> None:
+    for client in list(_CLIENTS):
+        # Events came since the last shutdown(), if there was one.
+        if client._wake:
+            client.shutdown()
+
+
+# A script that ends without shutdown(): a daemon thread ends with it.
+atexit.register(_at_exit)
 
 
 class OpenLens:
@@ -195,7 +234,7 @@ class OpenLens:
         self.release = release or detect_release(os.environ)
         self.environment = environment or os.environ.get("OPENLENS_ENVIRONMENT", "production")
         self.flush_at = flush_at
-        self.timeout = timeout
+        self.timeout = 5.0 if timeout is None else timeout
         self.on_error = on_error or (lambda e: None)
         self._interval = flush_interval
         self._seen_minute = -1
@@ -206,12 +245,15 @@ class OpenLens:
     def _reset(self) -> None:
         """An empty queue and no thread: a new client, or a forked process,
         whose parent sends the events it had queued."""
-        self._queue: list[dict[str, Any]] = []
+        self._queue: list[bytes] = []  # each event as JSON
+        self._bytes = 0
         self._dropped = 0  # by the full queue, since the last report
-        self._lock = threading.Lock()  # the queue and the fields below
-        # The background thread runs as long as `_wake` is the event it was
+        # The queue and the fields below. Taken again by its own thread when a
+        # signal handler captures: so is a SimpleQueue, not an Event.
+        self._lock = threading.RLock()
+        # The background thread runs as long as `_wake` is the one it was
         # given; None: the next event starts one.
-        self._wake: Optional[threading.Event] = None
+        self._wake: Optional[queue.SimpleQueue[None]] = None
         self._thread: Optional[threading.Thread] = None
         # The last request failed and its events are queued again: the
         # thread tries again at its interval, a full queue does not wake it.
@@ -219,6 +261,14 @@ class OpenLens:
         self._send_lock = threading.Lock()  # one request at a time
         self._sender: Optional[int] = None  # the thread that holds it
         self._deadline = math.inf  # when shutdown() stops starting requests
+        self._closing: Optional[int] = None  # the thread that is in shutdown()
+        # Last: another thread that reads it takes the lock above.
+        self._pid = os.getpid()
+
+    def _own(self) -> None:
+        """Start afresh in a process that was forked without `_after_fork`."""
+        if self._pid != os.getpid():
+            self._reset()
 
     def capture(self, distinct_id: str, event: str, properties: Optional[dict[str, Any]] = None) -> None:
         """Record an event for a user."""
@@ -228,6 +278,7 @@ class OpenLens:
         try:
             if not distinct_id or not event:
                 return
+            self._own()
             props: dict[str, Any] = {"$lib": "python", "$environment": self.environment}
             if self.release:
                 props["$release"] = self.release
@@ -236,7 +287,7 @@ class OpenLens:
                 try:
                     props[k if isinstance(k, str) else str(k)] = _plain(v)
                 except Exception:  # noqa: BLE001 - costs this property only
-                    self._report(ValueError(f'OpenLens: property "{k}" of "{event}" left out: it cannot be written as JSON'))
+                    self._report(ValueError(f'OpenLens: property "{k}" of "{event}" left out: it cannot be written as JSON, or nests too deep'))
             item = {
                 "event": str(event),
                 "distinct_id": str(distinct_id),
@@ -246,29 +297,42 @@ class OpenLens:
             }
             if session_id:
                 item["session_id"] = session_id
+            line = _encode(item)
+            if not _fits(str(event), line, props):
+                self._report(ValueError(f'OpenLens: event "{event}" dropped: its properties pass 64 KB'))
+                return
             failed = None
             with self._lock:
-                self._queue.append(item)
+                self._queue.append(line)
+                self._bytes += len(line)
                 self._bound()
-                if self._wake is None:
+                if self._wake is None or not (self._thread and self._thread.is_alive()):
                     failed = self._start()
-                if self._wake and len(self._queue) >= self.flush_at and not self._failing:
-                    self._wake.set()
+                # Not for an error handler that captures: it would go on for ever.
+                full = len(self._queue) >= self.flush_at and self._sender != threading.get_ident()
+                if self._wake and full and not self._failing and self._wake.empty():
+                    self._wake.put(None)
             if failed:
                 self._report(failed)
         except Exception as e:  # noqa: BLE001 - never raise into the app
             self._report(e)
 
     def _bound(self) -> None:
-        """Keep the latest MAX_QUEUE events (under the lock)."""
-        over = len(self._queue) - MAX_QUEUE
+        """Keep the latest events (under the lock)."""
+        over = len(self._queue) - (MAX_AWAY if self._failing else MAX_QUEUE)
         if over > 0:
-            del self._queue[:over]
-            self._dropped += over
+            self._cut(over)
+        while self._bytes > MAX_QUEUE_BYTES and self._queue:
+            self._cut(1)
+
+    def _cut(self, n: int) -> None:
+        self._bytes -= sum(map(len, self._queue[:n]))
+        del self._queue[:n]
+        self._dropped += n
 
     def _start(self) -> Optional[Exception]:
         """Start the background thread (under the lock)."""
-        self._wake = threading.Event()
+        self._wake = queue.SimpleQueue()
         self._thread = threading.Thread(target=self._loop, args=(self._wake,), name="openlens", daemon=True)
         try:
             self._thread.start()
@@ -498,6 +562,7 @@ class OpenLens:
 
     def _allow_error(self, message: str) -> bool:
         minute = int(time.time() // 60)
+        self._own()
         with self._lock:
             if minute != self._seen_minute:
                 self._seen_minute = minute
@@ -515,6 +580,7 @@ class OpenLens:
         """Send the events queued now, in as many requests as they need. When
         the server is away (no answer, 429, 5xx) they are queued again, with
         the same uuids, so none counts twice; what it refuses is dropped."""
+        self._own()
         if self._sender == threading.get_ident():
             return  # `on_error` called flush(): it would fail and report again
         if not self._send_lock.acquire(timeout=wait):
@@ -524,26 +590,15 @@ class OpenLens:
         try:
             left = len(self._queue)
             while left > 0 and time.monotonic() < self._deadline:
-                with self._lock:
-                    n = min(left, MAX_BATCH)
-                    batch, self._queue = self._queue[:n], self._queue[n:]
-                if not batch:
+                lines = self._take(min(left, MAX_BATCH))
+                if not lines:
                     break
-                lines: list[bytes] = []
-                size = 0
-                for item in batch:
-                    # Half of a character, as in a file name that is not
-                    # UTF-8, would make the server refuse the whole body.
-                    line = json.dumps(item, ensure_ascii=False).encode("utf-8", "replace")
-                    size += len(line) + 1
-                    if lines and size > MAX_BODY:
-                        break
-                    lines.append(line)
                 left -= len(lines)
-                self._put_back(batch[len(lines) :])
-                self._failing = not self._post(lines)
-                if self._failing:
-                    self._put_back(batch[: len(lines)])
+                if not self._post(lines):
+                    with self._lock:
+                        self._queue[:0] = lines
+                        self._bytes = sum(map(len, self._queue))
+                        self._bound()
                     break
             with self._lock:
                 dropped, self._dropped = self._dropped, 0
@@ -553,11 +608,22 @@ class OpenLens:
             self._sender = None
             self._send_lock.release()
 
-    def _put_back(self, items: list[dict[str, Any]]) -> None:
-        if items:
-            with self._lock:
-                self._queue = items + self._queue
-                self._bound()
+    def _take(self, most: int) -> list[bytes]:
+        """Take the events of one request from the queue."""
+        with self._lock:
+            n = size = 0
+            while n < min(most, len(self._queue)):
+                more = len(self._queue[n])
+                if n and size + more + n > MAX_BODY:
+                    break
+                size += more
+                n += 1
+            lines = self._queue[:n]
+            del self._queue[:n]
+            # Added up again: a signal handler may have captured in the middle
+            # of an addition.
+            self._bytes = sum(map(len, self._queue))
+            return lines
 
     def _post(self, lines: list[bytes]) -> bool:
         """Send one batch; False when the server is away and may take it later."""
@@ -566,23 +632,32 @@ class OpenLens:
         try:
             req = urllib.request.Request(f"{self.host}/capture", data=body, method="POST", headers=headers)
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                r.read()
-            return True
-        except urllib.error.HTTPError as e:
-            self._fail(e)
-            return e.code != 429 and e.code < 500
+                answer = r.read()
         except Exception as e:  # noqa: BLE001
+            code = e.code if isinstance(e, urllib.error.HTTPError) else 500
+            # Known before the report: the app goes on capturing.
+            self._failing = code == 429 or code >= 500
             self._fail(e)
-            return False
+            return not self._failing
+        self._failing = False
+        # What the server took but could not store: a name or an id too long.
+        try:
+            refused = len(json.loads(answer)["rejected"])
+        except Exception:  # noqa: BLE001 - an answer that does not say
+            refused = 0
+        if refused:
+            self._report(RuntimeError(f"OpenLens: {refused} events refused by the server"))
+        return True
 
     def _fail(self, e: Exception) -> None:
         """A failed request goes to `on_error`. An HTTP error holds the
         server's open response: close it first, so an app that keeps the
-        error does not keep the socket (#694). The error of a wrong `host`
-        quotes the URL, whose query names the user: it stops before."""
+        error does not keep the socket (#694). The error of a wrong `host`,
+        of several types, quotes the URL, whose query names the user: it stops
+        before."""
         if isinstance(e, urllib.error.HTTPError):
             e.close()
-        elif isinstance(e, ValueError) and "?" in str(e):
+        elif "?" in str(e):
             e = ValueError(str(e).split("?", 1)[0])
         self._report(e)
 
@@ -593,25 +668,37 @@ class OpenLens:
             pass
 
     def shutdown(self) -> None:
-        """Send what is left and stop the background thread (call on exit).
-        When the server does not answer, it gives up after about two
-        timeouts."""
+        """Send what is left and stop the background thread. It gives up
+        after about two timeouts, and reports the events it could not send.
+        Called when the process ends, if the app did not."""
+        self._own()
+        if self._closing == threading.get_ident():
+            return  # `on_error` called it, to say what this one could not send
+        self._closing = threading.get_ident()
         self._deadline = time.monotonic() + self.timeout
-        with self._lock:
-            wake, thread = self._wake, self._thread
-            self._wake = self._thread = None
-        if wake and thread:
-            wake.set()
-            thread.join(timeout=self.timeout)
-        self._send(wait=self.timeout)
-        self._deadline = math.inf
-        if self._queue and not self._failing:
-            self._report(TimeoutError(f"OpenLens: {len(self._queue)} events not sent before the shutdown"))
+        try:
+            with self._lock:
+                wake, thread = self._wake, self._thread
+                self._wake = self._thread = None
+            if wake and thread:
+                wake.put(None)
+                if thread is not threading.current_thread():  # `on_error` called it
+                    thread.join(timeout=self.timeout)
+            self._send(wait=self.timeout)
+            if self._queue and not self._failing:
+                self._report(TimeoutError(f"OpenLens: {len(self._queue)} events not sent before the shutdown"))
+        except Exception as e:  # noqa: BLE001 - never raise into the app
+            self._report(e)
+        finally:
+            self._deadline = math.inf
+            self._closing = None
 
-    def _loop(self, wake: threading.Event) -> None:
+    def _loop(self, wake: queue.SimpleQueue[None]) -> None:
         while True:
-            wake.wait(self._interval)
-            wake.clear()
+            try:
+                wake.get(timeout=self._interval)
+            except queue.Empty:
+                pass  # the interval is over
             if self._wake is not wake:
                 return
             try:

@@ -1,11 +1,16 @@
 <?php
 // Fake OpenLens for the test, run with `php -S`: records POST bodies in a
 // file, and answers /flags with "beta" for admins. The file `$log.answer`,
-// when there is one, says how /capture and /flags answer: a status, and
-// after how many milliseconds.
+// when there is one, says how /capture and /flags answer: a status (3xx leads
+// to /moved, which answers 200), after how many milliseconds, and a body.
 $log = getenv('OL_LOG') ?: sys_get_temp_dir() . '/openlens-php-test.jsonl';
-[$status, $wait] = explode(' ', (is_file("$log.answer") ? (string) file_get_contents("$log.answer") : '200') . ' 0');
+[$status, $wait, $body] = explode(' ', is_file("$log.answer") ? (string) file_get_contents("$log.answer") : '200') + [200, 0, '{"accepted":1}'];
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+if ($path === '/moved') {
+    $status = 200;
+} elseif ($status[0] === '3') {
+    header('location: /moved?' . ($_SERVER['QUERY_STRING'] ?? ''), true, (int) $status);
+}
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_starts_with((string) $path, '/check-in/')) {
     // Job check-ins: recorded with their URI; the job `too-fast` is refused.
     file_put_contents($log, json_encode(['key' => $_SERVER['HTTP_X_OPENLENS_KEY'] ?? '', 'check_in' => $_SERVER['REQUEST_URI']]) . "\n", FILE_APPEND);
@@ -34,7 +39,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     file_put_contents($log, json_encode(['key' => $key, 'body' => json_decode(file_get_contents('php://input'), true)]) . "\n", FILE_APPEND);
     usleep(1000 * (int) $wait);
     http_response_code((int) $status);
-    echo '{"accepted":1}';
+    echo $body;
     return true;
 }
 http_response_code((int) $status);

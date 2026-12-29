@@ -38,14 +38,24 @@ export function followRouters(req) {
   Object.defineProperties(req, {
     baseUrl: watch("baseUrl", () => baseUrl, (v) => {
       baseUrl = v;
-      enter(at, v, req.params);
+      quietly(() => enter(at, v, req.params));
     }),
     route: watch("route", () => route, (v) => {
       route = v;
-      matched(at, req);
+      quietly(() => matched(at, req));
     }),
   });
   FOLLOWED.set(req, at);
+}
+
+/** Runs inside Express's own routing, where an error would be the app's: the
+ * name of a route is not worth that. */
+function quietly(step) {
+  try {
+    step();
+  } catch {
+    // the request keeps the name it had
+  }
 }
 
 /** A route matched, in the routers entered so far. */
@@ -60,13 +70,26 @@ function enter(at, value, params) {
   while (at.mounts.length > 1 && !url.startsWith(at.mounts[at.mounts.length - 1].url)) at.mounts.pop();
   const last = at.mounts[at.mounts.length - 1];
   if (url === last.url) return;
-  at.mounts.push({ url, params, name: last.name + mountName(url.slice(last.url.length), params, last.params) });
+  let name = "/*";
+  quietly(() => {
+    name = mountName(url.slice(last.url.length), params, last.params);
+  });
+  at.mounts.push({ url, params, name: last.name + name });
+}
+
+/** A parameter as the URL has it; undefined for what `app.param` put in its
+ * place, such as the row it names. Only read: nothing of the app's runs. */
+function textOf(value) {
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  return Array.isArray(value) && value.every((v) => typeof v === "string") ? value.join("/") : undefined;
 }
 
 /**
  * A router's part of the URL as its template: the value of each parameter
  * becomes its name, `:orgId` (`*` when it has none). `outer`: the parameters
- * of the router in front, which `mergeParams` gives again.
+ * of the router in front, which `mergeParams` gives again. `/*` when a
+ * parameter is not in the URL, since `app.param` changed it: what it was
+ * stays in the text, and that may be an id.
  */
 function mountName(url, params, outer) {
   let text = url;
@@ -79,10 +102,13 @@ function mountName(url, params, outer) {
   let parts = [text];
   // From the end: the parameters of a path come after its fixed part.
   for (const [key, value] of Object.entries(params || {}).reverse()) {
-    if (value === undefined || value === null || value === "") continue;
+    if (value === undefined || value === "") continue; // an optional part, absent
     const name = /^\d+$/.test(key) ? "*" : Array.isArray(value) ? `*${key}` : `:${key}`;
     const inherited = Boolean(outer) && outer[key] === value;
-    parts = replaceLast(parts, Array.isArray(value) ? value.join("/") : String(value), { name }, inherited);
+    // Express gives texts: a number is the app's, maybe not what the URL has.
+    const found = replaceLast(parts, textOf(value), { name }, inherited || typeof value === "number");
+    if (found === parts && !inherited) return "/*";
+    parts = found;
   }
   const named = (part) => part.split("/").map((s) => (ID.test(s) ? ":id" : s)).join("/");
   return parts.map((p) => (typeof p === "string" ? named(p) : p.name)).join("");
@@ -149,8 +175,12 @@ function mayMatch(path, url) {
  * `fallback(req)` may name it (`express({ route })`). */
 export function routeOf(req, fallback, res) {
   const at = FOLLOWED.get(req);
-  const name = pathName(req.route && req.route.path, at ? at.path : req.url);
-  if (name !== undefined) return `${at ? at.prefix : mountName(req.baseUrl || "", req.params)}${name}` || "/";
+  let name;
+  quietly(() => {
+    const path = pathName(req.route && req.route.path, at ? at.path : req.url);
+    if (path !== undefined) name = `${at ? at.prefix : mountName(req.baseUrl || "", req.params)}${path}` || "/";
+  });
+  if (name !== undefined) return name;
   return (typeof fallback === "function" && safeCall(fallback, req)) || (servedStatic(req, res) ? "(static)" : "(unmatched)");
 }
 

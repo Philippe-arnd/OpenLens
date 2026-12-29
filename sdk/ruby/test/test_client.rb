@@ -10,7 +10,8 @@ require "openlens"
 class FakeServer
   attr_reader :port, :posts, :check_ins, :subscriptions
 
-  def initialize(&answer)
+  def initialize(body = '{"accepted":1}', &answer)
+    @body = body
     @answer = answer || ->(_n) { "200 OK" }
     @server = TCPServer.new("127.0.0.1", 0)
     @port = @server.addr[1]
@@ -38,7 +39,7 @@ class FakeServer
     elsif method == "POST"
       body = sock.read(headers["content-length"].to_i)
       @posts << [headers["x-openlens-key"], JSON.parse(body)]
-      reply(sock, '{"accepted":1}', @answer.call(@posts.size))
+      reply(sock, @body, @answer.call(@posts.size))
     else
       return reply(sock, "{}", "503 Service Unavailable") if path.include?("distinct_id=unread")
 
@@ -254,6 +255,7 @@ class SendingTest < Minitest::Test
     errors = []
     ring = []
     ring << ring << ring
+    itself = Class.new { def to_json(*) = JSON.generate("a" => self) }.new
     deep = 500.times.inject([]) { |inner, _| [inner] }
     cart = { items: [1, 2] }
     ol = client(srv, on_error: ->(e) { errors << e })
@@ -261,7 +263,7 @@ class SendingTest < Minitest::Test
     ol.capture("u1", "paid",
                plan: :pro, at: Time.utc(2026, 12, 29, 10), day: Date.new(2026, 12, 29), cart: cart,
                raw: "caf\xC3\xA9".b, cut: "caf\xC3", latin: "caf\xE9".dup.force_encoding("ISO-8859-1"),
-               nan: Float::NAN, huge: 10**400, ring: ring, deep: deep, broken: Class.new { def to_s = raise("no") }.new)
+               nan: Float::NAN, huge: 10**400, ring: ring, deep: deep, itself: itself, broken: Class.new { def to_s = raise("no") }.new)
     cart[:items] << 3
     ol.capture("u1", "after \xFF")
     ol.shutdown
@@ -270,9 +272,44 @@ class SendingTest < Minitest::Test
     assert_equal ["pro", "2026-12-29T10:00:00Z", "2026-12-29"], p.values_at("plan", "at", "day")
     assert_equal({ "items" => [1, 2] }, p["cart"], "as it was when it was captured")
     assert_equal ["café", "caf\uFFFD", "café"], p.values_at("raw", "cut", "latin")
-    left_out = %w[nan huge ring deep broken]
+    left_out = %w[nan huge ring deep itself broken]
     assert_empty left_out & p.keys
     assert_equal left_out.size, errors.size, "one report each"
+  ensure
+    srv&.stop
+  end
+
+  def test_what_the_server_would_refuse_is_said
+    srv = FakeServer.new
+    errors = []
+    nested = ->(lists, inner) { lists.times.inject(inner) { |v, _| [v] } }
+    ol = client(srv, on_error: ->(e) { errors << e.message })
+    # The server counts a text as 1 and takes 10.
+    ol.capture("u1", "deep", fits: nested.call(9, "x"), empty: nested.call(9, []), over: nested.call(10, "x"))
+    # It takes 64 KB of properties, in UTF-8, without those it stores apart.
+    room = 64 * 1024 - '{"$lib":"ruby","text":""}'.bytesize
+    ol.capture("u1", "fits", "text" => "é" * (room / 2 - 1), "$role" => "r" * 2000)
+    ol.capture("u1", "over", "text" => "é" * (room / 2 + 1))
+    ol.capture("u1", "$feedback", "$text" => "a" * 100_000) # which it cuts itself
+    ol.shutdown
+    assert_equal [%w[deep fits $feedback]], srv.names
+    deep = srv.posts[0][1]["batch"][0]["properties"]
+    assert_equal [nested.call(9, "x"), nested.call(9, []), nil], deep.values_at("fits", "empty", "over")
+    assert_equal 2, errors.size
+    assert_match(/"over" of "deep" left out/, errors[0])
+    assert_match(/"over" dropped: its properties pass 64 KB/, errors[1])
+  ensure
+    srv&.stop
+  end
+
+  def test_the_events_that_the_server_refuses_in_an_answer_200_are_counted
+    srv = FakeServer.new('{"accepted":1,"rejected":[{"index":1,"reason":"distinct_id is too long"}]}')
+    errors = []
+    ol = client(srv, on_error: ->(e) { errors << e.message })
+    ol.capture("u1", "a")
+    ol.capture("a" * 300, "a")
+    ol.shutdown
+    assert_equal ["OpenLens: 1 events refused by the server"], errors
   ensure
     srv&.stop
   end
@@ -359,18 +396,118 @@ class SendingTest < Minitest::Test
     refute_empty errors
   end
 
-  def test_the_queue_and_the_bodies_have_a_bound
-    srv = FakeServer.new
+  def test_a_burst_is_sent_whole_while_the_server_answers
+    srv = FakeServer.new { sleep 0.01; "200 OK" }
     errors = []
-    ol = client(srv, flush_at: 100_000, on_error: ->(e) { errors << e })
-    text = "é" * 30_000
-    (OpenLens::MAX_QUEUE + 10).times { |i| ol.capture("u1", "e#{i}", i > OpenLens::MAX_QUEUE - 30 ? { text: text } : {}) }
+    ol = client(srv, timeout: 30, on_error: ->(e) { errors << e })
+    20_000.times { |i| ol.capture("u1", "e#{i}") }
     ol.shutdown
-    sent = srv.names.flatten
-    assert_equal OpenLens::MAX_QUEUE, sent.size
-    assert_equal ["e10", "e#{OpenLens::MAX_QUEUE + 9}"], [sent.first, sent.last], "the oldest go"
+    assert_equal Array.new(20_000) { |i| "e#{i}" }, srv.names.flatten
+    assert_empty errors
+  ensure
+    srv&.stop
+  end
+
+  def test_a_server_that_is_away_keeps_fewer_events
+    srv = FakeServer.new { |n| n == 1 ? "503 Unavailable" : "200 OK" }
+    errors = []
+    ol = client(srv, flush_at: 100_000, timeout: 30, on_error: ->(e) { errors << e.message })
+    most = OpenLens::MAX_AWAY
+    text = "é" * 30_000
+    (most + 5).times { |i| ol.capture("u1", "e#{i}", i > most - 30 ? { text: text } : {}) }
+    ol.flush
+    5.times { |i| ol.capture("u1", "e#{most + 5 + i}") }
+    ol.shutdown
+    sent = srv.names.drop(1).flatten
+    assert_equal most, sent.size
+    assert_equal ["e10", "e#{most + 9}"], [sent.first, sent.last], "the oldest go"
     assert(srv.posts.all? { |_, body| JSON.generate(body).bytesize < 1024 * 1024 })
-    assert(errors.any? { |e| e.message.include?("dropped") })
+    assert_equal 2, errors.count { |e| e.include?("5 events dropped") }
+  ensure
+    srv&.stop
+  end
+
+  def test_the_queue_has_a_bound_in_bytes
+    errors = []
+    ol = OpenLens::Client.new(host: "http://127.0.0.1:9", key: "pk_t", flush_at: 100_000, flush_interval: 60,
+                              timeout: 1, on_error: ->(e) { errors << e.message })
+    700.times { ol.capture("u1", "big", text: "x" * 60_000) }
+    queue = ol.instance_variable_get(:@queue)
+    assert_includes 31_900_000..32_000_000, queue.sum(&:bytesize)
+    assert_equal queue.sum(&:bytesize), ol.instance_variable_get(:@bytes)
+    ol.shutdown
+    assert(errors.any? { |e| e.include?("events dropped") })
+  end
+
+  # Runs a script with a client `ol` of the server in a process of its own.
+  def script(srv, code, out: File::NULL)
+    setup = "require 'openlens'; ol = OpenLens::Client.new(host: 'http://127.0.0.1:#{srv.port}', key: 'pk_t', " \
+            "flush_interval: 60, on_error: ->(e) { puts e.message }); "
+    system(RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), "-e", setup + code, out: out)
+  end
+
+  def test_a_script_that_ends_without_shutdown_sends_its_events
+    srv = FakeServer.new
+    assert script(srv, "1010.times { |i| ol.capture('u1', \"e\#{i}\") }")
+    assert_equal Array.new(1010) { |i| "e#{i}" }, srv.names.flatten
+    srv.posts.clear
+    # Once, and an event captured after a shutdown too.
+    assert script(srv, "at_exit { ol.capture('u1', 'c') }; ol.capture('u1', 'a'); ol.shutdown; ol.capture('u1', 'b')")
+    assert_equal [%w[a], %w[b c]], srv.names
+  ensure
+    srv&.stop
+  end
+
+  def test_a_script_that_forks_sends_the_events_of_each_process_once
+    skip "no fork on this system" unless Process.respond_to?(:fork)
+    srv = FakeServer.new
+    assert script(srv, "ol.capture('u1', 'parent'); Process.wait(fork { ol.capture('u1', 'child') }); fork { nil }; Process.wait")
+    assert_equal %w[child parent], srv.names.flatten.sort
+  ensure
+    srv&.stop
+  end
+
+  def test_shutdown_works_in_a_signal_handler
+    skip "no signals on this system" if Gem.win_platform?
+    srv = FakeServer.new
+    out, inlet = IO.pipe
+    code = "trap('TERM') { ol.shutdown; $stdout.syswrite('handled'); exit! }; ol.capture('u1', 'a'); " \
+           "Process.kill('TERM', Process.pid); sleep 20"
+    script(srv, code, out: inlet)
+    inlet.close
+    assert_equal "handled", out.read
+    assert_equal [%w[a]], srv.names
+  ensure
+    srv&.stop
+  end
+
+  def test_a_thread_that_ended_is_replaced
+    srv = FakeServer.new
+    ol = client(srv, flush_at: 2)
+    ol.capture("u1", "a")
+    ol.instance_variable_get(:@thread).kill.join
+    ol.capture("u1", "b")
+    wait_until { srv.posts.any? }
+    assert_equal [%w[a b]], srv.names
+    ol.shutdown
+  ensure
+    srv&.stop
+  end
+
+  def test_an_error_handler_may_capture_and_shut_down
+    srv = FakeServer.new { "400 Bad Request" }
+    calls = 0
+    ol = client(srv, flush_at: 1, on_error: lambda { |_e|
+      calls += 1
+      ol.capture("u1", "noted")
+      ol.shutdown
+    })
+    ol.capture("u1", "a")
+    wait_until { calls.positive? }
+    sleep 0.1
+    assert_operator srv.posts.size, :<=, 2, "no request for each report"
+    assert_operator calls, :<=, 2, "nor a report for each report"
+    assert_equal Float::INFINITY, ol.instance_variable_get(:@deadline)
   ensure
     srv&.stop
   end
