@@ -102,7 +102,7 @@ mod tests {
                 .unwrap()
                 .build()
                 .unwrap()
-                .map(Result::unwrap)
+                .map(|b| b.unwrap())
                 .collect();
         let left = arrow::compute::concat_batches(&schema, &left).unwrap();
         let path = left.column_by_name("path").unwrap();
