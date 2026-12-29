@@ -39,3 +39,23 @@ test("a page that fails on its own does not keep a session open", async () => {
     mock.timers.reset();
   }
 });
+
+test("someone who reads is still there", async () => {
+  for (const type of ["wheel", "pointerdown"]) {
+    mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.parse("2026-12-29T09:00:00Z") });
+    try {
+      const p = await open({ answer: (url) => (url.includes("/poll") ? new Response("", { status: 500 }) : undefined) });
+      p.sdk.init({ ...CONFIG, autocapture: true });
+      for (let i = 0; i < 4; i++) {
+        mock.timers.tick(10 * MINUTE);
+        p.fire(type);
+      }
+      await fetch("https://app.example.com/poll");
+      await settled();
+      assert.ok((await p.events("$request_failed"))[0]?.session_id, type);
+      p.sdk.shutdown();
+    } finally {
+      mock.timers.reset();
+    }
+  }
+});
