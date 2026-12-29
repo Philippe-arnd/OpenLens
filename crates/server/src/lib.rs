@@ -158,6 +158,17 @@ pub struct AppState {
     pub caches: Arc<cache::Caches>,
 }
 
+impl AppState {
+    /// This state, for work that no page waits for: its queries always leave
+    /// a slot to the pages (D-310).
+    pub(crate) fn behind_pages(&self) -> Self {
+        Self {
+            query: self.query.behind_pages(),
+            ..self.clone()
+        }
+    }
+}
+
 /// How the server reads the free space of its data volume.
 pub type DiskSpace = fn(&std::path::Path) -> Option<(u64, u64)>;
 
@@ -362,10 +373,11 @@ type Job = fn(AppState) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()
 async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
     use rounds::caught;
     use tokio::time::{MissedTickBehavior, interval_at};
-    // A board that a job asks for is nobody looking at it (D-264).
+    // A board that a job asks for is nobody looking at it (D-264), and no
+    // page waits for the queries of a job (D-310).
     let state = AppState {
         boards: state.boards.for_jobs(),
-        ..state
+        ..state.behind_pages()
     };
     tokio::spawn(update::update_check());
     let heavy = Arc::new(tokio::sync::Mutex::new(()));

@@ -21,13 +21,15 @@ use crate::findings::{self, Finding};
 use crate::releases::PRODUCTION;
 
 /// The default board of a project as the host keeps it (#717): kept or
-/// not, and how long it took to compute last time.
+/// not, and how its last attempt went.
 #[derive(Debug, Clone, Default)]
 pub struct CachedBoard {
     /// The board and how old it is, when the host keeps one.
     pub board: Option<(Arc<Board>, Duration)>,
     /// How long it took to compute last time, when it was computed before.
     pub took: Option<Duration>,
+    /// Why the last attempt gave no whole board, when it did not (D-313).
+    pub failed: Option<crate::UnreadReason>,
 }
 
 /// The input of `portfolio.get`: none, the rows are the caller's projects.
@@ -180,6 +182,10 @@ pub struct Row {
     /// How long the board took to compute last time, in seconds (rounded
     /// up), when it was computed before.
     pub last_compute_secs: Option<u64>,
+    /// Why the last attempt to compute the board did not give a whole one
+    /// (D-313). The numbers of the row, if any, are from before it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub board_failed: Option<crate::UnreadReason>,
     /// The Outcomes over the last 7 days (#953), when the board is kept.
     pub outcomes: Option<Outcomes>,
     /// The newest production release, when the board is kept.
@@ -269,6 +275,7 @@ pub fn row(
             .filter(|s| *s >= 60)
             .and_then(|s| u64::try_from(s).ok()),
         last_compute_secs: cached.took.map(secs),
+        board_failed: cached.failed,
         outcomes: board.map(|(b, _)| Outcomes::of(b)),
         latest_release: board
             .and_then(|(b, _)| b.latest_release.as_ref())
@@ -327,6 +334,7 @@ mod tests {
             board_age_secs: Some(1),
             visitors_age_secs: None,
             last_compute_secs: Some(1),
+            board_failed: None,
             outcomes: Some(Outcomes {
                 reach,
                 ..Outcomes::default()
@@ -358,6 +366,7 @@ mod tests {
             let cached = CachedBoard {
                 board: Some((std::sync::Arc::new(board), Duration::ZERO)),
                 took: None,
+                failed: None,
             };
             row(&meta, &p, &cached, "UTC").visitors_age_secs
         };

@@ -31,6 +31,7 @@ pub mod audience;
 mod board;
 /// The board's server side: key actions and the 5xx share (#623).
 pub mod board_backend;
+mod board_blocks;
 pub mod board_cost;
 pub mod board_curves;
 mod board_detail;
@@ -759,6 +760,10 @@ pub struct Board {
     /// None: they are live.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub computed_at: Option<chrono::DateTime<Utc>>,
+    /// Set at each serving (D-313): why the last attempt to compute it again
+    /// gave no board. These numbers are from before it. None: it gave one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refresh_failed: Option<UnreadReason>,
     /// When the oldest of its long numbers was counted (D-266), when that is
     /// over a minute ago and before the rest: `users.mau`, `users.known`,
     /// `users.anonymous`, `visitors`, `accounts` and

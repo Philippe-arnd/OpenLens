@@ -46,6 +46,7 @@ pub use reads::{QueryReads, Reads};
 mod retry;
 pub use openlens_storage::rollup::replacing;
 mod rollup;
+mod slots;
 pub use openlens_storage::DaySize;
 pub use openlens_storage::rollup::last_closed;
 pub use rollup::{DayFeatures, ERROR_COUNT, INTERACTION, OCCURRENCES, SAMPLE_WEIGHT};
@@ -63,10 +64,6 @@ const PATIENT: Duration = Duration::from_secs(120);
 /// their waits included (D-267): a board whose queries fail one after the
 /// other would keep the other pages waiting for tens of minutes.
 const TOGETHER: Duration = Duration::from_secs(300);
-/// Longest a query that runs alone waits for the memory of those before it
-/// (D-267). They give it back within milliseconds, but a free-form one may
-/// hold some for as long as it runs.
-const MEMORY_BACK: Duration = Duration::from_secs(2);
 
 /// Where queries too big for their memory put the rest, in the data directory.
 const SPILLED: &str = "query-tmp";
@@ -295,6 +292,9 @@ pub struct QueryEngine {
     slots: Arc<tokio::sync::Semaphore>,
     /// How many `slots` there are: [`QueryEngine::alone`] takes them all.
     hot_slots: u32,
+    /// The turns of the background queries (D-310), one less than the slots.
+    /// Shared by every copy of the engine, as the slots are.
+    turns: Arc<tokio::sync::Semaphore>,
     /// Queries stopped at the time limit, shared by every copy (#346).
     timeouts: Arc<std::sync::atomic::AtomicU64>,
     /// Values for the `$name` placeholders of this copy's queries (#310).
@@ -305,6 +305,8 @@ pub struct QueryEngine {
     /// Queries of this copy run on one thread, with no other hot query
     /// beside them ([`QueryEngine::alone`]).
     alone: bool,
+    /// No page waits for the queries of this copy ([`Self::behind_pages`]).
+    background: bool,
     /// When the queries of this copy stop, whatever their own limit leaves
     /// them ([`QueryEngine::patient`]).
     end: Option<Instant>,
@@ -334,6 +336,8 @@ impl QueryEngine {
             u64::try_from(limits.memory).unwrap_or(u64::MAX),
             host::query_threads(),
         );
+        let hot_slots = u32::try_from(hot_slots).unwrap_or(u32::MAX);
+        let permits = |n: u32| tokio::sync::Semaphore::new(usize::try_from(n).unwrap_or(1));
         Self {
             root,
             limits,
@@ -345,12 +349,14 @@ impl QueryEngine {
             identity_scans: Arc::default(),
             identity_gen: Arc::default(),
             cold_turn: Arc::new(tokio::sync::Semaphore::new(COLD_TURNS)),
-            slots: Arc::new(tokio::sync::Semaphore::new(hot_slots)),
-            hot_slots: u32::try_from(hot_slots).unwrap_or(u32::MAX),
+            slots: Arc::new(permits(hot_slots)),
+            hot_slots,
+            turns: Arc::new(permits(slots::background_turns(hot_slots))),
             timeouts: Arc::default(),
             params: Arc::default(),
             cold: false,
             alone: false,
+            background: false,
             end: None,
             reads: None,
             failing: Arc::default(),
@@ -418,40 +424,6 @@ impl QueryEngine {
         self.end.map_or(limit, |end| {
             limit.min(end.saturating_duration_since(Instant::now()))
         })
-    }
-
-    /// This engine, for the second attempt at a query that ran out of
-    /// memory (D-267): on one thread, once the other hot queries are done
-    /// and before any new one starts.
-    ///
-    /// The pool gives the same share to every step that can go to disk, and
-    /// a query has each of its steps once per thread. On four threads, with
-    /// two more queries beside it, a step of a board's query gets a few
-    /// megabytes, whatever the pool. Alone on one thread, it gets more than
-    /// ten times as much.
-    fn alone(&self) -> Self {
-        Self {
-            alone: true,
-            ..self.clone()
-        }
-    }
-
-    /// Whether a step of a query still counts in the shares of the pool. Each
-    /// of them keeps a handle on it, also before it takes any memory.
-    fn pool_in_use(&self) -> bool {
-        let pool = self.runtime.as_ref().map(|r| &r.memory_pool);
-        pool.is_some_and(|pool| Arc::strong_count(pool) > 1)
-    }
-
-    /// Wait until the pool is whole again, for [`MEMORY_BACK`] at most. A
-    /// query that ran out of memory returns before all its threads have
-    /// stopped. Its second attempt has no other hot query beside it, but
-    /// would still share the pool with the first one, and fail as well.
-    async fn memory_back(&self) {
-        let until = Instant::now() + MEMORY_BACK;
-        while self.pool_in_use() && Instant::now() < until {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
     }
 
     /// Run `query` on this engine, and again when a second attempt can
@@ -843,19 +815,7 @@ impl QueryEngine {
         } else {
             None
         };
-        // A hot query waits for a slot before its time limit starts, and one
-        // that runs alone for all of them. Each attempt takes its own, so one
-        // that runs again holds none while it waits. The slots are given in
-        // the order they are asked for: the queries before it end first.
-        let _slot = if self.cold {
-            None
-        } else {
-            let wanted = if self.alone { self.hot_slots } else { 1 };
-            self.slots.acquire_many(wanted).await.ok()
-        };
-        if self.alone {
-            self.memory_back().await;
-        }
+        let _slot = self.slot().await;
         let limit = self.time_left();
         if limit.is_zero() {
             return Err(self.timed_out(TOGETHER));
