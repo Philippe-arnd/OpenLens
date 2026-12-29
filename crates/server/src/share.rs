@@ -272,7 +272,9 @@ pub(crate) async fn view(
                 // Of a finding, what it concludes and when: not why, nor
                 // who wrote it (#1148).
                 b.share_findings();
-                let whole = !b.in_flight.unread() && b.analysed.unavailable.is_none();
+                let whole = b.unread.is_empty()
+                    && !b.in_flight.unread()
+                    && b.analysed.unavailable.is_none();
                 let page =
                     openlens_ui::render_shared(|| openlens_ui::board(&info, &b, &f, "", None, &[]));
                 (page, whole)

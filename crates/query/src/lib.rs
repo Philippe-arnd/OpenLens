@@ -28,6 +28,7 @@ use datafusion::prelude::{Expr, SQLOptions, SessionConfig, SessionContext, col};
 use futures::StreamExt;
 
 mod aggregate;
+mod failing;
 pub mod functions;
 mod host;
 mod identity;
@@ -284,6 +285,8 @@ pub struct QueryEngine {
     alone: bool,
     /// Where this copy notes what its queries read (#1205): tests only.
     reads: Option<Reads>,
+    /// Queries of this copy that fail on purpose (#1206): tests only.
+    failing: failing::Failing,
     /// Results kept for longer than one board (#1199), shared by every copy
     /// of the engine.
     kept: Arc<Kept>,
@@ -317,6 +320,7 @@ impl QueryEngine {
             cold: false,
             alone: false,
             reads: None,
+            failing: Arc::default(),
             kept: Arc::default(),
             long: false,
         }
@@ -765,6 +769,7 @@ impl QueryEngine {
         if sql.len() > 20_000 {
             return Err(QueryError::Rejected("query is too long".into()));
         }
+        self.check_failing(sql)?;
         // A cold query waits for its turn, at most its time limit, and is
         // busy after that (#677, D-138): a burst of agent `sql` calls queues
         // instead of failing, and never runs beside the one under way.

@@ -15,6 +15,7 @@
 //! [`board_window`]), or a date range or past release (#513, D-060).
 
 use super::*;
+use crate::board_unread::Unread;
 use crate::ranges::Range;
 
 /// What the filter bar of a page needs, without the board (#329): the
@@ -119,7 +120,8 @@ async fn newest_releases(
 
 /// Compute the whole board for a project, with its feature map when it has
 /// one: what the home page shows ([`board_reusing`]) and the parts on
-/// demand ([`board_detail()`]). Queries run concurrently.
+/// demand ([`board_detail()`]). Queries run concurrently. A block that
+/// cannot be read fails it ([`Board::all_read`]).
 pub async fn board(
     q: &QueryEngine,
     project: &str,
@@ -128,6 +130,7 @@ pub async fn board(
 ) -> Result<FullBoard> {
     let long = Long::of(q, project, f, map.map(|(_, v)| v)).await;
     let home = Box::pin(board_reusing(q, project, f, map, None, &long)).await?;
+    home.all_read()?;
     let detail = Box::pin(board_detail(q, project, f, map, &home)).await?;
     Ok(FullBoard::of(home, detail))
 }
@@ -135,7 +138,9 @@ pub async fn board(
 /// What the home page of the board shows, with the period blocks `kept`
 /// from an earlier board of the same filters and map over the same closed
 /// days (#516, D-064): they are not read again. The numbers read through
-/// `long` may be kept ones too (D-266); every other block is read now.
+/// `long` may be kept ones too (D-266); every other block is read now. One
+/// of [`BoardBlock`] that fails is left out and named in
+/// [`Board::unread`] (D-269).
 pub async fn board_reusing(
     q: &QueryEngine,
     project: &str,
@@ -471,12 +476,17 @@ pub async fn board_reusing(
         mood,
     );
 
+    let mut unread = Unread::default();
     let mut b = Board {
         filters: Some(f.clone()),
         unavailable_days: unavailable,
-        lifecycle: Some(life?).filter(|l| !l.is_empty()),
-        visitors: anonymous_traffic?,
-        mood: mood?,
+        lifecycle: unread
+            .take(BoardBlock::Lifecycle, life)?
+            .filter(|l| !l.is_empty()),
+        visitors: unread
+            .take(BoardBlock::Visitors, anonymous_traffic)?
+            .flatten(),
+        mood: unread.take(BoardBlock::Mood, mood)?.flatten(),
         newest_releases: newest?,
         read: Some(ReadAt {
             now,
@@ -545,9 +555,11 @@ pub async fn board_reusing(
         .iter()
         .map(|r| (text(r, "date").unwrap_or_default(), int(r, "n")))
         .collect();
-    b.curves = curves?;
-    b.vitals = vitals?
-        .rows
+    b.curves = unread.take(BoardBlock::Curves, curves)?.flatten();
+    b.vitals = unread
+        .take(BoardBlock::Vitals, vitals)?
+        .map(|r| r.rows)
+        .unwrap_or_default()
         .iter()
         .filter_map(|r| {
             let name = text(r, "name")?;
@@ -645,7 +657,7 @@ pub async fn board_reusing(
         audience,
         feature_curves,
         agent_visitors,
-    ) = futures::try_join!(
+    ) = futures::join!(
         insights::flag_cohorts(q, project, &src, map.map(|(m, _)| m), f),
         crate::churn::line(q, project, map.map(|(m, _)| m), f, &churn_reads),
         crate::board_backend::read(q, project, f, server_spans, map.map(|(m, _)| m), now),
@@ -673,17 +685,29 @@ pub async fn board_reusing(
                 crate::agent_visitors::sessions(q, project, &src, m, f, agent_span, now).await?;
             Ok((v.sessions > 0).then_some(v))
         },
-    )?;
-    if let Some(c) = b.curves.as_mut().filter(|_| !reuse) {
-        c.features = feature_curves;
+    );
+    match unread.take(BoardBlock::Curves, feature_curves)? {
+        Some(of_features) => {
+            if let Some(c) = b.curves.as_mut().filter(|_| !reuse) {
+                c.features = of_features;
+            }
+        }
+        // One block: curves for some of the numbers only would leave the
+        // reader to guess which are missing.
+        None => b.curves = None,
     }
-    b.audience = audience;
-    b.agent_visitors = agent_visitors;
-    b.plans = plan_moves;
-    b.server = Some(server);
-    b.capture_coverage = Some(coverage);
-    b.churn = Some(churn_line);
-    b.flag_cohorts = cohorts;
+    b.audience = audience?;
+    b.agent_visitors = unread
+        .take(BoardBlock::AgentVisitors, agent_visitors)?
+        .flatten();
+    b.plans = unread.take(BoardBlock::Plans, plan_moves)?.flatten();
+    b.server = unread.take(BoardBlock::Server, server)?;
+    b.capture_coverage = unread.take(BoardBlock::CaptureCoverage, coverage)?;
+    b.churn = unread.take(BoardBlock::Churn, churn_line)?;
+    b.flag_cohorts = unread
+        .take(BoardBlock::FlagCohorts, cohorts)?
+        .unwrap_or_default();
+    b.unread = unread.blocks();
     b.total_events = i64::try_from(stored.rows).unwrap_or(i64::MAX);
     Ok(b)
 }

@@ -221,10 +221,7 @@ fn api_owner(state: &AppState, headers: &HeaderMap) -> String {
 async fn job_answer(state: &AppState, j: &Job) -> Response {
     let (board, revenue) = match &j.result {
         Some(done) => match done.whole(state, j).await {
-            Ok(b) => (
-                serde_json::to_value(&b).unwrap_or_default(),
-                json!(done.revenue.as_ref().ok()),
-            ),
+            Ok(b) => (b.json(), json!(done.revenue.as_ref().ok())),
             Err(e) => return crate::apierr::json(StatusCode::BAD_REQUEST, e.to_string()),
         },
         None => (serde_json::Value::Null, serde_json::Value::Null),

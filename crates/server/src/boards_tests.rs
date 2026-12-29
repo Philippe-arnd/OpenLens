@@ -416,6 +416,89 @@ async fn the_parts_of_a_board_are_computed_on_demand_and_kept_with_it() {
     super::full(&broken, &p.id, &f, None).await.unwrap_err();
 }
 
+/// A piece of the SQL of the board's Web Vitals only.
+const VITALS: &str = "approx_percentile_cont(v, 0.75) AS p75, count(*) AS samples";
+
+/// D-269: a board that lacks a block is shown while it rests, then computed
+/// again with no new data. What decides from a board refuses it, and the
+/// portfolio does not read "not measured" from it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_board_that_lacks_a_block_is_never_kept_as_a_whole_one() {
+    use openlens_engine::commands::Host;
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Partial", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let failing = crate::AppState {
+        query: state.query.failing_for_tests(&[VITALS]),
+        ..state.clone()
+    };
+    let f = crate::board_query::BoardQuery::default()
+        .filters("UTC")
+        .unwrap();
+    let key = super::key_of(&p.id, &f, None);
+    let lacks = async || {
+        let b = super::board(&failing, &p.id, &f, None).await.unwrap();
+        b.is_unread(openlens_engine::BoardBlock::Vitals)
+    };
+    assert!(lacks().await);
+    set_took(&state, std::time::Duration::from_secs(20));
+    assert!(lacks().await);
+    super::prewarm(&state).await;
+    assert_eq!(state.boards.computed(), 1, "it rests, and is served");
+
+    let entry = || state.boards.get(&key).unwrap();
+    let refused = Host::board(&failing, &p.id, &f, None).await.unwrap_err();
+    assert!(refused.to_string().contains("vitals"), "{refused}");
+    Host::full_board(&failing, &p.id, &f, None)
+        .await
+        .unwrap_err();
+    assert!(!entry().parts.computed(), "its parts were for nothing");
+    let portfolio = async || super::kept_default(&state, &p, None).await.board.is_some();
+    assert!(!portfolio().await);
+    // The API gives the rest of the whole board.
+    super::full(&failing, &p.id, &f, None).await.unwrap();
+
+    // It has rested, and no new data came: a whole one takes its place.
+    assert!(state.boards.rests(&key), "as a board that failed");
+    state.boards.clear_failed(&key);
+    set_took(&state, std::time::Duration::ZERO);
+    super::prewarm(&state).await;
+    assert_eq!(state.boards.computed(), 2);
+    assert!(entry().board.unread.is_empty() && portfolio().await);
+    Host::full_board(&state, &p.id, &f, None).await.unwrap();
+    super::prewarm(&state).await;
+    assert_eq!(state.boards.computed(), 2, "whole, it is up to date");
+}
+
+/// D-269: the numbers of a past range are not kept from a board that lacks
+/// some of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_past_range_keeps_nothing_of_a_board_that_lacks_a_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Past", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let failing = crate::AppState {
+        query: state.query.failing_for_tests(&[VITALS]),
+        ..state.clone()
+    };
+    let day = |ago| (chrono::Utc::now() - chrono::Duration::days(ago)).date_naive();
+    let f = openlens_engine::Filters {
+        window: openlens_engine::Window::Range {
+            from: day(9),
+            to: day(5),
+        },
+        tz: "UTC".into(),
+        ..openlens_engine::Filters::default()
+    };
+    super::board(&failing, &p.id, &f, None).await.unwrap();
+    assert!(state.boards.closed().is_empty());
+    state.boards.forget(&p.id);
+    super::board(&state, &p.id, &f, None).await.unwrap();
+    assert!(!state.boards.closed().is_empty());
+}
+
 #[test]
 fn a_bump_only_ages_its_own_project() {
     let c = BoardCache::default();

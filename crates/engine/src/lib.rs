@@ -40,6 +40,7 @@ mod board_people;
 mod board_range;
 mod board_sessions;
 mod board_success;
+mod board_unread;
 /// The board's newest release, compared (#614, #615, #1145).
 pub mod board_verdict;
 /// *Since your visit* on the board (#1060, D-168).
@@ -188,6 +189,7 @@ pub use board_detail::{
     Detail, FullBoard, ReadAt, board_detail, paths_to_success, retention_cohorts,
 };
 pub use board_kept::PeriodBlocks;
+pub use board_unread::{BoardBlock, UnreadBlock, UnreadReason};
 pub use board_window::{BoardWindow, Period, ReleaseMarker};
 pub use churn::{ChurnLine, ChurnReport, QuietUser, churn};
 pub use digest::{
@@ -233,6 +235,9 @@ pub enum EngineError {
     /// A filter value is not acceptable.
     #[error("invalid filter: {0}")]
     InvalidFilter(&'static str),
+    /// Blocks of a board that something had to be decided from (#1206).
+    #[error("part of the board could not be read now: {0}")]
+    Unread(String),
 }
 
 /// Result alias.
@@ -756,6 +761,10 @@ pub struct Board {
     /// their events are gone (cold tier, retention) and their rollups were
     /// not made with the map in force, so they count nobody. Oldest first.
     pub unavailable_days: Vec<String>,
+    /// The blocks that could not be read (#1206, D-269), and why; none
+    /// when all were. Their fields are empty and mean nothing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<UnreadBlock>,
     /// When it read its events, for the parts on demand ([`board_detail()`]).
     #[serde(skip)]
     pub read: Option<ReadAt>,
