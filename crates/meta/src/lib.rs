@@ -144,6 +144,9 @@ pub struct Meta {
     /// Bumped by every forget, so a set read before it is not cached after
     /// it (review of v0.3.0).
     forgotten_gen: std::sync::atomic::AtomicU64,
+    /// 0 when the log has nothing to lose, else 1 and the tries to empty it
+    /// that failed ([`Meta::log_to_empty`]).
+    log_marks: std::sync::atomic::AtomicU32,
 }
 
 const SCHEMA: &str = "
@@ -837,6 +840,7 @@ impl Meta {
             next_reader: Default::default(),
             forgotten: Mutex::default(),
             forgotten_gen: std::sync::atomic::AtomicU64::new(0),
+            log_marks: std::sync::atomic::AtomicU32::new(1),
         })
     }
 
@@ -871,6 +875,7 @@ impl Meta {
             next_reader: Default::default(),
             forgotten: Mutex::default(),
             forgotten_gen: std::sync::atomic::AtomicU64::new(0),
+            log_marks: std::sync::atomic::AtomicU32::new(0),
         })
     }
 

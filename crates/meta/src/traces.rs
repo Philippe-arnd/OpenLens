@@ -3,22 +3,55 @@
 //! [`Meta::open`] sets SQLite's `secure_delete`, which writes zeros over a row
 //! that goes, and [`Meta::empty_log`] cuts the log to nothing.
 
+use std::sync::atomic::Ordering::Relaxed;
+use std::time::Duration;
+
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Meta, Result};
 
+/// How long [`Meta::empty_log`] waits for the reads that use the log. Every
+/// write waits meanwhile.
+const LOG_WAIT: Duration = Duration::from_millis(300);
+
+/// How long any other write waits: what the connection is opened with.
+const WRITE_WAIT: Duration = Duration::from_secs(5);
+
 impl Meta {
     /// Put the log in the store and cut it to nothing, to call after an
-    /// erasure. `false` when a read kept it from it for as long as a write
-    /// waits: the next call does it.
+    /// erasure. `false` when a read kept it from it: the log is then still to
+    /// empty ([`Meta::log_to_empty`]), and so it is after an error.
     ///
     /// # Errors
     /// When the store cannot be written.
     pub fn empty_log(&self) -> Result<bool> {
         self.with(|c| {
-            let busy: i64 = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
-            Ok(busy == 0)
+            // Under the lock: what is marked from here on is for the next try.
+            let marked = self.log_marks.swap(0, Relaxed);
+            let emptied = c
+                .busy_timeout(LOG_WAIT)
+                .and_then(|()| c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0)))
+                .map(|busy: i64| busy == 0);
+            if !matches!(emptied, Ok(true)) {
+                let failed = marked.max(1).saturating_add(1);
+                self.log_marks.fetch_max(failed, Relaxed);
+            }
+            c.busy_timeout(WRITE_WAIT)?;
+            Ok(emptied?)
         })
+    }
+
+    /// Say that the log holds something that must go, for a caller that
+    /// cannot wait for [`Meta::empty_log`].
+    pub fn mark_log(&self) {
+        self.log_marks.fetch_max(1, Relaxed);
+    }
+
+    /// Whether the log is still to empty, and how many tries failed. A store
+    /// that has just been opened says so: the last run may have been stopped
+    /// before it did it.
+    pub fn log_to_empty(&self) -> Option<u32> {
+        self.log_marks.load(Relaxed).checked_sub(1)
     }
 
     /// Change the setting `key` with `change`, which reads the stored value

@@ -28,6 +28,37 @@ fn an_erased_person_is_in_no_file_of_the_store() {
     assert!(kept("seen:199"));
 }
 
+/// A read that uses the log keeps it from being emptied, for a short time and
+/// not for good: the store remembers that it is still to do.
+#[test]
+fn a_log_in_use_is_emptied_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("meta.db");
+    let store = openlens_meta::Meta::open(&path).unwrap();
+    assert_eq!(store.log_to_empty(), Some(0), "the last run may not have");
+    assert!(store.empty_log().unwrap());
+    assert_eq!(store.log_to_empty(), None);
+
+    store.set_setting("a", "1").unwrap();
+    let reader = Connection::open(&path).unwrap();
+    let read = "BEGIN; SELECT count(*) FROM settings;";
+    reader.execute_batch(read).unwrap();
+    let start = std::time::Instant::now();
+    assert!(!store.empty_log().unwrap());
+    assert!(!store.empty_log().unwrap());
+    // Less than the 5 seconds of any other write, twice over.
+    assert!(start.elapsed() < std::time::Duration::from_secs(4));
+    assert_eq!(store.log_to_empty(), Some(2));
+    store.mark_log();
+    assert_eq!(store.log_to_empty(), Some(2), "the tries still count");
+
+    reader.execute_batch("COMMIT").unwrap();
+    assert!(store.empty_log().unwrap());
+    assert_eq!(store.log_to_empty(), None);
+    let log = dir.path().join("meta.db-wal");
+    assert_eq!(std::fs::metadata(log).unwrap().len(), 0);
+}
+
 #[test]
 fn a_store_that_is_copied_stays_as_its_version_wrote_it() {
     let dir = tempfile::tempdir().unwrap();
