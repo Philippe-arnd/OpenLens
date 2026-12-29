@@ -410,8 +410,9 @@ const MAX_ALERT_ROWS: usize = 5_000;
 /// The users of production whose every failure from `from` to `now` (an
 /// `$error`, or a `$request_failed` the visitor did not interrupt) is a
 /// request that never reached the server: the failing-requests alert
-/// leaves them out (#959, D-157). 0 when anything is unknown or the read
-/// is capped: never more alerts left out than proven.
+/// leaves them out (#959, D-157). The team is left out here as it is of the
+/// count they are taken off. 0 when anything is unknown or the read is
+/// capped: never more alerts left out than proven.
 ///
 /// # Errors
 /// A failed query.
@@ -425,7 +426,7 @@ pub async fn unreached_users(
         "SELECT {cols}, event AS ev FROM events WHERE date >= '{since}' \
          AND timestamp >= {from} AND timestamp <= {to} AND environment = 'production' \
          AND event IN ('$request_failed', '$error') AND NOT (event = '$request_failed' AND {INTERRUPTED}) \
-         LIMIT {limit}",
+         AND NOT is_internal(distinct_id) LIMIT {limit}",
         cols = columns(),
         since = from.format("%Y-%m-%d"),
         from = lit(from),
