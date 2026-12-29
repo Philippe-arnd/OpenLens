@@ -195,6 +195,17 @@ test("an app that reads the choice just after init counts the page once, for the
   p.sdk.shutdown();
 });
 
+test("the detailed mode finds the flags the browser kept, before the server answers", async () => {
+  const p = await open({ kept: from0191(), answer: (url) => (url.includes("/flags?") ? new Response("", { status: 503 }) : undefined) });
+  p.sdk.init(ANONYMOUS);
+  assert.equal(p.sdk.isEnabled("mine"), false);
+  p.sdk.setMode("detailed");
+  assert.equal(p.sdk.isEnabled("mine"), true);
+  const [view] = await p.events("$pageview");
+  assert.deepEqual([view?.distinct_id, view?.properties.$flags], ["user-1", "mine"]);
+  p.sdk.shutdown();
+});
+
 test("nobody is found again after a logout in the anonymous mode", async () => {
   for (const dims of [{}, { internal: true }]) {
     const p = await open();
@@ -210,6 +221,15 @@ test("nobody is found again after a logout in the anonymous mode", async () => {
     assert.equal(JSON.parse(p.kept[KEY]!).uid, undefined);
     p.sdk.shutdown();
   }
+  // Nor the flags, when the server gives no others.
+  const theirs = await open({ kept: from0191(), answer: (url) => (url.includes("/flags?") ? new Response("", { status: 503 }) : undefined) });
+  theirs.sdk.init(ANONYMOUS);
+  theirs.sdk.identify("user-1");
+  theirs.sdk.reset();
+  theirs.sdk.setMode("detailed");
+  await theirs.events();
+  assert.equal(theirs.kept[`${KEY}_flags`], undefined);
+  theirs.sdk.shutdown();
   // A visitor nobody signed in stays the same one, though some apps call
   // `reset` on every page without a login.
   const kept = storage({ [KEY]: '{"anon":"a-1","dims":{},"sid":"s-1","last":1}' });
@@ -358,12 +378,14 @@ test("a mode chosen before the answer or before init holds", async () => {
   assert.equal((await early.events("x"))[0]?.distinct_id, "$cookieless_user");
   early.sdk.shutdown();
 
-  // A word nobody knows allows nothing more.
-  const typo = await open();
-  typo.sdk.init({ ...AUTO, mode: "Detailed" as "detailed" });
-  typo.sdk.track("x");
-  assert.equal((await typo.events("x"))[0]?.distinct_id, "$cookieless");
-  typo.sdk.shutdown();
+  // A word nobody knows allows nothing more, nor does `data-mode=""`.
+  for (const mode of ["Detailed", ""]) {
+    const typo = await open();
+    typo.sdk.init({ ...AUTO, mode: mode as "detailed" });
+    typo.sdk.track("x");
+    assert.equal((await typo.events("x"))[0]?.distinct_id, "$cookieless", mode);
+    typo.sdk.shutdown();
+  }
 });
 
 test("an app without a mode opens no channel and works as before", async () => {
