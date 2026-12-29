@@ -33,13 +33,14 @@ const ROLES: usize = 4 * openlens_featuremap::MAX_ROLES;
 /// The users of each role of `rows` over `span` (what follows `FROM`, with
 /// the UTC `day` of each row), the most first. The raw values that match no
 /// role (`unmatched:…`) come after the roles, so no number of them pushes one
-/// out.
+/// out. `days` is the same people before the average, to make a share of.
 pub(crate) fn roles_sql(rows: &str, span: Span) -> String {
     format!(
-        "SELECT role, {users} AS users, \
+        "SELECT role, {users} AS users, {days} AS days, \
          CASE WHEN role LIKE 'unmatched:%' THEN 1 ELSE 0 END AS gap FROM {rows} \
          GROUP BY role ORDER BY gap, users DESC LIMIT {ROLES}",
         users = users_over("day", span),
+        days = crate::population::user_days("day", ""),
     )
 }
 

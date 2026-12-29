@@ -49,7 +49,7 @@ async fn host_on(dir: tempfile::TempDir, evs: &[Event]) -> Mixed {
     Mixed::of(dir, q)
 }
 
-async fn host(evs: &[Event]) -> Mixed {
+pub(super) async fn host(evs: &[Event]) -> Mixed {
     host_on(store(evs).0, evs).await
 }
 
@@ -213,7 +213,7 @@ async fn several_days_are_the_average_of_the_days() {
 
 /// 4 new anonymous users a day for ten days; `kind` says what those of a day
 /// did, today being 0.
-fn four_a_day(kind: impl Fn(i64) -> Kind) -> Vec<Event> {
+pub(super) fn four_a_day(kind: impl Fn(i64) -> Kind) -> Vec<Event> {
     let mut evs = Vec::new();
     for day in 0..10 {
         let mut today = in_browsers(USER, kind(day), day * 1_000);

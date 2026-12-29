@@ -23,6 +23,9 @@ pub(super) fn of(u: &Usage, n: i64) -> i64 {
 
 /// Every number of people of `h`, as shown. The shares stay.
 pub(super) fn show(h: &mut MapHealth, u: &Usage) {
+    for f in &mut h.features {
+        f.user_days = f.users;
+    }
     if !u.daily.on() {
         return;
     }
