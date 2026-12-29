@@ -163,3 +163,20 @@ async fn settings_that_cannot_be_read_do_not_look_unset() {
         assert!(body_text(r).await.contains("could not be read now"));
     }
 }
+
+/// An audit log that cannot be read is not one where nothing happened.
+#[tokio::test]
+async fn an_audit_log_that_cannot_be_read_is_an_error() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let page = async |h: &Harness| get(h, "/audit", Some(&owner), false).await;
+    let api = async |h: &Harness| get(h, "/api/audit", None, true).await;
+    assert_eq!(page(&h).await.status(), StatusCode::OK);
+    assert_eq!(api(&h).await.status(), StatusCode::OK);
+    h.state.meta.lose_table_for_tests("audit").unwrap();
+    for r in [page(&h).await, api(&h).await] {
+        assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let said = body_text(r).await;
+        assert!(said.contains("audit log could not be read now"), "{said}");
+    }
+}
