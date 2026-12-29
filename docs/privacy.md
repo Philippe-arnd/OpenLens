@@ -71,7 +71,7 @@ When an uptime check gets no answer, the server tells an app that is down from i
 | Id | a daily hash on the server: a visitor can't be followed from one day to the next | the same daily hash, and whether somebody is signed in, never who | a random id kept on the device, linked to the user on `identify` | the same as Standard |
 | Session recordings | none | none; for a person who chose detail, the same as Full | none | yes: inputs and texts masked unless the app unmasks them |
 | `/flags` query string | `plan`, `country` and the `properties` given to `identify`, if you call it (not stored) | nothing about the person | the same as Exempt | the same as Exempt |
-| What you lose | returning visitors, the link from a visit to the account it led to, recordings and the mood check | for everyone who did not choose detail: retention and churn, person pages, splits by role, account or plan, recordings, surveys and the mood check. Use, success and errors stay, day by day | recordings | nothing |
+| What you lose | returning visitors, the link from a visit to the account it led to, recordings and the mood check | for everyone who did not choose detail: retention and churn, person pages, splits by role, account or plan, recordings, surveys and the mood check. Active users, use, success and errors still count everybody signed in, for one day or as the average of the days | recordings | nothing |
 | Typical basis | designed to meet the conditions of the CNIL audience-measurement exemption (below); you check that they hold | for you to decide, since signed-in people are counted too; for those who chose detail, their choice in your app | consent, where `localStorage` is treated like a cookie | consent |
 
 **Exempt, the conditions to check** (CNIL, audience measurement exempt from consent). OpenLens is designed to meet them, but only you can confirm they hold for your site:
@@ -111,6 +111,8 @@ For an app that measures everybody anonymously, and in detail only the people wh
 **What the browser sends in the anonymous mode.** What the cookieless mode sends, plus one fact: somebody is signed in. `identify` sends neither the user's id, nor their role, account or plan. A team account (`internal: true`) is not even said to be signed in. There is no recording, no survey and no mood check.
 
 **What the server makes of it.** The same daily hash as in the cookieless mode, with a mark for a signed-in person. People behind one address with the same browser count as one, so the figures of a day are a lower bound in an office.
+
+**Who is counted** (D-322, [KPIs](kpis.md#people-measured-anonymously)). A figure of one day counts everybody signed in, anonymous or in detail. Over several days it is the average of the days, since the hash changes every day. What follows people from one day to another (retention, churn, returning users, accounts) counts only those who chose detail, and OpenLens says so beside the figure.
 
 **When a person chooses detail,** recording and identification start with the change. What they did before is never linked to them. **When they take it back,** the SDK drops what it had not sent, stops the recording and empties what it kept in the browser. The app's server then erases what OpenLens holds about them, with `withdraw` (see [Rights](#rights-of-the-people-you-measure)).
 

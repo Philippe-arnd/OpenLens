@@ -5,7 +5,7 @@ You are the agent that maintains a web app. Your goal: your user's **first login
 **Start here.** Call the MCP tool `onboarding` (or `openlens-cli onboarding`, `GET /api/setup`). It says what is done, the `next` step (with its tool and its step in this guide), and the `suggestions` to propose once the app is wired. Follow `next` until it is null.
 
 - **Ask your user one question before you write code:** measure everybody *anonymously by default*, and in detail only the people who choose it, or *in detail for everyone*?
-  - **Anonymously:** no id, no role, no recording, and nothing kept in the browser. Each feature's use, success and errors are still counted, day by day. Retention, person pages and splits by role or plan cover only the people who chose detail.
+  - **Anonymously:** no id, no role, no recording, and nothing kept in the browser. Active users, each feature's use and success, and errors still count everybody signed in: on a day as they are, over a week or a month as the average of the days. Retention, churn, accounts, person pages and splits by role or plan cover only the people who chose detail.
   - **In detail:** all of that for everyone, with their user id. What each choice stores: [privacy.md](../privacy.md#profiles).
 
   OpenLens does not choose for them. Without an answer, keep the SDK's default, in detail, and say so when you hand over. If they answer *anonymously*, follow the steps below with what [People measured anonymously](#people-measured-anonymously) changes.
@@ -210,6 +210,8 @@ await ol.forget(user.id, "withdraw"); // or "leave". It throws unless OpenLens s
 The other server SDKs have [the same call](../../sdk/SERVER.md#forget-a-person). Without an SDK: `DELETE /api/projects/<id>/people/<user id, URL-encoded>/forget?reason=withdraw`. A 200 with `{"done":true}` means done. After 429, 5xx or no answer, send the same call again later.
 
 **Skip** the backfill (step 5), micro-surveys (8b) and the mood check (8d): these people are never asked anything. **Verify** (step 6) with an account that is not `internal`, since the team's own are not counted as signed in: it says `"ok": true` with nobody identified. Never turn the anonymous mode off to get an id, a role or a recording.
+
+**Tell your user how to read the numbers** ([who counts](../kpis.md#people-measured-anonymously)). In an app that measured everyone in detail before, the weekly and monthly users fall once, when the first person signs in anonymously: they become the average of the days. An answer with a `population` says whom its numbers count.
 
 ## Landing page and app
 
