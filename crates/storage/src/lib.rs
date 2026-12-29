@@ -329,6 +329,13 @@ impl Writer {
         self.buffer.len()
     }
 
+    /// Whether events of `project` on the UTC day `day` are not in Parquet
+    /// yet.
+    pub fn holds(&self, project: &str, day: chrono::NaiveDate) -> bool {
+        let of_day = |ev: &Event| ev.project == project && ev.timestamp.date_naive() == day;
+        self.buffer.iter().any(of_day)
+    }
+
     /// Write buffered events to Parquet and start a fresh WAL. Returns the
     /// number of events flushed.
     pub fn flush(&mut self) -> Result<usize> {

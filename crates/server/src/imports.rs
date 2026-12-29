@@ -80,10 +80,8 @@ pub(crate) fn under_way(
 ) -> bool {
     // A flush that holds the writer may be writing them.
     let waiting = || {
-        state.writer.try_lock().map_or(true, |w| {
-            let days = w.buffered_days();
-            days.get(project).is_some_and(|days| days.contains(&day))
-        })
+        let writer = state.writer.try_lock();
+        writer.map_or(true, |w| w.holds(project, day))
     };
     last(state, project, day)
         .is_some_and(|at| now - at < Duration::seconds(QUIET_SECONDS) || waiting())
