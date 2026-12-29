@@ -10,7 +10,7 @@ import diagnostics from "node:diagnostics_channel";
 import { AsyncLocalStorage, AsyncResource } from "node:async_hooks";
 import { MAX_BATCH, MAX_BODY, encodeEvent } from "./batch.js";
 import { Labels, isLabel } from "./labels.js";
-import { contentType, followRouters, routeOf, safeCall } from "./routes.js";
+import { contentType, followRouters, routeOf, safeCall, unawaited } from "./routes.js";
 import { TraceFilters } from "./seen.js";
 
 /** @typedef {{ role?: string, account?: string, plan?: string }} Dimensions */
@@ -202,7 +202,7 @@ export class OpenLens {
       const before = this.reporting;
       this.reporting = true;
       try {
-        if (onError) onError(e);
+        if (onError) unawaited(onError(e));
         else if (loud) console.warn(e.message);
       } catch {
         // the app's own handler failed

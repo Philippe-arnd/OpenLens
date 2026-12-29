@@ -359,3 +359,28 @@ test("the error of a wrong host does not quote the user", async () => {
   assert.ok(!/user-42|acme/.test(`${errors[0].message} ${errors[0].cause?.input} ${errors[0].input}`));
   await ol.shutdown();
 });
+
+test("an async function of the app that fails does not end the process", async () => {
+  const code = `import { OpenLens } from ${JSON.stringify(new URL("../src/index.js", import.meta.url).href)};
+    import { EventEmitter } from "node:events";
+    const late = async () => { throw new Error("app"); };
+    const sent = [];
+    const fetch = async (_url, init) => { sent.push(...JSON.parse(init.body).batch); return new Response("{}", { status: sent.length > 9 ? 200 : 500 }); };
+    const ol = new OpenLens({ host: "http://x", key: "k", fetch, onError: late });
+    const res = Object.assign(new EventEmitter(), { statusCode: 200, headersSent: true, getHeader: () => "text/html" });
+    const req = { method: "GET", url: "/a", headers: {} };
+    ol.express({ user: late, label: late, route: late })(req, res, () => {});
+    res.emit("finish");
+    ol.expressErrors()(new Error("boom"), req, res, () => {});
+    await ol.flush();
+    await new Promise((go) => setTimeout(go, 20));
+    const [error] = sent.filter((e) => e.event === "$error");
+    console.log(error.distinct_id);
+    process.exit(0);`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
+  let out = "", err = "";
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (err += d));
+  assert.equal(await new Promise((done) => child.on("close", done)), 0, err);
+  assert.equal(out.trim(), "$server");
+});

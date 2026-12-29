@@ -373,6 +373,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The temporary files of large queries are in the data directory** (#1227), under `query-tmp`, and are deleted at each start. They take 8 GB at most. They were in the temporary directory of the system, where a crash left them.
 
 ### Fixed
+- **Node SDK: an `async` function given as `onError`, `user`, `label` or `route` no longer ends the app when it fails,** and what it returns is not taken for a person or a label. The SDK does not wait for these functions: they must answer at once.
 - **An error's addresses are kept without what follows `?` or `#`,** in its message, its stack and its source, whatever SDK sent it. The line and the column stay, so source maps read them as before. The groups of errors do not split: one whose message holds such an address is named without it from now on, so a ticket recorded on it may have to be recorded again.
 - A clicked link keeps its page only, also from a browser SDK older than 0.19.1, and none for `mailto:` and `tel:`. Of an `fbclid` or a `msclkid`, only the channel is kept.
 - **`verify` no longer takes its own test person for a user** (#1236): in an app that never calls `identify`, the second run said that users were identified.
