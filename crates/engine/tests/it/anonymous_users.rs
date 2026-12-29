@@ -791,6 +791,12 @@ async fn the_visitors_of_the_lifecycle_are_those_of_an_average_day() {
             let rate = l.total.visitor_rate.unwrap();
             assert_eq!((rate.available, rate.visitors), (false, 8), "{from}");
         }
+        // The board says the same: 7.8 visitors, and not the 10.4 people of
+        // an average day less 2.6 users, each rounded first.
+        let b = board(&host.query, "p", &f, Some((&m, 1))).await.unwrap();
+        assert_eq!((b.users.mau, b.users.anonymous), (3, 8), "{from}");
+        let all = openlens_engine::commands::portfolio::Outcomes::of(&b).visitors;
+        assert_eq!(all, 10, "everybody, rounded once too: {from}");
     }
 }
 

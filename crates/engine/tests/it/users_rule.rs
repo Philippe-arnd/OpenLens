@@ -794,7 +794,7 @@ pub(super) async fn surfaces(host: &Mixed) -> Surfaces {
             ("feature page, release", ctx.releases[0].success_users),
         ],
         everyone: vec![
-            ("board", b.users.mau + b.users.anonymous),
+            ("board", b.users.all_visitors()),
             ("digest", digest.visitors.now),
             ("audience", audience.all_visitors),
             ("live", live.all_visitors_30m),
