@@ -376,8 +376,8 @@ function sample(event, props, d) {
   if (!d.on) return null;
   return d.r < 1 ? { ...props, $sample: d.r } : props;
 }
-function validRate(v) {
-  return typeof v === "number" && v >= 0 && v <= 1 ? v : void 0;
+function validRate(v, or) {
+  return typeof v === "number" && v >= 0 && v <= 1 ? v : or;
 }
 
 // src/unload.ts
@@ -516,6 +516,7 @@ var state;
 var queue = [];
 var consent;
 var who;
+var paused = false;
 var timer;
 var lastPath = "";
 var activeFlags = [];
@@ -546,18 +547,21 @@ function kept(name) {
   }
 }
 function keep(name, value) {
-  var _a;
   try {
-    (_a = deviceStore()) == null ? void 0 : _a.setItem(storageKey() + name, JSON.stringify(value));
+    deviceStore().setItem(storageKey() + name, JSON.stringify(value));
   } catch {
   }
 }
-function forget() {
-  state = fresh();
-  flagsAsked++;
+var removed = {};
+function move(back) {
   try {
-    for (const k of Object.keys(localStorage)) {
-      if (k.startsWith(storageKey()) || /^openlens_(unsent$|rseq_)/.test(k)) localStorage.removeItem(k);
+    const from = back ? removed : localStorage;
+    const to = back ? deviceStore() : removed;
+    for (const k of Object.keys(from)) {
+      if (k.startsWith(storageKey()) || /^openlens_(unsent$|rseq_)/.test(k)) {
+        to[k] = to[k] || from[k];
+        delete from[k];
+      }
     }
   } catch {
   }
@@ -571,7 +575,7 @@ function refresh() {
 }
 function load() {
   const s = kept("");
-  if ((s == null ? void 0 : s.dims) && s.last >= state.last) state = s;
+  if (s && s.dims && s.last >= state.last) state = s;
 }
 function route() {
   const hash = /^#!?(\/[^?#]*)/.exec(location.hash);
@@ -644,7 +648,7 @@ function enqueue(event, sid, props) {
       properties: { ...base(), ...writable(props) }
     })
   );
-  if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
+  queue.splice(0, queue.length - MAX_QUEUE);
 }
 function track(event, props) {
   if (!cfg || consent === "denied") return;
@@ -733,7 +737,6 @@ function loadFlags() {
   }
   const n = ++flagsAsked;
   origFetch(`${cfg.host}/flags?${q}`).then((r) => r.ok ? r.json() : null).then((j) => {
-    var _a, _b;
     if (!j || n !== flagsAsked) return;
     if (Array.isArray(j.surveys)) {
       activeSurveys = j.surveys;
@@ -741,8 +744,8 @@ function loadFlags() {
     }
     sisterHosts = validSisters(j.sister_hosts);
     startMood(j.mood);
-    keep("_rate", replayRate = (_a = validRate(j.replay_rate)) != null ? _a : 1);
-    keep("_srate", sampleRate = (_b = validRate(j.sample_rate)) != null ? _b : 1);
+    keep("_rate", replayRate = validRate(j.replay_rate, 1));
+    keep("_srate", sampleRate = validRate(j.sample_rate, 1));
     wake();
     if (j.flags) {
       keep("_flags", activeFlags = j.flags);
@@ -765,21 +768,24 @@ function identify(id, dims = {}) {
   if (!cfg || !id) return;
   id = String(id);
   refresh();
-  const anon = state.uid ? void 0 : state.anon;
+  const anon = state.ih ? void 0 : state.anon;
   if (state.uid && state.uid !== id) reset();
-  who = [id, dims];
-  if (consent === "denied") return;
+  if (consent === "denied") {
+    who = [id, dims];
+    return;
+  }
   const { created_at, seats, ...traits } = writable(dims);
   state.uid = id;
   state.dims = { ...state.dims, ...traits };
   const created = createdAt(created_at);
-  const h = fnv(id + JSON.stringify(state.dims) + (created || "") + (seats != null ? seats : ""));
+  const h = fnv(id + JSON.stringify(state.dims) + (created || "") + (seats || ""));
   const day = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-  const same = !anon && h === state.ih && day === state.iday;
+  const same = h === state.ih && day === state.iday;
   state.ih = h;
   state.iday = day;
   save();
   if (same) return;
+  who = [id, dims];
   const props = anon ? { $anon_distinct_id: anon } : {};
   if (created) props.$created_at = created;
   if (seats) props.$seats = seats;
@@ -799,6 +805,7 @@ function reset() {
 }
 function setConsent(granted) {
   const before = consent;
+  paused = false;
   if (cfg && refuses()) granted = false;
   consent = granted ? "granted" : "denied";
   if (!cfg) return;
@@ -806,18 +813,26 @@ function setConsent(granted) {
     queue = [];
     lastPath = "";
     repeats.clear();
-    forget();
+    flagsAsked++;
+    if (who) state.ih = void 0;
+    move();
   } else {
     if (before !== "granted") start();
     flush();
-    if (cfg.replay !== false && !cfg.cookieless) startReplay();
   }
+  wake();
+}
+function pause() {
+  if (consent !== "granted") return;
+  consent = "denied";
+  paused = true;
   wake();
 }
 function flush(beacon = false) {
   if (!cfg || consent !== "granted") return;
+  who = void 0;
   for (const r of repeats.take()) enqueue(r.event, r.sid, r.props);
-  if (queue.length === 0) return;
+  if (!queue.length) return;
   const batch = queue;
   const body = `{"sent_at":"${(/* @__PURE__ */ new Date()).toISOString()}","batch":[${batch}]}`;
   queue = [];
@@ -883,7 +898,7 @@ function pageview(left) {
   const path = route();
   if (path === lastPath || consent === "denied") return;
   reportScroll(left);
-  const first = lastPath === "";
+  const first = !lastPath;
   lastPath = path;
   track(
     "$pageview",
@@ -915,14 +930,14 @@ function describe(el2, path) {
   if (marked(up, "help")) p.$help = true;
   const id = el2.getAttribute("id");
   if (id) p.$id = id;
-  const typed = el2.matches(`input,form,${TYPED}`) || el2.querySelector(TYPED);
+  const typed = up.some((x) => x.matches(TYPED)) || el2.matches("input,form") || el2.querySelector(TYPED);
   const masked = marked(up, "mask");
   const text = (el2.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
   if (!typed && !masked && text && (f || !personal(text))) p.$text = text;
   const label = authorLabel(up);
   if (label) p.$label = label;
   if (!typed && unnamed(el2, text + label)) p.$unnamed = selector(el2);
-  const href = !masked && el2.getAttribute("href") || "";
+  const href = !typed && !masked && el2.getAttribute("href") || "";
   const to = href.split(/[?#]/)[0].slice(0, 200);
   if (to && resourcePath(href, "http://a").includes("/")) p.$href = to;
   return p;
@@ -938,25 +953,31 @@ function autocapture() {
   for (const m of ["pushState", "replaceState"]) {
     const orig = history[m];
     history[m] = function(...args) {
-      const left = reached();
       const r = orig.apply(this, args);
-      setTimeout(() => pageview(left), 0);
+      if (lastPath && route() !== lastPath) {
+        const left = reached();
+        setTimeout(() => pageview(left), 0);
+      }
       return r;
     };
   }
-  on("popstate", () => pageview());
-  on("hashchange", () => pageview());
+  for (const type of ["popstate", "hashchange"]) on(type, () => pageview());
   addEventListener("pageshow", (e) => {
     if (e.persisted) {
+      if (deviceStore() && !kept("")) pause();
       lastPath = "";
       pageview();
     }
   });
   const seen = () => input = Date.now();
-  on("pointerdown", seen);
-  on("keydown", seen);
+  for (const type of ["pointerdown", "keydown", "wheel"]) on(type, seen);
   on("scroll", () => maxScroll = Math.max(maxScroll, depth(0)));
-  on("visibilitychange", () => gone() && reportScroll());
+  let hides = 0;
+  on("visibilitychange", () => {
+    if (!gone()) return;
+    hides++;
+    reportScroll();
+  });
   on(
     "click",
     (e) => {
@@ -998,7 +1019,7 @@ function autocapture() {
       if (!f || !start2) return;
       fields.delete(f.el);
       const [label] = f.el.labels || [];
-      const name = (f.el.getAttribute("name") || f.el.id || f.el.getAttribute("aria-label") || label && label.textContent.trim() || f.el.type).slice(0, 60);
+      const name = (f.el.getAttribute("name") || f.el.id || f.el.getAttribute("aria-label") || label && !label.querySelector(TYPED) && label.textContent.trim() || f.el.type).slice(0, 60);
       track("$field", {
         $form: formName(f.form),
         $field: name,
@@ -1034,8 +1055,6 @@ function autocapture() {
   const loaded = lastPath;
   trackVitals((name, value, rating, facts) => track("$vital", { ...facts, $name: name, $value: value, $rating: rating, $pathname: loaded }));
   const own = (u) => u.startsWith(cfg.host);
-  let hides = 0;
-  on("visibilitychange", () => gone() && hides++);
   const at = () => ({ t: Date.now(), h: hides, hidden: gone() });
   const failed = (method, rawUrl, status, trace, start2, err) => {
     const { $ms, ...how } = failFacts(start2, at(), err);
@@ -1165,13 +1184,15 @@ function init(config) {
   activeVariants = kept("_variants") || {};
   replayRate = validRate(kept("_rate"));
   sampleRate = validRate(kept("_srate"));
-  if (refused) forget();
+  if (refused) move();
   arrive();
   if (consent === "denied") return;
   start();
-  if (config.replay !== false && !config.cookieless && consent === "granted") startReplay();
 }
 function start() {
+  refresh();
+  move(true);
+  save();
   const auto = cfg.autocapture !== false;
   if (!timer) {
     on("click", linkOut);
@@ -1185,13 +1206,17 @@ function start() {
     addEventListener("visibilitychange", () => gone() ? flush(true) : unloadBudget.reset());
     addEventListener("pagehide", () => flush(true));
     addEventListener("pageshow", () => unloadBudget.reset());
+    addEventListener("storage", (e) => {
+      if (e.key !== storageKey()) return;
+      if (!e.newValue) pause();
+      else if (paused) setConsent(true);
+    });
   } else if (auto && sawPage) pageview();
   if (consent !== "granted") return;
-  refresh();
-  save();
   loadFlags();
   resendParked();
   if (who) identify(...who);
+  if (cfg.replay !== false && !cfg.cookieless) startReplay();
 }
 function startReplay() {
   if (window.__openlensReplay) return;
