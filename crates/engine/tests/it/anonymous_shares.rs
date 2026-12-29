@@ -56,7 +56,7 @@ async fn a_change_is_made_before_the_averages_are_rounded() {
         assert!(first.ends_with(", 10% more than last week."), "{first}");
 
         let b = board(q, "p", &on_a_window, None).await.unwrap();
-        let w = b.window.unwrap();
+        let w = b.window.as_ref().unwrap();
         assert_eq!((w.current.users, w.previous.users), (now, before));
         assert_eq!(w.users_change.is_some(), daily);
         assert!(w.users_change.is_none_or(|c| (c - 0.1).abs() < 1e-9));
