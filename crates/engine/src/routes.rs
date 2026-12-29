@@ -41,6 +41,7 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use crate::verdict::{Check, Value, difference};
+use crate::whole::{GROUPS, among, per_part_sql};
 use crate::{EngineError, Result, int, text};
 
 pub mod drift;
@@ -227,7 +228,8 @@ struct Picked {
 /// The SQL reading, per route (and per the `extra` expression, selected as
 /// `part`) where `w` holds, the data point with exemplars and the slowest
 /// request (`slow_rk = 1`) and the first data point answered 5xx with
-/// exemplars (`err_rk = 1`), with their properties; `limit` rows at most.
+/// exemplars (`err_rk = 1`), with their properties; `limit` rows at most,
+/// the slowest first.
 fn exemplars_sql(w: &str, extra: Option<&str>, limit: usize) -> String {
     let route = attr_sql("http\\.route", "\"((?:[^\"\\\\]|\\\\.){1,300})\"");
     let method = attr_sql("http\\.request\\.method", "\"([A-Z]{1,10})\"");
@@ -244,8 +246,8 @@ fn exemplars_sql(w: &str, extra: Option<&str>, limit: usize) -> String {
          r AS (SELECT *, row_number() OVER (PARTITION BY {part}method, route ORDER BY mx DESC, ts) AS slow_rk, \
          row_number() OVER (PARTITION BY {part}method, route, bad ORDER BY ts, mx DESC) AS err_rk FROM s \
          WHERE method IS NOT NULL AND route IS NOT NULL) \
-         SELECT {part}method, route, status, bad, slow_rk, err_rk, props FROM r \
-         WHERE slow_rk = 1 OR (bad = 1 AND err_rk = 1) LIMIT {limit}",
+         SELECT {part}method, route, status, bad, slow_rk, err_rk, mx, props FROM r \
+         WHERE slow_rk = 1 OR (bad = 1 AND err_rk = 1) ORDER BY mx DESC LIMIT {limit}",
         event = openlens_event::names::REQUEST_STATS,
     )
 }
@@ -519,8 +521,9 @@ pub async fn list(
     Ok(out)
 }
 
-/// Each release's routes in `environment` since `since` (a `YYYY-MM-DD`
-/// day), by release name: what the verdict compares.
+/// The routes of release `this` and of each of `others` in `environment`
+/// since `since` (a `YYYY-MM-DD` day), by release name: what the verdict
+/// compares. The exemplars are those of `this`, the only ones shown.
 ///
 /// # Errors
 /// A bad environment or a failed query.
@@ -530,19 +533,19 @@ pub(crate) async fn by_release(
     environment: &str,
     since: &str,
     map: Option<&FeatureMap>,
+    (this, others): (&str, &[&str]),
 ) -> Result<HashMap<String, Vec<RouteStat>>> {
     let mut params = openlens_sqlgen::Params::new();
     let env = params
         .set("env", environment)
         .map_err(|_| EngineError::InvalidFilter("environment"))?;
-    let w = format!(
-        "date >= '{since}' AND environment = {env} AND release IS NOT NULL AND release <> ''"
-    );
+    let of_this = among(&mut params, "release", &[this]);
+    let of_all = among(&mut params, "release", &[&[this][..], others].concat());
+    let w = |of: &str| format!("date >= '{since}' AND environment = {env} AND {of}");
     let qp = q.with_params(&params);
-    let (sums, picks) = (
-        stats_sql(&w, Some("release"), MAX_ROUTES),
-        exemplars_sql(&w, Some("release"), MAX_ROUTES * 2),
-    );
+    let sums = stats_sql(&w(&of_all), Some("release"), GROUPS);
+    let sums = per_part_sql(&sums, "requests", MAX_ROUTES);
+    let picks = exemplars_sql(&w(&of_this), None, MAX_ROUTES * 2);
     let (keys, r, ex) = futures::join!(
         ranked_key_actions(q, project, map),
         qp.sql(project, &sums),
@@ -555,8 +558,8 @@ pub(crate) async fn by_release(
         }
     }
     let ex = picked(&ex?.rows);
-    for (release, list) in &mut out {
-        attach(list, &ex, Some(release.as_str()));
+    if let Some(list) = out.get_mut(this) {
+        attach(list, &ex, None);
     }
     Ok(out)
 }

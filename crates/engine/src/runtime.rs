@@ -189,7 +189,7 @@ fn runtime_sql(w: &str) -> String {
          max({rss}) AS rss, max({heap}) AS heap, \
          median({p50}) AS p50_s, median({p99}) AS p99_s \
          FROM r JOIN f ON r.release = f.release \
-         GROUP BY r.release ORDER BY min(f.t0) LIMIT {MAX_RELEASES}",
+         GROUP BY r.release ORDER BY min(f.t0) DESC LIMIT {MAX_RELEASES}",
         event = openlens_event::names::RUNTIME_STATS,
         rss = bytes("process\\.memory\\.usage"),
         heap = bytes("v8js\\.memory\\.heap\\.used"),
@@ -250,7 +250,8 @@ pub async fn by_release(
         .with_params(&params)
         .sql(project, &runtime_sql(&w))
         .await?;
-    Ok(r.rows.iter().filter_map(row_runtime).collect())
+    // Read newest first, so that a cut leaves the oldest out.
+    Ok(r.rows.iter().rev().filter_map(row_runtime).collect())
 }
 
 #[cfg(test)]
@@ -285,6 +286,24 @@ mod tests {
         // Nothing before: the number alone.
         let alone = check(&leaking, None);
         assert!(alone.previous.is_none() && alone.p_value.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_cut_read_keeps_the_newest_releases() {
+        let events: Vec<_> = (0..3)
+            .map(|i| {
+                let mut e = crate::whole::tests::event("$server", "s", "$runtime_stats");
+                e.uuid = format!("r{i}");
+                e.release = Some(format!("v{i}"));
+                e.timestamp += chrono::Duration::minutes(i);
+                e.properties = r#"{"process.memory.usage":100,"$window_s":60}"#.into();
+                e
+            })
+            .collect();
+        let (_dir, q) = crate::whole::tests::engine(&events, 2);
+        let read = by_release(&q, "p", "production", "2000-01-01").await;
+        let names: Vec<String> = read.unwrap().into_iter().map(|r| r.release).collect();
+        assert_eq!(names, ["v1", "v2"]);
     }
 
     #[test]

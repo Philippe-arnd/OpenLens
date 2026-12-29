@@ -26,6 +26,7 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use crate::routes::{BUCKETS, RouteStat, bucket_sql, whole_ms_sql};
+use crate::whole::{GROUPS, among, per_part_sql};
 use crate::{EngineError, Result, int, text};
 
 /// Hosts read at most (the SDK sends at most 50 per window and process).
@@ -154,8 +155,8 @@ pub async fn list(
     Ok(r.rows.iter().filter_map(row_stat).collect())
 }
 
-/// Each release's hosts in `environment` since `since` (a `YYYY-MM-DD`
-/// day), by release name: what the verdict shows.
+/// The hosts of each of `releases` in `environment` since `since` (a
+/// `YYYY-MM-DD` day), by release name: what the verdict shows.
 ///
 /// # Errors
 /// A bad environment or a failed query.
@@ -164,15 +165,16 @@ pub(crate) async fn by_release(
     project: &str,
     environment: &str,
     since: &str,
+    releases: &[&str],
 ) -> Result<HashMap<String, Vec<DependencyStat>>> {
     let mut params = openlens_sqlgen::Params::new();
     let env = env_param(&mut params, environment)?;
-    let w = format!(
-        "date >= '{since}' AND environment = {env} AND release IS NOT NULL AND release <> ''"
-    );
+    let only = among(&mut params, "release", releases);
+    let w = format!("date >= '{since}' AND environment = {env} AND {only}");
+    let sums = stats_sql(&w, Some("release"), GROUPS);
     let r = q
         .with_params(&params)
-        .sql(project, &stats_sql(&w, Some("release"), MAX_HOSTS * 4))
+        .sql(project, &per_part_sql(&sums, "calls", MAX_HOSTS))
         .await?;
     let mut out: HashMap<String, Vec<DependencyStat>> = HashMap::new();
     for x in &r.rows {

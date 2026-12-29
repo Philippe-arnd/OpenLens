@@ -213,8 +213,8 @@ async fn a_day_in_1_minute_windows_reads_as_the_same_day_in_10_minute_windows() 
     assert_eq!(rules(day(10)).await, ten);
 }
 
-/// Whoever holds the public key can send any number: one that fits no
-/// column never takes a read down, and the other events still count.
+/// A number that fits no column never takes a read down, and the other
+/// events still count.
 #[tokio::test]
 async fn numbers_out_of_range_never_fail_a_read() {
     let at = Utc::now() - Duration::hours(1);
