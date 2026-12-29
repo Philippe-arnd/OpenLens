@@ -249,6 +249,115 @@ async fn an_erasure_empties_the_kept_boards_at_once() {
     assert!(warm(&a.id));
 }
 
+/// D-266: a number that took long to count is given again with the boards
+/// that follow, until an erasure: it is then counted again at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_long_number_outlives_its_board_but_not_an_erasure() {
+    use openlens_engine::{EngineError, Long, Money, Revenue};
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Paid", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let state = crate::AppState {
+        query: state.query.clone().keeping_long(),
+        ..state
+    };
+    let f = crate::board_query::BoardQuery::default()
+        .filters("UTC")
+        .unwrap();
+    // An earlier board of a large app counted its payments.
+    let earlier = Long::of(&state.query, &p.id, &f, None).await;
+    let paid = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let total = Money {
+            currency: "EUR".into(),
+            total: 120.0,
+            orders: 3,
+            payers: 2,
+            per_active_user: 4.0,
+        };
+        Ok::<_, EngineError>(Some(Revenue {
+            totals: vec![total],
+            ..Revenue::default()
+        }))
+    };
+    earlier.read("revenue", paid).await.unwrap();
+
+    let orders = async || {
+        let (_, revenue) = super::with_revenue(&state, &p.id, &f, None).await.unwrap();
+        revenue.unwrap().map(|r| r.totals[0].orders)
+    };
+    assert_eq!(orders().await, Some(3));
+    crate::privacy::erased(&state, &p.id);
+    assert_eq!(orders().await, None, "nothing was paid");
+}
+
+/// D-266: a board says when its long numbers were counted once that is over
+/// a minute ago. Before, nobody needs to know.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_board_dates_its_long_numbers_after_a_minute() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Dated", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let f = crate::board_query::BoardQuery::default()
+        .filters("UTC")
+        .unwrap();
+    super::board(&state, &p.id, &f, None).await.unwrap();
+    let e = state.boards.get(&super::key_of(&p.id, &f, None)).unwrap();
+    let said = async |secs: i64| {
+        let at = chrono::Utc::now() - chrono::Duration::seconds(secs);
+        let board = openlens_engine::Board {
+            long_computed_at: Some(at),
+            ..(*e.board).clone()
+        };
+        let e = super::Entry {
+            board: Arc::new(board),
+            ..e.clone()
+        };
+        let b = super::served(&state, &p.id, &f, &e).await;
+        b.long_computed_at == Some(at)
+    };
+    assert!(!said(20).await);
+    assert!(said(120).await);
+}
+
+/// D-266: an erasure empties all that was made of the events, and what was
+/// being made of them when it came is not kept.
+#[tokio::test]
+async fn an_erasure_empties_what_was_made_of_the_boards() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Erased", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let c = &state.caches;
+    let page = || "/s/link".to_owned();
+    c.share_pages.insert(page(), "40 users".into());
+    c.ask_briefs.insert(p.id.clone(), (1, "40 users".into()));
+    c.ask_last_sent
+        .insert(p.id.clone(), serde_json::json!({"users": 40}));
+    let kept = || {
+        [
+            c.share_pages.get(&page()).is_some(),
+            c.ask_briefs.get(&p.id).is_some(),
+            c.ask_last_sent.get(&p.id).is_some(),
+        ]
+    };
+    let before = state.boards.generation(&p.id);
+    assert_eq!(kept(), [true; 3]);
+    crate::privacy::erased(&state, &p.id);
+    assert_eq!(kept(), [false; 3]);
+
+    // A page that had read the boards before it ends now.
+    let keep = |generation| {
+        let (pages, html) = (&c.share_pages, "39 users".to_owned());
+        crate::privacy::keep(&state, &p.id, generation, pages, page(), html);
+        c.share_pages.get(&page()).is_some()
+    };
+    assert!(!keep(before));
+    assert!(keep(state.boards.generation(&p.id)));
+}
+
 /// D-263: the page of a board computes none of the parts it does not show.
 /// They are computed once something asks for the whole board, and are kept
 /// for as long as that board.

@@ -142,9 +142,10 @@ pub(crate) fn forget_blocking(
 /// Events of `project` were erased, or moved to another environment: nothing
 /// computed before now is shown again (D-264, D-266).
 pub(crate) fn erased(state: &AppState, project: &str) {
-    // Marked first, for what is being computed ([`keep`]).
-    state.boards.forget(project);
+    // In this order: a board that starts once the project is marked finds no
+    // number from before, and nor does what is made of that board ([`keep`]).
     state.query.kept().forget(project);
+    state.boards.forget(project);
     let c = &state.caches;
     c.board_jobs.forget(project);
     c.ask_briefs.remove(&project.to_owned());

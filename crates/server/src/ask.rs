@@ -531,6 +531,7 @@ pub(crate) async fn answer(
     if !rate_ok(state, user) {
         return Err(format!("At most {PER_HOUR} questions an hour."));
     }
+    let generation = state.boards.generation(&p.id);
     let brief = brief(state, p).await;
     let tools = tools();
     let lower = question.to_lowercase();
@@ -576,10 +577,8 @@ pub(crate) async fn answer(
     for step in 0..=MAX_STEPS {
         let tool_list: &[Tool] = if step == MAX_STEPS { &[] } else { &tools };
         let body = llm::body(&cfg, &model, RULES, &brief, &msgs, tool_list);
-        state
-            .caches
-            .ask_last_sent
-            .insert(p.id.clone(), body.clone());
+        let (last, kept) = (&state.caches.ask_last_sent, body.clone());
+        crate::privacy::keep(state, &p.id, generation, last, p.id.clone(), kept);
         let c2 = cfg.clone();
         let sent = tokio::task::spawn_blocking(move || llm::send(&c2, &body))
             .await

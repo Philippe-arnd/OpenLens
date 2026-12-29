@@ -105,6 +105,32 @@ async fn a_forgotten_person_is_gone_everywhere_and_stays_gone() {
     assert!(api.contains("user.invite"));
 }
 
+/// D-266: a shared page is kept for some minutes, never past an erasure.
+#[tokio::test]
+async fn a_shared_page_counts_a_forgotten_person_no_more() {
+    let h = harness();
+    let body = serde_json::json!({"key": h.key, "batch": [
+        {"event": "$identify", "distinct_id": "ana"},
+        {"event": "note_saved", "distinct_id": "ana"},
+        {"event": "$identify", "distinct_id": "bo"},
+        {"event": "note_saved", "distinct_id": "bo"}
+    ]});
+    let (s, _) = post(&h, "/capture", body.to_string().into_bytes(), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let link = unread::board_link(&h).await;
+    let view = async || body_text(get(&h, &link, None, false).await).await;
+    let before = view().await;
+    assert!(before.contains("of 2 known"), "{before}");
+    let owner = login_cookie(&h).await;
+    assert_eq!(
+        post_form(&h, "/p/default/people/ana/forget", &owner, "confirm=ana").await,
+        StatusCode::OK
+    );
+    let after = view().await;
+    assert!(after.contains("of 1 known"), "{after}");
+}
+
 /// A share link expires after 30 days unless the form asks otherwise;
 /// `days=0` is an explicit "never", listed as such (#672, D-124).
 #[tokio::test]
