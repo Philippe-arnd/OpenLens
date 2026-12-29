@@ -162,10 +162,36 @@ pub(crate) async fn rolled_days_back(
     now: DateTime<Utc>,
     back: i64,
 ) -> Result<Vec<NaiveDate>> {
+    days_of(q, project, table, version, now, back, "date").await
+}
+
+/// The days of `person_day` that both [`rolled_days_back`] and
+/// [`with_interactions`] keep, in one read.
+pub(crate) async fn interaction_days_back(
+    q: &QueryEngine,
+    project: &str,
+    version: Option<i64>,
+    now: DateTime<Utc>,
+    back: i64,
+) -> Result<Vec<NaiveDate>> {
+    days_of(q, project, "person_day", version, now, back, "interactions").await
+}
+
+/// [`rolled_days_back`], of the days whose rows all carry `column`.
+async fn days_of(
+    q: &QueryEngine,
+    project: &str,
+    table: &'static str,
+    version: Option<i64>,
+    now: DateTime<Utc>,
+    back: i64,
+    column: &'static str,
+) -> Result<Vec<NaiveDate>> {
     let last = openlens_query::last_closed(now);
     let since = (now - Duration::days(back)).date_naive();
     let sql = format!(
-        "SELECT date, count(*) AS n, count(map_version) AS versioned, \
+        "SELECT date, count(*) AS n, count({column}) AS carried, \
+         count(map_version) AS versioned, \
          min(map_version) AS lo, max(map_version) AS hi FROM {table} \
          WHERE date > '{since}' AND date <= '{last}' GROUP BY date"
     );
@@ -174,6 +200,7 @@ pub(crate) async fn rolled_days_back(
         .await?
         .rows
         .iter()
+        .filter(|r| int(r, "carried") == int(r, "n"))
         .filter(|r| match version {
             None => int(r, "versioned") == 0,
             Some(v) => int(r, "versioned") == int(r, "n") && int(r, "lo") == v && int(r, "hi") == v,

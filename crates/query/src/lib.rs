@@ -69,6 +69,9 @@ const MEMORY_BACK: Duration = Duration::from_secs(2);
 
 /// Where queries too big for their memory put the rest, in the data directory.
 const SPILLED: &str = "query-tmp";
+/// The most they put there, all together. A protection (rule 17): the events
+/// are written on the same disk.
+const SPILLED_AT_MOST: u64 = 8 * 1024 * 1024 * 1024;
 
 /// `openlens_event::names::REQUEST_STATS` (#593), not user activity.
 const REQUEST_STATS: &str = "$request_stats";
@@ -167,6 +170,7 @@ fn runtime_builder(root: &Path, memory: usize) -> RuntimeEnvBuilder {
         .with_memory_pool(Arc::new(FairSpillPool::new(memory)))
         .with_object_list_cache_limit(0)
         .with_temp_file_path(root.join(SPILLED))
+        .with_max_temp_directory_size(SPILLED_AT_MOST)
 }
 
 /// Query errors. Messages are safe to show to the caller.

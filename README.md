@@ -140,7 +140,7 @@ Measured on 2026-11-22 on one core of a 4-vCPU VPS ([benchmarks](docs/benchmarks
 - **Storage:** about 11 bytes per event.
 - **Board:** computed in about 0.8 s on 368k events and 3.7 s on 2.2 M, then served from memory until new data lands.
 
-The browser SDK is about 10 kB gzipped. The replay recorder loads apart, once the page is idle.
+The browser SDK is about 11 kB gzipped. The replay recorder loads apart, once the page is idle.
 
 ## 🚧 Known limits
 

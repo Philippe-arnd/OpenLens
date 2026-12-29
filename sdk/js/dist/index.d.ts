@@ -16,7 +16,14 @@ declare global {
     }
 }
 export type Props = Record<string, unknown>;
+/** How much is measured of the person in front of the page (D-295). */
+export type Mode = "anonymous" | "detailed";
 export interface Config {
+    /** `"detailed"` (the default): everything the other options allow.
+     * `"anonymous"`: nothing is stored on the device (as with `cookieless`),
+     * no session is recorded, and `identify` only says that somebody is
+     * signed in, never who. `setMode` changes it at any time. */
+    mode?: Mode;
     /** Store nothing on the device (no cookie, no localStorage): the server
      * derives anonymous visitors and sessions from a hash that changes every
      * day. Session replay is off in this mode. (#273) */
@@ -94,7 +101,9 @@ export declare function variant(key: string): string | null;
 /** Identify the logged-in user and the dimensions OpenLens slices by.
  * `$identify` is sent when it links an anonymous visitor, when the id or a
  * trait changed since the last one of this browser, and at most once a day
- * otherwise (#702, D-107): apps call this on every page load. */
+ * otherwise (#702, D-107): apps call this on every page load. In the
+ * anonymous mode nothing of it is sent, only that somebody is signed in: it
+ * stays in the page's memory, for a person who chooses the detailed one. */
 export declare function identify(id: string, dims?: Dimensions): void;
 /** Forget the user (call on logout). A no-op while nobody is identified, so
  * calling it on every logged-out page load does not mint a new visitor. */
@@ -103,6 +112,11 @@ export declare function reset(): void;
  * kept for it. Yes starts what waited for it; no also removes what the SDK
  * kept in the browser. */
 export declare function setConsent(granted: boolean): void;
+/** Measure the person anonymously or in detail from now on (D-295), without
+ * a reload; the other open tabs follow. Call it with the choice the app keeps
+ * for the account. Do Not Track, Global Privacy Control and `setConsent` win
+ * over it, and what was done anonymously is never linked to the person. */
+export declare function setMode(to: Mode): void;
 /** Send queued events now. */
 export declare function flush(beacon?: boolean): void;
 /** Start OpenLens. Safe to call once; later calls are ignored. */
@@ -121,6 +135,7 @@ declare const _default: {
     reset: typeof reset;
     flush: typeof flush;
     setConsent: typeof setConsent;
+    setMode: typeof setMode;
     shutdown: typeof shutdown;
 };
 export default _default;

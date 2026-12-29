@@ -4,14 +4,18 @@
 //! flag made from the quiet users (#269). Moved out of the server as is;
 //! the pages, exports and REST answers are adapters over these.
 
+use std::collections::{BTreeSet, HashSet};
+
 use openlens_featuremap::FeatureMap;
 use openlens_meta::{Person, Project};
+use openlens_query::QueryEngine;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::json;
 
 use super::{Access, Caller, Command, Error, Host};
 use crate::churn::Quiet;
 use crate::forms::FormStats;
+use crate::keylist::held;
 use crate::{
     AcquisitionRow, Audience, BreakdownRow, ChurnReport, EngineError, EventRow, Filters, Flow,
     FlowQuery, Live, Touch, VitalReport,
@@ -504,9 +508,75 @@ pub struct FlagAudiencesInput {
     pub filters: Option<Filters>,
 }
 
-/// Users of a flag's list that one query looks for: a protection, since
-/// the length of a query is limited.
-const USERS_AT_ONCE: usize = 1000;
+/// Who of `ids` was active over the last 7 days, under the filters `f` when
+/// there are some: in every environment without them, the team included.
+/// One read whatever the length of the lists, of the daily tables for the
+/// days that are over (AGENTS.md, rule 18).
+async fn active_among(
+    q: &QueryEngine,
+    project: &str,
+    map: Option<&FeatureMap>,
+    f: Option<&Filters>,
+    ids: &BTreeSet<&str>,
+) -> Result<HashSet<String>, EngineError> {
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    // The filters' values and the columns they are compared with: the role
+    // as the map names it.
+    let (mut params, mut only) = (openlens_sqlgen::Params::new(), String::new());
+    let (mut only_daily, mut src) = (String::new(), crate::source(None));
+    if let Some(f) = f {
+        params = f.params()?;
+        only.push_str(" AND environment = $env");
+        if f.release.is_some() {
+            only.push_str(" AND release = $release");
+        }
+        only_daily.clone_from(&only);
+        if f.role.is_some() {
+            only.push_str(" AND role = $role");
+            src = crate::source(map);
+            let role = crate::board_detail::role_of(map);
+            only_daily.push_str(&format!(" AND {role} = $role"));
+        }
+    }
+    let q = &q.with_params(&params);
+    let now = chrono::Utc::now();
+    let since = (now - chrono::Duration::days(7)).date_naive();
+    let closed = crate::releases::rolled_days(q, project, now).await?;
+    let (closed, open): (Vec<_>, Vec<_>) = since
+        .iter_days()
+        .take_while(|d| *d <= now.date_naive())
+        .partition(|d| closed.contains(d));
+    let days = |days: Vec<chrono::NaiveDate>| {
+        let days: Vec<String> = days.iter().map(|d| format!("'{d}'")).collect();
+        days.join(", ")
+    };
+    let mut seen = format!(
+        "SELECT distinct_id FROM {src} WHERE date IN ({}){only} AND {}",
+        days(open),
+        held("distinct_id", ids)
+    );
+    if !closed.is_empty() {
+        seen.push_str(&format!(
+            " UNION ALL SELECT person AS distinct_id FROM person_day \
+             WHERE date IN ({}){only_daily} AND {}",
+            days(closed),
+            held("person", ids)
+        ));
+    }
+    // In one row: the lists hold more people than a query returns rows.
+    let sql = format!(
+        "SELECT array_agg(distinct_id) AS ids FROM (SELECT DISTINCT distinct_id FROM ({seen}) s) a"
+    );
+    let r = q.sql(project, &sql).await?;
+    let ids = r.rows.first().and_then(|r| r.get("ids")?.as_array());
+    Ok(ids
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_str().map(str::to_owned))
+        .collect())
+}
 
 /// `explore.flag_audiences`: the first five flags made from a list of
 /// users (the quiet users, #269), with how many were active lately.
@@ -527,52 +597,27 @@ impl Command for FlagAudiences {
         input: FlagAudiencesInput,
     ) -> Result<Vec<FlagAudience>, Error> {
         let project = input.project.as_str();
-        // The filters' values and the columns they are compared with, the
-        // role as the map names it, as in the report.
-        let (mut kept, mut only) = (openlens_sqlgen::Params::new(), String::new());
-        let mut src = crate::source(None);
-        if let Some(f) = &input.filters {
-            kept = f.params().map_err(unavailable)?;
-            only.push_str(" AND environment = $env");
-            if f.role.is_some() {
-                only.push_str(" AND role = $role");
-                src = crate::source(map(host, project).await.as_ref());
-            }
-            if f.release.is_some() {
-                only.push_str(" AND release = $release");
-            }
-        }
-        let since = (chrono::Utc::now() - chrono::Duration::days(7)).format("%Y-%m-%d");
-        let flags = super::flags::read(host.meta(), project)?;
-        let mut out = Vec::new();
-        for f in flags.into_iter().filter(|f| !f.users.is_empty()).take(5) {
-            let mut active = std::collections::HashSet::new();
-            for users in f.users.chunks(USERS_AT_ONCE) {
-                let mut params = kept.clone();
-                let ids: Vec<String> = users.iter().filter_map(|u| params.bind(u).ok()).collect();
-                if ids.is_empty() {
-                    continue;
-                }
-                let sql = format!(
-                    "SELECT DISTINCT distinct_id FROM {src} WHERE date >= '{since}'{only} AND distinct_id IN ({})",
-                    ids.join(", ")
-                );
-                let seen = host
-                    .query()
-                    .with_params(&params)
-                    .sql(project, &sql)
-                    .await
-                    .map_err(|e| unavailable(e.into()))?;
-                active.extend(
-                    seen.rows
-                        .iter()
-                        .filter_map(|x| x.get("distinct_id")?.as_str().map(str::to_owned)),
-                );
-            }
-            let accounts = accounts_of(host.meta(), project, &f)?;
-            out.push(flag_audience(&f, &active, &accounts));
-        }
-        Ok(out)
+        let flags: Vec<openlens_flags::Flag> = super::flags::read(host.meta(), project)?
+            .into_iter()
+            .filter(|f| !f.users.is_empty())
+            .take(5)
+            .collect();
+        let f = input.filters.as_ref();
+        let map = match f {
+            Some(f) if f.role.is_some() => map(host, project).await,
+            _ => None,
+        };
+        let ids = flags.iter().flat_map(|f| &f.users).map(String::as_str);
+        let active = active_among(host.query(), project, map.as_ref(), f, &ids.collect())
+            .await
+            .map_err(unavailable)?;
+        flags
+            .iter()
+            .map(|f| {
+                let accounts = accounts_of(host.meta(), project, f)?;
+                Ok(flag_audience(f, &active, &accounts))
+            })
+            .collect()
     }
 }
 

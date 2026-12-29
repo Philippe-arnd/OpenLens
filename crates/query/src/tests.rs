@@ -286,6 +286,9 @@ fn the_temporary_files_of_queries_do_not_outlive_a_crash() {
     std::fs::write(&left, "someone's").unwrap();
     let q = QueryEngine::new(dir.path(), Limits::default());
     assert!(!left.exists());
-    let now = q.runtime.as_ref().unwrap().disk_manager.temp_dir_paths();
+    let disk = &q.runtime.as_ref().unwrap().disk_manager;
+    let now = disk.temp_dir_paths();
     assert!(!now.is_empty() && now.iter().all(|p| p.starts_with(&place)));
+    // They leave room on that disk for the events.
+    assert_eq!(disk.max_temp_directory_size(), SPILLED_AT_MOST);
 }

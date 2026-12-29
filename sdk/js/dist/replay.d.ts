@@ -6,7 +6,7 @@ export interface Bridge {
         sid: string;
         uid: string;
     };
-    /** False once consent is withdrawn. */
+    /** False once consent is withdrawn, and in the anonymous mode (D-295). */
     allowed(): boolean;
     /** The page's own `fetch`, before the SDK wrapped it: the recorder's
      * requests stay out of the host app's error monitoring (#433). */
