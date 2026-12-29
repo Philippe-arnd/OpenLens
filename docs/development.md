@@ -19,8 +19,8 @@ cargo xtask disk-use ./data   # what a data dir takes on the disk, by folder and
 ```
 
 ## CI
-- **PR gate** (5 minutes at most, so active development never waits longer): `cargo xtask ci`, the SDK build, size budget and freshness, the RustSec advisories, and shellcheck of the deploy scripts. Nothing heavier runs on a pull request or on a push to `main`.
-- **Heavy tests:** the equivalence tests that roll up every closed day are `#[ignore]`d with a reason; `cargo xtask ci --heavy` runs them too (`--include-ignored`), nightly and on release tags.
+- **PR gate** (5 minutes at most, so active development never waits longer): `cargo xtask ci` in four jobs at the same time (`cargo xtask ci --checks`, and a third of the tests in each of the three others), the SDK build, size budget and freshness, the RustSec advisories, and shellcheck of the deploy scripts. Nothing heavier runs on a pull request or on a push to `main`.
+- **Heavy tests:** the equivalence tests that roll up every closed day are `#[ignore]`d with a reason; `cargo xtask ci --heavy` runs them too (`--include-ignored`), nightly and on release tags. A test over 30 seconds goes there too, and leaves a shorter version of itself in the PR gate.
 - **Heavy pipelines: release tags (`v*`), nightly and on demand** (`gh workflow run ci.yml`, `k8s.yml`, `deploy-recipes.yml`):
   - the browser e2e;
   - the chart on kind (`k8s.yml`);

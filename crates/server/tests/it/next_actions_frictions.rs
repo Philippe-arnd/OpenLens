@@ -86,7 +86,7 @@ async fn a_friction_is_an_action_only_once_someone_concludes_on_it() {
             ..Pick::default()
         },
     };
-    let insights = views::Insights::run(&h.state, &Caller::default(), input)
+    let insights = views::Insights::run(&*h.state, &Caller::default(), input)
         .await
         .unwrap();
     let cards = insights["candidates"].as_array().unwrap();
@@ -105,7 +105,7 @@ async fn a_friction_is_an_action_only_once_someone_concludes_on_it() {
             project: "default".into(),
             state: None,
         };
-        actions::Next::run(&h.state, &Caller::default(), input)
+        actions::Next::run(&*h.state, &Caller::default(), input)
             .await
             .unwrap()
     };
@@ -133,7 +133,7 @@ async fn a_friction_is_an_action_only_once_someone_concludes_on_it() {
 
     // `ticket_draft` takes the comparison's subject.
     let p = h.state.meta.project("default").unwrap().unwrap();
-    let draft = tickets::draft(&h.state, &p, "insight", &subject, "", None)
+    let draft = tickets::draft(&*h.state, &p, "insight", &subject, "", None)
         .await
         .unwrap();
     assert!(

@@ -687,7 +687,8 @@ async fn landings_get_a_channel_and_only_the_referrer_host_is_kept() {
             {"event": "$pageview", "distinct_id": "u1", "properties": {"$current_url": "https://app.example.com/", "$pathname": "/", "$lang": "en", "$referrer": "https://www.google.com/search?q=secret+words"}},
             {"event": "$pageview", "distinct_id": "u2", "properties": {"$current_url": "https://app.example.com/?utm_source=news&utm_medium=email", "$pathname": "/", "$lang": "en", "$utm_source": "news", "$utm_medium": "email"}},
             {"event": "$pageview", "distinct_id": "u3", "properties": {"$current_url": "https://app.example.com/", "$pathname": "/", "$lang": "en"}},
-            {"event": "$pageview", "distinct_id": "u3", "properties": {"$current_url": "https://app.example.com/b", "$pathname": "/b"}}
+            {"event": "$pageview", "distinct_id": "u3", "properties": {"$current_url": "https://app.example.com/b", "$pathname": "/b"}},
+            {"event": "$pageview", "distinct_id": "u4", "properties": {"$current_url": "https://app.example.com/", "$pathname": "/", "$lang": "en", "$fbclid": "secret-click", "$msclkid": "secret-click"}}
         ]
     })
     .to_string();
@@ -706,8 +707,9 @@ async fn landings_get_a_channel_and_only_the_referrer_host_is_kept() {
     let all = serde_json::to_string(&r.rows).unwrap();
     assert!(
         !all.contains("secret"),
-        "the referrer's path and query are not kept"
+        "the referrer's path and query are not kept, nor what tells a click from another"
     );
+    assert!(all.contains(r#"\"$channel\":\"paid\""#), "{all}");
     assert!(
         all.contains(r#"\"$ref_host\":\"google.com\""#)
             && all.contains(r#"\"$channel\":\"search\""#),
@@ -718,7 +720,7 @@ async fn landings_get_a_channel_and_only_the_referrer_host_is_kept() {
     );
     assert_eq!(
         all.matches("$channel").count(),
-        3,
+        4,
         "only the first view of a load"
     );
     let owner = login_cookie(&h).await;

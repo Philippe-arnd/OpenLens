@@ -380,6 +380,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The temporary files of large queries are in the data directory** (#1227), under `query-tmp`, and are deleted at each start. They take 8 GB at most. They were in the temporary directory of the system, where a crash left them.
 
 ### Fixed
+- **An error's addresses are kept without what follows `?` or `#`,** in its message, its stack and its source, whatever SDK sent it. The line and the column stay, so source maps read them as before. The groups of errors do not split: one whose message holds such an address is named without it from now on, so a ticket recorded on it may have to be recorded again.
+- A clicked link keeps its page only, also from a browser SDK older than 0.19.1, and none for `mailto:` and `tel:`. Of an `fbclid` or a `msclkid`, only the channel is kept.
 - **`verify` no longer takes its own test person for a user** (#1236): in an app that never calls `identify`, the second run said that users were identified.
 - **A page no longer waits for a number that the server is counting in the background** (#1193, D-310). That count could wait minutes behind other work, and the page with it. The page now counts the number itself.
 - **People › Retention no longer misses the oldest of its 90 days** (#1193, D-328). When the events of that day were gone, it was left out of the rhythm, and the page said that one older day could not be counted. The daily tables have it.

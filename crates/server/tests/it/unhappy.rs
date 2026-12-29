@@ -80,7 +80,7 @@ async fn insights(h: &Harness) -> serde_json::Value {
             ..Pick::default()
         },
     };
-    views::Insights::run(&h.state, &Caller::default(), input)
+    views::Insights::run(&*h.state, &Caller::default(), input)
         .await
         .unwrap()
 }
@@ -131,14 +131,14 @@ async fn the_friction_unhappy_sessions_met_is_named_first_with_their_sessions() 
         project: "default".into(),
         state: None,
     };
-    let next = actions::Next::run(&h.state, &Caller::default(), input)
+    let next = actions::Next::run(&*h.state, &Caller::default(), input)
         .await
         .unwrap();
     assert!(next.actions.is_empty(), "{:?}", next.actions);
     // A ticket can still be drafted from it.
     let full = format!("unhappy:{subject}");
     let p = h.state.meta.project("default").unwrap().unwrap();
-    let draft = tickets::draft(&h.state, &p, "insight", &full, "", None)
+    let draft = tickets::draft(&*h.state, &p, "insight", &full, "", None)
         .await
         .unwrap();
     assert!(

@@ -350,6 +350,9 @@ function errorKey(kind, message, stack) {
   const frame = (stack || "").split("\n").map((l) => l.trim()).find((l) => /:\d+:\d+\)?$/.test(l));
   return `${kind} ${message.slice(0, 200)} ${frame || ""}`;
 }
+function withoutQueries(text) {
+  return text.replace(/(https?:\/\/[^\s?#"'<>]*)[?#][^\s"'<>]*?((:\d{1,7}:\d{1,7})?[)\]},.;:\\]*)(?=[\s"'<>]|$)/gi, "$1$2");
+}
 
 // src/sampling.ts
 function decide(prev, sid, rate2, rand) {
@@ -985,7 +988,7 @@ function pageview(left) {
 function utm() {
   const out = {};
   new URLSearchParams(location.search).forEach((v, k) => {
-    if (/^(utm_(source|medium|campaign|term|content)|gclid|fbclid|msclkid)$/.test(k)) out["$" + k] = v.slice(0, 100);
+    if (/^(utm_(source|medium|campaign|term|content)|gclid|fbclid|msclkid)$/.test(k)) out["$" + k] = /^(fb|ms)/.test(k) ? "1" : v.slice(0, 100);
   });
   if (bare() && out.$gclid) out.$gclid = "1";
   return out;
@@ -1119,9 +1122,9 @@ function autocapture() {
   on("pointerdown", watch);
   const report = (kind, message, stack, source) => once("$error", errorKey(kind, message, stack), {
     $kind: kind,
-    $message: message.slice(0, 500),
-    $stack: stack && stack.slice(0, 4e3),
-    $source: source
+    $message: withoutQueries(message.slice(0, 500)),
+    $stack: stack && withoutQueries(stack.slice(0, 4e3)),
+    $source: source && withoutQueries(source)
   });
   addEventListener("error", (e) => {
     if (e instanceof ErrorEvent) report("error", e.message || "error", e.error && e.error.stack, `${e.filename}:${e.lineno}:${e.colno}`);
