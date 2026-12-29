@@ -197,6 +197,43 @@ async fn a_server_error_links_the_browser_sessions_that_made_the_request() {
     assert!(linked.iter().all(|x| x.session != "b-3"));
 }
 
+/// An error met on many pages by many sessions takes nothing from the
+/// others: each group keeps its own roles, releases, places and sessions,
+/// and its first place is the one where the most users met it.
+#[tokio::test]
+async fn a_frequent_error_never_empties_the_other_groups() {
+    let error = |n: usize, who: &str, message: &str, path: &str| {
+        let mut e = server_error(n, Some(&format!("s-{n}")), None);
+        e.distinct_id = who.into();
+        e.path = Some(path.into());
+        e.properties = e.properties.replace("db down", message);
+        e
+    };
+    let mut evs: Vec<Event> = (0..100)
+        .map(|n| error(n, &format!("u{n}"), "no order", &format!("/orders/{n}")))
+        .collect();
+    evs.push(error(100, "ann", "no order", "/orders/7"));
+    evs.push(error(101, "ann", "no cart", "/cart"));
+    let (dir, _) = store(&evs);
+    let few = Limits {
+        max_rows: 10,
+        ..Limits::default()
+    };
+    let q = QueryEngine::new(dir.path(), few);
+    let src = openlens_engine::source(None);
+    let groups = error_groups_of(&q, "p", &src, &Filters::default(), Origin::All)
+        .await
+        .unwrap();
+    let told: Vec<_> = groups
+        .iter()
+        .map(|g| (g.roles[0].1, g.releases[0].1, &g.places[0], g.linked.len()))
+        .collect();
+    let place = |path: &str, users: i64| (path.to_owned(), users);
+    let (orders, cart) = (place("/orders/7", 2), place("/cart", 1));
+    let sessions = openlens_engine::LINKED_MAX;
+    assert_eq!(told, [(101, 101, &orders, sessions), (1, 1, &cart, 1)]);
+}
+
 /// The failed requests, the browser error groups and the server ones of
 /// `evs`, as the Errors page reads them.
 async fn errors_page(
