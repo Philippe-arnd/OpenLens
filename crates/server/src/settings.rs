@@ -663,10 +663,10 @@ pub(crate) struct NewForm {
     name: String,
 }
 
-/// `POST /projects`: a new project (admins and App maintainers, whose
-/// new project joins theirs, #860, D-134), then its settings page. The
-/// UI uses *Connect an app* (#857); this form stays for older pages. A
-/// `timezone` field (an older form) is ignored (D-137).
+/// `POST /projects`: a new project (admins and App maintainers; it joins
+/// the projects of a creator who sees only some, #860, D-134), then its
+/// settings page. The UI uses *Connect an app* (#857); this form stays
+/// for older pages. A `timezone` field (an older form) is ignored (D-137).
 pub(crate) async fn create(
     crate::access::Signed(viewer): crate::access::Signed,
     State(state): State<AppState>,
@@ -682,7 +682,7 @@ pub(crate) async fn create(
             ),
         );
     }
-    let maintainer = viewer.maintainer.then(|| viewer.id.clone());
+    let creator = viewer.id.clone();
     let name = f.name.trim().to_owned();
     if name.is_empty() || name.chars().count() > 80 {
         return oops("The name must be 1-80 characters.");
@@ -690,9 +690,8 @@ pub(crate) async fn create(
     let meta = state.meta.clone();
     match tokio::task::spawn_blocking(move || {
         let p = meta.create_project(&name, None)?;
-        if let Some(m) = maintainer {
-            meta.grant_project_to_user(&m, &p.id)?;
-        }
+        // It joins the projects of whoever has a list, an admin's too.
+        meta.grant_project_to_user(&creator, &p.id)?;
         Ok::<_, openlens_meta::MetaError>(p.id)
     })
     .await

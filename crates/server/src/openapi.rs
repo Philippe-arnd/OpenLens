@@ -910,7 +910,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "PATCH",
         "/api/users/{id}",
         "admin",
-        "Change a user's role, projects or zone.",
+        "Change a user's name, email, role, projects, zone or sign-in, all or nothing.",
     ),
     ("DELETE", "/api/users/{id}", "admin", "Remove a user."),
     ("GET", "/api/openapi.json", "none", "This document."),

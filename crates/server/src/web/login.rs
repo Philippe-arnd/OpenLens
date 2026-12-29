@@ -66,10 +66,12 @@ pub(super) async fn login_password(
         }
     };
     let Some(u) = user else {
+        // An attempt refused before its check is not a failure to audit:
+        // the address's budget bounds the rows it can add.
         if let Some(a) = attempt {
             a.done(false);
+            crate::privacy::audit_as(&state, "anonymous", None, "auth.password_failed", &email);
         }
-        crate::privacy::audit_as(&state, "anonymous", None, "auth.password_failed", &email);
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         return fail(&state);
     };

@@ -168,16 +168,7 @@ pub(crate) async fn invite(
         // An App maintainer always has a list, empty until they create
         // their app's project (#841); for the others empty means all.
         let listed = (!projects.is_empty() || f.role == "maintainer").then_some(&projects[..]);
-        let u = meta.upsert_user(&f.email, &f.role, listed)?;
-        if !f.name.trim().is_empty() {
-            meta.update_user(
-                &u.id,
-                Some(&f.name),
-                &u.email,
-                &u.role,
-                u.projects.as_deref(),
-            )?;
-        }
+        let u = meta.invite_user(&f.email, Some(&f.name), &f.role, listed)?;
         let t = meta.create_login_link_for(Some(&u.id), 7 * 24 * 3600)?;
         Ok::<_, openlens_meta::MetaError>((u.email, t))
     })
@@ -278,13 +269,19 @@ pub(crate) async fn update(
     let meta = state.meta.clone();
     let pid = id.clone();
     let res = tokio::task::spawn_blocking(move || {
-        meta.update_user(
-            &pid,
-            Some(&f.name),
-            &f.email,
-            &f.role,
-            (!projects.is_empty() || f.role == "maintainer").then_some(&projects[..]),
-        )
+        // Left empty: every project. But a member whose last project was
+        // deleted sees none, and saving their name must not open the rest:
+        // `*` says every project in so many words.
+        let none_left = projects.is_empty()
+            && meta
+                .user(&pid)?
+                .is_some_and(|u| u.projects.is_some_and(|p| p.is_empty()));
+        let listed = if projects.iter().any(|p| p == "*") {
+            None
+        } else {
+            (!projects.is_empty() || none_left || f.role == "maintainer").then_some(&projects[..])
+        };
+        meta.update_user(&pid, Some(&f.name), &f.email, &f.role, listed)
     })
     .await;
     match res {
@@ -336,6 +333,7 @@ pub(crate) async fn action(
             {
                 Ok(Ok(t)) => {
                     let link = format!("{}/l/{t}", crate::public_url(&headers));
+                    crate::privacy::audit(&state, &headers, None, "user.link", &u.email);
                     render(
                         &state,
                         Some((u.email, link)),

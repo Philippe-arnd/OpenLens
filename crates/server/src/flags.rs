@@ -340,15 +340,25 @@ async fn project_exists(state: &AppState, id: &str) -> Option<openlens_meta::Pro
 /// Same-origin check for dashboard form posts (on top of SameSite=Lax).
 pub(crate) fn same_origin(headers: &HeaderMap) -> bool {
     let base = crate::public_url(headers);
-    match headers.get("origin").and_then(|v| v.to_str().ok()) {
-        Some(o) => {
-            o == base || o.replace("http://", "https://") == base.replace("http://", "https://")
-        }
+    let same = |o: &str| {
+        o == base || o.replace("http://", "https://") == base.replace("http://", "https://")
+    };
+    match headers.get("origin") {
+        Some(o) => o.to_str().is_ok_and(same),
         None => headers
             .get("referer")
             .and_then(|v| v.to_str().ok())
-            .is_some_and(|r| r.starts_with(&base)),
+            .and_then(origin_of)
+            .is_some_and(same),
     }
+}
+
+/// The scheme and host (with its port) a full address starts with.
+fn origin_of(url: &str) -> Option<&str> {
+    let start = url.find("://")? + 3;
+    let host = url.get(start..)?;
+    let end = host.find(['/', '?', '#']).unwrap_or(host.len());
+    url.get(..start + end)
 }
 
 async fn page(
@@ -402,5 +412,38 @@ async fn page_update(
     match save(&state, &id, &f).await {
         Ok(()) => Redirect::to(&format!("/p/{id}/flags")).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, &e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn only_this_servers_own_origin_is_the_same() {
+        let same = |name: &'static str, value: &'static str| {
+            let mut h = HeaderMap::new();
+            h.insert("host", "lens.test".parse().unwrap());
+            h.insert(name, value.parse().unwrap());
+            same_origin(&h)
+        };
+        for ok in [
+            "http://lens.test",
+            "http://lens.test/p/a?x=1",
+            "http://lens.test?x",
+        ] {
+            assert!(same("referer", ok), "{ok}");
+        }
+        for other in [
+            "http://lens.test.example/",
+            "http://lens.test:81/",
+            "http://lens.test\u{40}example.com/",
+            "lens.test",
+        ] {
+            assert!(!same("referer", other), "{other}");
+        }
+        assert!(same("origin", "https://lens.test"));
+        assert!(!same("origin", "http://lens.test.example"));
     }
 }

@@ -569,7 +569,7 @@ pub fn users(
                         tr {
                             td { @if let Some(n) = &u.name { strong { (n) } br; } span.small { (u.email) } }
                             td { span class={ "tag tone-" (role_tone(&u.role)) } { (role_name(&u.role)) } }
-                            td.small { @match &u.projects { Some(p) => (p.join(", ")), None => span.muted { "all" } } }
+                            td.small { @match &u.projects { Some(p) if p.is_empty() => span.muted { "none" }, Some(p) => (p.join(", ")), None => span.muted { "all" } } }
                             td.small {
                                 span class={ "tag tone-" (member_tone(r.status)) } { (r.status) }
                                 @if let Some(e) = &r.expires { br; span.muted { "until " (e) } }
@@ -627,6 +627,9 @@ pub fn user_edit(
                     label { "Projects " input type="text" name="projects" value=(u.projects.as_ref().map(|p| p.join(",")).unwrap_or_default()) placeholder="all" list="project-ids"; }
                     datalist #project-ids { @for p in projects { option value=(p) {} } }
                     button type="submit" { "Save" }
+                }
+                @if u.projects.as_ref().is_some_and(Vec::is_empty) {
+                    p.muted.small { "They see no project now. Name the projects they may see, or type " code { "*" } " for every project." }
                 }
                 p.muted.small { "Changing the email keeps the user's sessions and history." }
             }

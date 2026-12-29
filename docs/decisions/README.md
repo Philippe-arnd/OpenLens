@@ -142,7 +142,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-138](D-138.md) | 2026-11-30 | Free-form queries wait for their turn | accepted |
 | [D-139](D-139.md) | 2026-11-30 | Uptime: only 2xx and 3xx are up, and the health path finds itself | accepted |
 | [D-140](D-140.md) | 2026-11-30 | The release version comes from the tag; release files are made at publication | accepted |
-| [D-141](D-141.md) | 2026-11-28 | A chosen admin token has at least 32 characters, and failed tokens share the address's failure budget | accepted |
+| [D-141](D-141.md) | 2026-11-28 | A chosen admin token has at least 32 characters, and failed tokens share the address's failure budget | amended by [D-273](D-273.md) |
 | [D-142](D-142.md) | 2026-12-04 | Signing out ends every session of that person; sessions keep a fixed 30 days | accepted |
 | [D-143](D-143.md) | 2026-12-04 | The replay player loads nothing from another host | accepted |
 | [D-144](D-144.md) | 2026-12-04 | The first start's owner link goes to a private file, not to the log | accepted |
@@ -241,3 +241,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-259](D-259.md) | 2026-12-28 | A ticket's closing day may be one day ahead of UTC, the agent's local day; it is kept as today in UTC; amends D-166 | accepted |
 | [D-270](D-270.md) | 2026-12-29 | The S3 copy follows the disk: a file replaced here and the days of a deleted project are deleted there at the next hourly copy; an object this server did not send is never deleted as replaced; amends D-016, D-031 | accepted |
 | [D-274](D-274.md) | 2026-12-29 | An imported event without a `uuid` gets one from its content, so sending it again stores it once; a chunk counts as imported once its events are stored | accepted |
+| [D-273](D-273.md) | 2026-12-29 | A new account gets a random id; the failure budget covers every place that reads a bearer token; an access check that cannot read the store refuses; amends D-141 | accepted |

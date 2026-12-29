@@ -99,8 +99,9 @@ pub(crate) fn purge_copies(cfg: &Config, root: &Path) -> Result<(), String> {
 pub(crate) fn purge_project(st: &AppState, project: &str) -> Result<bool, String> {
     let existed = st.meta.delete_project(project).map_err(|e| e.to_string())?;
     if existed {
-        // The follow-up questions' cohorts, held in memory (#1131).
-        st.caches.cohorts.remove(&project.to_owned());
+        // What is held in memory, such as the follow-up questions' cohorts
+        // (#1131).
+        st.caches.forget_project(project);
         let copy = forget_copy(&st.data_dir, project);
         crate::icon::forget(st, project);
         let _guard = crate::privacy::MAINTENANCE
@@ -108,6 +109,8 @@ pub(crate) fn purge_project(st: &AppState, project: &str) -> Result<bool, String
             .map_err(|_| "maintenance lock poisoned")?;
         crate::flush_now(st)?;
         remove_dirs(&project_dirs(st, project))?;
+        st.boards.bump(project);
+        st.boards.closed().project_changed(project);
         copy.map_err(|e| format!("the project is deleted, but not its S3 copy: {e}"))?;
     }
     Ok(existed)

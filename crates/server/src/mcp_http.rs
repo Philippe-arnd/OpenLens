@@ -10,11 +10,13 @@
 //!   API's, with no second copy of any rule (rule 10).
 //! - No file access at all (rule 15): the map comes as `content`.
 //! - An `Origin`, when sent, must be this server's (DNS rebinding).
+//! - At most `MAX_CALLS` messages are answered at once; the others wait
+//!   their turn.
 //! - A message is at most `openlens_mcp::MAX_LINE` (4 MB), as over stdio.
 
 use axum::Router;
 use axum::extract::{Query, State};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use openlens_agentkit::{Api, Body, OpenLensTools, Profile};
@@ -30,6 +32,11 @@ pub(crate) fn routes() -> Router<AppState> {
 
 /// The largest answer read from the router for one tool call.
 const MAX_ANSWER: usize = 16 * 1024 * 1024;
+
+/// How many messages are answered at once. Each holds a thread of the
+/// blocking pool (512 threads) while the calls it makes need others: kept
+/// well below the pool, they always find one.
+pub(crate) const MAX_CALLS: usize = 32;
 
 /// `GET` and `DELETE /mcp`: no event stream, no session to end.
 async fn no_stream() -> Response {
@@ -92,6 +99,7 @@ async fn serve(
     req: axum::extract::Request,
 ) -> Response {
     let headers = req.headers().clone();
+    let ip = crate::scopes::address(req.extensions(), &headers);
     if headers.get(header::ORIGIN).is_some() && !crate::flags::same_origin(&headers) {
         return refused(StatusCode::FORBIDDEN, "this Origin is not this server's");
     }
@@ -136,15 +144,33 @@ async fn serve(
         .flatten()
         .is_some();
     if !known {
+        // As on the API: `scopes::layer` refuses the address once its
+        // failure budget is used up (D-141).
+        crate::password::address_failed(ip.as_deref());
         return refused(StatusCode::UNAUTHORIZED, "unknown or revoked token");
     }
+    let Ok(turn) = state.caches.mcp_calls.clone().acquire_owned().await else {
+        return refused(StatusCode::SERVICE_UNAVAILABLE, "the server is stopping");
+    };
     let api = InProcess {
         rt: tokio::runtime::Handle::current(),
         app: crate::router(state.clone()),
         auth: format!("Bearer {token}"),
-        host: headers.get(header::HOST).cloned(),
+        // As the client sees this server, for the links in the answers.
+        // `trusted_headers_layer` kept the forwarded ones from a trusted
+        // proxy only.
+        seen_as: [
+            header::HOST,
+            HeaderName::from_static("x-forwarded-host"),
+            HeaderName::from_static("x-forwarded-proto"),
+        ]
+        .into_iter()
+        .filter_map(|n| headers.get(&n).cloned().map(|v| (n, v)))
+        .collect(),
     };
     let answer = tokio::task::spawn_blocking(move || {
+        // Held by the thread, which goes on when the client has left.
+        let _turn = turn;
         let tools = OpenLensTools::without_files(api, profile);
         openlens_mcp::handle(&tools, "openlens", env!("CARGO_PKG_VERSION"), &msg)
     })
@@ -164,7 +190,7 @@ struct InProcess {
     rt: tokio::runtime::Handle,
     app: Router,
     auth: String,
-    host: Option<HeaderValue>,
+    seen_as: Vec<(HeaderName, HeaderValue)>,
 }
 
 impl Api for InProcess {
@@ -180,8 +206,8 @@ impl Api for InProcess {
             .method(method)
             .uri(path)
             .header(header::AUTHORIZATION, &self.auth);
-        if let Some(h) = &self.host {
-            req = req.header(header::HOST, h);
+        for (name, value) in &self.seen_as {
+            req = req.header(name, value);
         }
         if let Some(k) = kind {
             req = req.header(header::CONTENT_TYPE, k);

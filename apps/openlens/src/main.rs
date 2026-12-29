@@ -332,7 +332,7 @@ fn build_state() -> Result<openlens_server::AppState, String> {
         tracing::info!(recovered, "recovered events from the write-ahead log");
     }
     let session_key = openlens_server::secrets::session_key(&data_dir)?;
-    let session_gen = openlens_server::tokens::session_generation(&meta);
+    let session_gen = openlens_server::tokens::session_generation(&meta)?;
     let meta = Arc::new(meta);
     // Identity is read from the metadata store, kept at ingestion (#450).
     let query = openlens_query::QueryEngine::new(&data_dir, openlens_query::Limits::from_host())

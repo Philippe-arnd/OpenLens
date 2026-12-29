@@ -8,7 +8,9 @@
 //! is removed from every incoming request first, and its value is signed
 //! with the session key, so a client cannot set it. Outside `/api/` (and
 //! `/metrics`, which a `read` token may scrape) it is never added: scoped
-//! tokens do not open dashboard pages.
+//! tokens do not open dashboard pages. A wrong token counts against the
+//! client address's failure budget wherever one is read: here for the API,
+//! `/metrics` and `/mcp`, and in [`page_bearer`] for the pages.
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, Method, StatusCode};
@@ -247,34 +249,76 @@ fn admin_token_used(meta: &openlens_meta::Meta, client: &str) {
     let _ = meta.set_setting(ADMIN_USED, &now.to_rfc3339());
 }
 
+/// The bearer token of a request, if it carries one.
+fn bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
+    headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+}
+
+/// The client address of a request, for the failure budget.
+pub(crate) fn address(
+    extensions: &axum::http::Extensions,
+    headers: &axum::http::HeaderMap,
+) -> Option<String> {
+    let peer = extensions
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .cloned()
+        .map(axum::Extension);
+    crate::capture::client_ip(&peer, headers)
+}
+
+/// 429 once `ip` used up its failure budget (D-141).
+fn over_budget(ip: Option<&str>) -> Option<Response> {
+    crate::password::address_blocked(ip).then(|| {
+        crate::capture::error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many wrong tokens from this address; wait 15 minutes",
+        )
+    })
+}
+
+/// Does this request for a page carry the admin token? For a request with
+/// no session, where the token decides: a wrong one counts against the
+/// address's budget, as on the API (D-273). An API token opens no page and
+/// is not a guess: it is left alone.
+pub(crate) fn page_bearer(
+    state: &AppState,
+    extensions: &axum::http::Extensions,
+    headers: &axum::http::HeaderMap,
+) -> Result<bool, Box<Response>> {
+    let Some(given) = bearer(headers) else {
+        return Ok(false);
+    };
+    let ip = address(extensions, headers);
+    if let Some(r) = over_budget(ip.as_deref()) {
+        return Err(Box::new(r));
+    }
+    if crate::auth::has_bearer(state, headers) {
+        return Ok(true);
+    }
+    if !given.starts_with("olt_") {
+        crate::password::address_failed(ip.as_deref());
+    }
+    Ok(false)
+}
+
 /// A bearer token that is neither the admin token nor a live API token
 /// counts against the client address's failure budget, the passwords'
 /// (D-141); once it is used up, that address's bearer requests are
 /// refused with 429 before any token is looked up. `Ok` carries the
 /// client address of a request with a bearer token.
 fn budget(state: &AppState, req: &Request) -> Result<Option<String>, Box<Response>> {
-    let Some(given) = req
-        .headers()
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::trim)
-    else {
+    let Some(given) = bearer(req.headers()) else {
         return Ok(None);
     };
-    let peer = req
-        .extensions()
-        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-        .cloned()
-        .map(axum::Extension);
-    let ip = crate::capture::client_ip(&peer, req.headers());
-    if crate::password::address_blocked(ip.as_deref()) {
-        return Err(Box::new(crate::capture::error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "too many wrong tokens from this address; wait 15 minutes",
-        )));
+    let ip = address(req.extensions(), req.headers());
+    if let Some(r) = over_budget(ip.as_deref()) {
+        return Err(Box::new(r));
     }
-    // An API token is looked up below; it counts there when unknown.
+    // An API token counts where it is looked up, when unknown.
     if !given.starts_with("olt_") && !crate::admin_token_matches(state, given) {
         crate::password::address_failed(ip.as_deref());
     }
@@ -288,19 +332,19 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
     req.headers_mut().remove(TOKEN);
     req.headers_mut().remove(OWNER);
     let path = req.uri().path().to_owned();
-    if !path.starts_with("/api/") && path != "/metrics" {
+    let mcp = path == "/mcp";
+    if !path.starts_with("/api/") && path != "/metrics" && !mcp {
         return next.run(req).await;
     }
     let ip = match budget(&state, &req) {
         Ok(ip) => ip,
         Err(r) => return *r,
     };
-    let bearer = req
-        .headers()
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(|t| t.trim().to_owned());
+    // `/mcp` looks its token up itself, and counts an unknown one.
+    if mcp {
+        return next.run(req).await;
+    }
+    let bearer = bearer(req.headers()).map(str::to_owned);
     let client = client_of(req.headers());
     let Some(given) = bearer.clone().filter(|t| t.starts_with("olt_")) else {
         // The admin token used by a client that names itself: kept, so the

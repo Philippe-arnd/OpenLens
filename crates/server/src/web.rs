@@ -854,16 +854,22 @@ pub(crate) async fn access_layer(
     // Project pages need a session (or the bearer token): fail closed here
     // rather than in each handler (#294). The icon too: it would tell who
     // a project id belongs to, and it fetches from the app's site.
-    if viewer.is_none() && path.starts_with("/p/") && !auth::has_bearer(&state, req.headers()) {
-        // Data files (JSON, CSV) answer 401; pages send to the login.
-        let file = path
-            .rsplit('/')
-            .next()
-            .is_some_and(|last| last.contains('.'));
-        if file {
-            return (StatusCode::UNAUTHORIZED, "sign in first").into_response();
+    if viewer.is_none() && path.starts_with("/p/") {
+        match crate::scopes::page_bearer(&state, req.extensions(), req.headers()) {
+            Ok(true) => {}
+            Ok(false) => {
+                // Data files (JSON, CSV) answer 401; pages send to the login.
+                let file = path
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|last| last.contains('.'));
+                if file {
+                    return (StatusCode::UNAUTHORIZED, "sign in first").into_response();
+                }
+                return to_login();
+            }
+            Err(r) => return *r,
         }
-        return to_login();
     }
     if let (Some(v), Some(rest)) = (&viewer, path.strip_prefix("/p/")) {
         let project = rest.split('/').next().unwrap_or("");

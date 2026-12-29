@@ -337,10 +337,14 @@ pub(crate) async fn sign_out_everywhere(
 }
 
 /// The generation in force, read once at start (`0` before any sign-out).
-pub fn session_generation(meta: &openlens_meta::Meta) -> u64 {
-    meta.setting("session_generation")
-        .ok()
-        .flatten()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0)
+/// An error stops the start: taking it for `0` would accept the sessions
+/// an earlier *Sign out everywhere* ended.
+pub fn session_generation(meta: &openlens_meta::Meta) -> Result<u64, String> {
+    match meta.setting("session_generation") {
+        Ok(None) => Ok(0),
+        Ok(Some(v)) => v
+            .parse()
+            .map_err(|_| "the stored session generation is not a number".to_owned()),
+        Err(e) => Err(format!("the session generation cannot be read: {e}")),
+    }
 }

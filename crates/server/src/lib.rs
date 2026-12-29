@@ -243,7 +243,6 @@ pub fn router(state: AppState) -> Router {
         .merge(capture)
         .merge(otlp::routes())
         .layer(axum::middleware::from_fn(csrf::layer))
-        .layer(axum::middleware::from_fn(trusted_headers_layer))
         // Unknown URLs get a page, or JSON under /api (#679).
         .fallback(errpages::not_found)
         // Pages, the API and Ask get two minutes, then an explained 504.
@@ -284,6 +283,10 @@ pub fn router(state: AppState) -> Router {
         .layer(tower_http::request_id::SetRequestIdLayer::x_request_id(
             tower_http::request_id::MakeRequestUuid,
         ))
+        // Added last, so it runs first: the other layers read only the
+        // forwarded headers it kept, and every answer passes through it,
+        // the fallback's and the other layers' refusals included.
+        .layer(axum::middleware::from_fn(trusted_headers_layer))
         .with_state(state);
     // `/api/v1/...` is the versioned prefix of the same routes (#312): the
     // request goes through the whole app again as `/api/...`.
