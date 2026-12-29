@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -50,6 +52,7 @@ func newFakeServer(t *testing.T, answer func(n int) int) *fakeServer {
 		if answer != nil {
 			w.WriteHeader(answer(n))
 		}
+		_, _ = io.WriteString(w, `{"accepted":1,"rejected":[]}`)
 	}))
 	t.Cleanup(f.Close)
 	return f
@@ -532,6 +535,123 @@ func TestErrorsDoNotQuoteTheUser(t *testing.T) {
 			if strings.Contains(errs[0], private) {
 				t.Fatalf("%s: %q quotes the user", host, errs[0])
 			}
+		}
+	}
+}
+
+func TestEventsWaitWhenSomethingElseAnswers(t *testing.T) {
+	for _, c := range []struct {
+		status             int
+		location, body, as string
+	}{
+		{301, "https://lens.example.com/ol/capture?key=s3cr3t", "", "HTTP 301, a redirect to https://lens.example.com/ol: "},
+		{302, "https://sso.example.com/login/user-42?next=s3cr3t", "", "HTTP 302, a redirect to https://sso.example.com: "},
+		{308, "", "", "HTTP 308, a redirect: "},
+		{200, "", "<html>Sign in</html>", "HTTP 200, but not as OpenLens does"},
+		{200, "", "{}", "HTTP 200, but not as OpenLens does"},
+	} {
+		var n atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if raw, _ := io.ReadAll(r.Body); n.Add(1) == 3 {
+				_, _ = fmt.Fprintf(w, `{"accepted":%d,"rejected":[]}`, strings.Count(string(raw), "distinct_id"))
+				return
+			}
+			if c.location != "" {
+				w.Header().Set("location", c.location)
+			}
+			w.WriteHeader(c.status)
+			_, _ = io.WriteString(w, c.body)
+		}))
+		var log errorLog
+		ol := start(t, Config{Host: srv.URL, OnError: log.add})
+		waiting := func() int {
+			ol.mu.Lock()
+			defer ol.mu.Unlock()
+			return len(ol.queue)
+		}
+		ol.Capture("u1", "a", nil)
+		ol.Flush()
+		ol.Capture("u1", "b", nil)
+		ol.Flush()
+		if errs := log.all(); waiting() != 2 || len(errs) != 1 || !strings.Contains(errs[0], c.as) || strings.Contains(errs[0], "s3cr3t") || strings.Contains(errs[0], "user-42") {
+			t.Fatalf("%d: %d events wait, said once: %q", c.status, waiting(), errs)
+		}
+		ol.Flush()
+		if waiting() != 0 {
+			t.Fatalf("%d: %d events wait once OpenLens answers", c.status, waiting())
+		}
+		ol.Capture("u1", "c", nil)
+		ol.Shutdown()
+		if errs := log.all(); len(errs) != 3 || !strings.Contains(errs[2], "1 events not sent") {
+			t.Fatalf("%d: said again, with what is lost at the end: %q", c.status, errs)
+		}
+		srv.Close()
+	}
+}
+
+func TestAnAppWithoutAHandlerReadsOnceThatSomethingElseAnswers(t *testing.T) {
+	var out strings.Builder
+	before := log.Writer()
+	log.SetOutput(&out)
+	defer log.SetOutput(before)
+	for lines, onError := range []func(error){func(error) {}, nil} {
+		out.Reset()
+		var status atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("location", "https://lens.example.com/ol/capture?key=s3cr3t")
+			w.WriteHeader(int(status.Load()))
+			_, _ = io.WriteString(w, `{"accepted":1,"rejected":[]}`)
+		}))
+		ol := start(t, Config{Host: srv.URL, FlushInterval: time.Hour, OnError: onError})
+		send := func(answer int32) {
+			status.Store(answer)
+			ol.Capture("u1", "a", nil)
+			ol.Flush()
+		}
+		send(503)
+		if out.String() != "" {
+			t.Fatalf("any other error is silent: %q", out.String())
+		}
+		send(307)
+		send(307)
+		if n := strings.Count(out.String(), "\n"); n != lines {
+			t.Fatalf("%d lines for two sends, not %d: %q", n, lines, out.String())
+		}
+		send(200)
+		send(307)
+		status.Store(200)
+		ol.Shutdown()
+		srv.Close()
+		if n := strings.Count(out.String(), "HTTP 307, a redirect to https://lens.example.com/ol: "); n != 2*lines {
+			t.Fatalf("%d lines, not %d, once OpenLens answered between them: %q", n, 2*lines, out.String())
+		}
+		if strings.Contains(out.String(), "s3cr3t") || strings.Contains(out.String(), "u1") {
+			t.Fatalf("private: %q", out.String())
+		}
+	}
+}
+
+// An OnError that shuts down, told by the last send of Shutdown itself and then
+// by a Flush.
+func TestAnErrorHandlerMayShutDownWhateverReports(t *testing.T) {
+	for name, end := range map[string]func(*Client){"Shutdown": (*Client).Shutdown, "Flush": (*Client).Flush} {
+		srv := newFakeServer(t, func(int) int { return 400 })
+		var ol *Client
+		var log errorLog
+		ol = start(t, Config{Host: srv.URL, OnError: func(err error) {
+			log.add(err)
+			ol.Shutdown()
+		}})
+		ol.Capture("u1", "a", nil)
+		done := make(chan struct{})
+		go func() { end(ol); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: Shutdown in OnError waits for itself", name)
+		}
+		if n, errs := srv.count(), log.all(); n != 1 || len(errs) != 1 {
+			t.Fatalf("%s: %d requests, reports %q", name, n, errs)
 		}
 	}
 }

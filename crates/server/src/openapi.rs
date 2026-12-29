@@ -215,6 +215,18 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/unreadable",
+        "admin",
+        "What the project stores and cannot read any more (D-327): `unreadable`, each `document` with the `error`, a `mark` and its `content` as stored; `set_aside`, the contents of those started again, each kept `until` a date, or until a person of the project is erased. Refused to a project-limited token.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/unreadable/{document}/reset",
+        "admin",
+        "Start a document that cannot be read again from an empty one (`{\"mark\": \"…\"}`, the one the list gives). Its content is set aside for 90 days at most, and is in the answer. 422, and nothing changes, when the document can be read or holds something else by now. Refused to a project-limited token.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/approvals",
         "admin",
         "Approval requests waiting for an instance admin, oldest first (#804), and `approve_at`, the page where they are approved. Refused to a project-limited token.",
@@ -307,7 +319,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/routes",
         "read",
-        "Server routes of one environment (`env`, production by default) over `days` (1 to 90, default 7), from the server SDKs' route stats: per method and route template, requests, 5xx count and share, p50 and p95 in ms (upper bounds of the duration histogram), the largest duration, the feature whose key action the route is (`server:` in the feature map), the p95 of each of the last ten days (from that day's merged histograms), how the route moved from the release before to the latest one (both numbers, with the interval of the 5xx difference), and its exemplars (`slowest`: the slowest request of the period; `first_5xx`: the first answered 5xx; each with ms, time, status, and when known trace id and session id, with `replay` true when that session's recording is kept). Key actions come first, then the most requested; the totals come with the list.",
+        "Server routes of one environment (`env`, production by default) over `days` (1 to 90, default 7), from the server SDKs' route stats: per method and route template, requests, 5xx count and share, p50 and p95 in ms (upper bounds of the duration histogram), the largest duration, the feature whose key action the route is (`server:` in the feature map), the p95 of each of the last ten days (from that day's merged histograms), how the route moved from the release before to the latest one (both numbers, with the interval of the 5xx difference), and its exemplars (`slowest`: the slowest request of the period; `first_5xx`: the first answered 5xx; each with ms, time, status, and when known trace id and session id, with `replay` true when that session's recording is kept). When the app labels its requests (`label` in the Node SDK), `labels` splits the route's by label: requests, 5xx count and share, p50 and p95, 50 labels at most and the others together as `(other)`; what they leave of `requests` had no label. Key actions come first, then the most requested; the totals come with the list.",
     ),
     (
         "GET",

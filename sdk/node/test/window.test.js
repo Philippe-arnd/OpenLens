@@ -17,7 +17,7 @@ function client(opts = {}) {
     got.push(...JSON.parse(init.body).batch);
     const headers = new Headers();
     if (server.advertised !== null) headers.set(STATS_WINDOW_HEADER, server.advertised);
-    return { ok: true, status: 200, headers };
+    return new Response(`{"accepted":1}`, { headers });
   };
   const ol = new OpenLens({ host: "http://x", key: "k", flushInterval: 60000, fetch, ...opts });
   return { got, ol, server };

@@ -73,7 +73,7 @@ fn api_failed(e: Error) -> Response {
     crate::apierr::json(status, m)
 }
 
-fn answer<T: serde::Serialize>(r: Result<T, Error>) -> Response {
+pub(crate) fn answer<T: serde::Serialize>(r: Result<T, Error>) -> Response {
     match r {
         Ok(v) => Json(v).into_response(),
         Err(e) => api_failed(e),
