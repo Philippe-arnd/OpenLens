@@ -142,13 +142,20 @@ fn erase_files(
     project: &str,
     ids: &HashSet<String>,
 ) -> Result<(usize, usize), String> {
+    // With everyone forgotten before: the links of their anonymous ids go
+    // with the first try, so when it stops half-way the next one only finds
+    // them here.
+    let mut all = ids.clone();
+    all.extend(
+        state
+            .meta
+            .forgotten_since(project, 0)
+            .map_err(|e| e.to_string())?,
+    );
     let events =
-        openlens_storage::erase(&state.data_dir, project, ids).map_err(|e| e.to_string())?;
-    let mut replays = 0;
-    for id in ids {
-        replays +=
-            openlens_replay::erase(&state.data_dir, project, id).map_err(|e| e.to_string())?;
-    }
+        openlens_storage::erase(&state.data_dir, project, &all).map_err(|e| e.to_string())?;
+    let replays =
+        openlens_replay::erase(&state.data_dir, project, &all).map_err(|e| e.to_string())?;
     Ok((events, replays))
 }
 

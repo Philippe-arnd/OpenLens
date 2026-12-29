@@ -90,6 +90,16 @@ impl Serialize for Profile {
     }
 }
 
+/// The id of a person and the anonymous ones linked to it by `identify`: a
+/// session that began before the sign-in was recorded under one of these,
+/// and is theirs. Their own id alone when the links cannot be read.
+#[must_use]
+pub fn ids_of(meta: &openlens_meta::Meta, project: &str, who: &str) -> Vec<String> {
+    let mut ids = meta.aliases_of(project, who).unwrap_or_default();
+    ids.push(who.to_owned());
+    ids
+}
+
 /// `explore.person`: a person's profile.
 pub struct GetPerson;
 
@@ -110,7 +120,12 @@ impl Command for GetPerson {
         let person = host.meta().person(&p.id, &who).ok().flatten();
         let roles = host.meta().role_history(&p.id, &who).unwrap_or_default();
         let plans = host.meta().plan_history(&p.id, &who).unwrap_or_default();
-        let replays = openlens_replay::list(host.data_dir(), &p.id, Some(&who)).unwrap_or_default();
+        let replays = openlens_replay::list(
+            host.data_dir(),
+            &p.id,
+            Some(&ids_of(host.meta(), &p.id, &who)),
+        )
+        .unwrap_or_default();
         let events = crate::person_events(host.query(), &p.id, map, &who, 100)
             .await
             .unwrap_or_default();

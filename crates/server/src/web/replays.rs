@@ -84,12 +84,13 @@ pub(super) async fn replays_page(
         );
     };
     let root = state.data_dir.clone();
-    let pid = p.id.clone();
+    let (meta, pid) = (state.meta.clone(), p.id.clone());
     let who = q.u.clone();
     let view = openlens_replay::View::from_query(q.sort.as_deref(), q.active.as_deref());
     let (list, rate) = tokio::join!(
         tokio::task::spawn_blocking(move || {
-            openlens_replay::list_view(&root, &pid, who.as_deref(), view)
+            let ids = who.map(|w| openlens_engine::commands::explore::ids_of(&meta, &pid, &w));
+            openlens_replay::list_view(&root, &pid, ids.as_deref(), view)
         }),
         crate::replay::rate(&state, &p.id, "UTC")
     );
@@ -248,12 +249,12 @@ pub(super) async fn replay_events(
     Path((id, session)): Path<(String, String)>,
 ) -> Response {
     match crate::replay::load(&state, id, session).await {
-        Ok(Some((_, events))) => (
+        Ok(Some(recording)) => (
             [
                 (header::CONTENT_TYPE, "application/json"),
                 (header::CACHE_CONTROL, "no-store"),
             ],
-            format!("{{\"events\":{events}}}"),
+            format!("{{\"events\":{}}}", recording.events),
         )
             .into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),

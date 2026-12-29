@@ -623,3 +623,65 @@ async fn a_deleted_project_leaves_no_icon_and_no_cold_marker() {
     assert_eq!(r.status(), StatusCode::OK);
     assert!(!icon.exists() && !cold.exists());
 }
+
+/// The recording of the visit that led to a sign-up has the anonymous id
+/// it began with: it is shown with the person, and goes with them, also
+/// when a first erasure could not finish.
+#[tokio::test]
+async fn a_visit_recorded_before_the_sign_in_is_the_persons() {
+    let h = harness();
+    let body = serde_json::json!({
+        "key": h.key,
+        "batch": [
+            {"event": "$pageview", "distinct_id": "anon-1", "session_id": "visit-1", "properties": {"$pathname": "/"}},
+            {"event": "$identify", "distinct_id": "ana", "session_id": "visit-1", "properties": {"$anon_distinct_id": "anon-1"}},
+            {"event": "note_saved", "distinct_id": "ana", "session_id": "visit-1"}
+        ]
+    });
+    let (status, _) = post(&h, "/capture", body.to_string().into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    for (session, who) in [("visit-1", "anon-1"), ("visit-2", "bo")] {
+        let chunk = serde_json::json!({
+            "key": h.key, "session_id": session, "distinct_id": who, "seq": 0,
+            "events": [{"type": 2, "timestamp": 1}]
+        });
+        let (status, _) = post(&h, "/r", chunk.to_string().into_bytes(), false).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let owner = login_cookie(&h).await;
+    let page = body_text(get(&h, "/p/default/people/ana", Some(&owner), false).await).await;
+    assert!(page.contains("Recordings"), "{page}");
+    assert!(!page.contains("No recorded session."), "{page}");
+    let page = body_text(get(&h, "/p/default/replays?u=ana", Some(&owner), false).await).await;
+    assert!(page.contains("visit-1"), "{page}");
+    assert!(!page.contains("visit-2"), "{page}");
+    let api = "/api/projects/default/replays?distinct_id=ana";
+    let listed = body_text(get(&h, api, None, true).await).await;
+    assert!(listed.contains("visit-1") && !listed.contains("visit-2"));
+
+    // The erasure cannot tell whose this recording is: it does not say that
+    // the person is forgotten.
+    let recording = h.state.data_dir.join("replay/project=default/visit-1");
+    let info = std::fs::read(recording.join("info.json")).unwrap();
+    std::fs::write(recording.join("info.json"), b"{").unwrap();
+    let forget = "/p/default/people/ana/forget";
+    assert_eq!(
+        post_form(&h, forget, &owner, "confirm=ana").await,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert!(recording.exists());
+    // Tried again once it can, it still knows the anonymous id.
+    std::fs::write(recording.join("info.json"), info).unwrap();
+    assert_eq!(
+        post_form(&h, forget, &owner, "confirm=ana").await,
+        StatusCode::OK
+    );
+    assert!(!recording.exists());
+    assert!(
+        h.state
+            .data_dir
+            .join("replay/project=default/visit-2")
+            .exists()
+    );
+}
