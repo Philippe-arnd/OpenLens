@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 
-/// Results kept at most, all projects together. The least recently asked
-/// for goes first.
+/// Results kept at most, all projects together. The project that has the
+/// most of them makes room ([`Kept::to_drop`]).
 const CAPACITY: usize = 1_024;
 
 tokio::task_local! {
@@ -177,18 +177,34 @@ impl Kept {
         }
         if slots.len() >= CAPACITY
             && !slots.contains_key(&key)
-            && let Some(oldest) = slots
-                .iter()
-                .min_by_key(|(_, (asked, _))| *asked)
-                .map(|(k, _)| k.clone())
+            && let Some(dropped) = Self::to_drop(&slots, &key.0)
         {
-            slots.remove(&oldest);
+            slots.remove(&dropped);
         }
         let (asked, slot) = slots
             .entry(key)
             .or_insert_with(|| (Instant::now(), Slot::default()));
         *asked = Instant::now();
         slot.clone()
+    }
+
+    /// What makes room for one more result of `project` in full `slots`: of
+    /// the project that has the most then, the least recently asked for.
+    ///
+    /// Each filter of a board has its own results, so one reader who asks for
+    /// many of them fills the store. It costs them the results of their own
+    /// project, not those of the others (#1227).
+    fn to_drop(slots: &HashMap<Key, (Instant, Slot)>, project: &str) -> Option<Key> {
+        let mut shares: HashMap<&str, usize> = HashMap::from([(project, 1)]);
+        for (project, ..) in slots.keys() {
+            *shares.entry(project.as_str()).or_default() += 1;
+        }
+        let most = shares.values().copied().max()?;
+        slots
+            .iter()
+            .filter(|((project, ..), _)| shares.get(project.as_str()) == Some(&most))
+            .min_by_key(|(_, (asked, _))| *asked)
+            .map(|(key, _)| key.clone())
     }
 }
 
@@ -337,6 +353,35 @@ mod tests {
         };
         left.sort();
         assert_eq!(left, ["new", "p", "slow"], "one being computed stays");
+    }
+
+    /// #1227: a reader who asks for one filter after the other pushes out
+    /// what they asked for before, and nothing of the other projects.
+    #[tokio::test]
+    async fn a_project_that_fills_the_store_makes_room_itself() {
+        let kept = Kept::default();
+        for p in ["a", "b"] {
+            ask(&kept, p, HOUR, 1).await;
+        }
+        let filtered = async |n: usize| {
+            kept.get("busy", "n", format!("release={n}"), |_| HOUR, async {
+                Ok::<_, ()>(n)
+            })
+            .await
+            .unwrap();
+        };
+        for n in 0..2 * CAPACITY {
+            filtered(n).await;
+        }
+        assert_eq!(kept.slots.lock().unwrap().len(), CAPACITY);
+        assert_eq!(ask(&kept, "a", HOUR, 2).await, 1, "older than all of them");
+        assert_eq!(ask(&kept, "b", HOUR, 2).await, 1);
+        // Another project finds room, at the cost of the same one.
+        ask(&kept, "c", HOUR, 1).await;
+        let slots = kept.slots.lock().unwrap();
+        let of = |project: &str| slots.keys().filter(|(p, ..)| p == project).count();
+        assert_eq!((of("a"), of("b"), of("c")), (1, 1, 1));
+        assert_eq!(of("busy"), CAPACITY - 3);
     }
 
     #[tokio::test]
