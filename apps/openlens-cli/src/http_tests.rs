@@ -146,11 +146,9 @@ fn users_unlink_forgets_the_single_sign_on_account_alone() {
         "{}",
         seen[0]
     );
-    assert!(
-        seen[0].ends_with(r#" {"unlink_sign_in":true}"#),
-        "{}",
-        seen[0]
-    );
+    let sent = &seen[0][seen[0].find('{').unwrap()..];
+    let sent: serde_json::Value = serde_json::from_str(sent).unwrap();
+    assert_eq!(sent, serde_json::json!({"unlink_sign_in": true}));
 }
 
 /// `login-link` alone is the owner's link: a role or projects with no
