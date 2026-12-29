@@ -397,31 +397,33 @@ async fn run_tool(
                 let input = flags_cmd::ListInput {
                     project: p.id.clone(),
                 };
-                let flags = flags_cmd::List::run(state, &caller, input)
-                    .await
-                    .unwrap_or_default();
-                let Some(old) = flags.iter().map(|x| &x.flag).find(|x| x.key == key) else {
+                let flags = match flags_cmd::List::run(state, &caller, input).await {
+                    Ok(f) => f,
+                    Err(e) => return (failed(&e), None),
+                };
+                let Some(listed) = flags.iter().find(|x| x.flag.key == key) else {
                     return (format!("no flag `{key}`"), None);
                 };
-                let enabled = c
-                    .args
-                    .get("enabled")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(old.enabled);
-                let rollout = c
-                    .args
-                    .get("rollout")
-                    .and_then(Value::as_u64)
-                    .map_or(old.rollout, |r| u8::try_from(r.min(100)).unwrap_or(100));
+                let old = &listed.flag;
+                let enabled = c.args.get("enabled").and_then(Value::as_bool);
+                let rollout = c.args.get("rollout").and_then(Value::as_u64);
+                let rollout = rollout.map(|r| u8::try_from(r.min(100)).unwrap_or(100));
+                if enabled.is_none() && rollout.is_none() {
+                    return ("give enabled, rollout or both".into(), None);
+                }
+                let on = |x: bool| if x { "on" } else { "off" };
                 (
                     format!(
                         "Flag {key}: {} → {}, rollout {}% → {}%",
-                        if old.enabled { "on" } else { "off" },
-                        if enabled { "on" } else { "off" },
+                        on(old.enabled),
+                        on(enabled.unwrap_or(old.enabled)),
                         old.rollout,
-                        rollout
+                        rollout.unwrap_or(old.rollout)
                     ),
-                    json!({ "kind": "flag", "key": key, "enabled": enabled, "rollout": rollout }),
+                    // Only what is proposed, and the flag it was made on
+                    // (D-351).
+                    json!({ "kind": "flag", "key": key, "enabled": enabled,
+                        "rollout": rollout, "seen": listed.mark }),
                 )
             };
             let token = crate::short_hash(&format!(
@@ -779,6 +781,7 @@ pub(crate) async fn apply(
                 key: key.to_owned(),
                 enabled: a["enabled"].as_bool(),
                 rollout: a["rollout"].as_u64().and_then(|r| u8::try_from(r).ok()),
+                seen: a["seen"].as_str().map(str::to_owned),
                 ..Default::default()
             };
             flags_cmd::Update::run(state, &Caller::default(), input)
