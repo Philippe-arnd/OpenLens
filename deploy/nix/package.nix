@@ -1,5 +1,5 @@
 # OpenLens built from this source tree. Guide: docs/deploy/nixos.md.
-# Needs a nixpkgs with Rust 1.88 or newer (NixOS 25.11 and later).
+# Needs a nixpkgs with Rust 1.89 or newer (NixOS 25.11 and later).
 { lib, rustPlatform }:
 
 let

@@ -70,7 +70,9 @@ slsa-verifier verify-image "ghcr.io/philippe-arnd/openlens@$DIGEST" \
 To check the ref too, add `--source-branch main` for a build release or a release cut by the release train, or `--source-tag vX.Y.Z` for a tag pushed by hand and for the image of a tag. Releases before 0.6 are not signed, and 0.6.0 is the first with level 3.
 
 ## Updates without anyone
-- **Safety net, built in:** when the version changes, OpenLens copies its data to `backups/upgrade/` at start. It refuses data written by a newer release. To undo an update, go back to the previous tag and restore that copy. On data kept from 0.19, 0.18 counts the feedback an agent recorded (`$feedback_recorded`) as a visitor's event.
+- **Safety net, built in:** when the version changes, OpenLens copies its data to `backups/upgrade/` at start, in a folder named after the time and the version the data comes from. It refuses data written in a newer format. To undo an update, go back to the previous tag and restore the copy of that version: going back deletes no copy, the next upgrade keeps only its own.
+- **One server per data directory:** a second one on the same data does not start (D-284), so an update must stop the old server before it starts the new one, as every guide here does. `openlens backup` works beside the running server.
+- On data kept from 0.19, 0.18 counts the feedback an agent recorded (`$feedback_recorded`) as a visitor's event.
 - **Hands-off updates.** Each way follows `:latest` or a minor channel, never `:edge`:
 
   | Where | How | When the new version is not healthy |

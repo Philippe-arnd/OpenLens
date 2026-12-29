@@ -12,7 +12,7 @@
 #   so and goes on.
 # - The job's update block stops the old allocation first, waits for the
 #   health check (the first start of a new version copies the data before it
-#   listens) and reverts to the last healthy version on failure. A reverted
+#   answers) and reverts to the last healthy version on failure. A reverted
 #   digest is remembered next to JOBFILE (.openlens-failed-digests), so later
 #   runs wait for the next image.
 set -eu

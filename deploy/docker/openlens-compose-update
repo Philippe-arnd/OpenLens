@@ -9,7 +9,7 @@
 #   digest never moves, so there is nothing to do.
 # - The service needs the healthcheck of docs/deploy/docker.md: the first
 #   start of a new version copies the data to backups/upgrade/ before it
-#   listens, so the wait is long (15 minutes); an exit or a restart fails
+#   answers, so the wait is long (15 minutes); an exit or a restart fails
 #   at once.
 # - With cosign installed, the new image's signature is checked first
 #   (docs/deploy/README.md#verify-what-you-run); without it, the script says

@@ -20,7 +20,12 @@
 //! `docker exec <c> openlens backup /data/backups/2026-11-22`.
 //! `openlens backup --into <dir> [--keep N]` names the copy after the UTC
 //! time and keeps the newest N (7 by default): for scheduled jobs.
+//!
+//! Any other argument is refused: only `openlens` alone starts the server,
+//! and only one server runs on a data directory (D-284, [`lock`]). The
+//! subcommands above work beside it.
 
+mod lock;
 mod upgrade;
 
 use std::process::ExitCode;
@@ -48,40 +53,71 @@ fn check_admin_token(token: Option<&str>) -> Result<(), String> {
     }
 }
 
-fn main() -> ExitCode {
-    match std::env::args().nth(1).as_deref() {
-        Some("healthcheck") => return healthcheck(),
-        Some("owner-link") => return owner_link(),
-        Some("backup") => {
-            let args: Vec<String> = std::env::args().skip(2).collect();
-            let data = std::env::var("OPENLENS_DATA_DIR").unwrap_or_else(|_| "./data".into());
-            if args.first().map(String::as_str) == Some("--into") {
-                return backup_rotate(&data, &args[1..]);
-            }
-            let Some(dest) = args.first().cloned() else {
-                eprintln!(
-                    "usage: openlens backup <dest-dir> | openlens backup --into <dir> [--keep N]"
-                );
-                return ExitCode::FAILURE;
-            };
-            return match openlens_server::backup::run(
-                std::path::Path::new(&data),
-                std::path::Path::new(&dest),
-            ) {
-                Ok(n) => {
-                    println!("{{\"ok\":true,\"files\":{n},\"dest\":{dest:?}}}");
-                    ExitCode::SUCCESS
-                }
-                Err(e) => {
-                    eprintln!("backup failed: {e}");
-                    ExitCode::FAILURE
-                }
-            };
-        }
-        _ => {}
+const USAGE: &str = "\
+usage:
+  openlens                                 start the server
+  openlens healthcheck                     exit 0 when the local server answers
+  openlens owner-link                      print the first start's sign-in link
+  openlens backup <dest-dir>               copy the data, safe while the server runs
+  openlens backup --into <dir> [--keep N]  the same, named after the time, newest N kept
+  openlens --version
+
+The server reads its settings from the environment (OPENLENS_ADDR,
+OPENLENS_DATA_DIR, OPENLENS_ADMIN_TOKEN and others): see docs/deploy/README.md.";
+
+const BACKUP_USAGE: &str =
+    "usage: openlens backup <dest-dir> | openlens backup --into <dir> [--keep N]";
+
+/// What the first argument asks for.
+#[derive(Debug, PartialEq, Eq)]
+enum Command<'a> {
+    Serve,
+    Healthcheck,
+    OwnerLink,
+    Backup,
+    Version,
+    Help,
+    Unknown(&'a str),
+}
+
+/// Only no argument at all starts the server: a typo must not start a
+/// second one next to the first.
+fn command(first: Option<&str>) -> Command<'_> {
+    match first {
+        None => Command::Serve,
+        Some("healthcheck") => Command::Healthcheck,
+        Some("owner-link") => Command::OwnerLink,
+        Some("backup") => Command::Backup,
+        Some("--version" | "-V") => Command::Version,
+        Some("--help" | "-h") => Command::Help,
+        Some(other) => Command::Unknown(other),
     }
+}
+
+fn main() -> ExitCode {
+    match command(std::env::args().nth(1).as_deref()) {
+        Command::Serve => {}
+        Command::Healthcheck => return healthcheck(),
+        Command::OwnerLink => return owner_link(),
+        Command::Backup => return backup(&std::env::args().skip(2).collect::<Vec<_>>()),
+        Command::Version => {
+            println!("openlens {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Command::Help => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Command::Unknown(arg) => {
+            eprintln!("openlens: unknown argument `{arg}`\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    }
+    // Declared before the runtime, so let go after it: the runtime waits for
+    // the work that still writes, and the next server must wait for it too.
+    let mut held = None;
     match tokio::runtime::Runtime::new() {
-        Ok(rt) => rt.block_on(serve()),
+        Ok(rt) => rt.block_on(serve(&mut held)),
         Err(err) => {
             eprintln!("cannot start runtime: {err}");
             ExitCode::FAILURE
@@ -89,13 +125,54 @@ fn main() -> ExitCode {
     }
 }
 
+/// The data directory (`OPENLENS_DATA_DIR`).
+fn data_dir() -> std::path::PathBuf {
+    std::env::var("OPENLENS_DATA_DIR")
+        .unwrap_or_else(|_| "./data".to_owned())
+        .into()
+}
+
+/// The environment variable `name`, read as the server crate reads its own:
+/// without the spaces and the newline a secret made with `echo` ends with,
+/// and an empty one counts as not set.
+fn env_var(name: &str) -> Option<String> {
+    given(std::env::var(name).ok())
+}
+
+fn given(value: Option<String>) -> Option<String> {
+    value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
+}
+
+/// `openlens backup <dest-dir>`, or `--into <dir> [--keep N]`.
+fn backup(args: &[String]) -> ExitCode {
+    let data = data_dir();
+    let dest = match args {
+        [into, rest @ ..] if into == "--into" => return backup_rotate(&data, rest),
+        [dest, ..] if !dest.starts_with('-') => dest,
+        _ => {
+            eprintln!("{BACKUP_USAGE}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match openlens_server::backup::run(&data, std::path::Path::new(dest)) {
+        Ok(n) => {
+            println!("{{\"ok\":true,\"files\":{n},\"dest\":{dest:?}}}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("backup failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// `openlens backup --into <dir> [--keep N]` (N defaults to 7).
-fn backup_rotate(data: &str, args: &[String]) -> ExitCode {
+fn backup_rotate(data: &std::path::Path, args: &[String]) -> ExitCode {
     let (into, keep) = match args {
         [into] => (into, Ok(7)),
         [into, flag, n] if flag == "--keep" => (into, n.parse::<usize>()),
         _ => {
-            eprintln!("usage: openlens backup --into <dir> [--keep N]");
+            eprintln!("{BACKUP_USAGE}");
             return ExitCode::FAILURE;
         }
     };
@@ -108,12 +185,7 @@ fn backup_rotate(data: &str, args: &[String]) -> ExitCode {
         eprintln!("backup failed: {}: {e}", into.display());
         return ExitCode::FAILURE;
     }
-    match openlens_server::backup::rotate(
-        std::path::Path::new(data),
-        into,
-        keep,
-        chrono::Utc::now(),
-    ) {
+    match openlens_server::backup::rotate(data, into, keep, chrono::Utc::now()) {
         Ok((dest, n, removed)) => {
             println!(
                 "{{\"ok\":true,\"files\":{n},\"dest\":{:?},\"removed\":{}}}",
@@ -154,8 +226,7 @@ fn healthcheck() -> ExitCode {
 /// `<data>/owner-link.txt` (D-144). The image has no shell or `cat`, so
 /// `docker exec <c> openlens owner-link` is how a container reads it.
 fn owner_link() -> ExitCode {
-    let data = std::env::var("OPENLENS_DATA_DIR").unwrap_or_else(|_| "./data".into());
-    let path = openlens_server::secrets::owner_link_path(std::path::Path::new(&data));
+    let path = openlens_server::secrets::owner_link_path(&data_dir());
     match std::fs::read_to_string(&path) {
         Ok(link) => {
             println!("{}", link.trim_end());
@@ -171,7 +242,9 @@ fn owner_link() -> ExitCode {
     }
 }
 
-async fn serve() -> ExitCode {
+/// Run the server until it is told to stop. The data directory's lock goes
+/// to `held`, for the caller to keep until the process ends.
+async fn serve(held: &mut Option<std::fs::File>) -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -179,19 +252,26 @@ async fn serve() -> ExitCode {
         )
         .init();
 
-    if let Err(err) = check_admin_token(std::env::var("OPENLENS_ADMIN_TOKEN").ok().as_deref()) {
+    let admin_token = env_var("OPENLENS_ADMIN_TOKEN");
+    if let Err(err) = check_admin_token(admin_token.as_deref()) {
         tracing::error!("{err}");
         return ExitCode::FAILURE;
     }
-    let state = match build_state() {
-        Ok(s) => s,
+    let data_dir = data_dir();
+    if let Err(err) = std::fs::create_dir_all(&data_dir) {
+        tracing::error!(%err, "cannot open data directory");
+        return ExitCode::FAILURE;
+    }
+    // Before anything reads or writes the data: opening it takes over the
+    // write-ahead log, which another server may still be appending to. The
+    // port comes next, for a directory that cannot be locked.
+    *held = match lock::hold(&data_dir, lock::WAIT) {
+        Ok(lock) => lock,
         Err(err) => {
-            tracing::error!(%err, "cannot open data directory");
+            tracing::error!("{err}");
             return ExitCode::FAILURE;
         }
     };
-    tokio::spawn(openlens_server::background(state.clone()));
-
     let addr = std::env::var("OPENLENS_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.to_owned());
     let listener = match tokio::net::TcpListener::bind(&addr).await {
         Ok(listener) => listener,
@@ -200,6 +280,14 @@ async fn serve() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let state = match build_state(data_dir, admin_token) {
+        Ok(s) => s,
+        Err(err) => {
+            tracing::error!(%err, "cannot open data directory");
+            return ExitCode::FAILURE;
+        }
+    };
+    tokio::spawn(openlens_server::background(state.clone()));
     tracing::info!(%addr, "openlens listening");
 
     let served = openlens_server::serve(
@@ -246,18 +334,17 @@ async fn shutdown_signal() {
     }
 }
 
-fn build_state() -> Result<openlens_server::AppState, String> {
+fn build_state(
+    data_dir: std::path::PathBuf,
+    admin_token: Option<String>,
+) -> Result<openlens_server::AppState, String> {
     use std::sync::{Arc, Mutex};
 
-    let data_dir = std::path::PathBuf::from(
-        std::env::var("OPENLENS_DATA_DIR").unwrap_or_else(|_| "./data".to_owned()),
-    );
-    std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
     // Before anything opens the data: refuse data from a newer release, and
     // back up when the version changed (#199).
     match upgrade::prepare(&data_dir, env!("CARGO_PKG_VERSION"))? {
         upgrade::Outcome::Upgraded { from, backup } => {
-            tracing::info!(%from, to = env!("CARGO_PKG_VERSION"), %backup, "upgraded; backup taken first");
+            tracing::info!(%from, to = env!("CARGO_PKG_VERSION"), %backup, "the version changed; backup taken first");
         }
         upgrade::Outcome::Fresh | upgrade::Outcome::Same => {}
     }
@@ -273,9 +360,7 @@ fn build_state() -> Result<openlens_server::AppState, String> {
     // Projects are created by agents (`openlens-cli init --name <app>`). A
     // deploy that wants a capture key ready at once (CI, a demo, a template)
     // sets OPENLENS_PROJECT_KEY, and gets a project "default" with that key.
-    if let Some(key) = std::env::var("OPENLENS_PROJECT_KEY")
-        .ok()
-        .filter(|k| !k.is_empty())
+    if let Some(key) = env_var("OPENLENS_PROJECT_KEY")
         && meta.projects().map_err(|e| e.to_string())?.is_empty()
     {
         let project = meta
@@ -283,10 +368,7 @@ fn build_state() -> Result<openlens_server::AppState, String> {
             .map_err(|e| e.to_string())?;
         tracing::info!(project = %project.id, "created the default project for OPENLENS_PROJECT_KEY");
     }
-    let admin_token_hash = match std::env::var("OPENLENS_ADMIN_TOKEN")
-        .ok()
-        .filter(|t| !t.is_empty())
-    {
+    let admin_token_hash = match admin_token {
         Some(t) => openlens_meta::sha256_hex(&t),
         None => {
             let (hash, generated) = meta.admin_token_hash().map_err(|e| e.to_string())?;
@@ -366,5 +448,25 @@ mod tests {
         assert!(check_admin_token(Some(&"a".repeat(MIN_ADMIN_TOKEN))).is_ok());
         assert!(check_admin_token(None).is_ok(), "unset: generated");
         assert!(check_admin_token(Some("")).is_ok(), "empty: generated");
+    }
+
+    #[test]
+    fn only_no_argument_starts_the_server() {
+        assert_eq!(command(None), Command::Serve);
+        assert_eq!(command(Some("backup")), Command::Backup);
+        assert_eq!(command(Some("--version")), Command::Version);
+        assert_eq!(command(Some("--help")), Command::Help);
+        for typo in ["bakcup", "serve", "", "--versoin"] {
+            assert_eq!(command(Some(typo)), Command::Unknown(typo));
+        }
+    }
+
+    #[test]
+    fn a_secret_that_ends_with_a_newline_is_the_one_people_type() {
+        let some = |s: &str| Some(s.to_owned());
+        assert_eq!(given(some("a-long-token\n")), some("a-long-token"));
+        assert_eq!(given(some(" key ")), some("key"));
+        assert_eq!(given(some("\n")), None, "blank: not set");
+        assert_eq!(given(None), None);
     }
 }

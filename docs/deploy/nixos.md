@@ -8,7 +8,7 @@ The general guide is [README.md](README.md): requirements, release channels, bac
 | `deploy/nix/module.nix` | the NixOS module `services.openlens`: the service of [systemd.md](systemd.md), its user and its sandbox |
 | `flake.nix` | both, as `packages.<system>.default` and `nixosModules.default` |
 
-The package needs Rust 1.88 or newer: NixOS 25.11 or later. It is built on your machine (or your binary cache): the first build takes a while, like any Rust program of this size.
+The package needs Rust 1.89 or newer: NixOS 25.11 or later. It is built on your machine (or your binary cache): the first build takes a while, like any Rust program of this size.
 
 ## Install
 
