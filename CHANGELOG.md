@@ -11,6 +11,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - The email about a failed backup goes to the admins of every project, who can see the backups page. An admin limited to some projects no longer gets it.
 - A flush with a lot of text for one day writes it in several files of 256 MiB of text at most, which compaction then puts together.
 - An HTTP/2 connection with no request in progress for 10 seconds is asked to end, as an HTTP/1 one already is. A client opens another one by itself.
+- An SQL query is refused when it reads more than 300 tables once each `WITH` part is counted as many times as it is read, when a column is made of more than 100,000 others from one inner query to the next, or when more than 10 calls such as `CAST`, `FLOOR` or `EXTRACT` are in one another. The answer says which (D-366).
+- **The PHP SDK gives its tokens to no function as an argument**, so no trace has them, on PHP 8.1 too.
 
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.
