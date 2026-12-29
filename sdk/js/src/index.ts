@@ -585,8 +585,14 @@ function sign(internal?: boolean): void {
 /** Forget the user (call on logout). A no-op while nobody is identified, so
  * calling it on every logged-out page load does not mint a new visitor. */
 export function reset(): void {
+  // In the anonymous mode nothing in the browser tells the other tabs.
+  if (leave() && anonymous) tell(undefined, "left");
+}
+
+/** The user logged out, here or in another tab. False if there was none. */
+function leave(): boolean {
   who = undefined;
-  if (!cfg || !(state.uid || state.user)) return;
+  if (!cfg || !(state.uid || state.user)) return false;
   // Nor is that user found again by a yes or by the detailed mode.
   for (const name of ["", "_flags", "_variants"]) delete removed[storageKey() + name];
   flush();
@@ -597,6 +603,7 @@ export function reset(): void {
   keep("_variants", (activeVariants = {}));
   activeSurveys = [];
   loadFlags();
+  return true;
 }
 
 /** Grant or withdraw consent at runtime. An answer given before `init` is
@@ -685,6 +692,9 @@ function turn(on: boolean, here?: boolean): void {
   } else load(JSON.parse(removed[storageKey()] || "null"));
 }
 
+/** What a tab tells the others of the person: their answer, or a logout. */
+type Said = Config["consent"] | "left";
+
 /** Follow the other open tabs that use a mode. */
 function listen(): void {
   if (tabs) return;
@@ -695,7 +705,11 @@ function listen(): void {
     return;
   }
   tabs.onmessage = (e) => {
-    const [on, said, theirs, live, starts] = e.data as [boolean?, Config["consent"]?, Record<string, string>?, boolean?, boolean?];
+    const [on, said, theirs, live, starts] = e.data as [boolean?, Said?, Record<string, string>?, boolean?, boolean?];
+    if (said === "left") {
+      if (anonymous) leave();
+      return;
+    }
     // Stopped by the change, which emptied the browser, and not by a no.
     const back = paused === 1 && live;
     if (on === !anonymous) {
@@ -720,7 +734,7 @@ function listen(): void {
  * out of the browser: any of them may put it back, and the numbers of the
  * replay chunks go on. `live`: those that the change has stopped go on; how a
  * page `starts` is no yes for the others. */
-function tell(on?: boolean, said?: Config["consent"], live = consent === "granted", starts?: boolean): void {
+function tell(on?: boolean, said?: Said, live = consent === "granted", starts?: boolean): void {
   if (tabs) tabs.postMessage([on, said, on ? removed : on === false && { [storageKey()]: JSON.stringify(state) }, live, starts]);
 }
 

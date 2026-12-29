@@ -242,6 +242,32 @@ test("nobody is found again after a logout in the anonymous mode", async () => {
   p.sdk.shutdown();
 });
 
+test("a logout in the anonymous mode is one in the other tabs too", async () => {
+  const a = await open();
+  a.sdk.init(DETAILED);
+  a.sdk.identify("user-1");
+  await a.events();
+  const b = await open({ kept: a.kept });
+  b.sdk.init(DETAILED);
+  b.sdk.identify("user-1");
+  await b.events();
+  a.sdk.setMode("anonymous");
+  await settled();
+  b.sdk.track("there");
+  assert.equal((await b.events("there"))[0]?.distinct_id, "$cookieless_user");
+  a.sdk.reset();
+  await settled();
+  b.sdk.track("left");
+  assert.equal((await b.events("left"))[0]?.distinct_id, "$cookieless");
+  // Somebody else, on the same screen, does not find them again.
+  b.sdk.setMode("detailed");
+  b.sdk.track("after");
+  assert.doesNotMatch(String((await b.events("after"))[0]?.distinct_id), /user-1|cookieless/);
+  assert.equal(JSON.parse(b.kept[KEY]!).uid, undefined);
+  a.sdk.shutdown();
+  b.sdk.shutdown();
+});
+
 test("the other open tabs follow, both ways", async () => {
   // The browser tells the removal before or after the tabs tell the mode.
   for (const first of ["storage", "mode"]) {
