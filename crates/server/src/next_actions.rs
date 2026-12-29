@@ -73,10 +73,11 @@ pub(crate) async fn page(
             StatusCode::OK,
             openlens_ui::next_actions(&info(&p), &out, v.admin, &orders),
         ),
-        Err(e) => html_page(
-            StatusCode::SERVICE_UNAVAILABLE,
-            openlens_ui::message("Next actions are not available now", &e.to_string()),
-        ),
+        Err(e) => {
+            let title = "Next actions are not available now";
+            let page = (StatusCode::SERVICE_UNAVAILABLE, title);
+            crate::documents::failed_page(&state, &p.id, page, &e)
+        }
     }
 }
 

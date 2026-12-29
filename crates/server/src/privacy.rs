@@ -109,7 +109,8 @@ pub(crate) fn audit_as(
 /// Forget a person and every anonymous id linked to them (blocking), for
 /// what they did before `until` ([`openlens_meta::FOR_EVER`] when they
 /// leave, D-301): tombstones, person rows, events rewritten out of the
-/// files, replays deleted, conversations with Ask that name them. Returns
+/// files, replays deleted, conversations with Ask that name them, and what
+/// was set aside because it could not be read (D-327). Returns
 /// (ids forgotten, events removed, recordings removed).
 ///
 /// An error leaves what can be erased erased, and the rest to the next call:
@@ -139,11 +140,14 @@ pub(crate) fn forget_blocking(
     erased(state, project);
     let conversations = crate::ask::usage::forget_people(state, project, ids.iter());
     crate::feedback_themes::forgotten(state, project);
+    let now = chrono::Utc::now().timestamp();
+    let set_aside = openlens_engine::commands::documents::clean(&state.meta, project, now);
     // Out of every follow-up question's cohort at once (#1131).
     crate::cohorts::forgotten(state, project, &ids);
     let (events, replays) = done?;
     flushed?;
     conversations?;
+    set_aside.map_err(|e| e.to_string())?;
     Ok((ids.len(), events, replays))
 }
 

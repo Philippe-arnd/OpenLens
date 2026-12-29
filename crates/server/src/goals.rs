@@ -82,10 +82,10 @@ pub(crate) async fn page(
                 ),
             )
         }
-        Err(e) => html_page(
-            StatusCode::BAD_REQUEST,
-            openlens_ui::message("Can't show that", &e.to_string()),
-        ),
+        Err(e) => {
+            let page = (StatusCode::BAD_REQUEST, "Can't show that");
+            crate::documents::failed_page(&state, &p.id, page, &e)
+        }
     }
 }
 

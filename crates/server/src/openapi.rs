@@ -215,6 +215,18 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/unreadable",
+        "admin",
+        "What the project stores and cannot read any more (D-327): `unreadable`, each `document` with the `error`, a `mark` and its `content` as stored; `set_aside`, the contents of those started again, each kept `until` a date, or until a person of the project is erased. Refused to a project-limited token.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/unreadable/{document}/reset",
+        "admin",
+        "Start a document that cannot be read again from an empty one (`{\"mark\": \"…\"}`, the one the list gives). Its content is set aside for 90 days at most, and is in the answer. 422, and nothing changes, when the document can be read or holds something else by now. Refused to a project-limited token.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/approvals",
         "admin",
         "Approval requests waiting for an instance admin, oldest first (#804), and `approve_at`, the page where they are approved. Refused to a project-limited token.",

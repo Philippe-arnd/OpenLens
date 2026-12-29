@@ -170,6 +170,41 @@ impl Meta {
         })
     }
 
+    /// The settings of the project `id` whose name starts with `prefix`, by
+    /// name: the rest of the name, and the value.
+    pub fn project_settings(&self, id: &str, prefix: &str) -> Result<Vec<(String, String)>> {
+        let start = format!("project:{id}:{prefix}");
+        self.read(|c| {
+            let mut st = c.prepare(
+                "SELECT substr(key, length(?1) + 1), value FROM settings \
+                 WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key",
+            )?;
+            let rows = st
+                .query_map([&start], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+    }
+
+    /// Give the setting `name` of the project `id` the name `to`, while it
+    /// holds `value`. `false`, and nothing changed, when it no longer does.
+    pub fn rename_project_setting(
+        &self,
+        id: &str,
+        name: &str,
+        value: &str,
+        to: &str,
+    ) -> Result<bool> {
+        let key = |name: &str| format!("project:{id}:{name}");
+        self.with(|c| {
+            let n = c.execute(
+                "UPDATE settings SET key = ?1 WHERE key = ?2 AND value = ?3",
+                params![key(to), key(name), value],
+            )?;
+            Ok(n > 0)
+        })
+    }
+
     /// Delete the settings of the project `id` whose name starts with
     /// `prefix` and whose value `gone` picks. Returns how many. `gone` runs
     /// under the writer lock: it must not call the store.

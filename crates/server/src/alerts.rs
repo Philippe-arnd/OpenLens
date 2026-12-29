@@ -277,6 +277,10 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
         // The rules the owner and the agent wrote (#1139): those over a day
         // or more once an hour.
         if due(5, 3) {
+            // The first pass after a start is one of the hourly ones.
+            if due(60, 3) {
+                crate::documents::hourly(state, &p.id);
+            }
             let now = chrono::Utc::now();
             Box::pin(openlens_engine::rules::pass::run(
                 state,
