@@ -27,6 +27,7 @@ use crate::feature_health::{
     Unread, read,
 };
 use crate::frictions::Filter;
+use crate::mapdays::MapDays;
 use crate::maphealth::route_for;
 use crate::session_digest::Kind;
 
@@ -77,7 +78,7 @@ impl Command for Health {
             Some(e) => e.to_owned(),
         };
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
-        let Some((map, _)) = host.feature_map(&p.id).await else {
+        let Some((map, version)) = host.feature_map(&p.id).await else {
             return Err(Error::Invalid(
                 "no feature map: declare the features first".to_owned(),
             ));
@@ -97,6 +98,11 @@ impl Command for Health {
         };
         let src = crate::source(Some(&map));
         let q = host.query();
+        // The closed days that have their daily tables, for the reads of a
+        // month of people or of sessions.
+        let days = MapDays::load(q, &p.id, Some(version))
+            .await
+            .map_err(|e| Error::Unavailable(e.to_string()))?;
         // Each measure degrades on its own: one that cannot be read is
         // said under *Not checked*, and the others still answer.
         let mut unread = Vec::new();
@@ -122,7 +128,7 @@ impl Command for Health {
             }
         };
         let (usage, errors, roles, speed, found, said, completion, mood, ai) = futures::join!(
-            read::usage(q, &p.id, &src, &f, &key, feature.success.as_deref()),
+            read::usage(q, &p.id, &map, &days, &f, &key, feature.success.as_deref()),
             read::errors(q, &p.id, &src, &f, &key, &paths),
             read::roles(q, &p.id, &src, &f, &key),
             read::speed(q, &p.id, &src, &f, &pages),

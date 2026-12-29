@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use chrono::Utc;
+use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde_json::{Map, Value};
 
@@ -14,6 +15,7 @@ use super::{
     Completion, DAYS, Errors, MAX_PAGES, MAX_ROLES, PageHealth, RoleUse, SlowCause, Use, rate,
     slow_cause,
 };
+use crate::mapdays::MapDays;
 use crate::maphealth::ROUTE_SQL;
 use crate::population::{people_days, user_days};
 use crate::ttfb::{Sample, TtfbBreakdown};
@@ -73,63 +75,93 @@ pub(crate) async fn pages(
         .collect())
 }
 
+/// The only row of `sql`; nothing in it when there is none.
+async fn first(q: &QueryEngine, project: &str, sql: &str) -> Result<Map<String, Value>> {
+    let rows = q.sql(project, sql).await?.rows;
+    Ok(rows.into_iter().next().unwrap_or_default())
+}
+
 /// `n` out of `of`; none out of nobody.
 fn part_of(n: i64, of: i64) -> Option<f64> {
     (of > 0).then_some(n as f64 / of as f64)
 }
 
 /// Its users and those of the app, and who reached `success`, now and
-/// before ([`USER`], #1167); its uses, visitors' included.
+/// before ([`USER`], #1167); its uses, visitors' included. The people of a
+/// closed day come from its daily table (`days`), like those of the map's
+/// health.
 pub(crate) async fn usage(
     q: &QueryEngine,
     project: &str,
-    src: &str,
+    m: &FeatureMap,
+    days: &MapDays,
     f: &Filters,
     key: &str,
     success: Option<&str>,
 ) -> Result<Use> {
     let q = q.with_params(&f.params()?);
-    let (w, k, cut) = (f.clause(2 * DAYS)?, crate::lit(key)?, cut());
-    let ok = match success {
-        Some(s) => crate::lit(s)?,
-        None => "NULL".to_owned(),
+    let k = crate::lit(key)?;
+    // One group per person (or per person and day, D-322) and window, then
+    // sums: the groups can go to disk, where the people of a count that is
+    // distinct stay in memory.
+    let used = format!(
+        "SELECT sum(CASE WHEN cur THEN came ELSE 0 END) AS active, \
+         sum(CASE WHEN cur THEN 0 ELSE came END) AS prev_active, \
+         sum(CASE WHEN cur THEN used ELSE 0 END) AS users, \
+         sum(CASE WHEN cur THEN 0 ELSE used END) AS prev_users, \
+         sum(CASE WHEN cur THEN uses ELSE 0 END) AS uses FROM \
+         (SELECT cur, max(CASE WHEN {USER} THEN 1 ELSE 0 END) AS came, \
+          max(CASE WHEN {USER} AND feature = {k} THEN 1 ELSE 0 END) AS used, \
+          sum(CASE WHEN feature = {k} THEN events ELSE 0 END) AS uses \
+          FROM {people} GROUP BY who, cur) p",
+        people = days.people(m, f)?,
+    );
+    // The files are sorted by event: the few of one name are quick to find.
+    let reached = match success {
+        Some(s) => {
+            let cut = days.cut();
+            Some(format!(
+                "SELECT {now} AS success, {prev} AS prev_success FROM {src} \
+                 WHERE {w} AND event = {ok}",
+                now = user_days("timestamp", &format!("timestamp >= {cut}")),
+                prev = user_days("timestamp", &format!("timestamp < {cut}")),
+                src = crate::source(Some(m)),
+                w = days.clause(f)?,
+                ok = crate::lit(s)?,
+            ))
+        }
+        None => None,
     };
+    let reached = async {
+        match &reached {
+            Some(sql) => first(&q, project, sql).await,
+            None => Ok(Map::new()),
+        }
+    };
+    let (row, reached) = futures::try_join!(first(&q, project, &used), reached)?;
+    // With anonymous users, the numbers shown are the average of the days,
+    // and a share is made from the days themselves (D-322).
+    let daily = q.daily(project).await?;
     let before = Span {
         start: 2 * DAYS * 86_400,
         end: DAYS * 86_400,
     };
-    let now = |and: &str| user_days("timestamp", &format!("timestamp >= {cut}{and}"));
-    let prev = |and: &str| user_days("timestamp", &format!("timestamp < {cut}{and}"));
-    let (used, reached) = (format!(" AND feature = {k}"), format!(" AND event = {ok}"));
-    let sql = format!(
-        "SELECT {active} AS active, {prev_active} AS prev_active, \
-         {users} AS users, {prev_users} AS prev_users, \
-         {success} AS success, {prev_success} AS prev_success, \
-         sum(CASE WHEN timestamp >= {cut} AND feature = {k} THEN 1 ELSE 0 END) AS uses \
-         FROM {src} WHERE {w}",
-        active = now(""),
-        prev_active = prev(""),
-        users = now(&used),
-        prev_users = prev(&used),
-        success = now(&reached),
-        prev_success = prev(&reached),
-    );
-    let r = q.sql(project, &sql).await?;
-    let row = r.rows.first().cloned().unwrap_or_default();
-    // With anonymous users, the numbers shown are the average of the days,
-    // and a share is made from the days themselves (D-322).
-    let daily = q.daily(project).await?;
-    let now = |n: &str| Span::days(DAYS).mean(daily, int(&row, n));
-    let prev = |n: &str| before.mean(daily, int(&row, n));
+    let now = |n: i64| Span::days(DAYS).mean(daily, n);
+    let prev = |n: i64| before.mean(daily, n);
+    let (users, active) = (int(&row, "users"), int(&row, "active"));
+    let (prev_users, prev_active) = (int(&row, "prev_users"), int(&row, "prev_active"));
     Ok(Use {
-        users: now("users"),
-        prev_users: prev("prev_users"),
-        active: now("active"),
-        prev_active: prev("prev_active"),
-        share: part_of(int(&row, "users"), int(&row, "active")),
-        prev_share: part_of(int(&row, "prev_users"), int(&row, "prev_active")),
+        users: now(users),
+        prev_users: prev(prev_users),
+        active: now(active),
+        prev_active: prev(prev_active),
+        share: part_of(users, active),
+        prev_share: part_of(prev_users, prev_active),
         uses: int(&row, "uses"),
-        success: success.map(|_| (now("success"), prev("prev_success"))),
+        success: success.map(|_| {
+            let (n, before) = (int(&reached, "success"), int(&reached, "prev_success"));
+            (now(n), prev(before))
+        }),
     })
 }
 

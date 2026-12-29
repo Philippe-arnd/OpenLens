@@ -40,6 +40,7 @@ mod digest_map_change;
 mod event_pages;
 mod evidence;
 mod explore;
+mod feature_days;
 mod feature_parts;
 mod followup_cohorts;
 mod goals_hourly;

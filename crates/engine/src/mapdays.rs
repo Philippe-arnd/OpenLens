@@ -72,6 +72,18 @@ impl MapDays {
         crate::unavailable::days(q, project, from, &self.person, &others, self.now).await
     }
 
+    /// The clock of these rows, as SQL: the instant that splits the 60 days
+    /// in two.
+    pub(crate) fn cut(&self) -> String {
+        crate::before(self.now, 30 * 86_400)
+    }
+
+    /// The WHERE clause of `f` over the same 60 days, for what no daily
+    /// table holds.
+    pub(crate) fn clause(&self, f: &Filters) -> Result<String> {
+        f.clause_at(60, self.now)
+    }
+
     /// A table of people rows over the last 60 days: `distinct_id`, `who`
     /// (what to count people by: the id, or with anonymous users the person
     /// on that day, D-322), `role` (canonical), `feature`, `events`, `successes` and `cur` (the row is

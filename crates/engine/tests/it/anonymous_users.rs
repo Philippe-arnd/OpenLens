@@ -32,7 +32,7 @@ fn id(kind: &str, n: i64) -> String {
 
 /// Who is identified in `project`, and that its first anonymous user came
 /// with the first of `evs`, as the server keeps it at ingestion.
-async fn identity(root: &Path, project: &str, evs: &[Event]) -> IdentitySource {
+pub(super) async fn identity(root: &Path, project: &str, evs: &[Event]) -> IdentitySource {
     let files = QueryEngine::new(root, Limits::default());
     let first = evs.iter().map(|e| e.timestamp).min().unwrap();
     let rows = IdentityRows {
