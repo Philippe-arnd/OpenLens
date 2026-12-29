@@ -1,0 +1,147 @@
+//! The Ask page (#244).
+//!
+//! Moved out of `settings.rs` as is (#1277).
+
+use super::*;
+
+/// One question and its answer in Ask (#244), as kept: no raw tool results.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct AskTurn {
+    /// When (RFC 3339).
+    pub at: String,
+    /// The question.
+    pub question: String,
+    /// The answer.
+    pub answer: String,
+    /// (label, link or query) behind the answer.
+    #[serde(default)]
+    pub evidence: Vec<(String, String)>,
+    /// Tokens used.
+    #[serde(default)]
+    pub tokens: i64,
+    /// Of them, read from the provider's cache.
+    #[serde(default)]
+    pub cached: i64,
+    /// A change waiting for confirmation: (token, plain description).
+    #[serde(default)]
+    pub pending: Option<(String, String)>,
+}
+
+/// What the Ask page shows (#244).
+pub struct AskView<'a> {
+    /// Project.
+    pub p: &'a ProjectInfo<'a>,
+    /// Provider and model when Ask is on.
+    pub on: Option<String>,
+    /// My conversation, oldest first.
+    pub turns: &'a [AskTurn],
+    /// The page I came from.
+    pub from: Option<&'a str>,
+    /// An error to show.
+    pub error: Option<&'a str>,
+    /// Tokens used today in the project.
+    pub used: i64,
+    /// Daily budget.
+    pub budget: i64,
+    /// Admins confirm changes.
+    pub admin: bool,
+    /// Person-level detail is allowed for the project now.
+    pub person_level: bool,
+}
+
+/// Ask OpenLens (#244, #549): when no model is set up, one empty state;
+/// else each answer as a card, then the question as a form card.
+pub fn ask(v: &AskView<'_>) -> Markup {
+    let p = v.p;
+    let n = v.turns.len();
+    layout(
+        "Ask",
+        Some(p),
+        html! {
+            div.heading { div {
+                h1 { "Ask" }
+                p.muted { "Ask about this project in your words. The answer comes with the numbers and the pages behind it. Changes are only proposed: an admin confirms them." }
+            } }
+            @if let Some(e) = v.error { p.alert role="alert" { (e) } }
+            @match &v.on {
+                None => (crate::live_screens::ask_off(v.admin)),
+                Some(on) => {
+                    @for (i, t) in v.turns.iter().enumerate() {
+                        article.card.answer-card id=[(i + 1 == n).then_some("last")] {
+                            div.q {
+                                h2 { (t.question) }
+                                span.muted.small { (t.at.get(..16).unwrap_or(&t.at).replace('T', " ")) }
+                            }
+                            div.answer {
+                                @for para in t.answer.split("\n\n") {
+                                    @let lines: Vec<&str> = para.lines().collect();
+                                    @if lines.iter().all(|l| l.trim_start().starts_with("- ")) && !lines.is_empty() {
+                                        ul { @for l in &lines { li { (l.trim_start().trim_start_matches("- ")) } } }
+                                    } @else if lines.iter().all(|l| l.starts_with("? ")) && !lines.is_empty() {
+                                        ul.follow { @for l in &lines { li { form.inline method="post" action={ "/p/" (p.id) "/ask" } {
+                                            input type="hidden" name="question" value=(l.trim_start_matches("? "));
+                                            button.ghost type="submit" { (l.trim_start_matches("? ")) }
+                                        } } } }
+                                    } @else {
+                                        p { @for (j, l) in lines.iter().enumerate() { @if j > 0 { br; } (l) } }
+                                    }
+                                }
+                            }
+                            @if let Some((token, desc)) = &t.pending {
+                                div.pending {
+                                    p { span.tag.tone-warn { (icon("bolt")) "Proposed change" } }
+                                    pre.diff { ins { "+ " (desc) } }
+                                    @if v.admin {
+                                        form.inline method="post" action={ "/p/" (p.id) "/ask/confirm" } {
+                                            input type="hidden" name="token" value=(token);
+                                            button type="submit" { "Apply this change" }
+                                        }
+                                        span.muted.small { " Nothing changes until you click. The proposal expires in 30 minutes." }
+                                    } @else { p.muted.small { "An admin can apply it." } }
+                                }
+                            }
+                            div.answer-foot {
+                                @if !t.evidence.is_empty() {
+                                    details { summary.small { "Evidence (" (t.evidence.len()) ")" }
+                                        ul.plain-list.small { @for (label, e) in &t.evidence {
+                                            li { @if e.starts_with('/') { a href=(e) { (label) } } @else { (label) ": " code { (e) } } }
+                                        } }
+                                    }
+                                }
+                                span.muted.small { (t.tokens) " tokens" @if t.cached > 0 { ", " (t.cached) " from the cache" } }
+                            }
+                        }
+                    }
+                    form.card.form-card.ask-form method="post" action={ "/p/" (p.id) "/ask" } aria-label="Ask a question" {
+                        div.form-grid {
+                            label.field.wide for="ask-q" {
+                                span { "Your question" @if let Some(f) = v.from { span.muted { " · about " code { (f) } } } }
+                                textarea #ask-q name="question" rows="3" required maxlength="2000" placeholder="Why did writing drop in the last release?" {}
+                                small { "The model sees the project's aggregates and definitions, never event properties, replays or emails (unless an admin allows person-level detail). Your conversation is kept 30 days." }
+                            }
+                        }
+                        @if let Some(f) = v.from { input type="hidden" name="from" value=(f); }
+                        label.check { input type="checkbox" name="deep"; " Investigate deeply (main model)" }
+                        div.form-foot {
+                            button.btn.primary type="submit" { "Ask" }
+                            p {
+                                (on) " · today " (compact(v.used)) " of " (compact(v.budget)) " tokens · "
+                                a href={ "/p/" (p.id) "/ask/export.md" } { "Export" }
+                                @if v.admin { " · " a href={ "/p/" (p.id) "/ask/sent" } { "What is sent" } }
+                            }
+                        }
+                    }
+                    section.card.ask-more aria-label="Conversation and privacy" {
+                        form.inline method="post" action={ "/p/" (p.id) "/ask/clear" } { button.ghost type="submit" { "Forget this conversation" } }
+                        @if v.admin {
+                            form.inline method="post" action={ "/p/" (p.id) "/ask/privacy" } {
+                                label.check { input type="checkbox" name="person_level" checked[v.person_level]; " Allow person-level detail (user ids in SQL) for this project" }
+                                " " button.ghost type="submit" { "Save" }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    )
+}

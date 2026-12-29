@@ -16,6 +16,7 @@ mod analysed;
 mod announcements;
 mod approvals;
 pub use approvals::approvals_card;
+mod ask;
 mod audience;
 mod board;
 mod board_job;
@@ -122,6 +123,7 @@ pub use alert_channels::{
 pub use announcements::{
     NOTICE_DELETE_WORD, NoticeForm, NoticeRow, NoticesView, OfferRow, linked, notice_page, notices,
 };
+pub use ask::{AskTurn, AskView, ask};
 pub use audience::*;
 pub use board::*;
 pub use board_job::{JobView, board_job};
