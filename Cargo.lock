@@ -4143,6 +4143,7 @@ dependencies = [
  "openlens-query",
  "openlens-storage",
  "openlens-testkit",
+ "parquet",
  "serde_json",
  "tempfile",
  "tokio",
