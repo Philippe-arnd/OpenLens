@@ -442,7 +442,12 @@ function maybeSurvey(event: string): void {
     __openlensSurveyShow?: () => void;
   };
   w.__openlensSurvey = { survey: s, answer: (v) => close({ $answer: v }), dismiss: () => close({ $dismissed: true }) };
-  setTimeout(() => (w.__openlensSurveyShow ? w.__openlensSurveyShow() : script("/s.js")), 1200);
+  setTimeout(() => {
+    // The anonymous mode, or a no, may have come meanwhile.
+    if (anonymous || consent !== "granted") surveyOpen = false;
+    else if (w.__openlensSurveyShow) w.__openlensSurveyShow();
+    else script("/s.js");
+  }, 1200);
 }
 
 /** A search in the app and how many results it gave. Its text is sent only when it found nothing. */

@@ -1,7 +1,7 @@
 // The two modes (#1233, D-295, D-296): what the anonymous one sends and
 // keeps, and what a switch leaves on each side.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
 import { CONFIG, type Options, type Page, open, settled, storage } from "./page";
 
@@ -566,6 +566,30 @@ test("anonymous: no survey, since the browser cannot know it was answered", asyn
   p.sdk.setMode("detailed");
   await settled();
   assert.ok(p.window.__openlensSurvey);
+  p.sdk.shutdown();
+});
+
+test("a survey about to show does not once the mode is anonymous, and is asked later", async () => {
+  const p = await open({
+    answer: (url) => (url.includes("/flags?") ? new Response('{"surveys":[{"key":"nps","question":"?","kind":"rating","choices":[],"trigger":"$pageview"}]}') : undefined),
+  });
+  let shown = 0;
+  p.window.__openlensSurveyShow = () => shown++;
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    p.sdk.init({ ...DETAILED, replay: false });
+    await settled();
+    p.sdk.setMode("anonymous");
+    mock.timers.tick(1200);
+    assert.equal(shown, 0);
+    p.sdk.setMode("detailed");
+    await settled();
+    mock.timers.tick(1200);
+    assert.equal(shown, 1);
+  } finally {
+    mock.timers.reset();
+    delete p.window.__openlensSurveyShow;
+  }
   p.sdk.shutdown();
 });
 
