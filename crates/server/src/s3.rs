@@ -529,6 +529,14 @@ pub(crate) fn get(cfg: &Config, key: &str) -> Result<Vec<u8>, String> {
     ok(request(cfg, "GET", key, &[], &[])?, "read")
 }
 
+/// [`get`], or `None` when there is no such object.
+pub(crate) fn get_if_there(cfg: &Config, key: &str) -> Result<Option<Vec<u8>>, String> {
+    match request(cfg, "GET", key, &[], &[])? {
+        (404, _) => Ok(None),
+        r => ok(r, "read").map(Some),
+    }
+}
+
 /// Read one object of `size` bytes into the file `to`, whatever its size,
 /// durable on return.
 pub(crate) fn get_file(cfg: &Config, key: &str, to: &Path, size: u64) -> Result<(), String> {

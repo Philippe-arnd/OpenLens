@@ -17,7 +17,9 @@ use chrono::NaiveDate;
 
 use crate::s3::{self, Config, MARK, SENT};
 
+mod bucket;
 mod turns;
+use bucket::objects;
 use turns::locked;
 pub(crate) use turns::{Turn, turn};
 
@@ -230,14 +232,18 @@ fn s3_cold_days(cfg: &Config) -> Result<Vec<(String, NaiveDate)>, String> {
 /// disk failing while the bucket survived) is still found (NSEC-02). Any
 /// day S3 has but the markers do not is written back as a marker, so the
 /// markers stay a cache of this, rebuilt as they are read rather than only
-/// at startup.
+/// at startup. What a deleted project left on S3 gets no marker, whether a
+/// new project has its id or none ([`bucket`]).
 pub(crate) fn authoritative_cold_days(
     cfg: &Config,
     root: &Path,
+    meta: &openlens_meta::Meta,
 ) -> Result<Vec<(String, NaiveDate)>, String> {
-    // What S3 still has of a deleted project belongs to no one, not even to
-    // a new project of the same id: the copy job deletes it.
+    // What S3 still has of a project deleted since 0.19.1: the copy job
+    // deletes it.
     let deleted = |p: &str| crate::purge::copy_pending(root, p);
+    let projects = meta.projects().map_err(|e| e.to_string())?;
+    let known: HashSet<&str> = projects.iter().map(|p| p.id.as_str()).collect();
     let local: HashSet<(String, NaiveDate)> = cold_days(root).into_iter().collect();
     let remote = s3_cold_days(cfg)?;
     for (project, day) in &remote {
@@ -247,10 +253,11 @@ pub(crate) fn authoritative_cold_days(
         if local.contains(&(project.clone(), *day))
             || root.join(rel(project, *day)).is_dir()
             || deleted(project)
+            || !known.contains(project.as_str())
         {
             continue;
         }
-        let names: BTreeSet<String> = s3::objects(cfg, &rel(project, *day))?
+        let names: BTreeSet<String> = objects(cfg, meta, project, *day)?
             .into_iter()
             .map(|(n, _)| n)
             .collect();
@@ -268,7 +275,7 @@ pub(crate) fn authoritative_cold_days(
         })?;
     }
     let mut days = cold_days(root);
-    days.retain(|(p, _)| !deleted(p));
+    days.retain(|(p, _)| !deleted(p) && known.contains(p.as_str()));
     Ok(days)
 }
 
@@ -364,8 +371,8 @@ fn offload_day(
         Some(m) => m.names,
         None => BTreeSet::new(),
     };
-    let there = s3::objects(cfg, &base)?;
-    if !locked(root, project, || agrees(root, project, day, &there))? {
+    let there = objects(cfg, meta, project, day)?;
+    if !checked(cfg, root, project, day, &there)? {
         return Ok(false);
     }
     if !local.iter().all(|f| f.is_file()) {
@@ -495,6 +502,10 @@ pub(crate) fn run(cfg: &Config, root: &Path, meta: &openlens_meta::Meta) -> bool
             return false;
         }
     };
+    if let Err(err) = bucket::drop_foreign_markers(root, meta) {
+        tracing::warn!(%err, "cold tier: the markers could not be checked; retried next hour");
+        return false;
+    }
     // Someone forgotten just now may still be in the days on disk, where the
     // erasure is not over: those projects move no day this time. Whoever is
     // forgotten from here on is erased from the cold days by the next pass.
@@ -629,7 +640,7 @@ fn order_day(
         _ => return Ok(false),
     };
     let base = rel(project, day);
-    let there = s3::objects(cfg, &base)?;
+    let there = objects(cfg, meta, project, day)?;
     // One object has no older version of itself next to it.
     if let [(only, _)] = there.as_slice()
         && names.len() == 1
@@ -701,35 +712,67 @@ fn join(
 }
 
 /// Whether S3 lists (`there`) every file the marker of a day names. When it
-/// does not, but lists a file that neither the marker nor the disk knows,
-/// the day was rewritten after this disk was copied (a backup put back,
-/// D-285): the marker is written again from S3, to be put in order. Else a
-/// part of the day is missing, or this is another destination: an error,
-/// with nothing changed.
+/// does not, the disk may have been put back from a backup made before the
+/// day was rewritten (D-285), and the marker is corrected:
+/// - S3 lists a file that neither the marker nor the disk knows: the marker
+///   is written again from S3, to be put in order;
+/// - or each missing file was deleted by a rewrite (`rewritten`): its events
+///   are in the files that S3 lists, or were all erased (D-307).
+///
+/// Else a part of the day is missing, or this is another destination: an
+/// error, with nothing changed.
 fn agrees(
     root: &Path,
     project: &str,
     day: NaiveDate,
     there: &[(String, u64)],
+    rewritten: &BTreeSet<String>,
 ) -> Result<bool, String> {
+    let there: BTreeSet<String> = there.iter().map(|(n, _)| n.clone()).collect();
     let mut known = marked(root, project, day)?;
-    let Some(gone) = known.iter().find(|n| !there.iter().any(|(o, _)| o == *n)) else {
+    let Some(gone) = known.difference(&there).next().cloned() else {
         return Ok(true);
     };
     let base = rel(project, day);
     let missing = format!("S3 does not list {base}/{gone}");
+    let excused = known.difference(&there).all(|n| rewritten.contains(n));
+    let left: BTreeSet<String> = known.intersection(&there).cloned().collect();
     let dir = root.join(base);
     known.extend(s3::sent_names(&dir));
     if dir.is_dir() {
         known.extend(s3::day_files(&dir)?.iter().map(|f| s3::name_of(f)));
     }
-    if there.iter().all(|(n, _)| known.contains(n)) {
+    if !there.is_subset(&known) {
+        tracing::warn!(%project, %day, "{missing}: its marker is written again from S3");
+        write_marker(root, project, day, &there, false)?;
+    } else if !excused {
         return Err(missing);
+    } else if left.is_empty() {
+        tracing::info!(%project, %day, "no event is left in this cold day");
+        remove_if_there(&marker(root, project, day))?;
+    } else {
+        write_marker(root, project, day, &left, false)?;
     }
-    tracing::warn!(%project, %day, "{missing}: its marker is written again from S3");
-    let names = there.iter().map(|(n, _)| n.clone()).collect();
-    write_marker(root, project, day, &names, false)?;
     Ok(false)
+}
+
+/// [`agrees`], with what S3 says of the files it does not list.
+fn checked(
+    cfg: &Config,
+    root: &Path,
+    project: &str,
+    day: NaiveDate,
+    there: &[(String, u64)],
+) -> Result<bool, String> {
+    let whole = |names: &BTreeSet<String>| names.iter().all(|n| there.iter().any(|(o, _)| o == n));
+    let rewritten = if whole(&marked(root, project, day)?) {
+        BTreeSet::new()
+    } else {
+        bucket::rewritten(cfg, project, day)?
+    };
+    locked(root, project, || {
+        agrees(root, project, day, there, &rewritten)
+    })
 }
 
 /// Download the events of a cold day, whose marker is corrected when
@@ -737,11 +780,12 @@ fn agrees(
 fn bring_back(
     cfg: &Config,
     root: &Path,
+    meta: &openlens_meta::Meta,
     project: &str,
     day: NaiveDate,
 ) -> Result<(Vec<(String, u64)>, Stage), String> {
-    let there = s3::objects(cfg, &rel(project, day))?;
-    locked(root, project, || agrees(root, project, day, &there))?;
+    let there = objects(cfg, meta, project, day)?;
+    checked(cfg, root, project, day, &there)?;
     let here = download(cfg, root, project, day, &there)?;
     Ok((there, here))
 }
@@ -756,7 +800,7 @@ fn restore(
     project: &str,
     day: NaiveDate,
 ) -> Result<usize, String> {
-    let (there, here) = bring_back(cfg, root, project, day)?;
+    let (there, here) = bring_back(cfg, root, meta, project, day)?;
     locked(root, project, || {
         let n = join(root, meta, project, day, here)?;
         let dir = root.join(rel(project, day));
@@ -777,14 +821,17 @@ fn restore(
 }
 
 /// The bytes the cold days of `project` hold on S3.
-pub(crate) fn project_bytes(cfg: &Config, root: &Path, project: &str) -> Result<u64, String> {
+pub(crate) fn project_bytes(
+    cfg: &Config,
+    root: &Path,
+    meta: &openlens_meta::Meta,
+    project: &str,
+) -> Result<u64, String> {
     let mut n = 0;
-    for (p, day) in authoritative_cold_days(cfg, root)? {
+    for (p, day) in authoritative_cold_days(cfg, root, meta)? {
         if p == project {
-            n += s3::list_sized(cfg, &format!("{}/", rel(&p, day)))?
-                .iter()
-                .map(|(_, s)| s)
-                .sum::<u64>();
+            let there = objects(cfg, meta, &p, day)?;
+            n += there.iter().map(|(_, size)| size).sum::<u64>();
         }
     }
     Ok(n)
@@ -802,7 +849,7 @@ pub(crate) fn restore_project(
 ) -> Result<(usize, Turn), String> {
     let turn = turn();
     let mut n = 0;
-    for (p, day) in authoritative_cold_days(cfg, root)? {
+    for (p, day) in authoritative_cold_days(cfg, root, meta)? {
         if p == project {
             restore(cfg, root, meta, &p, day)?;
             n += 1;
@@ -821,7 +868,7 @@ pub(crate) fn erase(
     project: &str,
 ) -> Result<usize, String> {
     let (mut removed, mut failed) = (0, None);
-    for (p, day) in authoritative_cold_days(cfg, root)? {
+    for (p, day) in authoritative_cold_days(cfg, root, meta)? {
         if p != project {
             continue;
         }
@@ -867,7 +914,7 @@ fn rewrite(
     {
         return restore(cfg, root, meta, project, day).map_err(Failed::from);
     }
-    let (there, here) = bring_back(cfg, root, project, day)?;
+    let (there, here) = bring_back(cfg, root, meta, project, day)?;
     let (n, local) = locked(root, project, || -> Result<_, String> {
         let n = join(root, meta, project, day, here)?;
         let local = if dir.is_dir() {
@@ -882,7 +929,7 @@ fn rewrite(
         let sent = s3::put_file(cfg, &format!("{base}/{}", s3::name_of(f)), f);
         sent.map_err(|why| if f.exists() { why } else { changed() })?;
     }
-    let now = s3::objects(cfg, &base)?;
+    let now = objects(cfg, meta, project, day)?;
     let names: BTreeSet<String> = local.iter().map(|f| s3::name_of(f)).collect();
     let leave = || -> Result<(), String> {
         // A file keeps its content for as long as it has its name.
@@ -897,7 +944,12 @@ fn rewrite(
         leave_disk(&dir, &local)
     };
     locked(root, project, || openlens_query::replacing(leave))?;
-    for (name, _) in there.iter().filter(|(n, _)| !names.contains(n)) {
+    let old = there.iter().map(|(n, _)| n.as_str());
+    let old: Vec<&str> = old.filter(|n| !names.contains(*n)).collect();
+    if !old.is_empty() {
+        bucket::note_rewritten(cfg, project, day, &old)?;
+    }
+    for name in old {
         s3::delete(cfg, &format!("{base}/{name}")).map_err(|why| Failed { why, refused: true })?;
     }
     locked(root, project, || {
@@ -911,13 +963,17 @@ fn rewrite(
     Ok(n)
 }
 
-/// Delete the S3 objects of cold days past the event retention (D-015).
-/// Returns the days expired.
+/// Delete the S3 objects of cold days past the event retention (D-015),
+/// whichever project they are of: nobody's events are kept longer. Returns
+/// the days expired.
 pub(crate) fn expire(cfg: &Config, root: &Path, today: NaiveDate) -> Result<usize, String> {
     let cutoff = today - chrono::Duration::days(openlens_storage::EVENT_RETENTION_DAYS);
     let mut n = 0;
-    for (p, day) in authoritative_cold_days(cfg, root)? {
-        if day >= cutoff {
+    let mut days: BTreeSet<(String, NaiveDate)> = s3_cold_days(cfg)?.into_iter().collect();
+    days.extend(cold_days(root));
+    for (p, day) in days {
+        if day >= cutoff || root.join(rel(&p, day)).is_dir() || crate::purge::copy_pending(root, &p)
+        {
             continue;
         }
         let _turn = turn();

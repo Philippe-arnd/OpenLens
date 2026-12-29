@@ -32,6 +32,14 @@ pub(crate) fn listed(dir: &Path) -> Result<Vec<PathBuf>> {
     entries.map(|e| Ok(e?.path())).collect()
 }
 
+/// When the segment file `name` was written: its name is a UUID v7. `None`
+/// for any other name.
+pub fn written_at(name: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let id = uuid::Uuid::try_parse(name.strip_suffix(".parquet")?).ok()?;
+    let millis = (id.get_version_num() == 7).then(|| id.as_u128() >> 80)?;
+    chrono::DateTime::from_timestamp_millis(i64::try_from(millis).ok()?)
+}
+
 /// The directory of the [`cold_marker`]s of every project.
 pub fn cold_markers(root: &Path) -> PathBuf {
     root.join("cold")
@@ -228,6 +236,21 @@ mod tests {
         std::fs::write(dir.path().join("file"), "").unwrap();
         assert_eq!(listed(dir.path()).unwrap().len(), 1);
         assert!(listed(&dir.path().join("file")).is_err(), "another error");
+    }
+
+    #[test]
+    fn a_segment_says_when_it_was_written() {
+        let before = chrono::Utc::now().timestamp_millis();
+        let name = format!("{}.parquet", uuid::Uuid::now_v7());
+        let at = written_at(&name).unwrap().timestamp_millis();
+        assert!((before..=chrono::Utc::now().timestamp_millis()).contains(&at));
+        for other in [
+            "a.parquet",
+            "0191f0c0-0000-4000-8000-000000000001.parquet",
+            "0191f0c0-0000-7000-8000-000000000001",
+        ] {
+            assert_eq!(written_at(other), None, "{other}");
+        }
     }
 
     /// The events of a day on S3 are not here, whatever came since: it is

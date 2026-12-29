@@ -37,7 +37,7 @@ pub use returned::take_back;
 use rewrite::rewrite_day;
 pub use segments::{
     DaySize, SegmentFacts, cold_marker, cold_markers, count_rows, day_sizes, days_without_events,
-    segment_facts, segment_files,
+    segment_facts, segment_files, written_at,
 };
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};

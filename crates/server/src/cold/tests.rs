@@ -29,6 +29,13 @@ fn event(day: NaiveDate, who: &str, n: u32) -> openlens_event::Event {
     }
 }
 
+/// A metadata store with the project `p`.
+fn meta() -> openlens_meta::Meta {
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    assert_eq!(meta.create_project("p", None).unwrap().id, "p");
+    meta
+}
+
 /// Write a day's (empty) rollups.
 fn put_rollup(root: &std::path::Path, day: NaiveDate) {
     use openlens_storage::rollup;
@@ -84,7 +91,7 @@ fn the_tier_is_opt_in_and_refuses_a_bucket_that_forgets_too_soon() {
     put_rollup(root, old);
     let (url, store) = fake_store();
     let cfg = cfg(url);
-    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let meta = meta();
     s3::sync(&cfg, root, &meta, &today.to_string()).unwrap();
     let old_dir = root.join(rel("p", old));
 
@@ -137,7 +144,7 @@ fn old_days_move_to_s3_only_when_verified_and_stay_erasable() {
     }
     let (url, store) = fake_store();
     let cfg = cfg(url);
-    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let meta = meta();
     let old_dir = root.join(rel("p", old));
 
     // Not uploaded yet: nothing leaves the disk.
@@ -179,7 +186,7 @@ fn old_days_move_to_s3_only_when_verified_and_stay_erasable() {
     fs::remove_dir_all(root.join("cold")).unwrap();
     assert!(cold_days(root).is_empty(), "marker lost");
     assert_eq!(
-        authoritative_cold_days(&cfg, root).unwrap(),
+        authoritative_cold_days(&cfg, root, &meta).unwrap(),
         [("p".to_owned(), old)]
     );
     assert_eq!(
@@ -218,7 +225,7 @@ fn old_days_move_to_s3_only_when_verified_and_stay_erasable() {
     assert!(cold_days(root).is_empty());
 }
 
-/// The file names S3 holds of a day.
+/// The files of events S3 holds of a day.
 fn on_s3(store: &Store, day: NaiveDate) -> BTreeSet<String> {
     let prefix = format!("prod/{}/", rel("p", day));
     store
@@ -226,6 +233,7 @@ fn on_s3(store: &Store, day: NaiveDate) -> BTreeSet<String> {
         .unwrap()
         .keys()
         .filter_map(|k| k.strip_prefix(&prefix).map(str::to_owned))
+        .filter(|name| name.ends_with(".parquet"))
         .collect()
 }
 
@@ -263,7 +271,7 @@ impl Tier {
             cfg: cfg(url),
             store,
             during,
-            meta: openlens_meta::Meta::in_memory().unwrap().into(),
+            meta: meta().into(),
             today,
             old: today - chrono::Duration::days(COLD_AFTER_DAYS + 5),
         }
@@ -600,10 +608,11 @@ fn the_s3_copy_of_a_deleted_project_goes_and_no_other() {
     ] {
         t.store.lock().unwrap().insert(key, b"x".to_vec());
     }
+    t.meta.create_project("p-2", None).unwrap();
     crate::purge::forget_copy(t.root(), "p").unwrap();
     // A new project of the same id does not get the old one's days.
     assert_eq!(
-        authoritative_cold_days(&t.cfg, t.root()).unwrap(),
+        authoritative_cold_days(&t.cfg, t.root(), &t.meta).unwrap(),
         [("p-2".to_owned(), day)]
     );
     t.sync().unwrap();
@@ -817,4 +826,55 @@ fn a_table_computed_while_its_day_leaves_is_not_written() {
     let before = rollup::erasures(t.root(), "p");
     assert_eq!(t.offload(), 1);
     assert!(!rollup::write(t.root(), "p", t.old, before, &rollup::empty()).unwrap());
+}
+
+/// D-307. Everyone of a cold day was erased since the backup was made: its
+/// marker names files that no other one replaced.
+#[test]
+fn a_cold_day_emptied_since_the_backup_is_no_error() {
+    let t = Tier::new();
+    t.cold();
+    let backup = fs::read(t.marker()).unwrap();
+    assert_eq!(t.erase("ann").unwrap(), 1);
+    assert_eq!(t.erase("bob").unwrap(), 1);
+    assert!(on_s3(&t.store, t.old).is_empty());
+    assert!(cold_days(t.root()).is_empty());
+    fs::write(t.marker(), &backup).unwrap();
+    assert_eq!(t.erase("bob").unwrap(), 0);
+    assert!(cold_days(t.root()).is_empty(), "nothing is left there");
+    fs::write(t.marker(), &backup).unwrap();
+    // An event that came since is all there is of the day.
+    put_events(t.root(), &[event(t.old, "carl", 3)]);
+    t.restore().unwrap();
+    assert_eq!(t.rows(), 1);
+    assert!(cold_days(t.root()).is_empty());
+}
+
+/// D-307. A project deleted before 0.19.1 left its objects on S3, and the
+/// markers that 0.19 made from them. A new one of the same id reads none of
+/// them, and nothing deletes them.
+#[test]
+fn a_new_project_reads_nothing_of_a_deleted_one() {
+    let t = Tier::new();
+    t.cold();
+    let left = on_s3(&t.store, t.old);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert!(t.meta.delete_project("p").unwrap());
+    let days = || authoritative_cold_days(&t.cfg, t.root(), &t.meta).unwrap();
+    assert!(days().is_empty(), "there is no such project");
+    t.meta.create_project("p", None).unwrap();
+    bucket::drop_foreign_markers(t.root(), &t.meta).unwrap();
+    assert!(days().is_empty(), "nor a marker made again from S3");
+    assert_eq!(project_bytes(&t.cfg, t.root(), &t.meta, "p").unwrap(), 0);
+    assert_eq!(t.restore().unwrap(), 0);
+    assert_eq!(on_s3(&t.store, t.old), left);
+
+    // Its own events of the same day go there and come back, alone.
+    put_events(t.root(), &[event(t.old, "carl", 3)]);
+    put_rollup(t.root(), t.old);
+    t.sync().unwrap();
+    assert_eq!(t.offload(), 1);
+    assert_eq!(on_s3(&t.store, t.old).len(), left.len() + 1);
+    t.restore().unwrap();
+    assert_eq!(t.rows(), 1);
 }

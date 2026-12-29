@@ -351,7 +351,7 @@ fn bring_back(state: &AppState, project: &str) -> Result<Option<crate::cold::Tur
     let restore = || -> Result<crate::cold::Turn, String> {
         // Room for the cold days twice over, or nothing is fetched
         // (review of v0.3.0): an export must not fill the disk.
-        let need = crate::cold::project_bytes(&cfg, root, project)?;
+        let need = crate::cold::project_bytes(&cfg, root, &state.meta, project)?;
         if let Some((free, _)) = (state.disk_space)(root)
             && free < need.saturating_mul(2)
         {
