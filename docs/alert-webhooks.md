@@ -14,12 +14,18 @@ An alert channel (D-128, #800) is a webhook address or an ntfy topic, set for th
 | `telegram` | `https://api.telegram.org` (or your own Bot API server) | `api.telegram.org` | `sendMessage` with the chat id, plain text, no link preview | the bot token (required), plus the **chat id** |
 | `ntfy` | a topic name (on ntfy.sh) or an `https://` topic URL on any server | a topic name, or a host starting with `ntfy.` | the text as the body, `Title` and `Priority` headers | an access token (optional), sent as `Authorization: Bearer …` |
 | `generic` | any `https://` URL | anything else | the OpenLens body below | a signing key (optional, 16 characters or more) |
-| `pagerduty` | `https://events.pagerduty.com/v2/enqueue` | `events.pagerduty.com` | Events API v2: `trigger`, then `resolve` on the same `dedup_key` | the integration's routing key (required) |
-| `opsgenie` | `https://api.opsgenie.com` or `https://api.eu.opsgenie.com` | those hosts | Alert API: create under an alias, then close by that alias | an API key (required), sent as `Authorization: GenieKey …` |
+| `pagerduty` | `https://events.pagerduty.com/v2/enqueue` | `events.pagerduty.com` | Events API v2: `trigger`, then `resolve` on the same `dedup_key`; alerts only, see *Incidents* | the integration's routing key (required) |
+| `opsgenie` | `https://api.opsgenie.com` or `https://api.eu.opsgenie.com` | those hosts | Alert API: create under an alias, then close by that alias; alerts only, see *Incidents* | an API key (required), sent as `Authorization: GenieKey …` |
 
 Long texts are cut to each service's published limits. Words that come from the app, such as an error's message, make no mention and no named link in Slack, Discord, Teams, Google Chat, Mattermost or Telegram: an invisible space after `<`, `@` and `]` keeps them as text.
 
-**Incidents.** PagerDuty and Opsgenie get the same key for an alert and its resolution: `openlens.<project>.<rule>` (anything but letters, digits, `-`, `_` and `.` becomes `-`). The severity is `critical` for *down* and an expired certificate, `info` for a test, a breached goal guardrail, planned maintenance and an announcement, `warning` otherwise, alert rules included (Opsgenie: P1, P5, P3); a channel's routing reads the same scale. A channel's **test** opens a test incident (`openlens.<project>.test`, severity `info`): close it by hand.
+**Incidents.** PagerDuty and Opsgenie get the same key for an alert and its resolution: `openlens.<project>.<rule>` (anything but letters, digits, `-`, `_` and `.` becomes `-`). The severity is `critical` for *down* and an expired certificate, `info` for a test, a breached goal guardrail, planned maintenance and an announcement, `warning` otherwise, alert rules included (Opsgenie: P1, P5, P3); a channel's routing reads the same scale.
+
+These two services page a person, so only an alert opens an incident there (D-277):
+
+- Planned maintenance, an announcement and what a standing order did are not sent to them: no later message would close the incident. Add another channel for these.
+- A channel's **test** sends the event that closes `openlens.<project>.test`. It checks the address and the key, pages nobody and shows nothing in the tool.
+- A new error, announced by an alert rule on new errors, has no end: close its incident by hand.
 
 ## Headers
 
@@ -27,7 +33,9 @@ Every channel may send up to 5 extra headers, typed one per line as `Name: value
 
 ## Secrets
 
-The address, the key and the header values are stored and never shown again: pages, the API, MCP, the audit log and error texts show the address masked, whether a key is set, and the header names. Only a person sets a key or headers (in the dashboard, or with the API): the MCP tools refuse them, and so will approval requests (#804). To change one, type the new value; to remove it, tick *Remove*.
+The address, the key and the header values are stored and never shown again: pages, the API, MCP, the audit log and error texts show the address masked, whether a key is set, and the header names. Only a person sets a key or headers (in the dashboard, or with the API): the MCP tools refuse them, and so will approval requests (#804). To change one, type the new value; to remove it, tick *Remove*. They belong to the server they were given for: moving the channel to an address on another server asks for them again, or to remove them.
+
+An instance channel serves several projects. Someone limited to some of them sees its deliveries and routing for those only.
 
 ## The generic body, version 1
 

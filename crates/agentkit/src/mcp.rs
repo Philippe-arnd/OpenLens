@@ -197,7 +197,7 @@ impl<A: Api> OpenLensTools<A> {
                     "deadline":{"description":"The day to reach it by, YYYY-MM-DD (or give releases)","type":"string"},
                     "releases":{"description":"Reach it within this many releases instead of by a day, 1 to 50","type":"integer","minimum":1,"maximum":50},
                     "owner":{"description":"Who answers for the goal (free text)","type":"string"},
-                    "guardrails":{"description":"KPIs that must not get worse meanwhile, each with its limit (default: 5% worse than now)","type":"array","items":{"type":"object","properties":{"kpi":{"type":"string"},"limit":{"type":"number"}},"required":["kpi"]}}
+                    "guardrails":{"description":"KPIs that must not get worse meanwhile, each given once with its limit (default: 5% worse than now)","type":"array","items":{"type":"object","properties":{"kpi":{"type":"string"},"limit":{"type":"number"}},"required":["kpi"]}}
                 })),"required":["kpi","target"]}),
             },
             ToolSpec {

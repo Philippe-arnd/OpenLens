@@ -229,16 +229,35 @@ async fn a_target_is_bounded() {
     assert!(slo::targets(h.meta(), &p.id).is_empty());
 }
 
+async fn alert_settings(h: &TestHost, project: &str) -> Result<Settings, Error> {
+    let input = ProjectInput {
+        project: project.to_owned(),
+    };
+    GetSettings::run(h, &Caller::default(), input).await
+}
+
 /// Settings that cannot be read are an error: shown as the defaults, the
 /// next save would store them over the real ones.
 #[tokio::test]
 async fn settings_that_cannot_be_read_are_not_the_defaults() {
     let (h, p) = TestHost::new();
-    h.meta().lose_table_for_tests("settings").unwrap();
-    let input = ProjectInput {
-        project: p.id.clone(),
-    };
-    let got = GetSettings::run(&h, &Caller::default(), input).await;
-    assert!(matches!(got, Err(Error::Storage(_))));
-    assert!(slo::set_target(h.meta(), &p.id, "staging", Some(0.99)).is_err());
+    let m = h.meta();
+    assert!(alert_settings(&h, &p.id).await.is_ok(), "none stored");
+    // Damaged, then not there to read.
+    for name in ["alerts", "uptime_targets"] {
+        m.set_project_setting(&p.id, name, "{").unwrap();
+    }
+    assert!(matches!(
+        alert_settings(&h, &p.id).await,
+        Err(Error::Storage(_))
+    ));
+    assert!(slo::set_target(m, &p.id, "staging", Some(0.99)).is_err());
+    let stored = m.project_setting(&p.id, "uptime_targets").unwrap();
+    assert_eq!(stored.as_deref(), Some("{"));
+    m.lose_table_for_tests("settings").unwrap();
+    assert!(matches!(
+        alert_settings(&h, &p.id).await,
+        Err(Error::Storage(_))
+    ));
+    assert!(slo::set_target(m, &p.id, "staging", Some(0.99)).is_err());
 }

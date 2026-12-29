@@ -129,7 +129,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-125](D-125.md) | 2026-11-29 | Trusted proxies: loopback and the attached networks, or the listed ones | accepted |
 | [D-126](D-126.md) | 2026-11-29 | A new host rule re-labels its host's past events by default; `unknown` leaves the selector once no host is left in it | accepted |
 | [D-127](D-127.md) | 2026-11-29 | API tokens belong to a team member; the owner's state wins | amended by [D-134](D-134.md) |
-| [D-128](D-128.md) | 2026-11-29 | Alert channels: N per instance and per project, inherited, retried and logged | accepted |
+| [D-128](D-128.md) | 2026-11-29 | Alert channels: N per instance and per project, inherited, retried and logged | amended by [D-277](D-277.md) |
 | [D-129](D-129.md) | 2026-11-29 | The instance status page: one public page at `/status` with the projects an instance admin selects | amended by [D-147](D-147.md) and [D-198](D-198.md) |
 | [D-130](D-130.md) | 2026-11-29 | Approval requests: the agent prepares a command, an instance admin approves it in one click | amended by [D-234](D-234.md) and [D-254](D-254.md) |
 | [D-131](D-131.md) | 2026-11-29 | The coding agent's status lines on *Setup progress*: the last 20 per project, 7 days | accepted |
@@ -140,7 +140,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-136](D-136.md) | 2026-11-30 | First-party enhancement scripts: one general rule instead of one decision per script | amended by [D-164](D-164.md) |
 | [D-137](D-137.md) | 2026-11-30 | Times follow the reader's browser; projects own no time zone | amended by [D-262](D-262.md) |
 | [D-138](D-138.md) | 2026-11-30 | Free-form queries wait for their turn | accepted |
-| [D-139](D-139.md) | 2026-11-30 | Uptime: only 2xx and 3xx are up, and the health path finds itself | accepted |
+| [D-139](D-139.md) | 2026-11-30 | Uptime: only 2xx and 3xx are up, and the health path finds itself | amended by [D-277](D-277.md) |
 | [D-140](D-140.md) | 2026-11-30 | The release version comes from the tag; release files are made at publication | accepted |
 | [D-141](D-141.md) | 2026-11-28 | A chosen admin token has at least 32 characters, and failed tokens share the address's failure budget | amended by [D-273](D-273.md) |
 | [D-142](D-142.md) | 2026-12-04 | Signing out ends every session of that person; sessions keep a fixed 30 days | accepted |
@@ -239,6 +239,10 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-254](D-254.md) | 2026-12-28 | An instance admin sets the GitHub repository of a project, since every project shares the token; an agent files `tickets.target` as an approval request; amends D-130, D-166 | accepted |
 | [D-255](D-255.md) | 2026-12-28 | A proposal made with a `read` token takes the place of nothing: a `write` token replaces it, and only a `write` token answers what a person asked; amends D-114, D-236 | accepted |
 | [D-259](D-259.md) | 2026-12-28 | A ticket's closing day may be one day ahead of UTC, the agent's local day; it is kept as today in UTC; amends D-166 | accepted |
+| [D-270](D-270.md) | 2026-12-29 | The S3 copy follows the disk: a file replaced here and the days of a deleted project are deleted there at the next hourly copy; an object this server did not send is never deleted as replaced; amends D-016, D-031 | accepted |
+| [D-273](D-273.md) | 2026-12-29 | A new account gets a random id; the failure budget covers every place that reads a bearer token; an access check that cannot read the store refuses; amends D-141 | accepted |
+| [D-274](D-274.md) | 2026-12-29 | An imported event without a `uuid` gets one from its content, so sending it again stores it once; a chunk counts as imported once its events are stored | accepted |
+| [D-277](D-277.md) | 2026-12-29 | PagerDuty and Opsgenie get alerts only, never a notice nor a test that stays open; a channel's key and headers stay on their server; a health route that answers with a server error stays the one asked for; amends D-128, D-139 | accepted |
 | [D-261](D-261.md) | 2026-12-29 | The daily tables of a closed day are computed and written one by one, each within two minutes: a board waits for one table, one that fails stops nothing else and is tried again less and less often; amends D-025, D-051 | accepted |
 | [D-262](D-262.md) | 2026-12-29 | In every time zone, the board counts people per day from the daily rollups: a row counts on the local days of its first and last moments, which gives the numbers of the events; amends D-040, D-061, D-137 | amended by [D-267](D-267.md) |
 | [D-263](D-263.md) | 2026-12-29 | The home page computes only what it shows: the comparisons, the weekly cohorts, the releases table, the journeys, the funnels and the task times are computed when something asks for the whole board, then kept beside it; amends D-055, D-064, D-161 | accepted |

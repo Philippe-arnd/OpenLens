@@ -147,6 +147,9 @@ fn tail(s: &str, n: usize) -> String {
     s.chars().skip(count.saturating_sub(n)).collect()
 }
 
+/// What ends the host of an address.
+const HOST_END: [char; 4] = ['/', '?', '#', '\\'];
+
 /// What is shown of a target: the host and the end of the path for a
 /// URL, the end of a topic name. Never the whole secret.
 #[must_use]
@@ -160,10 +163,11 @@ pub fn mask(target: &str) -> String {
         };
         return format!("ntfy.sh/…{shown}");
     };
-    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let (host, path) = rest.split_at(rest.find(HOST_END).unwrap_or(rest.len()));
     // Credentials in the address are never shown.
     let host = host.rsplit('@').next().unwrap_or(host);
     let path = path.split(['?', '#']).next().unwrap_or("");
+    let path = path.strip_prefix('/').unwrap_or(path);
     if path.is_empty() {
         return host.to_owned();
     }
@@ -176,7 +180,8 @@ pub fn mask(target: &str) -> String {
 }
 
 /// An error text with the channel's target replaced by its masked form,
-/// so no log line or answer carries the secret.
+/// so no log line or answer carries the secret. An answer often quotes
+/// only the path or the query it was asked for: they are cut out too.
 #[must_use]
 pub fn scrub(text: &str, target: &str) -> String {
     if target.is_empty() {
@@ -185,6 +190,15 @@ pub fn scrub(text: &str, target: &str) -> String {
     let mut out = text.replace(target, &mask(target));
     if let Some(rest) = target.strip_prefix("https://") {
         out = out.replace(rest, &mask(target));
+        let asked = rest.split('#').next().unwrap_or(rest);
+        let asked = &asked[asked.find(HOST_END).unwrap_or(asked.len())..];
+        let (path, query) = asked.split_once('?').unwrap_or((asked, ""));
+        for part in [asked, path, query] {
+            // `/` or `/x` is no secret, and would cut any text.
+            if part.len() > 4 {
+                out = out.replace(part, "…");
+            }
+        }
     }
     out
 }
@@ -269,12 +283,24 @@ pub struct ChannelView {
     pub failed_in_a_row: usize,
 }
 
-fn view(meta: &Meta, c: AlertChannel, inherited: bool, active: bool) -> ChannelView {
-    let delivery = config::shown(&c.kind, &c.target, &Config::parse(&c.config));
-    let log = meta.alert_deliveries(c.id).unwrap_or_default();
+/// What `caller` sees of a channel. An instance channel serves several
+/// projects: a caller limited to some gets the deliveries and the project
+/// ids of those only.
+fn view(
+    meta: &Meta,
+    caller: &Caller,
+    c: AlertChannel,
+    inherited: bool,
+    active: bool,
+) -> ChannelView {
+    let mut delivery = config::shown(&c.kind, &c.target, &Config::parse(&c.config));
+    let mut log = meta.alert_deliveries(c.id).unwrap_or_default();
+    let failed_in_a_row = routing::failed_in_a_row(&log);
+    log.retain(|d| caller.may_see(&d.project));
+    delivery.routing.projects.retain(|p| caller.may_see(p));
     ChannelView {
         delivery,
-        failed_in_a_row: routing::failed_in_a_row(&log),
+        failed_in_a_row,
         log,
         target: mask(&c.target),
         project: (!c.project.is_empty()).then_some(c.project),
@@ -285,6 +311,16 @@ fn view(meta: &Meta, c: AlertChannel, inherited: bool, active: bool) -> ChannelV
         active,
         created_at: c.created_at,
     }
+}
+
+/// Is the channel in `caller`'s list? One limited to projects the caller
+/// may not see is not: without their ids it would read as serving all.
+fn listed(caller: &Caller, c: &AlertChannel) -> bool {
+    if !c.project.is_empty() {
+        return caller.may_see(&c.project);
+    }
+    let served = routing::of(c).projects;
+    served.is_empty() || served.iter().any(|p| caller.may_see(p))
 }
 
 /// `alert_channels.list`'s answer.
@@ -339,17 +375,18 @@ impl Command for List {
                 .alert_channels(&p)
                 .unwrap_or_default()
                 .into_iter()
-                .map(|c| view(meta, c, false, true))
+                .map(|c| view(meta, caller, c, false, true))
                 .collect();
             channels.extend(
                 meta.alert_channels("")
                     .unwrap_or_default()
                     .into_iter()
+                    .filter(|c| listed(caller, c))
                     .map(|c| {
                         // An instance channel limited to other projects
                         // does not serve this one.
                         let serves = inherit && routing::of(&c).serves(&p);
-                        view(meta, c, true, serves)
+                        view(meta, caller, c, true, serves)
                     }),
             );
             return Ok(Listing {
@@ -361,8 +398,8 @@ impl Command for List {
             .all_alert_channels()
             .unwrap_or_default()
             .into_iter()
-            .filter(|c| c.project.is_empty() || caller.may_see(&c.project))
-            .map(|c| view(meta, c, false, true))
+            .filter(|c| listed(caller, c))
+            .map(|c| view(meta, caller, c, false, true))
             .collect();
         Ok(Listing {
             inherit: None,
@@ -485,7 +522,7 @@ impl Command for Add {
             .ok()
             .flatten()
             .ok_or_else(|| Error::Storage("the channel was not stored".into()))?;
-        Ok(view(meta, c, false, true))
+        Ok(view(meta, caller, c, false, true))
     }
 }
 
@@ -531,7 +568,9 @@ pub struct UpdateInput {
     /// The new label.
     #[serde(default)]
     pub label: Option<String>,
-    /// A new target; absent or empty keeps the stored one.
+    /// A new target; absent or empty keeps the stored one. One on another
+    /// server comes with the channel's key and headers again, or removes
+    /// them: the stored ones never follow it.
     #[serde(default)]
     pub target: Option<String>,
     /// The new target's kind; detected when absent.
@@ -592,6 +631,7 @@ impl Command for Update {
         };
         let target = target.unwrap_or(&c.target).to_owned();
         validate(&kind, &target, &label).map_err(Error::Invalid)?;
+        let (key_given, headers_given) = (input.key.is_some(), input.headers.is_some());
         let change = Change {
             format: input.format,
             chat_id: input.chat_id,
@@ -600,6 +640,14 @@ impl Command for Update {
             routing: checked_routing(host, &scope, input.routing).await?,
         };
         let cfg = config::merge(&kind, &target, &Config::parse(&c.config), change);
+        let stored =
+            (!key_given && cfg.key.is_some()) || (!headers_given && !cfg.headers.is_empty());
+        if stored && !config::same_server(&c.target, &target) {
+            return Err(Error::Invalid(
+                "the new target is on another server, where the stored key and headers are not sent: give them again, or remove them"
+                    .into(),
+            ));
+        }
         config::validate_config(&kind, &target, &cfg).map_err(Error::Invalid)?;
         let changed = AlertChannel {
             label,
@@ -611,7 +659,7 @@ impl Command for Update {
         meta.update_alert_channel(&changed)
             .map_err(|e| Error::Storage(e.to_string()))?;
         let c = owned(meta, &scope, changed.id)?;
-        Ok(view(meta, c, false, true))
+        Ok(view(meta, caller, c, false, true))
     }
 }
 
@@ -658,7 +706,7 @@ pub struct Tested {
 
 /// `alert_channels.test`: one test message on one channel, once (no
 /// retry), recorded in its log: the status and the start of the answer.
-/// A project may test the instance channels it inherits.
+/// A project may test the instance channels that serve it.
 pub struct Test;
 
 impl Command for Test {
@@ -674,7 +722,9 @@ impl Command for Test {
             Ok(Some(c))
                 if scope.is_empty()
                     || c.project == scope
-                    || (c.project.is_empty() && meta.alert_inherit(&scope).unwrap_or(true)) =>
+                    || (c.project.is_empty()
+                        && meta.alert_inherit(&scope).unwrap_or(true)
+                        && routing::of(&c).serves(&scope)) =>
             {
                 c
             }
@@ -762,6 +812,40 @@ mod tests {
         );
         let err = "error sending to https://hooks.slack.com/services/T0/B0/xyz123: timeout";
         assert!(!scrub(err, "https://hooks.slack.com/services/T0/B0/xyz123").contains("T0/B0"));
+    }
+
+    #[test]
+    fn a_secret_after_the_host_is_masked_whatever_separates_them() {
+        for (target, answer) in [
+            (
+                "https://hooks.example.com?token=S3CRET",
+                "GET /?token=S3CRET",
+            ),
+            (
+                "https://hooks.example.com/?token=S3CRET",
+                "no ?token=S3CRET",
+            ),
+            (
+                "https://hooks.example.com#S3CRET",
+                "at hooks.example.com#S3CRET",
+            ),
+            (
+                "https://hooks.example.com/in/S3CRET/x",
+                "Cannot POST /in/S3CRET/x",
+            ),
+            (
+                "https://hooks.example.com/in?token=S3CRET",
+                "/in?token=S3CRET: no",
+            ),
+        ] {
+            let shown = mask(target);
+            assert!(shown.starts_with("hooks.example.com"), "{shown}");
+            assert!(!shown.contains("S3CRET"), "{shown}");
+            let scrubbed = scrub(answer, target);
+            assert!(!scrubbed.contains("S3CRET"), "{scrubbed}");
+        }
+        let kept = "HTTP 404: no such hook";
+        assert_eq!(scrub(kept, "https://hooks.example.com/"), kept);
     }
 
     #[test]

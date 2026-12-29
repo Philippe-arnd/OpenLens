@@ -113,7 +113,7 @@ pub(super) fn prepare<H: Host>(
         }
         "status_page.set" => {
             let i: status_page::SetInput = parse(command, &in_project(input, &p.id))?;
-            let monitored = status_page::monitored(meta, &p.id);
+            let monitored = status_page::monitored(meta, &p.id)?;
             let current = status_page::load(meta, &p.id)?;
             let s = status_page::changed(&current, &i, &monitored)?;
             let description = match (&s.slug, s.enabled) {
@@ -161,7 +161,7 @@ pub(super) fn prepare<H: Host>(
                 .into_iter()
                 .map(|c| c.project)
                 .collect();
-            let s = instance_status_page::changed(&instance_status_page::load(meta), &i, &on)?;
+            let s = instance_status_page::changed(&instance_status_page::load(meta)?, &i, &on)?;
             let description = if s.enabled {
                 let names: Vec<&str> = s
                     .projects

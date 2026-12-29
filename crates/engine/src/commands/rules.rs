@@ -314,8 +314,8 @@ pub struct SetInput {
     /// The rule's key; a new one creates the rule.
     pub key: String,
     /// The fields to change, over the stored rule: the others keep their
-    /// value, `null` clears one. A new rule is active unless `state` says
-    /// `draft`.
+    /// value, `null` clears one (not `state`). A new rule is active unless
+    /// `state` says `draft`.
     pub fields: Map<String, Value>,
     /// Why.
     pub reason: String,
@@ -367,6 +367,12 @@ impl Command for Set {
         {
             return Err(Error::Invalid(
                 "paused_until: pause the rule instead (rules.pause)".into(),
+            ));
+        }
+        // Cleared, it would be a draft, which stops watching.
+        if input.fields.get("state").is_some_and(Value::is_null) {
+            return Err(Error::Invalid(
+                "state: draft or active here; leave it out to keep what it is".into(),
             ));
         }
         let now = chrono::Utc::now().timestamp();

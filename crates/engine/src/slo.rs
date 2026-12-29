@@ -172,13 +172,12 @@ pub fn targets(meta: &Meta, project: &str) -> BTreeMap<String, f64> {
 /// [`targets`]; an error when they cannot be read, which is not a project
 /// without targets.
 pub(crate) fn read_targets(meta: &Meta, project: &str) -> Result<BTreeMap<String, f64>, MetaError> {
-    Ok(meta
-        .project_setting(project, SETTING)?
-        .and_then(|j| serde_json::from_str::<BTreeMap<String, f64>>(&j).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(_, t)| valid_target(*t))
-        .collect())
+    let all: BTreeMap<String, f64> = match meta.project_setting(project, SETTING)? {
+        None => BTreeMap::new(),
+        Some(j) => serde_json::from_str(&j)
+            .map_err(|_| MetaError::Invalid("the stored availability targets cannot be read"))?,
+    };
+    Ok(all.into_iter().filter(|(_, t)| valid_target(*t)).collect())
 }
 
 /// The target of `env`, if set.

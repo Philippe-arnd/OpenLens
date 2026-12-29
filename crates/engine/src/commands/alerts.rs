@@ -94,10 +94,11 @@ impl Settings {
     /// # Errors
     /// They cannot be read: that is not a project that set none.
     pub fn read(meta: &Meta, project: &str) -> Result<Self, MetaError> {
-        Ok(meta
-            .project_setting(project, "alerts")?
-            .and_then(|j| serde_json::from_str(&j).ok())
-            .unwrap_or_default())
+        match meta.project_setting(project, "alerts")? {
+            None => Ok(Self::default()),
+            Some(j) => serde_json::from_str(&j)
+                .map_err(|_| MetaError::Invalid("the stored alert settings cannot be read")),
+        }
     }
 
     /// [`Self::read`] for the passes, which go on with the defaults.
@@ -693,28 +694,34 @@ pub fn push_env_check(last: &mut Vec<bool>, ok: bool) -> bool {
     last.len() == 2 && last.iter().all(|ok| !ok)
 }
 
-/// The two certificate checks of `origin`, whose certificate expires at
-/// `at` (Unix seconds): `(rule, failing, cause)` for *about to expire*
-/// (within 14 days) and *expired*. `env` names a monitored environment's
-/// rules (#410); `None` is production's.
+/// The certificate checks of `origin`, whose certificate expires at `at`
+/// (Unix seconds): `(rule, failing, cause)` for *about to expire* (within
+/// 14 days) and *expired*. `env` names a monitored environment's rules
+/// (#410); `None` is production's.
+///
+/// An expired certificate says nothing on the warning: one that is open
+/// ends when the certificate is renewed, not when it runs out.
 #[must_use]
-pub fn cert_checks(env: Option<&str>, origin: &str, at: i64) -> [(String, bool, String); 2] {
-    let days = (at - chrono::Utc::now().timestamp()) / 86400;
+pub fn cert_checks(env: Option<&str>, origin: &str, at: i64) -> Vec<(String, bool, String)> {
+    let left = at - chrono::Utc::now().timestamp();
     let when = chrono::DateTime::from_timestamp(at, 0)
         .map_or_else(String::new, |t| t.format("%Y-%m-%d").to_string());
     let rule = |check: &str| env.map_or_else(|| check.to_owned(), |e| incident_rule(e, check));
-    [
-        (
-            rule("cert"),
-            (0..=14).contains(&days),
-            format!("{origin}: the certificate expires on {when} ({days} days)"),
-        ),
-        (
-            rule("cert_expired"),
-            days < 0,
-            format!("{origin}: the certificate expired on {when}"),
-        ),
-    ]
+    let expired = (
+        rule("cert_expired"),
+        left <= 0,
+        format!("{origin}: the certificate expired on {when}"),
+    );
+    if left <= 0 {
+        return vec![expired];
+    }
+    let days = left / 86_400;
+    let expires = (
+        rule("cert"),
+        days <= 14,
+        format!("{origin}: the certificate expires on {when} ({days} days)"),
+    );
+    vec![expires, expired]
 }
 
 #[cfg(test)]

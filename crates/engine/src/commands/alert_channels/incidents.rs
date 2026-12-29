@@ -1,6 +1,9 @@
 //! ntfy, the generic signed body, and the incident services (#800 PR 2):
 //! PagerDuty Events API v2 and Opsgenie open an incident on an alert and
 //! close it on its resolution, under the same key ([`incident_key`]).
+//! They page a person, so what nothing ends opens none (D-277): they get
+//! no [`notice`], and a test only closes the test's incident, which checks
+//! the address and the key.
 //!
 //! The generic body is OpenLens's own, versioned ([`GENERIC_VERSION`]) and
 //! documented in `docs/alert-webhooks.md`. With a key, it is signed:
@@ -10,11 +13,12 @@
 
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
+use openlens_meta::AlertChannel;
 use serde_json::json;
 use sha2::Sha256;
 
 use super::Message;
-use super::config::Config;
+use super::config::{Config, OPSGENIE, PAGERDUTY, format_of};
 use super::formats::{Outgoing, cut, origin};
 
 /// The version of the generic body; a change that removes or renames a
@@ -40,6 +44,31 @@ pub fn incident_key(msg: &Message) -> String {
             }
         })
         .collect()
+}
+
+/// Does the channel open an incident for an alert (PagerDuty, Opsgenie)?
+#[must_use]
+pub fn opens_incidents(c: &AlertChannel) -> bool {
+    let cfg = Config::parse(&c.config);
+    matches!(
+        format_of(&c.kind, c.target.trim(), &cfg),
+        PAGERDUTY | OPSGENIE
+    )
+}
+
+/// Is a message of this rule a notice: it tells something once, and no
+/// later message ends it (planned maintenance, an announcement, what a
+/// standing order did)?
+#[must_use]
+pub fn notice(rule: &str) -> bool {
+    matches!(rule, "maintenance" | "announcement")
+        || rule.starts_with(crate::commands::orders::PREFIX)
+}
+
+/// Does the message close its incident? A resolution does, and a test:
+/// it pages nobody and leaves nothing open.
+fn closes(msg: &Message) -> bool {
+    msg.resolved || msg.rule == "test"
 }
 
 /// How bad, on the routing's scale (`critical` for the app or a monitored
@@ -126,7 +155,7 @@ pub(crate) fn pagerduty(target: &str, msg: &Message, cfg: &Config) -> Result<Out
         .ok_or("PagerDuty needs the routing key")?;
     let url = format!("{}/v2/enqueue", origin(target));
     let dedup = incident_key(msg);
-    let body = if msg.resolved {
+    let body = if closes(msg) {
         json!({ "routing_key": key, "event_action": "resolve", "dedup_key": dedup })
     } else {
         let source = if msg.project.is_empty() {
@@ -154,7 +183,7 @@ pub(crate) fn opsgenie(target: &str, msg: &Message, cfg: &Config) -> Result<Outg
     let key = cfg.key.as_deref().ok_or("Opsgenie needs the API key")?;
     let base = origin(target);
     let alias = incident_key(msg);
-    let mut out = if msg.resolved {
+    let mut out = if closes(msg) {
         Outgoing::json(
             format!("{base}/v2/alerts/{alias}/close?identifierType=alias"),
             &json!({}),
@@ -218,6 +247,24 @@ mod tests {
                 .iter()
                 .any(|(n, v)| n == "Authorization" && v == "GenieKey GK")
         );
+    }
+
+    #[test]
+    fn a_test_opens_no_incident() {
+        let test = Message {
+            rule: "test".into(),
+            ..message(false)
+        };
+        let pd = channel("https://events.pagerduty.com/v2/enqueue", &keyed("RK"));
+        let o = body(&build(&pd, &test, Utc::now()).unwrap());
+        assert_eq!(o["event_action"], "resolve");
+        assert_eq!(o["routing_key"], "RK", "the key is checked");
+        let og = channel("https://api.opsgenie.com", &keyed("GK"));
+        let o = build(&og, &test, Utc::now()).unwrap();
+        assert!(o.url.contains("/close"), "{}", o.url);
+        let hook = channel("https://example.org/hook", &Config::default());
+        let o = body(&build(&hook, &test, Utc::now()).unwrap());
+        assert_eq!(o["state"], "open", "the other formats are as they were");
     }
 
     #[test]

@@ -440,10 +440,13 @@ fn build_goal(ev: &Evaluated, existing: usize, i: NewGoal) -> Result<Goal, Strin
     if existing >= 50 {
         return Err("At most 50 goals per project.".into());
     }
-    let mut guardrails = Vec::new();
+    let mut guardrails: Vec<goals::Guardrail> = Vec::new();
     for NewGuardrail { kpi: k, limit } in i.guardrails.into_iter().take(3) {
         if k.is_empty() || k == i.kpi {
             continue;
+        }
+        if guardrails.iter().any(|g| g.kpi == k) {
+            return Err(format!("Give one guardrail on `{k}`, with one limit."));
         }
         let Some(gc) = ev.choices.iter().find(|x| x.kpi == k) else {
             return Err(format!("The guardrail: {}", refusal(ev, &k)));
@@ -711,22 +714,28 @@ pub(crate) fn guard_rules(meta: &Meta, project: &str) -> Result<Vec<String>, Err
 }
 
 /// Every guardrail with a value now, for incidents that open when it is
-/// breached and close when it recovers.
+/// breached and close when it recovers. One check per incident: a goal
+/// stored with two limits on a KPI breaches it past either.
 #[must_use]
 pub fn guard_checks(ev: &Evaluated) -> Vec<GuardCheck> {
-    let mut out = Vec::new();
+    let mut out: Vec<GuardCheck> = Vec::new();
     for r in &ev.rows {
         for (gr, row) in r.goal.guardrails.iter().zip(&r.guards) {
             let Some(cur) = row.current else { continue };
             let (now, limit) = beside(cur, gr.limit, row.share);
-            out.push(GuardCheck {
+            let check = GuardCheck {
                 rule: guard_rule(&r.goal.id, &gr.kpi),
                 breached: row.breached,
                 text: format!(
                     "While pursuing \"{}\", {} is {now} (limit {limit})",
                     r.label, row.label
                 ),
-            });
+            };
+            match out.iter().position(|c| c.rule == check.rule) {
+                None => out.push(check),
+                Some(i) if check.breached && !out[i].breached => out[i] = check,
+                Some(_) => {}
+            }
         }
     }
     out

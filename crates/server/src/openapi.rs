@@ -457,7 +457,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/maintenance",
         "write",
-        "Schedule a maintenance window: `start` (now, RFC 3339 or YYYY-MM-DD HH:MM in `?tz=`, else UTC; default now), `end` or `minutes` (at most 3 days), `components` (production, the default, and/or environments), `text`, `announce` (once on the alert channels). Its incidents are not announced and its time is not counted in availability.",
+        "Schedule a maintenance window: `start` (now, RFC 3339 or YYYY-MM-DD HH:MM in `?tz=`, else UTC; default now), `end` or `minutes` (at most 3 days), `components` (production, the default, and/or environments), `text`, `announce` (once on the alert channels). Its incidents are not announced and its time is not counted in availability. In the answer, `announced` is false when no channel took the message.",
     ),
     (
         "POST",
@@ -536,7 +536,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/announcements",
         "write",
-        "Post an announcement: `title`, `body` (plain text, at most 4000 characters), `level` (information, degraded, outage, resolved), `components` (production or environment names), `start`/`end` (RFC 3339, Unix seconds or `YYYY-MM-DD HH:MM` in `?tz=`, else UTC), `pinned` (information only), `incident` (an id), `state` (its first update).",
+        "Post an announcement: `title`, `body` (plain text, at most 4000 characters), `level` (information, degraded, outage, resolved), `components` (production or environment names), `start`/`end` (RFC 3339, Unix seconds or `YYYY-MM-DD HH:MM` in `?tz=`, else UTC), `pinned` (information only), `incident` (an id), `state` (its first update; `resolved` also resolves and ends it).",
     ),
     (
         "PATCH",
@@ -614,19 +614,19 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/alert-channels",
         "read",
-        "The instance's alert channels (#800) and every project's own: `channels` with id, project (none for the instance's), kind (`webhook` or `ntfy`), target (masked: host and end of the path, never the whole secret), label, `format` (and `detected`), `chat_id`, `headers` (names only), `key_set`, `routing` (see the add), `failed_in_a_row` (messages not delivered in a row; 5 or more flags the channel on the setup card and the board) and `log` (the last 20 attempts: at, project, rule, attempt, status, error, excerpt).",
+        "The instance's alert channels (#800) and every project's own: `channels` with id, project (none for the instance's), kind (`webhook` or `ntfy`), target (masked: host and end of the path, never the whole secret), label, `format` (and `detected`), `chat_id`, `headers` (names only), `key_set`, `routing` (see the add), `failed_in_a_row` (messages not delivered in a row; 5 or more flags the channel on the setup card and the board) and `log` (the last 20 attempts: at, project, rule, attempt, status, error, excerpt). A token limited to some projects gets the attempts and the project ids of those only.",
     ),
     (
         "POST",
         "/api/alert-channels",
         "admin",
-        "Add an instance alert channel, which every project inheriting it uses: `target` (an https:// webhook URL, an ntfy topic or topic URL), `kind` (detected when absent), `label`, `format` (`slack`, `discord`, `teams`, `google_chat`, `mattermost`, `telegram`, `ntfy`, `generic`, `pagerduty`, `opsgenie`; detected when absent), `chat_id` (Telegram), `headers` (`[{name, value}]`, at most 5), `key` (the HMAC key of `generic`, Telegram's bot token, ntfy's access token, PagerDuty's routing key, Opsgenie's API key), `routing` (which alerts it takes, every field optional: `rules` among `down`, `cert`, `regressions` (goal guardrails), `budget`, `jobs`, `status`, `rules` (alert rules), empty for every rule; `environments`, empty for production and every monitored one; `projects`, ids, instance channels only, empty for every project; `min_severity` `info` (default), `warning` or `critical`; `resolutions` (default true); `quiet_hours`, false to get non-urgent alerts during quiet hours at once (default true)). At most 10. Answers the channel, masked: header values and the key are never shown again.",
+        "Add an instance alert channel, which every project inheriting it uses: `target` (an https:// webhook URL, an ntfy topic or topic URL), `kind` (detected when absent), `label`, `format` (`slack`, `discord`, `teams`, `google_chat`, `mattermost`, `telegram`, `ntfy`, `generic`, `pagerduty`, `opsgenie`; detected when absent; the last two open incidents, so they get alerts only, not the notices), `chat_id` (Telegram), `headers` (`[{name, value}]`, at most 5), `key` (the HMAC key of `generic`, Telegram's bot token, ntfy's access token, PagerDuty's routing key, Opsgenie's API key), `routing` (which alerts it takes, every field optional: `rules` among `down`, `cert`, `regressions` (goal guardrails), `budget`, `jobs`, `status`, `rules` (alert rules), empty for every rule; `environments`, empty for production and every monitored one; `projects`, ids, instance channels only, empty for every project; `min_severity` `info` (default), `warning` or `critical`; `resolutions` (default true); `quiet_hours`, false to get non-urgent alerts during quiet hours at once (default true)). At most 10. Answers the channel, masked: header values and the key are never shown again.",
     ),
     (
         "PATCH",
         "/api/alert-channels/{id}",
         "admin",
-        "Change any alert channel's `label`, `target` (and `kind`), `format` (`\"\"`: detected), `chat_id`, `headers` (they replace the stored ones; `[]` removes them), `key` (`\"\"` removes it) or `routing` (replaces the stored one; its absent fields take their default); absent fields keep their value.",
+        "Change any alert channel's `label`, `target` (and `kind`), `format` (`\"\"`: detected), `chat_id`, `headers` (they replace the stored ones; `[]` removes them), `key` (`\"\"` removes it) or `routing` (replaces the stored one; its absent fields take their default); absent fields keep their value. A `target` on another server is refused until the stored `headers` and `key` are given again or removed: they are never sent there.",
     ),
     (
         "DELETE",
@@ -638,13 +638,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/alert-channels/{id}/test",
         "admin",
-        "Send one test message on one channel, once: the `status` and the start of the answer (`excerpt`), or the `error`; recorded in its log.",
+        "Send one test message on one channel, once: the `status` and the start of the answer (`excerpt`), or the `error`; recorded in its log. PagerDuty and Opsgenie get the event that closes a test incident, so nobody is paged.",
     ),
     (
         "GET",
         "/api/projects/{project}/alert-channels",
         "read",
-        "A project's alert channels: its own, then the instance's with `inherited` and `active` (false when the project replaced them, or the channel's routing serves other projects); `inherit` says whether it uses the instance's.",
+        "A project's alert channels: its own, then the instance's with `inherited` and `active` (false when the project replaced them, or the channel's routing serves other projects); `inherit` says whether it uses the instance's. A token limited to some projects gets the `log` and the routing of those only.",
     ),
     (
         "POST",
