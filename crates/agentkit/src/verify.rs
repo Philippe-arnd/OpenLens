@@ -118,7 +118,8 @@ pub fn verify_report<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, Str
 
 /// The events of somebody signed in and measured anonymously (D-295): the
 /// server gives them `cku_` and 20 hexadecimal digits. An app's own id that
-/// only starts the same is not one.
+/// only starts the same is not one. The rule is `openlens_event::daily_id::is_user`,
+/// which the server's own queries use; this crate only speaks SQL to it.
 const ANONYMOUS_USER: &str = "regexp_match(distinct_id, '^cku_[0-9a-f]{20}$') IS NOT NULL";
 
 /// The checks on who is signed in: identified with a role, or anonymous on

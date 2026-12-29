@@ -124,6 +124,14 @@ async fn an_app_that_measures_people_anonymously_is_wired_with_nobody_identified
         steps.into_iter().find(|s| s["key"] == "roles").unwrap()
     };
     assert_eq!(step(&before)["done"], false, "{before}");
+    let cookie = login_cookie(&h).await;
+    let seen = "Events of people signed in, measured anonymously";
+    let page = get(&h, "/p/default/settings/install", Some(&cookie), false).await;
+    let page = body_text(page).await;
+    assert!(
+        page.contains("Logins (identify)") && !page.contains(seen),
+        "{page}"
+    );
 
     capture(&h, serde_json::json!([view("$cookieless_user")])).await;
     let report = verify(&h).await;
@@ -132,7 +140,10 @@ async fn an_app_that_measures_people_anonymously_is_wired_with_nobody_identified
     let step = step(&report);
     assert_eq!(step["done"], true, "{step}");
     assert!(step["detail"].as_str().unwrap().contains("anonymously"));
-    let page = get(&h, "/p/default/setup", Some(&login_cookie(&h).await), false).await;
+    let page = get(&h, "/p/default/setup", Some(&cookie), false).await;
     let page = body_text(page).await;
     assert!(!page.contains("identify("), "{page}");
+    let page = get(&h, "/p/default/settings/install", Some(&cookie), false).await;
+    let page = body_text(page).await;
+    assert!(page.contains(seen), "{page}");
 }

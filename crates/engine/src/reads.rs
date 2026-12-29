@@ -197,13 +197,17 @@ pub struct DayCounts {
 
 /// [`DayCounts`] for a project; zeros when the query fails.
 pub async fn day_counts(q: &QueryEngine, project: &str) -> DayCounts {
-    let sql = "SELECT count(*) AS events, \
-               count(CASE WHEN event = '$identify' THEN 1 END) AS identified, \
-               count(role) AS with_role, count(DISTINCT release) AS releases, \
-               count(CASE WHEN regexp_match(distinct_id, '^cku_[0-9a-f]{20}$') IS NOT NULL THEN 1 END) AS anonymous \
-               FROM events WHERE timestamp >= now() - INTERVAL '1 day'";
+    // A user who is not known the next day is an anonymous one (D-322).
+    let sql = format!(
+        "SELECT count(*) AS events, \
+         count(CASE WHEN event = '$identify' THEN 1 END) AS identified, \
+         count(role) AS with_role, count(DISTINCT release) AS releases, \
+         count(CASE WHEN {USER} AND NOT {followed} THEN 1 END) AS anonymous \
+         FROM events WHERE timestamp >= now() - INTERVAL '1 day'",
+        followed = population::FOLLOWED
+    );
     let row = q
-        .sql(project, sql)
+        .sql(project, &sql)
         .await
         .ok()
         .and_then(|r| r.rows.into_iter().next());
