@@ -299,6 +299,17 @@ pub(crate) async fn feature_or_download(
             None
         }
     };
+    // How long its tasks take (#1198), read apart: without it, the funnel
+    // still shows.
+    let task_time = async {
+        if tab != "overview" {
+            return None;
+        }
+        openlens_engine::feature_task_time(&state.query, &p.id, &m, &f, &current)
+            .await
+            .inspect_err(|err| tracing::warn!(project = %p.id, %err, "task time not read"))
+            .ok()
+    };
     // What its users said (#718), on the Overview tab: texts for admins.
     let said = async {
         if tab == "overview" {
@@ -332,9 +343,10 @@ pub(crate) async fn feature_or_download(
             None
         }
     };
-    let (ctx, paths, said, health, searches) = tokio::join!(
+    let (ctx, paths, task_time, said, health, searches) = tokio::join!(
         openlens_engine::feature_context(&state.query, &p.id, &m, &history, &f, &current),
         paths,
+        task_time,
         said,
         health,
         searches
@@ -411,6 +423,7 @@ pub(crate) async fn feature_or_download(
             prev: near(at.checked_sub(1)),
             next: near(Some(at + 1)),
             paths: paths.as_ref(),
+            task_time: task_time.as_ref().map(Option::as_ref),
             feedback: said.as_ref(),
             health: health.as_ref(),
             searches: searches.as_ref(),

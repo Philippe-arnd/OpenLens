@@ -164,7 +164,10 @@ async fn a_landing_page_gives_a_visitor_to_account_rate_between_its_bounds() {
     assert!(linked > 0, "the linked accounts landed from search: {by:?}");
 
     let b = board(&q, "p", &f, None).await.unwrap();
-    let v = b.visitors.expect("a landing page shows the Visitors block");
+    let v = b
+        .home
+        .visitors
+        .expect("a landing page shows the Visitors block");
     let home = v.pages.iter().find(|p| p.value == "/").expect("{v:?}");
     assert!(
         home.signed_up > 0 && home.signed_up < home.visitors,
@@ -176,7 +179,7 @@ async fn a_landing_page_gives_a_visitor_to_account_rate_between_its_bounds() {
             .iter()
             .any(|c| c.value == "search" && c.signup_rate() > 0.0)
     );
-    assert_eq!(b.lifecycle.map(|x| x.total), Some(l.total));
+    assert_eq!(b.home.lifecycle.map(|x| x.total), Some(l.total));
 }
 
 /// #714: with `plans:` in the map, a person whose plan resolves to a paid
@@ -256,7 +259,7 @@ async fn a_daily_user_who_signed_up_before_the_window_is_an_existing_user() {
     assert!(!l.is_empty());
 
     let b = board(&q, "p", &f, None).await.unwrap();
-    let shown = b.lifecycle.expect("the board keeps the block");
+    let shown = b.home.lifecycle.expect("the board keeps the block");
     assert_eq!(shown.total, l.total, "the board and the command agree");
     assert_eq!(shown.note, l.note);
 }

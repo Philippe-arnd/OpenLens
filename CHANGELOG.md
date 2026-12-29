@@ -176,6 +176,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A proposal made with a `read` token replaces nothing** (D-255). A `write` token may replace it, and only a `write` token can answer when a person asked for more about a next action.
 - **Many new errors at once send a few messages, not one each**: a rule on new errors tells the 5 that most people met one by one, then one message counts the others.
 - **Breakdown, Acquisition, Forms, Churn and Audience open faster**: they no longer compute a whole board only to fill their filter bar.
+- **The board opens on what it shows, and computes the rest when asked** (#1198, D-263). The comparisons, the weekly cohorts, the releases table, the journeys, the funnels and the task times took close to half of its time for numbers its page does not show, or barely. They are now computed when a page, the API, Ask or an agent asks for them, then kept with the board. `GET /api/projects/{id}/board` keeps the same keys and values, and so do the MCP tools and the CLI.
+  - *Do they come back?* is a link at the end of the board. Its line and its bars are on People › Retention, above the cohorts. A shared board no longer has them.
+  - The time a task takes is on the page of its feature, beside the funnel, instead of a tooltip.
+  - The task completion tile compares with the days before, like the other tiles, and no longer with the release before.
+  - Retention and Feature flow no longer compute a board. On both, and on a feature's page, a block that cannot be read says so and the others still show.
 - **A board that is heavy to compute is computed less often** (#1199, D-264): it rests for 4 times as long as it took, five minutes at most, and the kept one is served meanwhile. When its numbers are over a minute old and newer events are not in them yet, the page gives their time and the API gives `computed_at`. A board that takes 2.5 s or less follows every batch of new data, as before.
 - **Tickets**: *From* says in words what a ticket comes from, and *Shipped in* links to the release.
 - **One way to write a share**: 3.1%, 38%, 99.4%. One decimal under 10% and above 99%, none in between, and never "100%" for a share that is not whole, on every page, email, ticket and sentence. API fields stay unrounded, and availability keeps its own decimals.

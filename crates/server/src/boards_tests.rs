@@ -25,6 +25,16 @@ fn state_in(dir: &std::path::Path, meta: openlens_meta::Meta) -> crate::AppState
     }
 }
 
+/// The same server, whose queries all fail: the data root is a file.
+fn without_queries(state: &crate::AppState) -> crate::AppState {
+    let file = state.data_dir.join("not-a-dir");
+    std::fs::write(&file, "x").unwrap();
+    crate::AppState {
+        query: openlens_query::QueryEngine::new(&file, openlens_query::Limits::default()),
+        ..state.clone()
+    }
+}
+
 /// Make the boards kept now look as if they took `d` to compute,
 /// however slow the machine that runs the test.
 fn set_took(state: &crate::AppState, d: std::time::Duration) {
@@ -93,13 +103,7 @@ async fn a_default_board_that_failed_rests_until_a_page_computes_it() {
     let watched = (std::time::Instant::now(), "UTC".to_owned());
     let viewed = &state.boards.inner.viewed;
     viewed.lock().unwrap().insert(p.id.clone(), watched);
-    // The same server, whose queries all fail: the data root is a file.
-    let file = dir.path().join("not-a-dir");
-    std::fs::write(&file, "x").unwrap();
-    let broken = crate::AppState {
-        query: openlens_query::QueryEngine::new(&file, openlens_query::Limits::default()),
-        ..state.clone()
-    };
+    let broken = without_queries(&state);
     let failures = || state.boards.inner.failed.lock().unwrap().len();
     super::prewarm(&broken).await;
     assert_eq!((state.boards.computed(), failures()), (0, 1));
@@ -270,6 +274,37 @@ async fn a_board_has_more_time_than_a_page() {
         .unwrap();
     super::board(&hurried, &p.id, &f, None).await.unwrap();
     assert_eq!(hurried.boards.computed(), 1);
+}
+
+/// D-263: the page of a board computes none of the parts it does not show.
+/// They are computed once something asks for the whole board, and are kept
+/// for as long as that board.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_parts_of_a_board_are_computed_on_demand_and_kept_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Whole", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let f = crate::board_query::BoardQuery::default()
+        .filters("UTC")
+        .unwrap();
+    let key = super::key_of(&p.id, &f, None);
+    let computed = || state.boards.get(&key).unwrap().parts.computed();
+    super::prewarm(&state).await;
+    super::board(&state, &p.id, &f, None).await.unwrap();
+    assert!(!computed(), "nothing asked for them");
+
+    let broken = without_queries(&state);
+    super::full(&broken, &p.id, &f, None).await.unwrap_err();
+    assert!(!computed(), "a failure is not kept");
+    super::full(&state, &p.id, &f, None).await.unwrap();
+    assert!(computed());
+    // Where no query works, the kept ones are served.
+    super::full(&broken, &p.id, &f, None).await.unwrap();
+    assert_eq!(state.boards.computed(), 1, "all beside one board");
+
+    state.boards.forget(&p.id);
+    super::full(&broken, &p.id, &f, None).await.unwrap_err();
 }
 
 #[test]

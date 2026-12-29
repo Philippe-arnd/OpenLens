@@ -68,6 +68,7 @@ async fn the_visitors_block_ranks_entry_pages_by_signups_and_bounces() {
     let (_dir, q) = store(&evs);
     let b = board(&q, "p", &Filters::default(), None).await.unwrap();
     let v = b
+        .home
         .visitors
         .expect("anonymous landings show the Visitors block");
 
@@ -153,7 +154,7 @@ async fn a_visit_that_ends_in_a_signup_counts_whatever_the_user_id_looks_like() 
         ];
         let (_dir, q) = store(&evs);
         let b = board(&q, "p", &Filters::default(), None).await.unwrap();
-        b.visitors.expect("a visit started logged out")
+        b.home.visitors.expect("a visit started logged out")
     };
     let (after, before) = (block("user_42").await, block("0-first").await);
     let pricing = row(&after.pages, "/pricing");
@@ -241,7 +242,8 @@ async fn closed_days_read_from_their_sessions_count_as_their_events() {
             tz: tz.into(),
             ..Filters::default()
         };
-        board(&q, "p", &f, None).await.unwrap().visitors.unwrap()
+        let b = board(&q, "p", &f, None).await.unwrap();
+        b.home.visitors.unwrap()
     };
     let all: Vec<Event> = closed_visits(first).into_iter().chain(today()).collect();
     let (_events, q) = store(&all);

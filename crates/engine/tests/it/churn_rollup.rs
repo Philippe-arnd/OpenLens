@@ -21,7 +21,8 @@ async fn line_and_page(q: &QueryEngine) -> (Line, Line) {
     let page = openlens_engine::churn(q, "p", None, &f, openlens_engine::churn::Quiet::default())
         .await
         .unwrap();
-    let l = board(q, "p", &f, None).await.unwrap().churn.unwrap();
+    let b = board(q, "p", &f, None).await.unwrap();
+    let l = b.home.churn.unwrap();
     (
         (l.active_at_start, l.churned_recent, l.median_days),
         (page.active_at_start, page.churned_recent, page.median_days),

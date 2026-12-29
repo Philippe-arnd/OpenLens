@@ -183,7 +183,7 @@ pub(crate) fn context_bar_kept(
                 label.field { "Release"
                     select name="release" {
                         option value="" { "All releases" }
-                        @for r in &b.releases {
+                        @for r in &b.newest_releases {
                             option value=(r.release) selected[f.release.as_deref() == Some(r.release.as_str())] { (r.release) }
                         }
                     }
@@ -246,7 +246,11 @@ fn period_fields(b: &Board, f: &Filters, hint: bool) -> Markup {
     // ones when the window was not resolved (a board filtered on a release).
     let releases: Vec<&str> = match b.window.as_ref().filter(|w| !w.releases.is_empty()) {
         Some(w) => w.releases.iter().map(String::as_str).collect(),
-        None => b.releases.iter().map(|r| r.release.as_str()).collect(),
+        None => b
+            .newest_releases
+            .iter()
+            .map(|r| r.release.as_str())
+            .collect(),
     };
     let (since, from, to_day) = match &f.window {
         Window::Since { release } => (Some(release.as_str()), None, None),
@@ -343,7 +347,7 @@ fn filter_sheet(
                 label.field { "Release"
                     select name="release" {
                         option value="" { "All releases" }
-                        @for r in &b.releases {
+                        @for r in &b.newest_releases {
                             option value=(r.release) selected[f.release.as_deref() == Some(r.release.as_str())] { (r.release) }
                         }
                     }

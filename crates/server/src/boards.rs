@@ -38,7 +38,9 @@
 //!   jobs ask for boards too, and do not count
 //!   ([`BoardCache::for_jobs`], D-264).
 //! - how long each key took to compute last is kept ([`ready`], D-073),
-//!   so a cold board page can say how long it will wait.
+//!   so a cold board page can say how long it will wait;
+//! - what the board page does not show is computed when the whole board is
+//!   asked for ([`full`]), and kept beside its board (#1198, D-263).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -49,6 +51,10 @@ use openlens_engine::{Board, Filters, Revenue};
 use openlens_featuremap::FeatureMap;
 
 use crate::AppState;
+
+mod detail;
+
+pub(crate) use detail::{Parts, for_job, full};
 
 /// How long a result outlives new data while it is recomputed, at least
 /// ([`served_for`]). Also how often new data lands (the flush).
@@ -85,6 +91,8 @@ struct Entry {
     /// Computed with the board, so a page that shows both is served from
     /// the cache as a whole (#480).
     revenue: Arc<RevenueResult>,
+    /// What its page does not show, once asked for (#1198).
+    parts: Parts,
 }
 
 impl Entry {
@@ -589,6 +597,13 @@ pub(crate) async fn with_revenue(
     map: Option<(&FeatureMap, i64)>,
 ) -> openlens_engine::Result<(Board, RevenueResult)> {
     let e = cached(state, project, f, map).await?;
+    let b = served(state, project, f, &e).await;
+    Ok((b, (*e.revenue).clone()))
+}
+
+/// The kept board `e` as it is served now: when it was computed if that
+/// matters, the environments the project offers and the findings.
+async fn served(state: &AppState, project: &str, f: &Filters, e: &Entry) -> Board {
     let mut b = (*e.board).clone();
     b.computed_at = e.behind_since(state.boards.generation(project));
     crate::environments::offer(state, project, &mut b, &f.environment).await;
@@ -599,7 +614,7 @@ pub(crate) async fn with_revenue(
     }
     // And every finding of the environment (#1148, D-212).
     b.read_findings(&state.meta, project, &f.environment, &f.tz);
-    Ok((b, (*e.revenue).clone()))
+    b
 }
 
 async fn cached(
@@ -759,6 +774,7 @@ async fn compute(
         took,
         board: Arc::new(board),
         revenue: Arc::new(revenue),
+        parts: Parts::default(),
     };
     cache.inner.computed.fetch_add(1, Ordering::Relaxed);
     cache.set_took(key.clone(), took);
