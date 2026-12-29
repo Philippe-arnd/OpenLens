@@ -3,6 +3,31 @@
 use openlens_meta::copy_store;
 use rusqlite::Connection;
 
+/// Neither the store nor its log keeps the bytes of a person who is erased.
+#[test]
+fn an_erased_person_is_in_no_file_of_the_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("meta.db");
+    let store = openlens_meta::Meta::open(&path).unwrap();
+    let key = |who: &str| format!("seen:{who}");
+    for n in 0..200 {
+        store.set_setting(&key(&n.to_string()), "x").unwrap();
+    }
+    store.set_setting("last", "trait-of-ana").unwrap();
+    let kept = |what: &str| {
+        let files = std::fs::read_dir(dir.path()).unwrap();
+        files.into_iter().any(|f| {
+            let bytes = std::fs::read(f.unwrap().path()).unwrap();
+            bytes.windows(what.len()).any(|w| w == what.as_bytes())
+        })
+    };
+    assert!(kept("trait-of-ana"));
+    store.set_setting("last", "").unwrap();
+    assert!(store.empty_log().unwrap());
+    assert!(!kept("trait-of-ana"));
+    assert!(kept("seen:199"));
+}
+
 #[test]
 fn a_store_that_is_copied_stays_as_its_version_wrote_it() {
     let dir = tempfile::tempdir().unwrap();
