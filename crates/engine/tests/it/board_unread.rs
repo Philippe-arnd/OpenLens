@@ -39,7 +39,7 @@ const HALVES: [&[(BoardBlock, &str)]; 2] = [
             BoardBlock::CaptureCoverage,
             "event = '$pageview' AND path IS NOT NULL",
         ),
-        (BoardBlock::FlagCohorts, "SELECT DISTINCT flags FROM"),
+        (BoardBlock::FlagCohorts, "string_to_array(flags"),
     ],
 ];
 

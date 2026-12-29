@@ -7,7 +7,13 @@ use crate::ERROR_COUNT;
 use crate::verdict_read::SESSION_USER;
 use openlens_featuremap::FeatureMap;
 
-/// Compare the sessions of each flag seen lately (at most 5) with the rest.
+/// Flags compared at most.
+const FLAGS: usize = 5;
+/// Names read at most: those that are no flag of ours are left out after.
+const NAMES: usize = 200;
+
+/// Compare the sessions of each flag with the rest: the [`FLAGS`] seen last,
+/// by day, then those with the most events. By name in the answer.
 pub(crate) async fn flag_cohorts(
     q: &QueryEngine,
     project: &str,
@@ -20,19 +26,23 @@ pub(crate) async fn flag_cohorts(
     let seen = q
         .sql(
             project,
-            &format!("SELECT DISTINCT flags FROM {src} WHERE {w} AND flags IS NOT NULL LIMIT 200"),
+            &format!(
+                "SELECT flag, max(day) AS seen, sum(n) AS uses FROM \
+                 (SELECT unnest(string_to_array(flags, ',')) AS flag, day, n FROM \
+                  (SELECT flags, max(date) AS day, count(*) AS n FROM {src} \
+                   WHERE {w} AND flags IS NOT NULL GROUP BY flags) AS s) AS u \
+                 GROUP BY flag ORDER BY seen DESC, uses DESC, flag LIMIT {NAMES}"
+            ),
         )
         .await?;
     let mut keys: Vec<String> = seen
         .rows
         .iter()
-        .filter_map(|r| text(r, "flags"))
-        .flat_map(|s| s.split(',').map(str::to_owned).collect::<Vec<_>>())
+        .filter_map(|r| text(r, "flag"))
         .filter(|k| valid_flag(k))
+        .take(FLAGS)
         .collect();
     keys.sort();
-    keys.dedup();
-    keys.truncate(5);
     let runs = keys
         .iter()
         .map(|key| cohort_of(q, project, src, &w, key, map));
@@ -156,4 +166,37 @@ pub(super) async fn cohort_of(
         o.sessions,
     );
     Ok(c)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::whole::tests::{engine, event};
+
+    /// Flags that nobody has any more take no place, whatever their name and
+    /// however many were on together.
+    #[tokio::test]
+    async fn the_flags_in_use_are_compared_first() {
+        let mut all = Vec::new();
+        let mut on = |session: String, ago: i64, flags: String| {
+            let mut e = event("ann", &session, "$pageview");
+            e.timestamp -= chrono::Duration::days(ago);
+            e.flags = Some(flags);
+            all.push(e);
+        };
+        for i in 0..12 {
+            on(format!("old-{i}"), 20, format!("a-old-{i},b-old-{}", i * 7));
+        }
+        on("now-1".into(), 0, "y-new,Not Ours".into());
+        on("now-2".into(), 0, "z-new,y-new".into());
+        let (_dir, q) = engine(&all, 10_000);
+        let f = Filters::default();
+        let found = flag_cohorts(&q, "p", "events", None, &f).await.unwrap();
+        let flags: Vec<&str> = found.iter().map(|c| c.flag.as_str()).collect();
+        assert_eq!(flags.len(), FLAGS, "{flags:?}");
+        assert!(flags.ends_with(&["y-new", "z-new"]), "{flags:?}");
+        let of = |flag: &str| found.iter().find(|c| c.flag == flag).unwrap();
+        assert!(of("y-new").with.sessions > of("z-new").with.sessions);
+    }
 }
