@@ -47,7 +47,7 @@ test("the masking rules of autocapture apply", () => {
 test("resource paths lose their query, hash and inline data", () => {
   const page = "https://app.example.com/pricing?token=secret";
   assert.equal(resourcePath("/img/hero.jpg?sig=abc#x", page), "/img/hero.jpg");
-  const cdn = resourcePath("https://cdn.example.net/hero.webp?u=[EMAIL_REDACTED]", page);
+  const cdn = resourcePath("https://cdn.example.net/hero.webp?u=ana\x40example.com", page);
   assert.ok(cdn.includes("cdn.example.net") && !cdn.includes("?") && !cdn.includes("@"), cdn);
   assert.equal(resourcePath("data:image/png;base64,AAAA", page), "data:");
 });
