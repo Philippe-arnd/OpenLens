@@ -619,13 +619,7 @@ pub(crate) async fn delete(
     }
     let st = state.clone();
     let pid = id.clone();
-    match tokio::task::spawn_blocking(move || {
-        let r = crate::purge::purge_project(&st, &pid);
-        crate::icon::forget(&st, &pid);
-        r
-    })
-    .await
-    {
+    match tokio::task::spawn_blocking(move || crate::purge::purge_project(&st, &pid)).await {
         Ok(Ok(_)) => {
             crate::privacy::audit(&state, &headers, Some(&id), "project.delete", "");
             Redirect::to("/projects").into_response()

@@ -8,15 +8,21 @@
 //!
 //! What goes up, from the background loop: every closed day of events
 //! (`events/project=…/date=…/*.parquet`, once compacted; again if its files
-//! change), the rollups of closed days (D-026) and a daily snapshot of
-//! `meta.db`. Requests are signed with AWS
+//! change, and the replaced ones are then deleted there, D-270), the rollups
+//! of closed days (D-026) and a daily snapshot of `meta.db`. Requests are signed with AWS
 //! Signature Version 4, implemented here (no SDK).
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
+
+mod copy;
+pub(crate) use copy::{
+    MARK, SENT, day_files, holds, listing, mark, name_of, names_in, objects, sent_names, sync,
+    write_sent,
+};
 
 /// Connection settings.
 #[derive(Debug, Clone)]
@@ -254,8 +260,28 @@ fn prepare(
     (url, now, auth)
 }
 
+/// An HTTP client that gives a transfer of `bytes` a minute plus the time
+/// it takes at 50 kB/s, 6 hours at most.
+fn agent(bytes: u64) -> ureq::Agent {
+    let secs = (60 + bytes / 50_000).min(6 * 3600);
+    ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(secs)))
+        .timeout_connect(Some(std::time::Duration::from_secs(30)))
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
+/// An answer held in memory.
+struct Reply {
+    status: u16,
+    etag: Option<String>,
+    body: Vec<u8>,
+}
+
 /// One signed request: `(status, body)`. `key` is under the prefix;
-/// `query` pairs are sorted and encoded here.
+/// `query` pairs are sorted and encoded here. For small answers: an object
+/// is read with [`get_file`].
 pub(crate) fn request(
     cfg: &Config,
     method: &str,
@@ -263,43 +289,90 @@ pub(crate) fn request(
     query: &[(&str, &str)],
     body: &[u8],
 ) -> Result<(u16, Vec<u8>), String> {
+    exchange(cfg, method, key, query, body).map(|r| (r.status, r.body))
+}
+
+fn exchange(
+    cfg: &Config,
+    method: &str,
+    key: &str,
+    query: &[(&str, &str)],
+    body: &[u8],
+) -> Result<Reply, String> {
     let hash = sha_hex(body);
     let (url, now, auth) = prepare(cfg, method, key, query, &hash);
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(60)))
-        .http_status_as_error(false)
-        .build()
-        .into();
+    // S3 can take minutes to join the parts of a large file (`POST`).
+    let agent = agent(if method == "POST" {
+        ONE_PUT / 100
+    } else {
+        body.len() as u64
+    });
     let r = match method {
-        "PUT" => agent
-            .put(&url)
-            .header("x-amz-date", &now)
-            .header("x-amz-content-sha256", &hash)
-            .header("authorization", &auth)
-            .send(body),
-        "GET" => agent
-            .get(&url)
-            .header("x-amz-date", &now)
-            .header("x-amz-content-sha256", &hash)
-            .header("authorization", &auth)
-            .call(),
-        "DELETE" => agent
-            .delete(&url)
-            .header("x-amz-date", &now)
-            .header("x-amz-content-sha256", &hash)
-            .header("authorization", &auth)
-            .call(),
+        "PUT" | "POST" => {
+            let r = if method == "PUT" {
+                agent.put(&url)
+            } else {
+                agent.post(&url)
+            };
+            r.header("x-amz-date", &now)
+                .header("x-amz-content-sha256", &hash)
+                .header("authorization", &auth)
+                .send(body)
+        }
+        "GET" | "DELETE" => {
+            let r = if method == "GET" {
+                agent.get(&url)
+            } else {
+                agent.delete(&url)
+            };
+            r.header("x-amz-date", &now)
+                .header("x-amz-content-sha256", &hash)
+                .header("authorization", &auth)
+                .call()
+        }
         _ => return Err("unsupported method".into()),
     };
     let mut r = r.map_err(|e| e.to_string())?;
     let status = r.status().as_u16();
-    let bytes = r
+    let etag = r
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let body = r
         .body_mut()
         .with_config()
         .limit(16 * 1024 * 1024)
         .read_to_vec()
         .map_err(|e| e.to_string())?;
-    Ok((status, bytes))
+    Ok(Reply { status, etag, body })
+}
+
+/// Does S3 answer at all, whatever it says?
+pub(crate) fn reachable(cfg: &Config) -> bool {
+    request(
+        cfg,
+        "GET",
+        "",
+        &[("list-type", "2"), ("max-keys", "1")],
+        &[],
+    )
+    .is_ok()
+}
+
+/// The text of the first `<name>` element of `xml`, entities decoded.
+fn tag(xml: &str, name: &str) -> Option<String> {
+    let after = xml.split(&format!("<{name}>")).nth(1)?;
+    after.split(&format!("</{name}>")).next().map(unescape)
+}
+
+fn unescape(s: &str) -> String {
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
 }
 
 fn ok(r: (u16, Vec<u8>), what: &str) -> Result<Vec<u8>, String> {
@@ -353,13 +426,24 @@ pub(crate) fn put(cfg: &Config, key: &str, body: &[u8]) -> Result<(), String> {
     ok(request(cfg, "PUT", key, &[], body)?, "upload").map(|_| ())
 }
 
+/// The largest file sent in one request: S3 takes at most 5 GB that way.
+const ONE_PUT: u64 = 4 << 30;
+/// A larger file goes up in parts of this size, larger ones when S3's limit
+/// of 10,000 parts asks for it.
+const PART: u64 = 16 << 20;
+const MAX_PARTS: u64 = 10_000;
+
 /// Upload a file without holding it in memory: hashed in a first pass,
 /// then streamed (a backup archive can be larger than RAM; review of
-/// v0.3.0).
+/// v0.3.0). Above [`ONE_PUT`] it goes in parts.
 pub(crate) fn put_file(cfg: &Config, key: &str, path: &std::path::Path) -> Result<(), String> {
     use sha2::Digest;
     use std::io::Read;
     let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
+    let size = f.metadata().map_err(|e| e.to_string())?.len();
+    if size > ONE_PUT {
+        return put_parts(cfg, key, path, PART.max(size.div_ceil(MAX_PARTS)));
+    }
     let mut h = sha2::Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     loop {
@@ -372,12 +456,7 @@ pub(crate) fn put_file(cfg: &Config, key: &str, path: &std::path::Path) -> Resul
     let hash = hex::encode(h.finalize());
     let (url, now, auth) = prepare(cfg, "PUT", key, &[], &hash);
     let file = fs::File::open(path).map_err(|e| e.to_string())?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(6 * 3600)))
-        .http_status_as_error(false)
-        .build()
-        .into();
-    let mut r = agent
+    let mut r = agent(size)
         .put(&url)
         .header("x-amz-date", &now)
         .header("x-amz-content-sha256", &hash)
@@ -394,9 +473,88 @@ pub(crate) fn put_file(cfg: &Config, key: &str, path: &std::path::Path) -> Resul
     ok((status, body), "upload").map(|_| ())
 }
 
-/// Read one object.
+/// Upload a file in parts of `part` bytes, each held in memory. What was
+/// sent is dropped when a part fails: S3 bills the parts it keeps.
+pub(crate) fn put_parts(cfg: &Config, key: &str, path: &Path, part: u64) -> Result<(), String> {
+    let start = ok(
+        request(cfg, "POST", key, &[("uploads", "")], &[])?,
+        "upload",
+    )?;
+    let id =
+        tag(&String::from_utf8_lossy(&start), "UploadId").ok_or("upload: S3 gave no upload id")?;
+    let sent = send_parts(cfg, key, &id, path, part);
+    if sent.is_err() {
+        let _ = request(cfg, "DELETE", key, &[("uploadId", &id)], &[]);
+    }
+    sent
+}
+
+fn send_parts(cfg: &Config, key: &str, id: &str, path: &Path, part: u64) -> Result<(), String> {
+    use std::io::Read;
+    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut done = String::from("<CompleteMultipartUpload>");
+    let mut buf = Vec::new();
+    for n in 1..=MAX_PARTS {
+        buf.clear();
+        file.by_ref()
+            .take(part)
+            .read_to_end(&mut buf)
+            .map_err(|e| e.to_string())?;
+        if buf.is_empty() {
+            break;
+        }
+        let n = n.to_string();
+        let query = [("partNumber", n.as_str()), ("uploadId", id)];
+        let r = exchange(cfg, "PUT", key, &query, &buf)?;
+        ok((r.status, r.body), "upload")?;
+        let etag = r.etag.ok_or("upload: S3 gave no tag for a part")?;
+        done += &format!("<Part><PartNumber>{n}</PartNumber><ETag>{etag}</ETag></Part>");
+    }
+    done += "</CompleteMultipartUpload>";
+    let end = request(cfg, "POST", key, &[("uploadId", id)], done.as_bytes())?;
+    let end = ok(end, "upload")?;
+    // S3 can answer 200, then fail while it joins the parts.
+    let end = String::from_utf8_lossy(&end);
+    if end.contains("<Error>") {
+        let code = tag(&end, "Code").unwrap_or_default();
+        return Err(format!("upload: the parts were not joined: {code}"));
+    }
+    Ok(())
+}
+
+/// Read one small object into memory.
 pub(crate) fn get(cfg: &Config, key: &str) -> Result<Vec<u8>, String> {
     ok(request(cfg, "GET", key, &[], &[])?, "read")
+}
+
+/// Read one object of `size` bytes into the file `to`, whatever its size,
+/// durable on return.
+pub(crate) fn get_file(cfg: &Config, key: &str, to: &Path, size: u64) -> Result<(), String> {
+    let hash = sha_hex(&[]);
+    let (url, now, auth) = prepare(cfg, "GET", key, &[], &hash);
+    let mut r = agent(size)
+        .get(&url)
+        .header("x-amz-date", &now)
+        .header("x-amz-content-sha256", &hash)
+        .header("authorization", &auth)
+        .call()
+        .map_err(|e| e.to_string())?;
+    let status = r.status().as_u16();
+    if !(200..300).contains(&status) {
+        let body = r
+            .body_mut()
+            .with_config()
+            .limit(1024 * 1024)
+            .read_to_vec()
+            .map_err(|e| e.to_string())?;
+        return ok((status, body), "read").map(|_| ());
+    }
+    let mut out = fs::File::create(to).map_err(|e| e.to_string())?;
+    let n = std::io::copy(&mut r.body_mut().as_reader(), &mut out).map_err(|e| e.to_string())?;
+    if n != size {
+        return Err(format!("read: {key}: {n} bytes instead of {size}"));
+    }
+    out.sync_all().map_err(|e| e.to_string())
 }
 
 /// Delete one object.
@@ -404,99 +562,85 @@ pub(crate) fn delete(cfg: &Config, key: &str) -> Result<(), String> {
     ok(request(cfg, "DELETE", key, &[], &[])?, "delete").map(|_| ())
 }
 
-/// Keys under `prefix` (below the configured prefix), at most 1000.
-pub(crate) fn list(cfg: &Config, prefix: &str) -> Result<Vec<String>, String> {
+/// Every page of a listing under `prefix` (S3 gives at most 1000 entries a
+/// page), read by `each`.
+fn pages(
+    cfg: &Config,
+    prefix: &str,
+    delimiter: bool,
+    mut each: impl FnMut(&str),
+) -> Result<(), String> {
     let full = format!("{}{prefix}", cfg.prefix);
-    let body = ok(
-        request(
-            cfg,
-            "GET",
-            "",
-            &[("list-type", "2"), ("prefix", &full)],
-            &[],
-        )?,
-        "list",
-    )?;
-    let text = String::from_utf8_lossy(&body);
-    Ok(text
-        .split("<Key>")
-        .skip(1)
-        .filter_map(|t| t.split("</Key>").next())
-        .map(|k| {
-            k.strip_prefix(&cfg.prefix)
-                .unwrap_or(k)
-                .replace("&amp;", "&")
-        })
-        .collect())
+    let mut token = String::new();
+    loop {
+        let body = {
+            let mut query = vec![("list-type", "2"), ("prefix", full.as_str())];
+            if delimiter {
+                query.push(("delimiter", "/"));
+            }
+            if !token.is_empty() {
+                query.push(("continuation-token", token.as_str()));
+            }
+            ok(request(cfg, "GET", "", &query, &[])?, "list")?
+        };
+        let text = String::from_utf8_lossy(&body);
+        each(&text);
+        if tag(&text, "IsTruncated").as_deref() != Some("true") {
+            return Ok(());
+        }
+        match tag(&text, "NextContinuationToken") {
+            Some(next) if !next.is_empty() && next != token => token = next,
+            _ => return Err("list: S3 did not say where the next page starts".into()),
+        }
+    }
+}
+
+/// `key` without the configured prefix.
+fn below(cfg: &Config, key: &str) -> String {
+    key.strip_prefix(&cfg.prefix).unwrap_or(key).to_owned()
+}
+
+/// Keys under `prefix` (below the configured prefix).
+pub(crate) fn list(cfg: &Config, prefix: &str) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    pages(cfg, prefix, false, |text| {
+        out.extend(
+            text.split("<Key>")
+                .skip(1)
+                .filter_map(|t| t.split("</Key>").next())
+                .map(|k| below(cfg, &unescape(k))),
+        );
+    })?;
+    Ok(out)
 }
 
 /// `(key, size)` of the objects under `prefix` (below the configured
-/// prefix), at most 1000 (#326).
+/// prefix) (#326).
 pub(crate) fn list_sized(cfg: &Config, prefix: &str) -> Result<Vec<(String, u64)>, String> {
-    let full = format!("{}{prefix}", cfg.prefix);
-    let body = ok(
-        request(
-            cfg,
-            "GET",
-            "",
-            &[("list-type", "2"), ("prefix", &full)],
-            &[],
-        )?,
-        "list",
-    )?;
-    let text = String::from_utf8_lossy(&body);
-    let tag = |t: &str, name: &str| -> Option<String> {
-        Some(
-            t.split(&format!("<{name}>"))
-                .nth(1)?
-                .split(&format!("</{name}>"))
-                .next()?
-                .to_owned(),
-        )
-    };
-    Ok(text
-        .split("<Contents>")
-        .skip(1)
-        .filter_map(|c| {
-            let key = tag(c, "Key")?.replace("&amp;", "&");
+    let mut out = Vec::new();
+    pages(cfg, prefix, false, |text| {
+        out.extend(text.split("<Contents>").skip(1).filter_map(|c| {
             let size = tag(c, "Size")?.parse().ok()?;
-            Some((
-                key.strip_prefix(&cfg.prefix).unwrap_or(&key).to_owned(),
-                size,
-            ))
-        })
-        .collect())
+            Some((below(cfg, &tag(c, "Key")?), size))
+        }));
+    })?;
+    Ok(out)
 }
 
 /// The immediate "sub-directories" under `prefix` (a `/`-delimited
 /// listing): `events/` returns `events/project=<p>/`, and
-/// `events/project=<p>/` returns that project's `events/project=<p>/date=<d>/`.
-/// At most 1000, like [`list`] and [`list_sized`] (#326).
+/// `events/project=<p>/` returns that project's `events/project=<p>/date=<d>/`
+/// (#326).
 pub(crate) fn list_prefixes(cfg: &Config, prefix: &str) -> Result<Vec<String>, String> {
-    let full = format!("{}{prefix}", cfg.prefix);
-    let body = ok(
-        request(
-            cfg,
-            "GET",
-            "",
-            &[("list-type", "2"), ("prefix", &full), ("delimiter", "/")],
-            &[],
-        )?,
-        "list",
-    )?;
-    let text = String::from_utf8_lossy(&body);
-    Ok(text
-        .split("<CommonPrefixes>")
-        .skip(1)
-        .filter_map(|t| {
-            let p = t.split("<Prefix>").nth(1)?.split("</Prefix>").next()?;
-            Some(
-                p.strip_prefix(&cfg.prefix)
-                    .unwrap_or(p)
-                    .replace("&amp;", "&"),
-            )
-        })
-        .collect())
+    let mut out = Vec::new();
+    pages(cfg, prefix, true, |text| {
+        out.extend(
+            text.split("<CommonPrefixes>")
+                .skip(1)
+                .filter_map(|t| Some(below(cfg, &tag(t, "Prefix")?))),
+        );
+    })?;
+    Ok(out)
 }
 
 /// Put, read back and delete a probe object: are the settings right?
@@ -509,104 +653,6 @@ pub(crate) fn test(cfg: &Config) -> Result<(), String> {
         return Err("read back something else".into());
     }
     Ok(())
-}
-
-const MARK: &str = ".s3-uploaded";
-
-/// Upload the closed days of one tree (`<tree>/project=…/date=…/*.parquet`)
-/// whose files changed since the last upload. With `stamp`, a file
-/// rewritten under the same name counts as changed.
-fn sync_tree(
-    cfg: &Config,
-    root: &Path,
-    tree: &Path,
-    today: &str,
-    stamp: bool,
-) -> Result<usize, String> {
-    let mut sent = 0;
-    let Ok(projects) = fs::read_dir(tree) else {
-        return Ok(0);
-    };
-    for p in projects.flatten() {
-        let Ok(days) = fs::read_dir(p.path()) else {
-            continue;
-        };
-        for d in days.flatten() {
-            let dir = d.path();
-            let name = d.file_name().to_string_lossy().into_owned();
-            if !name.starts_with("date=") || name == format!("date={today}") {
-                continue;
-            }
-            let mut files: Vec<PathBuf> = fs::read_dir(&dir)
-                .map_err(|e| e.to_string())?
-                .flatten()
-                .map(|e| e.path())
-                .filter(|f| f.extension().is_some_and(|x| x == "parquet"))
-                .collect();
-            files.sort();
-            let listing: String = files
-                .iter()
-                .filter_map(|f| {
-                    let n = f.file_name()?.to_string_lossy().into_owned();
-                    if !stamp {
-                        return Some(n + "\n");
-                    }
-                    let m = fs::metadata(f).ok()?;
-                    let t = m
-                        .modified()
-                        .ok()?
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .ok()?
-                        .as_nanos();
-                    Some(format!("{n} {} {t}\n", m.len()))
-                })
-                .collect();
-            if fs::read_to_string(dir.join(MARK)).ok().as_deref() == Some(listing.as_str()) {
-                continue;
-            }
-            for f in &files {
-                let rel = f
-                    .strip_prefix(root)
-                    .map_err(|e| e.to_string())?
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                put(cfg, &rel, &fs::read(f).map_err(|e| e.to_string())?)?;
-                sent += 1;
-            }
-            fs::write(dir.join(MARK), listing).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(sent)
-}
-
-/// Upload closed days whose files changed since the last upload, and the
-/// day's metadata snapshot. Returns the number of objects uploaded.
-pub(crate) fn sync(
-    cfg: &Config,
-    root: &Path,
-    meta: &openlens_meta::Meta,
-    today: &str,
-) -> Result<usize, String> {
-    let mut sent = sync_tree(cfg, root, &root.join("events"), today, false)?;
-    // The rollups outlive the events (D-026): copy them too. They are
-    // rewritten in place when someone is erased, so their mark records
-    // sizes and times, not only names.
-    let rollups = root
-        .join("rollups")
-        .join(format!("v{}", openlens_storage::rollup::ROLLUP_VERSION));
-    sent += sync_tree(cfg, root, &rollups, today, true)?;
-    let snap_mark = root.join(".s3-meta-day");
-    if fs::read_to_string(&snap_mark).ok().as_deref() != Some(today) {
-        let tmp = root.join(format!(".meta-snapshot-{today}.db"));
-        let _ = fs::remove_file(&tmp);
-        meta.backup_to(&tmp).map_err(|e| e.to_string())?;
-        let body = fs::read(&tmp).map_err(|e| e.to_string());
-        let _ = fs::remove_file(&tmp);
-        put(cfg, &format!("meta/meta-{today}.db"), &body?)?;
-        fs::write(&snap_mark, today).map_err(|e| e.to_string())?;
-        sent += 1;
-    }
-    Ok(sent)
 }
 
 #[cfg(test)]

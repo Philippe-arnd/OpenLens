@@ -30,7 +30,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-013](D-013.md) | 2026-11-21 | Coherence pass: the method first, less machinery | accepted |
 | [D-014](D-014.md) | 2026-11-21 | Almost no configuration: a methodology, not a toolbox | amended by [D-200](D-200.md) |
 | [D-015](D-015.md) | 2026-11-22 | Fixed retention, one volume, no OIDC yet | amended by [D-016](D-016.md) |
-| [D-016](D-016.md) | 2026-11-22 | The Later list is built, as defaults or optional add-ons | amended by [D-031](D-031.md), [D-032](D-032.md) and [D-212](D-212.md) |
+| [D-016](D-016.md) | 2026-11-22 | The Later list is built, as defaults or optional add-ons | amended by [D-031](D-031.md), [D-032](D-032.md), [D-212](D-212.md) and [D-270](D-270.md) |
 | [D-017](D-017.md) | 2026-11-22 | A time zone per project | superseded by [D-018](D-018.md) (display) and [D-137](D-137.md) |
 | [D-018](D-018.md) | 2026-11-22 | Times follow the reader, the project's zone is the default | amended by [D-137](D-137.md) |
 | [D-019](D-019.md) | 2026-11-23 | An explicit cancel event, optional, in the feature map | accepted |
@@ -45,7 +45,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-028](D-028.md) | 2026-11-24 | Page rollups, and clicks lose their detail after 30 days | amended by [D-158](D-158.md) |
 | [D-029](D-029.md) | 2026-11-24 | One long query at a time; compacted days sorted for pruning | amended by [D-138](D-138.md) |
 | [D-030](D-030.md) | 2026-11-24 | The API contract: `/api/v1`, a typed route table, closed error codes | accepted |
-| [D-031](D-031.md) | 2026-11-24 | With S3 set, old event days live on S3 only | amended by [D-032](D-032.md) |
+| [D-031](D-031.md) | 2026-11-24 | With S3 set, old event days live on S3 only | amended by [D-032](D-032.md) and [D-270](D-270.md) |
 | [D-032](D-032.md) | 2026-11-25 | The cold tier is an explicit opt-in, guarded by the bucket's lifecycle | accepted |
 | [D-033](D-033.md) | 2026-11-25 | The query budget follows the container, with no setting | amended by [D-097](D-097.md) and [D-133](D-133.md) |
 | [D-034](D-034.md) | 2026-11-25 | Environments: host rules on the server, and an unknown host is not production | accepted |
@@ -239,3 +239,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-254](D-254.md) | 2026-12-28 | An instance admin sets the GitHub repository of a project, since every project shares the token; an agent files `tickets.target` as an approval request; amends D-130, D-166 | accepted |
 | [D-255](D-255.md) | 2026-12-28 | A proposal made with a `read` token takes the place of nothing: a `write` token replaces it, and only a `write` token answers what a person asked; amends D-114, D-236 | accepted |
 | [D-259](D-259.md) | 2026-12-28 | A ticket's closing day may be one day ahead of UTC, the agent's local day; it is kept as today in UTC; amends D-166 | accepted |
+| [D-270](D-270.md) | 2026-12-29 | The S3 copy follows the disk: a file replaced here and the days of a deleted project are deleted there at the next hourly copy; an object this server did not send is never deleted as replaced; amends D-016, D-031 | accepted |

@@ -424,7 +424,8 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
             match tokio::task::spawn_blocking(move || {
                 let r = s3::sync(&cfg, &root, &meta, &today);
                 s3::record(&meta, &r);
-                if r.is_ok() && cold::run(&cfg, &root, &meta) {
+                // A day that fails to upload does not stop erasure and expiry.
+                if (r.is_ok() || s3::reachable(&cfg)) && cold::run(&cfg, &root, &meta) {
                     // Days moved, expired or erased (#516).
                     boards.closed().all_changed();
                 }

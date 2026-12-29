@@ -534,3 +534,27 @@ async fn files_of_deleted_projects_are_swept() {
     assert!(!ghost.exists() && !ghost_events.exists());
     assert!(live.exists());
 }
+
+/// Deleting a project through the API also removes its icon and the
+/// markers of its cold days.
+#[tokio::test]
+async fn a_deleted_project_leaves_no_icon_and_no_cold_marker() {
+    let h = harness();
+    let icon = h.state.data_dir.join("icons").join("default.img");
+    let cold = h.state.data_dir.join("cold").join("project=default");
+    std::fs::create_dir_all(icon.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&cold).unwrap();
+    std::fs::write(&icon, b"x").unwrap();
+    std::fs::write(cold.join("date=2026-01-01"), b"a.parquet\n").unwrap();
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::delete("/api/projects/default?confirm=default")
+                .header("authorization", "Bearer adm_test")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert!(!icon.exists() && !cold.exists());
+}
