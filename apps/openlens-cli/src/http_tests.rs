@@ -9,7 +9,7 @@ use super::client::plain_http_ok;
 /// A client, and the server it calls: one scripted answer (status, body)
 /// per request, in order. `None` closes the connection without an answer,
 /// and so does the server after the last one. Also the first line of each
-/// request received.
+/// request received, and its body.
 pub(crate) fn scripted(
     answers: Vec<Option<(u16, String)>>,
 ) -> (super::Client, Arc<Mutex<Vec<String>>>) {
@@ -37,7 +37,9 @@ pub(crate) fn scripted(
             }
             let mut body = vec![0u8; length];
             reader.read_exact(&mut body).unwrap();
-            requests.lock().unwrap().push(first.trim().to_owned());
+            let body = String::from_utf8_lossy(&body);
+            let request = format!("{} {body}", first.trim());
+            requests.lock().unwrap().push(request);
             if let Some((status, text)) = answer {
                 let head = format!(
                     "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
