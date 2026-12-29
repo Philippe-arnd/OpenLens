@@ -331,7 +331,7 @@ async function forgetJob({ userId, reason }) {
 
 - **Stop once the person accepts again.** A call with `withdraw` erases up to its own moment. A retry that comes after they accepted again would erase what they did since: check their choice before each run of the job.
 - **Any call can be sent again.** The answer is the same for someone erased before, or never seen.
-- **The person's id is in the address of this call.** The SDK writes it nowhere, nor the token: not in its errors, nor in the outgoing calls that Node counts. What else sees the requests of your server may write it, such as its tracing (OpenTelemetry records the address of outgoing calls) or a proxy's log: leave OpenLens's address out of those.
+- **The person's id is in the address of this call.** The SDK writes it nowhere, nor the token: not in its errors, nor in the outgoing calls that Node counts. What else sees the requests of your server may write it, such as its tracing (OpenTelemetry records the address of outgoing calls) or a proxy's log: leave OpenLens's address out of those. On PHP 8.1, the stack of a `ForgetError` shows the first 15 characters of the id, unless `zend.exception_ignore_args` is on, as in PHP's own `php.ini-production`.
 - **Java, or no SDK:** `DELETE /api/projects/{project}/people/{id}/forget?reason=leave` with `Authorization: Bearer <token>` and the id percent-encoded, `/` included. Only a 200 with `{"done":true}` means that it is done. Wait at least 2 minutes for the answer, and send the same call again after a 429, a 5xx or no answer.
 
 ## Job check-ins
