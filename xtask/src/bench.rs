@@ -29,11 +29,19 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
+/// The properties of an `$error` as the browser SDK sends it: a message, a
+/// stack of a few frames and a source. The message quotes an address with a
+/// made-up token, for the masking of secrets to find (#1183).
+const ERROR: &str = r#""$kind":"unhandledrejection","$message":"Request failed: GET https://app.example.com/api/projects/42/export?token=made-up-value-1234567890 answered 503","$source":"https://app.example.com/assets/app.js:12:48211","$stack":"Error: Request failed\n    at request (https://app.example.com/assets/app.js:12:48211)\n    at async load (https://app.example.com/assets/app.js:12:51877)\n    at async Board.refresh (https://app.example.com/assets/board.js:3:9120)\n    at async Board.open (https://app.example.com/assets/board.js:3:10442)\n    at async HTMLButtonElement.onclick (https://app.example.com/assets/board.js:3:18306)\n    at async run (https://app.example.com/assets/vendor.js:41:7733)""#;
+
+/// `n` events of `seed`'s visitors, as one body for `/capture`. One event in
+/// 25 is an error, from the 24th on: a batch of a few events has none.
 fn batch_body(key: &str, n: usize, seed: usize) -> String {
     let events: Vec<String> = (0..n)
         .map(|i| {
             let u = (seed * 7919 + i) % 5000;
             let (event, extra) = match i % 5 {
+                _ if i % 25 == 23 => ("$error", ERROR),
                 0 => ("$pageview", r#""$pathname":"/projects/42/board""#),
                 1 => ("$click", r#""$tag":"button","$text":"Export CSV","$feature":"export""#),
                 2 => ("$vital", r#""$name":"LCP","$value":2380.5,"$rating":"good""#),
@@ -219,9 +227,9 @@ fn time_to_visible(
     Ok((Some(v), None))
 }
 
-/// Two readers computing `project`'s board until `deadline`: (pages, ms
-/// each). `pace`: the time between two pages of one reader (`--rate`), or
-/// none to load the next page as soon as one is done.
+/// Two readers computing `project`'s board until `deadline`: the
+/// microseconds each page took. `pace`: the time between two pages of one
+/// reader (`--rate`), or none to load the next page as soon as one is done.
 fn boards(
     host: &str,
     project: &str,
@@ -240,7 +248,7 @@ fn boards(
                 format!("/p/{project}?role=member"),
             ];
             std::thread::spawn(move || -> Result<Vec<u128>, String> {
-                let mut ms = Vec::new();
+                let mut us = Vec::new();
                 let mut i = r;
                 while Instant::now() < deadline {
                     let t = Instant::now();
@@ -250,7 +258,7 @@ fn boards(
                             "board answered {status}: is OPENLENS_BENCH_COOKIE a valid session?"
                         ));
                     }
-                    ms.push(t.elapsed().as_millis());
+                    us.push(t.elapsed().as_micros());
                     i += 1;
                     if let Some(p) = pace {
                         let next = t + p;
@@ -260,7 +268,7 @@ fn boards(
                         }
                     }
                 }
-                Ok(ms)
+                Ok(us)
             })
         })
         .collect();
@@ -388,14 +396,14 @@ pub(crate) fn bench(args: &[String]) -> Result<(), String> {
     };
     let board = match board {
         Some(t) => {
-            let mut ms = t.join().map_err(|_| "board readers crashed")??;
-            ms.sort_unstable();
+            let mut us = t.join().map_err(|_| "board readers crashed")??;
+            us.sort_unstable();
             let q = |f: f64| {
-                ms.get(((ms.len() as f64 * f) as usize).min(ms.len().saturating_sub(1)))
+                us.get(((us.len() as f64 * f) as usize).min(us.len().saturating_sub(1)))
                     .copied()
                     .unwrap_or(0)
             };
-            Some(serde_json::json!({ "pages": ms.len(), "ms": { "p50": q(0.5), "max": q(1.0) } }))
+            Some(serde_json::json!({ "pages": us.len(), "us": { "p50": q(0.5), "max": q(1.0) } }))
         }
         None => None,
     };
