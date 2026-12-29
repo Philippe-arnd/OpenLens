@@ -68,6 +68,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **An account that could not be read no longer passes for one that nobody uses** (#1277). In an app with more than 10,000 accounts, those left out of the read showed no active user and came first in the order of the last activity. The page and the API (`unread`) now say how many they are, and a survey for the accounts at risk leaves them out. They also say when how people feel could not be read (`mood_unread`).
 - **Where the time of a slow first byte goes** (#1277) is read from the latest 5,000 slow measurements when there are more. Any 5,000 were taken, so the answer could change from one read to the next.
 - **The cost of the features counts the releases that are out** (#1277). One whose deploy failed counted too, and its changes counted again with the next release.
+- **The people of a feedback theme are compared with the feature's users** (#1277), counted as everywhere. The visitors who never signed in were among them, in an app that says who its people are.
 <!-- 0.21 end -->
 
 ### Added
