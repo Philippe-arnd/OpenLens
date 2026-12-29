@@ -762,11 +762,11 @@ pub(crate) async fn resolve_frames(
         .map(|g| (g.stack.clone(), g.last_release.clone()))
         .collect();
     tokio::task::spawn_blocking(move || {
-        work.into_iter()
-            .map(|(stack, release)| {
-                openlens_errors::resolve(&root, &project, release.as_deref()?, stack.as_deref()?)
-            })
-            .collect()
+        let stacks: Vec<Option<(&str, &str)>> = work
+            .iter()
+            .map(|(stack, release)| Some((release.as_deref()?, stack.as_deref()?)))
+            .collect();
+        openlens_errors::resolve(&root, &project, &stacks)
     })
     .await
     .unwrap_or_else(|_| vec![None; groups.len()])
