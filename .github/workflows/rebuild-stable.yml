@@ -2,8 +2,10 @@ name: Rebuild stable image
 
 # Monthly, rebuild the newest stable release's image (same tag, same code,
 # fresh base image), so OS security fixes reach installs that follow
-# `latest` or a minor channel (#201). The image workflow runs its smoke and
-# upgrade tests first, and redeploys Coolify when it is configured.
+# `latest` or a minor channel (#201). The Dockerfile pins the base image by
+# digest: `fresh_base` makes the image workflow take today's instead. It runs
+# its smoke and upgrade tests first, and redeploys Coolify when it is
+# configured.
 on:
   schedule:
     - cron: "29 4 3 * *"
@@ -26,4 +28,8 @@ jobs:
           tag=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$tags" | sort -V | tail -n 1)
           [ -n "$tag" ] || { echo "no stable release yet"; exit 0; }
           echo "::notice::rebuilding $tag"
-          gh workflow run release.yml -R "$GITHUB_REPOSITORY" --ref "$tag"
+          # The tag's own release.yml runs: an older one has no `fresh_base`.
+          if ! gh workflow run release.yml -R "$GITHUB_REPOSITORY" --ref "$tag" -f fresh_base=true; then
+            echo "::warning::$tag cannot take a fresh base image: rebuilding it on the one it pins"
+            gh workflow run release.yml -R "$GITHUB_REPOSITORY" --ref "$tag"
+          fi
