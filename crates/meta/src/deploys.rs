@@ -205,6 +205,10 @@ impl Meta {
     /// one other than `commit`: where the next release's range starts. Two
     /// names of a commit are the same one when one starts with the other: a
     /// deploy hook gives the whole of it, a deploy step often its start.
+    ///
+    /// A release recorded again keeps its time, so what counts here is when
+    /// it was last recorded: after a rollback, the release that is back is
+    /// the latest one (D-342).
     pub fn previous_commit(
         &self,
         project: &str,
@@ -217,8 +221,9 @@ impl Meta {
                  AND status = 'succeeded' AND sha IS NOT NULL \
                  AND (?3 IS NULL OR (substr(sha, 1, length(?3)) <> ?3 \
                                      AND substr(?3, 1, length(sha)) <> sha)) \
-                 ORDER BY at DESC, rowid DESC LIMIT 1",
-                params![project, environment, commit],
+                 ORDER BY CASE WHEN source = ?4 THEN max(at, received_at) ELSE at END DESC, \
+                 rowid DESC LIMIT 1",
+                params![project, environment, commit, RELEASE_SOURCE],
                 |r| r.get(0),
             )
             .optional()?)

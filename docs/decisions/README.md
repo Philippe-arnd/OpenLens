@@ -78,7 +78,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-063](D-063.md) | 2026-11-27 | A confirmed long board runs as a background job, private to its starter | accepted |
 | [D-064](D-064.md) | 2026-11-27 | A date range before today keeps its period blocks until a day it read is written | amended by [D-263](D-263.md) |
 | [D-065](D-065.md) | 2026-11-27 | Metadata write transactions begin IMMEDIATE; a batch's identifies are one write | accepted |
-| [D-066](D-066.md) | 2026-11-27 | A release recorded by the deploy step is a succeeded deploy that keeps the start of its commit range | accepted |
+| [D-066](D-066.md) | 2026-11-27 | A release recorded by the deploy step is a succeeded deploy that keeps the start of its commit range | amended by [D-342](D-342.md) |
 | [D-067](D-067.md) | 2026-11-27 | A release is judged against the release before it, once it has 30 sessions and 8 users or a day; one comparison for the verdict and the regression alert | amended by [D-162](D-162.md), [D-200](D-200.md) and [D-210](D-210.md) |
 | [D-068](D-068.md) | 2026-11-27 | Delivery metrics from the deploy hook when it reports, else from releases reaching live; lead time unknown until a commit range is recorded | amended by [D-210](D-210.md), [D-267](D-267.md) and [D-275](D-275.md) |
 | [D-069](D-069.md) | 2026-11-26 | The release agent kit reads through the API: release layers are reported apart from `ok`, map entries come from map health, and a flag is ready to remove once settled for 14 days | amended by [D-092](D-092.md), [D-218](D-218.md) |
@@ -306,4 +306,5 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-331](D-331.md) | 2026-12-29 | In the anonymous mode the browser says `x-openlens-session: $anonymous`, and a server SDK then reports the error without its user; a safety net: the app's server still names nobody by itself; amends D-084 | accepted |
 | [D-332](D-332.md) | 2026-12-29 | `verify`, `onboarding`, *Setup progress* and *Install* know an app that measures people anonymously by the events it sends, and ask it for no identity, role, linked visit, survey or mood check | accepted |
 | [D-340](D-340.md) | 2026-12-29 | With anonymous users, the adoption ladder and the `requires` finding count the people measured in detail, once each over 30 days; amends D-322 | accepted |
+| [D-342](D-342.md) | 2026-12-29 | A release recorded again after a rollback is where the range of the next one starts; its stored time and range do not move; amends D-066 | accepted |
 | [D-343](D-343.md) | 2026-12-29 | When a day has too many releases to read, half of its 100 places go to the environments in turn, and the page says it; amends D-315 | accepted |
