@@ -481,15 +481,15 @@ pub(crate) fn forget_day(root: &Path, project: &str, day: NaiveDate) -> Result<(
 /// its rollup without those people's rows in [`PERSON_TABLES`]. Only the
 /// days that ended before someone's moment ([`People`]) are looked at: on a
 /// later one, a table is made again when an event leaves it
-/// ([`forget_day`]). Returns the days changed. The caller holds the
-/// maintenance lock.
+/// ([`forget_day`]). A table that fails does not keep the others from it.
+/// Returns the days changed. The caller holds the maintenance lock.
 pub(crate) fn erase(root: &Path, project: &str, people: &People) -> Result<usize> {
     let dir = rollups_dir(root, project)?;
     if people.is_empty() || !dir.is_dir() {
         return Ok(0);
     }
     let events = project_dir(root, project)?;
-    let mut changed = 0;
+    let (mut changed, mut failed) = (0, None);
     for entry in fs::read_dir(&dir)? {
         let day = entry?.path();
         let ended = crate::segments::day_of(&day)
@@ -497,25 +497,31 @@ pub(crate) fn erase(root: &Path, project: &str, people: &People) -> Result<usize
             .map_or(i64::MIN, |t| t.and_utc().timestamp_micros());
         let mut trimmed = Vec::new();
         for name in PERSON_TABLES {
-            if let Some(t) = without(&day, name, people, ended)? {
-                trimmed.push(t);
+            match without(&day, name, people, ended) {
+                Ok(t) => trimmed.extend(t),
+                Err(err) => failed = failed.or(Some(err)),
             }
         }
         if trimmed.is_empty() {
             continue;
         }
-        changed += 1;
         let name = day.file_name().unwrap_or_default();
-        if events.join(name).is_dir() {
-            changing(|| fs::remove_dir_all(&day))?;
-            sync_dir(&dir)?;
+        let done = if events.join(name).is_dir() {
+            changing(|| fs::remove_dir_all(&day))
+                .map_err(Into::into)
+                .and_then(|()| sync_dir(&dir))
         } else {
-            for (name, batch) in trimmed {
-                replace(&day, name, &batch)?;
-            }
+            let tables = trimmed.into_iter();
+            tables.fold(Ok(()), |done, (name, batch)| {
+                done.and(replace(&day, name, &batch))
+            })
+        };
+        match done {
+            Ok(()) => changed += 1,
+            Err(err) => failed = failed.or(Some(err)),
         }
     }
-    Ok(changed)
+    failed.map_or(Ok(changed), Err)
 }
 
 /// The columns of `session_day` that say how a session started (#1207).
@@ -765,6 +771,30 @@ mod tests {
         assert_eq!(erase(root, "p", &ids).unwrap(), 0);
         drop_project(root, "p").unwrap();
         assert!(!rollups_dir(root, "p").unwrap().exists());
+    }
+
+    /// A table that cannot be read is said, and keeps nothing else from the
+    /// erasure: neither the day's other tables nor the other days.
+    #[test]
+    fn a_damaged_table_does_not_stop_an_erasure() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let who: arrow::array::ArrayRef = Arc::new(StringArray::from(vec!["bob", "ann"]));
+        let batch = RecordBatch::try_from_iter([("person", who)]).unwrap();
+        let days = ["2026-01-01", "2026-01-02"].map(day);
+        for d in days {
+            let tables = [("person_day", batch.clone())];
+            assert!(write(root, "p", d, erasures(root, "p"), &tables).unwrap());
+            let damaged = day_dir(root, "p", d).unwrap().join("person_q.parquet");
+            fs::write(damaged, "no table").unwrap();
+        }
+        let ids = People::from([("bob".to_owned(), i64::MAX)]);
+        assert!(erase(root, "p", &ids).is_err());
+        for d in days {
+            let dir = day_dir(root, "p", d).unwrap();
+            let left = without(&dir, "person_day", &ids, i64::MIN).unwrap();
+            assert!(left.is_none(), "{d}: bob is still there");
+        }
     }
 
     /// Nothing in a count says whom it includes, nor in the rows of the
