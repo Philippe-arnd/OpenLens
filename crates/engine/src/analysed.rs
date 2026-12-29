@@ -188,8 +188,12 @@ pub fn last_line(last: Option<&LastAnalysis>, now: DateTime<Utc>) -> String {
     aged(line, &l.at, now)
 }
 
-/// Keep what `f` concludes, not what its author wrote nor who they are.
+/// Keep what `f` concludes, not what its author wrote nor who they are, nor
+/// the title of a ticket (D-333).
 fn redact(f: &mut Finding) {
+    if f.kind == Kind::Ticket {
+        f.name.clear();
+    }
     f.latest.author.clear();
     f.latest.said.reason.clear();
     f.latest.said.priority = None;
@@ -275,7 +279,7 @@ impl Board {
 
     /// What a share link shows of the findings ([`Analysed::for_share`]),
     /// the one on the newest release and those on the tickets in flight
-    /// included; and, as in a shared digest, the accounts counted, never
+    /// included, the tickets without their title (D-333); and, as in a shared digest, the accounts counted, never
     /// named, the frictions without the element, and no page of the app
     /// (D-281). When fewer than 3 people are measured in detail, nothing
     /// that comes from them alone either ([`crate::population`]).
@@ -283,6 +287,7 @@ impl Board {
         self.analysed.for_share();
         self.share_people();
         for t in &mut self.in_flight.tickets {
+            t.title.clear();
             if let Stage::Measured { evidence, by, .. } = &mut t.stage {
                 evidence.clear();
                 by.clear();
@@ -361,13 +366,21 @@ pub(crate) mod tests {
         let mut account = f.clone();
         account.kind = Kind::Account;
         account.name = "Acme".into();
-        let mut a = Analysed::of(vec![f, account], PRODUCTION);
+        let mut ticket = f.clone();
+        ticket.kind = Kind::Ticket;
+        ticket.name = "Margins are wrong".into();
+        let mut a = Analysed::of(vec![f, account, ticket], PRODUCTION);
         a.for_share();
         let json = serde_json::to_string(&a).unwrap_or_default();
-        for secret in ["Ana", "Exports fail", "Fix the export", "Acme"] {
+        for secret in ["Ana", "Exports fail", "Fix the export", "Acme", "Margins"] {
             assert!(!json.contains(secret), "{secret}: {json}");
         }
         assert!(json.contains("regressed"), "{json}");
+        assert!(
+            a.findings
+                .iter()
+                .any(|f| f.headline() == "A ticket: regressed")
+        );
         let line = a.line(at("2026-12-27T12:00:00Z"));
         assert_eq!(line, "Last analysis: 27 Dec 2026 (today)");
     }

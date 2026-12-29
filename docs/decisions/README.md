@@ -7,7 +7,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 ## Adding a decision
 
 1. Take the next free number: one more than the highest in the index, whose rows are not all in number order. Never reuse a gap.
-1. Take the next free number: one more than the highest in the index (today D-332). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-333). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -214,7 +214,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-209](D-209.md) | 2026-12-28 | Findings: a conclusion on a release, a ticket, a feature, an account or the app, from a short list per subject, with its reason, the numbers OpenLens read itself, its author and date; every version kept (#1144) | accepted |
 | [D-210](D-210.md) | 2026-12-28 | Releases: a comparison with the days or the release the caller names, every measure with its interval and samples, no verdict; what a release did is its finding, read by the board, GitHub and the change failure rate (#1145) | amended by [D-252](D-252.md) |
 | [D-211](D-211.md) | 2026-12-28 | Tickets: the metric before and after is measured when someone asks, over the days they choose (`tickets.measure`); the finding on the ticket concludes, and the learning log and the comment on the issue read it (#1146) | amended by [D-278](D-278.md) |
-| [D-212](D-212.md) | 2026-12-28 | The board, the next actions, the digest and the portfolio give the numbers, then the recorded findings in their author's words and by their author's priority, always with the last analysis or *Not analysed yet*; impact × confidence, the cards, the verdicts of the subtraction review and the rewording of cards go (#1148) | accepted |
+| [D-212](D-212.md) | 2026-12-28 | The board, the next actions, the digest and the portfolio give the numbers, then the recorded findings in their author's words and by their author's priority, always with the last analysis or *Not analysed yet*; impact × confidence, the cards, the verdicts of the subtraction review and the rewording of cards go (#1148) | amended by [D-333](D-333.md) |
 | [D-234](D-234.md) | 2026-12-28 | Standing orders: an alert rule as the condition, switching off a flag, a survey or the mood check as the reaction; switched on, stopped and undone by a signed-in admin only, never a token; 90 days, 5 runs and 20 orders at most; what was not read runs nothing (#1090) | accepted |
 | [D-247](D-247.md) | 2026-12-28 | The impact of a change before its merge (`releases.impact`, `openlens-cli impact`, MCP `change_impact`): features touched, people, accounts, revenue, and guardrails with their values, never a verdict; recorded once against the commit that ships (`releases.arm`, write token, from the deploy step), so its release lists them first (#1089) | accepted |
 | [D-250](D-250.md) | 2026-12-28 | Teams that grow: `invite_sent` and `invite_accepted` without an address, `seats` on `identify`, invitations, seats, team activation and days to 3 members per account, an *invited* stage in the lifecycle (#1103) | accepted, amended by [D-251](D-251.md) |
@@ -305,3 +305,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-328](D-328.md) | 2026-12-29 | People › Retention counts from two shared scans of `person_day`, one row per person and one per person and feature, in Rust, with no new table; weeks stay in the reader's time zone; amends D-226, D-227, D-267 | accepted |
 | [D-331](D-331.md) | 2026-12-29 | In the anonymous mode the browser says `x-openlens-session: $anonymous`, and a server SDK then reports the error without its user; a safety net: the app's server still names nobody by itself; amends D-084 | accepted |
 | [D-332](D-332.md) | 2026-12-29 | `verify`, `onboarding`, *Setup progress* and *Install* know an app that measures people anonymously by the events it sends, and ask it for no identity, role, linked visit, survey or mood check | accepted |
+| [D-333](D-333.md) | 2026-12-29 | A shared board or digest gives a ticket by its number or as *A ticket*, never by its title (owner decision); amends D-212 | accepted |

@@ -7,7 +7,8 @@
 //! the loop works in one sentence and offers one action; when all three
 //! are empty, one row says it for the three. A part that could not be read
 //! says so, and never why. On a share link
-//! the actions and the issue links, which need a login, are left out.
+//! the actions and the issue links, which need a login, are left out, and a
+//! ticket is its number: its title is the team's (D-333).
 
 use crate::features::difference_words;
 use crate::*;
@@ -153,7 +154,8 @@ fn ticket(t: &Measured) -> Markup {
     let (n, url) = &t.issue;
     html! {
         li {
-            @if shared() || !url.starts_with("https://") { (t.title) " (#" (n) ")" }
+            @if shared() { "Ticket #" (n) }
+            @else if !url.starts_with("https://") { (t.title) " (#" (n) ")" }
             @else { a href=(url) rel="noopener noreferrer" { (t.title) " (#" (n) ")" } }
             br;
             span.muted.small {
@@ -462,11 +464,12 @@ mod tests {
             !html.contains("No goal yet") && !html.contains("No flag running"),
             "{html}"
         );
-        // On a share link the issue links go.
+        // On a share link the issue links go, and the titles with them.
         let shared = render_shared(|| in_flight("p1", &b)).into_string();
         assert!(
-            !shared.contains("github.com") && shared.contains("Fix checkout"),
+            !shared.contains("github.com") && !shared.contains("Fix checkout"),
             "{shared}"
         );
+        assert!(shared.contains("Ticket #12"), "{shared}");
     }
 }
