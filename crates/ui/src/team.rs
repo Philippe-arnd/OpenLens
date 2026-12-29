@@ -658,8 +658,14 @@ pub fn user_edit(
                     } @else {
                         form.inline method="post" action={ (base) "/disable" } { button.ghost type="submit" { "Disable sign-in" } }
                     }
+                    @if u.oidc_sub.is_some() {
+                        form.inline method="post" action={ (base) "/unlink" } { button.ghost type="submit" { "Unlink single sign-on" } }
+                    }
                 }
                 p.muted.small { "Disabling ends their sessions at once and keeps the account; enabling lets them sign in again. Resetting the password ends their sessions and gives you a one-time link (24 h) for them to set a new one; no password is ever shown." }
+                @if let Some(at) = &u.oidc_iss {
+                    p.muted.small { "Linked to one account at " (at) ". Unlinking ends their sessions; the next single sign-on with this email links the account it comes from." }
+                }
             }
             (danger_zone("user-danger", "Remove", danger_item("Remove from the team",
                 html! { (GONE) },

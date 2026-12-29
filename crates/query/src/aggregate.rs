@@ -8,7 +8,8 @@
 //! lives for this project. The plan must end in an aggregate and has no
 //! window function and no subquery. Its aggregates are numbers or times,
 //! the keys are only counted, and a row is dropped when its group, or what
-//! one of its `FILTER`s keeps, is fewer than [`MIN_USERS`] people (D-292).
+//! one of its `FILTER`s keeps, is fewer than [`MIN_USERS`] people (D-292),
+//! somebody with a daily id being one person over several days (D-369).
 //! A condition inside a function is not held to that number.
 
 use std::sync::Arc;
@@ -25,6 +26,7 @@ use datafusion::logical_expr::{
     create_udf, lit,
 };
 use hmac::{Hmac, Mac};
+use openlens_event::daily_id;
 use sha2::Sha256;
 
 use crate::QueryError;
@@ -69,6 +71,9 @@ pub(crate) const PSEUDONYM_FN: &str = "openlens_pseudonym";
 
 const USERS_COL: &str = "__openlens_users";
 
+/// What the key of a daily id starts with. No other key does: they are hex.
+const DAILY_KEY: &str = "~";
+
 /// Columns of the aggregate view, besides `user_key` and `session_key`.
 const VIEW_COLUMNS: &str =
     "event, timestamp, path, feature, role, plan, release, environment, flags, date";
@@ -82,7 +87,9 @@ pub(crate) fn view_sql(source: &str) -> String {
     )
 }
 
-/// Keyed hash of each string: 16 hex characters of HMAC-SHA256.
+/// Keyed hash of each string: 16 hex characters of HMAC-SHA256, after
+/// [`DAILY_KEY`] for a daily id. A visitor and the user they sign in as the
+/// same day have the same hash, so the same key.
 pub(crate) fn pseudonym_udf(key: Vec<u8>) -> ScalarUDF {
     create_udf(
         PSEUDONYM_FN,
@@ -106,7 +113,14 @@ pub(crate) fn pseudonym_udf(key: Vec<u8>) -> ScalarUDF {
             for v in strings.iter() {
                 match v {
                     None => out.append_null(),
-                    Some(v) => out.append_value(pseudonym(&key, v)),
+                    Some(v) => {
+                        let daily = daily_id::hash(v, daily_id::VISITOR)
+                            .or_else(|| daily_id::hash(v, daily_id::USER));
+                        out.append_value(match daily {
+                            Some(hash) => format!("{DAILY_KEY}{}", pseudonym(&key, hash)),
+                            None => pseudonym(&key, v),
+                        });
+                    }
                 }
             }
             Ok(ColumnarValue::Array(Arc::new(out.finish()) as ArrayRef))
@@ -367,25 +381,13 @@ fn filters_of(exprs: &[Expr]) -> Vec<&Expr> {
 /// people: those of the group, and those that each `FILTER` keeps in it,
 /// unless it keeps nobody.
 fn threshold(a: Aggregate) -> datafusion::error::Result<LogicalPlan> {
-    let people = |filter: Option<Box<Expr>>| {
-        let count = AggregateFunction::new_udf(
-            count_udaf(),
-            vec![col("user_key")],
-            true,
-            filter,
-            vec![],
-            None,
-        );
-        normalize_col(Expr::AggregateFunction(count), &a.input)
-    };
     let mut aggr = a.aggr_expr.clone();
-    aggr.push(people(None)?.alias(USERS_COL));
-    let mut keep = col(USERS_COL).gt_eq(lit(MIN_USERS));
+    let everyone = People::count(&a, None, USERS_COL, &mut aggr)?;
+    let mut keep = everyone.enough();
     for (i, filter) in filters_of(&a.aggr_expr).into_iter().enumerate() {
         let name = format!("{USERS_COL}_{i}");
-        aggr.push(people(Some(Box::new(filter.clone())))?.alias(name.as_str()));
-        let kept = || col(name.as_str());
-        keep = keep.and(kept().eq(lit(0_i64)).or(kept().gt_eq(lit(MIN_USERS))));
+        let kept = People::count(&a, Some(filter), &name, &mut aggr)?;
+        keep = keep.and(kept.nobody().or(kept.enough()));
     }
     let wide = Aggregate::try_new(a.input.clone(), a.group_expr.clone(), aggr)?;
     let kept = Filter::try_new(keep, Arc::new(LogicalPlan::Aggregate(wide)))?;
@@ -394,4 +396,69 @@ fn threshold(a: Aggregate) -> datafusion::error::Result<LogicalPlan> {
         columns,
         Arc::new(LogicalPlan::Filter(kept)),
     )?))
+}
+
+/// The columns that count the people of a group. A daily id is another one
+/// every day, so those are counted apart, with the days they are of.
+struct People {
+    /// Keys that stay the same from one day to the next.
+    lasting: Expr,
+    /// Keys of one day.
+    daily: Expr,
+    /// Days that have a key of one day.
+    days: Expr,
+}
+
+impl People {
+    /// Add to `aggr` the counts of the rows of `a` that `filter` keeps, in
+    /// columns named after `name`.
+    fn count(
+        a: &Aggregate,
+        filter: Option<&Expr>,
+        name: &str,
+        aggr: &mut Vec<Expr>,
+    ) -> datafusion::error::Result<Self> {
+        let mut add = |what: &str, column: &str, rows: Expr| {
+            let rows = match filter {
+                Some(f) => f.clone().and(rows),
+                None => rows,
+            };
+            let count = AggregateFunction::new_udf(
+                count_udaf(),
+                vec![col(column)],
+                true,
+                Some(Box::new(rows)),
+                vec![],
+                None,
+            );
+            let name = format!("{name}_{what}");
+            let count = normalize_col(Expr::AggregateFunction(count), &a.input)?;
+            aggr.push(count.alias(name.as_str()));
+            Ok::<Expr, DataFusionError>(col(name.as_str()))
+        };
+        let of_a_day = || col("user_key").like(lit(format!("{DAILY_KEY}%")));
+        let lasts = col("user_key").not_like(lit(format!("{DAILY_KEY}%")));
+        Ok(Self {
+            lasting: add("lasting", "user_key", lasts)?,
+            daily: add("daily", "user_key", of_a_day())?,
+            days: add("days", "date", of_a_day())?,
+        })
+    }
+
+    /// Nobody at all.
+    fn nobody(&self) -> Expr {
+        let none = |count: &Expr| count.clone().eq(lit(0_i64));
+        none(&self.lasting).and(none(&self.daily))
+    }
+
+    /// At least [`MIN_USERS`] people, when those with a daily id are as many
+    /// as on an average day: `lasting + daily / days`, without a division.
+    fn enough(&self) -> Expr {
+        let missing = lit(MIN_USERS) - self.lasting.clone();
+        let by_day = self.daily.clone().gt_eq(missing * self.days.clone());
+        self.lasting
+            .clone()
+            .gt_eq(lit(MIN_USERS))
+            .or(self.daily.clone().gt(lit(0_i64)).and(by_day))
+    }
 }

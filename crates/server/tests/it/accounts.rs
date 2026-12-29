@@ -42,6 +42,42 @@ async fn a_refused_change_of_a_user_stores_nothing() {
     assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
 }
 
+/// An admin unlinks the account at the provider, from the page or the API,
+/// and keeps the member.
+#[tokio::test]
+async fn a_member_is_unlinked_from_their_provider() {
+    let h = harness();
+    let meta = &h.state.meta;
+    let owner = login_cookie(&h).await;
+    let member = invite(
+        &h,
+        serde_json::json!({"email": email("ann"), "role": "viewer"}),
+    )
+    .await;
+    let ann = meta.user_by_email(&email("ann")).unwrap().unwrap();
+    let bound = || {
+        let user = meta.user(&ann.id).unwrap().unwrap();
+        user.oidc_sub.is_some() || user.oidc_iss.is_some()
+    };
+    let bind = |sub: &str| meta.bind_oidc_subject(&ann.id, "https://idp.example", sub);
+    assert!(bind("one").unwrap() && bound());
+    let page = format!("/users/{}/unlink", ann.id);
+    assert_ne!(
+        post_form(&h, &page, &member, "").await,
+        StatusCode::SEE_OTHER
+    );
+    assert!(bound(), "admins only");
+    let done = post_form(&h, &page, &owner, "").await;
+    assert_eq!((done, bound()), (StatusCode::SEE_OTHER, false));
+    assert_eq!(audited(&h, "user.unlink"), 1);
+    assert!(bind("two").unwrap() && bound());
+    let api = format!("/api/users/{}", ann.id);
+    for (body, after) in [("{}", true), (r#"{"unlink_sign_in":true}"#, false)] {
+        let (s, v) = api_as(&h, "PATCH", &api, "adm_test", body).await;
+        assert_eq!((s, bound()), (StatusCode::OK, after), "{v}");
+    }
+}
+
 #[tokio::test]
 async fn a_sign_in_link_made_for_a_member_is_audited() {
     let h = harness();

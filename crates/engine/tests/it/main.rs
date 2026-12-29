@@ -714,6 +714,9 @@ async fn an_error_stays_in_its_group_once_its_addresses_are_cut() {
     let messages = [
         "{\"u\":\"https://api.test/u?mail=x\"} two\nGET https://api.test/v?x=1&n=(a): 500",
         "at https://app.test/n?id=marie:9:121)",
+        "closed wss://app.test/live?id=marie, retry",
+        "at setup (webpack:///./src/App.vue?3f2e:12:5)",
+        "why? GET (/api/u?mail[]=marie&n=1): 404",
     ];
     for (n, before) in messages.iter().enumerate() {
         let after = openlens_event::address::without_queries(before);

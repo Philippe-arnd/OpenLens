@@ -119,6 +119,7 @@ pub mod status_page;
 pub mod subscriptions;
 mod team_growth;
 mod totp;
+mod traces;
 mod uptime;
 /// Uptime history: daily rows, and checks kept around incidents (#559).
 pub mod uptime_history;
@@ -796,6 +797,8 @@ impl Meta {
         // `BEGIN IMMEDIATE` waits for it like any single statement does.
         conn.set_transaction_behavior(TransactionBehavior::Immediate);
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
+        // A deleted row leaves nothing behind ([`mod@traces`]).
+        conn.pragma_update(None, "secure_delete", true)?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(maintenance::SCHEMA)?;
         migrate(&conn)?;

@@ -5,6 +5,26 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ## [Unreleased]
 
 <!-- 0.21 -->
+### Added
+- **Route labels from your own OpenTelemetry** (#1277, D-355): the attribute `openlens.label` on `http.server.request.duration` splits a route's numbers, as `express({ label })` does in the Node SDK, with the same rule for what a label may be. The Python, Go, Ruby and PHP SDKs send no route stats, so this is the way to a label there, where the instrumentation lets an app add an attribute (see `sdk/SERVER.md`).
+
+### Changed
+- **After a person is erased, the pages of a large app are fast again sooner** (#1277, D-349): the daily tables that the pages read are made again first, for all the days of that person, and those that only SQL queries read come after them.
+- **The *Flags* tab of a feature reads the users of that feature alone** (#1277), no longer the health of the whole map. When they cannot be counted, the flags still show, and the tab says that their share is missing.
+- **A board reads the same days once** (#1277): the people of the month, the known users and the visitors come from one read, and so do the new accounts and those from before. The revenue looks for a payment first, and counts the active people, from the daily tables, only when there is one. No number changes.
+- **The live numbers of a large app are less old** (#1277, D-360): a board no longer rests longer because it also counted the numbers kept for the next ones.
+- **The weekly test of a small server says how long the disk made it wait** (#1277): the time the server waited, the slow writes it logged, and how long the machine takes to sync one small write.
+- **Addresses are kept down to their host and their path** (D-365). In a recording, an address keeps after `#` only one short word, such as the name of an icon, or the time of a video. In an error, this now covers any address with a scheme (`wss://`, `webpack://`) and a path that goes on with a named value (`/users?mail=…`). Errors stored before stay in the same group as the new ones. A ticket made on an error whose message holds such an address may have to be made again.
+- The email about a failed backup goes to the admins of every project, who can see the backups page. An admin limited to some projects no longer gets it.
+- A flush with a lot of text for one day writes it in several files of 256 MiB of text at most, which compaction then puts together.
+- An HTTP/2 connection with no request in progress for 10 seconds is asked to end, as an HTTP/1 one already is. A client opens another one by itself.
+- An SQL query is refused when it reads more than 300 tables once each `WITH` part is counted as many times as it is read, when a column is made of more than 100,000 others from one inner query to the next, or when more than 10 calls such as `CAST`, `FLOOR` or `EXTRACT` are in one another. The answer says which (D-366).
+- **An admin can unlink a member from single sign-on** without removing them: *Unlink single sign-on* on the member's page, or `PATCH /api/users/{id}` with `unlink_sign_in: true`. Their sessions end, and the next single sign-on with their email links the account it comes from.
+- Erasing a person also takes their id out of the accounts and the rules of the flags, and a flag that was only for them stays for nobody when it is switched on again (D-367).
+- What is deleted from `meta.db` is overwritten, and an erasure empties its log (D-368).
+- In the cookieless mode, a visitor has one id from the first second of a UTC day.
+- The limit of 5 people in Ask counts the people with a daily id as many as on an average day of the group (D-369). A group with few of them a day is left out: ask about a shorter time or a wider group.
+
 ### Fixed
 - **The adoption ladder of an app that measures people anonymously** (#1277, D-340) follows the people measured in detail over 30 days. It compared features within one day, so a step done once, such as a setup, looked skipped. The `requires` finding of map health does the same, and both say so.
 - **Who a follow-up question asks** (#1277): someone who finished a feature in a session, then used it again the same day outside any session, counts as having left it unfinished on the days that are over too.
@@ -15,8 +35,6 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The visitors of the *Lifecycle* block, in an app that measures people anonymously** (#1277, D-341), are those of an average day, as the note of the board says. They were the sum of the days, so the number falls once.
 - **The anonymous visitors of the board, in an app that measures people anonymously** (#1277), are rounded once. The number was one rounded average less another, so it could be one visitor away.
 - ***Uses (7 d)* on the *Features* page** (#1277) counts the last 7 times 24 hours, as the board does. It took the whole of the first day too, so up to 8 days. The users beside it and the hits of each success event follow the same days.
-
-### Fixed
 - **The number of stored events no longer drops for a moment while files are merged** (#1277): the board counts again when a file it was about to read has just been merged with others.
 - **Events that came late still reach the daily numbers after a backup is put back** (#1277, D-345): each daily table now says when it was computed, where OpenLens looked at the dates of the files, which a restore renews. Tables made by an older version are read as before until they are made again.
 - **Erasing a person no longer loses the counts of a day that has just passed 400 days** (#1277, D-346), nor those of a day whose events are on S3 but for one that came late. The day keeps its daily numbers, without the rows of that person.
@@ -24,13 +42,6 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Deleting a project no longer deletes the files of another server in a bucket that is set later** (#1277, D-347). What is left to delete on S3 now names the destination that has the files. When that destination is not set any more, nothing is deleted and the log says where the files are.
 - **No day of events leaves the disk for a bucket that archives it** (#1277, D-348). With the cold tier on, a lifecycle rule that moves the events to Glacier or Deep Archive in under 400 days now stops the tier, and the Storage page says why: an archived day could be neither erased, exported nor brought back. A rule for another folder, such as `backups/`, does not.
 - **The export of a person no longer fails when S3 does not answer and every day is on the disk** (#1277): with the cold tier off, no day marked as moved and no gap in the days, it goes on from the disk, and its `note` says that S3 was not read. In any other case it is still refused.
-
-### Changed
-- **After a person is erased, the pages of a large app are fast again sooner** (#1277, D-349): the daily tables that the pages read are made again first, for all the days of that person, and those that only SQL queries read come after them.
-
-<!-- 0.21 end -->
-
-### Fixed
 - **The export of a person has the feature flags of each event** (#1277). They are stored with the event and were left out.
 - **A flag rule whose value holds a comma stays the same when the flag is edited** (#1277, D-350). Saving the flag's page turned `Acme, Inc` into two values. Such values are now written as a list after a colon: `account in: ["Acme, Inc"]`, in the page, in `--rule` and in `set_flag`. Rules written before keep their meaning.
 - **Two people who change the same flag no longer undo each other's change** (#1277, D-351). Each flag has a `mark`, and a change sends it back as `seen`: when the flag changed since, nothing is saved, and the dashboard, the API, `openlens-cli flags set --seen` and the agent tools say so. A caller that sends no `seen` works as before.
@@ -42,20 +53,12 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Availability targets that cannot be read no longer drop an alert** (#1277). The upgrade from the alerts of before the rules (D-204) keeps the draft of the error budget, and the proposed rules hold it too and say that nothing watches the targets now.
 - **Approving a next action no longer says "Can't approve it" when it was approved** (#1277). When the product memory or the expected result cannot be kept, the page says that the decision is saved and what was not kept. Asking for more and dismissing do the same.
 - **A goal is refused when the limit of its guardrail is not a number** (#1277). `1,5` was taken for no limit, so the goal watched the suggested one without a word. An empty limit is still the suggested one.
-### Changed
-- **The *Flags* tab of a feature reads the users of that feature alone** (#1277), no longer the health of the whole map. When they cannot be counted, the flags still show, and the tab says that their share is missing.
-- **A board reads the same days once** (#1277): the people of the month, the known users and the visitors come from one read, and so do the new accounts and those from before. The revenue looks for a payment first, and counts the active people, from the daily tables, only when there is one. No number changes.
-- **The live numbers of a large app are less old** (#1277, D-360): a board no longer rests longer because it also counted the numbers kept for the next ones.
-- **The weekly test of a small server says how long the disk made it wait** (#1277): the time the server waited, the slow writes it logged, and how long the machine takes to sync one small write.
-### Added
-- **Route labels from your own OpenTelemetry** (#1277, D-355): the attribute `openlens.label` on `http.server.request.duration` splits a route's numbers, as `express({ label })` does in the Node SDK, with the same rule for what a label may be. The Python, Go, Ruby and PHP SDKs send no route stats, so this is the way to a label there, where the instrumentation lets an app add an attribute (see `sdk/SERVER.md`).
-
-### Fixed
 - **Source maps of dynamic routes** (#1277): a bundle whose file name has brackets, parentheses or a `$`, such as `[id]-3f9a.js`, is taken, and its errors show the original file and line, also when the stack writes the name as `%5Bid%5D-3f9a.js`.
 - **`openlens-cli flows --from`** (#1277) sends the feature as it was typed. It dropped `&`, `#` and spaces, so it asked for another feature.
 - **`openlens-cli import --format csv`** (#1277) reads a file that starts with a byte order mark and quotes its first header. Every row was refused when that column was one of the event, the user or the time. When it was another one, its property had quotes in its name: such a file, imported again, counts its events again under the right name.
 - **Python SDK** (#1277): an app's own subclass of `ProxyHandler`, in the opener that it installed, is used as it is. The SDK put the plain one in its place, without what the app had added.
 - **Browser SDK** (#1277): with two tabs in the detailed mode, a logout in one just before it turns anonymous is a logout in the other too. The other tab still counted as somebody signed in, and going back to the detailed mode there found the person again.
+<!-- 0.21 end -->
 
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.

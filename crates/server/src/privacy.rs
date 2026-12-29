@@ -148,11 +148,16 @@ pub(crate) fn forget_blocking(
     flushed?;
     conversations?;
     set_aside.map_err(|e| e.to_string())?;
+    match state.meta.empty_log() {
+        Ok(true) => {}
+        Ok(false) => tracing::warn!(project, "the log of meta.db is in use: not emptied"),
+        Err(err) => tracing::warn!(project, %err, "the log of meta.db was not emptied"),
+    }
     Ok((ids.len(), events, replays))
 }
 
-/// Take `ids`, those of people who are erased, out of the lists of users of
-/// the project's flags. The audit log says which flags lost someone and that
+/// Take `ids`, those of people who are erased, out of the lists of users and
+/// of accounts of the project's flags, and out of their rules. The audit log says which flags lost someone and that
 /// `by` did it, never whom. Blocking.
 pub(crate) fn leave_flags(
     state: &AppState,

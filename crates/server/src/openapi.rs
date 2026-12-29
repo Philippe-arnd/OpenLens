@@ -67,7 +67,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/sql",
         "read",
-        "Run read-only SQL on `events`. At most 10,000 rows: `truncated` is true when the query has more. A query of over 200 operators in a row, 100 tables or 100 `UNION`s is refused: write `x IN ('a', 'b')`, not a long chain of `OR`.",
+        "Run read-only SQL on `events`. At most 10,000 rows: `truncated` is true when the query has more. A query of over 200 operators in a row, 100 tables or 100 `UNION`s is refused, and so is one that reads over 300 tables once each `WITH` part counts each time it is read: write `x IN ('a', 'b')`, not a long chain of `OR`.",
     ),
     (
         "GET",
@@ -940,7 +940,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "PATCH",
         "/api/users/{id}",
         "admin",
-        "Change a user's name, email, role, projects, zone or sign-in, all or nothing.",
+        "Change a user's name, email, role, projects, zone or sign-in, all or nothing. `unlink_sign_in: true` forgets the account at the sign-in provider that is linked to them and ends their sessions: the next sign-in with their email links the one it comes from.",
     ),
     ("DELETE", "/api/users/{id}", "admin", "Remove a user."),
     ("GET", "/api/openapi.json", "none", "This document."),

@@ -307,7 +307,7 @@ pub(crate) struct ConfirmForm {
     confirm: String,
 }
 
-/// `POST /users/{id}/{link|revoke|disable|enable|delete}`.
+/// `POST /users/{id}/{link|revoke|disable|enable|unlink|delete}`.
 pub(crate) async fn action(
     _: crate::access::Admin,
     State(state): State<AppState>,
@@ -385,7 +385,7 @@ pub(crate) async fn action(
                 _ => oops("Try again."),
             }
         }
-        "revoke" | "disable" | "enable" | "delete" => {
+        "revoke" | "disable" | "enable" | "unlink" | "delete" => {
             if action == "delete" && f.confirm.trim().to_lowercase() != u.email {
                 return oops("Type the user's email exactly to remove them.");
             }
@@ -398,6 +398,7 @@ pub(crate) async fn action(
                 "revoke" => meta.revoke_links(&id).map(|_| true),
                 "disable" => meta.set_user_disabled(&id, true),
                 "enable" => meta.set_user_disabled(&id, false),
+                "unlink" => meta.unlink_oidc(&id, chrono::Utc::now().timestamp()),
                 _ => meta.delete_user(&id),
             })
             .await;

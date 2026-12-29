@@ -581,10 +581,13 @@ struct UserPatch {
     all_projects: bool,
     disabled: Option<bool>,
     timezone: Option<String>,
+    /// Forget the account at the sign-in provider that is linked to them.
+    #[serde(default)]
+    unlink_sign_in: bool,
 }
 
 /// `PATCH /api/users/{id}` with any of `{name, email, role, projects,
-/// all_projects, disabled, timezone}`, all or nothing. 409 when it would
+/// all_projects, disabled, timezone, unlink_sign_in}`, all or nothing. 409 when it would
 /// leave no admin.
 async fn update_user(
     State(state): State<AppState>,
@@ -621,6 +624,7 @@ async fn update_user(
                 projects: projects.as_deref(),
                 disabled: b.disabled,
                 timezone: b.timezone.as_deref(),
+                unlink_at: b.unlink_sign_in.then(|| chrono::Utc::now().timestamp()),
             },
         )
     })

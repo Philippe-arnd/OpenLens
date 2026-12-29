@@ -10,8 +10,10 @@ use std::borrow::Cow;
 /// Digits of a line or a column, at most: more is no position.
 const MAX_DIGITS: usize = 7;
 
-/// `text` with its `http` and `https` addresses cut at their first `?` or
-/// `#`; borrowed when there is nothing to cut.
+/// `text` with its addresses cut at their first `?` or `#`: those with a
+/// scheme (`https://`, `wss://`, `webpack://`), and those without one that
+/// have a path and go on with a named value (`/users?mail=…`). Borrowed when
+/// there is nothing to cut.
 ///
 /// `openlens_engine` groups errors stored before this rule by the same one
 /// (`errors::FINGERPRINT`): change both together.
@@ -21,22 +23,19 @@ pub fn without_queries(text: &str) -> Cow<'_, str> {
     let mut out = String::new();
     let mut kept = 0;
     let mut i = 0;
-    while let Some(start) = next_address(b, i) {
-        let end = b[start..]
+    while i < b.len() {
+        let end = b[i..]
             .iter()
             .position(|&c| ends_address(c))
-            .map_or(b.len(), |n| start + n);
-        if let Some(cut) = b[start..end]
-            .iter()
-            .position(|c| matches!(c, b'?' | b'#'))
-            .map(|n| start + n)
-            // Every bound is next to an ASCII byte, so `get` always succeeds.
+            .map_or(b.len(), |n| i + n);
+        // Every bound is next to an ASCII byte, so `get` always succeeds.
+        if let Some(cut) = query(b, i, end)
             && let Some(before) = text.get(kept..cut)
         {
             out.push_str(before);
             kept = tail(b, cut + 1, end);
         }
-        i = end;
+        i = end + 1;
     }
     if kept == 0 {
         return Cow::Borrowed(text);
@@ -45,22 +44,53 @@ pub fn without_queries(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// Where the next address goes on after its `://`, from `from`.
-fn next_address(b: &[u8], from: usize) -> Option<usize> {
-    let mut i = from;
-    while let Some(colon) = b[i..].iter().position(|&c| c == b':').map(|n| i + n) {
-        let scheme = |s: &[u8]| {
-            colon
-                .checked_sub(s.len())
-                .and_then(|at| b.get(at..colon))
-                .is_some_and(|w| w.eq_ignore_ascii_case(s))
-        };
-        if b[colon..].starts_with(b"://") && (scheme(b"http") || scheme(b"https")) {
-            return Some(colon + 3);
+/// The `?` or `#` that ends the page of the address in `b[from..end]`.
+fn query(b: &[u8], mut from: usize, end: usize) -> Option<usize> {
+    loop {
+        let at = b[from..end]
+            .iter()
+            .position(|c| matches!(c, b'?' | b'#'))
+            .map(|n| from + n)?;
+        let page = &b[from..at];
+        if has_scheme(page) || (page.contains(&b'/') && names_a_value(&b[at + 1..end])) {
+            return Some(at);
         }
-        i = colon + 1;
+        from = at + 1;
     }
-    None
+}
+
+/// Whether `page` holds a scheme and its `://`.
+fn has_scheme(page: &[u8]) -> bool {
+    let mut letter = false;
+    page.iter().enumerate().any(|(i, c)| {
+        if *c == b':' && letter && page[i..].starts_with(b"://") {
+            return true;
+        }
+        let scheme = c.is_ascii_alphanumeric() || matches!(c, b'+' | b'.' | b'-');
+        letter = scheme && (letter || c.is_ascii_alphabetic());
+        false
+    })
+}
+
+/// Whether `query` starts with `name=value`: after a path without a scheme,
+/// anything else may be a sentence or code.
+fn names_a_value(query: &[u8]) -> bool {
+    let name = query
+        .iter()
+        .take_while(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'%' | b'[' | b']' | b'-')
+        })
+        .count();
+    name > 0
+        && query.get(name) == Some(&b'=')
+        && query
+            .get(name + 1)
+            .is_some_and(|c| !matches!(c, b'=' | b'\\') && !closes(*c))
+}
+
+/// What may close the sentence or the code around an address.
+fn closes(c: u8) -> bool {
+    matches!(c, b')' | b']' | b'}' | b',' | b'.' | b';' | b':')
 }
 
 /// What no address holds: a browser writes these as `%20`, `%22`…
@@ -75,7 +105,7 @@ fn tail(b: &[u8], from: usize, end: usize) -> usize {
     let closing = b[from..end]
         .iter()
         .rev()
-        .take_while(|c| matches!(c, b')' | b']' | b'}' | b',' | b'.' | b';' | b':' | b'\\'))
+        .take_while(|c| closes(**c) || **c == b'\\')
         .count();
     let at = end - closing;
     number(b, from, at)

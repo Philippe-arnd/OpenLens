@@ -47,17 +47,35 @@ pub(crate) fn random_hex(n: usize) -> String {
     hex::encode(b)
 }
 
-/// Today's salt, made when the day changes (the old one is overwritten).
+/// The salt in `stored`, when it serves on the day `today`: made that day, or
+/// the day after by a request that came at the same time as this one, just
+/// after midnight.
+fn serving(stored: Option<&str>, today: &str) -> Option<String> {
+    let (day, salt) = stored?.split_once(':')?;
+    let next = || {
+        let today: chrono::NaiveDate = today.parse().ok()?;
+        Some(today.succ_opt()?.to_string())
+    };
+    (day == today || next().as_deref() == Some(day)).then(|| salt.to_owned())
+}
+
+/// Today's salt, made once when the day changes (the old one is overwritten).
 pub(crate) fn salt(meta: &Meta, today: &str) -> String {
-    if let Ok(Some(v)) = meta.setting("cookieless_salt")
-        && let Some((day, s)) = v.split_once(':')
-        && day == today
-    {
-        return s.to_owned();
+    const KEY: &str = "cookieless_salt";
+    let stored = meta.setting(KEY).ok().flatten();
+    if let Some(salt) = serving(stored.as_deref(), today) {
+        return salt;
     }
-    let s = random_hex(16);
-    let _ = meta.set_setting("cookieless_salt", &format!("{today}:{s}"));
-    s
+    let mut made = false;
+    let stored = meta.change_setting(KEY, |stored| {
+        made = serving(stored, today).is_none();
+        made.then(|| format!("{today}:{}", random_hex(16)))
+    });
+    if made && let Err(err) = meta.empty_log() {
+        tracing::warn!(%err, "the log of meta.db was not emptied");
+    }
+    let stored = stored.ok().flatten();
+    serving(stored.as_deref(), today).unwrap_or_else(|| random_hex(16))
 }
 
 /// The visitor id for this request today.
@@ -487,7 +505,16 @@ mod tests {
         let m = openlens_meta::Meta::in_memory().unwrap();
         let s1 = super::salt(&m, "2026-11-23");
         assert_eq!(s1, super::salt(&m, "2026-11-23"));
+        // Requests that find a new day at the same time share its salt, and one
+        // that came just before midnight does not bring its day back.
+        let at_once: Vec<String> = std::thread::scope(|s| {
+            let one = || super::salt(&m, "2026-11-24");
+            let all: Vec<_> = (0..8).map(|_| s.spawn(one)).collect();
+            all.into_iter().map(|t| t.join().unwrap()).collect()
+        });
         let s2 = super::salt(&m, "2026-11-24");
+        assert!(at_once.iter().all(|s| *s == s2), "{at_once:?} {s2}");
+        assert_eq!(super::salt(&m, "2026-11-23"), s2);
         assert_ne!(s1, s2);
         assert!(
             !m.setting("cookieless_salt")
@@ -497,5 +524,7 @@ mod tests {
                 .contains(&s1),
             "yesterday's salt is gone"
         );
+        // A clock that was wrong and is set back starts again.
+        assert_ne!(super::salt(&m, "2026-11-01"), s2);
     }
 }

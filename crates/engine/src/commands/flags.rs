@@ -99,26 +99,32 @@ pub fn save(meta: &Meta, project: &str, f: &Flag, seen: Option<&str>) -> Result<
     change(meta, project, &f.key, seen, |_| Ok(f.clone())).map(drop)
 }
 
-/// A flag whose list of users lost someone who is erased.
+/// What stands for a person who is erased where an empty list would be
+/// everyone: nobody has it as an id.
+pub const ERASED: &str = "(erased)";
+
+/// A flag that lost someone who is erased.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shortened {
     /// The flag's key.
     pub key: String,
-    /// Nobody is left in the list. The flag is off: an empty list is
-    /// everyone.
+    /// Nobody is left in the list of users. The flag is off, and
+    /// [`ERASED`] is in the list: when it is on again, it is still for nobody.
     pub emptied: bool,
 }
 
-/// Take `ids`, those of people who are erased, out of the list of users of
-/// every flag of the project. Returns the flags that lost someone.
+/// Take `ids`, those of people who are erased, out of the lists of users and
+/// of accounts of every flag of the project, and out of their rules.
+/// Returns the flags that lost someone.
 ///
 /// # Errors
 /// [`Error::Storage`] when the flags cannot be read or written: none is
 /// changed then.
 pub fn forget(meta: &Meta, project: &str, ids: &HashSet<String>) -> Result<Vec<Shortened>, Error> {
     let mut lost = Vec::new();
+    let any_case: HashSet<String> = ids.iter().map(|id| id.to_ascii_lowercase()).collect();
     meta.edit_flags(project, |key, json| {
-        let (json, emptied) = without(json, ids)?;
+        let (json, emptied) = without(json, ids, &any_case)?;
         lost.push(Shortened {
             key: key.to_owned(),
             emptied,
@@ -129,23 +135,67 @@ pub fn forget(meta: &Meta, project: &str, ids: &HashSet<String>) -> Result<Vec<S
     Ok(lost)
 }
 
-/// The flag `json` without `ids` in its list of users, and whether nobody is
-/// left in it; `None` when it has none of them. Read as plain JSON: a flag
-/// this version cannot read loses them too, and no field is lost.
-fn without(json: &str, ids: &HashSet<String>) -> Option<(String, bool)> {
+/// The flag `json` without `ids`, and whether nobody is left in its list of
+/// users; `None` when it has none of them. Read as plain JSON: a flag this
+/// version cannot read loses them too, and no field is lost.
+///
+/// It is on for nobody more than before. An account in the list only adds
+/// people, so it goes. A value of a rule becomes [`ERASED`]: without it, a rule
+/// with no value left would have to go, and the flag would reach the others.
+fn without(
+    json: &str,
+    ids: &HashSet<String>,
+    any_case: &HashSet<String>,
+) -> Option<(String, bool)> {
     let mut flag: Value = serde_json::from_str(json).ok()?;
     let fields = flag.as_object_mut()?;
-    let users = fields.get_mut("users")?.as_array_mut()?;
-    let before = users.len();
-    users.retain(|u| !u.as_str().is_some_and(|u| ids.contains(u.trim())));
-    if users.len() == before {
+    let is_theirs = |v: &Value| v.as_str().is_some_and(|v| ids.contains(v.trim()));
+    let mut lose = |list: &str| -> Option<bool> {
+        let list = fields.get_mut(list)?.as_array_mut()?;
+        let before = list.len();
+        list.retain(|v| !is_theirs(v));
+        (list.len() < before).then_some(list.is_empty())
+    };
+    let (users, accounts) = (lose("users"), lose("accounts"));
+    let rules = fields.get_mut("rules").and_then(Value::as_array_mut);
+    let mut in_rules = false;
+    for rule in rules.into_iter().flatten() {
+        in_rules |= leave_rule(rule, any_case);
+    }
+    if users.is_none() && accounts.is_none() && !in_rules {
         return None;
     }
-    let emptied = users.is_empty();
+    let emptied = users == Some(true);
     if emptied {
         fields.insert("enabled".to_owned(), Value::Bool(false));
+        fields.insert("users".to_owned(), serde_json::json!([ERASED]));
     }
     Some((flag.to_string(), emptied))
+}
+
+/// Put [`ERASED`] for `ids`, in lowercase, in the values of `rule`: whether one
+/// was there. A rule compares without regard to case, and so does
+/// this. The properties below never hold a person's id.
+fn leave_rule(rule: &mut Value, ids: &HashSet<String>) -> bool {
+    let property = rule.get("property").and_then(Value::as_str);
+    if matches!(property, Some("role" | "plan" | "country")) {
+        return false;
+    }
+    let Some(values) = rule.get_mut("values").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let is_theirs = |v: &Value| {
+        let value = v.as_str().map(|v| v.trim().to_ascii_lowercase());
+        value.is_some_and(|v| ids.contains(&v))
+    };
+    let before = values.len();
+    values.retain(|v| !is_theirs(v));
+    if values.len() == before {
+        return false;
+    }
+    values.retain(|v| v.as_str() != Some(ERASED));
+    values.push(ERASED.into());
+    true
 }
 
 /// The input of `flags.list`.

@@ -286,12 +286,12 @@ mod tests {
 
     use super::*;
 
-    /// A segment of 400 events, one every two seconds from `from`, whose
-    /// properties have `width` bytes.
-    fn segment(dir: &Path, from: u32, width: usize) -> PathBuf {
+    /// 400 events, one every two seconds from `from`, whose properties have
+    /// `width` bytes.
+    fn events(from: u32, width: usize) -> Vec<Event> {
         let day = NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
         let start = day.and_hms_opt(9, 0, 0).unwrap().and_utc();
-        let events: Vec<Event> = (0..400)
+        (0..400)
             .map(|i| {
                 let at = start + chrono::Duration::seconds(i64::from(from + 2 * i));
                 Event {
@@ -314,11 +314,36 @@ mod tests {
                     properties: format!("{{\"text\":\"{}\"}}", "x".repeat(width)),
                 }
             })
-            .collect();
+            .collect()
+    }
+
+    /// A segment of these events.
+    fn segment(dir: &Path, from: u32, width: usize) -> PathBuf {
+        let events = events(from, width);
         let all: Vec<&Event> = events.iter().collect();
         let file = dir.join(format!("{from}.parquet"));
         write_tmp(&file, &sorted(&crate::to_batch(&all).unwrap()).unwrap()).unwrap();
         file
+    }
+
+    /// The events of a day go in segments of a bounded size, in order, and
+    /// one that is longer than that still has its place.
+    #[test]
+    fn a_flush_makes_segments_of_a_bounded_size() {
+        let mut events = events(0, 1_000);
+        events[7].properties = "x".repeat(50_000);
+        let all: Vec<&Event> = events.iter().collect();
+        let parts = crate::parts(&all, 20_000);
+        assert_eq!(parts.concat(), all);
+        for part in &parts {
+            let size: usize = part.iter().map(|e| e.properties.len()).sum();
+            assert!(
+                !part.is_empty() && (size <= 20_000 || part.len() == 1),
+                "{size}"
+            );
+        }
+        assert_eq!(crate::parts(&all, usize::MAX).len(), 1);
+        assert!(crate::parts(&[], 1).is_empty());
     }
 
     /// Wide rows are written a few at a time, and none is lost or moved.

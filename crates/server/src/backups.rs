@@ -1,8 +1,8 @@
 //! Scheduled backups from the dashboard (#218): daily or weekly at an
 //! hour (UTC), into a local folder, optionally also to the S3 destination
 //! as a `.tar.gz`, keeping the newest N in both. History, *Back up now*,
-//! download of the latest copy, and an email to admins on failure (when
-//! SMTP is set). `openlens backup` and the Kubernetes CronJob still work.
+//! download of the latest copy, and an email to the admins of every project
+//! on failure (when SMTP is set). `openlens backup` and the Kubernetes CronJob still work.
 //!
 //! A scheduled backup that fails, or whose hour the server was down, is
 //! tried again every hour until it is done or the next one is due; when
@@ -496,8 +496,18 @@ fn tar_header(prefix: &str, base: &str, size: u64, kind: u8, at: i64) -> [u8; 51
     h
 }
 
+/// The emails of the admins of every project: a backup holds them all, and
+/// the page that shows it is theirs.
+fn admins(users: Vec<openlens_meta::User>) -> Vec<String> {
+    users
+        .into_iter()
+        .filter(|u| u.role == "admin" && !u.disabled && u.projects.is_none())
+        .map(|u| u.email)
+        .collect()
+}
+
 /// Called every minute by the background loop: run a due scheduled backup
-/// in the background, and email admins when it fails.
+/// in the background, and email these admins when it fails.
 pub(crate) async fn tick(state: &AppState) {
     tick_at(state, Utc::now()).await;
 }
@@ -550,14 +560,7 @@ async fn tick_at(state: &AppState, now: DateTime<Utc>) {
         return;
     }
     if let Some((url, from)) = crate::digest::login_mail() {
-        let admins: Vec<String> = state
-            .meta
-            .users()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|u| u.role == "admin" && !u.disabled)
-            .map(|u| u.email)
-            .collect();
+        let admins = admins(state.meta.users().unwrap_or_default());
         if !admins.is_empty() {
             let body = format!(
                 "The scheduled OpenLens backup failed at {}:\n\n{}\n\nIt is tried again every hour. See Settings → Storage and backups.",
@@ -576,6 +579,21 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn a_failed_backup_is_told_to_the_admins_of_every_project() {
+        let meta = openlens_meta::Meta::in_memory().unwrap();
+        let email = |who: &str| format!("{who}{}example.com", '\u{40}');
+        let shop = ["shop".to_owned()];
+        for (who, role, only) in [
+            ("all", "admin", None),
+            ("shop", "admin", Some(&shop[..])),
+            ("viewer", "viewer", None),
+        ] {
+            meta.upsert_user(&email(who), role, only).unwrap();
+        }
+        assert_eq!(admins(meta.users().unwrap()), [email("all")]);
+    }
 
     #[test]
     fn a_plan_is_due_once_at_its_hour() {

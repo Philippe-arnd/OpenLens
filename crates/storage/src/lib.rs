@@ -431,8 +431,53 @@ fn partition_dir(root: &Path, key: &PartitionKey) -> Result<PathBuf> {
 /// The current day is compacted once it holds more segments than this.
 pub const TODAY_MAX_SEGMENTS: usize = 24;
 
-/// Group events by partition and write one segment per partition. A day that
-/// cannot be written keeps no other one from it (D-293). Returns those that
+/// The most text in one segment, in bytes: an Arrow text column holds 2 GiB
+/// at most, and a segment is built in memory.
+const SEGMENT_TEXT: usize = 256 * 1024 * 1024;
+
+/// The bytes of the texts of an event.
+fn text_len(ev: &Event) -> usize {
+    let some = |t: &Option<String>| t.as_ref().map_or(0, String::len);
+    let all = [&ev.uuid, &ev.event, &ev.distinct_id, &ev.environment];
+    let optional = [
+        &ev.session_id,
+        &ev.url,
+        &ev.path,
+        &ev.feature,
+        &ev.role,
+        &ev.account,
+        &ev.plan,
+        &ev.release,
+        &ev.flags,
+    ];
+    ev.properties.len()
+        + all.iter().map(|t| t.len()).sum::<usize>()
+        + optional.into_iter().map(some).sum::<usize>()
+}
+
+/// `events` in parts of `max` bytes of text at most; an event longer than
+/// that has its own.
+fn parts<'a, 'e>(mut events: &'a [&'e Event], max: usize) -> Vec<&'a [&'e Event]> {
+    let mut parts = Vec::new();
+    while !events.is_empty() {
+        let mut size = 0_usize;
+        let fit = events
+            .iter()
+            .take_while(|ev| {
+                size = size.saturating_add(text_len(ev));
+                size <= max
+            })
+            .count();
+        let (part, rest) = events.split_at(fit.max(1));
+        parts.push(part);
+        events = rest;
+    }
+    parts
+}
+
+/// Group events by partition and write one segment per partition, or more
+/// above [`SEGMENT_TEXT`]. A day that cannot be written keeps no other one
+/// from it (D-293). Returns those that
 /// were not, and the first error.
 fn write_segments(root: &Path, events: &[Event]) -> (HashSet<PartitionKey>, Result<()>) {
     let mut groups: BTreeMap<PartitionKey, Vec<&Event>> = BTreeMap::new();
@@ -445,7 +490,20 @@ fn write_segments(root: &Path, events: &[Event]) -> (HashSet<PartitionKey>, Resu
     }
     let write = |key: &PartitionKey, evs: &[&Event]| -> Result<()> {
         // Sorted as compaction sorts, so compaction is a streaming merge (#418).
-        write_parquet(&partition_dir(root, key)?, &sorted(&to_batch(evs)?)?)?;
+        let dir = partition_dir(root, key)?;
+        let mut files: Vec<PathBuf> = Vec::new();
+        for part in parts(evs, SEGMENT_TEXT) {
+            match to_batch(part).and_then(|batch| write_parquet(&dir, &sorted(&batch)?)) {
+                Ok(file) => files.push(file),
+                Err(err) => {
+                    // All of its rows are written again: none may stay.
+                    for file in files {
+                        let _ = fs::remove_file(file);
+                    }
+                    return Err(err);
+                }
+            }
+        }
         Ok(())
     };
     let (mut blocked, mut why) = (HashSet::new(), None);
