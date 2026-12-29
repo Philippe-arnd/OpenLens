@@ -296,6 +296,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Weekly retention no longer passes 100%**: with a filter, a cohort left out the people who came under it after the week of their first visit, and still counted their returns.
 - **Delivery no longer blames the wrong deploy**: a rollback after a failed deploy restores that deploy, and the one before it, which users never left, is not a failure any more. From traffic, a release already there on the first day read is not a change of the period (D-275): two of them could look like a rollback.
 - **The flags compared are those in use**: the five seen last, then the most used. They were the first five by name, retired ones included.
+- **Watch one, on Churn, opens a session of the users the page counts**: those who cancelled and those who arrived long ago or lately are there too, and an error after the last visit no longer hides it.
 - **`/flags` answers 503 when the server cannot read the flags** (#1186), or the project, its surveys or its feature map. It answered an empty list, and browsers then dropped the flags they had stored.
 - **What could not be read is said, not shown as none** (#1186): the goals, tickets and flags in flight, the goals in the digest, the portfolio, Ask and the change brief, the settings page, and the approval requests across projects.
 - **A share link no longer says it expired when the server could not read it** (#1186), and a shared page with an unread part is not kept.

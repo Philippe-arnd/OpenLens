@@ -234,26 +234,32 @@ impl Scope {
         )
     }
 
-    /// Per last place, those who left (`c`) and those who stayed (`k`),
-    /// with the totals over every place.
-    fn places(&self) -> String {
-        let each = format!(
+    /// One row per user: when their last interaction was (`last_ts`), where
+    /// (`place`) and in which session (`sid`), with `cancelled` and `gone`.
+    fn last_seen(&self) -> String {
+        self.gone(&format!(
             "WITH l AS (SELECT distinct_id, max(timestamp) AS t FROM {src} \
                WHERE {w} AND {USER} AND {INTERACTION} GROUP BY distinct_id) \
-             SELECT e.distinct_id, substr(CAST(max(l.t) AS VARCHAR), 1, 10) AS ld, \
-                    max(coalesce(e.feature, e.path)) AS place \
-             FROM (SELECT distinct_id, timestamp, feature, path FROM {src} WHERE {w}) e \
+             SELECT e.distinct_id, max(l.t) AS last_ts, \
+                    substr(CAST(max(l.t) AS VARCHAR), 1, 10) AS ld, \
+                    coalesce(max(coalesce(e.feature, e.path)), '(none)') AS place, \
+                    max(e.session_id) AS sid \
+             FROM (SELECT distinct_id, timestamp, feature, path, session_id FROM {src} WHERE {w}) e \
              JOIN l ON e.distinct_id = l.distinct_id AND e.timestamp = l.t \
              GROUP BY e.distinct_id",
             src = self.src,
             w = self.w,
-        );
+        ))
+    }
+
+    /// Per last place, those who left (`c`) and those who stayed (`k`),
+    /// with the totals over every place.
+    fn places(&self) -> String {
         format!(
             "SELECT place, c, k, sum(c) OVER () AS all_c, sum(k) OVER () AS all_k FROM \
-             (SELECT coalesce(place, '(none)') AS place, sum(gone) AS c, sum(1 - gone) AS k \
-              FROM ({}) p GROUP BY 1) s \
+             (SELECT place, sum(gone) AS c, sum(1 - gone) AS k FROM ({}) p GROUP BY place) s \
              ORDER BY c DESC, place LIMIT {PLACES}",
-            self.gone(&each)
+            self.last_seen()
         )
     }
 }
@@ -261,6 +267,30 @@ impl Scope {
 /// `n` users who lived `life` days, for [`survival`].
 fn alike(life: i64, gone: bool, n: i64) -> impl Iterator<Item = (i64, bool)> {
     std::iter::repeat_n((life, gone), usize::try_from(n).unwrap_or(0))
+}
+
+/// The sessions in which the churned users of [`churn`] were last active at
+/// `place` (a feature or a page, as [`ChurnReport::last_place`] names it),
+/// newest first, with the time of their last interaction: what to watch to
+/// see why they left.
+pub async fn churned_sessions(
+    q: &QueryEngine,
+    project: &str,
+    map: Option<&FeatureMap>,
+    f: &Filters,
+    place: &str,
+) -> Result<Vec<(String, String)>> {
+    let mut params = f.params()?;
+    let place = crate::bind(&mut params, place)?;
+    let sql = format!(
+        "SELECT sid, CAST(last_ts AS VARCHAR) AS ts FROM ({}) p \
+         WHERE gone = 1 AND place = {place} AND sid IS NOT NULL \
+         ORDER BY last_ts DESC LIMIT 200",
+        Scope::of(map, f)?.last_seen()
+    );
+    let found = q.with_params(&params).sql(project, &sql).await?;
+    let session = |r: &Map<String, Value>| Some((text(r, "sid")?, text(r, "ts")?));
+    Ok(found.rows.iter().filter_map(session).collect())
 }
 
 /// The churn report of a project.
@@ -530,9 +560,9 @@ mod tests {
         )
         .map
         .unwrap();
+        let f = Filters::default();
         let read = async |max_rows: usize| {
             let (_dir, q) = engine(&all, max_rows);
-            let f = Filters::default();
             churn(&q, "p", Some(&map), &f, Quiet::default())
                 .await
                 .unwrap()
@@ -544,6 +574,12 @@ mod tests {
         assert_eq!(r.by_release.iter().map(|x| x.1).sum::<i64>(), 30);
         assert_eq!(r.last_place[0].0, "/bye");
         assert_eq!(r.last_place[0].1, 10);
+        // Each of them has a session to watch, an error right after or not.
+        let (_dir, q) = engine(&all, 20);
+        for (place, left, ..) in &r.last_place {
+            let of = churned_sessions(&q, "p", Some(&map), &f, place);
+            assert_eq!(of.await.unwrap().len() as i64, *left, "{place}");
+        }
         assert!(r.errors_at_end.0 > 0.9 && r.errors_at_end.1 == 0.0, "{r:?}");
         let share = &r.lift[0];
         assert_eq!((share.adopters, share.non_adopters), (20, 10));

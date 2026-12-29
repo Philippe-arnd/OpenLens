@@ -24,7 +24,7 @@ mod line;
 mod people;
 mod stay;
 pub(crate) use line::{Reads, line};
-pub use people::churn;
+pub use people::{churn, churned_sessions};
 pub use stay::{Stay, stay};
 
 /// Quiet users listed at most.

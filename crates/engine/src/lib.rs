@@ -192,7 +192,7 @@ pub use board_detail::{
 pub use board_kept::PeriodBlocks;
 pub use board_unread::{BoardBlock, UnreadBlock, UnreadReason};
 pub use board_window::{BoardWindow, Period, ReleaseMarker};
-pub use churn::{ChurnLine, ChurnReport, QuietUser, churn};
+pub use churn::{ChurnLine, ChurnReport, QuietUser, churn, churned_sessions};
 pub use digest::{
     Delta, Digest, DigestSection, MapChange, MapStatus, RELEASE_LINES, digest, digest_markdown,
     digests_markdown, mark_map_changes, older_findings, release_lines, release_week,
