@@ -6,6 +6,8 @@
 //! Only types: a value out of range, a name not in an `enum` or a missing
 //! argument is for the tool or the server to refuse. A `null` is an
 //! argument not given, and one the tool does not declare is left alone.
+//! No arguments at all may come as `null`, `""` or `[]`, which is how PHP
+//! writes an empty map.
 
 use serde_json::{Map, Number, Value};
 
@@ -16,6 +18,8 @@ use serde_json::{Map, Number, Value};
 pub(crate) fn read(schema: &Value, args: Value) -> Result<Value, String> {
     match args {
         Value::Null => Ok(Value::Object(Map::new())),
+        Value::Array(a) if a.is_empty() => Ok(Value::Object(Map::new())),
+        Value::String(s) if s.trim().is_empty() => Ok(Value::Object(Map::new())),
         Value::Object(_) => typed(schema, args, ""),
         other => Err(format!(
             "`arguments` must be an object, not {}",
@@ -208,7 +212,9 @@ mod tests {
         ] {
             assert_eq!(read(&schema(), args.clone()), Ok(args));
         }
-        assert_eq!(read(&schema(), Value::Null), Ok(json!({})));
+        for none in [Value::Null, json!([]), json!("")] {
+            assert_eq!(read(&schema(), none), Ok(json!({})));
+        }
         let bare = json!({"type": "object"});
         assert_eq!(read(&bare, json!({"a": 1})), Ok(json!({"a": 1})));
     }
