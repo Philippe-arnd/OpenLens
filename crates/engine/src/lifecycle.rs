@@ -394,6 +394,15 @@ pub(crate) async fn compute(
             amount = crate::revenue::AMOUNT,
         )
     };
+    // The people who signed up in the window (`fresh`), and in the same read
+    // the existing base (#1006, D-159): those who signed up before it and have
+    // an event in it, with the cohort's 7-day and churn rules. The latter only
+    // for a window that ends now, like retention.
+    let whom = if span.end == 0 {
+        "s.signup IS NOT NULL".to_owned()
+    } else {
+        format!("s.signup >= {start}{until}")
+    };
     let accounts_sql = format!(
         "WITH x AS (SELECT distinct_id, max(last_ts) AS last_ts, sum(successes) AS successes{in_rows} \
          FROM {rows} WHERE {FOLLOWED} GROUP BY distinct_id){keyed}, \
@@ -403,34 +412,21 @@ pub(crate) async fn compute(
                JOIN person_aliases a ON a.anon = r.distinct_id), \
          pay AS ({payers}), \
          inv AS (SELECT DISTINCT distinct_id FROM {src} WHERE {w} AND event = '{ACCEPTED}') \
-         SELECT {key} AS g, count(*) AS accounts, \
+         SELECT {key} AS g, s.signup >= {start} AS fresh, count(*) AS accounts, \
          sum(CASE WHEN inv.distinct_id IS NOT NULL THEN 1 ELSE 0 END) AS invited, \
          sum(CASE WHEN x.successes > 0 THEN 1 ELSE 0 END) AS activated, \
          sum(CASE WHEN pay.distinct_id IS NOT NULL THEN 1 ELSE 0 END) AS paid, \
          sum(CASE WHEN l.person IS NOT NULL THEN 1 ELSE 0 END) AS linked, \
          sum(CASE WHEN s.signup < {churn_cut} THEN 1 ELSE 0 END) AS judged, \
          sum(CASE WHEN s.signup < {churn_cut} AND x.last_ts >= {week} THEN 1 ELSE 0 END) AS retained, \
-         sum(CASE WHEN s.signup < {churn_cut} AND x.last_ts < {churn_cut} THEN 1 ELSE 0 END) AS churned \
+         sum(CASE WHEN s.signup < {churn_cut} AND x.last_ts < {churn_cut} THEN 1 ELSE 0 END) AS churned, \
+         sum(CASE WHEN x.last_ts >= {week} THEN 1 ELSE 0 END) AS week, \
+         sum(CASE WHEN x.last_ts < {churn_cut} THEN 1 ELSE 0 END) AS gone \
          FROM x JOIN s ON s.person = x.distinct_id{join_k} \
          LEFT JOIN pay ON pay.distinct_id = x.distinct_id LEFT JOIN l ON l.person = x.distinct_id \
          LEFT JOIN inv ON inv.distinct_id = x.distinct_id \
-         WHERE s.signup >= {start}{until} GROUP BY 1"
+         WHERE {whom} GROUP BY 1, 2"
     );
-    // The existing base (#1006, D-159): people who signed up before the
-    // window and have an event in it, with the cohort's 7-day and churn
-    // rules. Only for a window that ends now, like retention.
-    let existing_sql = (span.end == 0).then(|| {
-        format!(
-            "WITH x AS (SELECT distinct_id, max(last_ts) AS last_ts{in_rows} \
-             FROM {rows} WHERE {FOLLOWED} GROUP BY distinct_id){keyed}, \
-             s AS (SELECT person, COALESCE(signed_up, first_seen) AS signup FROM persons) \
-             SELECT {key} AS g, count(*) AS active, \
-             sum(CASE WHEN x.last_ts >= {week} THEN 1 ELSE 0 END) AS retained, \
-             sum(CASE WHEN x.last_ts < {churn_cut} THEN 1 ELSE 0 END) AS churned \
-             FROM x JOIN s ON s.person = x.distinct_id{join_k} \
-             WHERE s.signup < {start} GROUP BY 1"
-        )
-    });
     // Visitors never linked to a user (the `events` view gives a linked
     // anonymous id its user); the server's daily cookieless ids start
     // with `ck_` (#273).
@@ -458,23 +454,19 @@ pub(crate) async fn compute(
             None => Ok(0),
         }
     };
-    let existing = async {
-        match &existing_sql {
-            Some(sql) => Ok::<_, crate::EngineError>(Some(q.sql(project, sql).await?.rows)),
-            None => Ok(None),
-        }
-    };
-    let (accounts, visitors, paid_any, existing) = futures::join!(
-        q.sql(project, &accounts_sql),
-        q.sql(project, &visitors_sql),
-        paid_any,
-        existing,
-    );
+    let (accounts, visitors) =
+        futures::join!(q.sql(project, &accounts_sql), q.sql(project, &visitors_sql),);
     let mut groups: std::collections::BTreeMap<String, Counts> = Default::default();
     for row in &accounts?.rows {
         let c = groups
             .entry(text(row, "g").unwrap_or_default())
             .or_default();
+        if row.get("fresh") != Some(&serde_json::Value::Bool(true)) {
+            c.existing += int(row, "accounts");
+            c.existing_retained += int(row, "week");
+            c.existing_churned += int(row, "gone");
+            continue;
+        }
         c.accounts += int(row, "accounts");
         c.invited += int(row, "invited");
         c.activated += int(row, "activated");
@@ -491,25 +483,19 @@ pub(crate) async fn compute(
         c.visitors += int(row, "visitors");
         c.cookieless += int(row, "cookieless");
     }
-    for row in &existing?.unwrap_or_default() {
-        let c = groups
-            .entry(text(row, "g").unwrap_or_default())
-            .or_default();
-        c.existing += int(row, "active");
-        c.existing_retained += int(row, "retained");
-        c.existing_churned += int(row, "churned");
-    }
     let mut total = Counts::default();
     for c in groups.values() {
         total.add(c);
     }
+    // One payer among the new accounts is enough to know.
+    let paid = total.paid > 0 || paid_any.await? > 0;
     let present = Present {
         visitors: total.visitors + total.linked > 0,
         // Most never-linked visitors carry the server's daily ids.
         cookieless: total.cookieless * 2 > total.visitors,
         invited: total.invited > 0,
         activated: !r.success_list.is_empty(),
-        paid: paid_any? > 0,
+        paid,
         retention: span.end == 0,
     };
     // Say why the cohort is empty (#1006): the existing users are not in
