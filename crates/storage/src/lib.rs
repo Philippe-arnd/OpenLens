@@ -29,6 +29,7 @@ mod typed;
 mod unfinished;
 mod wal;
 pub use disk::{COST_DAYS, DiskUse, disk_use, tree_bytes};
+use pending::Logs;
 pub use pending::{Pending, Written};
 use recent::{Recent, event_key};
 pub use returned::take_back;
@@ -156,9 +157,12 @@ pub struct Writer {
     wal_path: PathBuf,
     wal_seq: u64,
     buffer: Vec<Event>,
+    /// How many events at the head of `buffer` a flush could not write
+    /// ([`Self::restore`]).
+    kept: usize,
+    /// The logs of these. `wal` has the others.
+    kept_logs: Logs,
     oldest: Option<Instant>,
-    /// WAL files of a [`Pending`] whose write failed: removed by the next one.
-    stale_wals: Vec<PathBuf>,
 }
 
 impl Writer {
@@ -168,8 +172,9 @@ impl Writer {
     pub fn open(root: impl Into<PathBuf>, policy: FlushPolicy) -> Result<(Self, usize)> {
         let root = root.into();
         let wal_dir = root.join("wal");
-        fs::create_dir_all(&wal_dir)?;
-        fs::create_dir_all(events_dir(&root))?;
+        fs::create_dir_all(&root)?;
+        create_dir(&wal_dir)?;
+        create_dir(&events_dir(&root))?;
         match unfinished::sweep(&root) {
             Ok(0) => {}
             Ok(files) => tracing::info!(files, "deleted what a crash left half written"),
@@ -181,17 +186,15 @@ impl Writer {
         let mut old_files = Vec::new();
         for entry in fs::read_dir(&wal_dir)? {
             let path = entry?.path();
-            let seq = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .and_then(|s| s.parse::<u64>().ok());
-            let Some(seq) = seq else { continue };
+            let Some(seq) = wal::number(&path) else {
+                continue;
+            };
             max_seq = max_seq.max(seq);
             recovered.extend(wal::read(&path)?);
             old_files.push(path);
         }
         // Two logs hold the same event when a crash came while one replaced
-        // the other ([`Self::renew`]).
+        // the other.
         let mut seen = HashSet::new();
         recovered.retain(|ev| seen.insert(event_key(ev)));
         let mut recent = Recent::default();
@@ -199,7 +202,17 @@ impl Writer {
             recent.insert(event_key(ev));
         }
         let count = recovered.len();
-        let (_, left, done) = write_segments(&root, recovered);
+        let mut pending = Pending {
+            root: root.clone(),
+            events: recovered,
+            kept: count,
+            kept_logs: Logs {
+                paths: old_files,
+                mixed: false,
+            },
+            logs: Logs::default(),
+        };
+        let (_, done) = pending.write();
         if count > 0 {
             tracing::info!(count, "recovered events from write-ahead log");
         }
@@ -214,21 +227,17 @@ impl Writer {
             wal_len: 0,
             wal_path,
             wal_seq,
-            buffer: left,
+            buffer: Vec::new(),
+            kept: 0,
+            kept_logs: Logs::default(),
             oldest: None,
-            stale_wals: Vec::new(),
         };
         if let Err(err) = done {
             // The server starts all the same, and takes events: the next
             // flushes try these again (D-293).
-            tracing::error!(events = writer.buffer.len(), %err, "recovered events not in Parquet");
-            writer.oldest = Some(Instant::now());
-            writer.renew()?;
+            tracing::error!(events = pending.events.len(), %err, "recovered events not in Parquet");
+            writer.restore(pending);
         }
-        for f in old_files {
-            wal::delete(&f)?;
-        }
-        sync_dir(&wal_dir)?;
         Ok((writer, count))
     }
 
@@ -289,25 +298,27 @@ impl Writer {
         Ok(())
     }
 
-    /// Go on with a new log that holds the buffered events and no other one,
-    /// on disk on return, and delete those before it (D-293).
+    /// Go on with a new log that holds what the one in use should, on disk on
+    /// return (D-293).
     fn renew(&mut self) -> Result<()> {
-        let dir = self.root.join("wal");
-        let (wal, path) = wal::start(&dir, self.wal_seq + 1)?;
+        let (wal, path) = wal::start(&self.root.join("wal"), self.wal_seq + 1)?;
         let mut out = BufWriter::new(&wal);
-        wal::write_lines(&mut out, &self.buffer)?;
+        wal::write_lines(&mut out, &self.buffer[self.kept..])?;
         out.flush()?;
         drop(out);
         wal.sync_data()?;
-        sync_dir(&dir)?;
         let len = wal.metadata()?.len();
         self.durable.move_to(&wal)?;
         self.wal_seq += 1;
         (self.wal, self.wal_len) = (wal, len);
-        self.stale_wals
-            .push(std::mem::replace(&mut self.wal_path, path));
-        // One that stays is deleted with the next flush.
-        self.stale_wals.retain(|old| wal::delete(old).is_err());
+        let old = std::mem::replace(&mut self.wal_path, path);
+        if wal::delete(&old).is_err() {
+            // The next flush does it.
+            self.kept_logs.add(Logs {
+                paths: vec![old],
+                mixed: true,
+            });
+        }
         Ok(())
     }
 
@@ -316,9 +327,10 @@ impl Writer {
         self.durable.clone()
     }
 
-    /// Whether the flush policy says it is time to flush.
+    /// Whether the flush policy says it is time to flush. The events that
+    /// wait for their day are not a reason to: there may be many of them.
     pub fn should_flush(&self) -> bool {
-        self.buffer.len() >= self.policy.max_events
+        self.buffer.len() - self.kept >= self.policy.max_events
             || self
                 .oldest
                 .is_some_and(|t| t.elapsed() >= self.policy.max_age)
@@ -353,19 +365,14 @@ impl Writer {
     /// with the events that are not in Parquet.
     pub fn restore(&mut self, pending: Pending) {
         let mut events = pending.events;
+        self.kept += events.len();
         events.append(&mut self.buffer);
         self.buffer = events;
         if !self.buffer.is_empty() {
             self.oldest.get_or_insert_with(Instant::now);
         }
-        self.stale_wals.extend(pending.old_wals);
-        // Its logs also hold the events that were written: after a crash,
-        // they would be stored a second time.
-        if pending.partly
-            && let Err(err) = self.renew()
-        {
-            tracing::warn!(%err, "the write-ahead log still holds events that are in Parquet");
-        }
+        self.kept_logs.add(pending.kept_logs);
+        self.kept_logs.add(pending.logs);
     }
 
     /// The first half of a flush, cheap enough to hold the writer's lock
@@ -386,15 +393,17 @@ impl Writer {
         let (wal, path) = wal::start(&self.root.join("wal"), self.wal_seq + 1)?;
         self.durable.move_to(&wal)?;
         self.wal_seq += 1;
-        let mut old_wals = std::mem::take(&mut self.stale_wals);
-        old_wals.push(std::mem::replace(&mut self.wal_path, path));
         (self.wal, self.wal_len) = (wal, 0);
         self.oldest = None;
         Ok(Some(Pending {
             root: self.root.clone(),
             events: std::mem::take(&mut self.buffer),
-            old_wals,
-            partly: false,
+            kept: std::mem::take(&mut self.kept),
+            kept_logs: std::mem::take(&mut self.kept_logs),
+            logs: Logs {
+                paths: vec![std::mem::replace(&mut self.wal_path, path)],
+                mixed: false,
+            },
         }))
     }
 }
@@ -416,11 +425,11 @@ fn partition_dir(root: &Path, key: &PartitionKey) -> Result<PathBuf> {
 pub const TODAY_MAX_SEGMENTS: usize = 24;
 
 /// Group events by partition and write one segment per partition. A day that
-/// cannot be written keeps no other one from it (D-293). Returns the events
-/// written, those that were not, and the first error.
-fn write_segments(root: &Path, events: Vec<Event>) -> (Vec<Event>, Vec<Event>, Result<()>) {
+/// cannot be written keeps no other one from it (D-293). Returns those that
+/// were not, and the first error.
+fn write_segments(root: &Path, events: &[Event]) -> (HashSet<PartitionKey>, Result<()>) {
     let mut groups: BTreeMap<PartitionKey, Vec<&Event>> = BTreeMap::new();
-    for ev in &events {
+    for ev in events {
         if !valid_project(&ev.project) {
             tracing::warn!("dropping event with invalid project id");
             continue;
@@ -432,23 +441,30 @@ fn write_segments(root: &Path, events: Vec<Event>) -> (Vec<Event>, Vec<Event>, R
         write_parquet(&partition_dir(root, key)?, &sorted(&to_batch(evs)?)?)?;
         Ok(())
     };
-    let (mut failed, mut why) = (HashSet::new(), None);
+    let (mut blocked, mut why) = (HashSet::new(), None);
     for (key, evs) in groups {
         if let Err(err) = write(&key, &evs) {
             if why.is_none() {
                 tracing::warn!(project = %key.0, day = %key.1, %err, "events not written to Parquet");
             }
             why = why.or(Some(err));
-            failed.insert(key);
+            blocked.insert(key);
         }
     }
-    let Some(why) = why else {
-        return (events, Vec::new(), Ok(()));
+    (blocked, why.map_or(Ok(()), Err))
+}
+
+/// Create `dir` and what lacks above it. Each new name is on disk on return:
+/// the log of the events in it goes right after.
+fn create_dir(dir: &Path) -> Result<()> {
+    let Some(parent) = dir.parent().filter(|_| !dir.is_dir()) else {
+        return Ok(());
     };
-    let (left, written) = events
-        .into_iter()
-        .partition(|ev| failed.contains(&partition_of(ev)));
-    (written, left, Err(why))
+    create_dir(parent)?;
+    match fs::create_dir(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists || !dir.is_dir() => Err(e.into()),
+        _ => sync_dir(parent),
+    }
 }
 
 /// Make a directory's entries durable: a `rename` or a removal survives a
@@ -476,11 +492,7 @@ fn write_parquet(dir: &Path, batch: &RecordBatch) -> Result<PathBuf> {
 /// Write a batch to `dir/<name>.parquet` atomically, replacing any file of
 /// that name, with the same durability as [`write_parquet`].
 pub(crate) fn write_parquet_as(dir: &Path, name: &str, batch: &RecordBatch) -> Result<PathBuf> {
-    let created = !dir.is_dir();
-    fs::create_dir_all(dir)?;
-    if created && let Some(parent) = dir.parent() {
-        sync_dir(parent)?;
-    }
+    create_dir(dir)?;
     let tmp = dir.join(format!(".{name}.tmp"));
     let dst = dir.join(format!("{name}.parquet"));
     let write = || -> Result<()> {

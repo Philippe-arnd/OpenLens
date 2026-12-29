@@ -622,6 +622,18 @@ async fn roll_up(
 
 /// Flush everything still buffered (used on shutdown).
 pub fn flush_now(state: &AppState) -> Result<usize, String> {
+    flush_all(state, None)
+}
+
+/// Flush before the files of `project` change. The events of another one that
+/// cannot be written are no reason to stop (D-293).
+pub(crate) fn flush_for(state: &AppState, project: &str) -> Result<(), String> {
+    flush_all(state, Some(project)).map(|_| ())
+}
+
+/// Flush everything still buffered. An error when some of it cannot be
+/// written: anything, or what `project` may have there.
+fn flush_all(state: &AppState, project: Option<&str>) -> Result<usize, String> {
     let _flushing = state.flushing.lock().map_err(|_| "flush lock poisoned")?;
     let mut w = state.writer.lock().map_err(|_| "writer lock poisoned")?;
     let Some(mut pending) = w.take().map_err(|e| e.to_string())? else {
@@ -630,8 +642,11 @@ pub fn flush_now(state: &AppState) -> Result<usize, String> {
     let (written, done) = pending.write();
     landed(state, &written);
     if let Err(e) = done {
+        let concerned = project.is_none_or(|p| pending.may_hold(p));
         w.restore(pending);
-        return Err(e.to_string());
+        if concerned {
+            return Err(e.to_string());
+        }
     }
     Ok(written.count())
 }

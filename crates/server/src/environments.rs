@@ -472,7 +472,7 @@ pub(crate) fn relabel(
         let _guard = crate::privacy::MAINTENANCE
             .lock()
             .map_err(|_| failed("maintenance lock poisoned".into()))?;
-        crate::flush_now(state).map_err(failed)?;
+        crate::flush_for(state, project).map_err(failed)?;
         openlens_storage::relabel::relabel(&state.data_dir, project, from, to, &target, req.dry_run)
             .map_err(|e| failed(e.to_string()))?
     };

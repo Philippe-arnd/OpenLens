@@ -123,7 +123,7 @@ pub(crate) fn forget_blocking(
     let _guard = MAINTENANCE
         .lock()
         .map_err(|_| "maintenance lock poisoned")?;
-    crate::flush_now(state)?;
+    crate::flush_for(state, project)?;
     let done = erase_files(state, project, &ids);
     // Also when it stopped half-way: a part of their events is gone, and
     // what was computed before still counts them.

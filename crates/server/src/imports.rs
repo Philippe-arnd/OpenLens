@@ -38,7 +38,7 @@ pub(crate) fn store(
         writer.append(events).map_err(|e| e.to_string())?;
         drop(writer);
         // Imported rows land in old partitions: write them now.
-        let written = crate::flush_now(state).map(|_| ());
+        let written = crate::flush_for(state, project);
         // Last, so a table computed from here on has these events.
         for day in days {
             let key = (project.to_owned(), *day);
@@ -78,8 +78,11 @@ pub(crate) fn under_way(
     day: NaiveDate,
     now: DateTime<Utc>,
 ) -> bool {
-    // A flush that holds the writer may be writing them.
+    // A flush may be writing them: it has taken them from the writer.
     let waiting = || {
+        let Ok(_no_flush) = state.flushing.try_lock() else {
+            return true;
+        };
         let writer = state.writer.try_lock();
         writer.map_or(true, |w| w.holds(project, day))
     };
@@ -113,6 +116,10 @@ mod tests {
         state.caches.imported.insert(key, ended);
         assert!(waits());
         crate::flush_now(&state).unwrap();
+        assert!(!waits());
+        let flushing = state.flushing.lock().unwrap();
+        assert!(waits(), "a flush may have them");
+        drop(flushing);
         assert!(!waits());
     }
 

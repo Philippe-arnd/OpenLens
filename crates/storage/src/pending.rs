@@ -5,17 +5,56 @@ use std::path::PathBuf;
 
 use openlens_event::{Event, names::SERVER_ID};
 
-use crate::{Result, sync_dir, wal, write_segments};
+use crate::{Result, partition_of, sync_dir, wal, write_segments};
 
 /// Events taken by [`Writer::take`], not yet in Parquet.
 ///
 /// [`Writer::take`]: crate::Writer::take
 pub struct Pending {
     pub(crate) root: PathBuf,
+    /// Those an earlier flush could not write first, then the new ones.
     pub(crate) events: Vec<Event>,
-    pub(crate) old_wals: Vec<PathBuf>,
-    /// Whether some of the events of `old_wals` are in Parquet by now.
-    pub(crate) partly: bool,
+    /// How many come from an earlier flush.
+    pub(crate) kept: usize,
+    /// The logs of these.
+    pub(crate) kept_logs: Logs,
+    /// The log of the new ones.
+    pub(crate) logs: Logs,
+}
+
+/// Write-ahead logs, for some events that are not in Parquet yet.
+#[derive(Default)]
+pub(crate) struct Logs {
+    pub(crate) paths: Vec<PathBuf>,
+    /// Whether they also hold events that are in Parquet: a crash would have
+    /// these stored a second time.
+    pub(crate) mixed: bool,
+}
+
+impl Logs {
+    /// Hold `left` from now on, and nothing else. On an error, the logs still
+    /// hold all of `left`, and the next call tries again.
+    fn hold(&mut self, left: &[Event]) -> Result<()> {
+        if !left.is_empty() && !self.mixed {
+            return Ok(());
+        }
+        let keep = usize::from(!left.is_empty());
+        for path in self.paths.iter().take(keep) {
+            wal::rewrite(path, left)?;
+        }
+        for path in self.paths.iter().skip(keep) {
+            wal::delete(path)?;
+        }
+        self.paths.truncate(keep);
+        self.mixed = false;
+        Ok(())
+    }
+
+    /// Hold what `other` holds too.
+    pub(crate) fn add(&mut self, other: Self) {
+        self.paths.extend(other.paths);
+        self.mixed |= other.mixed;
+    }
 }
 
 pub(crate) fn projects_of(events: &[Event]) -> std::collections::BTreeSet<String> {
@@ -58,26 +97,44 @@ pub(crate) fn releases_of(
 }
 
 impl Pending {
-    /// Write the segments, then remove the WAL that covered them. A day that
-    /// cannot be written keeps no other one from it (D-293). Returns the
-    /// events that are in Parquet now, and the first error: the WAL stays
-    /// then. Hand the rest back with [`Writer::restore`].
+    /// Write the segments, then take what they hold out of the logs. A day
+    /// that cannot be written keeps no other one from it (D-293). Returns the
+    /// events that are in Parquet now, and the first error: hand the rest
+    /// back with [`Writer::restore`] then.
+    ///
+    /// The logs are put in order here, out of the writer's lock, and only for
+    /// the events that are new or written: those that wait for days in a log
+    /// of their own cost nothing.
     ///
     /// [`Writer::restore`]: crate::Writer::restore
     pub fn write(&mut self) -> (Written, Result<()>) {
-        let events = std::mem::take(&mut self.events);
-        let (written, left, done) = write_segments(&self.root, events);
+        let (blocked, done) = write_segments(&self.root, &self.events);
+        let fresh = self.events.split_off(self.kept);
+        let waits = |ev: &Event| !blocked.is_empty() && blocked.contains(&partition_of(ev));
+        let part = |events: Vec<Event>, logs: &mut Logs| {
+            let (left, written): (Vec<_>, Vec<_>) = events.into_iter().partition(waits);
+            logs.mixed |= !written.is_empty();
+            let tidy = logs.hold(&left);
+            (left, written, tidy)
+        };
+        let kept = std::mem::take(&mut self.events);
+        let (mut left, mut written, tidy_kept) = part(kept, &mut self.kept_logs);
+        let (new_left, new_written, tidy) = part(fresh, &mut self.logs);
+        self.kept = left.len();
+        left.extend(new_left);
+        written.extend(new_written);
         self.events = left;
-        self.partly = !written.is_empty();
-        (Written(written), done.and_then(|()| self.delete_wals()))
+        let tidy = tidy_kept.and(tidy);
+        let tidy = tidy.and_then(|()| sync_dir(&self.root.join("wal")));
+        (Written(written), done.and(tidy))
     }
 
-    /// Segments are durable: the WAL that covered them can go.
-    fn delete_wals(&self) -> Result<()> {
-        for path in &self.old_wals {
-            wal::delete(path)?;
-        }
-        sync_dir(&self.root.join("wal"))
+    /// Whether the logs may still hold an event of `project`: it is not in
+    /// Parquet, or a log could not be put in order.
+    pub fn may_hold(&self, project: &str) -> bool {
+        self.kept_logs.mixed
+            || self.logs.mixed
+            || self.events.iter().any(|ev| ev.project == project)
     }
 }
 

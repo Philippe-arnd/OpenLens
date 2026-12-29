@@ -3,17 +3,16 @@
 //! (#307).
 //!
 //! A log that the disk refused to write or to sync is not trusted again
-//! (D-293): the writer goes on with a new one that holds every event not in
-//! Parquet yet.
+//! (D-293): the writer goes on with a new one that holds the same events.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, ErrorKind, Write};
+use std::io::{BufRead, BufReader, BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use openlens_event::Event;
 
-use crate::{Result, StorageError};
+use crate::{Result, StorageError, sync_dir};
 
 /// Group commit for the WAL (#333). Appends write under the writer's lock
 /// and return a ticket; [`Durable::wait`] then makes the ticket durable
@@ -143,12 +142,42 @@ impl Durable {
 }
 
 /// Start the log number `seq`, empty: a file of that name is what a try that
-/// failed left.
+/// failed left. Its name is on disk on return, before an event is in it.
 pub(crate) fn start(dir: &Path, seq: u64) -> Result<(File, PathBuf)> {
     let path = dir.join(format!("{seq:020}.jsonl"));
     let file = OpenOptions::new().create(true).append(true).open(&path)?;
     file.set_len(0)?;
+    sync_dir(dir)?;
     Ok((file, path))
+}
+
+/// What a log is written as before it takes the place of another
+/// ([`rewrite`]). It has no number, so the start does not read it.
+const UNFINISHED: &str = "jsonl.tmp";
+
+/// Replace the log at `path` by one that holds `events` only. A crash leaves
+/// one or the other.
+pub(crate) fn rewrite(path: &Path, events: &[Event]) -> Result<()> {
+    let tmp = path.with_extension(UNFINISHED);
+    let write = || -> Result<()> {
+        let mut out = BufWriter::new(File::create(&tmp)?);
+        write_lines(&mut out, events)?;
+        out.flush()?;
+        out.get_ref().sync_all()?;
+        Ok(fs::rename(&tmp, path)?)
+    };
+    write().inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
+}
+
+/// The number of the log at `path`. What a crash left of a [`rewrite`] has
+/// none, and is deleted.
+pub(crate) fn number(path: &Path) -> Option<u64> {
+    if path.to_string_lossy().ends_with(UNFINISHED) {
+        let _ = fs::remove_file(path);
+    }
+    path.file_stem()?.to_str()?.parse().ok()
 }
 
 /// Write `events` to `out`, one line each.
@@ -315,6 +344,58 @@ mod tests {
         assert!(!before.exists());
         drop(w);
         assert_eq!(open(dir.path()).1, 2, "both events, once each");
+    }
+
+    /// Events that wait for their day do not make every flush due at once:
+    /// they are tried again with the next one.
+    #[test]
+    fn events_that_wait_for_their_day_do_not_hurry_the_flushes() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = FlushPolicy {
+            max_events: 1,
+            max_age: std::time::Duration::from_secs(3600),
+        };
+        let (mut w, _) = Writer::open(dir.path(), policy).unwrap();
+        fs::write(dir.path().join("events/project=m"), "").unwrap();
+        w.append(&[view("m")]).unwrap();
+        assert!(w.should_flush());
+        assert!(w.flush().is_err());
+        assert_eq!((w.buffered(), w.should_flush()), (1, false));
+        w.append(&[view("a")]).unwrap();
+        assert!(w.should_flush());
+    }
+
+    /// Taking what was written out of a log can fail too. The next flush does
+    /// it, even when it writes nothing itself.
+    #[test]
+    fn a_log_that_could_not_be_put_in_order_is_by_the_next_flush() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut w, _) = open(dir.path());
+        fs::write(dir.path().join("events/project=m"), "").unwrap();
+        w.append(&[view("a"), view("m")]).unwrap();
+        // A directory where the new log is written first.
+        let in_the_way = w.wal_path.with_extension(UNFINISHED);
+        fs::create_dir(&in_the_way).unwrap();
+        assert!(w.flush().is_err());
+        assert_eq!(w.buffered(), 1);
+        fs::remove_dir(&in_the_way).unwrap();
+        assert!(w.flush().is_err());
+        drop(w);
+        assert_eq!(open(dir.path()).1, 1, "the event of m alone");
+        assert_eq!(count_rows(dir.path(), "a").unwrap(), 1);
+    }
+
+    /// What a crash left of a log being replaced is not read, and goes.
+    #[test]
+    fn an_unfinished_log_is_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("wal")).unwrap();
+        let left = dir.path().join("wal/1.jsonl.tmp");
+        let mut lines = Vec::new();
+        write_lines(&mut lines, &[view("p")]).unwrap();
+        fs::write(&left, lines).unwrap();
+        assert_eq!(open(dir.path()).1, 0);
+        assert!(!left.exists());
     }
 
     /// A day that cannot be written keeps no other one from it, and is alone

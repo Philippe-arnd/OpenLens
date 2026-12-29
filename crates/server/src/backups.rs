@@ -276,7 +276,10 @@ fn run_from(state: &AppState, how: &str, made: Option<(PathBuf, usize)>) -> Resu
 /// A new copy in `into`, the older ones beyond `keep` removed.
 fn local(state: &AppState, into: &Path, keep: usize) -> Result<(PathBuf, usize), String> {
     std::fs::create_dir_all(into).map_err(|e| format!("{}: {e}", into.display()))?;
-    crate::flush_now(state)?;
+    if let Err(err) = crate::flush_now(state) {
+        // They are in the copy all the same, with the write-ahead log.
+        tracing::warn!(%err, "backup made with events that are not in Parquet");
+    }
     let (dest, files, _) = crate::backup::rotate(&state.data_dir, into, keep, Utc::now())?;
     Ok((dest, files))
 }
@@ -625,6 +628,23 @@ mod tests {
             session_gen: Default::default(),
             caches: Default::default(),
         }
+    }
+
+    /// A day that cannot be written does not stop the backups: its events are
+    /// in the copy of the write-ahead log (D-293).
+    #[tokio::test]
+    async fn a_backup_has_the_events_that_cannot_be_written() {
+        let d = tempfile::tempdir().unwrap();
+        let state = state(d.path());
+        // A file where the project's directory should be.
+        std::fs::write(d.path().join("events/project=p"), "").unwrap();
+        let event = crate::jobs_tests::view("p", Utc::now().date_naive());
+        state.writer.lock().unwrap().append(&[event]).unwrap();
+        let made = run(&state, "manual").unwrap();
+        assert!(made.ok, "{:?}", made.error);
+        let policy = openlens_storage::FlushPolicy::default();
+        let (_, in_the_log) = openlens_storage::Writer::open(&made.dest, policy).unwrap();
+        assert_eq!(in_the_log, 1);
     }
 
     #[tokio::test]
