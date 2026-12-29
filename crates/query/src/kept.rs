@@ -8,6 +8,7 @@
 use std::any::Any;
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,6 +17,27 @@ use chrono::{DateTime, Utc};
 /// Results kept at most, all projects together. The least recently asked
 /// for goes first.
 const CAPACITY: usize = 1_024;
+
+tokio::task_local! {
+    /// For how long the queries of the result computed here ran, in
+    /// microseconds.
+    static RAN: Arc<AtomicU64>;
+}
+
+/// A query of the result computed here ran for `d`, without its wait for a
+/// slot: behind the thirty queries of a board, a light result would look
+/// like a heavy one.
+pub fn ran_for(d: Duration) {
+    let micros = u64::try_from(d.as_micros()).unwrap_or(u64::MAX);
+    // Most queries are not for a result to keep: nobody counts them.
+    let _ = RAN.try_with(|ran| ran.fetch_add(micros, Ordering::Relaxed));
+}
+
+/// `query`, to run on another task, counted for the result computed on this
+/// one.
+pub(crate) fn counted<F: Future>(query: F) -> impl Future<Output = F::Output> {
+    RAN.scope(RAN.try_with(Arc::clone).unwrap_or_default(), query)
+}
 
 /// A result, and when it was computed.
 #[derive(Debug, Clone)]
@@ -57,8 +79,8 @@ impl std::fmt::Debug for Kept {
 
 impl Kept {
     /// The result `what` of `project` for `key`: the kept one, else that of
-    /// `compute`, then kept for as long as `keep` says, given the time it
-    /// took. A failure is not kept.
+    /// `compute`, then kept for as long as `keep` says, given the time its
+    /// queries ran. A failure is not kept.
     ///
     /// # Errors
     /// Those of `compute`.
@@ -83,13 +105,13 @@ impl Kept {
                 at: h.at,
             });
         }
-        let (at, started) = (Utc::now(), Instant::now());
-        let value = compute.await?;
+        let (at, ran) = (Utc::now(), Arc::<AtomicU64>::default());
+        let value = RAN.scope(ran.clone(), compute).await?;
         *held = Some(Held {
             value: Box::new(value.clone()),
             at,
             since: Instant::now(),
-            keep: keep(started.elapsed()),
+            keep: keep(Duration::from_micros(ran.load(Ordering::Relaxed))),
         });
         Ok(Dated { value, at })
     }
@@ -183,6 +205,32 @@ mod tests {
         let first = get(Ok(1)).await.unwrap();
         let again = get(Ok(2)).await.unwrap();
         assert_eq!((again.value, again.at), (1, first.at));
+    }
+
+    /// D-266: a result costs the time its queries ran. A light one that
+    /// waited behind the queries of a board is still light.
+    #[tokio::test]
+    async fn the_wait_for_a_slot_is_no_part_of_what_a_result_costs() {
+        const BUSY: Duration = Duration::from_millis(300);
+        let dir = tempfile::tempdir().unwrap();
+        let q = crate::QueryEngine::new(dir.path(), crate::Limits::default());
+        let asked = Instant::now();
+        let others = q.slots.acquire_many(q.hot_slots).await.unwrap();
+        let others = async {
+            tokio::time::sleep(BUSY).await;
+            drop(others);
+        };
+        let mut cost = Duration::ZERO;
+        let keep = |ran| {
+            cost = ran;
+            Duration::ZERO
+        };
+        let query = q.sql("p", "SELECT 1 AS n");
+        let light = q.kept().get("p", "n", String::new(), keep, query);
+        let (light, ()) = futures::join!(light, others);
+        light.unwrap();
+        assert!(cost > Duration::ZERO, "its query ran");
+        assert!(cost + BUSY <= asked.elapsed(), "{cost:?}");
     }
 
     /// Whoever asks for a result being computed waits for it.

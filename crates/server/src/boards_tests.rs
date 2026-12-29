@@ -295,7 +295,7 @@ async fn a_long_number_outlives_its_board_but_not_an_erasure() {
     // An earlier board of a large app counted its payments.
     let earlier = Long::of(&state.query, &p.id, &f, None).await;
     let paid = async {
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        openlens_query::ran_for(std::time::Duration::from_millis(300));
         let total = Money {
             currency: "EUR".into(),
             total: 120.0,

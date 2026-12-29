@@ -8,9 +8,9 @@ use openlens_engine::{EngineError, Filters, Long, Window, board_reusing, new_rel
 
 use super::dataset;
 
-/// `value`, after as long as a number of a large app takes to count.
+/// `value`, for which queries ran as long as they do on a large app.
 async fn slowly<T>(value: T) -> Result<T, EngineError> {
-    std::thread::sleep(Duration::from_millis(300));
+    openlens_query::ran_for(Duration::from_millis(300));
     Ok(value)
 }
 

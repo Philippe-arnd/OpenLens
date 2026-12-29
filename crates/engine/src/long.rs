@@ -2,8 +2,8 @@
 //! known ones, the anonymous traffic, the revenue, the accounts, the states
 //! of the releases. On a large app they cost the most to read and move the
 //! least, so they are not read again with every board: each is kept 100
-//! times as long as it took, one hour at most, and the board says when they
-//! were counted.
+//! times as long as its queries ran, one hour at most, and the board says
+//! when they were counted.
 
 use std::future::Future;
 use std::sync::Mutex;
@@ -33,7 +33,7 @@ pub fn new_release(q: &QueryEngine, project: &str) {
     q.kept().renew(project, RELEASES);
 }
 
-/// How long a number that took `took` to read is kept.
+/// How long a number whose queries ran for `took` is kept.
 fn keep(took: Duration) -> Duration {
     let keep = took.saturating_mul(TIMES);
     if keep <= LANDS {
