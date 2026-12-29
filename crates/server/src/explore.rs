@@ -288,7 +288,7 @@ pub(crate) async fn sql_run(
     }
 }
 
-/// A result as CSV (RFC 4180 quoting; cells that a spreadsheet would run
+/// A result as CSV (RFC 4180 quoting; texts that a spreadsheet would run
 /// as a formula are prefixed with `'`).
 pub(crate) fn csv(res: &openlens_query::QueryResult) -> String {
     let cell = |s: &str| {
@@ -317,6 +317,8 @@ pub(crate) fn csv(res: &openlens_query::QueryResult) -> String {
             .map(|c| match row.get(c) {
                 None | Some(serde_json::Value::Null) => String::new(),
                 Some(serde_json::Value::String(s)) => cell(s),
+                // A number is never a formula: `-3` stays one.
+                Some(serde_json::Value::Number(n)) => n.to_string(),
                 Some(v) => cell(&v.to_string()),
             })
             .collect::<Vec<_>>()
