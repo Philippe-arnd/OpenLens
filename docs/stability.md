@@ -6,6 +6,8 @@ OpenLens is **beta** (0.x) until the end of milestone M6, when it is used on rea
 
 A minor release (0.x.0) may change behaviour, and each change is listed under **Changed**. A change that asks the person who runs the server, or an app that sends events, to do something is a breaking change. It starts with **Breaking:** and links here. A patch release (0.x.y) never breaks anything.
 
+**One exception: 0.19.1.** It corrects many faults, some of them in security, and a few of these corrections change what an app, a script or an agent sees. As a minor release, it would not have reached the installs that follow the `0.19` channel. Most installs have nothing to do: *To check when you upgrade from 0.19.0*, in its [release notes](https://github.com/Philippe-arnd/OpenLens/releases/tag/v0.19.1), lists the others.
+
 ## What stays compatible
 
 - **Stored events.** A newer server reads the Parquet files written by an older one, with no migration. Columns are only added, and an older file simply has no value in the new ones (the release, environment and flag columns were added this way). A column is never renamed or retyped in place.
