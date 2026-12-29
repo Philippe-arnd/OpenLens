@@ -274,6 +274,15 @@ mod tests {
         assert!(!shop.contains("Computing") && shop.contains("Not analysed yet"));
     }
 
+    /// D-266: visitors counted before the board say how long ago.
+    #[test]
+    fn a_row_dates_visitors_older_than_its_board() {
+        let mut shop = r("shop", true);
+        assert!(!row(&shop).into_string().contains("25 min ago"));
+        shop.visitors_age_secs = Some(1_500);
+        assert!(row(&shop).into_string().contains("25 min ago"));
+    }
+
     /// #1148: the author's words and when, even while the board computes.
     #[test]
     fn a_row_gives_the_first_finding_in_its_author_s_words() {

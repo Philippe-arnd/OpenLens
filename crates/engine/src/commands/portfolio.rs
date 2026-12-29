@@ -343,6 +343,28 @@ mod tests {
         }
     }
 
+    /// D-266: a row says how old its visitors are when they were counted
+    /// before its board, over a minute ago.
+    #[test]
+    fn a_row_dates_visitors_counted_before_its_board() {
+        let meta = openlens_meta::Meta::in_memory().unwrap();
+        let p = meta.create_project("Shop", None).unwrap();
+        let age = |secs: Option<i64>| {
+            let counted = secs.map(|s| chrono::Utc::now() - chrono::Duration::seconds(s));
+            let board = Board {
+                long_computed_at: counted,
+                ..Board::default()
+            };
+            let cached = CachedBoard {
+                board: Some((std::sync::Arc::new(board), Duration::ZERO)),
+                took: None,
+            };
+            row(&meta, &p, &cached, "UTC").visitors_age_secs
+        };
+        assert_eq!((age(None), age(Some(20))), (None, None));
+        assert!(age(Some(600)).is_some_and(|s| s >= 600));
+    }
+
     #[test]
     fn the_author_s_priority_comes_first_then_activity() {
         let found = |p| Some(on_feature("export", "painful", p));
