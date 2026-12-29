@@ -918,8 +918,10 @@ function listen() {
         consent = "granted";
       }
       if (starts && said !== "denied") flush();
-      if (!on2) who = void 0;
       Object.assign(removed, theirs);
+      const { uid } = state;
+      if (on2) load(JSON.parse(removed[storageKey()] || "null"));
+      if (!on2 || state.uid !== uid) who = void 0;
       change(on2);
     }
     if (said === "denied") pause(2);

@@ -495,7 +495,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         } => {
             let mut q = Vec::new();
             if let Some(f) = from {
-                q.push(format!("from={}", f.replace(['&', '#', ' '], "")));
+                q.push(format!("from={}", query_value(f)));
             }
             if *to_success {
                 q.push("to=success".to_owned());

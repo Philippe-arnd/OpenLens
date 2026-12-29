@@ -47,6 +47,15 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A board reads the same days once** (#1277): the people of the month, the known users and the visitors come from one read, and so do the new accounts and those from before. The revenue looks for a payment first, and counts the active people, from the daily tables, only when there is one. No number changes.
 - **The live numbers of a large app are less old** (#1277, D-360): a board no longer rests longer because it also counted the numbers kept for the next ones.
 - **The weekly test of a small server says how long the disk made it wait** (#1277): the time the server waited, the slow writes it logged, and how long the machine takes to sync one small write.
+### Added
+- **Route labels from your own OpenTelemetry** (#1277, D-355): the attribute `openlens.label` on `http.server.request.duration` splits a route's numbers, as `express({ label })` does in the Node SDK, with the same rule for what a label may be. The Python, Go, Ruby and PHP SDKs send no route stats, so this is the way to a label there, where the instrumentation lets an app add an attribute (see `sdk/SERVER.md`).
+
+### Fixed
+- **Source maps of dynamic routes** (#1277): a bundle whose file name has brackets, parentheses or a `$`, such as `[id]-3f9a.js`, is taken, and its errors show the original file and line, also when the stack writes the name as `%5Bid%5D-3f9a.js`.
+- **`openlens-cli flows --from`** (#1277) sends the feature as it was typed. It dropped `&`, `#` and spaces, so it asked for another feature.
+- **`openlens-cli import --format csv`** (#1277) reads a file that starts with a byte order mark and quotes its first header. Every row was refused when that column was one of the event, the user or the time. When it was another one, its property had quotes in its name: such a file, imported again, counts its events again under the right name.
+- **Python SDK** (#1277): an app's own subclass of `ProxyHandler`, in the opener that it installed, is used as it is. The SDK put the plain one in its place, without what the app had added.
+- **Browser SDK** (#1277): with two tabs in the detailed mode, a logout in one just before it turns anonymous is a logout in the other too. The other tab still counted as somebody signed in, and going back to the detailed mode there found the person again.
 
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.

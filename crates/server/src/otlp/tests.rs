@@ -13,7 +13,7 @@ fn sample(start: u64, time: u64, count: u64, buckets: Vec<u64>) -> Sample {
         bounds: vec![0.1],
         layout: 7,
         method: "GET".into(),
-        target: Target::Route("/a".into()),
+        target: Target::Route("/a".into(), None),
         status: 200,
         release: None,
         environment: None,

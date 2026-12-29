@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use openlens_testkit::otlp::{Data, Metric, Point, request};
+use openlens_testkit::otlp::{Data, Metric, Point, Value, request};
 
 use super::*;
 
@@ -256,6 +256,60 @@ async fn cumulative_and_delta_exports_give_the_same_totals() {
     for k in ["requests", "errors", "buckets", "p95_ms"] {
         assert_eq!(delta[k], cumulative[k], "{k}");
     }
+}
+
+/// D-355: the label an app adds to its own OpenTelemetry splits a route as
+/// the one of the Node SDK does, cumulative points included, and what may
+/// name somebody is not stored.
+#[tokio::test]
+async fn the_label_of_a_data_point_splits_its_route() {
+    let h = harness();
+    let t0 = now_ns();
+    let long = "a".repeat(65);
+    let point = |label: Option<Value>, n: u64, minutes: u64| {
+        let mut p = Point {
+            start: t0,
+            time: t0 + minutes * 60 * SEC,
+            count: n,
+            sum: Some(n as f64 * 0.1),
+            buckets: one_bucket(6, n),
+            bounds: BOUNDS_S.to_vec(),
+            ..Point::route("POST", "/mcp", 200)
+        };
+        p.attrs
+            .extend(label.map(|l| ("openlens.label".to_owned(), l)));
+        p
+    };
+    let text = |s: &str| Some(Value::Str(s.to_owned()));
+    for (minutes, times) in [(1, 1), (2, 3)] {
+        let points = vec![
+            point(text("mcp:list_tasks"), 10 * times, minutes),
+            point(text("token"), 5 * times, minutes),
+            point(text("jane doe"), times, minutes),
+            point(text(&long), times, minutes),
+            point(Some(Value::Int(42)), times, minutes),
+            point(None, 2 * times, minutes),
+        ];
+        let body = request(&[], &[duration(2, points)]);
+        assert_eq!(send_pb(&h, body).await, StatusCode::OK);
+    }
+    let mcp = routes(&h, "production").await["POST /mcp"].clone();
+    assert_eq!(mcp["requests"], 60, "{mcp}");
+    let labels: Vec<(&str, i64)> = mcp["labels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| {
+            (
+                l["label"].as_str().unwrap(),
+                l["requests"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        [("mcp:list_tasks", 30), ("token", 15), ("(other)", 9)]
+    );
 }
 
 #[tokio::test]

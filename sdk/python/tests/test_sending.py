@@ -2,6 +2,7 @@
 shutdown."""
 
 import enum
+import http.client
 import io
 import json
 import math
@@ -271,6 +272,48 @@ class SendingTest(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertEqual(Proxy.seen, [("POST", "shop")] * 2)
         self.assertIs(opener.handlers[0].parent, opener, "the app's opener is as it was")
+
+    def test_events_go_through_the_proxy_handler_of_the_app(self):
+        """The app's own class of proxy keeps what it does, and a request that
+        it starts over, as urllib does for an https proxy in front of an http
+        server, stays in the SDK's opener."""
+
+        class Signed(urllib.request.ProxyHandler):
+            def __init__(self, proxies, token):
+                super().__init__(proxies)
+                self.token = token
+
+            def proxy_open(self, req, proxy, type):
+                req.add_unredirected_header("Proxy-authorization", self.token)
+                return super().proxy_open(req, proxy, type)
+
+        class Tunnel(urllib.request.HTTPSHandler):
+            """Stands for TLS: what goes to the proxy is read as it is."""
+
+            seen = []
+
+            def https_open(self, req):
+                self.seen.append((req.host, req.selector, req.get_header("Proxy-authorization")))
+                return self.do_open(http.client.HTTPConnection, req)
+
+        self.addCleanup(urllib.request.install_opener, None)
+        errors = []
+        with mock.patch.dict(os.environ, {"no_proxy": "", "NO_PROXY": ""}):
+            with server(lambda n: 302 if n == 1 else 200, location="/login") as (proxy, batches):
+                at = proxy.partition("://")[2]
+                for scheme in ("http", "https"):
+                    signed = Signed({"http": f"{scheme}://{at}"}, "secret")
+                    opener = urllib.request.build_opener(signed, Tunnel)
+                    urllib.request.install_opener(opener)
+                    ol = OpenLens(host="http://lens.test", key="k", flush_interval=60, on_error=lambda e: errors.append(str(e)))
+                    ol.capture("u1", scheme)
+                    ol.flush()
+                    ol.flush()
+                    ol.shutdown()
+                    self.assertIs(signed.parent, opener, "the app's opener is as it was")
+        self.assertEqual([names(b) for b in batches], [["http"], ["http"], ["https"]], "no redirect was followed")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertEqual(Tunnel.seen, [(at, "http://lens.test/capture", "secret")])
 
     def test_events_wait_when_something_else_answers_and_it_is_said_once(self):
         site = "https://lens.example.com"
