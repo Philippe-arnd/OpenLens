@@ -1,10 +1,18 @@
-//! A query that lost a segment runs once more (#459), and so does one
-//! that ran out of the shared pool beside other queries (D-071).
+//! A query that lost a segment runs once more (#459), and so do one that
+//! was reading a daily table made again meanwhile (D-271), and one that ran
+//! out of the shared pool beside other queries (D-071).
 //!
 //! Compaction, click trimming and erasure replace a day's files while
 //! queries run. A query that listed the day before the rewrite then opens a
 //! file that is gone, and failed with a storage error. The listing is not
 //! cached (#272), so the same query run again sees the new files.
+//!
+//! A daily table made again keeps its name. A query that listed it before
+//! reads the new file with the size and the footer of the old one, and
+//! fails with an error that does not say so. Any error counts then, once a
+//! table was written since the query started ([`replacing`]). No table is
+//! written while the query runs again: after a change of the feature map,
+//! hundreds are made one after the other, and it could lose another one.
 //!
 //! A board runs some forty queries, a dozen or more at a time, in one
 //! memory pool (D-033, D-051): each one's fair share of the pool shrinks
@@ -34,11 +42,13 @@ const CALM: Duration = Duration::from_secs(10);
 
 /// Daily tables written so far ([`replacing`]).
 static WRITTEN: AtomicUsize = AtomicUsize::new(0);
-/// Held to write a daily table.
+/// Held to write a daily table, and shared by the queries that run again
+/// because a file was replaced.
 static TABLES: RwLock<()> = RwLock::const_new(());
 
 /// Write a daily table with `write`, over the one that queries may be
-/// reading. Call it on a blocking thread.
+/// reading: those that fail for it run once more. Call it on a blocking
+/// thread, since it waits for the queries already running again.
 pub fn replacing<T>(write: impl FnOnce() -> T) -> T {
     let _alone = TABLES.blocking_write();
     let done = write();
@@ -90,13 +100,15 @@ pub(crate) fn segment_gone(e: &QueryError) -> bool {
     }
 }
 
-/// Run `attempt`, and once more if a segment was gone, or if it ran out
-/// of memory while other queries ran (D-071).
+/// Run `attempt`, and once more if a segment was gone, if it failed while a
+/// daily table was written (D-271), or if it ran out of memory while other
+/// queries ran (D-071).
 pub(crate) async fn once_more<T, F, Fut>(mut attempt: F) -> Result<T, QueryError>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T, QueryError>>,
 {
+    let written = WRITTEN.load(Ordering::SeqCst);
     let first = {
         let _running = Running::start();
         let r = attempt().await;
@@ -105,8 +117,13 @@ where
         (r, crowded)
     };
     match first {
-        (Err(e), _) if segment_gone(&e) => {
-            tracing::debug!(%e, "a segment was replaced during the query; running it again");
+        (Err(e @ (QueryError::Rejected(_) | QueryError::Storage(_))), _) => {
+            // Taken once the table being written, if any, is there.
+            let _no_table = TABLES.read().await;
+            if !segment_gone(&e) && WRITTEN.load(Ordering::SeqCst) == written {
+                return Err(e);
+            }
+            tracing::debug!(%e, "a file was replaced during the query; running it again");
             let _running = Running::start();
             attempt().await
         }
@@ -169,6 +186,25 @@ mod tests {
         assert!(r.is_err());
         assert_eq!(calls, 2);
         assert!(!segment_gone(&QueryError::TooBig));
+
+        // A daily table written meanwhile (D-271), whatever the error says.
+        let mut calls = 0;
+        let r = once_more(|| {
+            calls += 1;
+            let first = calls == 1;
+            async move {
+                if first {
+                    let write = || replacing(|| ());
+                    tokio::task::spawn_blocking(write).await.unwrap();
+                    Err(QueryError::Rejected("Corrupt footer".into()))
+                } else {
+                    Ok(7)
+                }
+            }
+        })
+        .await;
+        assert_eq!(r.unwrap(), 7);
+        assert_eq!(calls, 2);
     }
 
     /// D-071: out of memory while another query ran, the query runs again
