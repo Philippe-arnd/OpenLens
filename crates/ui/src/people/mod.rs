@@ -313,6 +313,7 @@ pub fn acquisition(
                         foot: html! { div.pad { p.muted.small {
                             "Users: identified people. Reached value: a success event of the feature map (any feature use when none is declared). Came back: active on two days or more. Churned: of the users first seen before the churn window, those inactive for longer than it now."
                             @if visitors > 0 { " Visitors: anonymous visitors never linked to a user. Signup rate: users who signed up in the 90 days ÷ (visitors + those users), a lower bound (a signup on another device leaves no link)." }
+                            @if rows.iter().any(|r| r.visitors_average.is_some()) { " " (openlens_engine::SIGNED_IN_ANONYMOUSLY) }
                         } } },
                     }.render())
                 }

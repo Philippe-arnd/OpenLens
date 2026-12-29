@@ -189,7 +189,7 @@ pub mod vital_parts;
 pub mod vitals;
 mod weeks;
 mod whole;
-pub use acquisition::{AcquisitionRow, Touch, acquisition, never_linked};
+pub use acquisition::{AcquisitionRow, SIGNED_IN_ANONYMOUSLY, Touch, acquisition, never_linked};
 pub use board::{board, board_reusing, filter_options};
 pub use board_cost::{Estimate, estimate};
 pub use board_curves::{CurveDay, Curves, FeatureCurve};

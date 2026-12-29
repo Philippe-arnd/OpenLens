@@ -462,6 +462,26 @@ fn the_visitors_never_linked_are_added_up_before_the_rounding() {
     assert!(html.contains(said), "{html}");
 }
 
+/// The page says that people signed in anonymously are in no column, in an app
+/// that has some, even when no visitor came.
+#[test]
+fn acquisition_says_whom_it_leaves_out() {
+    let (p, b, f) = (project(), Board::default(), Filters::default());
+    let page = |visitors_average| {
+        let row = AcquisitionRow {
+            value: "search".into(),
+            users: 3,
+            visitors_average,
+            ..AcquisitionRow::default()
+        };
+        render(acquisition(&p, &b, &f, &[row], "channel", false))
+    };
+    let said = "People signed in anonymously are neither users nor visitors here";
+    let html = page(Some(0.0));
+    assert!(html.contains(said), "{html}");
+    assert!(!page(None).contains(said));
+}
+
 /// The rows come by the share that reached value: the top channel is the
 /// one with the most users, not the first row.
 #[test]

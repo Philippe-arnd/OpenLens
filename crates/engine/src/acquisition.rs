@@ -21,6 +21,12 @@ use serde::Serialize;
 use crate::keylist::among;
 use crate::{Filters, NOT_SERVER, Result, Span, before, int, source, text};
 
+/// Whom the rows leave out in an app with anonymous users (D-322): what the
+/// page and the answer say.
+pub const SIGNED_IN_ANONYMOUSLY: &str = "People signed in anonymously are neither users nor \
+    visitors here: their id is new every day, so nobody can say where they first came from or \
+    whether they came back.";
+
 /// One row of the acquisition table.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct AcquisitionRow {

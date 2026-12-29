@@ -26,6 +26,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - The shares on People › Audience are made before the rounding too: one visitor in 40 no longer shows as 1 in 4. `audience` gives the counts of the days in `days`, to make shares from.
   - *Visitors never linked*, on People › Acquisition, adds up the averages of the channels before it rounds. Three channels with half a visitor a day have 2 in all, not 3.
   - The board's *Visitors* block shows the visitors of an average day too, as the note of the board says. It added up the days: 4 visitors a day for a month read 120. Its signup rate is made from all the days, and the API gives it.
+  - People › Acquisition and its answer say that people signed in anonymously are in no column.
   - It lasts while the last 16 weeks hold somebody signed in and anonymous (D-323). OpenLens looks every hour: an app that stops the mode, or an admin who erases the person of a trial, gets the totals back.
   - Nothing changes for an app without anonymous users.
 - **What OpenLens sees** (#1099, D-241): of the pages the server served, the share a browser reported, overall, per page and per day, with its range and its change. A blocked script no longer reads as a drop.
