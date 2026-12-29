@@ -170,6 +170,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
+- **Express routes under a mounted router have new names** (D-290): `/orgs/:org/users/:id` instead of one route per organisation, and errors count on the same route as successes. An alert rule or a feature that names an old route needs the new name.
+- **Python SDK under uWSGI needs `enable-threads`**: a full queue is no longer sent from the request.
 - **`identify` with another user than the one before starts a new session**, and so a new recording.
 - **Errors and failed requests no longer extend a session**: in a tab nobody has used for 30 minutes they are counted in no session, so the long sessions of idle tabs get shorter.
 - **With `consent: "pending"`, flags wait for the answer** (D-288): `isEnabled` and `variant` give the last answer kept in the browser, or false, until the visitor accepts.
@@ -309,6 +311,13 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **Server events survive a restart of OpenLens** (D-290): the Node, Python, Go, Ruby and PHP SDKs keep the events of a batch that got no answer, a 429 or a 5xx, and send them again without counting them twice. Up to 5,000 are kept (1,000 in PHP).
+- **One bad value no longer loses a whole batch** of a server SDK: a property that JSON cannot hold (a `BigInt`, a `Decimal`, NaN, a value that contains itself) is converted, or left out and reported, and the other events are sent.
+- **The server SDKs no longer hold a request**: in Python, Ruby and Go a full queue is sent from the background. Forked workers (gunicorn `--preload`, Celery, Puma) send their own events on time.
+- **`shutdown()` sends what is left**, requests already running included, and gives up after about two timeouts.
+- **Node SDK**: `capture()` works on Node 18, the types know `properties` and `route`, and requests the client gave up on are counted.
+- **PHP SDK**: an exception reported and then thrown again counts once.
+- **Python and Ruby SDKs**: an account's creation date without a time zone is read as UTC instead of being ignored.
 - **Accepting after a refusal starts the whole capture at once**, not only the replay.
 - **A logout in one tab is a logout in the others.** The next user no longer gets the flags or traits of the one before, and a cookieless logout no longer makes a new visitor.
 - **A property that JSON cannot write** (a BigInt, an object that holds itself) no longer stops the capture of the browser SDK: it is left out.
@@ -500,6 +509,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - Footer links are underlined, so the *Security update available* notice (red) stays distinguishable from the footer text in the dark theme (WCAG 2.2 AA, axe `link-in-text-block`) (#957).
 
 ### Security
+- **Error texts of the server SDKs no longer name the user**: they give the path and the status, never the query.
 - **Consent holds from the first moment** (D-288): with `consent: "pending"`, the browser SDK writes nothing to the device and asks the server for nothing until the visitor accepts. After a no, `identify` keeps and sends nothing. A no given before `init` counts, and Do Not Track, Global Privacy Control and robots win over a yes.
 - **A no leaves nothing behind**: `setConsent(false)` removes the ids, traits, flags and unsent requests that the SDK kept in the browser. A later yes starts a new visitor.
 - **Clicks and submits hold nothing a person typed**: a submit no longer sends the form's text, nor a click the text around a text area, a list or an editable part. Mail and phone links are not sent, and only the site of the referrer is.
