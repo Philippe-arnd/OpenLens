@@ -20,6 +20,7 @@ mod alert_targets;
 mod alert_unwatched;
 mod alert_upgrade;
 mod announcements;
+mod anonymous_shares;
 mod anonymous_users;
 mod approvals;
 mod board_cohorts;

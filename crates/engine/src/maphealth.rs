@@ -117,6 +117,9 @@ pub struct FeatureHealth {
     pub uses: i64,
     /// Users, last 30 days.
     pub users: i64,
+    /// `users` before the average of the days, to make a share of.
+    #[serde(skip)]
+    pub user_days: i64,
     /// Users who reached its success event, last 30 days.
     pub success_users: i64,
     /// `success_users` over `users`; none without a success event or a
