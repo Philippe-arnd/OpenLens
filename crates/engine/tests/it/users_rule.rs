@@ -397,6 +397,24 @@ async fn a_feature_has_the_same_users_on_every_surface() {
     assert!((c.a.value - 0.2).abs() < 1e-9, "{c:?}");
 }
 
+/// A server error sent with a person's session: `$server` is nobody, as on
+/// the Errors page, and the session is still that person's.
+#[tokio::test]
+async fn the_server_is_not_a_person_on_a_feature_s_page() {
+    let (_dir, q) = store(&[
+        ev("alice", "$identify", "s-1", 10, "/", "{}"),
+        ev("alice", "$click", "s-1", 9, "/search", "{}"),
+        ev("$server", "$error", "s-1", 8, "/search", "{}"),
+    ]);
+    let (m, f) = (map(), Filters::default());
+    let ctx = openlens_engine::feature_context(&q, "p", &m, &History::default(), &f, "search")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((ctx.errors[0].count, ctx.errors[0].users), (1, 0));
+    assert_eq!(ctx.sessions[0].distinct_id, "alice");
+}
+
 /// #1167: without anyone identified the visitors are the users, never
 /// `$server`; once someone is, a feature only visitors use is not unused.
 #[tokio::test]
