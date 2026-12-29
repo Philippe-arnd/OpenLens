@@ -1,8 +1,23 @@
-//! Feature maps, flags, surveys and role counts. Moved out of lib.rs as is (#307).
+//! Settings saved together, feature maps, flags, surveys and role counts. Moved out of lib.rs as is (#307).
 
 use super::*;
 
 impl Meta {
+    /// Store several settings, all of them or none.
+    pub fn set_settings(&self, values: &[(&str, &str)]) -> Result<()> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            for (key, value) in values {
+                tx.execute(
+                    "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![key, value],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
     /// Store a new version of a project's feature map; returns the version.
     /// An identical map is not stored again (same version returned).
     pub fn save_feature_map(&self, project: &str, yaml: &str) -> Result<i64> {

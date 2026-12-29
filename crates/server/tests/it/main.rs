@@ -19,6 +19,7 @@ mod agent_views;
 mod agent_visitors;
 mod agents;
 mod ai_outcomes;
+mod ai_settings;
 mod alert_channels;
 mod alert_rules;
 mod allowlist;
