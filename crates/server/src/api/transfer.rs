@@ -13,7 +13,9 @@ use super::*;
 /// `timestamp`, `properties`), e.g. a past success event. Every imported
 /// event carries `$backfill: true`. A chunk whose SHA-256 was already
 /// imported is refused with 409, so re-running a backfill is safe. A chunk
-/// that gave no event and no person is not kept as imported (#1187).
+/// that gave no event and no person is not kept as imported (#1187). The days
+/// of its events are read from them until they are rolled up again (#1215,
+/// D-272).
 pub(super) async fn import(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -163,26 +165,16 @@ pub(super) async fn import(
                     .and_then(|t| openlens_event::signup_date(t, now)),
             })
             .collect();
-        let kept = crate::identity::record(&st, &pid, &events, &seen).and_then(|()| {
-            let mut w = st
-                .writer
-                .lock()
-                .map_err(|_| "writer lock poisoned".to_owned())?;
-            w.append(&events).map_err(|e| e.to_string())?;
-            Ok(w)
-        });
-        // Nothing was stored: the same chunk sent again must be taken.
-        let mut w = match kept {
-            Ok(w) => w,
-            Err(e) => {
-                return Err(match st.meta.forget_import(&pid, &sha) {
-                    Ok(()) => e,
-                    Err(f) => format!("{e}; this chunk stays marked as imported: {f}"),
-                });
-            }
-        };
-        // Backfilled rows land in old partitions: write them now.
-        w.flush().map(|_| ()).map_err(|e| e.to_string())
+        let stored = crate::identity::record(&st, &pid, &events, &seen)
+            .and_then(|()| crate::imports::store(&st, &pid, &events));
+        match stored {
+            Ok(written) => written,
+            // Nothing was stored: the same chunk sent again must be taken.
+            Err(e) => Err(match st.meta.forget_import(&pid, &sha) {
+                Ok(()) => e,
+                Err(f) => format!("{e}; this chunk stays marked as imported: {f}"),
+            }),
+        }
     })
     .await;
     match stored {

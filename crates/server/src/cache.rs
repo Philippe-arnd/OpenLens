@@ -236,6 +236,9 @@ pub struct Caches {
     pub(crate) handbook: Bounded<String, std::sync::Arc<openlens_engine::handbook::Read>>,
     /// The handbook reads running now, so each starts once.
     pub(crate) handbook_reading: Bounded<String, ()>,
+    /// When an import last stored events in a day of a project (#1215,
+    /// D-272), for the rollup passes. An hour is longer than any table takes.
+    pub(crate) imported: Bounded<(String, chrono::NaiveDate), chrono::DateTime<chrono::Utc>>,
 }
 
 impl Default for Caches {
@@ -287,6 +290,7 @@ impl Default for Caches {
             ),
             handbook: Bounded::new(1_000, 60 * MIN),
             handbook_reading: Bounded::new(1_000, 30 * MIN),
+            imported: Bounded::new(10_000, 60 * MIN),
         }
     }
 }
@@ -328,6 +332,7 @@ impl Caches {
             ("otlp_series", n(self.otlp_series.len())),
             ("handbook", n(self.handbook.len())),
             ("handbook_reading", n(self.handbook_reading.len())),
+            ("imported", n(self.imported.len())),
         ]
     }
 }

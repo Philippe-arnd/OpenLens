@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-271). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-272). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -39,7 +39,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-022](D-022.md) | 2026-11-24 | Ingestion limits follow the connection, and stop on a full disk | accepted |
 | [D-023](D-023.md) | 2026-11-24 | The board's snapshot cap stays at 4 M rows; larger apps wait for daily rollups | accepted |
 | [D-024](D-024.md) | 2026-11-24 | What a beta release promises | accepted |
-| [D-025](D-025.md) | 2026-11-24 | Rollups by 15-minute UTC bucket, gone with the events | amended by [D-026](D-026.md), [D-191](D-191.md), [D-261](D-261.md) |
+| [D-025](D-025.md) | 2026-11-24 | Rollups by 15-minute UTC bucket, gone with the events | amended by [D-026](D-026.md), [D-191](D-191.md), [D-261](D-261.md), [D-272](D-272.md) |
 | [D-026](D-026.md) | 2026-11-24 | Rollups outlive the events | amended by [D-041](D-041.md) |
 | [D-027](D-027.md) | 2026-11-24 | SQL values are bound, or quoted in one place | accepted |
 | [D-028](D-028.md) | 2026-11-24 | Page rollups, and clicks lose their detail after 30 days | amended by [D-158](D-158.md) |
@@ -248,3 +248,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-267](D-267.md) | 2026-12-29 | Each query of a board has two minutes, and one that runs out of memory runs again alone on one thread; people are put on one row before they are counted, task times are exact, and the release states, the delivery metrics, the filter bar and the survival curve read the daily tables in every zone; amends D-068, D-071, D-072, D-074, D-262 | accepted |
 | [D-268](D-268.md) | 2026-12-29 | `session_day` says how a session started (the stored id of its first event, its first page view), and the board's anonymous traffic reads it for closed days; each kept day is rolled up once more for that table; amends D-041, D-111 | accepted |
 | [D-271](D-271.md) | 2026-12-29 | After a change of the feature map, the four daily tables that depend on it are made again in the background for every closed day that has its events, the newest days first; a mark in the file says which map made it; amends D-040, D-148 | accepted |
+| [D-272](D-272.md) | 2026-12-29 | Events that come after a day was rolled up reach its daily tables: once a day at most for those of an SDK that was offline, while the days of an import are read from their events until they are rolled up again; amends D-025 | accepted |

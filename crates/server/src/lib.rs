@@ -52,6 +52,7 @@ mod handbook;
 mod hooks;
 mod icon;
 pub mod identity;
+mod imports;
 mod learnings;
 mod llm;
 mod llm_presets;
@@ -621,10 +622,10 @@ const PASS_LIMIT: Duration = Duration::from_secs(300);
 
 /// Roll up closed days, a few tables per pass, one by one (#1196, D-261):
 /// the tables a day lacks (#322, #451), then those made with another feature
-/// map than the one in force (#1212, D-271). A table that fails is left to a
-/// later pass (`retries`) and stops nothing else; one whose events were
-/// erased meanwhile is done on the next pass. Returns the days that got
-/// their last table.
+/// map than the one in force (#1212, D-271) or before some of their events
+/// came (#1215, D-272). A table that fails is left to a later pass (`retries`)
+/// and stops nothing else; one whose events were erased or imported meanwhile
+/// is done on the next pass. Returns the days that got their last table.
 async fn roll_up(
     state: &AppState,
     now: chrono::DateTime<chrono::Utc>,

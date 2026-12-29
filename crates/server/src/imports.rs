@@ -1,0 +1,68 @@
+//! The events of an import, stored in days that may be rolled up already
+//! (#1215, D-272).
+//!
+//! An import can fill whole days, so their daily tables go before its events
+//! are stored: the boards read these days from their events at once, and a
+//! rollup pass makes the tables again ([`crate::rollup_pass`]). A file comes
+//! in many chunks, one right after the other. No day is rolled up between two
+//! of them, and a table that was being computed when a chunk came is dropped.
+
+use std::collections::BTreeSet;
+
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use openlens_event::Event;
+use openlens_storage::{EVENT_RETENTION_DAYS, rollup};
+
+use crate::AppState;
+
+/// How many seconds a day waits for the next chunk of an import before it is
+/// rolled up. A protection, not a setting (rule 17): the CLI gives up on a
+/// chunk after 30 seconds, so the next one comes sooner, or not at all.
+const QUIET_SECONDS: i64 = 60;
+
+/// Store `events` and write them to Parquet. The outer error says that
+/// nothing was stored; the inner one, that the events wait in the write-ahead
+/// log for the next flush. Blocking.
+pub(crate) fn store(
+    state: &AppState,
+    project: &str,
+    events: &[Event],
+) -> Result<Result<(), String>, String> {
+    let (root, now) = (&state.data_dir, Utc::now());
+    let oldest = (now - Duration::days(EVENT_RETENTION_DAYS)).date_naive();
+    let mut days: BTreeSet<NaiveDate> = events.iter().map(|e| e.timestamp.date_naive()).collect();
+    // The others keep the tables they have: nothing could make them again.
+    days.retain(|day| *day >= oldest && !crate::cold::is_cold(root, project, *day));
+    // No table is written meanwhile.
+    openlens_query::replacing(|| -> Result<Result<(), String>, String> {
+        rollup::forget_for_import(root, project, &days, now).map_err(|e| e.to_string())?;
+        let mut writer = state.writer.lock().map_err(|_| "writer lock poisoned")?;
+        writer.append(events).map_err(|e| e.to_string())?;
+        drop(writer);
+        // Imported rows land in old partitions: write them now.
+        let written = crate::flush_now(state).map(|_| ());
+        // Last, so a table computed from here on has these events.
+        for day in days {
+            let key = (project.to_owned(), day);
+            state.caches.imported.insert(key, Utc::now());
+        }
+        Ok(written)
+    })
+}
+
+/// When an import last stored events in `day`. Read before a table of the day
+/// is computed and again before it is written: if it changed, the table is
+/// without some of them.
+pub(crate) fn last(state: &AppState, project: &str, day: NaiveDate) -> Option<DateTime<Utc>> {
+    state.caches.imported.get(&(project.to_owned(), day))
+}
+
+/// Whether an import may still be sending events for `day`.
+pub(crate) fn under_way(
+    state: &AppState,
+    project: &str,
+    day: NaiveDate,
+    now: DateTime<Utc>,
+) -> bool {
+    last(state, project, day).is_some_and(|at| now - at < Duration::seconds(QUIET_SECONDS))
+}

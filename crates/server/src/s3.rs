@@ -570,7 +570,14 @@ fn sync_tree(
                     .map_err(|e| e.to_string())?
                     .to_string_lossy()
                     .replace('\\', "/");
-                put(cfg, &rel, &fs::read(f).map_err(|e| e.to_string())?)?;
+                let body = match fs::read(f) {
+                    Ok(body) => body,
+                    // Deleted since the listing, as an import does with the
+                    // tables of its days (D-272). The next copy sees it.
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(e.to_string()),
+                };
+                put(cfg, &rel, &body)?;
                 sent += 1;
             }
             fs::write(dir.join(MARK), listing).map_err(|e| e.to_string())?;
@@ -721,6 +728,13 @@ mod tests {
         assert_eq!(sync(&cfg, d.path(), &meta, "2026-11-22").unwrap(), 0);
         fs::write(r.join("person_q.parquet"), b"r2-trimmed").unwrap();
         assert_eq!(sync(&cfg, d.path(), &meta, "2026-11-22").unwrap(), 1);
+        // A table deleted since it was listed does not stop the copy (#1215).
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(r.join("gone"), r.join("click_q.parquet")).unwrap();
+            fs::write(r.join("person_q.parquet"), b"r3").unwrap();
+            assert_eq!(sync(&cfg, d.path(), &meta, "2026-11-22").unwrap(), 1);
+        }
     }
 
     /// The worked "PUT Object" example of the AWS SigV4 documentation.

@@ -10,7 +10,9 @@
 //!
 //! It also leaves a table made with another feature map than the one in
 //! force. A pass makes those again once no day lacks a table (#1212, D-271),
-//! or each change of the map would send the boards back to the events.
+//! or each change of the map would send the boards back to the events. With
+//! them go the tables that some events of their day came after (#1215,
+//! D-272): readers use these all the same, so once a day at most is enough.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -18,13 +20,14 @@ use std::path::Path;
 use chrono::{DateTime, NaiveDate, Utc};
 use openlens_storage::rollup;
 
-use crate::AppState;
 use crate::rollup_write::{self, Outcome};
+use crate::{AppState, imports};
 
 /// The tables a pass has to compute for `project`, in the order to do them:
 /// those that closed days lack ([`rollup::missing`]), then those made with
-/// another feature map than the one in force ([`rollup::outdated`]). `None`
-/// when they cannot be told, which the log explains.
+/// another feature map than the one in force, or before some of their events
+/// came ([`rollup::outdated`]). A day that an import is filling waits until
+/// it is over. `None` when they cannot be told, which the log explains.
 pub(crate) async fn to_do(
     state: &AppState,
     project: &str,
@@ -42,9 +45,11 @@ pub(crate) async fn to_do(
         }
         Err(err) => Err(err),
     };
-    listed
+    let mut tables = listed
         .inspect_err(|err| tracing::warn!(project, %err, "rollups: cannot list the tables"))
-        .ok()
+        .ok()?;
+    tables.retain(|(day, _)| !imports::under_way(state, project, *day, now));
+    Some(tables)
 }
 
 /// [`to_do`], with the feature map `version` in force.
@@ -68,10 +73,12 @@ fn list(
 /// Compute the table `name` of the closed `day`, never beside a board
 /// (#444), and write it.
 ///
-/// Boards, erasures and new feature maps come in between two tables, so
-/// what the table depends on is read here, once the boards are done:
+/// Boards, erasures, imports and new feature maps come in between two
+/// tables, so what the table depends on is read here, once the boards are
+/// done:
 /// - the erasure generation: events erased or moved from then on have the
 ///   write refused;
+/// - the last import into the day, for the same reason;
 /// - the feature map: each row carries its version, and readers drop the
 ///   rows of another one.
 pub(crate) async fn table(
@@ -82,6 +89,7 @@ pub(crate) async fn table(
 ) -> Outcome {
     let quiet = state.boards.exclusive().await;
     let generation = rollup::generation();
+    let imported = imports::last(state, project, day);
     // Not `load_map`: taken for "no map", a map that cannot be read would
     // leave a table that no reader uses until a pass makes it again.
     let map = match crate::read_map(state, project).await {
@@ -105,7 +113,11 @@ pub(crate) async fn table(
             return Outcome::Failed;
         }
     };
+    let st = state.clone();
     rollup_write::table(state, project, day, name, move |root, id| {
+        if imports::last(&st, id, day) != imported {
+            return Ok(false);
+        }
         rollup::write(root, id, day, generation, &batches)
     })
     .await

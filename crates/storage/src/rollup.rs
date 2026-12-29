@@ -26,7 +26,9 @@ use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
 use crate::{EVENT_RETENTION_DAYS, Result, project_dir, sync_dir, valid_project, write_parquet_as};
 
+mod late;
 mod made_with;
+pub use late::forget_for_import;
 pub use made_with::{mark, outdated};
 
 /// The rollup tree's version (see the module docs before changing it).
@@ -570,7 +572,12 @@ fn without(
     if schema_of(name).is_none() || !file.is_file() {
         return Ok(None);
     }
-    let reader = ParquetRecordBatchReaderBuilder::try_new(fs::File::open(&file)?)?;
+    let file = match fs::File::open(&file) {
+        // An import deletes tables without the maintenance lock (D-272).
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        opened => opened?,
+    };
+    let reader = ParquetRecordBatchReaderBuilder::try_new(file)?;
     // The file's own columns: one written before its table gained
     // columns (D-148) keeps the ones it has.
     let schema = reader.schema().clone();
