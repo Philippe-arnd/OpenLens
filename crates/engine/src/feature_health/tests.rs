@@ -684,7 +684,9 @@ async fn the_latest_slow_first_bytes_are_kept() {
         w.flush().unwrap();
     }
     let q = openlens_query::QueryEngine::new(dir.path(), openlens_query::Limits::default());
-    let w = crate::Filters::default().clause(DAYS).unwrap();
+    let f = crate::Filters::default();
+    let w = f.clause(DAYS).unwrap();
+    let q = q.with_params(&f.params().unwrap());
     let by = read::first_bytes(&q, "p", "events", &w, &["/export".to_owned()])
         .await
         .unwrap();
