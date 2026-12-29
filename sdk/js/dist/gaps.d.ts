@@ -27,6 +27,10 @@ export interface Gap {
 export declare function gaps(events: readonly Ev[]): Gap[];
 /** Active time at real offset `t`: `t` less the gaps before it. */
 export declare function toActive(gs: readonly Gap[], t: number): number;
+/** A time as "m:ss". */
+export declare function fmt(ms: number): string;
+/** Real offset `t` as the player's clock reads it: active time, "m:ss". */
+export declare function clockAt(gs: readonly Gap[], t: number): string;
 /** Real offset of active time `a`; a position on a gap lands after it. */
 export declare function toReal(gs: readonly Gap[], a: number): number;
 /** The gap that real offset `t` is in, if any. */
