@@ -272,6 +272,46 @@ fn an_erasure_that_cannot_look_at_a_recording_says_so() {
 }
 
 #[test]
+fn a_deletion_that_stopped_at_its_last_file_is_finished() {
+    let d = tempfile::tempdir().unwrap();
+    append(d.path(), "p", "s", "ann", 0, &raw("[]"), Utc::now()).unwrap();
+    write_derived(d.path(), "p", "s", "moments", b"[]").unwrap();
+    let dir = d.path().join("replay/project=p/s");
+    fs::remove_file(dir.join("00000.zst")).unwrap();
+    fs::remove_file(dir.join("info.json")).unwrap();
+    // A recording that starts has nothing but this for a moment.
+    let new = d.path().join("replay/project=p/new");
+    fs::create_dir(&new).unwrap();
+    fs::write(new.join("info.7.tmp"), b"{").unwrap();
+    assert_eq!(erase(d.path(), "p", &ids(&["ann"])).unwrap(), 0);
+    assert!(!dir.exists());
+    assert!(new.exists());
+}
+
+/// The two first chunks of a recording come at the same instant: both are
+/// kept, and the file that says whose it is can be read.
+#[test]
+fn two_first_chunks_at_once_are_both_stored() {
+    let d = tempfile::tempdir().unwrap();
+    for round in 0..40 {
+        let session = format!("s{round}");
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for seq in 0..4 {
+                let (start, session, root) = (&start, &session, d.path());
+                scope.spawn(move || {
+                    start.wait();
+                    append(root, "p", session, "ann", seq, &raw("[1]"), Utc::now()).unwrap();
+                });
+            }
+        });
+        let loaded = load(d.path(), "p", &session).unwrap().unwrap();
+        assert_eq!(loaded.info.distinct_id, "ann");
+        assert_eq!(loaded.events, "[1,1,1,1]");
+    }
+}
+
+#[test]
 fn a_folder_that_cannot_be_read_is_not_an_empty_one() {
     let d = tempfile::tempdir().unwrap();
     let now = Utc::now();

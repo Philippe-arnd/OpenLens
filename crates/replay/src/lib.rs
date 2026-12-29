@@ -21,6 +21,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{DateTime, Utc};
 use serde::de::{SeqAccess, Visitor};
@@ -321,15 +322,23 @@ pub fn append(
     Ok(packed.len() as u64)
 }
 
+/// Write `path` whole or not at all. Two writers of the same file (the two
+/// first chunks of a recording) each have a temporary file of their own: the
+/// last one to finish stays.
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let tmp = path.with_extension("tmp");
-    {
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let n = WRITES.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("{n}.tmp"));
+    let write = || -> std::io::Result<()> {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
-    }
-    fs::rename(tmp, path)?;
-    Ok(())
+        fs::rename(&tmp, path)
+    };
+    write().map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.into()
+    })
 }
 
 /// The most recently updated recordings of a project, newest first,
@@ -553,9 +562,9 @@ fn erase_one(session: &str, path: &Path, ids: &HashSet<String>) -> Result<bool> 
     let raw = match fs::read(path.join("info.json")) {
         Ok(raw) => raw,
         Err(e) if e.kind() == ErrorKind::NotFound => {
-            // Chunks without it are what a deletion that stopped half-way
-            // left: nothing says whose they are, and nobody can open them.
-            if !chunk_files(path)?.is_empty() {
+            // A file without it is what a deletion that stopped half-way
+            // left: nothing says whose it is, and nobody can open it.
+            if has_leftovers(path)? {
                 fs::remove_dir_all(path)?;
             }
             return Ok(false);
@@ -569,6 +578,17 @@ fn erase_one(session: &str, path: &Path, ids: &HashSet<String>) -> Result<bool> 
         fs::remove_dir_all(path)?;
     }
     Ok(theirs)
+}
+
+/// Whether the folder of a recording holds a finished file. A `.tmp` alone
+/// is the first file of a recording that is only starting.
+fn has_leftovers(dir: &Path) -> Result<bool> {
+    for entry in fs::read_dir(dir)? {
+        if entry?.path().extension().is_none_or(|x| x != "tmp") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Days a recording is kept after its last chunk. Fixed by design (D-015):
