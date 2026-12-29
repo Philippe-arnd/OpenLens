@@ -22,12 +22,14 @@ pub use feedback::trim_feedback;
 mod pending;
 mod recent;
 pub mod relabel;
+mod returned;
 mod segments;
 mod typed;
 pub use disk::{COST_DAYS, DiskUse, disk_use, tree_bytes};
 pub use pending::Pending;
 use pending::projects_of;
 use recent::{Recent, uuid_key};
+pub use returned::take_back;
 pub use segments::{
     DaySize, SegmentFacts, count_rows, day_sizes, days_without_events, segment_facts, segment_files,
 };
