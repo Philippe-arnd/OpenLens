@@ -69,11 +69,14 @@ async fn who_left_a_feature_unfinished_is_the_same_from_the_daily_tables() {
     ];
     // Those who did not: done, and the server said so; done since the last
     // try; done, then back on the page without using it; at it now.
+    // `since` tries on the day of `told`'s success: a day without a session
+    // on any feature has no row in `session_feature_day`, and is read from
+    // its events.
     evs.extend(done("done", 10));
     evs.extend([
         on("told", "$pageview", 8),
         no_session(on("told", "shared", 7)),
-        on("since", "$pageview", 5),
+        on("since", "$pageview", 7),
         on("since", "shared", 0),
         on("scrolled", "$scroll", 6),
         ev("busy", "$pageview", "s-busy", 1, "/share", "{}"),
@@ -107,14 +110,12 @@ async fn who_left_a_feature_unfinished_is_the_same_from_the_daily_tables() {
     h.note_reads(&reads);
     assert_eq!(read(&h, 1).await, left, "from the daily tables");
     let last = rollup::last_closed(Utc::now()).to_string();
-    let read_as_events = |reads: &Reads| {
-        let reads = reads.take();
-        reads
-            .iter()
-            .any(|r| r.event_days.iter().any(|d| *d <= last))
+    let read_as_events = |reads: &Reads| -> Vec<String> {
+        let days = reads.take().into_iter().flat_map(|r| r.event_days);
+        days.filter(|d| *d <= last).collect()
     };
-    assert!(!read_as_events(&reads));
+    assert_eq!(read_as_events(&reads), Vec::<String>::new());
     // Days rolled up with another map say nothing of this one's features.
     assert_eq!(read(&h, 2).await, left, "with a newer map");
-    assert!(read_as_events(&reads));
+    assert!(!read_as_events(&reads).is_empty());
 }
