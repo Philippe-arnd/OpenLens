@@ -276,7 +276,7 @@ impl Writer {
                 recent: {
                     let mut r = Recent::default();
                     for ev in &recovered {
-                        r.insert(uuid_key(&ev.uuid));
+                        r.insert(uuid_key(&ev.uuid) ^ recent::project_key(&ev.project));
                     }
                     r
                 },
@@ -294,7 +294,8 @@ impl Writer {
     }
 
     /// Append events. They are on disk (fsynced) when this returns `Ok`.
-    /// Events whose uuid was stored recently (a resent batch) are dropped.
+    /// Events whose uuid was stored recently in their project (a resent batch)
+    /// are dropped.
     pub fn append(&mut self, events: &[Event]) -> Result<()> {
         let ticket = self.write(events)?;
         self.durable.wait(ticket)
@@ -311,7 +312,7 @@ impl Writer {
         let mut keys = HashSet::new();
         let (mut fresh, mut fresh_keys) = (Vec::new(), Vec::new());
         for ev in events {
-            let key = uuid_key(&ev.uuid);
+            let key = uuid_key(&ev.uuid) ^ recent::project_key(&ev.project);
             if !self.recent.contains(key) && keys.insert(key) {
                 fresh.push(ev.clone());
                 fresh_keys.push(key);

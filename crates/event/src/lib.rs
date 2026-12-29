@@ -371,6 +371,20 @@ pub struct Normalized {
     pub rejected: Vec<(usize, EventError)>,
 }
 
+/// Whether `id` is kept as an event's uuid: [`normalize_batch`] gives a new
+/// one to an event whose uuid is not one.
+#[must_use]
+pub fn is_uuid(id: &str) -> bool {
+    uuid::Uuid::parse_str(id).is_ok()
+}
+
+/// An event's uuid made from `bytes`, the same for the same ones: what an
+/// import gives a line without a uuid, from its content (D-274).
+#[must_use]
+pub fn uuid_from(bytes: [u8; 16]) -> String {
+    uuid::Uuid::from_bytes(bytes).to_string()
+}
+
 /// Validate and normalize a batch for `project`, received at `received_at`.
 ///
 /// Returns `Err` only when the batch as a whole is unacceptable.

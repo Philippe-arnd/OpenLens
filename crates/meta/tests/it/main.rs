@@ -899,14 +899,46 @@ INSERT INTO status_pages VALUES ('default', 'acme', 1, '[]', 7);",
     assert!(row.link);
 }
 
-/// A chunk that could not be stored is taken when it is sent again.
+/// A chunk is imported once it is recorded, for its own project only.
 #[test]
-fn an_import_taken_back_can_be_sent_again() {
+fn an_import_is_known_once_it_is_recorded() {
     let m = Meta::in_memory().unwrap();
+    assert!(!m.was_imported("p", "sha").unwrap());
     assert!(m.record_import("p", "sha", 3).unwrap());
     assert!(!m.record_import("p", "sha", 3).unwrap());
-    m.forget_import("other", "sha").unwrap();
-    assert!(!m.record_import("p", "sha", 3).unwrap());
-    m.forget_import("p", "sha").unwrap();
-    assert!(m.record_import("p", "sha", 3).unwrap());
+    assert!(m.was_imported("p", "sha").unwrap());
+    assert!(!m.was_imported("other", "sha").unwrap());
+}
+
+/// An import of older data fills what is unknown and changes nothing else:
+/// the role, the account, the plan and their histories stay those of the
+/// latest identify.
+#[test]
+fn older_data_does_not_replace_what_is_known_of_a_person() {
+    let m = Meta::in_memory().unwrap();
+    let now = Utc::now();
+    let old = now - Duration::days(365);
+    m.identify("p", "u1", Some("admin"), None, Some("pro"), now)
+        .unwrap();
+    m.identify("p", "u1", Some("viewer"), Some("acme"), Some("free"), old)
+        .unwrap();
+    let u = m.person("p", "u1").unwrap().unwrap();
+    assert_eq!(u.role.as_deref(), Some("admin"));
+    assert_eq!(u.plan.as_deref(), Some("pro"));
+    assert_eq!(u.account.as_deref(), Some("acme"), "it was not known");
+    assert!(u.first_seen < u.last_seen, "{u:?}");
+    assert_eq!(m.role_history("p", "u1").unwrap().len(), 1);
+    assert_eq!(m.plan_history("p", "u1").unwrap().len(), 1);
+    // What comes after it still counts.
+    m.identify(
+        "p",
+        "u1",
+        Some("viewer"),
+        None,
+        None,
+        now + Duration::hours(1),
+    )
+    .unwrap();
+    let u = m.person("p", "u1").unwrap().unwrap();
+    assert_eq!(u.role.as_deref(), Some("viewer"));
 }

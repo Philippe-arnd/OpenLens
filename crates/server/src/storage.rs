@@ -197,6 +197,38 @@ pub(crate) struct S3Form {
     secret: String,
 }
 
+/// Why `f` may not be done now: days live on S3 only, and it would remove
+/// the destination or point it somewhere else, so nothing here could find
+/// them again.
+fn strands_cold_days(state: &AppState, f: &S3Form) -> Option<String> {
+    let stored = |key: &str| {
+        let v = state.meta.setting(&format!("s3:{key}")).ok().flatten();
+        v.unwrap_or_default()
+    };
+    let same = |key: &str, new: &str| stored(key) == new;
+    let kept = match f.action.as_str() {
+        "test" => true,
+        // No destination yet, or none any more: giving one strands nothing.
+        _ if stored("bucket").is_empty() => true,
+        "remove" => false,
+        _ => {
+            same("bucket", f.bucket.trim())
+                && same("endpoint", f.endpoint.trim().trim_end_matches('/'))
+                && same("prefix", f.prefix.trim().trim_matches('/'))
+        }
+    };
+    let days = if kept {
+        0
+    } else {
+        crate::cold::cold_days(&state.data_dir).len()
+    };
+    (days > 0).then(|| {
+        format!(
+            "{days} days of events are on S3 only: this destination is the way back to them. Turn the cold tier off, then export the data of one person in each project: that brings the project's days back to this server."
+        )
+    })
+}
+
 /// `POST /settings/storage/s3`: `save`, `test` or `remove`.
 pub(crate) async fn s3(
     _: crate::access::Admin,
@@ -211,6 +243,13 @@ pub(crate) async fn s3(
             Some("The S3 settings come from the environment; change them there.".into()),
         )
         .await;
+    }
+    if let Some(why) = strands_cold_days(&state, &f) {
+        return if f.action == "remove" {
+            render(&state, None, Some(why)).await
+        } else {
+            s3_failed(&state, &f, why).await
+        };
     }
     match f.action.as_str() {
         "remove" => {
