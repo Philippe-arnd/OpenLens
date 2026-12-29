@@ -72,6 +72,13 @@ def filtered_board(d):
     return get(d, "board_role_filter_cold_s")
 
 
+def peak_memory(d):
+    """Of the servers that showed the default board, and of the one that every
+    page was read from: since D-263 the board leaves most of the work to them."""
+    peaks = [get(d, "peak_rss_mb_max")] + ([get(d, "pages_peak_rss_mb")] if "pages" in d else [])
+    return None if None in peaks else max(peaks)
+
+
 def ratio(d):
     default, filtered = default_board(d), filtered_board(d)
     return filtered / default if default and filtered is not None else None
@@ -88,8 +95,8 @@ PERF = [
     ("Failed requests while boards are read", failures("with_board"), False, 0, 0, "", True),
 ]
 SCALE = [
-    ("4 M events: default board, median of three", scale(default_board), False, 7, 8, "s", False),
-    ("4 M events: peak memory", scale(lambda d: get(d, "peak_rss_mb_max")), False, 650, 900, "MB", False),
+    ("4 M events: default board, median of three", scale(default_board), False, 4, 8, "s", False),
+    ("4 M events: peak memory, the board and every page", scale(peak_memory), False, 650, 900, "MB", False),
 ]
 # Nothing fails for these. The ratio warns above its level: it was read on
 # boards that computed everything, and D-263 changed what the default board

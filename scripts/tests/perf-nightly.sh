@@ -72,7 +72,7 @@ night() {
       with_board: {failed_requests: 0, latency_ms: {p99: 18}, board: {pages: $p, us: {p50: 6000}}}};
     {perf: {series: 2, date: "2027-01-02", sha: "0123456789", processor: "A", threads: 4, turn_seconds: 20, release: "v1.2.3", same_binary: false, release_error: null,
       turns: [range(3) | turn("release"; 100000; 5000), turn("main"; 99000; 5100)]},
-     scale: {profile: "realistic", default_board_ms: [5000, 4000, 6000], board_role_filter_cold_s: 4, peak_rss_mb_max: 500}}
+     scale: {profile: "realistic", default_board_ms: [2000, 1000, 9000], board_role_filter_cold_s: 1, peak_rss_mb_max: 300, pages: [], pages_peak_rss_mb: 500}}
     | '"$2" > "$tmp/night.json"
   jq .perf "$tmp/night.json" > "$1/perf.json"
   jq .scale "$tmp/night.json" > "$1/scale.json"
@@ -101,10 +101,12 @@ expect "a refused request" 3 . '.perf.turns[1].ingest.failed_requests = 1'
 expect "a refused request of the release" 0 . '.perf.turns[0].ingest.failed_requests = 1'
 expect "no measurement of main" 3 . '(.perf.turns) |= map(select(.side == "release"))'
 expect "too much memory twice" 3 '.scale.peak_rss_mb_max = 700' '.scale.peak_rss_mb_max = 700'
-expect "a slow default board twice" 3 '.scale.default_board_ms = [8000, 7500, 1000]' '.scale.default_board_ms = [8000, 7500, 1000]'
+expect "too much memory for a page twice" 3 '.scale.pages_peak_rss_mb = 700' '.scale.pages_peak_rss_mb = 700'
+expect "a server that died on a page" 3 . '.scale.pages_peak_rss_mb = null'
+expect "a slow default board twice" 3 '.scale.default_board_ms = [5000, 4500, 1000]' '.scale.default_board_ms = [5000, 4500, 1000]'
 expect "another profile at scale" 0 '.scale.peak_rss_mb_max = 700' '.scale |= (.profile = "persona" | .peak_rss_mb_max = 700)'
 expect "a slow filtered board" 0 '.scale.board_role_filter_cold_s = 9' '.scale.board_role_filter_cold_s = 9'
-grep -q 'filtered board takes 1.80 times' "$tmp/warnings" || fail "the ratio does not warn: $(cat "$tmp/warnings")"
+grep -q 'filtered board takes 4.50 times' "$tmp/warnings" || fail "the ratio does not warn: $(cat "$tmp/warnings")"
 
 # Slower than the release on the same machine: a warning, never an alarm.
 expect "slower than the release" 0 "$(main_ingest 85000)" "$(main_ingest 85000)"

@@ -171,10 +171,14 @@ LOG=server-pages.log
 start
 idle
 python3 "$PERF/pages.py" 18741 "$PID" pages.json >> "$GITHUB_STEP_SUMMARY"
-python3 - <<'PY3'
-import json
+# Nothing when that server died.
+peak=$(awk '/VmHWM/ {print int($2 / 1024)}' "/proc/$PID/status" || true)
+printf '\nPeak memory of this server: %s MB.\n' "${peak:-unknown}" >> "$GITHUB_STEP_SUMMARY"
+python3 - "$peak" <<'PY3'
+import json, sys
 d = json.load(open("scale.json"))
 d["pages"] = json.load(open("pages.json"))
+d["pages_peak_rss_mb"] = int(sys.argv[1]) if sys.argv[1] else None
 json.dump(d, open("scale.json", "w"), indent=2)
 PY3
 rm -f pages.json
