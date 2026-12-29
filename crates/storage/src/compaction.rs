@@ -5,7 +5,8 @@
 //! a day of 4 M events held more than a gigabyte. Segments are now sorted
 //! by (event, timestamp) when they are written, so the day is a k-way merge
 //! of sorted inputs, written through one Parquet writer in row groups: about
-//! one batch per input stays in memory, whatever the size of the day.
+//! one batch per input stays in memory, and what waits to be written, bounded
+//! in rows and in bytes, whatever the size of the day.
 //!
 //! The output is every row, sorted by (event, timestamp), one per event name
 //! and uuid. A resent event keeps its name, so it is stored once, and the
@@ -31,6 +32,10 @@ use crate::{Result, StorageError, event_schema, sorted, write_tmp, writer_props}
 const READ_ROWS: usize = 8192;
 /// Rows per batch handed to the writer (one row group each).
 const WRITE_ROWS: usize = 64 * 1024;
+/// Bytes that wait in memory before they are written, whatever the rows. A
+/// protection: the properties of one event can have 64 kB, so that many rows
+/// could take 4 GB. Rows of the usual width reach [`WRITE_ROWS`] first.
+const WRITE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Merge the Parquet files of `dir` into one when it holds at least
 /// `min_files`. Returns whether it did.
@@ -50,7 +55,8 @@ pub(crate) fn compact_dir(dir: &Path, min_files: usize) -> Result<bool> {
             inputs.push(put(dir, |tmp| write_tmp(tmp, &batch), &[f])?);
         }
     }
-    put(dir, |tmp| merge(&inputs, tmp), &inputs)?;
+    let whole = |tmp: &Path| merge(&inputs, tmp, WRITE_ROWS, WRITE_BYTES).map(|_| ());
+    put(dir, whole, &inputs)?;
     Ok(true)
 }
 
@@ -127,13 +133,16 @@ struct Cursor {
     held: usize,
     row: usize,
     rows: usize,
+    /// The bytes of one row of the current batch, on average.
+    width: usize,
     /// The event name of the current row, shared with the rows before it
     /// that have the same one.
     event: Rc<str>,
 }
 
-/// Merge sorted `inputs` into the Parquet file `out`.
-fn merge(inputs: &[PathBuf], out: &Path) -> Result<()> {
+/// Merge sorted `inputs` into the Parquet file `out`, at most `most_rows`
+/// or about `most_bytes` at a time. Returns the most rows written at once.
+fn merge(inputs: &[PathBuf], out: &Path, most_rows: usize, most_bytes: usize) -> Result<usize> {
     let schema = event_schema();
     let mut writer =
         ArrowWriter::try_new(File::create(out)?, schema.clone(), Some(writer_props()?))?;
@@ -150,6 +159,7 @@ fn merge(inputs: &[PathBuf], out: &Path) -> Result<()> {
             held: 0,
             row: 0,
             rows: 0,
+            width: 0,
             event: Rc::from(""),
         };
         if advance(&mut c, &mut held)? {
@@ -162,7 +172,10 @@ fn merge(inputs: &[PathBuf], out: &Path) -> Result<()> {
     // may be far apart there: each send corrects the client's clock again.
     let mut seen: HashSet<u128> = HashSet::new();
     let mut name: Rc<str> = Rc::from("");
-    let mut pending: Vec<(usize, usize)> = Vec::with_capacity(WRITE_ROWS);
+    let mut pending: Vec<(usize, usize)> = Vec::new();
+    // The bytes read since the last write, repeated rows included: the batch
+    // they are in stays in memory too.
+    let (mut waiting, mut largest) = (0, 0);
     while let Some(Reverse((event, _, i))) = heap.pop() {
         if event != name {
             seen.clear();
@@ -182,20 +195,28 @@ fn merge(inputs: &[PathBuf], out: &Path) -> Result<()> {
         if keep {
             pending.push((c.held, c.row));
         }
+        waiting += c.width;
         c.row += 1;
         let more = c.row < c.rows || advance(c, &mut held)?;
         if more {
             let (e, t) = key(&held, c)?;
             heap.push(Reverse((e, t, i)));
         }
-        if pending.len() >= WRITE_ROWS {
+        if pending.len() >= most_rows || waiting >= most_bytes {
+            largest = largest.max(pending.len());
+            waiting = 0;
             flush(&mut writer, &mut held, &mut cursors, &mut pending)?;
+            // The writer keeps a row group in memory until it is full.
+            if writer.in_progress_size() >= most_bytes {
+                writer.flush()?;
+            }
         }
     }
+    largest = largest.max(pending.len());
     flush(&mut writer, &mut held, &mut cursors, &mut pending)?;
     let file = writer.into_inner()?;
     file.sync_all()?;
-    Ok(())
+    Ok(largest)
 }
 
 /// Load the cursor's next non-empty batch; false at the end of its file.
@@ -205,6 +226,7 @@ fn advance(c: &mut Cursor, held: &mut Vec<RecordBatch>) -> Result<bool> {
         let b = crate::typed::conform(&b?)?;
         if b.num_rows() > 0 {
             c.rows = b.num_rows();
+            c.width = b.get_array_memory_size().div_ceil(c.rows);
             c.row = 0;
             c.held = held.len();
             held.push(b);
@@ -255,4 +277,66 @@ fn flush(
     }
     *held = kept;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::NaiveDate;
+    use openlens_event::Event;
+
+    use super::*;
+
+    /// A segment of 400 events, one every two seconds from `from`, whose
+    /// properties have `width` bytes.
+    fn segment(dir: &Path, from: u32, width: usize) -> PathBuf {
+        let day = NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+        let start = day.and_hms_opt(9, 0, 0).unwrap().and_utc();
+        let events: Vec<Event> = (0..400)
+            .map(|i| {
+                let at = start + chrono::Duration::seconds(i64::from(from + 2 * i));
+                Event {
+                    uuid: uuid::Uuid::now_v7().to_string(),
+                    project: "p".into(),
+                    event: "$pageview".into(),
+                    distinct_id: "u1".into(),
+                    session_id: None,
+                    timestamp: at,
+                    received_at: at,
+                    url: None,
+                    path: None,
+                    feature: None,
+                    role: None,
+                    account: None,
+                    plan: None,
+                    environment: "production".into(),
+                    release: None,
+                    flags: None,
+                    properties: format!("{{\"text\":\"{}\"}}", "x".repeat(width)),
+                }
+            })
+            .collect();
+        let all: Vec<&Event> = events.iter().collect();
+        let file = dir.join(format!("{from}.parquet"));
+        write_tmp(&file, &sorted(&crate::to_batch(&all).unwrap()).unwrap()).unwrap();
+        file
+    }
+
+    /// Wide rows are written a few at a time, and none is lost or moved.
+    #[test]
+    fn what_waits_to_be_written_is_bounded_in_bytes_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let inputs = [segment(dir.path(), 0, 4_000), segment(dir.path(), 1, 4_000)];
+        let merged = |name: &str, most_bytes: usize| {
+            let out = dir.path().join(name);
+            let largest = merge(&inputs, &out, WRITE_ROWS, most_bytes).unwrap();
+            (largest, read_all(&out).unwrap())
+        };
+        let (largest, whole) = merged("whole", WRITE_BYTES);
+        assert_eq!((largest, whole.num_rows()), (800, 800));
+        // Each row has 4,000 bytes at least.
+        let (largest, in_parts) = merged("parts", 400_000);
+        assert!((1..=100).contains(&largest), "{largest} rows at once");
+        assert_eq!(in_parts, whole);
+        assert!(is_sorted(&dir.path().join("parts")).unwrap());
+    }
 }
