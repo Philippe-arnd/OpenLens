@@ -182,6 +182,22 @@ fn a_patient_engine_only_waits_longer() {
     assert_eq!(q.patient().limits.timeout, long.timeout, "never shorter");
 }
 
+/// D-267: queries that fail one after the other, each after its own limit,
+/// do not keep the others waiting for as long as there are queries.
+#[tokio::test]
+async fn the_queries_of_a_board_stop_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut board = QueryEngine::new(dir.path(), Limits::default()).patient();
+    assert!(board.time_left() <= board.limits.timeout);
+    assert!(board.sql("p", "SELECT 1 AS n").await.is_ok());
+    let started = board.end.unwrap() - TOGETHER;
+    board.end = Some(started);
+    let late = board.sql("p", "SELECT 1 AS n").await;
+    assert!(matches!(late, Err(QueryError::Timeout(_))), "{late:?}");
+    let alone = board.alone().sql("p", "SELECT 1 AS n").await;
+    assert!(alone.is_err(), "nor does a second attempt");
+}
+
 #[test]
 fn running_out_of_memory_is_said_plainly() {
     let e = friendly(QueryError::Rejected(

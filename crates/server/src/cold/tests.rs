@@ -636,6 +636,21 @@ fn late_events_join_a_cold_day() {
     assert_eq!(t.rows(), 2);
 }
 
+/// An import between the checks and the move deletes the day's tables: the
+/// day stays on the disk, where the next pass makes them again.
+#[test]
+fn a_day_whose_tables_went_during_the_checks_does_not_move() {
+    let t = Tier::new();
+    put_events(t.root(), &[event(t.old, "ann", 1)]);
+    t.sync().unwrap();
+    let day = ("p", t.old);
+    assert!(!offload_day(&t.cfg, t.root(), &t.meta, day, &mut 0).unwrap());
+    assert!(cold_days(t.root()).is_empty());
+    assert_eq!(t.rows(), 1);
+    put_rollup(t.root(), t.old);
+    assert!(offload_day(&t.cfg, t.root(), &t.meta, day, &mut 0).unwrap());
+}
+
 /// Before 0.19.1 the objects a rewrite replaced stayed on S3.
 fn two_versions(t: &Tier) -> String {
     put_events(t.root(), &[event(t.old, "ann", 1), event(t.old, "bob", 2)]);

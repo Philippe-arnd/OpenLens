@@ -26,6 +26,7 @@ mod returned;
 mod rewrite;
 mod segments;
 mod typed;
+mod unfinished;
 pub use disk::{COST_DAYS, DiskUse, disk_use, tree_bytes};
 pub use pending::Pending;
 use pending::projects_of;
@@ -244,6 +245,11 @@ impl Writer {
         let wal_dir = root.join("wal");
         fs::create_dir_all(&wal_dir)?;
         fs::create_dir_all(events_dir(&root))?;
+        match unfinished::sweep(&root) {
+            Ok(0) => {}
+            Ok(files) => tracing::info!(files, "deleted what a crash left half written"),
+            Err(err) => tracing::warn!(%err, "half-written files not deleted"),
+        }
 
         let mut recovered = Vec::new();
         let mut max_seq = 0;
@@ -645,6 +651,17 @@ pub fn erase(root: &Path, project: &str, ids: &HashSet<String>) -> Result<usize>
     if ids.is_empty() {
         return Ok(0);
     }
+    let done = erase_files(root, project, ids);
+    // Also when it stopped half-way: a table computed before, with what is
+    // gone now, must not be written.
+    if !matches!(done, Ok((0, 0))) {
+        rollup::bump();
+    }
+    done.map(|(events, _)| events)
+}
+
+/// [`erase`]: the events removed and the days of rollups changed.
+fn erase_files(root: &Path, project: &str, ids: &HashSet<String>) -> Result<(usize, usize)> {
     let pdir = project_dir(root, project)?;
     let mut removed = 0;
     if pdir.is_dir() {
@@ -656,23 +673,21 @@ pub fn erase(root: &Path, project: &str, ids: &HashSet<String>) -> Result<usize>
             let day = segments::day_of(&date);
             removed += rewrite_day(&date, &mut |b: &RecordBatch| {
                 let (kept, gone) = without_people(b, ids)?;
-                // Before the events: a crash in between leaves no count of
-                // them.
+                // Every table of the day may count them, also where their
+                // rows say someone else: an anonymous id counts for the
+                // person it is linked to. Before the events: a crash in
+                // between leaves no count of them.
                 if gone > 0
                     && let Some(day) = day
                 {
-                    rollup::forget_partial(root, project, day)?;
+                    rollup::forget_day(root, project, day)?;
                 }
                 Ok((kept, gone))
             })?;
         }
     }
     // The rollups hold these people too, also past retention (D-026).
-    let days = rollup::erase(root, project, ids)?;
-    if removed > 0 || days > 0 {
-        rollup::bump();
-    }
-    Ok(removed)
+    Ok((removed, rollup::erase(root, project, ids)?))
 }
 
 /// [`erase`] for one day only (a day brought back from the cold tier,
@@ -687,11 +702,11 @@ pub fn erase_day(
     if ids.is_empty() || !dir.is_dir() {
         return Ok(0);
     }
-    let removed = rewrite_day(&dir, &mut |b: &RecordBatch| without_people(b, ids))?;
-    if removed > 0 {
+    let removed = rewrite_day(&dir, &mut |b: &RecordBatch| without_people(b, ids));
+    if !matches!(removed, Ok(0)) {
         rollup::bump();
     }
-    Ok(removed)
+    removed
 }
 
 /// `b` without the events of `ids`, and how many they were.

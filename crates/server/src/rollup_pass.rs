@@ -15,9 +15,11 @@
 //! D-272): readers use these all the same, so once a day at most is enough.
 
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::path::Path;
 
 use chrono::{DateTime, NaiveDate, Utc};
+use futures::FutureExt;
 use openlens_storage::rollup;
 
 use crate::rollup_write::{self, Outcome};
@@ -87,6 +89,16 @@ pub(crate) async fn table(
     day: NaiveDate,
     name: &'static str,
 ) -> Outcome {
+    // One that crashes is one that fails: the others are still made.
+    let made = AssertUnwindSafe(make(state, project, day, name)).catch_unwind();
+    made.await.unwrap_or_else(|_| {
+        tracing::error!(project, %day, table = name, "rollup crashed");
+        Outcome::Failed
+    })
+}
+
+/// [`table`], which may crash.
+async fn make(state: &AppState, project: &str, day: NaiveDate, name: &'static str) -> Outcome {
     let quiet = state.boards.exclusive().await;
     let generation = rollup::generation();
     let imported = imports::last(state, project, day);
@@ -195,6 +207,20 @@ impl Retries {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// A write that crashes costs its own table: the lock it held still
+    /// serves the others, and the erasures.
+    #[tokio::test]
+    async fn a_table_whose_write_crashes_does_not_stop_the_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let day: NaiveDate = "2026-03-17".parse().unwrap();
+        let (state, project) = crate::jobs_tests::server_with(dir.path(), &[day]).await;
+        let crash = |_: &Path, _: &str| -> openlens_storage::Result<bool> { panic!("a bug") };
+        let made = rollup_write::table(&state, &project, day, "person_day", crash).await;
+        assert_eq!(made, Outcome::Failed);
+        let next = table(&state, &project, day, "person_day").await;
+        assert_eq!(next, Outcome::Written);
+    }
 
     /// The lock is free between two tables, so a feature map can be saved
     /// then. A table made with the map before would not be used (D-040),

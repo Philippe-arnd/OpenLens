@@ -7,7 +7,6 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 ## Adding a decision
 
 1. Take the next free number: one more than the highest in the index (today D-274). Never reuse a gap.
-1. Take the next free number: one more than the highest in the index (today D-272). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -240,9 +239,6 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-254](D-254.md) | 2026-12-28 | An instance admin sets the GitHub repository of a project, since every project shares the token; an agent files `tickets.target` as an approval request; amends D-130, D-166 | accepted |
 | [D-255](D-255.md) | 2026-12-28 | A proposal made with a `read` token takes the place of nothing: a `write` token replaces it, and only a `write` token answers what a person asked; amends D-114, D-236 | accepted |
 | [D-259](D-259.md) | 2026-12-28 | A ticket's closing day may be one day ahead of UTC, the agent's local day; it is kept as today in UTC; amends D-166 | accepted |
-| [D-270](D-270.md) | 2026-12-29 | The S3 copy follows the disk: a file replaced here and the days of a deleted project are deleted there at the next hourly copy; an object this server did not send is never deleted as replaced; amends D-016, D-031 | accepted |
-| [D-273](D-273.md) | 2026-12-29 | A new account gets a random id; the failure budget covers every place that reads a bearer token; an access check that cannot read the store refuses; amends D-141 | accepted |
-| [D-274](D-274.md) | 2026-12-29 | An imported event without a `uuid` gets one from its content, so sending it again stores it once; a chunk counts as imported once its events are stored | accepted |
 | [D-261](D-261.md) | 2026-12-29 | The daily tables of a closed day are computed and written one by one, each within two minutes: a board waits for one table, one that fails stops nothing else and is tried again less and less often; amends D-025, D-051 | accepted |
 | [D-262](D-262.md) | 2026-12-29 | In every time zone, the board counts people per day from the daily rollups: a row counts on the local days of its first and last moments, which gives the numbers of the events; amends D-040, D-061, D-137 | amended by [D-267](D-267.md) |
 | [D-263](D-263.md) | 2026-12-29 | The home page computes only what it shows: the comparisons, the weekly cohorts, the releases table, the journeys, the funnels and the task times are computed when something asks for the whole board, then kept beside it; amends D-055, D-064, D-161 | accepted |
@@ -252,5 +248,8 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-267](D-267.md) | 2026-12-29 | Each query of a board has two minutes, and one that runs out of memory runs again alone on one thread; people are put on one row before they are counted, task times are exact, and the release states, the delivery metrics, the filter bar and the survival curve read the daily tables in every zone; amends D-068, D-071, D-072, D-074, D-262 | accepted |
 | [D-268](D-268.md) | 2026-12-29 | `session_day` says how a session started (the stored id of its first event, its first page view), and the board's anonymous traffic reads it for closed days; each kept day is rolled up once more for that table; amends D-041, D-111 | accepted |
 | [D-269](D-269.md) | 2026-12-29 | A block of the board that cannot be read leaves the others: the page and the API name it and say why, what decides from a board refuses it, and the board is computed again soon; amends D-071, D-264 | accepted |
+| [D-270](D-270.md) | 2026-12-29 | The S3 copy follows the disk: a file replaced here and the days of a deleted project are deleted there at the next hourly copy; an object this server did not send is never deleted as replaced; amends D-016, D-031 | accepted |
 | [D-271](D-271.md) | 2026-12-29 | After a change of the feature map, the four daily tables that depend on it are made again in the background for every closed day that has its events, the newest days first; a mark in the file says which map made it; amends D-040, D-148 | accepted |
 | [D-272](D-272.md) | 2026-12-29 | Events that come after a day was rolled up reach its daily tables: once a day at most for those of an SDK that was offline, while the days of an import are read from their events until they are rolled up again; amends D-025 | accepted |
+| [D-273](D-273.md) | 2026-12-29 | A new account gets a random id; the failure budget covers every place that reads a bearer token; an access check that cannot read the store refuses; amends D-141 | accepted |
+| [D-274](D-274.md) | 2026-12-29 | An imported event without a `uuid` gets one from its content, so sending it again stores it once; a chunk counts as imported once its events are stored | accepted |

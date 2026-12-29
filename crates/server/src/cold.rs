@@ -384,9 +384,20 @@ fn offload_day(
         }
         return Ok(false);
     }
-    write_marker(root, project, day, &names, true)?;
-    leave_disk(&dir, &local)?;
-    Ok(true)
+    // An import takes the same lock. It deletes the daily tables of a day
+    // that is not cold, and nothing makes them again once it is (D-272).
+    let unchanged = openlens_query::replacing(|| -> Result<bool, String> {
+        let same = s3::day_files(&dir)? == local
+            && openlens_storage::rollup::has(root, project, day).map_err(|e| e.to_string())?;
+        if same {
+            write_marker(root, project, day, &names, true)?;
+        }
+        Ok(same)
+    })?;
+    if unchanged {
+        leave_disk(&dir, &local)?;
+    }
+    Ok(unchanged)
 }
 
 /// Everyone ever forgotten in `project`.

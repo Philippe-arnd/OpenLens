@@ -319,6 +319,33 @@ async fn a_long_number_outlives_its_board_but_not_an_erasure() {
     assert_eq!(orders().await, None, "nothing was paid");
 }
 
+/// D-264: a board tells the time from which events are missing, which is
+/// when its computation started: a large app's runs for half a minute.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_board_behind_its_data_counts_the_time_it_took_to_compute() {
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Behind", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let f = crate::board_query::BoardQuery::default()
+        .filters("UTC")
+        .unwrap();
+    super::board(&state, &p.id, &f, None).await.unwrap();
+    let e = state.boards.get(&super::key_of(&p.id, &f, None)).unwrap();
+    let took = |took: Duration| super::Entry { took, ..e.clone() };
+    let ended = chrono::Utc::now();
+    assert!(
+        took(Duration::ZERO)
+            .behind_since(e.generation + 1)
+            .is_none()
+    );
+    let slow = took(super::LIVE);
+    let since = slow.behind_since(e.generation + 1).unwrap();
+    assert!(since <= ended - chrono::Duration::from_std(super::LIVE).unwrap());
+    assert!(slow.behind_since(e.generation).is_none(), "nothing newer");
+}
+
 /// D-266: a board says when its long numbers were counted once that is over
 /// a minute ago. Before, nobody needs to know.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

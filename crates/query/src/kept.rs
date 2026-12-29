@@ -57,6 +57,13 @@ struct Held {
     keep: Duration,
 }
 
+impl Held {
+    /// Whether it is still given to who asks for it.
+    fn given(&self) -> bool {
+        self.since.elapsed() < self.keep
+    }
+}
+
 /// Locked while the result is computed: whoever asks for it meanwhile waits
 /// instead of computing it too.
 type Slot = Arc<tokio::sync::Mutex<Option<Held>>>;
@@ -67,12 +74,16 @@ type Key = (String, &'static str, String);
 /// The results kept for one data root. Each slot goes with the time it was
 /// last asked for.
 #[derive(Default)]
-pub struct Kept(Mutex<HashMap<Key, (Instant, Slot)>>);
+pub struct Kept {
+    slots: Mutex<HashMap<Key, (Instant, Slot)>>,
+    /// When each project was last forgotten ([`Kept::forget`]).
+    forgotten: Mutex<HashMap<String, DateTime<Utc>>>,
+}
 
 impl std::fmt::Debug for Kept {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Kept")
-            .field("results", &self.0.lock().map_or(0, |m| m.len()))
+            .field("results", &self.slots.lock().map_or(0, |m| m.len()))
             .finish()
     }
 }
@@ -97,7 +108,7 @@ impl Kept {
     {
         let slot = self.slot((project.to_owned(), what, key));
         let mut held = slot.lock().await;
-        if let Some(h) = held.as_ref().filter(|h| h.since.elapsed() < h.keep)
+        if let Some(h) = held.as_ref().filter(|h| h.given())
             && let Some(value) = h.value.downcast_ref::<T>()
         {
             return Ok(Dated {
@@ -116,12 +127,25 @@ impl Kept {
         Ok(Dated { value, at })
     }
 
-    /// Events of `project` were erased, or moved to another environment:
-    /// nothing computed before now is given again, even by a computation
-    /// that ends later.
+    /// Events of `project` were erased, moved to another environment or
+    /// imported into past days: nothing computed before now is given again,
+    /// even by a computation that ends later.
     pub fn forget(&self, project: &str) {
+        // First, or a computation that starts in between would not see it.
+        if let Ok(mut forgotten) = self.forgotten.lock() {
+            forgotten.insert(project.to_owned(), Utc::now());
+        }
         // A computation under way holds a slot that nobody can find again.
         self.retain(|(p, ..)| p != project);
+    }
+
+    /// Whether `project` was forgotten since `then`. Forgetting comes with
+    /// the loss of daily tables: a result made from what was read before,
+    /// such as the list of the days that have one, counts nobody on these
+    /// days. It must not be kept, also when its own computation starts later.
+    pub fn forgotten_since(&self, project: &str, then: DateTime<Utc>) -> bool {
+        let forgotten = self.forgotten.lock();
+        forgotten.map_or(true, |f| f.get(project).is_some_and(|at| *at >= then))
     }
 
     /// Compute `what` again the next time it is asked for in `project`.
@@ -130,7 +154,7 @@ impl Kept {
     }
 
     fn retain(&self, stays: impl Fn(&Key) -> bool) {
-        if let Ok(mut slots) = self.0.lock() {
+        if let Ok(mut slots) = self.slots.lock() {
             slots.retain(|key, _| stays(key));
         }
     }
@@ -138,9 +162,19 @@ impl Kept {
     /// The slot of `key`, made when missing. A poisoned lock gives one of
     /// its own: the result is computed again, and shared with nobody.
     fn slot(&self, key: Key) -> Slot {
-        let Ok(mut slots) = self.0.lock() else {
+        let Ok(mut slots) = self.slots.lock() else {
             return Slot::default();
         };
+        if !slots.contains_key(&key) {
+            // What is not given any more only holds memory. One that is being
+            // computed, or read, is in use.
+            slots.retain(|_, (_, slot)| {
+                Arc::strong_count(slot) > 1
+                    || slot
+                        .try_lock()
+                        .is_ok_and(|held| held.as_ref().is_some_and(Held::given))
+            });
+        }
         if slots.len() >= CAPACITY
             && !slots.contains_key(&key)
             && let Some(oldest) = slots
@@ -285,6 +319,26 @@ mod tests {
         assert_eq!((get("a", 2).await, get("b", 2).await), (2, 1));
     }
 
+    /// A result of a past hour, day or release is under a key that nobody
+    /// asks for again.
+    #[tokio::test]
+    async fn a_result_that_is_not_given_any_more_is_dropped() {
+        let kept = Kept::default();
+        ask(&kept, "over", Duration::ZERO, 1).await;
+        ask(&kept, "p", HOUR, 1).await;
+        let during = kept.get("slow", "n", String::new(), |_| HOUR, async {
+            ask(&kept, "new", HOUR, 1).await;
+            Ok::<_, ()>(1_i64)
+        });
+        during.await.unwrap();
+        let mut left: Vec<String> = {
+            let slots = kept.slots.lock().unwrap();
+            slots.keys().map(|(project, ..)| project.clone()).collect()
+        };
+        left.sort();
+        assert_eq!(left, ["new", "p", "slow"], "one being computed stays");
+    }
+
     #[tokio::test]
     async fn the_least_recently_asked_for_makes_room() {
         let kept = Kept::default();
@@ -294,7 +348,7 @@ mod tests {
         // The oldest is asked for again: the second one goes instead.
         ask(&kept, "p0", HOUR, 2).await;
         ask(&kept, "new", HOUR, 1).await;
-        assert_eq!(kept.0.lock().unwrap().len(), CAPACITY);
+        assert_eq!(kept.slots.lock().unwrap().len(), CAPACITY);
         assert_eq!(ask(&kept, "p0", HOUR, 3).await, 1);
         assert_eq!(ask(&kept, "p1", HOUR, 3).await, 3);
     }

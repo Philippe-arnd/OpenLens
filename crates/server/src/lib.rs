@@ -34,6 +34,7 @@ mod cohorts;
 mod cold;
 mod commands;
 mod comments;
+mod compaction;
 mod connect_app;
 mod cookieless;
 mod csrf;
@@ -402,7 +403,7 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
             // It holds no data: a pass that crashed must not stop the next.
             privacy::MAINTENANCE.clear_poison();
             let s = st.clone();
-            match tokio::task::spawn_blocking(move || compact(&s)).await {
+            match tokio::task::spawn_blocking(move || compaction::compact(&s)).await {
                 Ok(Ok(())) => {}
                 Ok(Err(err)) => tracing::error!(%err, "compaction failed"),
                 Err(err) => tracing::error!(%err, "compaction crashed"),
@@ -553,69 +554,6 @@ fn flush(state: &AppState) -> Result<(), String> {
             }
         }
     }
-    Ok(())
-}
-
-/// Compaction, erasure re-apply and retention for every project.
-fn compact(state: &AppState) -> Result<(), String> {
-    let _guard = privacy::MAINTENANCE
-        .lock()
-        .map_err(|_| "maintenance lock poisoned")?;
-    // What the disk holds, for the recordings a day it allows (#606,
-    // D-088): measured at most hourly.
-    capacity::refresh(state);
-    for p in state.meta.projects().map_err(|e| e.to_string())? {
-        let now = chrono::Utc::now();
-        stored_urls::clean(state, &p.id);
-        // Compaction, erasure and retention below rewrite files.
-        state.boards.bump(&p.id);
-        match openlens_storage::compact_days(&state.data_dir, &p.id, now) {
-            Ok(days) => state.boards.closed().days_changed(&p.id, days),
-            Err(err) => tracing::warn!(project = %p.id, %err, "compaction failed"),
-        }
-        // People forgotten lately: rewritten out again, in case a
-        // restore or a late flush brought rows back (#230).
-        let recent = state
-            .meta
-            .forgotten_since(&p.id, now.timestamp() - 2 * 86400)
-            .unwrap_or_default();
-        if !recent.is_empty() {
-            let ids: std::collections::HashSet<String> = recent.into_iter().collect();
-            match openlens_storage::erase(&state.data_dir, &p.id, &ids) {
-                Ok(0) => {}
-                Ok(_) => {
-                    privacy::erased(state, &p.id);
-                    state.boards.closed().project_changed(&p.id);
-                }
-                Err(err) => tracing::warn!(project = %p.id, %err, "erasure re-apply failed"),
-            }
-        }
-        match openlens_storage::prune(&state.data_dir, &p.id, now) {
-            Ok(0) => {}
-            Ok(n) => {
-                state.boards.closed().project_changed(&p.id);
-                tracing::info!(project = %p.id, days = n, "expired old event days");
-            }
-            Err(err) => tracing::warn!(project = %p.id, %err, "event retention failed"),
-        }
-        // Click labels and positions go after 30 days, once rolled up (#324).
-        match openlens_storage::trim_clicks(&state.data_dir, &p.id, now) {
-            Ok(0) => {}
-            Ok(n) => {
-                state.boards.closed().project_changed(&p.id);
-                tracing::info!(project = %p.id, clicks = n, "trimmed old click detail");
-            }
-            Err(err) => tracing::warn!(project = %p.id, %err, "click trimming failed"),
-        }
-        feedback::trim(state, &p.id, now); // Texts go after 90 days (#718).
-        match openlens_replay::prune(&state.data_dir, &p.id, now) {
-            Ok(0) => {}
-            Ok(n) => tracing::info!(project = %p.id, recordings = n, "expired old recordings"),
-            Err(err) => tracing::warn!(project = %p.id, %err, "replay retention failed"),
-        }
-    }
-    // Files a late flush wrote for a project deleted meanwhile.
-    purge::sweep_deleted_projects(state);
     Ok(())
 }
 

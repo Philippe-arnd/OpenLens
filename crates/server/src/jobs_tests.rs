@@ -73,7 +73,7 @@ async fn closed_days_are_rolled_up_a_few_per_pass() {
 }
 
 /// The page view of `u1` at noon on the UTC `day`, in a session of its own.
-fn view(project: &str, day: chrono::NaiveDate) -> openlens_event::Event {
+pub(crate) fn view(project: &str, day: chrono::NaiveDate) -> openlens_event::Event {
     let t = day.and_hms_opt(12, 0, 0).unwrap().and_utc();
     openlens_event::Event {
         uuid: format!("view-{day}"),
@@ -434,6 +434,25 @@ fn found(who: &str, day: chrono::NaiveDate) -> String {
         "properties": { "$pathname": "/search" },
     })
     .to_string()
+}
+
+/// The numbers kept for an hour are counted again after an import: the days
+/// it fills can be any of those they cover (#1215, D-272).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_import_empties_the_numbers_kept_longer_than_a_board() {
+    let dir = tempfile::tempdir().unwrap();
+    let day = last_closed_days(chrono::Utc::now(), 1)[0];
+    let (state, project) = server_with(dir.path(), &[day]).await;
+    let users = async |n: i64| {
+        let hour = |_| Duration::from_secs(3_600);
+        let count = async { Ok::<_, ()>(n) };
+        let kept = state.query.kept();
+        let r = kept.get(&project, "users", String::new(), hour, count);
+        r.await.unwrap().value
+    };
+    assert_eq!((users(1).await, users(2).await), (1, 1));
+    import(&state, &project, &found("u2", day)).await;
+    assert_eq!(users(3).await, 3);
 }
 
 /// The days of an import are read from their events at once, although they

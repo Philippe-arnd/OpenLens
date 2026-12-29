@@ -64,10 +64,10 @@ pub fn replacing<T>(write: impl FnOnce() -> T) -> T {
 }
 
 /// Counts a query as running while it lives.
-struct Running;
+pub(crate) struct Running;
 
 impl Running {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         RUNNING.fetch_add(1, Ordering::SeqCst);
         Self
     }

@@ -91,7 +91,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/board/jobs/{job}",
         "read",
-        "A board job: `state` (queued, running, done, failed, cancelled), `progress` (0 to 1; while running, the time spent against the estimate), `elapsed_secs`, `estimate_secs`, `error`, and once done the `board` (as `GET …/board` answers it) and its `revenue`. 404 for another caller's job.",
+        "A board job: `state` (queued, running, done, failed, cancelled), `progress` (0 to 1; while running, the time spent against the estimate), `elapsed_secs`, `estimate_secs`, `error`, and once done the `board` (as `GET …/board` answered it when the job ended: its numbers do not move after that) and its `revenue`. 404 for another caller's job.",
     ),
     (
         "DELETE",

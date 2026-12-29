@@ -16,10 +16,16 @@ const SEEN: &str = "`capture_coverage` is what OpenLens sees: of the pages the s
 /// When a session counts for a task (D-252), for the board's numbers.
 const OVER: &str = "`value` (tasks completed, or the share of sessions with a completed task) counts a session 30 minutes after its last event: one still open may complete its task yet. `started` can therefore be less than the sessions beside it, which count at once, as do bounces and errors.";
 
+/// When the numbers were computed (D-264, D-266), for the board's numbers.
+const BEHIND: &str = "`computed_at`, when present: the numbers are over a minute old and newer events are not in them yet. `long_computed_at`, when present: the numbers that take long to count (the people of 30 days, the known users, the visitors, the active accounts, the revenue, the releases) were counted then or later, up to an hour before the others, so they and `users.wau` are not of the same moment. A small difference between two reads can come from that.";
+
+/// The blocks missing from a board (D-269).
+const UNREAD: &str = "`unread`, when present, names the blocks the server could not read this time, with the reason. Such a block has no key: it is unknown, not empty. Say so, and ask again in a few minutes.";
+
 /// The tools with a note, and its paragraphs.
 pub(crate) const NOTES: &[(&str, &[&str])] = &[
-    ("board", &[RANGES, OVER, SEEN]),
-    ("kpi_report", &[RANGES, OVER, SEEN]),
+    ("board", &[RANGES, OVER, SEEN, BEHIND, UNREAD]),
+    ("kpi_report", &[RANGES, OVER, SEEN, BEHIND]),
     ("verify", &[SEEN]),
     (
         "accounts",

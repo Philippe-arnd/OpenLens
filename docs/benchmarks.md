@@ -39,7 +39,7 @@ Since D-072 the page's "cold" load is a cache hit (about 1 ms): what costs is co
 | 2 M | 1.4–4.2 s | 1.4 s | 3.6 s | 490–510 MB |
 | 4 M | 3.0–7.2 s | 3.0 s | 7.2 s | 650–790 MB |
 
-At 4 M the slowest queries are the success journeys (four 2-s queries a board) and the release adoption scan (a 90-day read of raw events): they are the next work.
+At 4 M the slowest queries were the success journeys (four 2-s queries a board) and the release adoption scan (a 90-day read of raw events). Since 0.19.1 the board leaves the journeys to their own page (D-263) and reads the releases from the daily rollups (D-267).
 
 ## Transfer sizes (#674, 2026-11-28)
 
