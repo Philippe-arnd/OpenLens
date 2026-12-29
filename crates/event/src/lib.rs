@@ -624,8 +624,16 @@ pub fn clean_url(url: &str) -> String {
     }
 }
 
-/// `url` without what stands between its scheme and its host.
+/// `url` without what stands between its scheme and its host, or between the
+/// two slashes of an address without a scheme and its host.
 fn from_host(url: &str) -> Cow<'_, str> {
+    if let Some(rest) = url.strip_prefix("//") {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        return match host.rfind('@') {
+            Some(at) => format!("//{}", rest.get(at + 1..).unwrap_or_default()).into(),
+            None => url.into(),
+        };
+    }
     let Some((scheme, rest)) = url.split_once("://") else {
         return url.into();
     };
