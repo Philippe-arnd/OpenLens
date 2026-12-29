@@ -178,9 +178,8 @@ async fn a_board_says_why_it_could_not_be_computed_again() {
         state.boards.generation(&p.id),
         super::key_of(&p.id, &f, None),
     );
-    super::compute(&failing, &p.id, &f, None, generation, key)
-        .await
-        .unwrap_err();
+    let failed = super::compute(&failing, &p.id, &f, None, generation, key).await;
+    assert!(failed.is_err());
     let why = Some(UnreadReason::Memory);
     assert_eq!(page().await.refresh_failed, why);
     assert_eq!(whole().await.refresh_failed, why);
