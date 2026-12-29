@@ -106,7 +106,9 @@ pub async fn breakdown(
 
 /// Who is using the app right now (#228): the users and all visitors of
 /// the last 5 and 30 minutes (#1168, D-193), and over 30 minutes the
-/// roles, releases, features, pages and errors, plus the latest events.
+/// roles, releases, features, pages and errors, plus the latest events of
+/// these 30 minutes. When nobody came in them, the latest of the last 24
+/// hours, which say since when.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Live {
     /// Distinct users, last 5 minutes.
@@ -127,7 +129,8 @@ pub struct Live {
     pub features: Vec<(String, i64, i64)>,
     /// (page, users, all visitors), last 30 minutes, most visitors first.
     pub pages: Vec<(String, i64, i64)>,
-    /// Latest events, newest first.
+    /// The latest events of the 30 minutes, newest first; of the last 24
+    /// hours when nobody came in the 30 minutes.
     pub events: Vec<EventRow>,
 }
 
@@ -140,10 +143,11 @@ pub async fn live(
 ) -> Result<Live> {
     let q = &q.with_params(&f.params()?);
     let src = source(map);
-    let w = format!(
-        "{} AND timestamp >= now() - INTERVAL '30 minutes'",
-        f.clause(1)?
-    );
+    let half_hour = Span {
+        start: 30 * 60,
+        end: 0,
+    };
+    let w = f.clause_span(half_hour, Utc::now())?;
     let five = "timestamp >= now() - INTERVAL '5 minutes'";
     let head = format!(
         "SELECT count(DISTINCT CASE WHEN {five} AND {USER} THEN distinct_id END) AS u5, {USERS} AS u30, \
@@ -160,7 +164,6 @@ pub async fn live(
     };
     let (qr, ql, qf, qp) = (by("role"), by("release"), by("feature"), by("path"));
     let eq = EventQuery {
-        days: Some(1),
         limit: 30,
         ..EventQuery::default()
     };
@@ -170,7 +173,7 @@ pub async fn live(
         q.sql(project, &ql),
         q.sql(project, &qf),
         q.sql(project, &qp),
-        event_list(q, project, f, map, &eq),
+        events_in(q, project, f, map, &eq, w.clone()),
     );
     let rows = |r: openlens_query::QueryResult| -> Vec<(String, i64, i64)> {
         r.rows
@@ -180,16 +183,24 @@ pub async fn live(
     };
     let h = h?;
     let top = h.rows.first();
+    let all_visitors_30m = top.map_or(0, |r| int(r, "v30"));
+    // The page refreshes every 10 seconds: a whole day of events is read
+    // only when nobody came, to say since when.
+    let events = if all_visitors_30m == 0 {
+        events_in(q, project, f, map, &eq, f.clause(1)?).await?
+    } else {
+        ev?
+    };
     Ok(Live {
         users_5m: top.map_or(0, |r| int(r, "u5")),
         users_30m: top.map_or(0, |r| int(r, "u30")),
         all_visitors_5m: top.map_or(0, |r| int(r, "v5")),
-        all_visitors_30m: top.map_or(0, |r| int(r, "v30")),
+        all_visitors_30m,
         errors_30m: top.map_or(0, |r| int(r, "errors")),
         roles: rows(r?),
         releases: rows(l?),
         features: rows(fe?),
         pages: rows(pa?),
-        events: ev?,
+        events,
     })
 }

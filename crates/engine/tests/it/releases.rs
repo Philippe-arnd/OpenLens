@@ -84,3 +84,43 @@ async fn a_rollback_and_a_promotion_are_read_from_the_traffic() {
     assert!(!staging.releases.is_empty());
     assert!(staging.releases.iter().all(|x| x.environment == "staging"));
 }
+
+/// Anyone can send release names with the public key (#1227, D-315): they
+/// push neither the releases people came with out of the list, nor the days
+/// before them out of the shares.
+#[tokio::test]
+async fn made_up_release_names_do_not_push_the_real_ones_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    // One person each, more names than the list and one read of days hold.
+    let mut evs: Vec<Event> = (0..10_100)
+        .map(|n| {
+            let mut e = ev(n, "production", &format!("made-up-{n}"), 1_000 + n, 0);
+            e.timestamp -= Duration::hours(1);
+            e
+        })
+        .collect();
+    for (release, users, days_ago) in [("v1", 0..3, 5), ("v2", 0..3, 3), ("v3", 0..1, 0)] {
+        for u in users {
+            evs.push(ev(evs.len(), "production", release, u, days_ago));
+        }
+    }
+    w.append(&evs).unwrap();
+    w.flush().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let r = releases(&q, "p", "UTC", None, &[], &[]).await.unwrap();
+    assert!(r.releases.len() <= 500);
+    let find = |rel: &str| r.releases.iter().find(|x| x.release == rel);
+    // Those with the most people, though the made-up names came later.
+    assert_eq!(find("v1").unwrap().users, 3);
+    assert_eq!(find("v1").unwrap().state, State::Superseded);
+    assert!(find("v2").is_some());
+    // One person so far, but the latest of all.
+    assert!(find("v3").is_some());
+    // Every day is there, with its real releases.
+    assert_eq!(r.read_from, None);
+    let days = &r.daily["production"];
+    for release in ["v1", "v2", "v3"] {
+        assert!(days.iter().any(|d| d.release == release), "{release}");
+    }
+}

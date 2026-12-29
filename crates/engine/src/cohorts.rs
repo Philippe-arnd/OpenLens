@@ -24,10 +24,11 @@ use chrono::{DateTime, Utc};
 use openlens_event::names::MOOD;
 use openlens_featuremap::FeatureMap;
 use openlens_flags::survey::Target;
+use openlens_query::QueryEngine;
 
 use crate::accounts::{self, Keep};
 use crate::commands::Host;
-use crate::{Filters, INTERACTION, NOT_SERVER, Result, before, bind, text};
+use crate::{Filters, INTERACTION, NOT_SERVER, Result, before, bind, board_people, text};
 
 /// The window the cohorts are read over: the 30 days of the unhappy
 /// sessions (D-181).
@@ -78,12 +79,66 @@ pub struct Size {
     pub note: Option<String>,
 }
 
+/// Where a cohort reads the days that are over, as [`board_people::split`]
+/// gives them: what keeps the events to the other days, and the days read
+/// from the daily tables. By default, everything comes from the events.
+type Days = (String, Option<String>);
+
+/// The people who left the feature `k` unfinished, its success event being
+/// `ok` (both bound): each session's first use of it, compared with the
+/// person's last success (D-279).
+///
+/// The days that are over come from their daily tables (D-314). Only their
+/// success events are read as events: `success_day` holds the first of a
+/// day, and the last one is needed. `session_feature_day` also holds the
+/// sessions with a web vital or a scroll of the feature and no use of it:
+/// one that starts after the last use is not an attempt.
+fn unfinished_sql(
+    src: &str,
+    w: &str,
+    (skip, rolled): &Days,
+    (k, ok): (&str, &str),
+    cut: &str,
+) -> String {
+    let none = "CAST(NULL AS TIMESTAMP)";
+    let mut rows = format!(
+        "SELECT distinct_id, session_id, min(timestamp) AS began, max(timestamp) AS used, \
+           {none} AS ok FROM {src} \
+         WHERE {w}{skip} AND {NOT_SERVER} AND feature = {k} AND {INTERACTION} \
+         GROUP BY distinct_id, session_id \
+         UNION ALL SELECT distinct_id, session_id, min(timestamp) AS began, {none} AS used, \
+           max(timestamp) AS ok FROM events \
+         WHERE {w} AND {NOT_SERVER} AND event = {ok} GROUP BY distinct_id, session_id"
+    );
+    if let Some(rolled) = rolled {
+        let of = format!("WHERE {rolled} AND person <> '$server' AND feature = {k}");
+        rows.push_str(&format!(
+            " UNION ALL SELECT person AS distinct_id, CAST(NULL AS VARCHAR) AS session_id, \
+               CASE WHEN sessions = 0 THEN first_interaction_ts END AS began, \
+               last_interaction_ts AS used, {none} AS ok FROM person_day \
+             {of} AND first_interaction_ts IS NOT NULL \
+             UNION ALL SELECT person AS distinct_id, session_id, first_ts AS began, \
+               {none} AS used, {none} AS ok FROM session_feature_day {of}"
+        ));
+    }
+    format!(
+        "SELECT DISTINCT distinct_id FROM (SELECT distinct_id, used, ok, unnest(starts) AS began \
+           FROM (SELECT distinct_id, max(used) AS used, max(ok) AS ok, array_agg(began) AS starts \
+             FROM (SELECT distinct_id, session_id, min(began) AS began, max(used) AS used, \
+                     max(ok) AS ok FROM ({rows}) r GROUP BY distinct_id, session_id) s \
+             GROUP BY distinct_id) p \
+           WHERE used IS NOT NULL AND used < {cut}) u \
+         WHERE ok IS NULL OR (ok < began AND began <= used)"
+    )
+}
+
 /// The SQL of the people in `target`'s cohort (one `distinct_id` column)
 /// over `w`, its values bound in `params`; or why nobody can be.
 fn cohort_sql(
     map: Option<&FeatureMap>,
     target: &Target,
     w: &str,
+    days: &Days,
     params: &mut openlens_sqlgen::Params,
     now: DateTime<Utc>,
     at_risk: &[String],
@@ -103,40 +158,22 @@ fn cohort_sql(
                 )));
             };
             let ok = bind(params, success)?;
-            // Per person, and per session without a step: when the attempt
-            // began, the last use and the last success.
-            let (src, used, keep, began, per) = match target.step.as_deref() {
-                Some(step) => {
-                    let s = bind(params, step)?;
-                    (
-                        "events".to_owned(),
-                        format!("event = {s}"),
-                        format!("event IN ({s}, {ok})"),
-                        format!("max(CASE WHEN event = {s} THEN timestamp END)"),
-                        "distinct_id",
-                    )
-                }
-                None => {
-                    let k = bind(params, key)?;
-                    let used = format!("(feature = {k} AND {INTERACTION})");
-                    (
-                        crate::source(map),
-                        used.clone(),
-                        format!("({used} OR event = {ok})"),
-                        "min(timestamp)".to_owned(),
-                        "distinct_id, session_id",
-                    )
-                }
-            };
             let cut = before(now, TASK_SECS);
+            let Some(step) = target.step.as_deref() else {
+                let k = bind(params, key)?;
+                let src = crate::source(map);
+                return Ok(Ok(unfinished_sql(&src, w, days, (&k, &ok), &cut)));
+            };
+            let s = bind(params, step)?;
+            // Per person: when they last came to the step, and the last
+            // success.
             format!(
-                "SELECT distinct_id FROM (SELECT distinct_id, max(began) AS began, max(used) AS used, max(ok) AS ok \
-                   FROM (SELECT distinct_id, {began} AS began, \
-                         max(CASE WHEN {used} THEN timestamp END) AS used, \
-                         max(CASE WHEN event = {ok} THEN timestamp END) AS ok \
-                         FROM {src} WHERE {w} AND {NOT_SERVER} AND {keep} GROUP BY {per}) a \
+                "SELECT distinct_id FROM (SELECT distinct_id, \
+                   max(CASE WHEN event = {s} THEN timestamp END) AS used, \
+                   max(CASE WHEN event = {ok} THEN timestamp END) AS ok \
+                   FROM events WHERE {w} AND {NOT_SERVER} AND event IN ({s}, {ok}) \
                    GROUP BY distinct_id) u \
-                 WHERE used IS NOT NULL AND used < {cut} AND (ok IS NULL OR ok < began)"
+                 WHERE used IS NOT NULL AND used < {cut} AND (ok IS NULL OR ok < used)"
             )
         }
         "at_risk" => {
@@ -183,15 +220,42 @@ fn cohort_sql(
     }))
 }
 
-/// The members, at `now`, of the cohort the survey `key` targets: the
-/// team and the people who already answered or dismissed it left out.
+/// The [`Days`] of the cohort of `target`: the daily tables serve the one
+/// that reads every use of a feature, for the days rolled up with the map
+/// in force. The others read a few named events, or none.
+async fn days(
+    q: &QueryEngine,
+    project: &str,
+    map: Option<(&FeatureMap, i64)>,
+    f: &Filters,
+    target: &Target,
+    now: DateTime<Utc>,
+) -> Result<Days> {
+    if target.cohort != "abandoned" || target.step.is_some() || map.is_none() {
+        return Ok(Days::default());
+    }
+    let version = map.map(|(_, v)| v);
+    let (people, sessions) = futures::try_join!(
+        board_people::interaction_days_back(q, project, version, now, DAYS),
+        board_people::rolled_days_back(q, project, "session_feature_day", version, now, DAYS),
+    )?;
+    let both: Vec<_> = people
+        .into_iter()
+        .filter(|d| sessions.contains(d))
+        .collect();
+    Ok(board_people::split(&both, now, DAYS, f, "role"))
+}
+
+/// The members, at `now`, of the cohort the survey `key` targets, with the
+/// map in force and its version: the team and the people who already
+/// answered or dismissed it left out.
 ///
 /// # Errors
 /// When the events or the people table cannot be read.
 pub async fn members<H: Host>(
     host: &H,
     project: &str,
-    map: Option<&FeatureMap>,
+    map: Option<(&FeatureMap, i64)>,
     key: &str,
     target: &Target,
     now: DateTime<Utc>,
@@ -218,7 +282,9 @@ pub async fn members<H: Host>(
     };
     let mut params = f.params()?;
     let w = f.clause_at(DAYS, now)?;
-    let who = match cohort_sql(map, target, &w, &mut params, now, &at_risk)? {
+    let days = days(host.query(), project, map, &f, target, now).await?;
+    let map = map.map(|(m, _)| m);
+    let who = match cohort_sql(map, target, &w, &days, &mut params, now, &at_risk)? {
         Ok(sql) => sql,
         Err(why) if why.is_empty() => return Ok(Members::default()),
         Err(why) => return Ok(Members::none(why)),
@@ -262,7 +328,8 @@ mod tests {
 
     fn sql(map: Option<&FeatureMap>, t: &Target) -> std::result::Result<String, String> {
         let mut p = Filters::default().params().unwrap();
-        cohort_sql(map, t, "true", &mut p, Utc::now(), &["acme".into()]).unwrap()
+        let (now, days) = (Utc::now(), Days::default());
+        cohort_sql(map, t, "true", &days, &mut p, now, &["acme".into()]).unwrap()
     }
 
     #[test]
@@ -345,7 +412,7 @@ mod tests {
         let (mut p, now) = (f.params().unwrap(), Utc::now());
         let w = f.clause_at(DAYS, now).unwrap();
         let t = target("abandoned", Some("share"), None);
-        let sql = cohort_sql(Some(&map), &t, &w, &mut p, now, &[]);
+        let sql = cohort_sql(Some(&map), &t, &w, &Days::default(), &mut p, now, &[]);
         let sql = sql.unwrap().unwrap();
         let rows = q.with_params(&p).sql("p", &sql).await.unwrap().rows;
         let mut left: Vec<String> = rows.iter().filter_map(|r| text(r, "distinct_id")).collect();
