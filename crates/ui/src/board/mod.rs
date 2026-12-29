@@ -61,6 +61,17 @@ pub fn board(
     revenue: Option<&openlens_engine::Revenue>,
     marks: &[Mark],
 ) -> Markup {
+    // A share link's reader has no app to connect, and no key to do it.
+    if b.total_events == 0 && shared() {
+        return layout(
+            "Focus board",
+            Some(p),
+            html! {
+                h1 { "Focus board" }
+                (empty_state("board", "No data yet: this app has not sent an event.", None))
+            },
+        );
+    }
     if b.total_events == 0 {
         return layout(
             "Focus board",
