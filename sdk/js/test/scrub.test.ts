@@ -44,6 +44,7 @@ test("a recording names its page without the query string and the fragment", () 
   // A hash route is the page; what follows it is not.
   assert.equal(meta("https://app.test/?a=1#/notes/7?token=abc").href, "https://app.test/#/notes/7");
   assert.equal(meta("https://app.test/app#!/notes").href, "https://app.test/app#/notes");
+  assert.equal(meta("https://jane:pa55@app.test/a@b?x=1").href, "https://app.test/a@b");
 });
 
 test("a recorded address gives the page the events name", () => {
@@ -137,6 +138,24 @@ test("no address of a recording keeps its query string", () => {
     ["style", { _cssText: `@import "a.css?sig=1" screen; @import url("b.css?sig=1"); @font-face { src: url("f.eot?#iefix") } .q::after { content: "Why?" }` }, { _cssText: `@import "a.css" screen; @import url("b.css"); @font-face { src: url("f.eot#iefix") } .q::after { content: "Why?" }` }],
   ];
   for (const [tag, attrs, want] of cut) assert.deepEqual(recorded(tag, { ...attrs }), want, JSON.stringify(attrs));
+  // What is before the host goes too, and what is after `#` unless it finds
+  // a part of the file. What a picture is drawn from does not change.
+  const at = "https://jane:pa55@cdn.test";
+  const long = "#access_token=s3cret";
+  const down: [string, Attrs, Attrs][] = [
+    ["img", { src: `${at}/a.png${long}` }, { src: "https://cdn.test/a.png" }],
+    ["img", { src: "//jane@cdn.test/a@2x.png" }, { src: "//cdn.test/a@2x.png" }],
+    ["img", { srcset: `${at}/a.png 1x, /b.png${long} 2x, ${at}/c.png` }, { srcset: "https://cdn.test/a.png 1x, /b.png 2x, https://cdn.test/c.png" }],
+    ["iframe", { rr_src: `${at}/f${long}` }, { rr_src: "https://cdn.test/f" }],
+    ["link", { rel: "stylesheet", href: `${at}/a.css${long}` }, { rel: "stylesheet", href: "https://cdn.test/a.css" }],
+    ["style", { _cssText: `@import "${at}/a.css"; .a#b { color: #fff; background: url(${at}/a.png${long}) } @media print { .c { mask: image-set("/m.svg${long}" 1x, "/n.svg#m" 2x) } }` }, { _cssText: `@import "https://cdn.test/a.css"; .a#b { color: #fff; background: url(https://cdn.test/a.png) } @media print { .c { mask: image-set("/m.svg" 1x, "/n.svg#m" 2x) } }` }],
+    ["img", { src: "https://cdn.test/@me/a.png" }, { src: "https://cdn.test/@me/a.png" }],
+    ["img", { src: "data:image/svg+xml,<a href='//b@c'/>#access_token=1" }, { src: "data:image/svg+xml,<a href='//b@c'/>#access_token=1" }],
+  ];
+  for (const [tag, attrs, want] of down) assert.deepEqual(recorded(tag, { ...attrs }), want, JSON.stringify(attrs));
+  const moved = { values: `${at}/a.png;/b.png${long}; url(${at}/c.svg#g)`, from: "#fff", to: "0 0 24 24" };
+  assert.deepEqual(recorded("animate", moved, "", true), { values: "https://cdn.test/a.png;/b.png; url(https://cdn.test/c.svg#g)", from: "#fff", to: "0 0 24 24" });
+  assert.equal(recorded("path", { fill: "url(#paint0_linear_1234_56789)" }, "", true).fill, "url(#paint0_linear_1234_56789)");
   assert.equal(recorded("use", { href: "/icons.svg?sig=1#save" }, "", true).href, "/icons.svg#save");
   assert.equal(recorded("rect", { fill: "url(/paint.svg?sig=1#g)" }, "", true).fill, "url(/paint.svg#g)");
   const set = (q: string) => `image-set(linear-gradient(rgba(0, 0, 0, 0.5), red) 1x, url("a.png${q && "?sig=(1)"}") 2x, "b.png${q}" 3x), url(c.png${q}), url(d\\).png${q}); content: "Why?"`;
