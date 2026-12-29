@@ -12,7 +12,7 @@ use super::views::{as_value, board_of, insights};
 use super::{Access, Caller, Command, Error, Host};
 use crate::candidates::{Candidate, Compared, Pick, pick};
 use crate::insights::found::{KINDS, PEOPLE};
-use crate::{Board, Filters};
+use crate::{Filters, FullBoard};
 
 /// The comparisons of `kind` ([`KINDS`]) on `subject`, over the default
 /// windows of production, the least likely by chance first: `b` is its
@@ -20,7 +20,7 @@ use crate::{Board, Filters};
 pub(super) async fn on<H: Host>(
     host: &H,
     p: &Project,
-    b: &Board,
+    b: &FullBoard,
     (kind, subject): (&str, &str),
 ) -> Result<Vec<Candidate>, Error> {
     let f = Filters::default();
@@ -64,7 +64,7 @@ impl Command for Insights {
         input.pick.check(&KINDS).map_err(Error::Invalid)?;
         let (p, mut b) = board_of(host, &input.project, &input.filters).await?;
         let mut v = insights(&as_value(&b)?);
-        let board = std::mem::take(&mut b.compared);
+        let board = std::mem::take(&mut b.detail.compared);
         let f = &input.filters;
         // A recording and a route know no role, and a route's weeks span
         // the releases: read only when the filter would not lie.

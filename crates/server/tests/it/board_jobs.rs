@@ -77,6 +77,7 @@ async fn a_board_job_runs_in_the_background_and_shows_its_board() {
     }
     assert_eq!(job["state"], "done", "{job}");
     assert!(job["board"]["total_events"].as_i64().unwrap() > 0, "{job}");
+    super::board_cache::assert_whole(&job["board"]);
     // The dashboard: "Run it" goes to the job's page, which ends showing
     // the board.
     let owner = login_cookie(&h).await;
@@ -93,6 +94,25 @@ async fn a_board_job_runs_in_the_background_and_shows_its_board() {
     assert!(page.starts_with("/p/default/board/jobs/"), "{page}");
     let html = settled(&h, &page, &owner).await;
     assert!(html.contains(r#"id="out-h""#), "{html}");
+}
+
+/// A job started from the page computes what the page shows. Read through
+/// the API, it still gives the whole board (#1198).
+#[tokio::test]
+async fn a_job_of_the_page_gives_the_whole_board_to_the_api() {
+    let h = harness();
+    captured(&h).await;
+    let owner = login_cookie(&h).await;
+    let r = send(&h, "POST", "/p/default/board/jobs", Some(&owner), "").await;
+    let page = location(&r);
+    settled(&h, &page, &owner).await;
+    let id = page.rsplit('/').next().unwrap();
+    let api = format!("/api/projects/default/board/jobs/{id}");
+    let r = get(&h, &api, None, true).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let job: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    assert_eq!(job["state"], "done", "{job}");
+    super::board_cache::assert_whole(&job["board"]);
 }
 
 #[tokio::test]

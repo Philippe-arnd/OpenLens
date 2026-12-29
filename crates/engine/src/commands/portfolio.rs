@@ -250,7 +250,7 @@ pub fn row(
     let board = cached.board.as_ref();
     let mut a = analysed::read(meta, &p.id, PRODUCTION);
     if let Some((b, _)) = board {
-        a.set_changed(&b.releases, PRODUCTION, tz);
+        a.set_changed(&b.newest_releases, PRODUCTION, tz);
     }
     Row {
         project: p.id.clone(),

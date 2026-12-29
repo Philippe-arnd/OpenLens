@@ -31,7 +31,7 @@ What one small server promises for **4 M events in 90 days**, with no setting, m
 | Capture p99 while boards are read | ≤ 50 ms |
 | Capacity | ≥ 20,000 events/s |
 
-Since D-072 the page's "cold" load is a cache hit (about 1 ms): what costs is computing the board, which the `scale` summary reports first (`board_compute_ms`). Measured on 2026-11-26 under 1 GiB ([run 45855092155](https://github.com/Philippe-arnd/OpenLens/actions/runs/45855092155)):
+Since D-072 the page's "cold" load is a cache hit (about 1 ms): what costs is computing the board, which the `scale` summary reports first (`board_compute_ms`). Since D-263 that is what the home page shows; the rest of the board is computed on demand, and the log times it apart (`board parts computed`). Measured on 2026-11-26 under 1 GiB ([run 45855092155](https://github.com/Philippe-arnd/OpenLens/actions/runs/45855092155)):
 
 | Events | Board computed | Role-filtered board | 4 filtered boards, max | Peak RSS |
 | --- | --- | --- | --- | --- |

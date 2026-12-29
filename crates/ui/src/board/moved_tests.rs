@@ -6,8 +6,8 @@ use super::features_tests::used;
 use super::tests::{compared, full, project};
 use super::*;
 
-/// Each block the board shed (#620): what marked it on the board.
-const GONE: [(&str, &str); 7] = [
+/// Each block the board shed (#620, #1198): what marked it on the board.
+const GONE: [(&str, &str); 10] = [
     ("Web Vitals", r#"id="wv-h""#),
     ("release table", "v2 compared with v1"),
     ("revenue", r#"id="rev-h""#),
@@ -15,16 +15,14 @@ const GONE: [(&str, &str); 7] = [
     ("funnels", r#"id="fun-h""#),
     ("flag cohorts", r#"id="flags-h""#),
     ("paths to value", "Paths to value"),
+    ("retention curve", r#"id="ret-h""#),
+    ("weekly cohorts", "First seen (week of)"),
+    ("task times", "Task time"),
 ];
 
-/// A board with every source of the blocks it shed (#620).
+/// A board with every source it still holds of the blocks it shed (#620);
+/// the others left it with their block (#1198).
 fn with_everything() -> Board {
-    let step = |event: &str, users, conversion| openlens_engine::FunnelStep {
-        event: event.into(),
-        users,
-        conversion,
-        median_secs: 30.0,
-    };
     Board {
         role_gaps: vec![("Admin ".into(), 3)],
         roles: vec![openlens_engine::RoleUsers {
@@ -36,17 +34,6 @@ fn with_everything() -> Board {
             p75: 4800.0,
             rating: "poor".into(),
             samples: 121,
-        }],
-        funnels: vec![openlens_engine::Funnel {
-            feature: "export".into(),
-            steps: vec![step("export_open", 10, 1.0), step("export_done", 4, 0.4)],
-        }],
-        journeys: vec![openlens_engine::Journey {
-            success: "export_done".into(),
-            feature: "export".into(),
-            path: vec!["home".into(), "search".into()],
-            users: 5,
-            share: 0.5,
         }],
         flag_cohorts: vec![openlens_engine::FlagCohort {
             flag: "new-nav".into(),
@@ -92,7 +79,8 @@ fn the_shed_blocks_are_gone_and_each_page_that_holds_one_is_a_click_away() {
     assert!(!html.contains("new-nav</code> ") && !html.contains("Raw role"));
     // Where each went, one click away: Speed → Pages (Web Vitals);
     // the release cell → Releases; Paths to success → Feature flow; a
-    // feature's row → its page (funnel, journeys); In flight → Flags;
+    // feature's row → its page (funnel, journeys, task time); "Do they
+    // come back?" → Retention (the cohorts); In flight → Flags;
     // the Setup cell and "Feature map" → the map (role gaps, the matrix);
     // the Income tile → Revenue; Break down → users per role.
     for href in [
@@ -100,6 +88,7 @@ fn the_shed_blocks_are_gone_and_each_page_that_holds_one_is_a_click_away() {
         "/p/p1/releases?",
         "/p/p1/flows?to=success",
         "/p/p1/features/export",
+        "/p/p1/retention?",
         "/p/p1/flags",
         "/p/p1/settings",
         "/p/p1/features?",

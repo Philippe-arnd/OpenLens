@@ -169,14 +169,14 @@ async fn board_adoption_is_the_share_of_users_and_equals_the_goal() {
     };
     assert_eq!(member(&b.roles), Some(10));
     assert_eq!(
-        b.role_features,
+        b.detail.role_features,
         vec![("member".to_owned(), "search".to_owned(), 4)]
     );
     let matrix = openlens_engine::role_matrix(&q, "p", &m, Some(1), &f)
         .await
         .unwrap();
     assert_eq!(member(&matrix.roles), Some(10));
-    assert_eq!(matrix.cells, b.role_features);
+    assert_eq!(matrix.cells, b.detail.role_features);
     let curve = b
         .curves
         .as_ref()
@@ -235,7 +235,7 @@ async fn a_visitor_who_comes_back_is_not_a_user_back_after_a_gap() {
         let c = openlens_engine::churn(&q, "p", None, &f, openlens_engine::churn::Quiet::default())
             .await
             .unwrap();
-        (b.users.resurrected, c.resurrected)
+        (b.detail.resurrected, c.resurrected)
     };
     let mut evs: Vec<Event> = ["anon-1", "anon-2", "anon-3"]
         .into_iter()
@@ -282,7 +282,7 @@ impl Host for Mixed {
         f: &Filters,
         m: Option<(&FeatureMap, i64)>,
     ) -> openlens_engine::Result<Board> {
-        board(&self.query, project, f, m).await
+        openlens_engine::board_reusing(&self.query, project, f, m, None).await
     }
     fn changes(&self, _: &str, _: &[(String, String)], _: i64) -> Vec<Change> {
         Vec::new()
@@ -518,7 +518,7 @@ fn at_once(evs: &mut [Event]) {
 }
 
 /// #1169: one release has one number of users, on Releases, on the board's
-/// table, in the filter bar and in its verdict; all visitors is beside it.
+/// table and in its verdict; all visitors is beside it.
 #[tokio::test]
 async fn a_release_has_the_users_of_its_verdict() {
     let (users, visitors) = (
@@ -543,14 +543,13 @@ async fn a_release_has_the_users_of_its_verdict() {
     let v1 = r.releases.iter().find(|x| x.release == "v1").unwrap();
     assert_eq!((v1.users, v1.all_visitors), (5, 14), "{v1:?}");
     let b = board(&host.query, "p", &f, None).await.unwrap();
-    assert_eq!((b.releases[0].users, b.releases[0].all_visitors), (5, 14));
+    let on_board = &b.detail.releases[0];
+    assert_eq!((on_board.users, on_board.all_visitors), (5, 14));
     let bar = openlens_engine::filter_options(&host.query, "p", &f, None)
         .await
         .unwrap();
-    assert_eq!(
-        (bar.releases[0].users, bar.releases[0].all_visitors),
-        (5, 14)
-    );
+    // The filter bar names it, without a number.
+    assert_eq!(bar.newest_releases[0].release, "v1");
     let input = ReportInput {
         project: "p".into(),
         release: "v1".into(),
@@ -695,10 +694,9 @@ async fn every_surface_counts_the_same_users() {
         ("board, weekly", b.users.wau),
         ("board, known", b.users.known),
         ("board, role", member(&b.roles)),
-        ("board, release", b.releases[0].users),
+        ("board, release", b.detail.releases[0].users),
         ("board, flag", b.flag_cohorts[0].with.users),
         ("filter bar, role", member(&bar.roles)),
-        ("filter bar, release", bar.releases[0].users),
         ("who uses what", member(&matrix.roles)),
         ("digest", digest.users.now),
         ("audience", audience.users),
@@ -718,8 +716,8 @@ async fn every_surface_counts_the_same_users() {
     let search_map = mapped.features.iter().find(|x| x.key == "search").unwrap();
     let of_the_feature = [
         ("board", search.users),
-        ("board, role", b.role_features[0].2),
-        ("board, funnel", b.funnels[0].steps[0].users),
+        ("board, role", b.detail.role_features[0].2),
+        ("board, funnel", b.detail.funnels[0].steps[0].users),
         ("who uses what", matrix.cells[0].2),
         ("breakdown", row(&by_feature, "search")),
         ("live", live.features[0].1),
@@ -735,10 +733,14 @@ async fn every_surface_counts_the_same_users() {
         assert_eq!(n, 10, "users of the feature: {surface}");
     }
 
-    let journey = b.journeys.iter().find(|j| j.success == "search_done");
+    let journey = b
+        .detail
+        .journeys
+        .iter()
+        .find(|j| j.success == "search_done");
     let of_the_success = [
         ("board", search.completed_users),
-        ("board, funnel", b.funnels[0].steps[1].users),
+        ("board, funnel", b.detail.funnels[0].steps[1].users),
         ("board, journey", journey.map_or(0, |j| j.users)),
         (
             "feature health",
@@ -762,7 +764,7 @@ async fn every_surface_counts_the_same_users() {
         ("digest", digest.visitors.now),
         ("audience", audience.all_visitors),
         ("live", live.all_visitors_30m),
-        ("board, release", b.releases[0].all_visitors),
+        ("board, release", b.detail.releases[0].all_visitors),
         ("releases", release.map_or(0, |r| r.all_visitors)),
         ("experiment arm", arms[0].all_visitors),
     ];
@@ -787,14 +789,15 @@ async fn kept_journeys_are_not_those_of_visitors_once_someone_is_identified() {
     w.append(&people("anon", all, None)).unwrap();
     w.flush().unwrap();
     let before = board(&q, "p", &f, Some((&m, 1))).await.unwrap();
-    assert_eq!(before.journeys[0].users, 5, "visitors are the users");
+    assert_eq!(before.detail.journeys[0].users, 5, "visitors are the users");
     w.append(&[ev("alice", "$identify", "s-alice", 5, "/", "{}")])
         .unwrap();
     w.flush().unwrap();
     // Another engine on the same data: who is identified is read again.
     let q = QueryEngine::new(dir.path(), Limits::default());
     let after = board(&q, "p", &f, Some((&m, 1))).await.unwrap();
-    assert!(after.journeys.is_empty(), "{:?}", after.journeys);
+    let left = &after.detail.journeys;
+    assert!(left.is_empty(), "{left:?}");
 }
 
 /// A visitor identified days after a visit counts as that user on the closed
@@ -820,7 +823,7 @@ async fn a_visitor_identified_after_a_day_was_rolled_up_is_a_user_on_it() {
         w.flush().unwrap();
         let q = QueryEngine::new(root, Limits::default());
         let b = board(&q, "p", &Filters::default(), None).await.unwrap();
-        let r = &b.releases[0];
+        let r = &b.detail.releases[0];
         seen.push((
             (b.users.mau, b.users.known, b.users.anonymous),
             (r.users, r.all_visitors),

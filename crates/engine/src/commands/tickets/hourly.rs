@@ -73,7 +73,7 @@ pub async fn hourly<H: Host>(host: &H, p: &Project) {
         host.board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
             .await
             .map(|b| {
-                b.releases
+                b.newest_releases
                     .iter()
                     .map(|r| {
                         let day = r.first_seen.get(..10).unwrap_or("").to_owned();

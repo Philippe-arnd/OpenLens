@@ -6,7 +6,7 @@
 //! another feature map is read from its events.
 
 use chrono::{Duration, Utc};
-use openlens_engine::{Board, Filters, board, rollups::day_features};
+use openlens_engine::{Filters, FullBoard, board, rollups::day_features};
 use openlens_event::Event;
 use openlens_featuremap::{FeatureMap, parse};
 use openlens_query::{Limits, QueryEngine};
@@ -165,13 +165,13 @@ async fn roll_up(root: &std::path::Path, version: i64) -> Vec<chrono::NaiveDate>
 
 /// The people blocks, the sessions block and the releases table of a
 /// board, in a stable order.
-fn people(b: &Board) -> String {
+fn people(b: &FullBoard) -> String {
     format!("{}\n{}", people_only(b), sessions(b))
 }
 
 /// The sessions block and the releases table of a board (averages
 /// rounded: the order of a parallel sum may change their last bits).
-fn sessions(b: &Board) -> String {
+fn sessions(b: &FullBoard) -> String {
     let s = &b.sessions;
     let sessions = format!(
         "sessions {} {:.3} {:.6} {:.6} {:.6} value {} {} {}",
@@ -185,6 +185,7 @@ fn sessions(b: &Board) -> String {
         s.value.completion
     );
     let releases: Vec<String> = b
+        .detail
         .releases
         .iter()
         .map(|r| {
@@ -207,7 +208,7 @@ fn sessions(b: &Board) -> String {
 }
 
 /// The people blocks of a board, in a stable order.
-fn people_only(b: &Board) -> String {
+fn people_only(b: &FullBoard) -> String {
     let mut features: Vec<_> = b
         .features
         .iter()
@@ -218,7 +219,7 @@ fn people_only(b: &Board) -> String {
     roles.sort();
     let mut gaps = b.role_gaps.clone();
     gaps.sort();
-    let mut role_features = b.role_features.clone();
+    let mut role_features = b.detail.role_features.clone();
     role_features.sort();
     // The daily curves of the users and of the features.
     let curves = b.curves.as_ref().unwrap();
@@ -417,7 +418,8 @@ async fn the_value_is_task_completion_with_a_success_event_else_the_share_of_ses
     // success event.
     assert!(v.started <= b.sessions.count, "{v:?}");
     assert!(
-        b.releases
+        b.detail
+            .releases
             .iter()
             .any(|r| r.value.completion && r.value.started > 0)
     );
@@ -537,19 +539,17 @@ async fn the_release_lifecycle_reads_closed_days_from_person_day_with_the_same_n
     assert_eq!(lifecycle(root, "UTC").await, utc);
 }
 
-/// The filter bar's latest releases (Errors, Pages, Events), in a stable
-/// form.
+/// The filter bar's latest releases (Errors, Pages, Events), newest first.
 async fn filter_releases(root: &std::path::Path, f: &Filters) -> String {
     let q = QueryEngine::new(root, Limits::default());
     let b = openlens_engine::filter_options(&q, "p", f, None)
         .await
         .unwrap();
-    let mut rows: Vec<String> = b
-        .releases
+    let rows: Vec<String> = b
+        .newest_releases
         .iter()
-        .map(|r| format!("{} {} {}", r.release, r.first_seen, r.users))
+        .map(|r| format!("{} {}", r.release, r.first_seen))
         .collect();
-    rows.sort();
     rows.join("\n")
 }
 

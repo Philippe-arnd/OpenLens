@@ -67,7 +67,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-051](D-051.md) | 2026-11-27 | The board holds no copy of the events: success events and Web Vitals are bounded scans, and boards are no longer capped at two | amended by [D-261](D-261.md) |
 | [D-053](D-053.md) | 2026-11-26 | A per-project deploy hook: one secret URL, formats told apart by shape, deploys tied to releases by name, commit or time | accepted |
 | [D-054](D-054.md) | 2026-11-27 | Feature relations from a per-session, per-feature daily rollup; map numbers from `person_day` | accepted |
-| [D-055](D-055.md) | 2026-11-27 | The board pages read since the current release, against the same length before; every other caller keeps the fixed windows | amended by [D-161](D-161.md) (its default window is superseded) |
+| [D-055](D-055.md) | 2026-11-27 | The board pages read since the current release, against the same length before; every other caller keeps the fixed windows | amended by [D-161](D-161.md) (its default window is superseded), [D-263](D-263.md) |
 | [D-057](D-057.md) | 2026-11-27 | Ask's tools are `ask.*` commands; the flag change Ask applies is `flags.update` | accepted |
 | [D-058](D-058.md) | 2026-11-27 | No SQL in the server, checked by a lint; MCP parity checked by a test | accepted |
 | [D-059](D-059.md) | 2026-11-27 | The board's insight cards, retention, resurrected users and journeys read the daily rollups | accepted |
@@ -75,7 +75,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-061](D-061.md) | 2026-11-27 | A board window that reads more than 30 days of events shows its cost and runs once confirmed | amended by [D-262](D-262.md) |
 | [D-062](D-062.md) | 2026-11-27 | Success events per person and day are rolled up, and the board's events side names the days it reads | accepted |
 | [D-063](D-063.md) | 2026-11-27 | A confirmed long board runs as a background job, private to its starter | accepted |
-| [D-064](D-064.md) | 2026-11-27 | A date range before today keeps its period blocks until a day it read is written | accepted |
+| [D-064](D-064.md) | 2026-11-27 | A date range before today keeps its period blocks until a day it read is written | amended by [D-263](D-263.md) |
 | [D-065](D-065.md) | 2026-11-27 | Metadata write transactions begin IMMEDIATE; a batch's identifies are one write | accepted |
 | [D-066](D-066.md) | 2026-11-27 | A release recorded by the deploy step is a succeeded deploy that keeps the start of its commit range | accepted |
 | [D-067](D-067.md) | 2026-11-27 | A release is judged against the release before it, once it has 30 sessions and 8 users or a day; one comparison for the verdict and the regression alert | amended by [D-162](D-162.md), [D-200](D-200.md) and [D-210](D-210.md) |
@@ -162,7 +162,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-158](D-158.md) | 2026-12-14 | Clicks carry the authors' label (`$label`) even under mask, and a click is named by its element, not by its page's feature | amended by [D-253](D-253.md) |
 | [D-159](D-159.md) | 2026-12-16 | The lifecycle counts the existing users (signed up before the window, active in it) next to its signup cohort | accepted |
 | [D-160](D-160.md) | 2026-12-16 | A project with 2 identified users at most is a solo audience: releases are judged on sessions, per-person numbers are not enough people to tell | amended by [D-210](D-210.md) and [D-218](D-218.md) |
-| [D-161](D-161.md) | 2026-12-21 | The board's default window is the last 7 days, releases are markers on it | accepted |
+| [D-161](D-161.md) | 2026-12-21 | The board's default window is the last 7 days, releases are markers on it | amended by [D-263](D-263.md) |
 | [D-163](D-163.md) | 2026-12-21 | The dashboard's icons are a vendored subset of Lucide, not drawn by us | accepted |
 | [D-164](D-164.md) | 2026-12-21 | First-party enhancement scripts: 4 kB per file and 20 kB in all | accepted |
 | [D-165](D-165.md) | 2026-12-21 | The value number is task completion (completed ÷ started tasks), else the share of sessions with a completed task; tasks per session is shown, not judged | amended by [D-252](D-252.md) |
@@ -241,6 +241,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-259](D-259.md) | 2026-12-28 | A ticket's closing day may be one day ahead of UTC, the agent's local day; it is kept as today in UTC; amends D-166 | accepted |
 | [D-261](D-261.md) | 2026-12-29 | The daily tables of a closed day are computed and written one by one, each within two minutes: a board waits for one table, one that fails stops nothing else and is tried again less and less often; amends D-025, D-051 | accepted |
 | [D-262](D-262.md) | 2026-12-29 | In every time zone, the board counts people per day from the daily rollups: a row counts on the local days of its first and last moments, which gives the numbers of the events; amends D-040, D-061, D-137 | accepted |
+| [D-263](D-263.md) | 2026-12-29 | The home page computes only what it shows: the comparisons, the weekly cohorts, the releases table, the journeys, the funnels and the task times are computed when something asks for the whole board, then kept beside it; amends D-055, D-064, D-161 | accepted |
 | [D-264](D-264.md) | 2026-12-29 | A board that is heavy to compute rests for 4 times as long as it took, is served meanwhile and gives the time of its numbers; background work no longer keeps a board warm; an erasure empties what is kept at once; amends D-072 | accepted |
 | [D-265](D-265.md) | 2026-12-28 | OpenLens aims to hold an app of 30,000 daily active users (68 M events in 90 days) on 1 vCPU and 1 GB, with exact numbers; a weekly test measures it, and the promise at 4 M events stays until it holds; amends D-097 | accepted |
 | [D-268](D-268.md) | 2026-12-29 | `session_day` says how a session started (the stored id of its first event, its first page view), and the board's anonymous traffic reads it for closed days; each kept day is rolled up once more for that table; amends D-041, D-111 | accepted |

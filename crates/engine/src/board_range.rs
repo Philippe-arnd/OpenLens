@@ -197,6 +197,7 @@ pub(crate) fn range(
         },
         current,
         previous,
+        newest: Vec::new(),
     })
 }
 
@@ -254,6 +255,7 @@ pub(crate) fn since(
         },
         current,
         previous,
+        newest: Vec::new(),
     })
 }
 

@@ -34,7 +34,7 @@ async fn board(
         Err(r) => return *r,
     };
     let map = map.as_ref().map(|(m, v)| (m, *v));
-    match crate::boards::board(&state, &p.id, &f, map).await {
+    match crate::boards::full(&state, &p.id, &f, map).await {
         Ok(b) => Json(b).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }

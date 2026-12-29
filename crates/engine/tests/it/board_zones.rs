@@ -175,7 +175,7 @@ async fn read(root: &Path, zone: Tz, from: NaiveDate, to: NaiveDate) -> Blocks {
         ..Filters::default()
     };
     let q = QueryEngine::new(root, Limits::default());
-    let b = board(&q, "p", &f, None).await.unwrap();
+    let b = board(&q, "p", &f, None).await.unwrap().home;
     let curves = b.curves.unwrap();
     Blocks {
         series: b.dau_series,

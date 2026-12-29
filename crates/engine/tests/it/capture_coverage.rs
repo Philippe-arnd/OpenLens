@@ -93,7 +93,8 @@ async fn read(events: &[Event]) -> Board {
     w.append(events).unwrap();
     w.flush().unwrap();
     let q = QueryEngine::new(dir.path(), Limits::default());
-    board(&q, "p", &Filters::default(), None).await.unwrap()
+    let b = board(&q, "p", &Filters::default(), None).await.unwrap();
+    b.home
 }
 
 #[tokio::test]
