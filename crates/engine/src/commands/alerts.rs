@@ -94,10 +94,11 @@ impl Settings {
     /// # Errors
     /// They cannot be read: that is not a project that set none.
     pub fn read(meta: &Meta, project: &str) -> Result<Self, MetaError> {
-        Ok(meta
-            .project_setting(project, "alerts")?
-            .and_then(|j| serde_json::from_str(&j).ok())
-            .unwrap_or_default())
+        match meta.project_setting(project, "alerts")? {
+            None => Ok(Self::default()),
+            Some(j) => serde_json::from_str(&j)
+                .map_err(|_| MetaError::Invalid("the stored alert settings cannot be read")),
+        }
     }
 
     /// [`Self::read`] for the passes, which go on with the defaults.

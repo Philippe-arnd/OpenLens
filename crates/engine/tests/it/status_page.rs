@@ -260,3 +260,26 @@ fn components_are_production_then_monitored_environments() {
         }
     }
 }
+
+/// Components that cannot be checked are kept, not dropped by the next
+/// edit.
+#[tokio::test]
+async fn an_edit_that_cannot_read_the_environments_changes_nothing() {
+    let (h, _) = TestHost::new();
+    let id = seeded(&h);
+    turn_on(&h, &id, "acme-status").await.unwrap();
+    let m = h.meta();
+    let before = m.status_page(&id).unwrap().unwrap().components;
+    assert!(before.contains("Preview"));
+    m.lose_table_for_tests("settings").unwrap();
+    let rename = SetInput {
+        project: id.clone(),
+        slug: Some("acme-now".into()),
+        ..SetInput::default()
+    };
+    let r = Set::run(&h, &Caller::default(), rename).await;
+    assert!(matches!(r, Err(Error::Storage(_))), "{r:?}");
+    let after = m.status_page(&id).unwrap().unwrap();
+    assert_eq!(after.components, before);
+    assert_eq!(after.slug, "acme-status");
+}
