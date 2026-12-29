@@ -565,7 +565,7 @@ pub fn public(
 
 /// A section's public name: the one chosen, else the project's name cut
 /// to [`MAX_NAME`] characters on one line.
-fn section_name(e: &Entry, project_name: &str) -> String {
+pub(crate) fn section_name(e: &Entry, project_name: &str) -> String {
     if !e.name.is_empty() {
         return e.name.clone();
     }

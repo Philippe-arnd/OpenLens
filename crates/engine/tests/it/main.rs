@@ -19,6 +19,7 @@ mod alert_targets;
 mod alert_unwatched;
 mod alert_upgrade;
 mod announcements;
+mod approvals;
 mod board_cohorts;
 mod board_curves;
 mod board_people;

@@ -416,7 +416,8 @@ pub fn status<H: Host>(
     let next = next_step(&steps, best);
     let suggestions = best.map_or_else(Vec::new, |w| suggestions(host, w));
     let ids: Vec<&str> = projects.iter().map(|w| w.id.as_str()).collect();
-    let (waiting_on_human, waiting_unread) = super::approvals::waiting(meta, &ids, now.timestamp());
+    let (waiting_on_human, waiting_unread) =
+        super::approvals::waiting(meta, caller, &ids, now.timestamp());
     Ok(Status {
         total: steps.len(),
         done,
