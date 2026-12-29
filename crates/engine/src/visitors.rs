@@ -13,13 +13,18 @@
 //!   (#707) falls in the window. The rate, signed up ÷ visitors, is a
 //!   lower bound: a signup on another device leaves no link.
 //!
-//! Two bounded scans of the window, aggregated in SQL (top 10 each).
+//! A closed day comes from its `session_day` rows, which keep the stored id
+//! each session started with and its first page view (#1207, D-268). The other
+//! days come from two scans of their events. One query answers for the pages
+//! and the channels (top 10 each).
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::{Filters, INTERACTION, NOT_SERVER, Result, Span, USER, before, int, text};
+use crate::{
+    Filters, INTERACTION, NOT_SERVER, Result, Span, USER, before, board_people, int, text,
+};
 
 /// One entry page or channel.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -63,6 +68,35 @@ pub struct Visitors {
     pub channels: Vec<VisitorRow>,
 }
 
+/// Rows read at most: every channel first (a short list), then the pages
+/// with the most visitors.
+const ROWS: usize = 1_000;
+
+/// The closed days of `span` whose `session_day` rows all say how their
+/// session started. A day rolled up before they did (D-268) is read from its
+/// events until the background pass rolls it up again. The feature map plays
+/// no part in these columns: a day rolled up with any version counts.
+async fn days_with_starts(
+    q: &QueryEngine,
+    project: &str,
+    span: Span,
+    now: DateTime<Utc>,
+) -> Result<Vec<NaiveDate>> {
+    let sql = format!(
+        "SELECT date, count(*) AS n, count(first_id) AS started FROM session_day \
+         WHERE date >= '{}' AND date <= '{}' GROUP BY date",
+        (now - Duration::seconds(span.start)).date_naive(),
+        openlens_query::last_closed(now),
+    );
+    Ok(q.sql(project, &sql)
+        .await?
+        .rows
+        .iter()
+        .filter(|r| int(r, "n") == int(r, "started"))
+        .filter_map(|r| NaiveDate::parse_from_str(&text(r, "date")?, "%Y-%m-%d").ok())
+        .collect())
+}
+
 /// The block over `span` at `now`, or none when the window has no
 /// anonymous session with a page view. `src` is the board's event source.
 pub(crate) async fn visitors(
@@ -73,7 +107,14 @@ pub(crate) async fn visitors(
     now: DateTime<Utc>,
     src: &str,
 ) -> Result<Option<Visitors>> {
-    let w = f.clause_span(span, now)?;
+    // The rollup's roles are the raw ones: with a role, the events answer.
+    let rolled = if f.role.is_some() {
+        Vec::new()
+    } else {
+        days_with_starts(q, project, span, now).await?
+    };
+    let (skip, closed) = board_people::split_span(&rolled, now, span, f, "role");
+    let w = format!("{}{skip}", f.clause_span(span, now)?);
     let start = before(now, span.start);
     let until = if span.end > 0 {
         format!(
@@ -88,54 +129,78 @@ pub(crate) async fn visitors(
     // for the typed landing facts; a session id is the same on both. A
     // session holds two stored ids once its visitor signs up: the first in
     // time says how it started, the anonymous one when both are equal
-    // (#1164), never the first in alphabetical order.
-    let with = format!(
-        "WITH ses AS (SELECT session_id, \
-               first_value(distinct_id ORDER BY timestamp, \
-                 CASE WHEN {USER} THEN 1 ELSE 0 END, distinct_id) AS distinct_id, \
-               sum(CASE WHEN {INTERACTION} THEN 1 ELSE 0 END) AS n FROM raw_events \
-               WHERE {w} AND session_id IS NOT NULL AND {NOT_SERVER} GROUP BY session_id), \
-         anon AS (SELECT * FROM ses WHERE NOT {USER}), \
-         land AS (SELECT session_id, first_value(path ORDER BY timestamp) AS entry, \
-               first_value(acq_channel ORDER BY timestamp) AS ch FROM {src} \
-               WHERE {w} AND event = '$pageview' AND session_id IS NOT NULL GROUP BY session_id), \
-         acc AS (SELECT a.anon FROM person_aliases a JOIN persons p ON p.person = a.person \
-               WHERE COALESCE(p.signed_up, p.first_seen) >= {start}{until})"
+    // (#1164), never the first in alphabetical order. One that crosses
+    // midnight has rows on both days, from either source.
+    let mut started = format!(
+        "SELECT session_id, distinct_id, min(timestamp) AS ts, \
+         sum(CASE WHEN {INTERACTION} THEN 1 ELSE 0 END) AS n FROM raw_events \
+         WHERE {w} AND session_id IS NOT NULL AND {NOT_SERVER} GROUP BY session_id, distinct_id"
     );
-    let grouped = |col: &str, limit: &str| {
-        format!(
-            "{with} SELECT coalesce(land.{col}, '(none)') AS v, count(*) AS sessions, \
-             count(DISTINCT anon.distinct_id) AS visitors, \
-             sum(CASE WHEN anon.n <= 1 THEN 1 ELSE 0 END) AS bounces, \
-             count(DISTINCT acc.anon) AS signed_up \
-             FROM anon JOIN land ON land.session_id = anon.session_id \
-             LEFT JOIN acc ON acc.anon = anon.distinct_id \
-             GROUP BY 1 ORDER BY visitors DESC, sessions DESC, v{limit}"
-        )
+    let mut landed = format!(
+        "SELECT session_id, timestamp AS ts, path AS entry, acq_channel AS ch FROM {src} \
+         WHERE {w} AND event = '$pageview' AND session_id IS NOT NULL"
+    );
+    // The closed days are named once: 400 of them take 5,600 characters, and
+    // a query is refused above 20,000.
+    let closed = match closed {
+        None => String::new(),
+        Some(days) => {
+            started.push_str(
+                " UNION ALL SELECT session_id, first_id AS distinct_id, first_ts AS ts, \
+                 interactions AS n FROM closed",
+            );
+            landed.push_str(
+                " UNION ALL SELECT session_id, landing_ts AS ts, landing_path AS entry, \
+                 landing_channel AS ch FROM closed WHERE landing_ts IS NOT NULL",
+            );
+            format!("closed AS (SELECT * FROM session_day WHERE {days} AND person <> '$server'), ")
+        }
     };
-    // Channels are a short fixed list: all of them, so the sessions and
-    // bounces of the block are their sums.
-    let (pages_sql, channels_sql) = (grouped("entry", " LIMIT 10"), grouped("ch", ""));
-    let (pages, channels) =
-        futures::join!(q.sql(project, &pages_sql), q.sql(project, &channels_sql),);
-    let read = |rows: &[serde_json::Map<String, serde_json::Value>]| -> Vec<VisitorRow> {
+    let sql = format!(
+        "WITH {closed}ses AS (SELECT session_id, \
+               first_value(distinct_id ORDER BY ts, \
+                 CASE WHEN {USER} THEN 1 ELSE 0 END, distinct_id) AS distinct_id, \
+               sum(n) AS n FROM ({started}) AS s GROUP BY session_id), \
+         anon AS (SELECT * FROM ses WHERE NOT {USER}), \
+         land AS (SELECT session_id, first_value(entry ORDER BY ts) AS entry, \
+               first_value(ch ORDER BY ts) AS ch FROM ({landed}) AS l GROUP BY session_id), \
+         acc AS (SELECT a.anon FROM person_aliases a JOIN persons p ON p.person = a.person \
+               WHERE COALESCE(p.signed_up, p.first_seen) >= {start}{until}), \
+         v AS (SELECT coalesce(land.entry, '(none)') AS entry, coalesce(land.ch, '(none)') AS ch, \
+               anon.distinct_id AS visitor, anon.n AS n, acc.anon AS signed_up \
+               FROM anon JOIN land ON land.session_id = anon.session_id \
+               LEFT JOIN acc ON acc.anon = anon.distinct_id) \
+         SELECT entry, ch, count(*) AS sessions, count(DISTINCT visitor) AS visitors, \
+         sum(CASE WHEN n <= 1 THEN 1 ELSE 0 END) AS bounces, \
+         count(DISTINCT signed_up) AS signed_up \
+         FROM v GROUP BY GROUPING SETS ((entry), (ch)) \
+         ORDER BY CASE WHEN ch IS NULL THEN 1 ELSE 0 END, visitors DESC, sessions DESC, entry, ch \
+         LIMIT {ROWS}"
+    );
+    let rows = q.sql(project, &sql).await?.rows;
+    // A row is a page's or a channel's: the other column is null.
+    let read = |column: &str| -> Vec<VisitorRow> {
         rows.iter()
-            .map(|r| VisitorRow {
-                value: text(r, "v").unwrap_or_default(),
-                sessions: int(r, "sessions"),
-                visitors: int(r, "visitors"),
-                bounces: int(r, "bounces"),
-                signed_up: int(r, "signed_up"),
+            .filter_map(|r| {
+                Some(VisitorRow {
+                    value: text(r, column)?,
+                    sessions: int(r, "sessions"),
+                    visitors: int(r, "visitors"),
+                    bounces: int(r, "bounces"),
+                    signed_up: int(r, "signed_up"),
+                })
             })
             .collect()
     };
-    let pages = read(&pages?.rows);
-    let mut channels = read(&channels?.rows);
+    // Every channel is there, so the sessions and bounces of the block are
+    // their sums.
+    let (mut pages, mut channels) = (read("entry"), read("ch"));
     let sessions = channels.iter().map(|c| c.sessions).sum();
     let bounces = channels.iter().map(|c| c.bounces).sum();
     if sessions == 0 {
         return Ok(None);
     }
+    pages.truncate(10);
     channels.truncate(10);
     Ok(Some(Visitors {
         sessions,
