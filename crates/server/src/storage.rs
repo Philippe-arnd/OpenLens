@@ -22,6 +22,20 @@ async fn render(state: &AppState, notice: Option<String>, error: Option<String>)
 /// The page after a refused save of the S3 copy (v3 B6): a 400, its
 /// dialog open with the error and what was typed (never the secret).
 async fn s3_failed(state: &AppState, f: &S3Form, error: String) -> Response {
+    s3_dialog(state, f, StatusCode::BAD_REQUEST, error).await
+}
+
+/// The page when the store took no write: a 500 with the error, never a
+/// notice that it is done.
+async fn not_stored(state: &AppState, error: impl std::fmt::Display) -> Response {
+    let error = format!("Not saved, nothing changed: {error}");
+    html_page(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        openlens_ui::storage(&view(state, None, Some(error)).await),
+    )
+}
+
+async fn s3_dialog(state: &AppState, f: &S3Form, status: StatusCode, error: String) -> Response {
     let mut v = view(state, None, Some(error)).await;
     let typed = |x: &str| Some(x.trim().to_owned()).filter(|x| !x.is_empty());
     v.bucket = typed(&f.bucket);
@@ -30,7 +44,7 @@ async fn s3_failed(state: &AppState, f: &S3Form, error: String) -> Response {
     v.prefix = typed(&f.prefix);
     v.access_key = typed(&f.access_key);
     v.failed = Some(openlens_ui::StorageForm::S3);
-    html_page(StatusCode::BAD_REQUEST, openlens_ui::storage(&v))
+    html_page(status, openlens_ui::storage(&v))
 }
 
 /// What the storage page shows.
@@ -143,9 +157,12 @@ pub(crate) async fn cold(
         .await;
     }
     let on = f.on.is_some();
-    let _ = state
+    if let Err(e) = state
         .meta
-        .set_setting(crate::cold::OPT_IN, if on { "on" } else { "" });
+        .set_setting(crate::cold::OPT_IN, if on { "on" } else { "" })
+    {
+        return not_stored(&state, e).await;
+    }
     crate::privacy::audit(
         &state,
         &headers,
@@ -197,8 +214,10 @@ pub(crate) async fn s3(
     }
     match f.action.as_str() {
         "remove" => {
-            for k in crate::s3::KEYS {
-                let _ = state.meta.set_setting(&format!("s3:{k}"), "");
+            let keys = crate::s3::KEYS.map(|k| format!("s3:{k}"));
+            let empty: Vec<(&str, &str)> = keys.iter().map(|k| (k.as_str(), "")).collect();
+            if let Err(e) = state.meta.set_settings(&empty) {
+                return not_stored(&state, e).await;
             }
             crate::privacy::audit(&state, &headers, None, "storage.s3_remove", "");
             render(
@@ -269,19 +288,25 @@ pub(crate) async fn s3(
             if f.secret.is_empty() && !had_secret {
                 return s3_failed(&state, &f, "Enter the secret key.".into()).await;
             }
-            let m = &state.meta;
-            let _ = m.set_setting("s3:bucket", bucket);
-            let _ = m.set_setting("s3:region", f.region.trim());
-            let _ = m.set_setting("s3:endpoint", endpoint);
-            let _ = m.set_setting("s3:prefix", f.prefix.trim().trim_matches('/'));
-            let _ = m.set_setting("s3:access_key", f.access_key.trim());
+            let sealed;
+            // All or none: a new bucket never goes with an old secret.
+            let mut set = vec![
+                ("s3:bucket", bucket),
+                ("s3:region", f.region.trim()),
+                ("s3:endpoint", endpoint),
+                ("s3:prefix", f.prefix.trim().trim_matches('/')),
+                ("s3:access_key", f.access_key.trim()),
+            ];
             if !f.secret.is_empty() {
-                match crate::secrets::seal(&state.data_dir, f.secret.trim()) {
-                    Ok(sealed) => {
-                        let _ = m.set_setting("s3:secret", &sealed);
-                    }
+                sealed = match crate::secrets::seal(&state.data_dir, f.secret.trim()) {
+                    Ok(sealed) => sealed,
                     Err(e) => return s3_failed(&state, &f, e).await,
-                }
+                };
+                set.push(("s3:secret", sealed.as_str()));
+            }
+            if let Err(e) = state.meta.set_settings(&set) {
+                let error = format!("Not saved, nothing changed: {e}");
+                return s3_dialog(&state, &f, StatusCode::INTERNAL_SERVER_ERROR, error).await;
             }
             crate::privacy::audit(&state, &headers, None, "storage.s3_save", bucket);
             render(&state, Some("Saved. Use *Test the connection* to check it; the next copy runs within the hour.".into()), None).await
@@ -334,7 +359,9 @@ pub(crate) async fn plan(
     }
     match serde_json::to_string(&p) {
         Ok(j) => {
-            let _ = state.meta.set_setting("backup:plan", &j);
+            if let Err(e) = state.meta.set_setting("backup:plan", &j) {
+                return not_stored(&state, e).await;
+            }
             crate::privacy::audit(&state, &headers, None, "backup.plan", &p.schedule);
             render(&state, Some("Backup plan saved.".into()), None).await
         }
