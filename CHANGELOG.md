@@ -62,6 +62,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Changing a rule after its pause ended no longer announces its alert twice** (#1277). Making it urgent, or changing how long it waits, closed the open incident without a word, and the next check opened it again.
 - **The cost of the features says when the releases cannot be read** (#1277). It said that no release was recorded, or counted fewer changed files than there were.
 - **A proposed rule on a feature's target says when the last 7 days could not be read** (#1277), and no longer that nothing was measured.
+- **How often a rule on a job would have fired** (#1277) is counted as the alerts are: several slow runs in a row are one, and the rule's hours, its wait and its minimum of runs count.
 <!-- 0.21 end -->
 
 ### Added

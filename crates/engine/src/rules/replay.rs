@@ -212,9 +212,12 @@ async fn leave_out<H: Host>(
     Ok(false)
 }
 
+/// A time the rule fires, from its start to its end; none while it lasts.
+type Span = (DateTime<Utc>, Option<DateTime<Utc>>);
+
 /// When the rule would have fired, as spans of announced time.
 struct Fired {
-    spans: Vec<(DateTime<Utc>, Option<DateTime<Utc>>)>,
+    spans: Vec<Span>,
     wait: Duration,
     since: Option<DateTime<Utc>>,
     checked: usize,
@@ -389,6 +392,40 @@ pub(crate) fn over(rule: &Rule, h: &History, tz: chrono_tz::Tz, now: DateTime<Ut
     told(rule, tz, h.from, now, run(rule, h, now))
 }
 
+/// The times a rule on jobs is announced, from the `spans` in which one job
+/// is over its value. As live: one incident while any job is, opened in the
+/// rule's hours, and announced after its wait.
+fn announced(rule: &Rule, mut spans: Vec<Span>, now: DateTime<Utc>) -> Vec<Span> {
+    spans.sort();
+    let mut joined: Vec<Span> = Vec::new();
+    for (start, end) in spans {
+        match joined.last_mut() {
+            Some(last) if last.1.is_none_or(|e| start <= e) => {
+                last.1 = last.1.zip(end).map(|(a, b)| a.max(b));
+            }
+            _ => joined.push((start, end)),
+        }
+    }
+    let wait = Duration::minutes(i64::from(rule.wait_minutes));
+    // The first check from `t` on that is in the rule's hours.
+    let watched = |mut t: DateTime<Utc>, end: Option<DateTime<Utc>>| {
+        while end.map_or(t <= now, |e| t < e) {
+            if watching(rule, t) {
+                return Some(t);
+            }
+            t += Duration::seconds(STEP);
+        }
+        None
+    };
+    joined
+        .into_iter()
+        .filter_map(|(start, end)| {
+            let opened = watched(start, end)?;
+            Some((watched(opened + wait, end)?, end))
+        })
+        .collect()
+}
+
 /// The replay of a rule on jobs, over the check-ins kept: each one is
 /// judged until the next.
 fn jobs(
@@ -403,7 +440,8 @@ fn jobs(
     let mut f = Fired::new(rule);
     let mut first = now;
     for job in super::jobs::watched(rule, all) {
-        for n in 1..=job.runs.len() {
+        // Under the rule's minimum of runs, a job is not judged.
+        for n in (rule.min_sample as usize).max(1)..=job.runs.len() {
             let so_far = Job {
                 runs: job.runs.get(..n).unwrap_or_default().to_vec(),
                 ..job.clone()
@@ -431,7 +469,7 @@ fn jobs(
             }
         }
     }
-    f.spans.sort();
+    f.spans = announced(rule, std::mem::take(&mut f.spans), now);
     told(rule, tz, first, now, f)
 }
 
