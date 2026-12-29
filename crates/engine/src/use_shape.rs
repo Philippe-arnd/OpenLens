@@ -10,8 +10,6 @@
 //!
 //! Counts only (D-200): no word says whether the shape is good.
 
-use std::collections::BTreeMap;
-
 use chrono::Utc;
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
@@ -20,7 +18,8 @@ use serde_json::{Map, Value};
 
 use crate::person_days::{PersonDays, date, epoch_day};
 use crate::rhythm::{self, Cadence};
-use crate::{Filters, Result, int, text};
+use crate::spans::{self, Groups};
+use crate::{Filters, Result, int};
 
 /// Fewest people in a role, a feature or an account whose curve is shown:
 /// under it, the curve would describe a person (as for the accounts).
@@ -109,7 +108,8 @@ pub struct Shape {
     pub features: Vec<Group>,
     /// The result in sentences.
     pub sentences: Vec<String>,
-    /// Closed days that could not be counted (D-070).
+    /// Closed days that could not be counted: per feature only, unless a
+    /// feature or an account was asked for (D-070, D-328).
     pub unavailable_days: Vec<String>,
     /// What to know before reading it.
     pub notes: Vec<String>,
@@ -164,6 +164,64 @@ fn periods(c: Cadence) -> i64 {
     }
 }
 
+/// Days that the growth accounting of the periods `c` reads: the first one is
+/// cut at the clock's time, so it is not counted.
+pub(crate) fn days_read(c: Cadence) -> i64 {
+    c.period_days() * (periods(c) + 1) + 1
+}
+
+/// The people, or accounts, active in one period.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Change {
+    /// Active in it.
+    active: i64,
+    /// Also active in the period before.
+    stayed: i64,
+    /// Not in the one before, but earlier.
+    back: i64,
+    /// Not active in the next one.
+    gone: i64,
+}
+
+/// Add someone to `changes`, one per period of `c` and one before them, the
+/// last period first. `used` says whether they were active so many days
+/// before yesterday, and `known` how many days before today they had an
+/// account, when it is known.
+///
+/// Someone with an account before the first period they were active in came
+/// back in it: they are not new, even when the days read do not reach their
+/// last use.
+pub(crate) fn count_changes(
+    changes: &mut Vec<Change>,
+    c: Cadence,
+    used: impl Fn(i64) -> bool,
+    known: Option<i64>,
+) {
+    let n = c.period_days();
+    let here: Vec<bool> = (0..=periods(c))
+        .map(|p| (n * p..n * (p + 1)).any(&used))
+        .collect();
+    changes.resize(here.len(), Change::default());
+    let Some(first) = here.iter().rposition(|active| *active) else {
+        return;
+    };
+    let earlier = known.is_some_and(|days| days > n * (first as i64 + 1));
+    for (p, (change, active)) in changes.iter_mut().zip(&here).enumerate() {
+        if !active {
+            continue;
+        }
+        change.active += 1;
+        if here.get(p + 1) == Some(&true) {
+            change.stayed += 1;
+        } else if p < first || earlier {
+            change.back += 1;
+        }
+        if p > 0 && here.get(p - 1) == Some(&false) {
+            change.gone += 1;
+        }
+    }
+}
+
 /// The shape of use of `project` with the filters `f`. `None` when `ask`
 /// names an account with fewer than [`MIN_PEOPLE`] people (who used the
 /// feature, when it names one too). `map` is the
@@ -187,92 +245,48 @@ pub async fn read(
                 release: None,
                 ..f.clone()
             };
-            // With the features when the whole shape is asked for: the page
-            // that shows both then reads it once.
-            let r = rhythm::read(q, project, map, &all, ask.groups).await?;
-            let from = if r.windows.learnt {
-                "rhythm"
-            } else {
-                "default"
-            };
-            (r.windows.fits, from)
+            let (_, fits) = rhythm::of_app(q, project, map.map(|(m, _)| m), &all).await?;
+            let from = if fits.learnt { "rhythm" } else { "default" };
+            (fits.fits, from)
         }
     };
     let n = cadence.period_days();
     let count = periods(cadence);
-    let mut params = f.params()?;
-    let bad = |_| crate::EngineError::InvalidFilter("value");
-    let feature = match ask.feature {
-        Some(k) => format!(
-            " AND feature = {}",
-            params.set("shape_feature", k).map_err(bad)?
-        ),
-        None => String::new(),
-    };
-    let account = match ask.account {
-        Some(a) => Some(format!(
-            " AND account = {}",
-            params.set("shape_account", a).map_err(bad)?
-        )),
-        None => None,
-    };
-    let q = &q.with_params(&params);
-    // The first day of the window is cut: one more day is read.
-    let back = n * (count + 1) + 1;
-    let now = Utc::now();
-    let days = PersonDays::open(q, project, map, now, back).await?;
-    let today = days.today();
     let whole = ask.feature.is_none() && ask.account.is_none();
-
-    let rows = match &account {
-        Some(only) => days.account_rows(f, back, only)?,
-        None => days.rows(f, back)?,
-    };
-    if account.is_some() {
-        // With a feature, of the people who used it: one person of a large
-        // account is one person.
-        let sql =
-            format!("SELECT count(DISTINCT distinct_id) AS n FROM ({rows}) d WHERE true{feature}");
-        let seen = q.sql(project, &sql).await?.rows;
-        if seen.first().map_or(0, |r| int(r, "n")) < MIN_PEOPLE {
-            return Ok(None);
+    let now = Utc::now();
+    // The first day of the window is cut: one more day is read.
+    let back = days_read(cadence);
+    let days = PersonDays::open(q, project, map, now, back).await?;
+    let mut notes = Vec::new();
+    let used = if whole {
+        everyone(q, project, map, f, cadence, ask.groups, &mut notes).await?
+    } else {
+        match part(q, project, &days, f, cadence, &ask).await? {
+            Some(used) => used,
+            None => return Ok(None),
         }
-    }
-    let changes = growth_sql(
-        &rows,
-        "distinct_id",
-        &feature,
-        today,
-        n,
-        count,
-        ask.feature.is_none(),
-    );
-    let last = match &account {
-        Some(only) => days.account_rows(f, n + 1, only)?,
-        None => days.rows(f, n + 1)?,
     };
-    let curves = curves_sql(&last, &feature, whole && ask.groups, today, n);
-    let (changes, curves) = futures::try_join!(q.sql(project, &changes), q.sql(project, &curves))?;
+    let q = &q.with_params(&f.params()?);
 
     // What is read from the events needs them on disk: the days whose
     // events are gone, whatever their rollups.
-    let gone = if account.is_some() || (whole && ask.accounts) {
+    let gone = if ask.account.is_some() || (whole && ask.accounts) {
         let from = (now - chrono::Duration::days(back)).date_naive();
         crate::unavailable::days(q, project, from, &[], &[], now).await?
     } else {
         Vec::new()
     };
-    let mut notes = Vec::new();
     let mut accounts = None;
     if whole && ask.accounts {
         if gone.is_empty() {
             let rows = days.account_rows(f, back, "")?;
-            let sql = growth_sql(&rows, "account", "", today, n, count, false);
+            let today = days.today();
+            let sql = growth_sql(&rows, "account", "", today, cadence, false);
             // Beside the people: a slow read of the events does not take
             // the answer down.
             match q.sql(project, &sql).await {
                 Ok(r) => {
-                    let g = growth(&r.rows, today, n, count);
+                    let g = growth(&changes_of(&r.rows, cadence), today, cadence);
                     accounts = (!g.is_empty()).then_some(g);
                 }
                 Err(_) => notes.push("The accounts could not be read now.".to_owned()),
@@ -298,8 +312,8 @@ pub async fn read(
             "The app's rhythm is not known: the usual period of {n} days applies."
         ));
     }
-    let growth = growth(&changes.rows, today, n, count);
-    let (active_days, roles, features) = curves_of(&curves.rows, n);
+    let growth = growth(&used.changes, used.today, cadence);
+    let active_days = used.active_days;
     let people = active_days.iter().sum();
     let mut sentences: Vec<String> = growth
         .last()
@@ -317,10 +331,10 @@ pub async fn read(
         active_days,
         growth,
         accounts,
-        roles,
-        features,
+        roles: used.roles,
+        features: used.features,
         sentences,
-        unavailable_days: if account.is_some() {
+        unavailable_days: if ask.account.is_some() {
             gone
         } else {
             days.unavailable
@@ -329,12 +343,135 @@ pub async fn read(
     }))
 }
 
+/// What a shape is made of.
+#[derive(Default)]
+struct Used {
+    /// The day it was counted, in days since 1970 (UTC).
+    today: i64,
+    /// Who was active in each period, the last one first.
+    changes: Vec<Change>,
+    /// How many were active on 1, 2 … N days of the last period.
+    active_days: Vec<i64>,
+    /// The same per role.
+    roles: Vec<Group>,
+    /// The same per feature.
+    features: Vec<Group>,
+}
+
+/// The use of the whole app, from the scans that the other blocks of People ›
+/// Retention share (D-328), with that of each role and feature when `groups`
+/// is set.
+async fn everyone(
+    q: &QueryEngine,
+    project: &str,
+    map: Option<(&FeatureMap, i64)>,
+    f: &Filters,
+    period: Cadence,
+    groups: bool,
+    notes: &mut Vec<String>,
+) -> Result<Used> {
+    let back = days_read(period).max(spans::BACK);
+    let people = spans::people(q, project, map.map(|(m, _)| m), f, back).await?;
+    let mut out = Used {
+        today: people.today,
+        changes: people.changes.get(&period).cloned().unwrap_or_default(),
+        active_days: people.all.active_days(period),
+        ..Used::default()
+    };
+    if groups {
+        let used = spans::features(q, project, map, f).await?;
+        out.roles = most_used(&people.roles, period);
+        out.features = most_used(&used.of, period);
+        for (of, things) in [(&people.roles, "roles"), (&used.of, "features")] {
+            if of.too_many {
+                notes.push(rhythm::too_many(things).trim_start().to_owned());
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The curves of the [`GROUPS`] with the most people, of those with
+/// [`MIN_PEOPLE`].
+fn most_used(groups: &Groups, period: Cadence) -> Vec<Group> {
+    let mut out: Vec<Group> = groups
+        .iter()
+        .map(|(key, of)| {
+            let active_days = of.active_days(period);
+            Group {
+                key: key.clone(),
+                people: active_days.iter().sum(),
+                active_days,
+            }
+        })
+        .filter(|g| g.people >= MIN_PEOPLE)
+        .collect();
+    out.sort_by(|a, b| b.people.cmp(&a.people).then_with(|| a.key.cmp(&b.key)));
+    out.truncate(GROUPS);
+    out
+}
+
+/// The use of the feature or the account that `ask` names, from `days`.
+/// None when the account has fewer than [`MIN_PEOPLE`] people.
+async fn part(
+    q: &QueryEngine,
+    project: &str,
+    days: &PersonDays,
+    f: &Filters,
+    period: Cadence,
+    ask: &Ask<'_>,
+) -> Result<Option<Used>> {
+    let mut params = f.params()?;
+    let bad = |_| crate::EngineError::InvalidFilter("value");
+    let feature = match ask.feature {
+        Some(k) => format!(
+            " AND feature = {}",
+            params.set("shape_feature", k).map_err(bad)?
+        ),
+        None => String::new(),
+    };
+    let account = match ask.account {
+        Some(a) => Some(format!(
+            " AND account = {}",
+            params.set("shape_account", a).map_err(bad)?
+        )),
+        None => None,
+    };
+    let q = &q.with_params(&params);
+    let rows_of = |back: i64| match &account {
+        Some(only) => days.account_rows(f, back, only),
+        None => days.rows(f, back),
+    };
+    let rows = rows_of(days_read(period))?;
+    if account.is_some() {
+        // With a feature, of the people who used it: one person of a large
+        // account is one person.
+        let sql =
+            format!("SELECT count(DISTINCT distinct_id) AS n FROM ({rows}) d WHERE true{feature}");
+        let seen = q.sql(project, &sql).await?.rows;
+        if seen.first().map_or(0, |r| int(r, "n")) < MIN_PEOPLE {
+            return Ok(None);
+        }
+    }
+    let (n, today) = (period.period_days(), days.today());
+    let known = ask.feature.is_none();
+    let changes = growth_sql(&rows, "distinct_id", &feature, today, period, known);
+    let curve = curve_sql(&rows_of(n + 1)?, &feature, today, n);
+    let (changes, curve) = futures::try_join!(q.sql(project, &changes), q.sql(project, &curve))?;
+    Ok(Some(Used {
+        today,
+        changes: changes_of(&changes.rows, period),
+        active_days: spread(&curve.rows, n),
+        ..Used::default()
+    }))
+}
+
 /// One row per period `p` (0 is the last one, ending yesterday): how many
 /// of the things named by `who` in `rows` were active, stayed from the
-/// period before, came back, and are gone in the next one. `only` is a
-/// further condition on the rows. With `known`, someone who had an account
-/// before the period is back, not new, even when the days read do not
-/// reach their last use.
+/// period before, came back, and are gone in the next one, as
+/// [`count_changes`] counts them. `only` is a further condition on the rows.
+/// With `known`, someone who had an account before the period is back, not
+/// new.
 ///
 /// The periods someone was active in are the bits of one number, `used`,
 /// and those with the same ones are counted together.
@@ -343,10 +480,10 @@ fn growth_sql(
     who: &str,
     only: &str,
     today: i64,
-    n: i64,
-    count: i64,
+    period: Cadence,
     known: bool,
 ) -> String {
+    let (n, count) = (period.period_days(), periods(period));
     let (join, earlier) = if known {
         (
             format!(
@@ -378,88 +515,59 @@ fn growth_sql(
     )
 }
 
-/// The curve of the last period in `rows`, those that pass `only`: of
-/// everyone (`k` is empty) and, with `groups`, per role (`r` and its name)
-/// and per feature (`f` and its key), for the [`GROUPS`] of each with the
-/// most people. One read for all of them.
-fn curves_sql(rows: &str, only: &str, groups: bool, today: i64, n: i64) -> String {
-    let things = if groups {
-        "unnest(make_array(CAST('' AS VARCHAR), CAST('r' || role AS VARCHAR), \
-           CAST('f' || feature AS VARCHAR)))"
-    } else {
-        "''"
-    };
+/// The curve of the last period in `rows`, those that pass `only`.
+fn curve_sql(rows: &str, only: &str, today: i64, n: i64) -> String {
     format!(
-        "WITH x AS (SELECT {things} AS k, distinct_id, day FROM ({rows}) d \
-                    WHERE day < {today} AND day >= {first}{only}), \
-         g AS (SELECT k, distinct_id, count(DISTINCT day) AS days FROM x \
-               WHERE k IS NOT NULL GROUP BY k, distinct_id), \
-         h AS (SELECT k, days, count(*) AS n FROM g GROUP BY k, days), \
-         t AS (SELECT k, days, n, sum(n) OVER (PARTITION BY k) AS people FROM h), \
-         r AS (SELECT k, days, n, people, \
-                 dense_rank() OVER (PARTITION BY substr(k, 1, 1) ORDER BY people DESC, k) AS place \
-               FROM t WHERE k = '' OR people >= {MIN_PEOPLE}) \
-         SELECT k, days, n FROM r WHERE place <= {GROUPS}",
+        "SELECT days, count(*) AS n FROM \
+         (SELECT distinct_id, count(DISTINCT day) AS days FROM ({rows}) d \
+          WHERE day < {today} AND day >= {first}{only} GROUP BY distinct_id) g GROUP BY days",
         first = today - n,
     )
 }
 
-/// The curves in the rows of [`curves_sql`]: of everyone, per role and per
-/// feature.
-fn curves_of(rows: &[Map<String, Value>], n: i64) -> (Vec<i64>, Vec<Group>, Vec<Group>) {
-    let mut of: BTreeMap<String, Vec<&Map<String, Value>>> = BTreeMap::new();
-    for r in rows {
-        if let Some(k) = text(r, "k") {
-            of.entry(k).or_default().push(r);
-        }
-    }
-    let everyone = spread(of.remove("").unwrap_or_default(), n);
-    let groups = |kind: char| {
-        let mut out: Vec<Group> = of
-            .iter()
-            .filter_map(|(k, rows)| Some((k.strip_prefix(kind)?, rows)))
-            .map(|(key, rows)| {
-                let active_days = spread(rows.iter().copied(), n);
-                Group {
-                    key: key.to_owned(),
-                    people: active_days.iter().sum(),
-                    active_days,
-                }
-            })
-            .collect();
-        // Stable: the names' order on a tie.
-        out.sort_by_key(|g| std::cmp::Reverse(g.people));
-        out
-    };
-    (everyone, groups('r'), groups('f'))
-}
-
-/// The growth accounting from the rows of [`growth_sql`], oldest first,
-/// from the first period with someone in it or in the one before.
-fn growth(rows: &[Map<String, Value>], today: i64, n: i64, count: i64) -> Vec<Growth> {
+/// The periods in the rows of [`growth_sql`], the last one first.
+fn changes_of(rows: &[Map<String, Value>], period: Cadence) -> Vec<Change> {
     let at = |p: i64, k: &str| {
         rows.iter()
             .find(|r| int(r, "p") == p)
             .map_or(0, |r| int(r, k))
     };
-    (0..count)
+    (0..=periods(period))
+        .map(|p| Change {
+            active: at(p, "active"),
+            stayed: at(p, "stayed"),
+            back: at(p, "back"),
+            gone: at(p, "gone"),
+        })
+        .collect()
+}
+
+/// The growth accounting of the periods `changes`, the last one first, on
+/// the day `today`: the oldest first, from the first period with someone in
+/// it or in the one before.
+fn growth(changes: &[Change], today: i64, period: Cadence) -> Vec<Growth> {
+    let n = period.period_days();
+    let at = |p: i64| {
+        let change = usize::try_from(p).ok().and_then(|p| changes.get(p));
+        change.copied().unwrap_or_default()
+    };
+    (0..periods(period))
         .rev()
         .map(|p| {
-            let (active, before) = (at(p, "active"), at(p + 1, "active"));
-            let (stayed, back) = (at(p, "stayed"), at(p, "back"));
-            let left = at(p + 1, "gone");
-            let new = active - stayed - back;
+            let (now, before) = (at(p), at(p + 1));
+            let new = now.active - now.stayed - now.back;
+            let (came, left) = (new + now.back, before.gone);
             Growth {
                 from: date(today - n * (p + 1)),
                 to: date(today - n * p - 1),
-                active,
-                before,
+                active: now.active,
+                before: before.active,
                 new,
-                back,
-                stayed,
+                back: now.back,
+                stayed: now.stayed,
                 left,
-                change: active - before,
-                quick_ratio: (left > 0).then_some((new + back) as f64 / left.max(1) as f64),
+                change: now.active - before.active,
+                quick_ratio: (left > 0).then_some(came as f64 / left.max(1) as f64),
             }
         })
         .skip_while(|g| g.active == 0 && g.before == 0)
@@ -538,7 +646,8 @@ mod tests {
             row(json!({"p": 1, "active": 12, "stayed": 6, "back": 0, "gone": 7})),
             row(json!({"p": 0, "active": 7, "stayed": 5, "back": 1, "gone": 7})),
         ];
-        let g = growth(&rows, 20_000, 7, 5);
+        let changes = |rows: &[Map<String, Value>]| changes_of(rows, Cadence::Daily);
+        let g = growth(&changes(&rows), 20_000, Cadence::Daily);
         assert_eq!(g.len(), rows.len());
         for x in &g {
             assert_eq!(x.new + x.back - x.left, x.change, "{x:?}");
@@ -548,7 +657,7 @@ mod tests {
         let last = &g[g.len() - 1];
         assert!(last.from <= last.to && last.to == date(19_999));
         assert!(growth_sentence(last, 7).starts_with("More people left than came"));
-        assert!(growth(&[], 20_000, 7, 5).is_empty());
+        assert!(growth(&changes(&[]), 20_000, Cadence::Daily).is_empty());
     }
 
     #[test]

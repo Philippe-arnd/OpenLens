@@ -106,6 +106,54 @@ async fn an_erase_token_is_not_told_who_was_known() {
     assert_eq!(log.iter().filter(by_token).count(), 4, "{log:?}");
 }
 
+/// An id is read as an event's is: without the spaces around it.
+#[tokio::test]
+async fn an_erasure_reads_an_id_as_an_event_does() {
+    let h = harness();
+    let token = erase_token(&h).await;
+    let visit = |who: &str| serde_json::json!({ "event": "note_saved", "distinct_id": who });
+    capture(&h, serde_json::json!([visit(" ana\n"), visit("bo")])).await;
+    assert_eq!(stored(&h, "ana").await, 1);
+    let path = |who: &str| format!("/api/projects/default/people/{who}/forget");
+    let (s, _) = api_as(&h, "DELETE", &path("%20ana%0A"), &token, "").await;
+    assert_eq!(s, StatusCode::OK);
+    capture(&h, serde_json::json!([visit("ana")])).await;
+    assert_eq!((stored(&h, "ana").await, stored(&h, "bo").await), (0, 1));
+    for nobody in ["%20", "%20$server%20"] {
+        let (s, _) = api_as(&h, "DELETE", &path(nobody), &token, "").await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{nobody}");
+    }
+}
+
+/// A recording has its person's id as their events have it.
+#[tokio::test]
+async fn a_recording_is_of_the_same_person_as_the_events() {
+    let h = harness();
+    let token = erase_token(&h).await;
+    let send = async |session: &str, who: &str| {
+        let chunk = serde_json::json!({
+            "key": h.key, "session_id": session, "distinct_id": who, "seq": 0,
+            "events": [{ "type": 2, "timestamp": chrono::Utc::now().timestamp_millis() }]
+        });
+        post(&h, "/r", chunk.to_string().into_bytes(), false)
+            .await
+            .0
+    };
+    let exists = |session| openlens_replay::exists(&h.state.data_dir, "default", session);
+    assert_eq!(send("before", " ana ").await, StatusCode::OK);
+    assert!(exists("before"));
+    let path = "/api/projects/default/people/ana/forget";
+    let (s, _) = api_as(&h, "DELETE", path, &token, "").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(send("after", " ana ").await, StatusCode::OK);
+    assert!(!exists("before") && !exists("after"));
+    // An id that no event can have.
+    for who in ["  ".to_owned(), "é".repeat(101)] {
+        assert_eq!(send("nobody", &who).await, StatusCode::BAD_REQUEST);
+    }
+    assert!(!exists("nobody"));
+}
+
 /// A write token erased people before 0.20: it does not any more.
 #[tokio::test]
 async fn a_write_token_erases_nobody() {

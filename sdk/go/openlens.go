@@ -49,6 +49,10 @@ const ServerID = "$server"
 // SessionHeader is the header the browser SDK adds to its own requests: the session id.
 const SessionHeader = "X-Openlens-Session"
 
+// anonymous is what that header says when the browser SDK measures the person
+// anonymously (D-331).
+const anonymous = "$anonymous"
+
 // maxSameError is the most errors with one message sent per minute.
 const maxSameError = 5
 
@@ -193,8 +197,9 @@ type Client struct {
 	// redirect makes a GET without the events, which any page answers. Nor
 	// does a token go to another host than the one given.
 	direct *http.Client
-	// eraseToken gives Config.EraseToken: a function, which no format prints.
-	eraseToken func() string
+	// token and eraseToken give Config.Token and Config.EraseToken: functions,
+	// which no format prints.
+	token, eraseToken func() string
 	// now and wait are the clock of Forget.
 	now  func() time.Time
 	wait func(context.Context, time.Duration) error
@@ -279,8 +284,9 @@ func New(cfg Config) (*Client, error) {
 		cfg: cfg, host: strings.TrimRight(cfg.Host, "/"), http: hc, direct: &direct,
 		stop: make(chan struct{}), done: make(chan struct{}), wake: make(chan struct{}, 1),
 	}
-	token := strings.TrimSpace(cfg.EraseToken)
-	c.eraseToken, c.cfg.EraseToken = func() string { return token }, ""
+	token, eraseToken := strings.TrimSpace(cfg.Token), strings.TrimSpace(cfg.EraseToken)
+	c.token, c.cfg.Token = func() string { return token }, ""
+	c.eraseToken, c.cfg.EraseToken = func() string { return eraseToken }, ""
 	c.now, c.wait = time.Now, wait
 	go c.loop()
 	return c, nil
@@ -668,8 +674,8 @@ type SubscriptionChange struct {
 // webhooks. It is sent at once with Config.Token, never with the public key,
 // and returns false on any error; it never panics.
 func (c *Client) Subscription(ctx context.Context, s SubscriptionChange) bool {
-	if c.cfg.Token == "" {
-		c.cfg.OnError(errors.New("openlens: Subscription needs Config.Token"))
+	if !isToken(c.token()) {
+		c.cfg.OnError(errors.New("openlens: Subscription needs Config.Token: an API token with the write scope"))
 		return false
 	}
 	project := c.cfg.Project
@@ -691,7 +697,7 @@ func (c *Client) Subscription(ctx context.Context, s SubscriptionChange) bool {
 		return false
 	}
 	req.Header.Set("content-type", "application/json")
-	req.Header.Set("authorization", "Bearer "+c.cfg.Token)
+	req.Header.Set("authorization", "Bearer "+c.token())
 	resp, err := c.direct.Do(req)
 	if err != nil {
 		c.cfg.OnError(err)
@@ -748,8 +754,7 @@ func (c *Client) Forget(ctx context.Context, who, reason string) error {
 	if reason != Leave && reason != Withdraw {
 		return &ForgetError{text: "takes the reason Leave or Withdraw"}
 	}
-	token := c.eraseToken()
-	if token == "" || strings.ContainsFunc(token, func(r rune) bool { return r < '!' || r > '~' }) {
+	if !isToken(c.eraseToken()) {
 		return &ForgetError{text: "needs Config.EraseToken: an API token with the erase scope"}
 	}
 	project := c.cfg.Project
@@ -773,6 +778,11 @@ func (c *Client) Forget(ctx context.Context, who, reason string) error {
 			return failed
 		}
 	}
+}
+
+// isToken says whether a header can carry this text as a token.
+func isToken(text string) bool {
+	return text != "" && !strings.ContainsFunc(text, func(r rune) bool { return r < '!' || r > '~' })
 }
 
 // wait returns after d, or when ctx ends, with its error.
@@ -859,22 +869,26 @@ type ErrorContext struct {
 	DistinctID string // default ServerID
 	SessionID  string // the browser's x-openlens-session header, see RequestContext
 	TraceID    string // the incoming traceparent's trace id, see RequestContext
+	Anonymous  bool   // measured anonymously, see RequestContext: DistinctID is not sent
 	Route      string // the route template (/api/entries/{id}), never the raw URL
 	Method     string
 	Properties map[string]any
 }
 
 // RequestContext reads the trace id of the incoming W3C traceparent (read,
-// never written) and the session the browser SDK sent in x-openlens-session.
+// never written) and the session the browser SDK sent in x-openlens-session,
+// or that it measures the person anonymously.
 func RequestContext(h http.Header) ErrorContext {
 	var ctx ErrorContext
 	if m := traceparent.FindStringSubmatch(strings.TrimSpace(h.Get("traceparent"))); m != nil &&
 		m[1] != "ff" && strings.Trim(m[2], "0") != "" && strings.Trim(m[3], "0") != "" {
 		ctx.TraceID = m[2]
 	}
-	if sid := strings.TrimSpace(h.Get(SessionHeader)); sessionID.MatchString(sid) {
+	sid := strings.TrimSpace(h.Get(SessionHeader))
+	if sessionID.MatchString(sid) {
 		ctx.SessionID = sid
 	}
+	ctx.Anonymous = sid == anonymous
 	return ctx
 }
 
@@ -945,7 +959,7 @@ func (c *Client) captureError(typ, msg string, skip int, ctx ErrorContext) {
 		session = ctx.SessionID
 	}
 	distinct := ctx.DistinctID
-	if distinct == "" {
+	if distinct == "" || ctx.Anonymous {
 		distinct = ServerID
 	}
 	c.push(distinct, "$error", props, session)

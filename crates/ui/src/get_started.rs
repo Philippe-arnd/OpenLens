@@ -267,7 +267,7 @@ pub fn setup_agent(v: &AgentSetup<'_>) -> Markup {
         html! {
             div.heading { div {
                 h1 { (icon("code")) (title) }
-                p.muted { "Your coding agent wires each app: it creates the project, adds the SDK with roles, writes the feature map and records releases. It needs its own token, never the admin token." }
+                p.muted { "Your coding agent wires each app: it creates the project, adds the SDK, writes the feature map and records releases. It needs its own token, never the admin token." }
             } }
             @if let Some(e) = v.error { p.alert role="alert" { (e) } }
             @if let Some(t) = v.token {

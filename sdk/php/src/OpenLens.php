@@ -27,6 +27,8 @@ final class OpenLens
     public const SERVER_ID = '$server';
     /** The header the browser SDK adds to its own requests: the session id. */
     public const SESSION_HEADER = 'x-openlens-session';
+    /** What it says when the browser SDK measures the person anonymously (D-331). */
+    private const ANONYMOUS = '$anonymous';
     /** Variables hosts set to the deployed commit, in order of preference (#495). */
     public const COMMIT_VARS = ['SOURCE_COMMIT', 'GITHUB_SHA', 'VERCEL_GIT_COMMIT_SHA', 'CF_PAGES_COMMIT_SHA', 'RENDER_GIT_COMMIT', 'HEROKU_SLUG_COMMIT'];
     /** At most this many errors with one message per minute. */
@@ -52,6 +54,8 @@ final class OpenLens
     private const CUT = ['$feedback', '$mood', '$mood_shown', '$ai_outcome', '$search', 'invite_sent', 'invite_accepted'];
     /** The text itself, as the server counts its bytes, and not `\u00e9`. */
     private const JSON = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_INVALID_UTF8_SUBSTITUTE;
+    /** What a token is made of: a line break would begin another header. */
+    private const TOKEN = '/^[!-~]+$/D';
     private const FATAL = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR;
 
     private string $host;
@@ -102,7 +106,7 @@ final class OpenLens
         $this->key = $key;
         // An API token with the `write` scope on this project, for
         // subscription() only (#1102): a secret, unlike the key.
-        $this->token = $options['token'] ?? '';
+        $this->token = trim($options['token'] ?? '');
         // Another one, with the `erase` scope, for forget() only.
         $this->eraseToken = trim($options['eraseToken'] ?? '');
         $this->project = $options['project'] ?? 'default';
@@ -156,11 +160,12 @@ final class OpenLens
 
     /**
      * `traceId` of the incoming W3C traceparent (read, never written) and
-     * `sessionId` from the browser SDK's x-openlens-session header, for
+     * `sessionId` from the browser SDK's x-openlens-session header, or
+     * `anonymous` when that header says so, for
      * captureException. Takes $_SERVER (HTTP_TRACEPARENT) or a header array
      * (PSR-7 getHeaders() included).
      * @param array<string, mixed> $headers
-     * @return array{traceId?: string, sessionId?: string}
+     * @return array{traceId?: string, sessionId?: string, anonymous?: bool}
      */
     public static function requestContext(array $headers): array
     {
@@ -181,16 +186,20 @@ final class OpenLens
         if (preg_match('/^[A-Za-z0-9_-]{1,100}$/D', $sid) === 1) {
             $ctx['sessionId'] = $sid;
         }
+        if ($sid === self::ANONYMOUS) {
+            $ctx['anonymous'] = true;
+        }
         return $ctx;
     }
 
     /**
      * Report a server exception. It is sent as `$error` with `$kind: "server"`,
      * so it is grouped and compared per release like a browser
-     * error. `sessionId` and `traceId` come from requestContext($_SERVER);
+     * error. `sessionId`, `traceId` and `anonymous` (`distinctId` is then not
+     * sent) come from requestContext($_SERVER);
      * `route` is the route template (`/entries/{id}`), never the raw URL.
      * Never throws.
-     * @param array{distinctId?: string, sessionId?: string, traceId?: string, route?: string, method?: string, properties?: array<string, mixed>} $context
+     * @param array{distinctId?: string, sessionId?: string, traceId?: string, anonymous?: bool, route?: string, method?: string, properties?: array<string, mixed>} $context
      */
     public function captureException(\Throwable $e, array $context = []): void
     {
@@ -287,7 +296,7 @@ final class OpenLens
         }
         $sid = $context['sessionId'] ?? '';
         $session = is_string($sid) && preg_match('/^[A-Za-z0-9_-]{1,100}$/D', $sid) === 1 ? $sid : null;
-        $distinct = $context['distinctId'] ?? '';
+        $distinct = empty($context['anonymous']) ? $context['distinctId'] ?? '' : '';
         $this->push(is_string($distinct) && $distinct !== '' ? $distinct : self::SERVER_ID, '$error', $props, $session);
     }
 
@@ -552,8 +561,8 @@ final class OpenLens
     public function subscription(array $change): bool
     {
         try {
-            if ($this->token === '') {
-                throw new \InvalidArgumentException('OpenLens: subscription() needs the token option');
+            if (preg_match(self::TOKEN, $this->token) !== 1) {
+                throw new \InvalidArgumentException('OpenLens: subscription() needs the token option: an API token with the `write` scope');
             }
             $fields = ['account', 'subscription', 'plan', 'amount', 'currency', 'interval', 'status', 'seats', 'at'];
             $body = array_filter(array_intersect_key($change, array_flip($fields)), static fn ($v): bool => $v !== null);
@@ -603,7 +612,7 @@ final class OpenLens
         if ($reason !== 'leave' && $reason !== 'withdraw') {
             throw new ForgetError('OpenLens: forget() takes the reason "leave" or "withdraw"');
         }
-        if (preg_match('/^[!-~]+$/D', $this->eraseToken) !== 1) {
+        if (preg_match(self::TOKEN, $this->eraseToken) !== 1) {
             throw new ForgetError('OpenLens: forget() needs the eraseToken option: an API token with the `erase` scope');
         }
         $path = '/api/projects/' . rawurlencode($this->project) . '/people/' . rawurlencode($who) . '/forget';

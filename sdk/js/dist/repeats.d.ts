@@ -27,7 +27,3 @@ export declare class Repeats {
 /** The fingerprint of an error: its message and the first stack frame
  * with a position (the message alone without one). */
 export declare function errorKey(kind: string, message: string, stack?: string): string;
-/** `text` with its web addresses cut at `?` or `#`, like the page's own; the
- * `:line:column` of a frame and the punctuation around stay. The server does
- * the same (`openlens_event::address`), for every SDK. */
-export declare function withoutQueries(text: string): string;

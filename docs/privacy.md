@@ -59,19 +59,21 @@ When an uptime check gets no answer, the server tells an app that is down from i
 
 - **Access:** a person's profile → *Export their data (JSON)* (admins), or `GET /p/{project}/people/{id}/export.json` with the admin token. Each export is in the audit log. It is whole or it is refused: when something about the person cannot be read, the answer says what.
 - **Erasure:** a person's profile → *Forget this person* (admins), or `DELETE /api/projects/{project}/people/{id}/forget` with an admin's token, or with an `erase` token, which does nothing else, in one project (D-300). The five server SDKs make this call and say when it is done: `forget`, in [`sdk/SERVER.md`](../sdk/SERVER.md#forget-a-person) (D-320). Their events (and those of the anonymous ids linked to them by `identify`) are rewritten out of the files at once, their recordings and profile are deleted, with the Ask conversations that hold one of their ids (D-303) and every content that an admin set aside in the project because it could not be read (D-327), and anything they send later, or that an import brings about them, is dropped. With `?reason=withdraw`, for someone who withdraws from detailed measurement but may accept it again, only what they did before the call is erased and dropped (D-301). If the linked ids cannot be read, nothing is erased yet: what the person sends is dropped from then on, and the answer asks to run the erasure again. They are removed from the daily rollups too, including the days older than 400 days; only counts with no one in them remain. On a day older than 30 days when they were active, the click map and the button labels are lost for everyone: they cannot be counted again without them (D-261). The numbers and pages the server keeps in memory are emptied at the same time, shared pages included (D-266). The list of forgotten ids stays in the metadata, so a restore from an older backup is cleaned again at the next compaction (within 10 minutes), and so is what a folder that could not be written brings back later. With S3 set, event days older than 120 days live on S3 only: forgetting someone rewrites those days too (within the hour), and their export reads them back. The S3 copy of the other days follows within the hour too (D-270); copies sent before 0.19.1 may stay until the 400-day retention. The daily `meta.db` snapshots on S3 and the backups age out under your own retention.
+- **What is written about someone is yours to check.** An erasure does not search the texts that your team and its agents write, nor what repeats them: tickets, next actions, approval requests, goals and objectives, findings, product memory and notes (D-327). OpenLens puts no app user's id in them by itself, but it repeats words: a ticket on an error takes the start of the error's message as its title, and a next action takes the text of its finding. Keep names, addresses and ids out of these texts and out of your error messages. Most of them last as long as the project; a copy sent to GitHub, to an alert channel or by email stays there.
 
-## Three profiles
+## Profiles
 
-*This page is not legal advice.* It says what OpenLens does in each profile, so that you, your DPO or your lawyer can decide which one fits. `scripts/e2e/browser.mjs` checks the device side of the first two every night: cookies, `localStorage`, replay requests and the id sent.
+*This page is not legal advice.* It says what OpenLens does in each profile, so that you, your DPO or your lawyer can decide which one fits. `scripts/e2e/browser.mjs` checks the browser side of the first three every night: cookies, `localStorage`, replay requests and the id sent.
 
-| | **Exempt** | **Standard** | **Full** |
-|---|---|---|---|
-| Script tag | `data-cookieless data-replay="off"` | `data-replay="off"` | (nothing to add) |
-| On the device | nothing: no cookie, no `localStorage` | `localStorage`: anonymous id, session, what `identify` was given, flags, answered surveys | the same as Standard |
-| Visitor id | a daily hash on the server: a visitor can't be followed from one day to the next | a random id kept on the device, linked to the user on `identify` | the same as Standard |
-| Session recordings | none | none | yes: inputs and texts masked unless the app unmasks them |
-| `/flags` query string | `plan`, `country` and the `properties` given to `identify`, if you call it (not stored) | the same | the same |
-| Typical basis | designed to meet the conditions of the CNIL audience-measurement exemption (below); you check that they hold | consent, where `localStorage` is treated like a cookie | consent |
+| | **Exempt** | **Anonymous by default** | **Standard** | **Full** |
+|---|---|---|---|---|
+| Script tag | `data-cookieless data-replay="off"` | `data-mode="anonymous"`, and `setMode("detailed")` for a person who chooses it ([below](#anonymous-by-default-detailed-by-choice)) | `data-replay="off"` | (nothing to add) |
+| On the device | nothing: no cookie, no `localStorage` | nothing; for a person who chose detail, the same as Full | `localStorage`: anonymous id, session, what `identify` was given, flags, answered surveys | the same as Standard |
+| Id | a daily hash on the server: a visitor can't be followed from one day to the next | the same daily hash, and whether somebody is signed in, never who | a random id kept on the device, linked to the user on `identify` | the same as Standard |
+| Session recordings | none | none; for a person who chose detail, the same as Full | none | yes: inputs and texts masked unless the app unmasks them |
+| `/flags` query string | `plan`, `country` and the `properties` given to `identify`, if you call it (not stored) | nothing about the person | the same as Exempt | the same as Exempt |
+| What you lose | returning visitors, the link from a visit to the account it led to, recordings and the mood check | for everyone who did not choose detail: retention and churn, person pages, splits by role, account or plan, recordings, surveys and the mood check. Active users, use, success and errors still count everybody signed in, for one day or as the average of the days | recordings | nothing |
+| Typical basis | designed to meet the conditions of the CNIL audience-measurement exemption (below); you check that they hold | for you to decide, since signed-in people are counted too; for those who chose detail, their choice in your app | consent, where `localStorage` is treated like a cookie | consent |
 
 **Exempt, the conditions to check** (CNIL, audience measurement exempt from consent). OpenLens is designed to meet them, but only you can confirm they hold for your site:
 - the purpose is limited to audience measurement for the site itself (no cross-site tracking, no advertising, no data shared with others);
@@ -102,3 +104,37 @@ The SDK also sends nothing when the browser sends Do Not Track or Global Privacy
 Add `data-cookieless` to the script tag (or `init({ cookieless: true })`). The SDK then writes nothing to the device (no cookie, no localStorage; its state stays in memory), and the server turns each anonymous visitor into a hash of a salt that changes every UTC day, the project, the address and the user agent; the address is not stored, and yesterday's salt is overwritten, so a visitor can't be followed from one day to the next. A session continues while the visitor is active within 30 minutes. Logged-in users keep their own id, but the daily id is never linked to it. Session replay is off in this mode.
 
 What it changes: anonymous visitors count as new every day (returning visitors, retention and churn rely on logged-in users), and behind no proxy (no `X-Forwarded-For`) every request counts as a new visitor.
+
+## Anonymous by default, detailed by choice
+
+For an app that measures everybody anonymously, and in detail only the people who choose it (D-295, D-296). How to wire it: [the agent guide](agents/wire.md#people-measured-anonymously).
+
+**What the browser sends in the anonymous mode.** What the cookieless mode sends, plus one fact: somebody is signed in. `identify` sends neither the user's id, nor their role, account or plan. A team account (`internal: true`) is not even said to be signed in. There is no recording, no survey and no mood check.
+
+**What the server makes of it.** The same daily hash as in the cookieless mode, with a mark for a signed-in person. People behind one address with the same browser count as one, so the figures of a day are a lower bound in an office.
+
+**Who is counted** (D-322, [KPIs](kpis.md#people-measured-anonymously)). A figure of one day counts everybody signed in, anonymous or in detail. Over several days it is the average of the days, since the hash changes every day. What follows people from one day to another (retention, churn, returning users, accounts) counts only those who chose detail, and OpenLens says so beside the figure.
+
+**When a person chooses detail,** recording and identification start with the change. What they did before is never linked to them. **When they take it back,** the SDK drops what it had not sent, stops the recording and empties what it kept in the browser. The app's server then erases what OpenLens holds about them, with `withdraw` (see [Rights](#rights-of-the-people-you-measure)).
+
+**What your app must do itself.** OpenLens cannot see these:
+- The properties, feature names, page paths, error messages and feedback texts that your app sends are kept as they are, in both modes. Put no name, email or user id in them: `/users/jane` in a path names Jane.
+- Your server must not name these people either. A server SDK leaves the user out of an error when the browser's request says `$anonymous` (D-331), but a page load says nothing: give it no user id for them.
+- An event sent anonymously cannot be found from a user id, so an export or an erasure does not cover it.
+
+### Wording for your app
+
+Two texts to adapt. They say what OpenLens does when it is wired [as the guide says](agents/wire.md#people-measured-anonymously), with its fixed retentions. They are not legal advice: check them against what your app really sends.
+
+**For your privacy page:**
+
+> We measure how `<app>` is used with OpenLens, which runs on `<our own server / our provider's server, in country>`. By default this measurement is anonymous: it says which pages and features are used, how long tasks take and which errors happen. It does not say who you are, only that somebody signed in used them, with the country, the browser and the type of device. Nothing is stored in your browser for it. To count people, the server makes a code from your address and your browser. The code changes every day, and your address is not kept.
+>
+> If you turn on *Share detailed usage* in your settings, your usage is linked to your account `<and to your role and plan>`, an identifier is kept in your browser, and your visits may be recorded. In a recording, what you type is masked, and so are the texts, except `<menus and buttons>`. You can turn it off at any time: we then erase what was linked to your account, and go back to anonymous measurement. We erase it too when you delete your account.
+>
+> Usage events are kept 400 days and recordings 30 days. Daily figures, also those linked to your account while you share detailed usage, are kept as long as we use OpenLens for `<app>`. Our backups are kept `<your own retention>`.
+
+**For the setting,** off by default:
+
+> **Share detailed usage** `[off]`
+> Helps us see where people get stuck. Links what you do in `<app>` to your account, and may record your visits, with what you type masked. Without it, usage is measured anonymously. Turn it off at any time: what was linked to your account is erased.

@@ -350,9 +350,6 @@ function errorKey(kind, message, stack) {
   const frame = (stack || "").split("\n").map((l) => l.trim()).find((l) => /:\d+:\d+\)?$/.test(l));
   return `${kind} ${message.slice(0, 200)} ${frame || ""}`;
 }
-function withoutQueries(text) {
-  return text.replace(/(https?:\/\/[^\s?#"'<>]*)[?#][^\s"'<>]*?((:\d{1,7}:\d{1,7})?[)\]},.;:\\]*)(?=[\s"'<>]|$)/gi, "$1$2");
-}
 
 // src/sampling.ts
 function decide(prev, sid, rate2, rand) {
@@ -988,7 +985,7 @@ function pageview(left) {
 function utm() {
   const out = {};
   new URLSearchParams(location.search).forEach((v, k) => {
-    if (/^(utm_(source|medium|campaign|term|content)|gclid|fbclid|msclkid)$/.test(k)) out["$" + k] = /^(fb|ms)/.test(k) ? "1" : v.slice(0, 100);
+    if (/^(utm_(source|medium|campaign|term|content)|gclid|fbclid|msclkid)$/.test(k)) out["$" + k] = v.slice(0, 100);
   });
   return out;
 }
@@ -1121,9 +1118,9 @@ function autocapture() {
   on("pointerdown", watch);
   const report = (kind, message, stack, source) => once("$error", errorKey(kind, message, stack), {
     $kind: kind,
-    $message: withoutQueries(message.slice(0, 500)),
-    $stack: stack && withoutQueries(stack.slice(0, 4e3)),
-    $source: source && withoutQueries(source)
+    $message: message.slice(0, 500),
+    $stack: stack && stack.slice(0, 4e3),
+    $source: source
   });
   addEventListener("error", (e) => {
     if (e instanceof ErrorEvent) report("error", e.message || "error", e.error && e.error.stack, `${e.filename}:${e.lineno}:${e.colno}`);
@@ -1210,7 +1207,7 @@ function once(event, key, props, own = {}) {
   after(event);
 }
 function traced(rawUrl) {
-  if (consent !== "granted") return false;
+  if (consent !== "granted" && !anonymous) return false;
   try {
     const o = new URL(rawUrl, location.href).origin;
     return o === location.origin || (cfg.traceOrigins || []).some((t) => t.replace(/\/$/, "") === o);
@@ -1219,7 +1216,8 @@ function traced(rawUrl) {
   }
 }
 function linkHeaders(h) {
-  if (!bare() && !idle() && !h.get("x-openlens-session")) h.set("x-openlens-session", state.sid);
+  const says = anonymous ? "$anonymous" : !bare() && !idle() && state.sid;
+  if (says && !h.get("x-openlens-session")) h.set("x-openlens-session", says);
   const m = /^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/.exec((h.get("traceparent") || "").trim());
   return m && !/^0+$/.test(m[1]) ? m[1] : void 0;
 }

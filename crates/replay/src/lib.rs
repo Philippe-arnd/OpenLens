@@ -575,8 +575,9 @@ fn erase_one(session: &str, path: &Path, people: &HashMap<String, i64>) -> Resul
     };
     let info: Info =
         serde_json::from_slice(&raw).map_err(|_| Error::UnknownOwner(session.to_owned()))?;
+    // Trimmed, as the id of an event is.
     let theirs = people
-        .get(&info.distinct_id)
+        .get(info.distinct_id.trim())
         .is_some_and(|until| info.started.timestamp_micros() < *until);
     if theirs {
         fs::remove_dir_all(path)?;

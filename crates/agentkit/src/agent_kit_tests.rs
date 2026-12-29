@@ -238,6 +238,43 @@ fn verify_says_what_is_missing_without_failing_the_wiring() {
     }
 }
 
+/// #1236, D-332: an app that measures people anonymously on purpose is
+/// wired, and nothing asks it for their id or their role. One that never
+/// says that somebody signed in still gets the advice to call `identify`.
+#[test]
+fn verify_takes_the_anonymous_mode_for_what_it_is() {
+    fn anonymous(q: &str) -> Vec<Value> {
+        if q.contains("GROUP BY") {
+            Vec::new()
+        } else if q.contains("$identify") || q.contains("role IS NOT NULL") {
+            n(0)
+        } else {
+            n(5)
+        }
+    }
+    fn report(sql: fn(&str) -> Vec<Value>) -> Value {
+        let mut fake = wired();
+        fake.sql = sql;
+        verify_report(&fake, "app").unwrap()
+    }
+    let on_purpose = report(anonymous);
+    let checks = on_purpose["checks"].to_string();
+    assert_eq!(on_purpose["ok"], true, "{checks}");
+    assert!(checks.contains("measured anonymously"), "{checks}");
+    assert!(!checks.contains("identify("), "{checks}");
+
+    let forgotten = report(|q| {
+        if q.contains("cku_") {
+            n(0)
+        } else {
+            anonymous(q)
+        }
+    });
+    let checks = forgotten["checks"].to_string();
+    assert_eq!(forgotten["ok"], false, "{checks}");
+    assert!(checks.contains("openlens.identify(user.id"), "{checks}");
+}
+
 /// The map of a renamed feature with a success event, and what `verify`
 /// says of it when the query per feature answers `rows`.
 fn verified(sql: fn(&str) -> Vec<Value>) -> Value {

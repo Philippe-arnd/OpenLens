@@ -45,6 +45,7 @@ impl QueryEngine {
     pub fn behind_pages(&self) -> Self {
         Self {
             background: true,
+            kept: self.kept.behind_pages(),
             ..self.clone()
         }
     }

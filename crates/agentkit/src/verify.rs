@@ -9,13 +9,19 @@ use crate::{Api, Body, SqlRows, api_error};
 pub fn verify_report<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, String> {
     let n = |r: SqlRows| r.rows.first().and_then(|r| r["n"].as_i64()).unwrap_or(0);
     let recent = "timestamp >= now() - INTERVAL '1 day'";
+    // Without what an earlier run of this checklist sent ([`linkage`]).
+    let app = format!("{recent} AND properties NOT LIKE '%\"$verify\":true%'");
     let events = n(c.sql(
         project,
-        &format!("SELECT count(*) AS n FROM events WHERE {recent}"),
+        &format!("SELECT count(*) AS n FROM events WHERE {app}"),
     )?);
     let identified = n(c.sql(
         project,
-        &format!("SELECT count(*) AS n FROM events WHERE {recent} AND event = '$identify'"),
+        &format!("SELECT count(*) AS n FROM events WHERE {app} AND event = '$identify'"),
+    )?);
+    let anonymous = n(c.sql(
+        project,
+        &format!("SELECT count(*) AS n FROM events WHERE {recent} AND {ANONYMOUS_USER}"),
     )?);
     let with_role = n(c.sql(
         project,
@@ -74,25 +80,28 @@ pub fn verify_report<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, Str
     } else {
         json!([])
     };
-    let linked = linkage(c, project, &rules, LINK_WAIT)?;
+    let [users, roles] = signed_in(identified, anonymous, with_role);
+    // Nobody in detail: there is no person to link a visit to.
+    let linked = if identified == 0 && anonymous > 0 {
+        None
+    } else {
+        Some(linkage(c, project, &rules, LINK_WAIT)?)
+    };
     // A monitor's probe counted as app traffic (#861): a measure, required
     // for nothing (D-253).
     let probe = busiest_without_session(&c.sql(project, &route_share_sql(recent))?);
     // What OpenLens sees (#1099, D-241): a measure, required for nothing.
     let seen = capture_coverage(c, project)?;
-    let checks = json!([
-        { "check": "events arrive", "ok": events > 0, "detail": events, "fix": "add the SDK snippet and load a page" },
-        { "check": "users are identified", "ok": identified > 0, "detail": identified, "fix": "call openlens.identify(user.id, { role }) after login" },
-        { "check": "roles are sent", "ok": with_role > 0, "detail": with_role, "fix": "pass the user's real role field to identify()" },
-        { "check": "release is tagged", "ok": releases > 0, "detail": releases, "fix": "pass release (version or git SHA) to init or data-release" },
-        { "check": "feature map pushed", "ok": map_status == 200, "detail": map["version"], "fix": "openlens-cli features push" },
-        { "check": "hosts are classified", "ok": classified, "detail": unclassified, "fix": "openlens-cli env rule <host> <production|staging|preview|ignore>" },
-        linked,
-    ]);
-    let ok = checks
-        .as_array()
-        .is_some_and(|a| a.iter().take(3).all(|c| c["ok"] == true))
-        && map_status == 200;
+    let mut checks = vec![
+        json!({ "check": "events arrive", "ok": events > 0, "detail": events, "fix": "add the SDK snippet and load a page" }),
+        users,
+        roles,
+        json!({ "check": "release is tagged", "ok": releases > 0, "detail": releases, "fix": "pass release (version or git SHA) to init or data-release" }),
+        json!({ "check": "feature map pushed", "ok": map_status == 200, "detail": map["version"], "fix": "openlens-cli features push" }),
+        json!({ "check": "hosts are classified", "ok": classified, "detail": unclassified, "fix": "openlens-cli env rule <host> <production|staging|preview|ignore>" }),
+    ];
+    checks.extend(linked);
+    let ok = checks.iter().take(3).all(|c| c["ok"] == true) && map_status == 200;
     // The release layers (#524): reported, not required for `ok`.
     let layers = crate::agent_kit::release_layers(c, project)?;
     let (setup, human_todo) = checklist(c, project)?;
@@ -105,6 +114,40 @@ pub fn verify_report<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, Str
         "busiest_route_without_session": probe,
         "features_partial": partial,
         "note": if partial { PARTIAL } else { "features with 0 events have not been exercised yet; click through them once to confirm they fire" } }))
+}
+
+/// The events of somebody signed in and measured anonymously (D-295): the
+/// server gives them `cku_` and 20 hexadecimal digits. An app's own id that
+/// only starts the same is not one. The rule is `openlens_event::daily_id::is_user`,
+/// which the server's own queries use; this crate only speaks SQL to it.
+const ANONYMOUS_USER: &str = "regexp_match(distinct_id, '^cku_[0-9a-f]{20}$') IS NOT NULL";
+
+/// The checks on who is signed in: identified with a role, or anonymous on
+/// purpose (D-332). An app that does neither is told to call `identify`,
+/// which both modes need. From the events of the last day.
+fn signed_in(identified: i64, anonymous: i64, with_role: i64) -> [Value; 2] {
+    if anonymous == 0 {
+        return [
+            json!({ "check": "users are identified", "ok": identified > 0, "detail": identified, "fix": "call openlens.identify(user.id, { role }) after login, in the anonymous mode too: it then says only that somebody is signed in, and nothing for a person marked internal" }),
+            json!({ "check": "roles are sent", "ok": with_role > 0, "detail": with_role, "fix": "pass the user's real role field to identify()" }),
+        ];
+    }
+    let seen = match identified {
+        0 => format!(
+            "{anonymous} events of people signed in and measured anonymously, and nobody identified: that is the anonymous mode, not a gap"
+        ),
+        n => format!(
+            "{anonymous} events of people signed in and measured anonymously, and {n} logins of people measured in detail"
+        ),
+    };
+    let roles = match with_role {
+        0 => json!("none, and none is needed: the anonymous mode sends no role"),
+        n => json!(n),
+    };
+    [
+        json!({ "check": "signed-in people are counted", "ok": true, "detail": seen }),
+        json!({ "check": "roles are sent", "ok": true, "detail": roles }),
+    ]
 }
 
 /// Said when the events of the last day could not all be given a feature.

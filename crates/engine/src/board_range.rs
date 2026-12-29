@@ -104,7 +104,8 @@ impl Window {
     }
 }
 
-fn zone(tz: &str) -> Result<chrono_tz::Tz> {
+/// The time zone named `tz`.
+pub(crate) fn zone(tz: &str) -> Result<chrono_tz::Tz> {
     tz.parse::<chrono_tz::Tz>()
         .map_err(|_| EngineError::InvalidFilter("timezone"))
 }

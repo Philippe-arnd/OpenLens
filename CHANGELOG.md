@@ -10,6 +10,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - What a person did anonymously is never linked to them after they choose the detailed mode. When they leave it, what was not sent yet is dropped. The other open tabs of the app follow.
   - Do Not Track, Global Privacy Control and `setConsent` win over the mode. An app that gives no mode measures what it did before.
   - The server SDKs do not know the mode: they send a user's id each time they are given one. Give them none for a person who did not choose the detailed mode, starting with `express({ user })` (see `sdk/SERVER.md`, *People measured anonymously*).
+- **The setup knows the anonymous mode** (#1236, D-332). `verify`, `onboarding`, *Setup progress* and *Settings → Install* no longer ask for `identify`, a role or a linked visit when the app says that somebody is signed in without saying who. They say what they saw. An app that does neither still gets that advice.
+- **A guide and texts for an app that measures people anonymously** (#1236): the agent guide asks the owner first, then says how to keep the choice, change it and erase. `docs/privacy.md` has the mode among the profiles, with what is lost, and texts to reuse for the app's privacy page and its setting.
+- **A server error of a person measured anonymously names nobody** (#1236, D-331): the browser says so in `x-openlens-session`, and the Node, Python, Go, Ruby and PHP SDKs then leave the user out. The route and the release stay. A page load says nothing: `user` must return nothing for these people.
 - **People measured anonymously count as users** (#1234, D-322). One person who chose the detailed mode no longer takes everybody else out of the active users, the use of the features, map health and the other numbers of users.
   - In an app with such people, a number of people over several days (weekly and monthly users, reach, the users of a feature, of a release or of an error) is the average of its days. So it falls once, when the first anonymous user arrives.
   - What follows people from one day to another (retention, churn, lifecycle, rhythm, accounts, stickiness, revenue per user) counts the people measured in detail.
@@ -187,6 +190,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A label on the route stats** (#1239, D-321): `ol.express({ label: (req, res) => "token" })` in the Node SDK splits each route by who calls or by what is called, such as every tool of an MCP server behind one address. *Quality › Routes*, the API and the MCP tool `routes` give the requests, the 5xx share and the p95 of each label. A label is a word of the app, never a person: anything else counts as `(other)`. Without one nothing changes.
 
 ### Changed
+- **People › Retention opens faster on a very large app** (#1193, D-328). Its cohorts, survival curve, rhythm, growth and active days each grouped 90 days of people again. They now share two reads of the daily tables. No new table, no setting.
+- **After a change of the feature map, the rhythm, the growth and the active days count all your days** (#1193, D-328). They left out the old days that were counted with an earlier map and whose events are gone, while the cohorts and the survival curve of the same page counted them. The four now count the same people, so these numbers can go up once. The numbers per feature still leave these days out, and the page says how many.
 - **The flags of a browser that keeps no id hold for the day** (#1233, D-296). With `cookieless`, a flag at 10 % was on for all visitors or for nobody. It is now decided by the visitor's daily id, so it is on for a tenth of them and stays the same until midnight UTC. Behind no proxy, everybody still gets one answer.
 - **A session recording keeps no query string in any address it holds** (D-298): those of stylesheets, images and media, and those written in a style, are cut like the page's own. The replay looks the same. An app with an older SDK gets this with the server.
 - **The browser script may take 11 KiB gzipped, up from 10 KiB** (#1233, D-297), for the two modes. It is at 10.5 KiB now.
@@ -370,6 +375,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ### Fixed
 - **An error's addresses are kept without what follows `?` or `#`,** in its message, its stack and its source, whatever SDK sent it. The line and the column stay, so source maps read them as before. The groups of errors do not split: one whose message holds such an address is named without it from now on, so a ticket recorded on it may have to be recorded again.
 - A clicked link keeps its page only, also from a browser SDK older than 0.19.1, and none for `mailto:` and `tel:`. Of an `fbclid` or a `msclkid`, only the channel is kept.
+- **`verify` no longer takes its own test person for a user** (#1236): in an app that never calls `identify`, the second run said that users were identified.
+- **A page no longer waits for a number that the server is counting in the background** (#1193, D-310). That count could wait minutes behind other work, and the page with it. The page now counts the number itself.
+- **People › Retention no longer misses the oldest of its 90 days** (#1193, D-328). When the events of that day were gone, it was left out of the rhythm, and the page said that one older day could not be counted. The daily tables have it.
 - **A page no longer waits for the server's own work** (#1227, D-310). On a small server, a board computed again, the alerts or a daily table could take both of the places that queries have. One is now always left to the pages.
 - **The live numbers of a large app stay recent on a small server** (#1193, D-316). When a board was computed at the same moment as another one, it took much longer, and then rested in proportion: nothing new showed for several minutes. One slow computation no longer counts.
 - **Goals cost much less to follow** (#1227, D-311). Every hour, a project with a goal had its whole board computed. The server now reads only the numbers that its goals and guardrails need, with the same values.
@@ -595,6 +603,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The Tickets page no longer shows an empty list when the tickets cannot be read** (#1227): it says so.
 
 ### Security
+- **Every server SDK reads the subscription token as it reads the erase token**: without the spaces or the line break around it, and a token that no HTTP header can carry is refused before anything is sent. The message says which option is wrong, never its value. In the Node and Go SDKs, the client object no longer holds the token where printing it shows it: `client.token` is gone from Node.
+- **An erasure reads the person's id as an event does**, without the spaces around it, and a recording is kept under that same id. A recording whose id is empty or over 200 bytes is refused, as such an event already was.
+- **The request log writes the pages and the API calls about one person as `/people/<person>`.**
+- **A copy of the metadata leaves out what lasts for one day.** After a backup is put back, a visitor measured without an id counts as a new one for the rest of that day.
 - **Ask's SQL without person-level detail checks every part of a query** (D-292): people and sessions can only be counted, functions give numbers or times, and a `FILTER` that keeps 1 to 4 people leaves its row out. An error no longer quotes the value of a row.
 - **Replays mask every attribute they do not know** (D-289): any attribute that is not in the list of the decision is masked unless it holds one short word. Text written directly in a web component's shadow root is masked when it changes too, and a part marked `data-openlens-block` or `data-openlens-mask` stays so inside its shadow roots.
 - **Error texts of the server SDKs no longer name the user**: they give the path and the status, never the query.

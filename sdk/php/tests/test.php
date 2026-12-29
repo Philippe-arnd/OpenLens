@@ -79,6 +79,15 @@ $closed = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts + ['token' => 
 check(!$closed->subscription($change) && count($subErrors) === 1, 'a refused subscription is false and reaches onError');
 $bare = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts);
 check(!$bare->subscription($change) && count($subErrors) === 2, 'no token, nothing sent');
+foreach (["olt_a\r\nx-other: olt_b", 'olt_a olt_b', 'olt_é', " \n"] as $token) {
+    $told = [];
+    $odd = new OpenLens("http://127.0.0.1:$port", 'pk_t', ['token' => $token, 'onError' => function (\Throwable $e) use (&$told): void {
+        $told[] = $e->getMessage();
+    }]);
+    $before = (string) file_get_contents($log);
+    check(!$odd->subscription($change) && count($told) === 1 && str_contains($told[0], 'token') && !str_contains($told[0], 'olt_'), 'a token that no header can carry is refused, and not said');
+    check((string) file_get_contents($log) === $before, 'nor sent');
+}
 $moved = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts + ['token' => 'olt_t', 'project' => 'moved']);
 check(!$moved->subscription($change) && count($subErrors) === 3, 'a redirected subscription is false and reaches onError');
 check(!str_contains((string) file_get_contents($log), '"elsewhere"'), 'the token follows no redirect');
@@ -119,6 +128,20 @@ check(str_contains($p['$source'], 'test.php:'), 'source is the app frame');
 check(count(array_filter($sent, fn ($e) => $e['properties']['exception.type'] === 'RuntimeException')) === 1, 'one object reported once (and invalid UTF-8 does not lose the batch)');
 check(count(array_filter($sent, fn ($e) => $e['properties']['$message'] === 'LogicException: same')) < 10, 'a repeated message is rate-limited');
 check(OpenLens::requestContext(['traceparent' => '00-' . str_repeat('0', 32) . '-' . str_repeat('b', 16) . '-01', 'x-openlens-session' => 'a b']) === [], 'hostile context ignored');
+
+// Somebody measured anonymously: the error names nobody.
+file_put_contents($log, '');
+$quiet = new OpenLens("http://127.0.0.1:$port", 'pk_t', ['release' => 'v7']);
+foreach (['$anonymous', 's1'] as $session) {
+    $quiet->captureException(new \LogicException($session), OpenLens::requestContext(['HTTP_X_OPENLENS_SESSION' => $session]) + ['distinctId' => 'u7', 'route' => '/entries/{id}']);
+}
+$quiet->flush();
+$sent = [];
+foreach (array_filter(explode("\n", (string) file_get_contents($log))) as $l) {
+    $sent = array_merge($sent, json_decode($l, true)['body']['batch'] ?? []);
+}
+check(array_map(fn ($e) => [$e['distinct_id'], $e['session_id'] ?? null], $sent) === [['$server', null], ['u7', 's1']], 'the error of an anonymous person names nobody');
+check($sent[0]['properties']['http.route'] === '/entries/{id}' && $sent[0]['properties']['$release'] === 'v7', 'and keeps its route and release');
 
 // An uncaught exception is reported by the shutdown function.
 file_put_contents($log, '');

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { inspect } from "node:util";
 import { OpenLens, detectRelease, requestContext, BOUNDS_S, isHealthRoute, isMonitorAgent } from "../src/index.js";
 
 function server(handler) {
@@ -365,11 +366,34 @@ test("an exemplar never keeps a user id, request body, header, cookie or query s
   assert.ok(!JSON.stringify(stats).includes(secret), "no body, header, cookie or query string");
 });
 
+test("the error of a person measured anonymously names nobody, and keeps its route and release (#1236)", async () => {
+  const { s, got, host } = await collector();
+  const ol = new OpenLens({ host, key: "k", release: "v7", flushInterval: 60000 });
+  const mw = ol.express({ user: () => "u7" });
+  const res = { statusCode: 500, on: () => {} };
+  const fails = (name, session) => {
+    const req = { method: "POST", baseUrl: "/api", route: { path: `/${name}/:id` }, headers: { "x-openlens-session": session } };
+    mw(req, res, () => {});
+    ol.expressErrors()(new Error(name), req, res, () => {});
+  };
+  fails("anonymous", "$anonymous");
+  fails("detailed", "s9");
+  await ol.shutdown();
+  s.close();
+  const of = (name) => got.find((e) => e.event === "$error" && e.properties.$message === `Error: ${name}`);
+  const { distinct_id, session_id, properties } = of("anonymous");
+  assert.deepEqual([distinct_id, session_id], ["$server", undefined]);
+  assert.deepEqual([properties["http.route"], properties.$release], ["/api/anonymous/:id", "v7"]);
+  assert.ok(!JSON.stringify(of("anonymous")).includes("u7"));
+  assert.equal(of("detailed").distinct_id, "u7");
+});
+
 test("hostile trace and session headers are ignored", () => {
   assert.deepEqual(requestContext({ traceparent: `00-${"0".repeat(32)}-${"c".repeat(16)}-01` }), {});
   assert.deepEqual(requestContext({ traceparent: `ff-${"a".repeat(32)}-${"c".repeat(16)}-01` }), {});
   assert.deepEqual(requestContext({ traceparent: "garbage", "x-openlens-session": "a b;c" }), {});
   assert.deepEqual(requestContext({ "x-openlens-session": "x".repeat(5000) }), {});
+  assert.deepEqual(requestContext({ "x-openlens-session": "$anonymously" }), {});
 });
 
 test("subscription posts with the token, without other fields, and never throws", async () => {
@@ -403,6 +427,37 @@ test("subscription posts with the token, without other fields, and never throws"
   s.close();
   assert.equal(got.length, 2);
   assert.equal(errors.length, 2);
+});
+
+test("the subscription token is in no error and in no text of the client", async (t) => {
+  const got = [];
+  const s = await server((req, res) => {
+    req.resume();
+    got.push(req.headers.authorization);
+    res.end("{}");
+  });
+  t.after(() => {
+    s.closeAllConnections();
+    s.close();
+  });
+  const change = { account: "acme", amount: 1, currency: "EUR", status: "active" };
+  const opts = { host: `http://localhost:${s.address().port}`, key: "pk_t", flushInterval: 60000 };
+  for (const token of ["olt_a\nolt_b", "olt_a olt_b", "olt_é", " \n"]) {
+    const told = [];
+    const ol = new OpenLens({ ...opts, token, onError: (e) => told.push(e) });
+    assert.equal(await ol.subscription(change), false);
+    assert.equal(told.length, 1);
+    assert.match(told[0].message, /`token`/);
+    assert.ok(!inspect(told, { showHidden: true }).includes("olt_"));
+    await ol.shutdown();
+  }
+  assert.deepEqual(got, []);
+  // As a secret read from a file is: with the line break at its end.
+  const ol = new OpenLens({ ...opts, token: "olt_w\n" });
+  assert.equal(await ol.subscription(change), true);
+  assert.deepEqual(got, ["Bearer olt_w"]);
+  assert.ok(!inspect(ol, { showHidden: true, depth: 9 }).includes("olt_w"));
+  await ol.shutdown();
 });
 
 test("a server that never answers does not hold the app", async () => {

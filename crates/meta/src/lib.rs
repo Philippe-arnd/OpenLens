@@ -836,13 +836,20 @@ impl Meta {
     }
 
     /// Write a consistent copy of the store to `dest` (which must not
-    /// exist), safe while the server is running (`VACUUM INTO`).
+    /// exist), safe while the server is running (`VACUUM INTO`). What is
+    /// kept for one day only is not in it.
     pub fn backup_to(&self, dest: &Path) -> Result<()> {
-        let dest = dest.to_string_lossy().into_owned();
-        self.with(|c| {
-            c.execute("VACUUM INTO ?1", [dest])?;
-            Ok(())
-        })
+        let path = dest.to_string_lossy().into_owned();
+        self.with(|c| Ok(c.execute("VACUUM INTO ?1", [path])?))?;
+        let trimmed = Connection::open(dest).and_then(|copy| {
+            copy.pragma_update(None, "secure_delete", true)?;
+            copy.execute("DELETE FROM settings WHERE key = 'cookieless_salt'", [])
+        });
+        if trimmed.is_err() {
+            let _ = std::fs::remove_file(dest);
+        }
+        trimmed?;
+        Ok(())
     }
 
     /// In-memory store, for tests.

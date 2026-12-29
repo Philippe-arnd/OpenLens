@@ -2,12 +2,15 @@
 // (docs/agents/wire.md, step 2, "server-rendered app"). No dependencies.
 // Config comes from the environment, the app's existing config mechanism:
 //   OPENLENS_HOST, OPENLENS_KEY, RELEASE (default "notes-1"), PORT (default 3001)
+// `node server.mjs anonymous` measures people anonymously, with the same
+// `identify` (docs/agents/wire.md, "People measured anonymously").
 import http from "node:http";
 
 const host = process.env.OPENLENS_HOST ?? "";
 const key = process.env.OPENLENS_KEY ?? "";
 const release = process.env.RELEASE ?? "notes-1";
 const port = Number(process.env.PORT ?? 3001);
+const mode = process.argv[2] === "anonymous" ? ' data-mode="anonymous"' : "";
 const notes = [];
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -17,7 +20,7 @@ function layout(user, body, after = "") {
     ? `openlens.identify(${JSON.stringify(user.id)}, { role: ${JSON.stringify(user.role)}, account: "acme" });`
     : "";
   return `<!doctype html><html><head><meta charset="utf-8"><title>Notes</title>
-<script src="${esc(host)}/c.js" data-key="${esc(key)}" data-release="${esc(release)}" defer></script>
+<script src="${esc(host)}/c.js" data-key="${esc(key)}" data-release="${esc(release)}"${mode} defer></script>
 </head><body>
 <nav><a href="/">Notes</a> · <a href="/notes/new" data-feature="write-note">New note</a> · <a href="/search" data-feature="search">Search</a></nav>
 <main>${body}</main>
