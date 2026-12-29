@@ -1120,10 +1120,11 @@ function once(event: string, key: string, props: Props, own: Props = {}): void {
   after(event);
 }
 
-/** Should this request carry the session header? Same origin, or one the
- * app listed in `traceOrigins`, and only with consent (#593). */
+/** Should this request carry our header? Same origin, or one the app listed
+ * in `traceOrigins`, and only with consent (#593): in the anonymous mode it
+ * names nobody and asks for less, so it waits for no answer. */
 function traced(rawUrl: string): boolean {
-  if (consent !== "granted") return false;
+  if (consent !== "granted" && !anonymous) return false;
   try {
     const o = new URL(rawUrl, location.href).origin;
     return o === location.origin || (cfg!.traceOrigins || []).some((t) => t.replace(/\/$/, "") === o);
@@ -1134,11 +1135,14 @@ function traced(rawUrl: string): boolean {
 
 /** Add the `x-openlens-session` header (none in cookieless mode, which
  * has no session id of its own, nor in a tab nobody uses) and return the trace id of the app's own
- * W3C `traceparent`, if it set one. OpenLens reads trace context and never
+ * W3C `traceparent`, if it set one. In the anonymous mode the header says so
+ * instead, and the server SDK then reports an error without its user
+ * (D-331). OpenLens reads trace context and never
  * writes it: a `traceparent` of ours would decide the sampling of the
  * app's OpenTelemetry, and `baggage` is forwarded to other services (#601). */
 function linkHeaders(h: Pick<Headers, "get" | "set">): string | undefined {
-  if (!bare() && !idle() && !h.get("x-openlens-session")) h.set("x-openlens-session", state.sid);
+  const says = anonymous ? "$anonymous" : !bare() && !idle() && state.sid;
+  if (says && !h.get("x-openlens-session")) h.set("x-openlens-session", says);
   const m = /^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/.exec((h.get("traceparent") || "").trim());
   return m && !/^0+$/.test(m[1]!) ? m[1] : undefined;
 }

@@ -32,6 +32,8 @@ module OpenLens
   SERVER_ID = "$server"
   # The header the browser SDK adds to its own requests: the session id.
   SESSION_HEADER = "x-openlens-session"
+  # What it says when the browser SDK measures the person anonymously (D-331).
+  ANONYMOUS = "$anonymous"
   # Variables hosts set to the deployed commit, in order of preference (#495).
   COMMIT_VARS = %w[SOURCE_COMMIT GITHUB_SHA VERCEL_GIT_COMMIT_SHA CF_PAGES_COMMIT_SHA
                    RENDER_GIT_COMMIT HEROKU_SLUG_COMMIT].freeze
@@ -72,7 +74,8 @@ module OpenLens
   end
 
   # trace_id of the incoming W3C traceparent (read, never written) and
-  # session_id from the browser SDK's x-openlens-session header, for
+  # session_id from the browser SDK's x-openlens-session header, or
+  # anonymous when that header says so, for
   # capture_exception. Takes plain headers or a Rack env (HTTP_TRACEPARENT).
   def self.request_context(headers)
     h = {}
@@ -84,6 +87,7 @@ module OpenLens
     end
     sid = h[SESSION_HEADER].to_s
     ctx[:session_id] = sid if sid.match?(SESSION_ID)
+    ctx[:anonymous] = true if sid == ANONYMOUS
     ctx
   end
 
@@ -188,11 +192,11 @@ module OpenLens
 
     # Report a server exception. It is sent as $error with $kind "server", so
     # it is grouped and compared per release like a browser error.
-    # session_id: and trace_id: come from OpenLens.request_context(headers);
-    # route: is the route template ("/entries/:id"), never the raw URL.
-    # Never raises.
+    # session_id:, trace_id: and anonymous: (distinct_id: is then not sent)
+    # come from OpenLens.request_context(headers); route: is the route
+    # template ("/entries/:id"), never the raw URL. Never raises.
     def capture_exception(err, distinct_id: nil, session_id: nil, trace_id: nil, route: nil, method: nil,
-                          properties: {})
+                          properties: {}, anonymous: false)
       return if err.nil? || reported?(err)
 
       name = err.is_a?(Exception) ? err.class.name.to_s : "Error"
@@ -212,7 +216,7 @@ module OpenLens
       props["http.request.method"] = method.to_s.upcase[0, 10] if method
       props["trace_id"] = trace_id if trace_id.is_a?(String) && trace_id.match?(TRACE_ID) && trace_id =~ /[^0]/
       sid = session_id if session_id.is_a?(String) && session_id.match?(SESSION_ID)
-      push(distinct_id || SERVER_ID, "$error", props, sid)
+      push((distinct_id unless anonymous) || SERVER_ID, "$error", props, sid)
     rescue StandardError => e
       report(e)
     end

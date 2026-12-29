@@ -368,3 +368,31 @@ test("anonymous: no survey, since the browser cannot know it was answered", asyn
   assert.ok(p.window.__openlensSurvey);
   p.sdk.shutdown();
 });
+
+test("the app's own requests say that the person is anonymous, and nothing else", async () => {
+  const p = await open();
+  const said = async (url = "https://app.example.com/data") => {
+    await fetch(url);
+    return p.requests.filter((r) => r.url === url).at(-1)?.headers?.get("x-openlens-session") ?? null;
+  };
+  // It asks the app's server to say less, so it waits for no answer.
+  p.sdk.init({ ...ANONYMOUS, consent: "pending" });
+  p.sdk.identify("user-1", { role: "admin" });
+  assert.equal(await said(), "$anonymous");
+  assert.equal(await said("https://other.example.com/data"), null);
+  p.sdk.setConsent(false);
+  assert.equal(await said(), "$anonymous");
+  p.sdk.setConsent(true);
+  p.sdk.setMode("detailed");
+  const session = await said();
+  assert.equal(session, (await p.events("$pageview")).at(-1)?.session_id);
+  assert.notEqual(session, "$cookieless");
+  p.sdk.shutdown();
+
+  // The `cookieless` option names who is signed in: it says nothing here.
+  const c = await open();
+  c.sdk.init({ ...AUTO, cookieless: true });
+  await fetch("https://app.example.com/data");
+  assert.equal(c.requests.at(-1)?.headers?.get("x-openlens-session") ?? null, null);
+  c.sdk.shutdown();
+});

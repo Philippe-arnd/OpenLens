@@ -120,6 +120,20 @@ check(count(array_filter($sent, fn ($e) => $e['properties']['exception.type'] ==
 check(count(array_filter($sent, fn ($e) => $e['properties']['$message'] === 'LogicException: same')) < 10, 'a repeated message is rate-limited');
 check(OpenLens::requestContext(['traceparent' => '00-' . str_repeat('0', 32) . '-' . str_repeat('b', 16) . '-01', 'x-openlens-session' => 'a b']) === [], 'hostile context ignored');
 
+// Somebody measured anonymously: the error names nobody.
+file_put_contents($log, '');
+$quiet = new OpenLens("http://127.0.0.1:$port", 'pk_t', ['release' => 'v7']);
+foreach (['$anonymous', 's1'] as $session) {
+    $quiet->captureException(new \LogicException($session), OpenLens::requestContext(['HTTP_X_OPENLENS_SESSION' => $session]) + ['distinctId' => 'u7', 'route' => '/entries/{id}']);
+}
+$quiet->flush();
+$sent = [];
+foreach (array_filter(explode("\n", (string) file_get_contents($log))) as $l) {
+    $sent = array_merge($sent, json_decode($l, true)['body']['batch'] ?? []);
+}
+check(array_map(fn ($e) => [$e['distinct_id'], $e['session_id'] ?? null], $sent) === [['$server', null], ['u7', 's1']], 'the error of an anonymous person names nobody');
+check($sent[0]['properties']['http.route'] === '/entries/{id}' && $sent[0]['properties']['$release'] === 'v7', 'and keeps its route and release');
+
 // An uncaught exception is reported by the shutdown function.
 file_put_contents($log, '');
 $script = tempnam(sys_get_temp_dir(), 'olc');

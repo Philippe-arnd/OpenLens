@@ -45,6 +45,8 @@ __version__ = "0.1.0"
 SERVER_ID = "$server"
 #: The header the browser SDK adds to its own requests: the session id.
 SESSION_HEADER = "x-openlens-session"
+#: What it says when the browser SDK measures the person anonymously (D-331).
+_ANONYMOUS = "$anonymous"
 #: Variables hosts set to the deployed commit, in order of preference (#495).
 COMMIT_VARS = (
     "SOURCE_COMMIT",
@@ -95,18 +97,21 @@ def detect_release(env: Mapping[str, str]) -> Optional[str]:
     return None
 
 
-def request_context(headers: Mapping[str, str]) -> Dict[str, str]:
+def request_context(headers: Mapping[str, str]) -> Dict[str, Any]:
     """`trace_id` of the incoming W3C `traceparent` (read, never written)
     and `session_id` from the browser SDK's `x-openlens-session` header,
-    for `capture_exception`. Header names are matched case-insensitively."""
+    or `anonymous` when that header says so, for `capture_exception`. Header
+    names are matched case-insensitively."""
     h = {str(k).lower(): v for k, v in headers.items()}
-    ctx: Dict[str, str] = {}
+    ctx: Dict[str, Any] = {}
     m = _TRACEPARENT.match(str(h.get("traceparent") or "").strip())
     if m and m.group(1) != "ff" and m.group(2).strip("0") and m.group(3).strip("0"):
         ctx["trace_id"] = m.group(2)
     sid = str(h.get(SESSION_HEADER) or "").strip()
     if _SESSION_ID.match(sid):
         ctx["session_id"] = sid
+    if sid == _ANONYMOUS:
+        ctx["anonymous"] = True
     return ctx
 
 
@@ -502,12 +507,14 @@ class OpenLens:
         route: Optional[str] = None,
         method: Optional[str] = None,
         properties: Optional[dict[str, Any]] = None,
+        anonymous: bool = False,
     ) -> None:
         """Report a server exception. It is sent as `$error` with
         `$kind: "server"`, so it is grouped and compared per
-        release like a browser error. `session_id` and `trace_id` come from
-        `request_context(request.headers)`; `route` is the route template
-        (`/api/entries/<id>`), never the raw URL. Never raises."""
+        release like a browser error. `session_id`, `trace_id` and `anonymous`
+        come from `request_context(request.headers)`; `route` is the route
+        template (`/api/entries/<id>`), never the raw URL. With `anonymous`,
+        `distinct_id` is not sent. Never raises."""
         try:
             if getattr(err, "__openlens_reported__", False):
                 return
@@ -535,7 +542,7 @@ class OpenLens:
             if trace_id and _TRACE_ID.match(trace_id) and trace_id.strip("0"):
                 props["trace_id"] = trace_id
             sid = session_id if session_id and _SESSION_ID.match(session_id) else None
-            self._push(distinct_id or SERVER_ID, "$error", props, sid)
+            self._push((not anonymous and distinct_id) or SERVER_ID, "$error", props, sid)
         except Exception as e:  # noqa: BLE001 - never raise into the app
             self._report(e)
 

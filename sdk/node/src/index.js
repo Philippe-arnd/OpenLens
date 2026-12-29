@@ -36,6 +36,9 @@ export const BOUNDS_S = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 
 /** The header that carries the OpenLens session id: ours, so no tracing
  * instrumentation forwards it to other services (#601). */
 export const SESSION_HEADER = "x-openlens-session";
+/** What that header says when the browser SDK measures the person anonymously
+ * (D-331): no session, and nobody to name. */
+const ANONYMOUS = "$anonymous";
 /** Length of one runtime-health window (#726, D-110): `$runtime_stats` every
  * 10 minutes whatever the stats window, so an idle app sends 144 a day. */
 export const RUNTIME_WINDOW_MS = 10 * 60 * 1000;
@@ -285,9 +288,10 @@ export class OpenLens {
    * Report a server exception. It is sent as `$error` with `$kind: "server"`,
    * so it is grouped and compared per release like a browser error.
    * `ctx` comes from `req.openlens` (the middleware) or is given by hand.
+   * With `anonymous`, the error names nobody: `distinctId` is not sent.
    * @param {unknown} err
-   * @param {{ distinctId?: string, sessionId?: string, traceId?: string, route?: string,
-   *   method?: string, properties?: Record<string, unknown> }} [ctx]
+   * @param {{ distinctId?: string, sessionId?: string, traceId?: string, anonymous?: boolean,
+   *   route?: string, method?: string, properties?: Record<string, unknown> }} [ctx]
    */
   captureException(err, ctx = {}) {
     try {
@@ -308,7 +312,7 @@ export class OpenLens {
       if (ctx.route) props["http.route"] = String(ctx.route).slice(0, 300);
       if (ctx.method) props["http.request.method"] = String(ctx.method).toUpperCase().slice(0, 10);
       if (ctx.traceId) props.trace_id = ctx.traceId;
-      this.push("$error", ctx.distinctId || SERVER_ID, props, ctx.sessionId);
+      this.push("$error", (!ctx.anonymous && ctx.distinctId) || SERVER_ID, props, ctx.sessionId);
     } catch (e) {
       this.onError(e);
     }
@@ -412,9 +416,10 @@ export class OpenLens {
 
   /**
    * Express (4 and 5) middleware: route stats for every request, and
-   * `req.openlens` = { traceId, sessionId }: the trace id of the incoming
-   * W3C `traceparent` (read, never written) and the session the browser
-   * SDK sends in `x-openlens-session`. Mount it first; mount
+   * `req.openlens` = { traceId, sessionId, anonymous }: the trace id of the
+   * incoming W3C `traceparent` (read, never written) and the session the
+   * browser SDK sends in `x-openlens-session`, or that the person is
+   * measured anonymously. Mount it first; mount
    * `expressErrors()` last. `opts.route(req)` may name a request that no
    * route template covers (static files, a middleware that answered), as
    * `"/assets/*"`; it is not called when a template exists. Otherwise a
@@ -444,7 +449,9 @@ export class OpenLens {
         this.onError(e);
       }
       // The signed-in user, when the app says how to read it (read when
-      // the error happens: auth runs later). No user id travels in a header.
+      // the error happens: auth runs later). No user id travels in a header,
+      // and a page load carries none: `opts.user` itself must name nobody who
+      // is measured anonymously.
       if (typeof opts.user === "function") req.openlens.user = () => safeCall(opts.user, req);
       // The request's data-store calls (#772), filled by `instrumentPg` and
       // the outgoing-call listeners while the request runs.
@@ -1132,7 +1139,8 @@ async function refusedBy(response) {
 }
 
 /** The trace id of a W3C `traceparent` (version 00 layout; `ff` and
- * all-zero ids are invalid) and the OpenLens session header. */
+ * all-zero ids are invalid) and the OpenLens session header: a session, or
+ * `anonymous`. */
 export function requestContext(headers) {
   const ctx = {};
   const tp = String(headers.traceparent || "").trim();
@@ -1140,6 +1148,7 @@ export function requestContext(headers) {
   if (m && m[1] !== "ff" && !/^0+$/.test(m[2]) && !/^0+$/.test(m[3])) ctx.traceId = m[2];
   const sid = String(headers[SESSION_HEADER] || "").trim();
   if (/^[A-Za-z0-9_-]{1,100}$/.test(sid)) ctx.sessionId = sid;
+  if (sid === ANONYMOUS) ctx.anonymous = true;
   return ctx;
 }
 

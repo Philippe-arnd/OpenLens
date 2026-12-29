@@ -48,7 +48,9 @@ export interface Subscription {
   at?: string | Date;
 }
 /** Request context the middleware puts on `req.openlens`. */
-export interface RequestContext { traceId?: string; sessionId?: string }
+export interface RequestContext { traceId?: string; sessionId?: string;
+  /** The browser SDK measures this person anonymously: an error then names nobody (D-331). */
+  anonymous?: boolean }
 export interface ExceptionContext extends RequestContext {
   distinctId?: string;
   route?: string;
@@ -114,7 +116,7 @@ export declare class OpenLens {
    * Only measures; calling it again on the same pool does nothing. */
   instrumentPg(pool: unknown): void;
   /** Express middleware: route stats, runtime health and `req.openlens`. `user` reads the signed-in user's id for
-   * server errors, never for exemplars. `route` names a request that no route template covers (static files), with a
+   * server errors, never for exemplars: return nothing for somebody measured anonymously. `route` names a request that no route template covers (static files), with a
    * template (`"/assets/*"`), never a URL. */
   express(opts?: { user?: (req: any) => string | undefined | null; route?: (req: any) => string | undefined | null }): (req: any, res: any, next: (err?: unknown) => void) => void;
   /** Express error handler: reports the error, then `next(err)`. */
