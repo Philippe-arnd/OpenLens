@@ -22,7 +22,7 @@ fn breadcrumbs_follow_the_section_and_the_instance_pages() {
         .into_string();
     assert!(i.contains("Administration") && i.contains("aria-current=\"page\">Storage"));
     assert!(
-        Crumbs::of("Demo", Some(&p))
+        Crumbs::of("Focus board", Some(&p))
             .render()
             .into_string()
             .contains("aria-current=\"page\">Demo")
@@ -124,12 +124,51 @@ fn a_page_shows_its_section_tabs_with_the_current_one_marked() {
         "one page, no tabs"
     );
     assert!(
-        section_tabs("Demo", &p).into_string().is_empty(),
+        section_tabs("Focus board", &p).into_string().is_empty(),
         "the board"
     );
     assert_eq!(
-        group_of("Demo", "Demo").map(|g| g.label),
+        group_of("Focus board").map(|g| g.label),
         Some("Focus board")
+    );
+}
+
+/// A project may bear the name of a page: that page still says where it
+/// is, and the menu does not take it for the board.
+#[test]
+fn a_project_named_like_a_page_keeps_that_page_in_its_section() {
+    let p = ProjectInfo {
+        id: "d",
+        name: "Heatmap",
+        key: "k",
+    };
+    let trail = Crumbs::of("Heatmap", Some(&p)).render().into_string();
+    assert!(
+        trail.contains("href=\"/p/d\">Heatmap<")
+            && trail.contains("href=\"/p/d/events\">Behaviour<")
+            && trail.contains("aria-current=\"page\">Heatmap<"),
+        "{trail}"
+    );
+    let tabs = section_tabs("Heatmap", &p).into_string();
+    assert!(
+        tabs.contains("href=\"/p/d/heatmap\" aria-current=\"page\""),
+        "{tabs}"
+    );
+    let html = layout("Heatmap", Some(&p), html! {}).into_string();
+    assert!(
+        html.contains("title=\"Behaviour\" aria-current=\"page\"")
+            && !html.contains("title=\"Focus board\" aria-current=\"page\""),
+        "{html}"
+    );
+    // A page outside the sections, too.
+    let p = ProjectInfo {
+        name: "Person",
+        ..p
+    };
+    let trail = Crumbs::of("Person", Some(&p)).render().into_string();
+    assert!(
+        trail.contains("aria-current=\"page\">Person<") && trail.contains("href=\"/p/d\""),
+        "{trail}"
     );
 }
 
