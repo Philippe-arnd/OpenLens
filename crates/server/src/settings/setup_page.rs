@@ -114,7 +114,7 @@ pub(crate) async fn page(
         Ok(list) => (list, notice),
         Err(err) => {
             tracing::warn!(project = %p.id, %err, "approval requests not read");
-            let why = "The approval requests could not be read now: some may be waiting.";
+            let why = "The approval requests could not be read now: some may be waiting. If this stays, an admin of every project can start them again (OpenLens docs, Self-hosting, When a list or a setting cannot be read).";
             (Vec::new(), Some(why))
         }
     };
