@@ -201,8 +201,9 @@ pub use board_unread::{BoardBlock, UnreadBeside, UnreadBlock, UnreadReason};
 pub use board_window::{BoardWindow, Period, ReleaseMarker};
 pub use churn::{ChurnLine, ChurnReport, QuietUser, churn, churned_sessions};
 pub use digest::{
-    Delta, Digest, DigestSection, MapChange, MapStatus, RELEASE_LINES, digest, digest_markdown,
-    digests_markdown, mark_map_changes, older_findings, release_lines, release_week,
+    Delta, Digest, DigestSection, MapChange, MapStatus, PeopleDelta, RELEASE_LINES, digest,
+    digest_markdown, digests_markdown, mark_map_changes, older_findings, release_lines,
+    release_week,
 };
 pub use errors::{
     ErrorGroup, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit, error_groups,

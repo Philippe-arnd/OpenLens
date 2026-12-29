@@ -38,13 +38,18 @@ pub(crate) fn delta(now: f64, before: f64) -> Option<Delta> {
     if !now.is_finite() || !before.is_finite() || before <= 0.0 {
         return None;
     }
-    let d = (now - before) / before * 100.0;
-    Some(Delta {
+    Some(relative((now - before) / before))
+}
+
+/// A relative change, as [`delta`] shows it.
+pub(crate) fn relative(change: f64) -> Delta {
+    let d = change * 100.0;
+    Delta {
         tone: "flat",
         glyph: arrow(d, d.abs() < 0.5),
         text: format!("{}%", signed(d, 0)),
         range: None,
-    })
+    }
 }
 
 /// The arrow of a change; `same` when it is shown as 0.
@@ -359,7 +364,12 @@ pub(super) fn outcomes(
         Some(w) => Kpi {
             value: html! { (compact(w.current.users)) },
             sub: reach_sub(b, f, &period("")),
-            moved: compared.and_then(|p| moved(w.current.users as f64, p.previous.users as f64)),
+            // With anonymous users, the change is made before the averages
+            // are rounded (D-322).
+            moved: compared.and_then(|p| match p.users_change {
+                Some(c) => Some((relative(c), against.clone()?)),
+                None => moved(w.current.users as f64, p.previous.users as f64),
+            }),
             graded: None,
             more: None,
         },

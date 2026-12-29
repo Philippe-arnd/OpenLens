@@ -3,11 +3,65 @@
 //! before their average is rounded to whole people.
 
 use chrono::{Duration, Utc};
-use openlens_engine::{Filters, History, board, feature_context, releases, role_matrix};
+use openlens_engine::{
+    Filters, History, Window, board, digest, digest_markdown, digest_week, feature_context,
+    releases, role_matrix,
+};
+use openlens_event::Event;
 
 use super::anonymous_users::{USER, four_a_day, host, id};
 use super::lifecycle::ev;
 use super::users_rule::{Kind, map};
+
+/// Anonymous users who saw one page each: as many as `days` says of today, of
+/// yesterday, and so on.
+fn came(days: &[usize]) -> Vec<Event> {
+    let mut evs = Vec::new();
+    for (day, people) in (0i64..).zip(days) {
+        for _ in 0..*people {
+            let who = id(USER, evs.len() as i64);
+            let session = format!("s-{who}");
+            evs.push(ev(&who, "$pageview", &session, day * 1_440, "/", "{}"));
+        }
+    }
+    evs
+}
+
+/// 10 users a week then 11 are 1 and 2 of an average day, once rounded: 10%
+/// more, and not twice as many. The same in the digest, in its text and on
+/// the board. Without the mode, they are 10 and 11.
+#[tokio::test]
+async fn a_change_is_made_before_the_averages_are_rounded() {
+    let evs = came(&[2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1]);
+    let in_the_mode = host(&evs).await;
+    let (_dir, without) = super::lifecycle::store(&evs);
+    let on_a_window = Filters {
+        window: Window::Rolling,
+        ..Filters::default()
+    };
+    for (q, now, before, daily) in [(&in_the_mode.query, 2, 1, true), (&without, 11, 10, false)] {
+        let d = digest(q, "p", None).await.unwrap();
+        for x in [&d.users, &d.visitors] {
+            assert_eq!((x.now, x.before), (now, before));
+            assert_eq!(x.change.is_some(), daily, "{x:?}");
+            assert!((x.change().unwrap() - 0.1).abs() < 1e-9, "{x:?}");
+        }
+        let md = digest_markdown("Shop", "https://x", &d);
+        let a_day = if daily { " a day" } else { "" };
+        for label in ["Active users", "All visitors"] {
+            let line = format!("- **{label}{a_day}:** {now} ↗ +10% vs last week ({before})\n");
+            assert!(md.contains(&line), "{line}{md}");
+        }
+        let first = digest_week::story(&d).remove(0);
+        assert!(first.ends_with(", 10% more than last week."), "{first}");
+
+        let b = board(q, "p", &on_a_window, None).await.unwrap();
+        let w = b.window.unwrap();
+        assert_eq!((w.current.users, w.previous.users), (now, before));
+        assert_eq!(w.users_change.is_some(), daily);
+        assert!(w.users_change.is_none_or(|c| (c - 0.1).abs() < 1e-9));
+    }
+}
 
 /// *Who uses what*: one of 4 people used search on one day of ten, which is
 /// 1 user in 40 of a day and not 1 in 4.
