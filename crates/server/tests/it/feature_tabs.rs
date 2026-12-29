@@ -85,10 +85,10 @@ fn render(ctx: &FeatureContext, tab: &str) -> String {
 async fn a_tab_reads_only_what_it_shows_and_shows_what_it_did() {
     let h = seeded().await;
     let whole = context(&h, &PARTS).await;
+    assert!(whole.unread.is_empty(), "{:?}", whole.unread);
     for tab in TABS {
         let parts = tab_parts(tab);
         let shown = render(&whole, tab);
-        assert!(!shown.contains("could not be read"), "{tab}: {shown}");
         assert_eq!(render(&context(&h, parts).await, tab), shown, "{tab}");
         // Each of its parts is on it: this test would see one missing.
         for part in parts {
