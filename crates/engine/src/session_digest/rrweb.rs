@@ -14,7 +14,6 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
-use serde_json::value::RawValue;
 
 /// Elements remembered at once: a page this large is cut, its later
 /// elements unnamed (their clicks still count, without a selector).
@@ -467,15 +466,11 @@ impl Dom {
 /// skipped; a recording that is not an array reads as empty.
 pub(crate) fn parse(json: &str) -> Recording {
     let mut rec = Recording::default();
-    let Ok(events) = serde_json::from_str::<Vec<&RawValue>>(json) else {
-        rec.unread = 1;
-        return rec;
-    };
     let mut dom = Dom::default();
-    for raw in events {
-        let ev = match serde_json::from_str::<Event>(raw.get()) {
+    let whole = openlens_replay::each_event(json.as_bytes(), |raw| {
+        let ev = match serde_json::from_str::<Event>(raw) {
             Ok(e) => e,
-            Err(_) => match serde_json::from_str::<Head>(raw.get()) {
+            Err(_) => match serde_json::from_str::<Head>(raw) {
                 Ok(h) => {
                     if h.kind == FULL_SNAPSHOT {
                         rec.unread_pages += 1;
@@ -488,17 +483,23 @@ pub(crate) fn parse(json: &str) -> Recording {
                 }
                 Err(_) => {
                     rec.unread += 1;
-                    continue;
+                    return;
                 }
             },
         };
         let Some(t) = ev.timestamp.filter(|t| t.is_finite()).map(|t| t as i64) else {
             rec.unread += 1;
-            continue;
+            return;
         };
         rec.start.get_or_insert(t);
         rec.end = Some(rec.end.map_or(t, |e| e.max(t)));
         read(&mut rec, &mut dom, ev, t);
+    });
+    if !whole {
+        return Recording {
+            unread: 1,
+            ..Recording::default()
+        };
     }
     rec.responses.sort_unstable();
     rec.activity.sort_unstable();

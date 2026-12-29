@@ -183,21 +183,14 @@ async fn counts(
     f: &Filters,
     release: Option<&(String, i64)>,
 ) -> Result<HashMap<String, Counts>> {
-    let names: Vec<String> = m
-        .declared_events()
-        .filter_map(|(_, e)| crate::lit(&e.name).ok())
-        .collect();
+    let names: Vec<&str> = m.declared_events().map(|(_, e)| e.name.as_str()).collect();
     let mut out = HashMap::new();
     if names.is_empty() {
         return Ok(out);
     }
     let w30 = f.clause(30)?;
     let (in_release, before) = windows(release)?;
-    let counted = if release.is_some() {
-        in_release.clone()
-    } else {
-        "TRUE".to_owned()
-    };
+    let counted = if release.is_some() { "cur" } else { "TRUE" };
     let mut required: Vec<&str> = m
         .declared_events()
         .flat_map(|(_, e)| e.required.iter().map(String::as_str))
@@ -211,17 +204,18 @@ async fn counts(
         let key = crate::lit(&format!("\"{p}\":"))?;
         let null = crate::lit(&format!("\"{p}\":null"))?;
         cols.push_str(&format!(
-            ", sum(CASE WHEN ({counted}) AND (coalesce(strpos(properties, {key}), 0) = 0 \
+            ", sum(CASE WHEN {counted} AND (coalesce(strpos(properties, {key}), 0) = 0 \
              OR coalesce(strpos(properties, {null}), 0) > 0) THEN 1 ELSE 0 END) AS m{i}"
         ));
     }
     let sql = format!(
         "SELECT event, count(*) AS n, \
-         sum(CASE WHEN {in_release} THEN 1 ELSE 0 END) AS n_release, \
+         sum(CASE WHEN cur THEN 1 ELSE 0 END) AS n_release, \
          sum(CASE WHEN {before} THEN 1 ELSE 0 END) AS n_before, \
          CAST(max(timestamp) AS VARCHAR) AS last_at{cols} \
-         FROM events WHERE {w30} AND event IN ({}) GROUP BY event",
-        names.join(", ")
+         FROM (SELECT event, timestamp, properties, {in_release} AS cur \
+               FROM events WHERE {w30} AND {}) AS e GROUP BY event",
+        crate::keylist::among("event", names)?
     );
     for r in &q.sql(project, &sql).await?.rows {
         let Some(name) = text(r, "event") else {

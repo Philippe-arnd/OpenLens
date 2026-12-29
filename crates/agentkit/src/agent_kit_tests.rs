@@ -52,7 +52,10 @@ impl Api for Fake {
                 Some(Body::Json(v)) => v["sql"].as_str().unwrap_or_default().to_owned(),
                 _ => String::new(),
             };
-            return Ok((200, json!({ "rows": (self.sql)(&q) })));
+            let rows = (self.sql)(&q);
+            // As the server says it, whose limit is 10,000 rows.
+            let truncated = rows.len() >= 10_000;
+            return Ok((200, json!({ "rows": rows, "truncated": truncated })));
         }
         for (m, p, status, v) in &self.routes {
             if *m == method && path.starts_with(p) {
@@ -233,6 +236,71 @@ fn verify_says_what_is_missing_without_failing_the_wiring() {
     for l in layers.as_array().unwrap() {
         assert!(!l["fix"].as_str().unwrap_or_default().is_empty(), "{l}");
     }
+}
+
+/// The map of a renamed feature with a success event, and what `verify`
+/// says of it when the query per feature answers `rows`.
+fn verified(sql: fn(&str) -> Vec<Value>) -> Value {
+    let mut fake = wired();
+    let yaml = "features:\n  - key: share\n    name: Share\n    renamed_from: [export]\n    success: link_copied\n    entry: { routes: ['/share/:id'] }\n  - key: reports\n    name: Reports\n    entry: { routes: ['/reports'] }\n";
+    fake.routes[0].3 = json!({ "version": 3, "yaml": yaml });
+    fake.sql = sql;
+    verify_report(&fake, "app").unwrap()
+}
+
+/// As the board does: a former key is its feature's, and so is its
+/// success event.
+#[test]
+fn verify_counts_a_renamed_feature_and_its_success_event() {
+    let report = verified(|q| {
+        if q.contains("GROUP BY 1, 2") {
+            assert!(q.contains("feature IN ('export') THEN 'share'"), "{q}");
+            assert!(q.contains("event = 'link_copied' THEN 'share'"), "{q}");
+            vec![
+                json!({ "feature": "share", "n": 7 }),
+                // Were the server to give the former key as it is.
+                json!({ "feature": "export", "n": 2 }),
+                json!({ "feature": "not-in-the-map", "n": 5 }),
+                json!({ "path": "/share/42", "n": 3 }),
+                json!({ "path": "/elsewhere", "n": 9 }),
+            ]
+        } else if q.contains("GROUP BY") {
+            Vec::new()
+        } else {
+            n(5)
+        }
+    });
+    assert_eq!(
+        report["features"],
+        json!([
+            { "key": "share", "events_last_day": 12 },
+            { "key": "reports", "events_last_day": 0 },
+        ])
+    );
+    assert_eq!(report["features_partial"], false);
+}
+
+#[test]
+fn verify_does_not_call_a_feature_unused_from_part_of_the_pages() {
+    let report = verified(|q| {
+        if q.contains("GROUP BY 1, 2") {
+            (0..10_000)
+                .map(|i| json!({ "path": format!("/share/{i}"), "n": 1 }))
+                .collect()
+        } else if q.contains("GROUP BY") {
+            Vec::new()
+        } else {
+            n(5)
+        }
+    });
+    assert_eq!(report["features_partial"], true);
+    assert_eq!(report["features"][0]["events_last_day"], 10_000);
+    assert!(
+        report["features"][1]["events_last_day"].is_null(),
+        "not known, which is not 0: {}",
+        report["features"][1]
+    );
+    assert!(!report["note"].as_str().unwrap().contains("0 events"));
 }
 
 /// A server that takes the test events, for the linkage check (#711).

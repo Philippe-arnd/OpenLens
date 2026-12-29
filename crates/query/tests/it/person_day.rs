@@ -270,3 +270,45 @@ async fn a_visit_linked_after_its_day_was_rolled_up_counts_as_the_person() {
         assert_eq!(people, [r#"{"person":"caroline"}"#], "{table}");
     }
 }
+
+/// The rows of a table as text, in a stable order.
+fn sorted(batch: &arrow::array::RecordBatch) -> Vec<String> {
+    let cell = |c: &arrow::array::ArrayRef, i| {
+        arrow::util::display::array_value_to_string(c.as_ref(), i).unwrap()
+    };
+    let mut rows: Vec<String> = (0..batch.num_rows())
+        .map(|i| {
+            let cells: Vec<String> = batch.columns().iter().map(|c| cell(c, i)).collect();
+            cells.join(" | ")
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+/// The server computes the tables of a day one by one (#1196, D-261): they
+/// hold the rows they have when computed together, and none has to fit in
+/// the time a query is given.
+#[tokio::test]
+async fn tables_computed_one_by_one_are_those_of_the_whole_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    seed(root);
+    let limits = openlens_query::Limits::default();
+    let q = QueryEngine::new(root, limits);
+    let whole = q.rollup_day("a", DAYS[1], None, &features()).await.unwrap();
+    assert_eq!(whole.len(), rollup::tables().len());
+    let hurried = openlens_query::Limits {
+        timeout: std::time::Duration::from_nanos(1),
+        ..limits
+    };
+    let q = QueryEngine::new(root, hurried);
+    for (name, together) in &whole {
+        let alone = q
+            .rollup_day("a", DAYS[1], Some(&[*name]), &features())
+            .await
+            .unwrap();
+        let alone: Vec<_> = alone.iter().map(|(n, b)| (*n, sorted(b))).collect();
+        assert_eq!(alone, [(*name, sorted(together))]);
+    }
+}

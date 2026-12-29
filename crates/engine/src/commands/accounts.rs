@@ -195,8 +195,9 @@ pub async fn tile<H: Host>(
     let f = filters(Some(environment));
     let mut h = health(host, &p.id, &f).await?;
     let (listed, active) = (h.list.len(), h.list.iter().filter(|a| a.active > 0).count());
+    // The whole list: the tile takes the first ones that fell, and an
+    // account that did not can come before them (D-240).
     accounts::sort(&mut h.list, Sort::Change);
-    h.list.truncate(crate::board_focus::AccountsTile::NAMED);
     let a = Accounts {
         accounts: h.list,
         listed,

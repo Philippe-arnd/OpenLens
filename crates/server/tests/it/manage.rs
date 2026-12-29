@@ -176,6 +176,16 @@ async fn people_breakdown_and_sql_pages() {
         csv.starts_with("event,n\n") && csv.contains("$pageview,1"),
         "{csv}"
     );
+    // A negative number stays a number; a text like a formula does not run.
+    let (status, csv) = post_form_body(
+        &h,
+        "/p/default/sql",
+        &owner,
+        "sql=SELECT+-3+AS+delta%2C+'-3%2B1'+AS+note+FROM+events+LIMIT+1&format=csv",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{csv}");
+    assert_eq!(csv, "delta,note\n-3,'-3+1\n");
     let viewer = invite(
         &h,
         serde_json::json!({"email": "v@example.com", "role": "viewer"}),

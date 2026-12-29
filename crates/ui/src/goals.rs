@@ -419,7 +419,7 @@ pub fn forms(
         html! {
             div.heading { div {
                 h1 { "Forms" }
-                p.muted { "Last 30 days, " strong { (f.environment) } ". A form starts when someone leaves one of its fields, and is abandoned when the session ends without sending it. Field values are never sent; passwords and masked fields send nothing." }
+                p.muted { "Last 30 days, " strong { (f.environment) } ". A form starts when someone leaves one of its fields, and is abandoned when the session ends without sending it. Filled again after it was sent, it counts again. Field values are never sent; passwords and masked fields send nothing." }
             } }
             @if list.iter().any(|x| x.partial) { p.muted.small { "Counted on part of the sessions, each of them whole: there are more of them than one read returns. The shares hold better than the counts." } }
             @if list.is_empty() { (empty_state("edit", "No form filled yet: SDK builds from 2026-11-23 on send field events.", None)) }
@@ -445,7 +445,7 @@ pub fn forms(
                         @let left = fl.last_before_leaving as f64 / (fm.starts - fm.submits).max(1) as f64;
                         tr {
                             th scope="row" { span.mono { (fl.name) } }
-                            td.funnel title={ (compact(fl.sessions)) " sessions" } {
+                            td.funnel title={ "Reached " (compact(fl.sessions)) " times" } {
                                 (crate::board::bar_with(fl.sessions as f64 / fm.starts.max(1) as f64, &pct((fl.sessions as f64 / fm.starts.max(1) as f64).min(1.0))))
                             }
                             td.num { (compact(fl.last_before_leaving)) " " span.muted { "(" (pct(left)) ")" } }

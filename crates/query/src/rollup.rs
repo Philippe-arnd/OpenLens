@@ -1,10 +1,21 @@
 //! Computing one closed day's rollups (#322) from its events. Where they
 //! are written, and when they go away, is `openlens_storage::rollup`.
 
+use std::time::Duration;
+
 use arrow::array::RecordBatch;
 use arrow::datatypes::SchemaRef;
+use datafusion::execution::FunctionRegistry;
+use datafusion::prelude::SessionContext;
 
 use crate::{QueryEngine, QueryError, offload};
+
+/// Longest one table of one day may take (#1196, D-261). A protection, not
+/// a setting (rule 17): boards wait while a table is computed, so one that
+/// never ends must give up. The limit of the other queries
+/// ([`crate::Limits::timeout`]) is shorter, for someone who waits for an
+/// answer, and stays as it is.
+const TABLE_LIMIT: Duration = Duration::from_secs(120);
 
 /// `person_q` of one UTC day, from the `events` view (people already
 /// merged with their anonymous visits).
@@ -136,21 +147,53 @@ pub const SAMPLE_WEIGHT: &str = "CASE WHEN strpos(properties, '\"$sample\":') > 
      THEN least(greatest(coalesce(1.0 / nullif(CAST(regexp_match(properties, '\"\\$sample\":(0\\.[0-9]{1,20})[,}]')[1] AS DOUBLE), 0.0), 1.0), 1.0), 100000.0) \
      ELSE 1.0 END";
 
+/// The `events` view with the id each event was stored with beside the
+/// merged one, for [`session_day_sql`] only.
+const STORED: &str = "events_with_stored_id";
+
+/// Register [`STORED`] on `ctx`, whose `events` merges people when
+/// `person_of` is there.
+async fn register_stored(ctx: &SessionContext) -> Result<(), QueryError> {
+    let storage = |e: datafusion::error::DataFusionError| QueryError::Storage(e.to_string());
+    let merge = ctx.udf("person_of").is_ok();
+    let view = ctx
+        .sql(&crate::view_sql(merge, Some("r.distinct_id AS stored_id")))
+        .await
+        .map_err(storage)?
+        .into_view();
+    ctx.register_table(STORED, view).map_err(storage)?;
+    Ok(())
+}
+
 /// `session_day` of one UTC day (#493): per session, person, environment,
-/// release and role, from the `events` view (people already merged).
+/// release and role, from the `events` view (people already merged), with
+/// how the session started that day (#1207, D-268). At the same time, an id
+/// that is no user's comes first (#1164).
 fn session_day_sql(day: &str, f: &DayFeatures) -> Result<String, QueryError> {
     let (task, version) = (task_sql(f)?, version_sql(f));
+    let landing = |column: &str| {
+        format!(
+            "first_value(CASE WHEN event = '$pageview' THEN {column} END \
+             ORDER BY CASE WHEN event = '$pageview' THEN 0 ELSE 1 END, timestamp)"
+        )
+    };
     Ok(format!(
         "SELECT session_id, person, environment, release, role, \
          min(timestamp) AS first_ts, max(timestamp) AS last_ts, \
          sum(CASE WHEN {INTERACTION} THEN 1 ELSE 0 END) AS interactions, \
          sum(err) AS errors, \
          sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS tasks, \
-         CAST({version} AS BIGINT) AS map_version \
-         FROM (SELECT session_id, distinct_id AS person, environment, release, role, \
-               {feature} AS feature, event, timestamp, {ERROR_COUNT} AS err \
-               FROM events WHERE date = '{day}' AND session_id IS NOT NULL) e \
+         CAST({version} AS BIGINT) AS map_version, \
+         first_value(stored_id ORDER BY timestamp, \
+           CASE WHEN is_user(stored_id) THEN 1 ELSE 0 END, stored_id) AS first_id, \
+         min(CASE WHEN event = '$pageview' THEN timestamp END) AS landing_ts, \
+         {path} AS landing_path, {channel} AS landing_channel \
+         FROM (SELECT session_id, distinct_id AS person, stored_id, environment, release, role, \
+               {feature} AS feature, event, timestamp, path, acq_channel, {ERROR_COUNT} AS err \
+               FROM {STORED} WHERE date = '{day}' AND session_id IS NOT NULL) e \
          GROUP BY 1, 2, 3, 4, 5",
+        path = landing("path"),
+        channel = landing("acq_channel"),
         feature = f.feature
     ))
 }
@@ -304,7 +347,9 @@ impl QueryEngine {
     /// `(name, batch)` pairs in the schemas of `openlens_storage::rollup`.
     /// `features` resolves the features of `person_day` and
     /// `session_feature_day`, the tasks of those and `session_day`, and the
-    /// success events of `success_day`.
+    /// success events of `success_day`. Each table has its own time limit
+    /// (two minutes). One that fails fails the call: to keep the others,
+    /// ask for them one by one.
     pub async fn rollup_day(
         &self,
         project: &str,
@@ -321,12 +366,8 @@ impl QueryEngine {
             wanted.map(|w| w.iter().map(|n| (*n).to_owned()).collect());
         let features = features.clone();
         offload(async move {
-            let timeout = this.limits.timeout;
-            let work = this.rollup_here(&project, &day, wanted.as_deref(), &features);
-            match tokio::time::timeout(timeout, work).await {
-                Ok(r) => r,
-                Err(_) => Err(this.timed_out(timeout)),
-            }
+            this.rollup_here(&project, &day, wanted.as_deref(), &features)
+                .await
         })
         .await
     }
@@ -338,40 +379,67 @@ impl QueryEngine {
         wanted: Option<&[String]>,
         features: &DayFeatures,
     ) -> Result<Vec<(&'static str, RecordBatch)>, QueryError> {
-        let ctx = self.context(project).await?;
+        // This engine's own limit when it is longer (`cargo xtask bench-gen`).
+        let limit = self.limits.timeout.max(TABLE_LIMIT);
         let mut out = Vec::new();
         for (name, schema) in openlens_storage::rollup::tables() {
             if wanted.is_some_and(|w| !w.iter().any(|n| n == name)) {
                 continue;
             }
-            let sql = match name {
-                "person_q" => person_sql(day),
-                "person_day" => person_day_sql(day, features)?,
-                "session_day" => session_day_sql(day, features)?,
-                "session_feature_day" => session_feature_day_sql(day, features)?,
-                "success_day" => success_day_sql(day, features)?,
-                "metric_q" => metric_sql(day),
-                "click_q" => click_sql(day),
-                "label_q" => label_sql(day),
-                _ => scroll_sql(day),
+            // A page's query that runs out of memory beside it runs again.
+            let _running = crate::retry::Running::start();
+            let table = async {
+                let ctx = self.context(project).await?;
+                compute(&ctx, name, &schema, day, features).await
             };
-            let batches = ctx
-                .sql(&sql)
-                .await
-                .map_err(|e| QueryError::Storage(e.to_string()))?
-                .collect()
-                .await
-                .map_err(|e| QueryError::Storage(e.to_string()))?;
-            let mut batch = conform(&schema, &batches)?;
-            if name == "success_day" {
-                let marker = day_marker(&schema, features.map_version)?;
-                batch = arrow::compute::concat_batches(&schema, &[batch, marker])
-                    .map_err(|e| QueryError::Storage(e.to_string()))?;
+            match tokio::time::timeout(limit, table).await {
+                Ok(batch) => {
+                    let table = openlens_storage::rollup::mark(batch?, features.map_version);
+                    out.push((name, table));
+                }
+                Err(_) => return Err(self.timed_out(limit)),
             }
-            out.push((name, batch));
         }
         Ok(out)
     }
+}
+
+/// The table `name` of one UTC day, in `schema`, from the events of `ctx`.
+async fn compute(
+    ctx: &SessionContext,
+    name: &str,
+    schema: &SchemaRef,
+    day: &str,
+    features: &DayFeatures,
+) -> Result<RecordBatch, QueryError> {
+    if name == "session_day" {
+        register_stored(ctx).await?;
+    }
+    let sql = match name {
+        "person_q" => person_sql(day),
+        "person_day" => person_day_sql(day, features)?,
+        "session_day" => session_day_sql(day, features)?,
+        "session_feature_day" => session_feature_day_sql(day, features)?,
+        "success_day" => success_day_sql(day, features)?,
+        "metric_q" => metric_sql(day),
+        "click_q" => click_sql(day),
+        "label_q" => label_sql(day),
+        _ => scroll_sql(day),
+    };
+    let batches = ctx
+        .sql(&sql)
+        .await
+        .map_err(|e| QueryError::Storage(e.to_string()))?
+        .collect()
+        .await
+        .map_err(|e| QueryError::Storage(e.to_string()))?;
+    let batch = conform(schema, &batches)?;
+    if name != "success_day" {
+        return Ok(batch);
+    }
+    let marker = day_marker(schema, features.map_version)?;
+    arrow::compute::concat_batches(schema, &[batch, marker])
+        .map_err(|e| QueryError::Storage(e.to_string()))
 }
 
 /// One batch in exactly `schema` (same column order; types cast where

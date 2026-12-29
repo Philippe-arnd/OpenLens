@@ -268,8 +268,8 @@ fn feature_flow_colours_nodes_by_class_and_keeps_the_table_as_a_disclosure() {
         &Filters::default(),
         &flow,
         &[],
+        &openlens_engine::FlowQuery::default(),
         None,
-        false,
     )
     .into_string();
     clean(&html);
@@ -277,6 +277,43 @@ fn feature_flow_colours_nodes_by_class_and_keeps_the_table_as_a_disclosure() {
     assert!(html.contains("class=\"node s0\"") && html.contains("class=\"node ok\""));
     assert!(html.contains("<details class=\"card disclose flow-table\""));
     assert!(part(&html, "<details", "</details>").contains("As a table"));
+}
+
+/// Changing a filter keeps the view on screen: the chips and the team link
+/// carry the feature it starts at, or the paths to success.
+#[test]
+fn feature_flow_keeps_its_view_when_a_filter_changes() {
+    let page = |asked: openlens_engine::FlowQuery| {
+        flows(
+            &demo(),
+            &Board::default(),
+            &Filters::default(),
+            &openlens_engine::Flow::default(),
+            &[],
+            &asked,
+            None,
+        )
+        .into_string()
+    };
+    let role = |html: &str| crate::components::tests::pop_form(html, "Role");
+    let after = page(openlens_engine::FlowQuery {
+        from: Some("export".into()),
+        to_success: false,
+    });
+    let hidden = r#"type="hidden" name="from" value="export""#;
+    assert!(role(&after).contains(hidden), "{after}");
+    assert!(after.contains("from=export&amp;env="), "{after}");
+    let paths = page(openlens_engine::FlowQuery {
+        from: None,
+        to_success: true,
+    });
+    let hidden = r#"type="hidden" name="to" value="success""#;
+    assert!(role(&paths).contains(hidden), "{paths}");
+    let start = role(&page(openlens_engine::FlowQuery::default()));
+    assert!(
+        !start.contains(r#"name="from""#) && !start.contains(r#"name="to""#),
+        "{start}"
+    );
 }
 
 #[test]
@@ -291,24 +328,25 @@ fn feature_flow_shows_the_paths_to_success_that_left_the_board() {
         users: 5,
         share: 0.5,
     };
-    let b = Board {
-        journeys: vec![j],
-        ..Board::default()
-    };
+    let taken = [j];
     let names = [("search".to_owned(), "Search".to_owned())];
-    let render = |to_success| {
+    let render = |to_success, paths| {
+        let asked = openlens_engine::FlowQuery {
+            to_success,
+            ..Default::default()
+        };
         flows(
             &demo(),
-            &b,
+            &Board::default(),
             &Filters::default(),
             &flow,
             &names,
-            None,
-            to_success,
+            &asked,
+            paths,
         )
         .into_string()
     };
-    let html = render(true);
+    let html = render(true, Some(&taken[..]));
     clean(&html);
     let card = part(&html, r#"id="pts-h""#, "</section>");
     assert!(card.contains("Paths to success"), "{card}");
@@ -320,19 +358,18 @@ fn feature_flow_shows_the_paths_to_success_that_left_the_board() {
     );
     assert!(path.contains("5 users"), "{path}");
     // Not on the tab that starts from the start.
-    assert!(!render(false).contains(r#"id="pts-h""#));
-    // Without a path, the card says why.
-    let none = flows(
-        &demo(),
-        &Board::default(),
-        &Filters::default(),
-        &flow,
-        &[],
-        None,
-        true,
-    )
-    .into_string();
-    assert!(part(&none, r#"id="pts-h""#, "</section>").contains("No path yet"));
+    assert!(!render(false, None).contains(r#"id="pts-h""#));
+    // Without a path, the card says why; paths that could not be read are
+    // not "none" (#1198).
+    let card = |paths| {
+        let html = render(true, paths);
+        part(&html, r#"id="pts-h""#, "</section>").to_owned()
+    };
+    let none = card(Some(&taken[..0]));
+    assert!(none.contains("No path yet"), "{none}");
+    let unread = card(None);
+    assert!(unread.contains("not available right now"), "{unread}");
+    assert!(!unread.contains("No path yet"), "{unread}");
 }
 
 /// A Web Vital as the engine reports it.

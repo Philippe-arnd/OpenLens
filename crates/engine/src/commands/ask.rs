@@ -11,10 +11,9 @@
 //! per-project secret, which is what actually keeps people out (D-020).
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 
 use super::{Access, Caller, Command, Error, Host};
-use crate::{Board as BoardData, ErrorGroup, FeatureContext, Filters, VitalReport};
+use crate::{ErrorGroup, FeatureContext, Filters, FullBoard, VitalReport};
 
 /// Longest role name the board is filtered by; a longer one is ignored.
 const MAX_ROLE: usize = 64;
@@ -59,18 +58,18 @@ impl Command for Board {
     const NAME: &'static str = "ask.board";
     const ACCESS: Access = Access::Read;
     type Input = BoardInput;
-    type Output = BoardData;
+    type Output = FullBoard;
 
     async fn run<H: Host>(
         host: &H,
         caller: &Caller,
         input: BoardInput,
-    ) -> Result<BoardData, Error> {
+    ) -> Result<FullBoard, Error> {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         let mut f = filters(caller, "UTC");
         f.role = input.role.filter(|r| r.len() <= MAX_ROLE);
         let map = host.feature_map(&p.id).await;
-        host.board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
+        host.full_board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
             .await
             .map_err(unavailable)
     }
@@ -209,13 +208,13 @@ impl Command for Sql {
     const NAME: &'static str = "ask.sql";
     const ACCESS: Access = Access::Read;
     type Input = SqlInput;
-    type Output = Vec<Map<String, Value>>;
+    type Output = openlens_query::QueryResult;
 
     async fn run<H: Host>(
         host: &H,
         _: &Caller,
         input: SqlInput,
-    ) -> Result<Vec<Map<String, Value>>, Error> {
+    ) -> Result<openlens_query::QueryResult, Error> {
         let q = input.query;
         if q.len() > MAX_SQL {
             return Err(Error::Invalid("a query is required".into()));
@@ -234,7 +233,7 @@ impl Command for Sql {
             let key = pseudonym_key(host, &input.project);
             Box::pin(cold.sql_aggregate(&input.project, &src, key.as_bytes(), &q)).await
         };
-        run.map(|r| r.rows).map_err(unavailable)
+        run.map_err(unavailable)
     }
 }
 
@@ -272,7 +271,7 @@ pub fn sql_allowed(query: &str, person_level: bool) -> Result<(), String> {
 }
 
 /// Did an admin allow person-level detail for the project?
-fn person_level<H: Host>(host: &H, project: &str) -> bool {
+pub fn person_level<H: Host>(host: &H, project: &str) -> bool {
     host.meta()
         .project_setting(project, "ai_person_level")
         .ok()

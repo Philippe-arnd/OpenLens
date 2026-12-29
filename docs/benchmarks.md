@@ -31,7 +31,7 @@ What one small server promises for **4 M events in 90 days**, with no setting, m
 | Capture p99 while boards are read | ≤ 50 ms |
 | Capacity | ≥ 20,000 events/s |
 
-Since D-072 the page's "cold" load is a cache hit (about 1 ms): what costs is computing the board, which the `scale` summary reports first (`board_compute_ms`). Measured on 2026-11-26 under 1 GiB ([run 45855092155](https://github.com/Philippe-arnd/OpenLens/actions/runs/45855092155)):
+Since D-072 the page's "cold" load is a cache hit (about 1 ms): what costs is computing the board, which the `scale` summary reports first (`board_compute_ms`). Since D-263 that is what the home page shows; the rest of the board is computed on demand, and the log times it apart (`board parts computed`). Measured on 2026-11-26 under 1 GiB ([run 45855092155](https://github.com/Philippe-arnd/OpenLens/actions/runs/45855092155)):
 
 | Events | Board computed | Role-filtered board | 4 filtered boards, max | Peak RSS |
 | --- | --- | --- | --- | --- |
@@ -39,7 +39,7 @@ Since D-072 the page's "cold" load is a cache hit (about 1 ms): what costs is co
 | 2 M | 1.4–4.2 s | 1.4 s | 3.6 s | 490–510 MB |
 | 4 M | 3.0–7.2 s | 3.0 s | 7.2 s | 650–790 MB |
 
-At 4 M the slowest queries are the success journeys (four 2-s queries a board) and the release adoption scan (a 90-day read of raw events): they are the next work.
+At 4 M the slowest queries were the success journeys (four 2-s queries a board) and the release adoption scan (a 90-day read of raw events). Since 0.19.1 the board leaves the journeys to their own page (D-263) and reads the releases from the daily rollups (D-267).
 
 ## Transfer sizes (#674, 2026-11-28)
 
@@ -185,7 +185,30 @@ Measured on 2026-11-29, `main` at `b8af3ae` (v0.9.0 code), [run 46270121945](htt
 - **Why the second request was no faster:** a failed board is not cached (D-071), so each request computed it again. This run says nothing about the cache.
 - **Read the times with care:** the server was also trying the default board again in the background during part of the run (D-072), and the four role boards ran together. The server used nearly all of the 4 vCPU while it computed.
 
-Making this size work is #748's. Under 1 GiB the persona size was not measured: 4 M events already exceed it (#748).
+Making this size work is #1193's (D-265). Under 1 GiB it was first measured in December 2026, below.
+
+### One small server, 17 M events (#1193, December 2026)
+
+The weekly test's smallest size: a quarter of the persona app, about 7,500 active users a day (18.7 M events written), on **1 vCPU and 1 GB**, with 15 minutes of traffic at the rate of the full app (9 events/s) and a board open. Before and after the work of 0.19.1 (D-261 to D-268, D-275, D-276):
+
+| 17 M events, 90 days, 1 vCPU / 1 GB | Target | Before | 0.19.1 |
+| --- | --- | --- | --- |
+| Events lost | 0 | 0 of 8,100 | 0 of 8,100 |
+| Peak memory | ≤ 900 MB | 777 MB | 470 MB |
+| Default board, opened | ≤ 1 s | failed after 32 s | 0.004 s |
+| Retention page | ≤ 8 s | failed after 109 s | 7.9 s |
+| Releases page | ≤ 8 s | 21.8 s | 1.4 s |
+| Board filtered on a role | ≤ 15 s | 64.0 s | 9.1 s |
+| Default board for a reader in Europe/Paris | ≤ 15 s | failed after 82.6 s | 7.8 s |
+| Board opened during the traffic (180 loads) | ≤ 1 s | 19 loads, all failed | p95 0.04 s, slowest 2.8 s |
+| Age of the live numbers | ≤ 60 s | no board to show | p50 28 s, p95 54 s, oldest 72 s |
+| Capture p99, board open | ≤ 50 ms | 14.7 ms | 4.8 ms |
+| Processor, board open | ≤ 50 % | 99.9 % | 25.5 % |
+| Daily tables on disk | | 146 MB | 157 MB |
+
+*Before* is v0.19.0 with its first fixes (`d0203c9b`, [run 52410378736](https://github.com/Philippe-arnd/OpenLens/actions/runs/52410378736)); *0.19.1* is `bd1b5278`, before its last fixes ([run 52482075253](https://github.com/Philippe-arnd/OpenLens/actions/runs/52482075253)). One run each, and the second runner was about 1.5 times slower (57 s against 37 s to build the same daily tables), so the gain is larger than it reads. On a runner as fast as the first, an earlier commit of 0.19.1 answered the filtered board in 6.9 s ([run 52421603490](https://github.com/Philippe-arnd/OpenLens/actions/runs/52421603490)).
+
+**The full size, 68 M events, is not held yet, or not known to be.** Before this work, with 4 vCPU ([run 52401975450](https://github.com/Philippe-arnd/OpenLens/actions/runs/52401975450)), the default board never completed under 1 GB, and three filtered boards took 64, 74 and 97 s; the data took 4,336 MB. 0.19.1 has not been measured at this size. The weekly test says which size is held.
 
 ## How to run
 
@@ -220,5 +243,24 @@ Measured on 2026-11-24 (perf build, `ubuntu-latest`, 4 vCPU and not pinned, so o
 At this size the 90-day window was 16 times the snapshot cap of the time (4 M rows), so every board query read the Parquet files: this was the slow path, not the snapshot (D-023). The snapshot is gone since D-051, and these numbers predate the rollups; the `scale` job measures them again.
 
 **Every night** (#314): `perf.yml` runs the perf build on demo data, one minute of ingestion and one minute with `--with-board`, and keeps the JSON as an artifact. `scripts/perf/compare.py` checks it two ways. **Targets** are fixed: at least 20,000 events/s, capture p99 under 50 ms while boards are read, no failed request. A failed request fails the run at once; a timing target fails it only when the previous run on `main` missed it too, since one noisy night on a shared runner is not a regression (#896). **Trend** is the change against the average of the last 7 runs on `main`, failed or not, so the average follows the code instead of freezing on the last green nights (#578); a metric more than 20 % worse comments on one issue without failing. The same night runs the `scale` job at 4 M events (realistic profile, 1 GiB cap); its summary leads with the board's real compute time (the page's cold time is a cache hit since D-072) and the peak memory. `scripts/perf/scale_targets.py` compares that run with the footprint targets above and warns on a miss, without failing yet (#748).
+
+**Every week** (#1194): `perf.yml` looks for the largest app one small server holds (#1193): not how many events a second it takes in, but how large an app it serves all day, boards included. Each size (17, 34 and 68 M events over 90 days, `persona` profile) has its own job, with the server alone in a cgroup of **1 vCPU and 1 GB** (`cpu.max` and `memory.max`, as a container limit). `scripts/perf/small_server.py` takes it through a server's day:
+
+1. its start-up work;
+2. the pages people open, once each: the default board, Retention, Releases, a board filtered on a role, then the default board of a reader in Europe/Paris;
+3. 15 minutes of traffic at 9 events/s, the rate of 750,000 events a day, with that last board open and loaded again every 5 s.
+
+A server that dies is started again for the next step, as a container is, and the summary says when it died.
+
+The summary starts with one line, the largest size held: it meets every target of #1193, and so does every smaller size. Then come each size beside its targets, and the bytes on disk per event and per column (`cargo xtask disk-use DATA_DIR`, which reads the Parquet footers and counts apart the copy an upgrade keeps). It warns and never fails on a missed target. Read it over several weeks, never on one run: the runners are shared.
+
+| Number | How it is measured |
+| --- | --- |
+| Events lost | Events sent during the traffic that a query does not find within two minutes |
+| Peak memory | The most resident memory of the server, from its start to the end |
+| Age of the live numbers | Each time the open board is shown, the time since the last flush its numbers include, from the server's log |
+| Processor | The cgroup's `cpu.stat` over the traffic; 100 % is the whole vCPU |
+
+By hand, on any branch: `gh workflow run perf.yml --ref BRANCH -f small_server=68000000` (one size, or several separated by commas), which runs nothing of the nightly. `-f steady_minutes=2` is only for checking the test itself.
 
 **Ingestion while the dashboard is read** (#344): add `--with-board PROJECT` to compute that project's board in a loop on two more connections. Give it a session in `OPENLENS_BENCH_COOKIE` (for example `ol_session=…`, from the `set-cookie` of `curl -i -XPOST $URL/login -d token=$TOKEN`). The JSON gains a `board` entry (pages computed, p50 and max), and the bench warns when the capture p99 goes above 50 ms. Delete the data dir and the `perf` build afterwards: see the disk rule in `docs/development.md`.

@@ -28,6 +28,10 @@ pub struct FeaturePage<'a> {
     /// Its funnel and paths to success, on the Overview tab (#620); `None`
     /// on the other tabs, or when they could not be computed.
     pub paths: Option<&'a openlens_engine::FeaturePaths>,
+    /// How long its tasks take, on the Overview tab (#1198); `None` on the
+    /// other tabs, or when it could not be read. Read, it can still be
+    /// none: no task to time.
+    pub task_time: Option<Option<&'a openlens_engine::TaskTime>>,
     /// What its users said, last 30 days (#718): counts for everyone, the
     /// texts for admins; `None` on the other tabs or when unreadable.
     pub feedback: Option<&'a openlens_engine::feedback::FeedbackReport>,
@@ -250,6 +254,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                         @if !v.ctx.area_peers.is_empty() { p.small { "Same area: " @for (i, k) in v.ctx.area_peers.iter().enumerate() { @if i > 0 { ", " } a href={ "/p/" (v.p.id) "/features/" (url_enc(k)) } { (k) } } } }
                     }
                 }
+                (funnel(f, v.paths, v.task_time))
                 (paths(f, v.paths))
                 @if let Some(x) = v.feedback.filter(|x| x.total + x.not_great + x.recorded > 0) { (feedback(v.p.id, &v.filters.tz, x)) }
                 @if let Some(x) = v.searches { (crate::searches::section(x, false, &v.filters.tz)) }
@@ -309,20 +314,20 @@ fn feedback(pid: &str, tz: &str, x: &openlens_engine::feedback::FeedbackReport) 
     }
 }
 
-/// Its funnel and the paths to its success (#620, on the board until
-/// then), or why there is none.
-fn paths(f: &openlens_featuremap::Feature, x: Option<&openlens_engine::FeaturePaths>) -> Markup {
-    let Some(x) = x else {
-        return html! {
-            section.card.wide { p.muted { "The funnel and the paths to success are not available right now. Reload the page in a moment." } }
-        };
-    };
+/// Its funnel (#620) and how long its tasks take (#1198), both on the
+/// board until then, or why there is none.
+fn funnel(
+    f: &openlens_featuremap::Feature,
+    x: Option<&openlens_engine::FeaturePaths>,
+    time: Option<Option<&openlens_engine::TaskTime>>,
+) -> Markup {
     html! {
         section.card.wide aria-labelledby="fun-h" {
             h2 id="fun-h" { (icon("funnel")) "Funnel" }
-            @match &x.funnel {
-                None => p.muted { "No funnel: it needs 2 to 8 steps, declared under " code { "steps:" } " in the feature map (the success event ends them)." },
-                Some(fun) => {
+            @match x.map(|x| &x.funnel) {
+                None => p.muted { "The funnel is not available right now. Reload the page in a moment." },
+                Some(None) => p.muted { "No funnel: it needs 2 to 8 steps, declared under " code { "steps:" } " in the feature map (the success event ends them)." },
+                Some(Some(fun)) => {
                     div.scroll {
                         table.pulse {
                             thead { tr { th scope="col" { "Step" } th scope="col" { "Reached" } (th_num("Users")) (th_num("Time from the step before")) } }
@@ -339,14 +344,35 @@ fn paths(f: &openlens_featuremap::Feature, x: Option<&openlens_engine::FeaturePa
                     p.muted.small { "Its declared steps, in order, within a day of the first, last 30 days. The time is the median from the step before." }
                 }
             }
+            @match time {
+                None => p.muted { "The task time is not available right now. Reload the page in a moment." },
+                Some(Some(t)) => {
+                    p { "Task time: median " strong { (duration(t.median_secs)) } ", 90% within " strong { (duration(t.p90_secs)) } "." }
+                    p.muted.small { (compact(t.tasks)) " completed task" @if t.tasks != 1 { "s" } ", from its first use to its success event, last 30 days." }
+                },
+                Some(None) => {
+                    @if f.success.is_some() {
+                        p.muted.small { "No task time: no task was completed in the last 30 days, or its success event fires with its first use." }
+                    }
+                },
+            }
         }
+    }
+}
+
+/// The paths to its success (#620, on the board until then), or why there
+/// is none.
+fn paths(f: &openlens_featuremap::Feature, x: Option<&openlens_engine::FeaturePaths>) -> Markup {
+    html! {
         section.card.wide aria-labelledby="paths-h" {
             h2 id="paths-h" { (icon("task")) "Paths to its success" }
             @if f.success.is_none() {
                 p.muted { "No success event declared, so no path leads to one." }
-            } @else {
+            } @else if let Some(x) = x {
                 p.muted.small { "The last features users started in the day before reaching it for the first time, last 30 days." }
                 (crate::audience::journey_list(&x.journeys, &|k: &str| k.to_owned()))
+            } @else {
+                p.muted { "The paths are not available right now. Reload the page in a moment." }
             }
         }
     }
@@ -362,6 +388,30 @@ fn capital(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A feature with one step and a success event.
+    fn export() -> openlens_featuremap::Feature {
+        openlens_featuremap::Feature {
+            key: "export".into(),
+            name: "Export".into(),
+            purpose: None,
+            owner: None,
+            serves: vec![],
+            cadence: None,
+            stage: None,
+            says: vec![],
+            targets: Default::default(),
+            entry: openlens_featuremap::Entry::default(),
+            steps: vec!["export_open".into()],
+            success: Some("export_done".into()),
+            area: None,
+            requires: vec![],
+            renamed_from: vec![],
+            events: vec![],
+            server: vec![],
+            paths: vec![],
+        }
+    }
 
     #[test]
     fn the_replays_tab_prints_the_last_use_in_the_project_zone() {
@@ -414,6 +464,7 @@ mod tests {
             prev: None,
             next: None,
             paths: None,
+            task_time: None,
             feedback: None,
             health: None,
             searches: None,
@@ -432,26 +483,7 @@ mod tests {
             name: "P",
             key: "k",
         };
-        let mut feature = openlens_featuremap::Feature {
-            key: "export".into(),
-            name: "Export".into(),
-            purpose: None,
-            owner: None,
-            serves: vec![],
-            cadence: None,
-            stage: None,
-            says: vec![],
-            targets: Default::default(),
-            entry: openlens_featuremap::Entry::default(),
-            steps: vec!["export_open".into()],
-            success: Some("export_done".into()),
-            area: None,
-            requires: vec![],
-            renamed_from: vec![],
-            events: vec![],
-            server: vec![],
-            paths: vec![],
-        };
+        let mut feature = export();
         let step = |event: &str, users, conversion| openlens_engine::FunnelStep {
             event: event.into(),
             users,
@@ -485,6 +517,7 @@ mod tests {
                 prev: None,
                 next: None,
                 paths,
+                task_time: Some(None),
                 feedback: None,
                 health: None,
                 searches: None,
@@ -528,6 +561,67 @@ mod tests {
         assert!(html.contains("“my exports”"), "{html}");
         feature.stage = Some("live".into());
         assert!(!render(&feature, "errors", None).contains("<dt>Stage</dt>"));
+    }
+
+    /// #1198: how long its tasks take is beside its funnel, and each of the
+    /// two shows without the other.
+    #[test]
+    fn the_overview_says_how_long_its_tasks_take() {
+        let p = ProjectInfo {
+            id: "p1",
+            name: "P",
+            key: "k",
+        };
+        let feature = export();
+        let ctx = openlens_engine::FeatureContext::default();
+        let filters = Filters::default();
+        let bare = openlens_engine::FeaturePaths::default();
+        let time = openlens_engine::TaskTime {
+            feature: "export".into(),
+            median_secs: 42.0,
+            p90_secs: 200.0,
+            tasks: 12,
+        };
+        let card = |paths, task_time| {
+            let html = feature_page(&FeaturePage {
+                p: &p,
+                feature: &feature,
+                ctx: &ctx,
+                tab: "overview",
+                filters: &filters,
+                replays: &[],
+                versions: &[],
+                prev: None,
+                next: None,
+                paths,
+                task_time,
+                feedback: None,
+                health: None,
+                searches: None,
+            })
+            .into_string();
+            let card = &html[html.find(r#"id="fun-h""#).unwrap()..];
+            card[..card.find("</section>").unwrap()].to_owned()
+        };
+        let timed = card(Some(&bare), Some(Some(&time)));
+        assert!(
+            timed.contains(&duration(time.median_secs))
+                && timed.contains(&duration(time.p90_secs))
+                && timed.contains("12 completed tasks"),
+            "{timed}"
+        );
+        // Nothing to time is said, and is not the same as not read.
+        let none = card(Some(&bare), Some(None));
+        assert!(none.contains("No task time"), "{none}");
+        assert!(!none.contains("not available"), "{none}");
+        let unread = card(Some(&bare), None);
+        assert!(unread.contains("No funnel"), "{unread}");
+        assert!(unread.contains("not available right now"), "{unread}");
+        assert!(!unread.contains("No task time"), "{unread}");
+        // Without the funnel, the task time still shows.
+        let alone = card(None, Some(Some(&time)));
+        assert!(alone.contains("funnel is not available"), "{alone}");
+        assert!(alone.contains(&duration(time.median_secs)), "{alone}");
     }
 
     #[test]
@@ -612,6 +706,7 @@ mod tests {
                 prev: None,
                 next: None,
                 paths: None,
+                task_time: None,
                 feedback: None,
                 health,
                 searches: None,

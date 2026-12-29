@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 
 fn s(v: &[(&str, f64)]) -> Vec<(String, f64)> {
     v.iter().map(|(d, x)| ((*d).to_owned(), *x)).collect()
@@ -234,7 +235,7 @@ async fn weekly_users_are_right_past_the_row_limit() {
 }
 
 /// The keys of the largest map do not fit in a query: the series are read
-/// all the same (#1184).
+/// all the same (#1184), and of the map's features only.
 #[tokio::test]
 async fn the_largest_map_has_its_weekly_series() {
     use crate::whole::tests::{engine, event};
@@ -247,12 +248,15 @@ async fn the_largest_map_has_its_weekly_series() {
         ));
     }
     let map = openlens_featuremap::parse(&yaml).map.unwrap();
-    let (_dir, q) = engine(&[event("u1", "s1", "done-7")], 100);
+    let mut other = event("u1", "s1", "opened");
+    other.feature = Some("not-of-the-map".into());
+    let (_dir, q) = engine(&[event("u1", "s1", "done-7"), other], 100);
     let w = weekly(&q, "p", Some(&map), &Filters::default())
         .await
         .unwrap();
     assert!((w.adoption_now[&key(7)] - 1.0).abs() < 1e-9);
     assert!((w.success[&key(7)][0].1 - 1.0).abs() < 1e-9);
+    assert_eq!(w.success.keys().collect::<Vec<_>>(), [&key(7)]);
 }
 
 /// A week under way is averaged over its days so far, and the weeks with
@@ -300,6 +304,12 @@ fn revenue_in_several_currencies_is_refused_unless_the_rates_convert_it() {
     ];
     let mixed = fold_revenue(&rows, None, today);
     assert!(mixed.now.is_none() && mixed.refused.is_some(), "{mixed:?}");
+    // A free order in another currency mixes nothing.
+    let mut free = rows.clone();
+    free[1].2 = 0.0;
+    let one = fold_revenue(&free, None, today);
+    assert_eq!((one.refused, one.now), (None, Some(100.0)));
+    assert_eq!(one.currency.as_deref(), Some("EUR"));
     let rates = RevenueSettings {
         currency: "EUR".into(),
         rates: [("USD".to_owned(), 0.9)].into_iter().collect(),

@@ -3,9 +3,11 @@
 # Binaries live in /opt/openlens/<tag>/, and /opt/openlens/current points to
 # the one in use (openlens-update moves it). Data: /var/lib/openlens.
 # Optional settings and secrets (docs/deploy/README.md#optional-settings-d-016)
-# go in /etc/openlens/openlens.env, readable by root only. Keep OPENLENS_ADDR
-# and OPENLENS_DATA_DIR here (or in a drop-in): openlens-update reads them
-# from the unit to find the health check and the upgrade backup.
+# go in /etc/openlens/openlens.env, readable by root only. Another
+# OPENLENS_ADDR or OPENLENS_DATA_DIR goes in a drop-in (`systemctl edit
+# openlens`), not here nor in the env file: openlens-update reads them from
+# the unit to find the health check and the upgrade backup, and install.sh
+# updates this file.
 
 [Unit]
 Description=OpenLens product analytics
@@ -22,6 +24,9 @@ StateDirectory=openlens
 StateDirectoryMode=0750
 Environment=OPENLENS_DATA_DIR=/var/lib/openlens
 Environment=OPENLENS_ADDR=127.0.0.1:8686
+# A query too big for its memory continues in files here. /tmp is often a
+# tmpfs, whose files count in MemoryMax.
+Environment=TMPDIR=/var/tmp
 EnvironmentFile=-/etc/openlens/openlens.env
 ExecStart=/opt/openlens/current/openlens
 Restart=on-failure

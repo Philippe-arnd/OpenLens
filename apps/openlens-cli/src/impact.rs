@@ -100,6 +100,15 @@ fn body(files: &[String], env: Option<&str>) -> (Body, usize) {
     )
 }
 
+/// Say in `v` how many changed files it leaves out, when it does.
+fn left_out(v: &mut Value, left: usize) {
+    if left > 0
+        && let Some(o) = v.as_object_mut()
+    {
+        o.insert("files_left_out".into(), json!(left));
+    }
+}
+
 fn record(
     c: &Client,
     project: &str,
@@ -112,8 +121,12 @@ fn record(
         query_value(project),
         query_value(commit)
     );
-    let (status, v) = c.call("PUT", &path, Some(body(files, env).0))?;
+    let (sent, left) = body(files, env);
+    let (status, mut v) = c.call("PUT", &path, Some(sent))?;
     if status == 200 {
+        if let Some(armed) = v.get_mut("armed") {
+            left_out(armed, left);
+        }
         Ok(v)
     } else {
         Err(format!(
@@ -145,15 +158,20 @@ pub(crate) fn run(c: &Client, a: &ImpactArgs) -> Result<bool, String> {
             api_error(status, &v)
         ));
     }
+    let cut = format!("Only the first {MAX_FILES} changed files were read, {left} were left out.");
     if left > 0 {
-        eprintln!("only the first {MAX_FILES} changed files were read, {left} were left out");
+        eprintln!("{cut}");
     }
+    left_out(&mut v, left);
     if a.record {
         let kept = record(c, &a.project, &head, a.env.as_deref(), &files)?;
         v["recorded"] = kept;
     }
     if a.markdown {
         println!("{}", v["markdown"].as_str().unwrap_or_default());
+        if left > 0 {
+            println!("\n{cut}");
+        }
     } else {
         out(&v);
     }
@@ -200,6 +218,19 @@ mod tests {
             ["src/a.rs", "with space\nand line.ts"]
         );
         assert!(names(b"").is_empty());
+    }
+
+    /// A release of more files than the server reads: its impact says that
+    /// it is from a part of them.
+    #[test]
+    fn a_recorded_impact_says_how_many_files_it_leaves_out() {
+        let files: Vec<String> = (0..=MAX_FILES).map(|n| format!("f{n}.rs")).collect();
+        let armed = || Some((200, json!({ "armed": { "commit": "abc" } }).to_string()));
+        let (c, _) = crate::http_tests::scripted(vec![armed(), armed()]);
+        let v = record(&c, "p", "abc", None, &files).unwrap();
+        assert_eq!(v["armed"], json!({ "commit": "abc", "files_left_out": 1 }));
+        let v = record(&c, "p", "abc", None, &files[1..]).unwrap();
+        assert_eq!(v["armed"], json!({ "commit": "abc" }));
     }
 
     /// A real repository: main moved on after the branch, and the branch

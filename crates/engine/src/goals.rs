@@ -9,15 +9,16 @@
 //! retention and a feature's adoption, each offered only when its data
 //! exists.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::{Datelike, NaiveDate};
 use openlens_featuremap::{FeatureMap, RevenueSettings};
 use openlens_query::QueryEngine;
 use serde::{Deserialize, Serialize};
 
-use crate::whole::{self, ASK, MAX_KEYS};
-use crate::{Board, Filters, Result, float, int, source, text};
+use crate::keylist::among;
+use crate::whole::{self, ASK};
+use crate::{Board, Filters, FullBoard, Result, float, int, source, text};
 
 mod users;
 pub use users::{AdoptionSeries, WeekUsers, fold_adoption, fold_users};
@@ -82,7 +83,7 @@ pub fn business_kpis(map: Option<&FeatureMap>) -> Vec<String> {
 /// Why a business KPI (#714) cannot be a goal of this project now, in
 /// words; none when it can (its data exists) or for another KPI.
 #[must_use]
-pub fn why_not(kpi: &str, map: Option<&FeatureMap>, b: &Board, w: &Weekly) -> Option<String> {
+pub fn why_not(kpi: &str, map: Option<&FeatureMap>, b: &FullBoard, w: &Weekly) -> Option<String> {
     let has = || kpi_values_with(b, w, kpi).0.is_some();
     match kpi {
         "revenue" => {
@@ -155,8 +156,9 @@ fn signup_rate(b: &Board) -> Option<f64> {
 /// Week-1 retention per weekly cohort (#714), the board's retention
 /// cohorts (docs/kpis.md): (cohort week, share active the week after),
 /// only for cohorts whose week 1 is over, oldest first.
-fn retention_series(b: &Board) -> Vec<(String, f64)> {
+fn retention_series(b: &FullBoard) -> Vec<(String, f64)> {
     let mut v: Vec<(String, f64)> = b
+        .detail
         .retention
         .iter()
         .filter(|r| r.users > 0 && r.weeks.len() > 1)
@@ -280,9 +282,10 @@ pub struct Move {
 
 /// Releases since the goal was set, ranked by how much they moved its KPI.
 #[must_use]
-pub fn movers(b: &Board, goal: &Goal) -> Vec<Move> {
+pub fn movers(b: &FullBoard, goal: &Goal) -> Vec<Move> {
     let (_, series) = kpi_values(b, &goal.kpi);
     let names: HashMap<String, String> = b
+        .detail
         .releases
         .iter()
         .map(|r| {
@@ -368,7 +371,9 @@ pub fn fold_revenue(
     today: NaiveDate,
 ) -> RevenueWeeks {
     let mut per_day: BTreeMap<NaiveDate, f64> = BTreeMap::new();
-    let mut currencies: BTreeSet<String> = BTreeSet::new();
+    // Each currency, and whether it brought anything: a free order in
+    // another one does not mix two.
+    let mut currencies: BTreeMap<String, bool> = BTreeMap::new();
     for (d, cur, amt) in rows {
         if !amt.is_finite() {
             continue;
@@ -377,21 +382,30 @@ pub fn fold_revenue(
             continue;
         };
         let (c, v) = crate::revenue::shown(settings, cur.clone(), *amt);
-        currencies.insert(c);
+        *currencies.entry(c).or_default() |= v.abs() > f64::EPSILON;
         *per_day.entry(day).or_default() += v;
     }
     let mut out = RevenueWeeks::default();
     let Some(first) = per_day.keys().next().copied() else {
         return out;
     };
-    if currencies.len() > 1 {
+    let paid: Vec<&str> = currencies
+        .iter()
+        .filter(|(_, paid)| **paid)
+        .map(|(c, _)| c.as_str())
+        .collect();
+    if paid.len() > 1 {
         out.refused = Some(format!(
             "amounts come in several currencies ({}) and the feature map's `revenue:` rates do not convert them into one",
-            currencies.into_iter().collect::<Vec<_>>().join(", ")
+            paid.join(", ")
         ));
         return out;
     }
-    out.currency = currencies.into_iter().next();
+    out.currency = paid
+        .first()
+        .copied()
+        .or_else(|| currencies.keys().next().map(String::as_str))
+        .map(str::to_owned);
     let trailing = |end: NaiveDate| -> f64 {
         per_day
             .range(end - chrono::Duration::days(29)..=end)
@@ -440,11 +454,7 @@ pub async fn weekly(
     let features: Vec<String> = map
         .map(|m| m.features.iter().map(|x| x.key.clone()).collect())
         .unwrap_or_default();
-    let keys = features
-        .iter()
-        .map(|k| crate::lit(k))
-        .collect::<Result<Vec<_>>>()?
-        .join(", ");
+    let known = among("feature", features.iter().map(String::as_str))?;
     let successes: Vec<String> = map
         .map(|m| {
             m.features
@@ -453,23 +463,13 @@ pub async fn weekly(
                 .collect()
         })
         .unwrap_or_default();
-    let succ_list = successes
-        .iter()
-        .map(|s| crate::lit(s))
-        .collect::<Result<Vec<_>>>()?
-        .join(", ");
-    // On a map too large for its keys to fit in a query, any name is read.
-    let known = if keys.len() + succ_list.len() > MAX_KEYS {
-        "feature IS NOT NULL".to_owned()
-    } else {
-        format!("feature IN ({keys})")
-    };
+    let succeeds = among("event", successes.iter().map(String::as_str))?;
     let success = (!successes.is_empty()).then(|| {
         format!(
             "SELECT wk, feature, count(*) AS users, sum(s) AS ok FROM \
              (SELECT {wk} AS wk, feature, distinct_id, \
-              max(CASE WHEN event IN ({succ_list}) THEN 1 ELSE 0 END) AS s \
-              FROM {src} WHERE {w} AND {known} GROUP BY 1, 2, 3) u \
+              max(CASE WHEN {succeeds} THEN 1 ELSE 0 END) AS s \
+              FROM {src} WHERE {w} AND {known} AND {user} GROUP BY 1, 2, 3) u \
              GROUP BY wk, feature ORDER BY wk DESC LIMIT {ASK}"
         )
     });
@@ -483,7 +483,7 @@ pub async fn weekly(
         .then(|| -> Result<String> {
             Ok(format!(
                 "SELECT {day} AS d, {cur} AS cur, sum({amount}) AS amt FROM {src} \
-                 WHERE {w142} AND event IN ({succ_list}) AND {amount} IS NOT NULL GROUP BY 1, 2 LIMIT {ASK}",
+                 WHERE {w142} AND {succeeds} AND {amount} IS NOT NULL GROUP BY 1, 2 LIMIT {ASK}",
                 cur = crate::revenue::CURRENCY,
                 amount = crate::revenue::AMOUNT,
                 w142 = f.clause(142)?,
@@ -610,7 +610,7 @@ pub async fn weekly(
 
 /// [`kpi_values`], with weekly series where releases give none.
 #[must_use]
-pub fn kpi_values_with(b: &Board, w: &Weekly, kpi: &str) -> (Option<f64>, Vec<(String, f64)>) {
+pub fn kpi_values_with(b: &FullBoard, w: &Weekly, kpi: &str) -> (Option<f64>, Vec<(String, f64)>) {
     if let Some(v) = crate::not_great::values(&w.not_great, kpi) {
         return v;
     }
@@ -758,8 +758,8 @@ pub fn kpi_info(kpi: &str) -> (String, bool, bool) {
 /// The KPI's value now, and per release (oldest first) as (first seen
 /// day, value), from the board.
 #[must_use]
-pub fn kpi_values(b: &Board, kpi: &str) -> (Option<f64>, Vec<(String, f64)>) {
-    let mut rel: Vec<&crate::ReleaseRow> = b.releases.iter().collect();
+pub fn kpi_values(b: &FullBoard, kpi: &str) -> (Option<f64>, Vec<(String, f64)>) {
+    let mut rel: Vec<&crate::ReleaseRow> = b.detail.releases.iter().collect();
     rel.reverse();
     let series = |f: &dyn Fn(&crate::ReleaseRow) -> f64| -> Vec<(String, f64)> {
         rel.iter()
@@ -777,7 +777,7 @@ pub fn kpi_values(b: &Board, kpi: &str) -> (Option<f64>, Vec<(String, f64)>) {
         "bounce_rate" => (Some(b.sessions.bounce_rate), series(&|r| r.bounce_rate)),
         "avg_secs" => (Some(b.sessions.avg_secs), series(&|r| r.avg_secs)),
         "tasks_per_session" => (
-            b.releases.first().map(|r| r.tasks_per_session),
+            b.detail.releases.first().map(|r| r.tasks_per_session),
             series(&|r| r.tasks_per_session),
         ),
         // Task completion (D-165) only: a map without success events has

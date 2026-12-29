@@ -431,7 +431,8 @@ struct LinkRequest {
 
 /// `POST /api/login-links`: a one-time link. Without a body it logs in as the
 /// owner; with `{email, role?, projects?}` it invites that user (a viewer
-/// of every project unless told otherwise) and logs in as them (D-016).
+/// of every project unless told otherwise) and logs in as them (D-016). A
+/// role or a project list without an email is refused.
 /// For a user who already exists, a role or project list left out keeps
 /// the stored one: a new link never changes anyone's access by default.
 async fn login_link(
@@ -455,6 +456,12 @@ async fn login_link(
             }
         }
     };
+    if req.email.is_none() && (req.role.is_some() || req.projects.is_some()) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "role and projects are for the user with this email: give it, or send no body for the owner's link",
+        );
+    }
     let meta = state.meta.clone();
     let host = crate::public_url(&headers);
     let res = tokio::task::spawn_blocking(move || {
@@ -536,9 +543,15 @@ async fn delete_user(
         return r;
     }
     let meta = state.meta.clone();
-    let who = id.clone();
-    match tokio::task::spawn_blocking(move || meta.delete_user(&id)).await {
-        Ok(Ok(true)) => {
+    // The log names people by their email: an id says nothing once they
+    // are gone.
+    let res = tokio::task::spawn_blocking(move || {
+        let who = meta.user(&id)?.map_or_else(|| id.clone(), |u| u.email);
+        Ok::<_, openlens_meta::MetaError>(meta.delete_user(&id)?.then_some(who))
+    })
+    .await;
+    match res {
+        Ok(Ok(Some(who))) => {
             crate::privacy::audit(
                 &state,
                 &headers,
@@ -548,7 +561,7 @@ async fn delete_user(
             );
             Json(json!({ "deleted": true })).into_response()
         }
-        Ok(Ok(false)) => err(StatusCode::NOT_FOUND, "no such user"),
+        Ok(Ok(None)) => err(StatusCode::NOT_FOUND, "no such user"),
         Ok(Err(openlens_meta::MetaError::Invalid(why))) => err(StatusCode::CONFLICT, why),
         _ => err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -571,7 +584,8 @@ struct UserPatch {
 }
 
 /// `PATCH /api/users/{id}` with any of `{name, email, role, projects,
-/// all_projects, disabled, timezone}`. 409 when it would leave no admin.
+/// all_projects, disabled, timezone}`, all or nothing. 409 when it would
+/// leave no admin.
 async fn update_user(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -597,20 +611,18 @@ async fn update_user(
             b.projects.clone().or(u.projects.clone())
         };
         let name = b.name.clone().or(u.name.clone());
-        meta.update_user(
+        // All or nothing: a refused part stores no other.
+        meta.change_user(
             &id,
-            name.as_deref(),
-            b.email.as_deref().unwrap_or(&u.email),
-            b.role.as_deref().unwrap_or(&u.role),
-            projects.as_deref(),
-        )?;
-        if let Some(d) = b.disabled {
-            meta.set_user_disabled(&id, d)?;
-        }
-        if let Some(tz) = &b.timezone {
-            meta.set_user_timezone(&id, Some(tz.as_str()).filter(|t| !t.is_empty()))?;
-        }
-        meta.user(&id)
+            &openlens_meta::UserChange {
+                name: name.as_deref(),
+                email: b.email.as_deref().unwrap_or(&u.email),
+                role: b.role.as_deref().unwrap_or(&u.role),
+                projects: projects.as_deref(),
+                disabled: b.disabled,
+                timezone: b.timezone.as_deref(),
+            },
+        )
     })
     .await;
     match res {
@@ -840,6 +852,7 @@ async fn put_sourcemap(
         Err(r) => return *r,
     };
     let root = state.data_dir.clone();
+    let release = crate::map_release(&release);
     let res = tokio::task::spawn_blocking(move || {
         openlens_errors::store(&root, &p.id, &release, &bundle, &body)
     })

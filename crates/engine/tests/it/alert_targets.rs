@@ -117,6 +117,40 @@ async fn a_missed_target_is_named_with_its_value_and_its_sample() {
     );
 }
 
+/// Every order has its own address: the ten together are the page judged,
+/// not one measurement of one order.
+#[tokio::test]
+async fn a_page_with_an_id_in_its_address_is_judged_on_all_its_visits() {
+    let map = parse(
+        "features:\n  - key: orders\n    name: Orders\n    entry: { routes: ['/orders/:id'] }\n    \
+         targets: { error_free_sessions: 0.95, lcp_p75_ms: 2500 }\n",
+    )
+    .map
+    .unwrap();
+    let (h, p) = TestHost::new();
+    let now = Utc::now();
+    let mut evs = sessions(now - Duration::days(1), true);
+    for e in &mut evs {
+        if e.path.as_deref() == Some("/checkout") {
+            let order = e.distinct_id.replace('u', "/orders/");
+            e.path = Some(order);
+        }
+    }
+    store(&h, &evs);
+    let got = below(h.query(), &p.id, &map, now).await;
+    let said: Vec<_> = got
+        .iter()
+        .map(|b| (b.measure, b.sample, b.page.as_deref()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("error_free_sessions", 10, None),
+            ("lcp_p75_ms", 10, Some("/orders/:id"))
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_target_is_a_draft_then_a_rule_that_opens_once_and_closes_on_recovery() {
     let (h, p) = TestHost::new();

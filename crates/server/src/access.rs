@@ -32,17 +32,22 @@ fn page(status: StatusCode, title: &str, text: &str) -> Response {
     crate::web::html_page(status, openlens_ui::message(title, text))
 }
 
-/// The signed-in viewer, or the owner for the bearer token.
-fn who(parts: &Parts, state: &AppState) -> Option<Viewer> {
-    auth::viewer(state, &parts.headers).or_else(|| {
-        auth::has_bearer(state, &parts.headers).then(|| Viewer {
+/// The signed-in viewer, or the owner for the bearer token; else the
+/// answer: the login page, or 429 after too many wrong tokens.
+fn who(parts: &Parts, state: &AppState) -> Result<Viewer, Box<Response>> {
+    if let Some(v) = auth::viewer(state, &parts.headers) {
+        return Ok(v);
+    }
+    if crate::scopes::page_bearer(state, &parts.extensions, &parts.headers)? {
+        return Ok(Viewer {
             admin: true,
             maintainer: false,
             projects: None,
             id: auth::OWNER.to_owned(),
             tz: None,
-        })
-    })
+        });
+    }
+    Err(Box::new(crate::web::to_login()))
 }
 
 /// An admin or an App maintainer who may see the route's `{project}` (or
@@ -53,9 +58,7 @@ impl FromRequestParts<AppState> for ProjectWire {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
-        let Some(v) = who(parts, state) else {
-            return Err(crate::web::to_login());
-        };
+        let v = who(parts, state).map_err(|r| *r)?;
         let Path(params) = Path::<HashMap<String, String>>::from_request_parts(parts, state)
             .await
             .map_err(IntoResponse::into_response)?;
@@ -85,9 +88,7 @@ impl FromRequestParts<AppState> for ProjectWrite {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
-        let Some(v) = who(parts, state) else {
-            return Err(crate::web::to_login());
-        };
+        let v = who(parts, state).map_err(|r| *r)?;
         let Path(params) = Path::<HashMap<String, String>>::from_request_parts(parts, state)
             .await
             .map_err(IntoResponse::into_response)?;
@@ -118,8 +119,8 @@ impl FromRequestParts<AppState> for Admin {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
         match who(parts, state) {
-            None => Err(crate::web::to_login()),
-            Some(v) if !v.admin => Err(page(
+            Err(r) => Err(*r),
+            Ok(v) if !v.admin => Err(page(
                 StatusCode::FORBIDDEN,
                 "Admins only",
                 "This page is for admins. Ask one.",
@@ -127,12 +128,12 @@ impl FromRequestParts<AppState> for Admin {
             // Install-wide pages (team, tokens, storage, AI) are for admins
             // of every project: one limited to some projects could else
             // widen their own reach (review of v0.3.0).
-            Some(v) if v.projects.is_some() => Err(page(
+            Ok(v) if v.projects.is_some() => Err(page(
                 StatusCode::FORBIDDEN,
                 "Admins of every project only",
                 "This page changes the whole install. Ask an admin of every project.",
             )),
-            Some(_) => Ok(Self),
+            Ok(_) => Ok(Self),
         }
     }
 }

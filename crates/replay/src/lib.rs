@@ -17,17 +17,24 @@
 //! it for active time and the session digest (#961), never its text. Ids are restricted to a safe alphabet, so they can be
 //! used as path components, and every size is bounded.
 
+use std::collections::HashSet;
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
+use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 
 /// Highest chunk number in one session (a chunk every ~10 s for ~1 day).
 pub const MAX_SEQ: u32 = 10_000;
 /// Largest stored size for one session, compressed, in bytes.
 pub const MAX_SESSION_BYTES: u64 = 32 * 1024 * 1024;
+/// Most JSON text read of one recording, in bytes: eight times what is
+/// stored of it. Chunks of repeated text take almost no room on disk, so
+/// the stored size alone bounds nothing. A real recording stays far below.
+pub const MAX_TEXT_BYTES: u64 = 256 * 1024 * 1024;
 /// Most recordings returned by [`list`].
 pub const LIST_LIMIT: usize = 200;
 const ZSTD_LEVEL: i32 = 6;
@@ -47,6 +54,11 @@ pub enum Error {
     /// The session reached [`MAX_SESSION_BYTES`].
     #[error("recording is too large")]
     TooLarge,
+    /// An erasure met a recording whose owner cannot be read.
+    #[error(
+        "recording {0} does not say whose it is (its info.json cannot be read): delete its folder, then try again"
+    )]
+    UnknownOwner(String),
     /// Disk or encoding failure.
     #[error("replay storage: {0}")]
     Io(#[from] std::io::Error),
@@ -75,27 +87,88 @@ pub struct Info {
 /// (#404; the SDK pauses the recorder after the same delay).
 pub const IDLE_MS: i64 = 2 * 60 * 1000;
 
-/// Seconds of active use in rrweb events: the time between consecutive
-/// user inputs (mouse, clicks, scroll, typing, touch), counting no gap
-/// longer than [`IDLE_MS`]. DOM changes the page makes on its own (a
-/// clock, polling) are not input.
-pub fn active_secs(chunks: &[Vec<serde_json::Value>]) -> u64 {
-    let mut times: Vec<i64> = chunks
-        .iter()
-        .flatten()
-        .filter(|e| {
-            let source = e["data"]["source"].as_i64();
-            // 2 = full snapshot (page load), 3 = incremental with an input source.
-            e["type"] == 2 || (e["type"] == 3 && matches!(source, Some(1 | 2 | 3 | 5 | 6)))
-        })
-        .filter_map(|e| e["timestamp"].as_i64())
-        .collect();
+/// What active time reads of an rrweb event.
+#[derive(Deserialize)]
+struct Head {
+    #[serde(rename = "type")]
+    kind: Option<i64>,
+    timestamp: Option<i64>,
+    data: Option<Source>,
+}
+
+#[derive(Deserialize)]
+struct Source {
+    source: Option<i64>,
+}
+
+impl Head {
+    /// When it happened, if it is a user input (mouse, clicks, scroll,
+    /// typing, touch) or a page load. DOM changes the page makes on its own
+    /// (a clock, polling) are not input.
+    fn input_time(&self) -> Option<i64> {
+        let source = self.data.as_ref().and_then(|d| d.source);
+        // 2 = full snapshot (page load), 3 = incremental with an input source.
+        let input = match self.kind {
+            Some(2) => true,
+            Some(3) => matches!(source, Some(1 | 2 | 3 | 5 | 6)),
+            _ => false,
+        };
+        self.timestamp.filter(|_| input)
+    }
+}
+
+/// Call `event` with the JSON of each event of `events`, a JSON array (a
+/// chunk, or a recording as [`load`] gives it), one at a time: an array of
+/// millions of tiny values takes no memory. `false` when it is not a JSON
+/// array, or not a whole one: `event` may have been called before that.
+pub fn each_event(events: &[u8], event: impl FnMut(&str)) -> bool {
+    struct Each<F>(F);
+    impl<'de, F: FnMut(&str)> Visitor<'de> for Each<F> {
+        type Value = ();
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an array of recorder events")
+        }
+
+        fn visit_seq<A>(mut self, mut seq: A) -> std::result::Result<(), A::Error>
+        where
+            A: SeqAccess<'de>,
+        {
+            while let Some(raw) = seq.next_element::<&'de RawValue>()? {
+                (self.0)(raw.get());
+            }
+            Ok(())
+        }
+    }
+    let mut de = serde_json::Deserializer::from_slice(events);
+    serde::Deserializer::deserialize_seq(&mut de, Each(event)).is_ok() && de.end().is_ok()
+}
+
+/// Add the times of the user inputs of one chunk to `times`. A chunk that
+/// cannot be read has none.
+fn input_times(chunk: &[u8], times: &mut Vec<i64>) {
+    let before = times.len();
+    let whole = each_event(chunk, |raw| {
+        if let Ok(e) = serde_json::from_str::<Head>(raw)
+            && let Some(t) = e.input_time()
+        {
+            times.push(t);
+        }
+    });
+    if !whole {
+        times.truncate(before);
+    }
+}
+
+/// Seconds of active use: the time between consecutive user inputs, at
+/// `times` (ms, in any order), counting no gap longer than [`IDLE_MS`].
+fn active_secs(mut times: Vec<i64>) -> u64 {
     times.sort_unstable();
     let ms: i64 = times
         .windows(2)
-        .map(|w| w[1] - w[0])
+        .map(|w| w[1].saturating_sub(w[0]))
         .filter(|d| *d <= IDLE_MS)
-        .sum();
+        .fold(0, i64::saturating_add);
     (ms / 1000).max(0) as u64
 }
 
@@ -139,6 +212,40 @@ fn session_dir(root: &Path, project: &str, session: &str) -> Result<PathBuf> {
     Ok(project_dir(root, project)?.join(session))
 }
 
+/// Whether what `e` is about is not there (any more): a recording can go
+/// (retention, an erasure) while it is read, and the others still count.
+fn gone(e: &Error) -> bool {
+    matches!(e, Error::Io(e) if e.kind() == ErrorKind::NotFound)
+}
+
+/// The recordings in a project's folder: their session ids and folders,
+/// none when nothing was ever recorded. A folder that cannot be read is an
+/// error, never an empty or a shorter list.
+fn sessions(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let Ok(session) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !valid_id(&session) {
+            continue;
+        }
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => out.push((session, entry.path())),
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(out)
+}
+
 fn chunk_files(dir: &Path) -> Result<Vec<(u32, PathBuf, u64, std::time::SystemTime)>> {
     let mut out = Vec::new();
     for entry in fs::read_dir(dir)? {
@@ -156,6 +263,15 @@ fn chunk_files(dir: &Path) -> Result<Vec<(u32, PathBuf, u64, std::time::SystemTi
     }
     out.sort_by_key(|c| c.0);
     Ok(out)
+}
+
+/// The JSON text of the chunk stored at `path`, at most `limit` bytes of it.
+fn chunk_text(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let mut text = Vec::new();
+    zstd::stream::read::Decoder::new(fs::File::open(path)?)?
+        .take(limit)
+        .read_to_end(&mut text)?;
+    Ok(text)
 }
 
 /// Store one chunk. `events` is the raw JSON body of the chunk (an array).
@@ -217,16 +333,26 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// The most recently updated recordings of a project, newest first,
-/// optionally only those of one person.
-pub fn list(root: &Path, project: &str, distinct_id: Option<&str>) -> Result<Vec<Summary>> {
+/// optionally only those of one person: `who` is their id and the
+/// anonymous ones linked to it, since a recording keeps the id its first
+/// chunk came with, before the sign-in.
+pub fn list(root: &Path, project: &str, who: Option<&[String]>) -> Result<Vec<Summary>> {
     let dir = project_dir(root, project)?;
-    let mut out = summaries(&dir, distinct_id)?;
+    let mut out = summaries(&dir, who)?;
     out.truncate(LIST_LIMIT);
     // Active time, computed once per new chunk count and kept in
     // info.json (#404), so old recordings get it on their first listing.
-    // At most 20 per listing, so a first listing of a long history stays quick.
+    // At most 20 per listing, and no more text than one recording may
+    // have, so a first listing of a long history stays quick.
+    let mut read = 0;
     for s in out.iter_mut().filter(|s| s.active_secs.is_none()).take(20) {
-        s.active_secs = cache_active(&dir.join(&s.session_id)).ok();
+        if read >= MAX_TEXT_BYTES {
+            break;
+        }
+        if let Ok((secs, text)) = cache_active(&dir.join(&s.session_id), MAX_TEXT_BYTES) {
+            s.active_secs = Some(secs);
+            read += text;
+        }
     }
     Ok(out)
 }
@@ -241,29 +367,23 @@ pub fn list_all(root: &Path, project: &str) -> Result<Vec<Summary>> {
 
 /// The recordings in `dir`, optionally of one person, most recently
 /// updated first.
-fn summaries(dir: &Path, distinct_id: Option<&str>) -> Result<Vec<Summary>> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Ok(Vec::new());
-    };
+fn summaries(dir: &Path, who: Option<&[String]>) -> Result<Vec<Summary>> {
     let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let Some(session) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        if !valid_id(&session) {
-            continue;
-        }
-        let path = entry.path();
+    for (session, path) in sessions(dir)? {
         let Ok(raw) = fs::read(path.join("info.json")) else {
             continue;
         };
         let Ok(info) = serde_json::from_slice::<Info>(&raw) else {
             continue;
         };
-        if distinct_id.is_some_and(|d| d != info.distinct_id) {
+        if who.is_some_and(|ids| !ids.contains(&info.distinct_id)) {
             continue;
         }
-        let chunks = chunk_files(&path)?;
+        let chunks = match chunk_files(&path) {
+            Ok(chunks) => chunks,
+            Err(e) if gone(&e) => continue,
+            Err(e) => return Err(e),
+        };
         let Some(last) = chunks.iter().map(|c| c.3).max() else {
             continue;
         };
@@ -366,10 +486,10 @@ impl View {
 pub fn list_view(
     root: &Path,
     project: &str,
-    distinct_id: Option<&str>,
+    who: Option<&[String]>,
     view: View,
 ) -> Result<Vec<Summary>> {
-    let mut out = list(root, project, distinct_id)?;
+    let mut out = list(root, project, who)?;
     if view.min_active_secs > 0 {
         out.retain(|s| s.active_secs.is_some_and(|a| a > view.min_active_secs));
     }
@@ -380,42 +500,75 @@ pub fn list_view(
     Ok(out)
 }
 
-fn cache_active(path: &Path) -> Result<u64> {
-    let mut decoded = Vec::new();
+/// Compute the active time of the recording at `path` and keep it in its
+/// info.json: the seconds, and the bytes of text read. One chunk is in
+/// memory at a time, and the text after `limit` bytes is not counted.
+fn cache_active(path: &Path, limit: u64) -> Result<(u64, u64)> {
     let files = chunk_files(path)?;
+    let mut times = Vec::new();
+    let mut read = 0;
     for (_, file, _, _) in &files {
-        let raw = zstd::decode_all(fs::File::open(file)?)?;
-        decoded.push(serde_json::from_slice::<Vec<serde_json::Value>>(&raw).unwrap_or_default());
+        let left = limit - read;
+        let chunk = chunk_text(file, left.saturating_add(1))?;
+        let len = chunk.len() as u64;
+        if len > left {
+            break;
+        }
+        read += len;
+        input_times(&chunk, &mut times);
     }
-    let secs = active_secs(&decoded);
+    let secs = active_secs(times);
     let info_path = path.join("info.json");
     let mut info: Info = serde_json::from_slice(&fs::read(&info_path)?)?;
     info.active = Some((secs, files.len()));
     write_atomic(&info_path, &serde_json::to_vec(&info)?)?;
-    Ok(secs)
+    Ok((secs, read))
 }
 
-/// Delete every recording of one person (#230). Returns how many.
-pub fn erase(root: &Path, project: &str, distinct_id: &str) -> Result<usize> {
-    let dir = project_dir(root, project)?;
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return Ok(0);
-    };
-    let mut n = 0;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(raw) = fs::read(path.join("info.json")) else {
-            continue;
-        };
-        let Ok(info) = serde_json::from_slice::<Info>(&raw) else {
-            continue;
-        };
-        if info.distinct_id == distinct_id {
-            fs::remove_dir_all(&path)?;
-            n += 1;
+/// Delete every recording of one person (#230), `ids` being theirs and the
+/// anonymous ones linked to it. Returns how many.
+///
+/// # Errors
+/// When the recordings cannot be listed, or one of them cannot be looked at
+/// or deleted: some of the person's may be left, so they are not erased.
+/// The others are deleted all the same.
+pub fn erase(root: &Path, project: &str, ids: &HashSet<String>) -> Result<usize> {
+    let mut erased = 0;
+    let mut failed = None;
+    for (session, path) in sessions(&project_dir(root, project)?)? {
+        match erase_one(&session, &path, ids) {
+            Ok(true) => erased += 1,
+            Ok(false) => {}
+            Err(e) if gone(&e) => {}
+            Err(e) => {
+                failed.get_or_insert(e);
+            }
         }
     }
-    Ok(n)
+    failed.map_or(Ok(erased), Err)
+}
+
+/// Delete the recording at `path` if its owner is among `ids`.
+fn erase_one(session: &str, path: &Path, ids: &HashSet<String>) -> Result<bool> {
+    let raw = match fs::read(path.join("info.json")) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            // Chunks without it are what a deletion that stopped half-way
+            // left: nothing says whose they are, and nobody can open them.
+            if !chunk_files(path)?.is_empty() {
+                fs::remove_dir_all(path)?;
+            }
+            return Ok(false);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let info: Info =
+        serde_json::from_slice(&raw).map_err(|_| Error::UnknownOwner(session.to_owned()))?;
+    let theirs = ids.contains(&info.distinct_id);
+    if theirs {
+        fs::remove_dir_all(path)?;
+    }
+    Ok(theirs)
 }
 
 /// Days a recording is kept after its last chunk. Fixed by design (D-015):
@@ -424,31 +577,38 @@ pub fn erase(root: &Path, project: &str, distinct_id: &str) -> Result<usize> {
 pub const RETENTION_DAYS: i64 = 30;
 
 /// Delete a project's recordings whose last chunk is older than
-/// [`RETENTION_DAYS`]. Returns the number removed.
+/// [`RETENTION_DAYS`]. Returns the number removed. One that cannot be looked
+/// at or deleted does not keep the others: the first error is returned once
+/// they are done.
 pub fn prune(root: &Path, project: &str, now: DateTime<Utc>) -> Result<usize> {
-    let dir = project_dir(root, project)?;
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return Ok(0);
-    };
     let cutoff: std::time::SystemTime = (now - chrono::Duration::days(RETENTION_DAYS)).into();
     let mut removed = 0;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let valid = entry.file_name().to_str().is_some_and(valid_id);
-        if !valid || !path.is_dir() {
-            continue;
-        }
-        let last = chunk_files(&path)?
-            .iter()
-            .map(|c| c.3)
-            .max()
-            .or_else(|| entry.metadata().and_then(|m| m.modified()).ok());
-        if last.is_none_or(|t| t < cutoff) {
-            fs::remove_dir_all(&path)?;
-            removed += 1;
+    let mut failed = None;
+    for (_, path) in sessions(&project_dir(root, project)?)? {
+        match prune_one(&path, cutoff) {
+            Ok(true) => removed += 1,
+            Ok(false) => {}
+            Err(e) if gone(&e) => {}
+            Err(e) => {
+                failed.get_or_insert(e);
+            }
         }
     }
-    Ok(removed)
+    failed.map_or(Ok(removed), Err)
+}
+
+/// Delete the recording at `path` if its last chunk is from before `cutoff`.
+fn prune_one(path: &Path, cutoff: std::time::SystemTime) -> Result<bool> {
+    let last = chunk_files(path)?
+        .iter()
+        .map(|c| c.3)
+        .max()
+        .or_else(|| fs::metadata(path).and_then(|m| m.modified()).ok());
+    let old = last.is_none_or(|t| t < cutoff);
+    if old {
+        fs::remove_dir_all(path)?;
+    }
+    Ok(old)
 }
 
 /// Whether a recording of `session` exists (an invalid id has none).
@@ -495,19 +655,10 @@ impl DiskUse {
 /// chunk is in the last [`COST_DAYS`], with the days these span (a new
 /// project's two days count as two, not seven).
 pub fn disk_use(root: &Path, project: &str, now: DateTime<Utc>) -> Result<DiskUse> {
-    let dir = project_dir(root, project)?;
     let mut out = DiskUse::default();
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return Ok(out);
-    };
     let since: std::time::SystemTime = (now - chrono::Duration::days(COST_DAYS)).into();
     let mut oldest: Option<std::time::SystemTime> = None;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let valid = entry.file_name().to_str().is_some_and(valid_id);
-        if !valid || !path.is_dir() {
-            continue;
-        }
+    for (_, path) in sessions(&project_dir(root, project)?)? {
         let Ok(chunks) = chunk_files(&path) else {
             continue;
         };
@@ -532,24 +683,43 @@ pub fn disk_use(root: &Path, project: &str, now: DateTime<Utc>) -> Result<DiskUs
     Ok(out)
 }
 
-/// One recording's owner and all its events in chunk order, as one JSON
-/// array, or `None` if it does not exist.
-pub fn load(root: &Path, project: &str, session: &str) -> Result<Option<(Info, String)>> {
+/// A recording, as [`load`] gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loaded {
+    /// Who it belongs to, and since when.
+    pub info: Info,
+    /// Its events in chunk order, as one JSON array.
+    pub events: String,
+    /// It has more text than [`MAX_TEXT_BYTES`]: `events` is its beginning.
+    pub cut: bool,
+}
+
+/// One recording, or `None` if it does not exist (any more).
+pub fn load(root: &Path, project: &str, session: &str) -> Result<Option<Loaded>> {
     let dir = session_dir(root, project, session)?;
-    let Ok(raw) = fs::read(dir.join("info.json")) else {
-        return Ok(None);
-    };
-    let info: Info = serde_json::from_slice(&raw)?;
+    match load_dir(&dir, MAX_TEXT_BYTES) {
+        Ok(loaded) => Ok(Some(loaded)),
+        Err(e) if gone(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn load_dir(dir: &Path, limit: u64) -> Result<Loaded> {
+    let info: Info = serde_json::from_slice(&fs::read(dir.join("info.json"))?)?;
     let mut out = String::from("[");
     let mut first = true;
-    for (_, path, _, _) in chunk_files(&dir)? {
-        let packed = fs::read(path)?;
-        let mut text = String::new();
-        std::io::Read::read_to_string(
-            &mut zstd::stream::read::Decoder::new(&packed[..])?,
-            &mut text,
-        )?;
-        let inner = text.trim();
+    let mut left = limit;
+    let mut cut = false;
+    for (_, path, _, _) in chunk_files(dir)? {
+        let text = chunk_text(&path, left.saturating_add(1))?;
+        let Some(rest) = left.checked_sub(text.len() as u64) else {
+            cut = true;
+            break;
+        };
+        left = rest;
+        let inner = std::str::from_utf8(&text)
+            .map_err(|e| std::io::Error::new(ErrorKind::InvalidData, e))?
+            .trim();
         let inner = inner
             .strip_prefix('[')
             .and_then(|t| t.strip_suffix(']'))
@@ -565,220 +735,12 @@ pub fn load(root: &Path, project: &str, session: &str) -> Result<Option<(Info, S
         first = false;
     }
     out.push(']');
-    Ok(Some((info, out)))
+    Ok(Loaded {
+        info,
+        events: out,
+        cut,
+    })
 }
 
 #[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use super::*;
-
-    #[test]
-    fn active_time_counts_input_and_skips_idle_gaps() {
-        let input = |t: i64| serde_json::json!({"type": 3, "timestamp": t, "data": {"source": 2}});
-        let page_change =
-            |t: i64| serde_json::json!({"type": 3, "timestamp": t, "data": {"source": 0}});
-        let min = 60_000;
-        // 3 minutes of use, an hour open with only a clock ticking, 1 more minute.
-        let mut a = vec![serde_json::json!({"type": 2, "timestamp": 0})];
-        a.extend((1..=6).map(|i| input(i * 30_000)));
-        a.extend((4..60).map(|m| page_change(m * min)));
-        let b: Vec<_> = (0..=2).map(|i| input(60 * min + i * 30_000)).collect();
-        assert_eq!(active_secs(&[a, b]), 3 * 60 + 60);
-    }
-
-    #[test]
-    fn the_list_shows_and_caches_active_time() {
-        let d = tempfile::tempdir().unwrap();
-        let chunk = serde_json::value::RawValue::from_string(
-            r#"[{"type":2,"timestamp":0},{"type":3,"timestamp":90000,"data":{"source":1}}]"#.into(),
-        )
-        .unwrap();
-        append(d.path(), "p", "s1", "ann", 0, &chunk, Utc::now()).unwrap();
-        let l = list(d.path(), "p", None).unwrap();
-        assert_eq!(l[0].active_secs, Some(90));
-        let info: Info = serde_json::from_slice(
-            &fs::read(d.path().join("replay/project=p/s1/info.json")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(info.active, Some((90, 1)), "cached");
-        // A new chunk: recomputed.
-        let more = serde_json::value::RawValue::from_string(
-            r#"[{"type":3,"timestamp":120000,"data":{"source":5}}]"#.into(),
-        )
-        .unwrap();
-        append(d.path(), "p", "s1", "ann", 1, &more, Utc::now()).unwrap();
-        assert_eq!(list(d.path(), "p", None).unwrap()[0].active_secs, Some(120));
-    }
-
-    #[test]
-    fn the_list_sorts_and_filters_on_active_time() {
-        let d = tempfile::tempdir().unwrap();
-        let chunk = |end: i64| {
-            RawValue::from_string(format!(
-                r#"[{{"type":2,"timestamp":0}},{{"type":3,"timestamp":{end},"data":{{"source":1}}}}]"#
-            ))
-            .unwrap()
-        };
-        let t0 = Utc::now();
-        append(d.path(), "p", "quick", "bob", 0, &chunk(5_000), t0).unwrap();
-        append(d.path(), "p", "busy", "ann", 0, &chunk(110_000), t0).unwrap();
-        // The busier recording is the older one.
-        fs::File::options()
-            .write(true)
-            .open(d.path().join("replay/project=p/busy/00000.zst"))
-            .unwrap()
-            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
-            .unwrap();
-        let ids = |v: View| -> Vec<String> {
-            list_view(d.path(), "p", None, v)
-                .unwrap()
-                .into_iter()
-                .map(|s| s.session_id)
-                .collect()
-        };
-        assert_eq!(ids(View::default()), ["quick", "busy"], "most recent first");
-        let by_active = View {
-            by_active: true,
-            ..View::default()
-        };
-        assert_eq!(ids(by_active), ["busy", "quick"]);
-        let over_a_minute = View {
-            min_active_secs: 60,
-            ..View::default()
-        };
-        assert_eq!(ids(over_a_minute), ["busy"]);
-    }
-    use serde_json::value::RawValue;
-
-    fn raw(s: &str) -> Box<RawValue> {
-        RawValue::from_string(s.to_owned()).unwrap()
-    }
-
-    #[test]
-    fn round_trip_in_chunk_order() {
-        let d = tempfile::tempdir().unwrap();
-        let now = Utc::now();
-        append(
-            d.path(),
-            "p1",
-            "s1",
-            "u1",
-            1,
-            &raw(r#"[{"t":2},{"t":3}]"#),
-            now,
-        )
-        .unwrap();
-        append(d.path(), "p1", "s1", "u1", 0, &raw(r#"[{"t":1}]"#), now).unwrap();
-        append(d.path(), "p1", "s1", "u1", 2, &raw("[]"), now).unwrap();
-        let (info, events) = load(d.path(), "p1", "s1").unwrap().unwrap();
-        assert_eq!(info.distinct_id, "u1");
-        let v: serde_json::Value = serde_json::from_str(&events).unwrap();
-        assert_eq!(v, serde_json::json!([{"t":1},{"t":2},{"t":3}]));
-        let l = list(d.path(), "p1", None).unwrap();
-        assert_eq!(l.len(), 1);
-        assert_eq!(l[0].chunks, 3);
-        assert!(list(d.path(), "p1", Some("other")).unwrap().is_empty());
-        assert!(load(d.path(), "p1", "nope").unwrap().is_none());
-    }
-
-    #[test]
-    fn prune_keeps_recent_recordings_only() {
-        let d = tempfile::tempdir().unwrap();
-        append(d.path(), "p", "s", "u", 0, &raw("[]"), Utc::now()).unwrap();
-        assert_eq!(prune(d.path(), "p", Utc::now()).unwrap(), 0);
-        let later = Utc::now() + chrono::Duration::days(RETENTION_DAYS + 1);
-        assert_eq!(prune(d.path(), "p", later).unwrap(), 1);
-        assert!(list(d.path(), "p", None).unwrap().is_empty());
-        assert_eq!(prune(d.path(), "nobody", later).unwrap(), 0);
-    }
-
-    #[test]
-    fn a_derived_file_goes_with_its_recording() {
-        let d = tempfile::tempdir().unwrap();
-        let now = Utc::now();
-        // No recording, nothing written.
-        write_derived(d.path(), "p", "s", "moments", b"{}").unwrap();
-        assert!(
-            read_derived(d.path(), "p", "s", "moments")
-                .unwrap()
-                .is_none()
-        );
-        append(d.path(), "p", "s", "ann", 0, &raw("[]"), now).unwrap();
-        append(d.path(), "p", "t", "bob", 0, &raw("[]"), now).unwrap();
-        for s in ["s", "t"] {
-            write_derived(d.path(), "p", s, "moments", br#"{"v":1}"#).unwrap();
-        }
-        assert_eq!(
-            read_derived(d.path(), "p", "s", "moments").unwrap(),
-            Some(br#"{"v":1}"#.to_vec())
-        );
-        // Not a chunk: the recordings are unchanged.
-        let l = list(d.path(), "p", None).unwrap();
-        assert!(l.iter().all(|s| s.chunks == 1), "{l:?}");
-        assert!(matches!(
-            write_derived(d.path(), "p", "s", "../x", b"{}"),
-            Err(Error::InvalidId)
-        ));
-        // Erasing a person takes their recording's derived file.
-        assert_eq!(erase(d.path(), "p", "ann").unwrap(), 1);
-        assert!(
-            read_derived(d.path(), "p", "s", "moments")
-                .unwrap()
-                .is_none()
-        );
-        // So does retention.
-        let later = now + chrono::Duration::days(RETENTION_DAYS + 1);
-        assert_eq!(prune(d.path(), "p", later).unwrap(), 1);
-        assert!(
-            read_derived(d.path(), "p", "t", "moments")
-                .unwrap()
-                .is_none()
-        );
-        assert!(!d.path().join("replay/project=p/t").exists());
-    }
-
-    #[test]
-    fn the_full_listing_is_not_capped() {
-        let d = tempfile::tempdir().unwrap();
-        let now = Utc::now();
-        for i in 0..LIST_LIMIT + 5 {
-            append(d.path(), "p", &format!("s{i}"), "u", 0, &raw("[]"), now).unwrap();
-        }
-        assert_eq!(list(d.path(), "p", None).unwrap().len(), LIST_LIMIT);
-        assert!(list_all(d.path(), "p").unwrap().len() > LIST_LIMIT);
-    }
-
-    #[test]
-    fn rejects_hostile_input() {
-        let d = tempfile::tempdir().unwrap();
-        let now = Utc::now();
-        for bad in ["../x", "", "a/b", ".", &"a".repeat(65)] {
-            assert!(matches!(
-                append(d.path(), "p", bad, "u", 0, &raw("[]"), now),
-                Err(Error::InvalidId)
-            ));
-        }
-        assert!(matches!(
-            append(d.path(), "p", "s", "u", 0, &raw("{}"), now),
-            Err(Error::InvalidChunk)
-        ));
-        assert!(matches!(
-            append(d.path(), "p", "s", "u", MAX_SEQ + 1, &raw("[]"), now),
-            Err(Error::InvalidSeq)
-        ));
-    }
-
-    #[test]
-    fn retries_overwrite_and_compression_is_effective() {
-        let d = tempfile::tempdir().unwrap();
-        let body = format!(
-            "[{}]",
-            vec![r#"{"type":3,"data":{"source":1,"x":10}}"#; 500].join(",")
-        );
-        let n = append(d.path(), "p", "s", "u", 0, &raw(&body), Utc::now()).unwrap();
-        assert!(n * 10 < body.len() as u64);
-        append(d.path(), "p", "s", "u", 0, &raw(&body), Utc::now()).unwrap();
-        assert_eq!(list(d.path(), "p", None).unwrap()[0].chunks, 1);
-    }
-}
+mod tests;

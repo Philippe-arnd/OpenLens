@@ -1,9 +1,10 @@
 //! What left the board for the pages that own it (#620): one feature's
-//! declared funnel and its paths to its success event, for its page, and
-//! the full roles × features matrix, for the Feature map. Both read the
-//! same rows as the board's blocks did (people rows, `session_feature_day`
-//! and `success_day` for the closed days rolled with the map in force, the
-//! events for the rest), over the board's fixed 30 days.
+//! declared funnel, its paths to its success event and its task time
+//! (#1198), for its page, and the full roles × features matrix, for the
+//! Feature map. Both read the same rows as the board's blocks did (people
+//! rows, `session_feature_day` and `success_day` for the closed days rolled
+//! with the map in force, the events for the rest), over the board's fixed
+//! 30 days.
 
 use super::*;
 
@@ -21,7 +22,7 @@ pub struct FeaturePaths {
 /// Users per role and per role × feature, last 30 days, every role.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct RoleMatrix {
-    /// Users per canonical role, most first (12 at most).
+    /// Users per canonical role, most first.
     pub roles: Vec<RoleUsers>,
     /// (role, feature, users).
     pub cells: Vec<(String, String, i64)>,
@@ -100,6 +101,31 @@ pub async fn feature_paths(
     })
 }
 
+/// How long the tasks of the feature `key` of `m` take, last 30 days: none
+/// without a success event or a completed task, or when the median task
+/// lasts no time at all, since its success event then fires with its entry
+/// (#612). Read apart from [`feature_paths`], so that one that fails leaves
+/// the other on the feature's page.
+///
+/// # Errors
+/// A failed query, or a filter that is not acceptable.
+pub async fn feature_task_time(
+    q: &QueryEngine,
+    project: &str,
+    m: &FeatureMap,
+    f: &Filters,
+    key: &str,
+) -> Result<Option<TaskTime>> {
+    let successes: Vec<(String, String)> = m
+        .features
+        .iter()
+        .filter(|x| x.key == key)
+        .filter_map(|x| Some((x.key.clone(), x.success.clone()?)))
+        .collect();
+    let times = tasks::task_times(q, project, Some(m), f, &successes).await?;
+    Ok(times.into_iter().find(|t| t.median_secs > 0.0))
+}
+
 /// [`RoleMatrix`] for the map `m` (`version`: the stored version it is,
 /// when it is one), for the filters `f` with any role.
 pub async fn role_matrix(
@@ -125,10 +151,7 @@ pub async fn role_matrix(
         now,
     };
     let rows = people.rows(&any_role, 30)?;
-    let roles_sql = format!(
-        "SELECT role, count(DISTINCT distinct_id) AS users FROM {rows} WHERE {USER} \
-         GROUP BY role ORDER BY users DESC LIMIT 12"
-    );
+    let roles_sql = crate::board::roles_sql(&format!("{rows} WHERE {USER}"));
     let cells_sql = format!(
         "SELECT role, feature, count(DISTINCT distinct_id) AS users FROM {rows} \
          WHERE role IS NOT NULL AND feature IS NOT NULL AND {USER} GROUP BY role, feature"

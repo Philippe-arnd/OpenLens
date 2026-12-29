@@ -93,6 +93,9 @@ async fn render_with(state: &AppState, headers: &HeaderMap, shown: Shown<'_>) ->
         let who = u.name.unwrap_or_else(|| u.email.clone());
         (u.id, format!("{who} · {}", u.role))
     }));
+    let admin_token_agent = crate::setup::status(state, &caller)
+        .await
+        .and_then(|s| s.admin_token_agent);
     let view = openlens_ui::TokensView {
         tokens: list
             .tokens
@@ -124,9 +127,7 @@ async fn render_with(state: &AppState, headers: &HeaderMap, shown: Shown<'_>) ->
         error,
         confirm: shown.confirm,
         pending: shown.pending,
-        admin_token_agent: crate::setup::status(state)
-            .await
-            .and_then(|s| s.admin_token_agent),
+        admin_token_agent,
     };
     let mut r = html_page(StatusCode::OK, openlens_ui::tokens(&view));
     // The page can carry a fresh token: never cache it.
@@ -337,10 +338,14 @@ pub(crate) async fn sign_out_everywhere(
 }
 
 /// The generation in force, read once at start (`0` before any sign-out).
-pub fn session_generation(meta: &openlens_meta::Meta) -> u64 {
-    meta.setting("session_generation")
-        .ok()
-        .flatten()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0)
+/// An error stops the start: taking it for `0` would accept the sessions
+/// an earlier *Sign out everywhere* ended.
+pub fn session_generation(meta: &openlens_meta::Meta) -> Result<u64, String> {
+    match meta.setting("session_generation") {
+        Ok(None) => Ok(0),
+        Ok(Some(v)) => v
+            .parse()
+            .map_err(|_| "the stored session generation is not a number".to_owned()),
+        Err(e) => Err(format!("the session generation cannot be read: {e}")),
+    }
 }

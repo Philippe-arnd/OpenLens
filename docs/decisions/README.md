@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-259). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-293). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -30,22 +30,22 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-013](D-013.md) | 2026-11-21 | Coherence pass: the method first, less machinery | accepted |
 | [D-014](D-014.md) | 2026-11-21 | Almost no configuration: a methodology, not a toolbox | amended by [D-200](D-200.md) |
 | [D-015](D-015.md) | 2026-11-22 | Fixed retention, one volume, no OIDC yet | amended by [D-016](D-016.md) |
-| [D-016](D-016.md) | 2026-11-22 | The Later list is built, as defaults or optional add-ons | amended by [D-031](D-031.md), [D-032](D-032.md) and [D-212](D-212.md) |
+| [D-016](D-016.md) | 2026-11-22 | The Later list is built, as defaults or optional add-ons | amended by [D-031](D-031.md), [D-032](D-032.md), [D-212](D-212.md) and [D-270](D-270.md) |
 | [D-017](D-017.md) | 2026-11-22 | A time zone per project | superseded by [D-018](D-018.md) (display) and [D-137](D-137.md) |
 | [D-018](D-018.md) | 2026-11-22 | Times follow the reader, the project's zone is the default | amended by [D-137](D-137.md) |
-| [D-019](D-019.md) | 2026-11-23 | An explicit cancel event, optional, in the feature map | accepted |
+| [D-019](D-019.md) | 2026-11-23 | An explicit cancel event, optional, in the feature map | amended by [D-275](D-275.md) |
 | [D-020](D-020.md) | 2026-11-23 | Ask runs server-side, without a script, and only proposes changes | accepted |
-| [D-021](D-021.md) | 2026-11-23 | Ask's SQL without person-level detail runs on an aggregate-only view | accepted |
+| [D-021](D-021.md) | 2026-11-23 | Ask's SQL without person-level detail runs on an aggregate-only view | amended by [D-292](D-292.md) |
 | [D-022](D-022.md) | 2026-11-24 | Ingestion limits follow the connection, and stop on a full disk | accepted |
 | [D-023](D-023.md) | 2026-11-24 | The board's snapshot cap stays at 4 M rows; larger apps wait for daily rollups | accepted |
 | [D-024](D-024.md) | 2026-11-24 | What a beta release promises | accepted |
-| [D-025](D-025.md) | 2026-11-24 | Rollups by 15-minute UTC bucket, gone with the events | amended by [D-026](D-026.md) |
+| [D-025](D-025.md) | 2026-11-24 | Rollups by 15-minute UTC bucket, gone with the events | amended by [D-026](D-026.md), [D-191](D-191.md), [D-261](D-261.md), [D-272](D-272.md) |
 | [D-026](D-026.md) | 2026-11-24 | Rollups outlive the events | amended by [D-041](D-041.md) |
 | [D-027](D-027.md) | 2026-11-24 | SQL values are bound, or quoted in one place | accepted |
 | [D-028](D-028.md) | 2026-11-24 | Page rollups, and clicks lose their detail after 30 days | amended by [D-158](D-158.md) |
 | [D-029](D-029.md) | 2026-11-24 | One long query at a time; compacted days sorted for pruning | amended by [D-138](D-138.md) |
 | [D-030](D-030.md) | 2026-11-24 | The API contract: `/api/v1`, a typed route table, closed error codes | accepted |
-| [D-031](D-031.md) | 2026-11-24 | With S3 set, old event days live on S3 only | amended by [D-032](D-032.md) |
+| [D-031](D-031.md) | 2026-11-24 | With S3 set, old event days live on S3 only | amended by [D-032](D-032.md), [D-270](D-270.md) and [D-285](D-285.md) |
 | [D-032](D-032.md) | 2026-11-25 | The cold tier is an explicit opt-in, guarded by the bucket's lifecycle | accepted |
 | [D-033](D-033.md) | 2026-11-25 | The query budget follows the container, with no setting | amended by [D-097](D-097.md) and [D-133](D-133.md) |
 | [D-034](D-034.md) | 2026-11-25 | Environments: host rules on the server, and an unknown host is not production | accepted |
@@ -54,8 +54,8 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-037](D-037.md) | 2026-11-26 | Web Vitals facts are stored as typed columns; old files are read through the text | accepted |
 | [D-038](D-038.md) | 2026-11-26 | A daily per-person rollup, keyed by the person's id as text, features resolved when the day closes | amended by [D-148](D-148.md) |
 | [D-039](D-039.md) | 2026-11-26 | Error, acquisition and friction facts are typed columns too, with a version on every row | accepted |
-| [D-040](D-040.md) | 2026-11-27 | The board's people blocks combine `person_day` for closed days with the events for the rest | accepted |
-| [D-041](D-041.md) | 2026-11-26 | A daily per-session rollup, re-assembled across midnight on reading | accepted |
+| [D-040](D-040.md) | 2026-11-27 | The board's people blocks combine `person_day` for closed days with the events for the rest | amended by [D-262](D-262.md) and [D-271](D-271.md) |
+| [D-041](D-041.md) | 2026-11-26 | A daily per-session rollup, re-assembled across midnight on reading | amended by [D-268](D-268.md) |
 | [D-042](D-042.md) | 2026-11-26 | Commands live in the engine, with a registry and an access level each | accepted |
 | [D-043](D-043.md) | 2026-11-26 | A host allow-list that cannot lock out ingestion | accepted |
 | [D-044](D-044.md) | 2026-11-26 | Automatic release names from a build fingerprint, kept in a small table; stored events are not renamed | accepted |
@@ -64,28 +64,28 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-047](D-047.md) | 2026-11-27 | The board's sessions and releases combine `session_day` for closed days with the events for the rest | accepted |
 | [D-049](D-049.md) | 2026-11-26 | Release states from the share of daily users; time in staging from the name or the build fingerprint | amended by [D-194](D-194.md) |
 | [D-050](D-050.md) | 2026-11-26 | Self-hosting part 2: install.sh delegates to openlens-update, no in-binary updater, Nomad pinned by digest, NixOS built from source | accepted |
-| [D-051](D-051.md) | 2026-11-27 | The board holds no copy of the events: success events and Web Vitals are bounded scans, and boards are no longer capped at two | accepted |
+| [D-051](D-051.md) | 2026-11-27 | The board holds no copy of the events: success events and Web Vitals are bounded scans, and boards are no longer capped at two | amended by [D-261](D-261.md) |
 | [D-053](D-053.md) | 2026-11-26 | A per-project deploy hook: one secret URL, formats told apart by shape, deploys tied to releases by name, commit or time | accepted |
 | [D-054](D-054.md) | 2026-11-27 | Feature relations from a per-session, per-feature daily rollup; map numbers from `person_day` | accepted |
-| [D-055](D-055.md) | 2026-11-27 | The board pages read since the current release, against the same length before; every other caller keeps the fixed windows | amended by [D-161](D-161.md) (its default window is superseded) |
+| [D-055](D-055.md) | 2026-11-27 | The board pages read since the current release, against the same length before; every other caller keeps the fixed windows | amended by [D-161](D-161.md) (its default window is superseded), [D-263](D-263.md) |
 | [D-057](D-057.md) | 2026-11-27 | Ask's tools are `ask.*` commands; the flag change Ask applies is `flags.update` | accepted |
 | [D-058](D-058.md) | 2026-11-27 | No SQL in the server, checked by a lint; MCP parity checked by a test | accepted |
 | [D-059](D-059.md) | 2026-11-27 | The board's insight cards, retention, resurrected users and journeys read the daily rollups | accepted |
 | [D-060](D-060.md) | 2026-11-27 | A date range or a past release on the board, as spans of the release window | accepted |
-| [D-061](D-061.md) | 2026-11-27 | A board window that reads more than 30 days of events shows its cost and runs once confirmed | accepted |
+| [D-061](D-061.md) | 2026-11-27 | A board window that reads more than 30 days of events shows its cost and runs once confirmed | amended by [D-262](D-262.md) |
 | [D-062](D-062.md) | 2026-11-27 | Success events per person and day are rolled up, and the board's events side names the days it reads | accepted |
 | [D-063](D-063.md) | 2026-11-27 | A confirmed long board runs as a background job, private to its starter | accepted |
-| [D-064](D-064.md) | 2026-11-27 | A date range before today keeps its period blocks until a day it read is written | accepted |
+| [D-064](D-064.md) | 2026-11-27 | A date range before today keeps its period blocks until a day it read is written | amended by [D-263](D-263.md) |
 | [D-065](D-065.md) | 2026-11-27 | Metadata write transactions begin IMMEDIATE; a batch's identifies are one write | accepted |
 | [D-066](D-066.md) | 2026-11-27 | A release recorded by the deploy step is a succeeded deploy that keeps the start of its commit range | accepted |
 | [D-067](D-067.md) | 2026-11-27 | A release is judged against the release before it, once it has 30 sessions and 8 users or a day; one comparison for the verdict and the regression alert | amended by [D-162](D-162.md), [D-200](D-200.md) and [D-210](D-210.md) |
-| [D-068](D-068.md) | 2026-11-27 | Delivery metrics from the deploy hook when it reports, else from releases reaching live; lead time unknown until a commit range is recorded | amended by [D-210](D-210.md) |
+| [D-068](D-068.md) | 2026-11-27 | Delivery metrics from the deploy hook when it reports, else from releases reaching live; lead time unknown until a commit range is recorded | amended by [D-210](D-210.md), [D-267](D-267.md) and [D-275](D-275.md) |
 | [D-069](D-069.md) | 2026-11-26 | The release agent kit reads through the API: release layers are reported apart from `ok`, map entries come from map health, and a flag is ready to remove once settled for 14 days | amended by [D-092](D-092.md), [D-218](D-218.md) |
 | [D-070](D-070.md) | 2026-11-27 | A release's map version is recorded once; drift reads the current release; days that count nobody are named | accepted |
-| [D-071](D-071.md) | 2026-11-27 | A query out of memory beside others runs once more after them; a failed board is logged | accepted |
-| [D-072](D-072.md) | 2026-11-27 | A board reads its rollups once, into memory; task times resolve the map only near a success; the default board is computed ahead | accepted |
+| [D-071](D-071.md) | 2026-11-27 | A query out of memory beside others runs once more after them; a failed board is logged | amended by [D-267](D-267.md) and [D-269](D-269.md) |
+| [D-072](D-072.md) | 2026-11-27 | A board reads its rollups once, into memory; task times resolve the map only near a success; the default board is computed ahead | amended by [D-264](D-264.md), [D-266](D-266.md) and [D-267](D-267.md) |
 | [D-073](D-073.md) | 2026-11-27 | A cold board page shows a waiting panel with the last compute time, hidden in CSS when the board arrives | accepted |
-| [D-074](D-074.md) | 2026-11-27 | A board that failed for memory is computed once more, alone; boards hold no rollup rows | accepted |
+| [D-074](D-074.md) | 2026-11-27 | A board that failed for memory is computed once more, alone; boards hold no rollup rows | amended by [D-267](D-267.md) |
 | [D-075](D-075.md) | 2026-11-27 | Uptime history: raw checks for 7 days, the checks around an incident for a year, one row per UTC day for good | amended by [D-204](D-204.md) |
 | [D-076](D-076.md) | 2026-11-27 | Planned maintenance time is left out of availability, and the figure says so | accepted |
 | [D-077](D-077.md) | 2026-11-27 | Status announcements: plain text, one pinned notice, sent to the alert channels only when the project turns it on | accepted |
@@ -107,12 +107,12 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-093](D-093.md) | 2026-11-27 | Git host link, read side: each recorded release's commits, merged pull requests and files, read hourly from GitHub and kept | accepted |
 | [D-095](D-095.md) | 2026-11-27 | Features touched by a release: matched once with the map in force, stored, and compared first by the verdict | accepted |
 | [D-096](D-096.md) | 2026-11-27 | Git host link, write side: a production release's final verdict written back to GitHub, once, from the hourly pass | amended by [D-166](D-166.md) and [D-210](D-210.md) |
-| [D-097](D-097.md) | 2026-11-28 | OpenLens stays under 1 GiB: the query pool stops at 768 MiB, and the footprint has measured targets | amended by [D-133](D-133.md) and [D-156](D-156.md) |
+| [D-097](D-097.md) | 2026-11-28 | OpenLens stays under 1 GiB: the query pool stops at 768 MiB, and the footprint has measured targets | amended by [D-133](D-133.md), [D-156](D-156.md) and [D-265](D-265.md) |
 | [D-107](D-107.md) | 2026-11-28 | A daily event budget: distribution-only events from a sample of sessions, errors and identify sent once | accepted |
 | [D-108](D-108.md) | 2026-11-28 | Ticket verdicts: the flag's cohorts when there is one, else a control chart of the weekly series; inside normal variation is inconclusive | amended by [D-166](D-166.md), [D-200](D-200.md) and [D-211](D-211.md) |
 | [D-109](D-109.md) | 2026-11-28 | Insight cards: Benjamini–Hochberg at a 5% false discovery rate within each card family | amended by [D-200](D-200.md), [D-218](D-218.md) and [D-253](D-253.md) |
 | [D-110](D-110.md) | 2026-11-28 | Health checks are not route stats; runtime stats every 10 minutes | accepted |
-| [D-111](D-111.md) | 2026-11-28 | Signup date, the lifecycle and the Visitors block | amended by [D-159](D-159.md), [D-250](D-250.md) |
+| [D-111](D-111.md) | 2026-11-28 | Signup date, the lifecycle and the Visitors block | amended by [D-159](D-159.md), [D-250](D-250.md), [D-268](D-268.md) and [D-281](D-281.md) |
 | [D-112](D-112.md) | 2026-11-28 | One visitor across the project's own hosts: the anonymous id in a link, own hosts are internal | accepted |
 | [D-113](D-113.md) | 2026-11-28 | Plans in the feature map: dated plan history, upgrades and downgrades, and conversion drivers, shown only for apps that declare plans | accepted |
 | [D-114](D-114.md) | 2026-11-28 | Next actions: one ranked queue of findings with a state, proposed by agents, approved by a person | amended by [D-166](D-166.md), [D-200](D-200.md), [D-211](D-211.md), [D-212](D-212.md), [D-236](D-236.md) and [D-255](D-255.md) |
@@ -121,7 +121,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-117](D-117.md) | 2026-11-28 | Account health: fixed windows and thresholds, small accounts grouped, shown on People › Audience | amended by [D-216](D-216.md) and [D-250](D-250.md) |
 | [D-118](D-118.md) | 2026-11-28 | The portfolio reads kept boards, and the digest across projects follows its order | amended by [D-212](D-212.md) |
 | [D-119](D-119.md) | 2026-11-28 | Goals on business outcomes, each offered only when its data exists; the lifecycle's paid stage reads the plans | amended by [D-251](D-251.md) |
-| [D-120](D-120.md) | 2026-11-28 | Node SDK: RegExp routes get a template, and one optional `route` function names the rest | accepted |
+| [D-120](D-120.md) | 2026-11-28 | Node SDK: RegExp routes get a template, and one optional `route` function names the rest | amended by [D-290](D-290.md) |
 | [D-121](D-121.md) | 2026-11-29 | Next actions: a route slowing down over weeks, compared week to week across releases | amended by [D-253](D-253.md) |
 | [D-122](D-122.md) | 2026-11-29 | Data-store time per route: per kind, from the Node SDK, `pg` first | accepted |
 | [D-123](D-123.md) | 2026-11-29 | MCP over Streamable HTTP at `/mcp`: JSON answers, API tokens only, no file access | accepted |
@@ -129,7 +129,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-125](D-125.md) | 2026-11-29 | Trusted proxies: loopback and the attached networks, or the listed ones | accepted |
 | [D-126](D-126.md) | 2026-11-29 | A new host rule re-labels its host's past events by default; `unknown` leaves the selector once no host is left in it | accepted |
 | [D-127](D-127.md) | 2026-11-29 | API tokens belong to a team member; the owner's state wins | amended by [D-134](D-134.md) |
-| [D-128](D-128.md) | 2026-11-29 | Alert channels: N per instance and per project, inherited, retried and logged | accepted |
+| [D-128](D-128.md) | 2026-11-29 | Alert channels: N per instance and per project, inherited, retried and logged | amended by [D-277](D-277.md) |
 | [D-129](D-129.md) | 2026-11-29 | The instance status page: one public page at `/status` with the projects an instance admin selects | amended by [D-147](D-147.md) and [D-198](D-198.md) |
 | [D-130](D-130.md) | 2026-11-29 | Approval requests: the agent prepares a command, an instance admin approves it in one click | amended by [D-234](D-234.md) and [D-254](D-254.md) |
 | [D-131](D-131.md) | 2026-11-29 | The coding agent's status lines on *Setup progress*: the last 20 per project, 7 days | accepted |
@@ -138,18 +138,18 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-134](D-134.md) | 2026-11-29 | A third role, App maintainer: wires their projects, holds their own write token | accepted |
 | [D-135](D-135.md) | 2026-11-29 | A copy button next to the blocks to paste: a third first-party script | amended by [D-136](D-136.md) |
 | [D-136](D-136.md) | 2026-11-30 | First-party enhancement scripts: one general rule instead of one decision per script | amended by [D-164](D-164.md) |
-| [D-137](D-137.md) | 2026-11-30 | Times follow the reader's browser; projects own no time zone | accepted |
+| [D-137](D-137.md) | 2026-11-30 | Times follow the reader's browser; projects own no time zone | amended by [D-262](D-262.md) |
 | [D-138](D-138.md) | 2026-11-30 | Free-form queries wait for their turn | accepted |
-| [D-139](D-139.md) | 2026-11-30 | Uptime: only 2xx and 3xx are up, and the health path finds itself | accepted |
+| [D-139](D-139.md) | 2026-11-30 | Uptime: only 2xx and 3xx are up, and the health path finds itself | amended by [D-277](D-277.md) |
 | [D-140](D-140.md) | 2026-11-30 | The release version comes from the tag; release files are made at publication | accepted |
-| [D-141](D-141.md) | 2026-11-28 | A chosen admin token has at least 32 characters, and failed tokens share the address's failure budget | accepted |
+| [D-141](D-141.md) | 2026-11-28 | A chosen admin token has at least 32 characters, and failed tokens share the address's failure budget | amended by [D-273](D-273.md) |
 | [D-142](D-142.md) | 2026-12-04 | Signing out ends every session of that person; sessions keep a fixed 30 days | accepted |
 | [D-143](D-143.md) | 2026-12-04 | The replay player loads nothing from another host | accepted |
 | [D-144](D-144.md) | 2026-12-04 | The first start's owner link goes to a private file, not to the log | accepted |
 | [D-145](D-145.md) | 2026-12-04 | The Uptime page shows one availability: time up over time measured, from half the window | accepted |
 | [D-146](D-146.md) | 2026-12-04 | The Python and Ruby SDKs are published as openlens-obs, like the npm packages | accepted |
 | [D-147](D-147.md) | 2026-12-04 | The instance status page shows each app's icon, and links a section to its app only when the admin chooses to | amended by [D-197](D-197.md) |
-| [D-148](D-148.md) | 2026-12-04 | `person_day` gains interaction columns; a table that gains columns is rolled up again, and the board's churn line reads it | accepted |
+| [D-148](D-148.md) | 2026-12-04 | `person_day` gains interaction columns; a table that gains columns is rolled up again, and the board's churn line reads it | amended by [D-271](D-271.md) |
 | [D-149](D-149.md) | 2026-12-11 | The portfolio's Outcomes cover the last 7 days, and say "not enough data" under 5 sessions | accepted |
 | [D-150](D-150.md) | 2026-12-11 | Users are identified people everywhere; visitors are counted beside them; robots are told by a fixed list of user-agent markers | amended by [D-191](D-191.md) and [D-233](D-233.md) |
 | [D-151](D-151.md) | 2026-12-11 | Small releases get a low-confidence verdict, not their own thresholds | amended by [D-200](D-200.md) and [D-210](D-210.md) |
@@ -162,12 +162,12 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-158](D-158.md) | 2026-12-14 | Clicks carry the authors' label (`$label`) even under mask, and a click is named by its element, not by its page's feature | amended by [D-253](D-253.md) |
 | [D-159](D-159.md) | 2026-12-16 | The lifecycle counts the existing users (signed up before the window, active in it) next to its signup cohort | accepted |
 | [D-160](D-160.md) | 2026-12-16 | A project with 2 identified users at most is a solo audience: releases are judged on sessions, per-person numbers are not enough people to tell | amended by [D-210](D-210.md) and [D-218](D-218.md) |
-| [D-161](D-161.md) | 2026-12-21 | The board's default window is the last 7 days, releases are markers on it | accepted |
+| [D-161](D-161.md) | 2026-12-21 | The board's default window is the last 7 days, releases are markers on it | amended by [D-263](D-263.md) |
 | [D-163](D-163.md) | 2026-12-21 | The dashboard's icons are a vendored subset of Lucide, not drawn by us | accepted |
 | [D-164](D-164.md) | 2026-12-21 | First-party enhancement scripts: 4 kB per file and 20 kB in all | accepted |
 | [D-165](D-165.md) | 2026-12-21 | The value number is task completion (completed ÷ started tasks), else the share of sessions with a completed task; tasks per session is shown, not judged | amended by [D-252](D-252.md) |
 | [D-162](D-162.md) | 2026-12-21 | Short releases are judged together, against the 7 days before | amended by [D-166](D-166.md), [D-200](D-200.md) and [D-210](D-210.md) |
-| [D-166](D-166.md) | 2026-12-21 | OpenLens stops creating tickets: the agent files the issue, OpenLens records its link (`tickets.record`) and measures | amended by [D-211](D-211.md), [D-254](D-254.md) and [D-259](D-259.md) |
+| [D-166](D-166.md) | 2026-12-21 | OpenLens stops creating tickets: the agent files the issue, OpenLens records its link (`tickets.record`) and measures | amended by [D-211](D-211.md), [D-254](D-254.md), [D-259](D-259.md) and [D-278](D-278.md) |
 | [D-167](D-167.md) | 2026-12-22 | The stylesheet's budget rises to 28 kB gzipped for the v3 data views | accepted |
 | [D-168](D-168.md) | 2026-12-22 | *Since your visit* keeps each dashboard user's last board view per project and environment, as hashes of what the board showed | amended by [D-212](D-212.md) |
 | [D-169](D-169.md) | 2026-12-22 | A feature's health is one verdict in words (Healthy, Used but painful, Unused, Broken, Not enough data) from five signals with fixed rules; a feature's frictions include every moment on its pages, and frictions take an environment | amended by [D-200](D-200.md), [D-215](D-215.md) |
@@ -187,7 +187,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-183](D-183.md) | 2026-12-22 | Recorded conversations (`feedback.record`, MCP `record_feedback`, `POST /api/projects/{id}/feedback`): the agent records what someone heard (text, source `conversation`, `email` or `support`, a feature key of the map, optional rating and distinct id) as `$feedback_recorded`, which the `events` view leaves out and capture refuses; `feedback` lists it with its source and counts it in `recorded` only, its rating in no mean; texts kept 90 days, for admins and the automation token only, erased with the person, refused for an erased one | accepted |
 | [D-184](D-184.md) | 2026-12-22 | Feedback themes from the configured model, off until a person turns them on for a project (#1127) | accepted |
 | [D-185](D-185.md) | 2026-12-22 | How each feedback theme's people behave against the feature's other users (#1128) | amended by [D-253](D-253.md) |
-| [D-186](D-186.md) | 2026-12-22 | Follow-up questions: a micro-survey with a `target` asks only a cohort chosen by behaviour over 30 days (`abandoned`, `at_risk`, `churned`, `not_great`), the team and who already answered left out; members kept in memory only; switched on by an admin signed in, never by a token or an edit (#1131) | amended by [D-217](D-217.md) |
+| [D-186](D-186.md) | 2026-12-22 | Follow-up questions: a micro-survey with a `target` asks only a cohort chosen by behaviour over 30 days (`abandoned`, `at_risk`, `churned`, `not_great`), the team and who already answered left out; members kept in memory only; switched on by an admin signed in, never by a token or an edit (#1131) | amended by [D-217](D-217.md) and [D-279](D-279.md) |
 | [D-187](D-187.md) | 2026-12-22 | The share of *Not great* answers as a KPI (`not_great`, `not_great:<feature>`, lower is better): the last 7 days from 3 answers, else the last week with 3; weekly points from 3 answers; a goal KPI and a map measure; a ticket from an *unhappy* card measures it, its before/after test counts answers (under 3 a side not judged, the test needs 30 a side); counts only (#1124) | accepted |
 | [D-188](D-188.md) | 2026-12-28 | The change brief (`features.brief`, MCP `change_brief`, `GET …/brief`): for a feature, the files of a change or both, what its users meet in one bounded read (5 features in full), found through the map's `paths`; counts only, no error message (#1088) | accepted |
 | [D-189](D-189.md) | 2026-12-28 | Secrets in captured errors are masked at ingestion, by shape and by name (#1161) | accepted |
@@ -196,7 +196,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-192](D-192.md) | 2026-12-28 | On the board, a feature's people are users, like the active users they are a share of; uses and completed tasks stay on all traffic and say so (#1165) | accepted |
 | [D-193](D-193.md) | 2026-12-28 | Audience and Pages count all visitors and say so; Breakdown and Live show users and all visitors side by side; the API calls the count `all_visitors`; `$server` is in none (#1168) | accepted |
 | [D-194](D-194.md) | 2026-12-28 | A release's rollout share counts every visitor, logged in or not, without the team; its users are those its verdict counts, on Releases and on the board; the API adds `all_visitors` (#1169) | accepted |
-| [D-195](D-195.md) | 2026-12-28 | Journeys, funnels and flag cohorts count users by the one rule; experiment arms count all visitors and say so; one test asks every surface for its users (#1170) | amended by [D-253](D-253.md) |
+| [D-195](D-195.md) | 2026-12-28 | Journeys, funnels and flag cohorts count users by the one rule; experiment arms count all visitors and say so; one test asks every surface for its users (#1170) | amended by [D-253](D-253.md) and [D-280](D-280.md) |
 | [D-200](D-200.md) | 2026-12-28 | OpenLens measures, the agent judges: no judgement constant and no automatic verdict; only facts alert without a rule; rules belong to the project, with author, reason, history and undo; the list of every judgement constant with the issue that removes it (#1138) | amended by [D-253](D-253.md) |
 | [D-208](D-208.md) | 2026-12-28 | An MCP tool's description helps choose and call it; how to read its result is a note sent with the result, as a second content block outside the untrusted-data envelope, never with an error; no size limit on descriptions | accepted |
 | [D-240](D-240.md) | 2026-12-28 | Every headline rate carries its 95% Wilson range; a list ordered by a rate is ordered on the careful end of the range, not on an empirical Bayes estimate; ranges filter and judge nothing (#1097) | accepted |
@@ -212,7 +212,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-201](D-201.md) | 2026-12-28 | Alert rules: measures from a closed list, a condition and a value the project chose, hours and days in the rule's own zone; up to 50, author, reason, history and undo; one read per measure; what was not measured opens nothing; in the default MCP profile (#1139) | amended by [D-252](D-252.md) |
 | [D-209](D-209.md) | 2026-12-28 | Findings: a conclusion on a release, a ticket, a feature, an account or the app, from a short list per subject, with its reason, the numbers OpenLens read itself, its author and date; every version kept (#1144) | accepted |
 | [D-210](D-210.md) | 2026-12-28 | Releases: a comparison with the days or the release the caller names, every measure with its interval and samples, no verdict; what a release did is its finding, read by the board, GitHub and the change failure rate (#1145) | amended by [D-252](D-252.md) |
-| [D-211](D-211.md) | 2026-12-28 | Tickets: the metric before and after is measured when someone asks, over the days they choose (`tickets.measure`); the finding on the ticket concludes, and the learning log and the comment on the issue read it (#1146) | accepted |
+| [D-211](D-211.md) | 2026-12-28 | Tickets: the metric before and after is measured when someone asks, over the days they choose (`tickets.measure`); the finding on the ticket concludes, and the learning log and the comment on the issue read it (#1146) | amended by [D-278](D-278.md) |
 | [D-212](D-212.md) | 2026-12-28 | The board, the next actions, the digest and the portfolio give the numbers, then the recorded findings in their author's words and by their author's priority, always with the last analysis or *Not analysed yet*; impact × confidence, the cards, the verdicts of the subtraction review and the rewording of cards go (#1148) | accepted |
 | [D-234](D-234.md) | 2026-12-28 | Standing orders: an alert rule as the condition, switching off a flag, a survey or the mood check as the reaction; switched on, stopped and undone by a signed-in admin only, never a token; 90 days, 5 runs and 20 orders at most; what was not read runs nothing (#1090) | accepted |
 | [D-247](D-247.md) | 2026-12-28 | The impact of a change before its merge (`releases.impact`, `openlens-cli impact`, MCP `change_impact`): features touched, people, accounts, revenue, and guardrails with their values, never a verdict; recorded once against the commit that ships (`releases.arm`, write token, from the deploy step), so its release lists them first (#1089) | accepted |
@@ -239,3 +239,34 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-254](D-254.md) | 2026-12-28 | An instance admin sets the GitHub repository of a project, since every project shares the token; an agent files `tickets.target` as an approval request; amends D-130, D-166 | accepted |
 | [D-255](D-255.md) | 2026-12-28 | A proposal made with a `read` token takes the place of nothing: a `write` token replaces it, and only a `write` token answers what a person asked; amends D-114, D-236 | accepted |
 | [D-259](D-259.md) | 2026-12-28 | A ticket's closing day may be one day ahead of UTC, the agent's local day; it is kept as today in UTC; amends D-166 | accepted |
+| [D-261](D-261.md) | 2026-12-29 | The daily tables of a closed day are computed and written one by one, each within two minutes: a board waits for one table, one that fails stops nothing else and is tried again less and less often; amends D-025, D-051 | accepted |
+| [D-262](D-262.md) | 2026-12-29 | In every time zone, the board counts people per day from the daily rollups: a row counts on the local days of its first and last moments, which gives the numbers of the events; amends D-040, D-061, D-137 | amended by [D-267](D-267.md) |
+| [D-263](D-263.md) | 2026-12-29 | The home page computes only what it shows: the comparisons, the weekly cohorts, the releases table, the journeys, the funnels and the task times are computed when something asks for the whole board, then kept beside it; amends D-055, D-064, D-161 | accepted |
+| [D-264](D-264.md) | 2026-12-29 | A board that is heavy to compute rests for 4 times as long as it took, is served meanwhile and gives the time of its numbers; background work no longer keeps a board warm; an erasure empties what is kept at once; amends D-072 | amended by [D-266](D-266.md) and [D-269](D-269.md) |
+| [D-265](D-265.md) | 2026-12-28 | OpenLens aims to hold an app of 30,000 daily active users (68 M events in 90 days) on 1 vCPU and 1 GB, with exact numbers; a weekly test measures it, and the promise at 4 M events stays until it holds; amends D-097 | accepted |
+| [D-266](D-266.md) | 2026-12-29 | The numbers of the board that take long to count (people of the month, known users, visitors, revenue, accounts, states of the releases) are kept for 100 times as long as they took, one hour at most, and the board gives their time; an erasure empties everything made of the events; amends D-072, D-264 | accepted |
+| [D-267](D-267.md) | 2026-12-29 | Each query of a board has two minutes, and one that runs out of memory runs again alone on one thread; people are put on one row before they are counted, task times are exact, and the release states, the delivery metrics, the filter bar and the survival curve read the daily tables in every zone; amends D-068, D-071, D-072, D-074, D-262 | accepted |
+| [D-268](D-268.md) | 2026-12-29 | `session_day` says how a session started (the stored id of its first event, its first page view), and the board's anonymous traffic reads it for closed days; each kept day is rolled up once more for that table; amends D-041, D-111 | accepted |
+| [D-269](D-269.md) | 2026-12-29 | A block of the board that cannot be read leaves the others: the page and the API name it and say why, what decides from a board refuses it, and the board is computed again soon; amends D-071, D-264 | amended by [D-276](D-276.md) and [D-281](D-281.md) |
+| [D-270](D-270.md) | 2026-12-29 | The S3 copy follows the disk: a file replaced here and the days of a deleted project are deleted there at the next hourly copy; an object this server did not send is never deleted as replaced; amends D-016, D-031 | amended by [D-285](D-285.md) |
+| [D-271](D-271.md) | 2026-12-29 | After a change of the feature map, the four daily tables that depend on it are made again in the background for every closed day that has its events, the newest days first; a mark in the file says which map made it; amends D-040, D-148 | accepted |
+| [D-272](D-272.md) | 2026-12-29 | Events that come after a day was rolled up reach its daily tables: once a day at most for those of an SDK that was offline, while the days of an import are read from their events until they are rolled up again; amends D-025 | accepted |
+| [D-273](D-273.md) | 2026-12-29 | A new account gets a random id; the failure budget covers every place that reads a bearer token; an access check that cannot read the store refuses; amends D-141 | accepted |
+| [D-274](D-274.md) | 2026-12-29 | An imported event without a `uuid` gets one from its content, so sending it again stores it once; a chunk counts as imported once its events are stored | accepted |
+| [D-275](D-275.md) | 2026-12-29 | What was there before the days a read covers is not taken for new: how long users stay is measured from their first visit ever, over those who arrived in the window; someone with no other day in it came back; a release there on the first day is not a change; amends D-019, D-068 | accepted |
+| [D-276](D-276.md) | 2026-12-29 | When the parts of a board computed on demand fail, the API still gives the board of the page and names them as one block, `detail`; what decides from the whole board is refused as before; amends D-269 | accepted |
+| [D-277](D-277.md) | 2026-12-29 | PagerDuty and Opsgenie get alerts only, never a notice nor a test that stays open; a channel's key and headers stay on their server; a health route that answers with a server error stays the one asked for; amends D-128, D-139 | accepted |
+| [D-278](D-278.md) | 2026-12-29 | A ticket's issue is read until a release ships it: the closing time is compared to the minute, an issue opened again waits, one closed without being done ships nothing, and every release of 90 days is looked at; amends D-166, D-211 | accepted |
+| [D-279](D-279.md) | 2026-12-29 | A form is counted per fill: sending it ends one, the next field starts another, in the same session or not; a page of a feature is a route, `/orders/:id` for every order; a task is left unfinished when its last attempt has no success since it began; amends D-186 | accepted |
+| [D-280](D-280.md) | 2026-12-29 | An experiment's arm counts what each person did from their first event with the variant, not over the whole 30 days; amends D-195 | accepted |
+| [D-281](D-281.md) | 2026-12-29 | A share link (board or digest) names no page of the app; the board says when its revenue or its active accounts could not be read, and what decides from a board is not refused for them; amends D-111, D-269 | accepted |
+| [D-282](D-282.md) | 2026-12-29 | An import refuses an event whose time it cannot read, and knows the chunks of 0.19.0; `flags set` changes only what is given | accepted |
+| [D-283](D-283.md) | 2026-12-29 | A tool call is checked against the types its tool declares before the tool runs; a tool that makes several changes reads all its arguments first and says which changes were made when a later one fails; `verify` and `propose_action` are not announced as read-only | accepted |
+| [D-284](D-284.md) | 2026-12-29 | One server per data directory: a second one does not start, and only `openlens` without an argument starts one; going back to an older version deletes no upgrade copy, and the copies are named after the version they come from | accepted |
+| [D-285](D-285.md) | 2026-12-29 | What the cold tier does when S3, the disk and the markers disagree: a backup put back, a day without its daily tables, a key that cannot delete; amends D-031, D-270 | accepted |
+| [D-288](D-288.md) | 2026-12-29 | In the browser, everything waits for the visitor's yes: with consent pending nothing is kept nor asked of the server, flags included; `setConsent(false)` removes what the SDK had kept and stops the other open tabs, a yes in the same page puts it back, an answer given before `init` counts, and Do Not Track and Global Privacy Control win over a yes | accepted |
+| [D-289](D-289.md) | 2026-12-29 | A recording masks the texts, the link addresses and the values held in attributes, and names its pages without their query string; the heatmap overlay draws over no other page | accepted |
+| [D-290](D-290.md) | 2026-12-29 | The server SDKs keep, up to a bound, the events that a server that is away did not take and send them again with the same ids; the caller never waits, one bad value costs its property, and mounted routers are named by their template; amends D-120 | accepted |
+| [D-291](D-291.md) | 2026-12-29 | Recipes taken from `main` follow `:latest`; the Nix package reads its version from the tag of its archive; no updater tries a failed image twice, and a rollback deletes nothing before its replacement is complete | accepted |
+| [D-292](D-292.md) | 2026-12-29 | Ask's aggregate-only SQL counts the keys and gives numbers or times: no key in any other expression, no text or list from a function, no subquery, and a `FILTER` that keeps 1 to 4 people leaves the row out; amends D-021 | accepted |
+| [D-293](D-293.md) | 2026-12-29 | A write-ahead log that the disk refused to write or sync is replaced by one with the same events, and nothing is acknowledged before; a flush writes every day it can and tries the others again alone; only their project's erasures and imports stop; the server starts all the same | accepted |

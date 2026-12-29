@@ -36,7 +36,7 @@ fn business_goals_without_their_data_are_refused_with_the_reason() {
     .map
     .unwrap();
     assert!(map.plans.is_empty());
-    let (b, w) = (crate::Board::default(), goals::Weekly::default());
+    let (b, w) = (crate::FullBoard::default(), goals::Weekly::default());
     let ev = evaluated(Vec::new(), unavailable(Some(&map), &b, &w));
     let err = build_goal(&ev, 0, new_goal("paid_conversion", 0.2)).unwrap_err();
     assert!(err.contains("plans:"), "{err}");
@@ -66,7 +66,7 @@ fn a_revenue_goal_is_set_from_its_value_now() {
         revenue: goals::fold_revenue(&rows, None, today),
         ..goals::Weekly::default()
     };
-    let b = crate::Board::default();
+    let b = crate::FullBoard::default();
     let (current, series) = goals::kpi_values_with(&b, &w, "revenue");
     let current = current.unwrap();
     let (label, up, share) = goals::kpi_info("revenue");
@@ -99,6 +99,84 @@ fn goal(id: &str) -> Goal {
     .unwrap()
 }
 
+/// Two limits on one KPI share one incident: one of them would close what
+/// the other opened, and nobody would be told.
+#[test]
+fn a_kpi_has_one_guardrail() {
+    let choice = |kpi: &str, up| GoalChoice {
+        kpi: kpi.into(),
+        label: kpi.into(),
+        up,
+        share: true,
+        current: 0.5,
+        suggested: 0.5,
+    };
+    let mut ev = evaluated(
+        vec![choice("signup_rate", true), choice("bounce_rate", false)],
+        Vec::new(),
+    );
+    let guard = |limit| NewGuardrail {
+        kpi: "bounce_rate".into(),
+        limit: Some(limit),
+    };
+    let with = |guardrails| NewGoal {
+        guardrails,
+        ..new_goal("signup_rate", 0.6)
+    };
+    assert_eq!(
+        build_goal(&ev, 0, with(vec![guard(0.4)]))
+            .unwrap()
+            .guardrails
+            .len(),
+        1
+    );
+    let err = build_goal(&ev, 0, with(vec![guard(0.4), guard(0.6)])).unwrap_err();
+    assert!(err.contains("bounce_rate"), "{err}");
+
+    // A goal stored with both, by an earlier version, in either order.
+    for limits in [[0.4, 0.6], [0.6, 0.4]] {
+        let mut stored = goal("g1");
+        stored.guardrails = limits
+            .iter()
+            .map(|limit| goals::Guardrail {
+                kpi: "bounce_rate".into(),
+                limit: *limit,
+                up: false,
+            })
+            .collect();
+        ev.rows = vec![GoalRow {
+            goal: stored,
+            label: "Sign-ups".into(),
+            share: true,
+            current: None,
+            gap: None,
+            projected: None,
+            series: Vec::new(),
+            status: String::new(),
+            good: false,
+            bad: false,
+            days_left: 1,
+            state: Status::Open,
+            guards: limits
+                .iter()
+                .map(|limit| GuardRow {
+                    label: "Bounce rate".into(),
+                    share: true,
+                    current: Some(0.5),
+                    limit: *limit,
+                    breached: 0.5 > *limit,
+                })
+                .collect(),
+            moves: Vec::new(),
+            marks: Vec::new(),
+            app_outcomes: Vec::new(),
+        }];
+        let checks = guard_checks(&ev);
+        assert_eq!(checks.len(), 1, "one check for one incident");
+        assert!(checks[0].breached && checks[0].text.contains("40"));
+    }
+}
+
 /// A list that cannot be read is not an empty one: nothing replaces it.
 #[test]
 fn unreadable_goals_are_refused_and_kept() {
@@ -124,6 +202,45 @@ fn unreadable_goals_are_refused_and_kept() {
         meta.project_setting(&p, GOALS).unwrap().as_deref(),
         Some("[{")
     );
+}
+
+/// The hourly pass computes the whole board: without a goal, one pass a day
+/// is enough for the target that the home page suggests.
+#[test]
+fn a_project_without_goals_is_measured_once_a_day() {
+    let meta = Meta::in_memory().unwrap();
+    let p = meta.create_project("shop", None).unwrap().id;
+    let idle = || nothing_to_follow(&meta, &p);
+    assert!(!idle(), "no pass yet");
+    close_periods(&meta, &p, &evaluated(Vec::new(), Vec::new()));
+    assert!(!idle(), "no value to suggest a target from yet");
+    let choice = GoalChoice {
+        kpi: "bounce_rate".into(),
+        label: "Bounce rate".into(),
+        up: false,
+        share: true,
+        current: 0.4,
+        suggested: 0.3,
+    };
+    close_periods(&meta, &p, &evaluated(vec![choice], Vec::new()));
+    assert!(idle());
+
+    let mut last = last_pass(&meta, &p).unwrap();
+    last["day"] = json!("2020-01-01");
+    meta.set_project_setting(&p, "goals_snapshot", &last.to_string())
+        .unwrap();
+    assert!(!idle(), "another day");
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    last["day"] = json!(today);
+    meta.set_project_setting(&p, "goals_snapshot", &last.to_string())
+        .unwrap();
+    assert!(idle());
+    edit(&meta, &p, GOALS, |all| {
+        all.push(goal("g1"));
+        Ok(())
+    })
+    .unwrap();
+    assert!(!idle(), "a goal is measured every hour");
 }
 
 /// The archive is final: an hour without the weekly values archives

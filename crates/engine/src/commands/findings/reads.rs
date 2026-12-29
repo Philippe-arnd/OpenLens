@@ -9,7 +9,7 @@ use super::Subject;
 use crate::commands::{Caller, Command, Error, Host};
 use crate::findings::{Kind, MAX_NUMBERS, MAX_READS, MAX_SUBJECT, Number};
 use crate::goals::{self, Weekly};
-use crate::{Board, Filters};
+use crate::{Filters, FullBoard};
 
 /// The reads a finding may name, for the messages.
 pub const READS: &str = "kpis, kpi:<key>, release_report, ticket, feature_health, \
@@ -121,10 +121,10 @@ fn unavailable(e: impl std::fmt::Display) -> Error {
 }
 
 /// The board and the weekly series, read once for every KPI asked.
-async fn kpis<H: Host>(host: &H, p: &Project, f: &Filters) -> Result<(Board, Weekly), Error> {
+async fn kpis<H: Host>(host: &H, p: &Project, f: &Filters) -> Result<(FullBoard, Weekly), Error> {
     let map = host.feature_map(&p.id).await;
     let b = host
-        .board(&p.id, f, map.as_ref().map(|(m, v)| (m, *v)))
+        .full_board(&p.id, f, map.as_ref().map(|(m, v)| (m, *v)))
         .await
         .map_err(unavailable)?;
     let w = goals::weekly(host.query(), &p.id, map.as_ref().map(|(m, _)| m), f)
@@ -137,7 +137,7 @@ async fn kpis<H: Host>(host: &H, p: &Project, f: &Filters) -> Result<(Board, Wee
 
 /// A KPI now, with its sample when the board knows it; with `trend`, the
 /// week before too.
-fn kpi(b: &Board, w: &Weekly, key: &str, read: &str, trend: bool) -> Option<Number> {
+fn kpi(b: &FullBoard, w: &Weekly, key: &str, read: &str, trend: bool) -> Option<Number> {
     let value = goals::kpi_values_with(b, w, key).0?;
     let (label, _, share) = goals::kpi_info(key);
     let vital = |name: &str| b.vitals.iter().find(|v| v.name == name).map(|v| v.samples);

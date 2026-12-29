@@ -9,9 +9,11 @@ use std::path::{Path, PathBuf};
 use openlens_mcp::{Effect, ToolSpec, Tools};
 use serde_json::{Value, json};
 
+use crate::mcp_commands::{get, send};
 use crate::mcp_profile::Profile;
 use crate::mcp_schema::with;
-use crate::{Api, Body};
+use crate::mcp_steps::Steps;
+use crate::{Api, Body, SqlRows};
 
 /// The MCP tools, over any [`Api`] (the CLI's HTTP client, a test fake).
 pub struct OpenLensTools<A> {
@@ -64,24 +66,33 @@ const SQL_DEFAULT_ROWS: u64 = 200;
 const SQL_MAX_ROWS: u64 = 1000;
 
 /// The `sql` tool's result: at most the agent's `limit` rows (default
-/// [`SQL_DEFAULT_ROWS`], at most [`SQL_MAX_ROWS`]), saying when it cut.
-fn capped_rows(mut rows: Vec<Value>, args: &Value) -> Value {
+/// [`SQL_DEFAULT_ROWS`], at most [`SQL_MAX_ROWS`]), saying when it cut,
+/// and when the server had cut before it: `total` is then not the count
+/// of the query's rows.
+fn capped_rows(answer: SqlRows, args: &Value) -> Value {
+    let cut = answer.cut();
+    let mut rows = answer.rows;
     let limit = args
         .get("limit")
         .and_then(Value::as_u64)
         .map_or(SQL_DEFAULT_ROWS, |l| l.clamp(1, SQL_MAX_ROWS));
     let total = rows.len();
     rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-    if rows.len() < total {
-        return json!({
-            "truncated": true,
-            "shown": rows.len(),
-            "total": total,
-            "hint": "add LIMIT or narrow the period / filters, or pass a larger `limit`",
-            "rows": rows,
-        });
+    if rows.len() == total && cut.is_none() {
+        return json!({ "rows": rows });
     }
-    json!({ "rows": rows })
+    let mut out = json!({
+        "truncated": true,
+        "shown": rows.len(),
+        "total": total,
+        "hint": "add LIMIT or narrow the period / filters, or pass a larger `limit`",
+        "rows": rows,
+    });
+    if let Some(why) = cut {
+        out["total_is_a_minimum"] = json!(true);
+        out["note"] = json!(why);
+    }
+    out
 }
 
 fn s(args: &Value, k: &str) -> Option<String> {
@@ -142,7 +153,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "lint_feature_map",
                 effect: Effect::ReadOnly,
-                description: "Validate an openlens.features.yaml (`file`, relative to the read root, or its text as `content`) and check it against the app code under `src` (default: the read root). The HTTP endpoint (`/mcp`) reads no file: pass `content`; it checks the map only and says so (`code_checked: false`). Clicked buttons with no data-feature show only in usage: map_health lists them (finding `fallback`).",
+                description: "Validate an openlens.features.yaml (`file`, relative to the read root, or its text as `content`) and check it against the app code under `src` (default: the read root). The HTTP endpoint (`/mcp`) reads no file: pass `content`; it checks the map only and says so (`code_checked: false`). With `code_cut: true`, only the first 20,000 source files were read, and `not_found` lists what is not in them. Clicked buttons with no data-feature show only in usage: map_health lists them (finding `fallback`).",
                 input_schema: json!({"type":"object","properties":{"file":{"description":"Path of openlens.features.yaml, relative to the read root","type":"string"},"content":{"description":"The text of openlens.features.yaml, instead of file","type":"string"},"src":{"description":"Directory of the app code to check against, relative to the read root (default: the read root)","type":"string"}}}),
             },
             ToolSpec {
@@ -197,7 +208,7 @@ impl<A: Api> OpenLensTools<A> {
                     "deadline":{"description":"The day to reach it by, YYYY-MM-DD (or give releases)","type":"string"},
                     "releases":{"description":"Reach it within this many releases instead of by a day, 1 to 50","type":"integer","minimum":1,"maximum":50},
                     "owner":{"description":"Who answers for the goal (free text)","type":"string"},
-                    "guardrails":{"description":"KPIs that must not get worse meanwhile, each with its limit (default: 5% worse than now)","type":"array","items":{"type":"object","properties":{"kpi":{"type":"string"},"limit":{"type":"number"}},"required":["kpi"]}}
+                    "guardrails":{"description":"KPIs that must not get worse meanwhile, each given once with its limit (default: 5% worse than now)","type":"array","items":{"type":"object","properties":{"kpi":{"type":"string"},"limit":{"type":"number"}},"required":["kpi"]}}
                 })),"required":["kpi","target"]}),
             },
             ToolSpec {
@@ -239,13 +250,13 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "record_ticket",
                 effect: Effect::Additive,
-                description: "Record the issue you filed for a finding (same kind and subject as `ticket_draft`), so OpenLens follows it to the release that ships the fix, from which `measure_ticket` reads its effect. An issue on the project's GitHub repository is read to know when it is closed and gets your finding on the ticket as a comment; for another tracker, record it again with closed. Recording the same finding again updates the ticket still followed.",
+                description: "Record the issue you filed for a finding (same kind and subject as `ticket_draft`), so OpenLens follows it to the release that ships the fix, from which `measure_ticket` reads its effect. An issue on the project's GitHub repository is read to know when it is closed, until a release ships it, and gets your finding on the ticket as a comment; for another tracker, record it again with closed. Recording the same finding again updates the ticket still followed.",
                 input_schema: json!({"type":"object","properties":with(json!({"kind":{"description":"What the finding is","type":"string","enum":["insight","release","error","goal","map","route","retire","finding"]},"subject":{"description":"Which one, as `ticket_draft` takes it","type":"string"},"url":{"description":"The issue's https:// address","type":"string"},"number":{"description":"The issue's number (default: the address's last segment when it is a number)","type":"integer","minimum":0},"flag":{"type":"string","description":"The flag the change ships behind"},"closed":{"description":"The day the issue was closed (YYYY-MM-DD, your local day or the UTC one), for a tracker OpenLens does not read","type":"string"},"prediction":crate::mcp_learnings::prediction()})),"required":["kind","subject","url"]}),
             },
             ToolSpec {
                 name: "tickets",
                 effect: Effect::ReadOnly,
-                description: "Tickets recorded for findings (the issues agents filed), the release that shipped each, and what the finding on each concludes: `outcome` (its conclusion and its reason, an author's text) and `concluded` (`by`, `at`, `finding`, `days`: the days measured). The learning log and its counts. Without a conclusion, read `measure_ticket`. What OpenLens judged itself before 0.19 is kept, with `by` OpenLens.",
+                description: "Tickets recorded for findings (the issues agents filed), the release that shipped each (`dropped`: its issue was closed without being done, so none will), and what the finding on each concludes: `outcome` (its conclusion and its reason, an author's text) and `concluded` (`by`, `at`, `finding`, `days`: the days measured). The learning log and its counts. Without a conclusion, read `measure_ticket`. What OpenLens judged itself before 0.19 is kept, with `by` OpenLens.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
@@ -256,7 +267,7 @@ impl<A: Api> OpenLensTools<A> {
             },
             ToolSpec {
                 name: "verify",
-                effect: Effect::ReadOnly,
+                effect: Effect::Additive,
                 description: "Wiring checklist: events arrive, users identified with a role, release tagged, map pushed, events per feature, and `visitor linked to the person` (sends a test page view and identify, marked internal, in development; waits up to 45 s; says when the project has a single production host). Each failing check carries its fix. Also `release_layers`: which release layers are active (build fingerprint seen, deploy hook configured, releases recorded, releases analysed), each with how to turn it on, and `capture_coverage`, the share of the pages the server served that a browser reported, and `busiest_route_without_session`, the route of the last day with the most requests and no session (its `requests`, `of` all, `share`): a monitoring probe, or not, for you to say; the deploy hook and recorded releases are `optional` (they add deploy times and release notes) and never affect `ok`.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
@@ -311,7 +322,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "sql",
                 effect: Effect::ReadOnly,
-                description: "Read-only SQL (DataFusion) on table `events`: uuid, event, distinct_id, session_id, timestamp, url, path, feature, role, account, plan, environment, release, properties (JSON text), date, and on page views (NULL on other events) country, device, browser, os, lang, screen_width, channel. Read another property with json_get_str(properties, '$key'). Prune with `date >= 'YYYY-MM-DD'`. Returns at most `limit` rows (default 200, max 1000) and 50 KB; a cut result says `truncated: true` with `shown` and `total`: add LIMIT or narrow the period.",
+                description: "Read-only SQL (DataFusion) on table `events`: uuid, event, distinct_id, session_id, timestamp, url, path, feature, role, account, plan, environment, release, properties (JSON text), date, and on page views (NULL on other events) country, device, browser, os, lang, screen_width, channel. Read another property with json_get_str(properties, '$key'). Prune with `date >= 'YYYY-MM-DD'`. Returns at most `limit` rows (default 200, max 1000) and 50 KB; a cut result says `truncated: true` with `shown` and `total`: add LIMIT or narrow the period. The server itself stops at 10,000 rows: `total_is_a_minimum: true` then says that the query has more, so count in the query, not the rows.",
                 input_schema: json!({"type":"object","properties":with(json!({"query":{"description":"One read-only SQL statement on the table `events`","type":"string"},"limit":{"description":"Rows returned at most (default 200)","type":"integer","minimum":1,"maximum":SQL_MAX_ROWS}})),"required":["query"]}),
             },
             ToolSpec {
@@ -359,7 +370,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "create_login_link",
                 effect: Effect::Additive,
-                description: "A one-time login link. Without email: an owner link for the PM (valid 24 hours). With email (+ role viewer|maintainer|admin, optional projects; an App maintainer needs projects): invites that person with that access (valid 7 days); for someone who already has an account, a role or projects left out keep their current access.",
+                description: "A one-time login link. Without email: an owner link for the PM (valid 24 hours). With email (+ role viewer|maintainer|admin, optional projects; an App maintainer needs projects): invites that person with that access (valid 7 days); for someone who already has an account, a role or projects left out keep their current access. A role or projects without an email is refused.",
                 input_schema: json!({"type":"object","properties":{"email":{"description":"The person to invite (none: an owner link for the PM)","type":"string"},"role":{"description":"With email: their access (default: viewer)","type":"string","enum":["viewer","maintainer","admin"]},"projects":{"description":"With email: the project ids they may see (default: every project)","type":"array","items":{"type":"string"}}}}),
             },
         ];
@@ -623,54 +634,50 @@ impl<A: Api> Tools for OpenLensTools<A> {
             }
             "manage_environments" => {
                 let p = project(args);
+                let base = format!("/api/projects/{p}/environments");
+                let yes = |k: &str| args.get(k).and_then(Value::as_bool);
                 let change = crate::mcp_environments::environment_change(args)?;
+                let mut steps = Steps::default();
                 // The re-labelling a new rule ran (#802).
                 let mut rule_relabel = None;
                 if let Some(body) = change {
-                    let (st, v) = c.call(
-                        "PATCH",
-                        &format!("/api/projects/{p}"),
-                        Some(Body::Json(body)),
-                    )?;
-                    rule_relabel = ok_or(st, v)?.get("relabel").cloned();
+                    let set = send(c, "PATCH", &format!("/api/projects/{p}"), Some(body));
+                    let v = steps.change("the rules, aliases and checks", set)?;
+                    rule_relabel = v.get("relabel").cloned();
                 }
                 // Re-labelling: a dry run unless the agent says otherwise.
                 let relabelled = match s(args, "relabel") {
                     Some(host) => {
-                        let mut body = json!({
-                            "host": host,
-                            "dry_run": args.get("dry_run").and_then(Value::as_bool).unwrap_or(true),
-                        });
+                        let dry = yes("dry_run").unwrap_or(true);
+                        let mut body = json!({ "host": host, "dry_run": dry });
                         if let Some(d) = args.get("days").and_then(Value::as_i64) {
                             body["days"] = json!(d);
                         }
-                        let (st, v) = c.call(
-                            "POST",
-                            &format!("/api/projects/{p}/environments"),
-                            Some(Body::Json(body)),
-                        )?;
-                        Some(ok_or(st, v)?)
+                        let moved = send(c, "POST", &base, Some(body));
+                        Some(if dry {
+                            steps.read(moved)?
+                        } else {
+                            steps.change("relabel", moved)?
+                        })
                     }
                     None => None,
                 };
                 // The allow-list: a preview unless the agent confirms.
                 let allowed = match args.get("allow").and_then(Value::as_array) {
                     Some(hosts) => {
-                        let body = json!({
-                            "hosts": hosts,
-                            "confirm": args.get("confirm").and_then(Value::as_bool).unwrap_or(false),
-                        });
-                        let (st, v) = c.call(
-                            "POST",
-                            &format!("/api/projects/{p}/environments/allow"),
-                            Some(Body::Json(body)),
-                        )?;
-                        Some(ok_or(st, v)?)
+                        let confirm = yes("confirm").unwrap_or(false);
+                        let body = json!({ "hosts": hosts, "confirm": confirm });
+                        let path = format!("/api/projects/{p}/environments/allow");
+                        let saved = send(c, "POST", &path, Some(body));
+                        Some(if confirm {
+                            steps.change("allow", saved)?
+                        } else {
+                            steps.read(saved)?
+                        })
                     }
                     None => None,
                 };
-                let (st, v) = c.call("GET", &format!("/api/projects/{p}/environments"), None)?;
-                let mut v = ok_or(st, v)?;
+                let mut v = steps.read(get(c, &base))?;
                 if let Some(r) = relabelled.or(rule_relabel) {
                     v["relabel"] = r;
                 }
@@ -892,9 +899,16 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 ok_or(st, v)
             }
             "create_login_link" => {
+                let given = |k: &str| args.get(k).is_some_and(|v| !v.is_null());
+                let email = s(args, "email").filter(|e| !e.trim().is_empty());
+                // A link without an email is the owner's: nothing that
+                // says it is for someone else may end there.
+                if email.is_none() && ["email", "role", "projects"].into_iter().any(given) {
+                    return Err("give the `email` of the person to invite with their role or projects. No link was made: without an email it opens the whole install as its owner".into());
+                }
                 // Role and projects only when given: a new link for an
                 // existing user keeps their access.
-                let body = s(args, "email").map(|e| {
+                let body = email.map(|e| {
                     let mut b = serde_json::Map::new();
                     b.insert("email".into(), json!(e));
                     if let Some(r) = s(args, "role") {

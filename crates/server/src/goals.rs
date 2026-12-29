@@ -20,7 +20,12 @@ use crate::web::html_page;
 /// Hourly (#272): breached guardrails become incidents (and close when
 /// they recover), objectives past their period are archived with the
 /// final values, and a snapshot feeds the board banner and the digest.
+/// Without a goal nor an objective, once a day is enough: it computes the
+/// whole board, a minute of processor on a large app.
 pub(crate) async fn hourly(state: &AppState, p: &openlens_meta::Project) {
+    if cmd::nothing_to_follow(&state.meta, &p.id) {
+        return;
+    }
     let Ok(ev) = Box::pin(cmd::evaluate(state, p, "UTC")).await else {
         return;
     };

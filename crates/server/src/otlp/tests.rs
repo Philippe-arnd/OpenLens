@@ -48,6 +48,35 @@ fn a_retry_adds_nothing_and_a_counter_that_went_down_starts_over() {
     assert_eq!(d.buckets.iter().sum::<u64>(), d.count);
 }
 
+#[test]
+fn a_slow_request_counts_in_its_own_window_only() {
+    let point = |time: u64, max: f64, buckets: Vec<u64>| Sample {
+        max,
+        bounds: vec![0.1, 0.5],
+        ..sample(100, time, buckets.iter().sum(), buckets)
+    };
+    // One 30 s request at start-up: the series' maximum from then on.
+    let (first, quiet) = (
+        point(200, 30.0, vec![5, 0, 1]),
+        point(300, 30.0, vec![5, 4, 1]),
+    );
+    let d = since(&quiet, &Last::of(&first)).unwrap();
+    assert!(d.max <= 0.5 && d.max >= d.sum / d.count as f64, "{}", d.max);
+    assert!(d.min >= 0.1 && d.min <= d.max, "{}", d.min);
+    // A new maximum was reached in this window: it is the window's own.
+    let slower = point(400, 45.0, vec![5, 4, 2]);
+    let d = since(&slower, &Last::of(&quiet)).unwrap();
+    assert!((d.max - slower.max).abs() < 1e-9);
+    // Without buckets, only the mean is known.
+    let bare = |time: u64, count: u64| Sample {
+        max: 30.0,
+        bounds: Vec::new(),
+        ..sample(100, time, count, Vec::new())
+    };
+    let d = since(&bare(300, 9), &Last::of(&bare(200, 5))).unwrap();
+    assert!((d.max - d.sum / d.count as f64).abs() < 1e-9);
+}
+
 fn kv(k: &str, v: &str) -> wire::KeyValue {
     wire::KeyValue {
         key: k.into(),

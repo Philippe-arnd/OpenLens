@@ -25,6 +25,7 @@ pub mod ai_outcomes;
 pub mod analysed;
 /// Comparisons that may be read at any time (#1095, D-243).
 pub mod anytime;
+mod app_text;
 /// Who uses a project: solo (2 identified users at most) or normal (#1002, D-160).
 pub mod audience;
 mod board;
@@ -32,6 +33,7 @@ mod board;
 pub mod board_backend;
 pub mod board_cost;
 pub mod board_curves;
+mod board_detail;
 /// Friction cards and account numbers on the board (#1060).
 pub mod board_focus;
 mod board_kept;
@@ -39,6 +41,7 @@ mod board_people;
 mod board_range;
 mod board_sessions;
 mod board_success;
+mod board_unread;
 /// The board's newest release, compared (#614, #615, #1145).
 pub mod board_verdict;
 /// *Since your visit* on the board (#1060, D-168).
@@ -101,8 +104,10 @@ pub mod handbook;
 pub mod impact;
 pub mod inforce;
 mod insights;
+mod keylist;
 /// The lifecycle: visitor → account → activated → paid → retained (#708, D-111).
 pub mod lifecycle;
+mod long;
 /// Planned maintenance windows (#563, D-076).
 pub mod maintenance;
 mod mapdays;
@@ -182,9 +187,13 @@ pub use acquisition::{AcquisitionRow, Touch, acquisition};
 pub use board::{board, board_reusing, filter_options};
 pub use board_cost::{Estimate, estimate};
 pub use board_curves::{CurveDay, Curves, FeatureCurve};
+pub use board_detail::{
+    Detail, FullBoard, ReadAt, board_detail, paths_to_success, retention_cohorts,
+};
 pub use board_kept::PeriodBlocks;
+pub use board_unread::{BoardBlock, UnreadBeside, UnreadBlock, UnreadReason};
 pub use board_window::{BoardWindow, Period, ReleaseMarker};
-pub use churn::{ChurnLine, ChurnReport, QuietUser, churn};
+pub use churn::{ChurnLine, ChurnReport, QuietUser, churn, churned_sessions};
 pub use digest::{
     Delta, Digest, DigestSection, MapChange, MapStatus, RELEASE_LINES, digest, digest_markdown,
     digests_markdown, mark_map_changes, older_findings, release_lines, release_week,
@@ -195,11 +204,12 @@ pub use errors::{
 };
 pub use events::*;
 pub use explore::*;
-pub use feature_paths::{FeaturePaths, RoleMatrix, feature_paths, role_matrix};
+pub use feature_paths::{FeaturePaths, RoleMatrix, feature_paths, feature_task_time, role_matrix};
 pub use feature_signals::{FeatureRow, Signal};
 pub use flows::{Flow, FlowLink, FlowQuery, flows};
 pub use inforce::{History, MapAt};
 pub use insights::{CohortStats, FlagCohort, Funnel, FunnelStep, Journey, Readiness};
+pub use long::{Long, new_release};
 pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};
 pub use pages::{
@@ -227,6 +237,9 @@ pub enum EngineError {
     /// A filter value is not acceptable.
     #[error("invalid filter: {0}")]
     InvalidFilter(&'static str),
+    /// Blocks of a board that something had to be decided from (#1206).
+    #[error("part of the board could not be read now: {0}")]
+    Unread(String),
 }
 
 /// Result alias.
@@ -451,8 +464,10 @@ pub struct Users {
     /// without a user.
     pub stickiness_range: Option<ranges::Range>,
     /// Users back in the last 30 days after being inactive for longer
-    /// than the churn window.
-    pub resurrected: i64,
+    /// than the churn window; none on a board without its parts on demand
+    /// ([`FullBoard`], #1198), which did not read them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resurrected: Option<i64>,
     /// Visitors who were never identified, last 30 days (not in the user
     /// counts above).
     pub anonymous: i64,
@@ -594,7 +609,9 @@ pub struct ReleaseRow {
     pub value: TaskValue,
 }
 
-/// Everything the Focus board shows.
+/// What the Focus board shows on its page. The rest of the board is
+/// computed on demand ([`FullBoard`], #1198): it has no field here, so a
+/// caller that needs it cannot take "not read" for "nothing there".
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Board {
     /// Solo (2 identified users at most over 30 days) or normal (#1002, D-160).
@@ -616,27 +633,18 @@ pub struct Board {
     pub curves: Option<Curves>,
     /// Web Vitals at p75, last 7 days.
     pub vitals: Vec<Vital>,
-    /// The vitals that are not good, explained: worst pages and what to do.
-    pub vitals_why: Vec<VitalReport>,
-    /// Most used features, last 30 days.
+    /// The features used in the last 30 days, the most used first, then the
+    /// declared ones nobody used.
     pub features: Vec<FeatureUse>,
     /// Users per role, last 30 days.
     pub roles: Vec<RoleUsers>,
-    /// Weekly retention cohorts (first-seen week × weeks later).
-    pub retention: Vec<RetentionRow>,
     /// The churn rate and median lifetime of the Churn page (#616); none
     /// when the board did not read them.
     pub churn: Option<churn::ChurnLine>,
-    /// The retention line (#619): week-N return of the oldest and newest
-    /// complete cohorts of `retention`, and which way it went.
-    pub retention_trend: Option<RetentionTrend>,
-    /// Task durations per declared feature with a success event.
-    pub task_times: Vec<TaskTime>,
-    /// Distinct users per (role, feature), last 30 days, ignoring the
-    /// role filter (the role bars of the board's Features table, #618).
-    pub role_features: Vec<(String, String, i64)>,
-    /// Latest releases, newest first.
-    pub releases: Vec<ReleaseRow>,
+    /// The environment's 5 newest releases, newest first: names and first
+    /// events. Their numbers are in [`Detail::releases`].
+    #[serde(skip)]
+    pub newest_releases: Vec<ReleaseMarker>,
     /// Set by the server (#614): the app's state now and its open
     /// incidents, for the status strip ("Production right now").
     #[serde(skip)]
@@ -687,6 +695,10 @@ pub struct Board {
     /// for their tile; none when no account is judged.
     #[serde(skip)]
     pub accounts: Option<board_focus::AccountsTile>,
+    /// Set by the server with the board (D-281): what it reads beside it
+    /// and could not.
+    #[serde(skip)]
+    pub unread_beside: UnreadBeside,
     /// Set by the server for the viewer of the board page (#1060,
     /// D-168): what changed since their last visit.
     #[serde(skip)]
@@ -694,10 +706,6 @@ pub struct Board {
     /// Environments seen; the server keeps the ones to offer
     /// ([`environments::offered`], #802).
     pub environments: Vec<String>,
-    /// Every comparison made with the board, for `insights` and
-    /// `tickets.draft` (#1149, D-218).
-    #[serde(skip)]
-    pub compared: candidates::Compared,
     /// Set by the server (#802): hosts stored as `unknown` that no rule
     /// classifies yet, shown on the `unknown` entry of the selector.
     #[serde(skip)]
@@ -721,14 +729,8 @@ pub struct Board {
     /// tag of the Features table reads it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quiet: Vec<(String, &'static str)>,
-    /// How many people retention can be judged on.
-    pub readiness: Readiness,
-    /// Frequent paths into each feature's success event.
-    pub journeys: Vec<Journey>,
     /// Each recent flag's sessions against everyone else.
     pub flag_cohorts: Vec<FlagCohort>,
-    /// Funnels from the feature map's declared steps.
-    pub funnels: Vec<Funnel>,
     /// The window of the period blocks and its comparison, when the
     /// board was asked for one (D-161, D-060); none: the fixed windows.
     pub window: Option<BoardWindow>,
@@ -751,22 +753,29 @@ pub struct Board {
     /// number of the board; none without any, or outside production.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_visitors: Option<agent_visitors::AgentVisitors>,
+    /// Set at each serving (D-264): when these numbers were computed, when
+    /// that is over a minute ago and newer events are not in them yet.
+    /// None: they are live.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computed_at: Option<chrono::DateTime<Utc>>,
+    /// When the oldest of its long numbers was counted (D-266), when that is
+    /// over a minute ago and before the rest: `users.mau`, `users.known`,
+    /// `users.anonymous`, `visitors`, `accounts` and
+    /// `window.releases_in_window`, and the revenue shown with it. None:
+    /// they are as recent as the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub long_computed_at: Option<chrono::DateTime<Utc>>,
     /// Closed UTC days the board reads that it cannot count (#489, D-070):
     /// their events are gone (cold tier, retention) and their rollups were
     /// not made with the map in force, so they count nobody. Oldest first.
     pub unavailable_days: Vec<String>,
-}
-
-impl Board {
-    /// A feature's task time, when it measures one (#612): none when the
-    /// median task lasts no time at all, since its success event then
-    /// fires with its entry.
-    #[must_use]
-    pub fn task_time(&self, feature: &str) -> Option<&TaskTime> {
-        self.task_times
-            .iter()
-            .find(|t| t.feature == feature && t.median_secs > 0.0)
-    }
+    /// The blocks that could not be read (#1206, D-269), and why; none
+    /// when all were. Their fields are empty and mean nothing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<UnreadBlock>,
+    /// When it read its events, for the parts on demand ([`board_detail()`]).
+    #[serde(skip)]
+    pub read: Option<ReadAt>,
 }
 
 fn int(row: &Map<String, Value>, k: &str) -> i64 {
@@ -777,6 +786,11 @@ fn float(row: &Map<String, Value>, k: &str) -> f64 {
 }
 fn text(row: &Map<String, Value>, k: &str) -> Option<String> {
     row.get(k).and_then(Value::as_str).map(str::to_owned)
+}
+/// `s`, the body of a JSON string cut out of `properties`, with its escapes
+/// undone; as it is when it is not one.
+fn unescaped(s: String) -> String {
+    serde_json::from_str(&format!("\"{s}\"")).unwrap_or(s)
 }
 
 use vitals::rating;

@@ -224,6 +224,7 @@ pub(crate) async fn view(
                 Ok(None) => return not_found(),
                 Err(_) => return unread(),
             };
+            let generation = state.boards.generation(&p.id);
             let Ok(map) = crate::read_map(&state, &p.id).await else {
                 return unread();
             };
@@ -271,14 +272,17 @@ pub(crate) async fn view(
                 // Of a finding, what it concludes and when: not why, nor
                 // who wrote it (#1148).
                 b.share_findings();
-                let whole = !b.in_flight.unread() && b.analysed.unavailable.is_none();
+                let whole = b.unread.is_empty()
+                    && !b.in_flight.unread()
+                    && b.analysed.unavailable.is_none();
                 let page =
                     openlens_ui::render_shared(|| openlens_ui::board(&info, &b, &f, "", None, &[]));
                 (page, whole)
             };
             let h = markup.into_string();
             if whole {
-                state.caches.share_pages.insert(key, h.clone());
+                let pages = &state.caches.share_pages;
+                crate::privacy::keep(&state, &p.id, generation, pages, key, h.clone());
             }
             (h, whole)
         }

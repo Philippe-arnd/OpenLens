@@ -35,6 +35,21 @@ async fn viewers_see_their_projects_only_and_change_nothing() {
         .await,
         StatusCode::FORBIDDEN
     );
+    // They read the same pages without the forms refused to them.
+    let owner = login_cookie(&h).await;
+    for (path, form) in [
+        ("/p/default/flags", "/p/default/flags-edit"),
+        ("/p/default/surveys", "/p/default/surveys-edit"),
+        ("/p/default/flags-edit", "action=\"/p/default/flags-edit\""),
+        ("/p/default/settings/data", "action=\"/p/default/export\""),
+    ] {
+        let page = body_text(get(&h, path, Some(&owner), false).await).await;
+        assert!(page.contains(form), "{path}: {page}");
+        let r = get(&h, path, Some(&viewer), false).await;
+        assert_eq!(r.status(), StatusCode::OK, "{path}");
+        let page = body_text(r).await;
+        assert!(!page.contains(form), "{path}: {page}");
+    }
     assert_eq!(
         get(&h, "/users", Some(&viewer), false).await.status(),
         StatusCode::FORBIDDEN
@@ -159,7 +174,8 @@ async fn micro_surveys_are_targeted_served_with_flags_and_summarised() {
         {"event":"$survey","distinct_id":"a","properties":{"$survey":"useful","$answer":5}},
         {"event":"$survey","distinct_id":"b","properties":{"$survey":"useful","$answer":3}},
         {"event":"$survey","distinct_id":"c","properties":{"$survey":"useful","$dismissed":true}},
-        {"event":"$survey","distinct_id":"d","properties":{"$survey":"why","$answer":"too slow on mobile"}}
+        {"event":"$survey","distinct_id":"d","properties":{"$survey":"why","$answer":"too slow on mobile"}},
+        {"event":"$survey","distinct_id":"e","properties":{"$survey":"how","$answer":"The \"export\" button is hidden\nthanks"}}
     ]});
     assert_eq!(
         post(&h, "/capture", batch.to_string().into_bytes(), false)
@@ -178,6 +194,11 @@ async fn micro_surveys_are_targeted_served_with_flags_and_summarised() {
     assert_eq!(useful["dismissed"], 1);
     let why = res.iter().find(|r| r["key"] == "why").unwrap();
     assert_eq!(why["latest_text"][0], "too slow on mobile");
+    // A text is read as it was written, not as it is stored.
+    let how = res.iter().find(|r| r["key"] == "how").unwrap();
+    let said = "The \"export\" button is hidden\nthanks";
+    assert_eq!(how["latest_text"][0], said);
+    assert_eq!(how["answers"][0][0], said);
     let cookie = login_cookie(&h).await;
     let page = get(&h, "/p/default/surveys", Some(&cookie), false).await;
     let html = String::from_utf8(

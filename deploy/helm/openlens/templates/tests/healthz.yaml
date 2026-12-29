@@ -13,6 +13,15 @@ spec:
     runAsNonRoot: true
     runAsUser: 65532
     seccompProfile: { type: RuntimeDefault }
+  {{- with .Values.nodeSelector }}
+  nodeSelector: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.tolerations }}
+  tolerations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.affinity }}
+  affinity: {{- toYaml . | nindent 4 }}
+  {{- end }}
   containers:
     # Reaches OpenLens through its Service, as an app or an agent in the cluster would.
     - name: healthz

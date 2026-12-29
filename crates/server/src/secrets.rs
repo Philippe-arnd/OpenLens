@@ -4,7 +4,10 @@
 //! (mode 0600). Backups copy neither, so a restored store asks for its S3
 //! secret again instead of carrying it to wherever the backup goes.
 
+use std::fs::File;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use ring::aead::{CHACHA20_POLY1305, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -21,20 +24,7 @@ fn key(data_dir: &Path) -> Result<LessSafeKey, String> {
         Some(hexkey) => {
             hex::decode(hexkey.trim()).map_err(|_| "OPENLENS_SECRET_KEY must be hex")?
         }
-        None => {
-            let path = data_dir.join(FILE);
-            match std::fs::read(&path) {
-                Ok(b) => b,
-                Err(_) => {
-                    let mut b = vec![0u8; 32];
-                    SystemRandom::new()
-                        .fill(&mut b)
-                        .map_err(|_| "no randomness")?;
-                    write_private(&path, &b)?;
-                    b
-                }
-            }
-        }
+        None => key_file(&data_dir.join(FILE))?,
     };
     if bytes.len() != 32 {
         return Err("the secret key must be 32 bytes (64 hex characters)".into());
@@ -43,16 +33,67 @@ fn key(data_dir: &Path) -> Result<LessSafeKey, String> {
     Ok(LessSafeKey::new(k))
 }
 
-fn write_private(path: &Path, b: &[u8]) -> Result<(), String> {
+/// The key in the file `path`, made when there is no such file. Any other
+/// failure is returned: a key that cannot be read now is still the key, and
+/// a new one in its place would lose all that it sealed.
+fn key_file(path: &Path) -> Result<Vec<u8>, String> {
+    static MAKING: Mutex<()> = Mutex::new(());
+    if let Some(b) = read_key(path)? {
+        return Ok(b);
+    }
+    // One at a time: the key of the first is the key of all.
+    let _one = MAKING.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(b) = read_key(path)? {
+        return Ok(b);
+    }
+    if std::fs::symlink_metadata(path).is_ok() {
+        return Err(format!("{}: a link to no file", path.display()));
+    }
+    new_key(path)
+}
+
+/// The content of a key file, `None` when there is none.
+fn read_key(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::read(path) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Write a new random key to `path`: whole on the disk, then renamed.
+fn new_key(path: &Path) -> Result<Vec<u8>, String> {
+    let mut b = vec![0u8; 32];
+    SystemRandom::new()
+        .fill(&mut b)
+        .map_err(|_| "no randomness")?;
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, b).map_err(|e| e.to_string())?;
+    let write = || -> std::io::Result<()> {
+        let mut f = private_file(&tmp)?;
+        f.write_all(&b)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, path)
+    };
+    write().map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(b)
+}
+
+/// A new file at `path` that only the server's user can read (mode 0600).
+/// A file already there is replaced, never written through.
+pub(crate) fn private_file(path: &Path) -> std::io::Result<File> {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| e.to_string())?;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    options.open(path)
 }
 
 /// The key that signs session cookies and the OIDC flow:
@@ -62,16 +103,11 @@ fn write_private(path: &Path, b: &[u8]) -> Result<(), String> {
 /// trees) do not carry it. A new key signs everyone out.
 pub fn session_key(data_dir: &Path) -> Result<String, String> {
     let path = data_dir.join(SESSION_FILE);
-    if let Ok(b) = std::fs::read(&path)
-        && b.len() == 32
-    {
-        return Ok(hex::encode(b));
+    let mut b = key_file(&path)?;
+    // A file cut short never signed anything.
+    if b.len() != 32 {
+        b = new_key(&path)?;
     }
-    let mut b = vec![0u8; 32];
-    SystemRandom::new()
-        .fill(&mut b)
-        .map_err(|_| "no randomness")?;
-    write_private(&path, &b)?;
     Ok(hex::encode(b))
 }
 
@@ -82,20 +118,8 @@ pub fn session_key(data_dir: &Path) -> Result<String, String> {
 /// an earlier start is replaced, never written through.
 pub fn write_owner_link(data_dir: &Path, link: &str) -> Result<PathBuf, String> {
     let path = owner_link_path(data_dir);
-    match std::fs::remove_file(&path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.to_string()),
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&path).map_err(|e| e.to_string())?;
-    std::io::Write::write_all(&mut file, format!("{link}\n").as_bytes())
+    let mut file = private_file(&path).map_err(|e| e.to_string())?;
+    file.write_all(format!("{link}\n").as_bytes())
         .map_err(|e| e.to_string())?;
     Ok(path)
 }
@@ -155,5 +179,52 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         assert!(super::open(other.path(), &s).is_err());
         assert!(super::open(d.path(), "zz").is_err());
+    }
+
+    /// A key file that is there but cannot be read (here a link to itself,
+    /// which fails for every user) is an error, and is left as it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_key_that_cannot_be_read_is_never_replaced() {
+        let d = tempfile::tempdir().unwrap();
+        for name in [super::FILE, super::SESSION_FILE] {
+            std::os::unix::fs::symlink(name, d.path().join(name)).unwrap();
+        }
+        assert!(super::seal(d.path(), "s3cr3t").is_err());
+        assert!(super::session_key(d.path()).is_err());
+        // Nor is a link whose file is away for now.
+        let away = tempfile::tempdir().unwrap();
+        for name in [super::FILE, super::SESSION_FILE] {
+            std::os::unix::fs::symlink("not-there", away.path().join(name)).unwrap();
+        }
+        assert!(super::seal(away.path(), "s3cr3t").is_err());
+        assert!(super::session_key(away.path()).is_err());
+        for dir in [&d, &away] {
+            for name in [super::FILE, super::SESSION_FILE] {
+                let kept = std::fs::symlink_metadata(dir.path().join(name)).unwrap();
+                assert!(kept.file_type().is_symlink(), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_first_secrets_sealed_at_once_share_one_key() {
+        let d = tempfile::tempdir().unwrap();
+        let sealed: Vec<String> = std::thread::scope(|s| {
+            let all: Vec<_> = (0..8)
+                .map(|_| s.spawn(|| super::seal(d.path(), "s3cr3t").unwrap()))
+                .collect();
+            all.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        for one in sealed {
+            assert_eq!(super::open(d.path(), &one).unwrap(), "s3cr3t");
+        }
+    }
+
+    #[test]
+    fn the_session_key_stays_the_same() {
+        let d = tempfile::tempdir().unwrap();
+        let first = super::session_key(d.path()).unwrap();
+        assert_eq!(super::session_key(d.path()).unwrap(), first);
     }
 }

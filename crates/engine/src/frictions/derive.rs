@@ -136,7 +136,7 @@ pub(crate) fn derive_all(
     let settled = now - Duration::minutes(SETTLE_MINUTES);
     for s in missing {
         let json = match openlens_replay::load(root, project, &s.session_id) {
-            Ok(Some((_, json))) => json,
+            Ok(Some(loaded)) => loaded.events,
             _ => {
                 unread += 1;
                 continue;

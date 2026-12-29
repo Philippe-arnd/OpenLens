@@ -191,9 +191,10 @@ pub(crate) const FINGERPRINT: &str = "concat( \
 /// `base` defines `g` with the columns `fp`, `session_id`, `uid`,
 /// `timestamp`, `trace` and `srv`. Rows `fp`, `sid`, `uid`, `seen` and
 /// `intr` (1 when every request linking them was interrupted by the
-/// visitor, #971), the latest 1000 pairs at most. Both branches of `l`
-/// keep `intr` nullable, with the `coalesce` applied after the union:
-/// DataFusion rejects a union whose branches differ in nullability.
+/// visitor, #971): the latest [`LINKED_MAX`] sessions of each group, 1000
+/// rows at most. Both branches of `l` keep `intr` nullable, with the
+/// `coalesce` applied after the union: DataFusion rejects a union whose
+/// branches differ in nullability.
 pub(crate) fn linked_sql(base: &str, src: &str, w: &str) -> String {
     format!(
         "{base}, s AS (SELECT fp, session_id, uid, timestamp, trace FROM g WHERE srv = 1), \
@@ -202,10 +203,13 @@ pub(crate) fn linked_sql(base: &str, src: &str, w: &str) -> String {
                FROM {src} WHERE {w} AND event = '$request_failed' AND session_id IS NOT NULL), \
          l AS (SELECT fp, session_id, uid, timestamp, CAST(NULL AS BOOLEAN) AS intr FROM s WHERE session_id IS NOT NULL \
                UNION ALL SELECT s.fp, b.session_id, b.uid, b.timestamp, b.intr FROM s JOIN b ON s.trace = b.trace \
-               WHERE s.session_id IS NULL AND b.trace IS NOT NULL) \
-         SELECT fp, session_id AS sid, max(uid) AS uid, CAST(max(timestamp) AS VARCHAR) AS seen, \
-         min(CASE WHEN coalesce(intr, false) THEN 1 ELSE 0 END) AS intr \
-         FROM l WHERE session_id <> '' GROUP BY fp, session_id ORDER BY seen DESC LIMIT 1000"
+               WHERE s.session_id IS NULL AND b.trace IS NOT NULL), \
+         p AS (SELECT fp, session_id AS sid, max(uid) AS uid, CAST(max(timestamp) AS VARCHAR) AS seen, \
+               min(CASE WHEN coalesce(intr, false) THEN 1 ELSE 0 END) AS intr \
+               FROM l WHERE session_id <> '' GROUP BY fp, session_id) \
+         SELECT fp, sid, uid, seen, intr FROM \
+         (SELECT *, row_number() OVER (PARTITION BY fp ORDER BY seen DESC, sid) AS rk FROM p) r \
+         WHERE rk <= {LINKED_MAX} ORDER BY rk, seen DESC LIMIT 1000"
     )
 }
 
@@ -249,16 +253,25 @@ pub async fn error_groups_of(
          last_value(session_id ORDER BY timestamp) AS last_session, \
          last_value(uid ORDER BY timestamp) AS last_user, max(srv) AS server, \
          last_value(stack ORDER BY timestamp) AS stack, last_value(release ORDER BY timestamp) AS last_release \
-         FROM g GROUP BY fp{having} ORDER BY users DESC, sessions DESC, n DESC LIMIT 20"
+         FROM g GROUP BY fp{having} ORDER BY users DESC, sessions DESC, n DESC, fp LIMIT 20"
     );
+    // The three roles, releases and places with the most users of each of
+    // those groups, ranked in SQL: a page with ids in its address makes
+    // more places than a query returns rows.
     let dims_sql = format!(
-        "{base} SELECT fp, 'role' AS dim, coalesce(role, 'not identified') AS v, count(DISTINCT uid) AS users FROM g GROUP BY fp, role \
-         UNION ALL SELECT fp, 'release' AS dim, coalesce(release, 'untagged') AS v, count(DISTINCT uid) AS users FROM g GROUP BY fp, release \
-         UNION ALL SELECT fp, 'place' AS dim, coalesce(place, '?') AS v, count(DISTINCT uid) AS users FROM g GROUP BY fp, place"
+        "{base}, t AS (SELECT fp, count(DISTINCT uid) AS users, count(DISTINCT session_id) AS sessions, sum(occ) AS n \
+           FROM g GROUP BY fp{having} ORDER BY users DESC, sessions DESC, n DESC, fp LIMIT 20), \
+         d AS (SELECT g.fp AS fp, x.dim AS dim, CASE WHEN x.dim = 'role' THEN coalesce(g.role, 'not identified') \
+           WHEN x.dim = 'release' THEN coalesce(g.release, 'untagged') ELSE coalesce(g.place, '?') END AS v, g.uid AS uid \
+           FROM g JOIN t ON g.fp = t.fp CROSS JOIN (VALUES ('role'), ('release'), ('place')) AS x(dim)), \
+         c AS (SELECT fp, dim, v, count(DISTINCT uid) AS users FROM d GROUP BY fp, dim, v) \
+         SELECT fp, dim, v, users FROM \
+         (SELECT *, row_number() OVER (PARTITION BY fp, dim ORDER BY users DESC, v) AS rk FROM c) r \
+         WHERE rk <= 3 ORDER BY fp, dim, rk"
     );
     // A server error's browser sessions: the one it was sent with, else
     // the session of the failed request with its trace id. Bounded: the
-    // latest pairs only, then LINKED_MAX per group.
+    // latest LINKED_MAX per group.
     let linked_sql = linked_sql(&base, src, &w);
     let (groups, dims, linked) = futures::join!(
         q.sql(project, &groups_sql),
@@ -283,17 +296,13 @@ pub async fn error_groups_of(
             .take(LINKED_MAX)
             .collect()
     };
-    let top = |fp: &str, dim: &str| {
-        let mut v: Vec<(String, i64)> = dims
-            .iter()
+    let top = |fp: &str, dim: &str| -> Vec<(String, i64)> {
+        dims.iter()
             .filter(|r| {
                 text(r, "fp").as_deref() == Some(fp) && text(r, "dim").as_deref() == Some(dim)
             })
             .map(|r| (text(r, "v").unwrap_or_default(), int(r, "users")))
-            .collect();
-        v.sort_by_key(|x| std::cmp::Reverse(x.1));
-        v.truncate(3);
-        v
+            .collect()
     };
     Ok(groups?
         .rows

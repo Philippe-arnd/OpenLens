@@ -6,7 +6,8 @@
 //!   written once and then only deleted, so they are copied as they are.
 //!   A flush (WAL segment to Parquet) or a compaction during the copy could
 //!   leave an event in both copies, or in neither, so the file lists are
-//!   compared before and after, and the copy starts over if they changed.
+//!   compared before and after. If they changed, what changed is copied too,
+//!   until they are the same.
 //!
 //! - `sourcemaps` (original-source frames of older releases) and `cold`
 //!   (markers of the days whose only copy is on S3, D-031) are copied too,
@@ -21,9 +22,12 @@
 //!
 //! `openlens backup --into <dir> [--keep N]` names the copy after the UTC
 //! time and keeps the newest N copies in `<dir>` (scheduled backups, e.g. a
-//! Kubernetes CronJob: the image has no shell for `date` or cleanup).
+//! Kubernetes CronJob: the image has no shell for `date` or cleanup). The
+//! copy is made under a hidden name and renamed once it is whole, so a
+//! folder with a time for a name is a full copy; `meta.db`, copied last,
+//! tells the ones an older version left halfway.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -65,15 +69,27 @@ fn write_cold_manifest(dest: &Path) -> Result<(), String> {
     fs::write(dest.join(COLD_MANIFEST), text).map_err(|e| format!("{COLD_MANIFEST}: {e}"))
 }
 
-fn files(root: &Path) -> BTreeSet<PathBuf> {
+/// Every file of the trees under `root`. A folder that cannot be read is an
+/// error, never a shorter list: the copy would lack it and look complete.
+fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
+    use std::io::ErrorKind::NotFound;
+    let failed = |dir: &Path, e: std::io::Error| format!("{}: {e}", dir.display());
     let mut out = BTreeSet::new();
     let mut stack: Vec<PathBuf> = TREES.iter().map(|t| root.join(t)).collect();
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
+        // No such folder: a tree not made yet, or a day a compaction or a
+        // retention pass removed meanwhile (the list check retries).
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == NotFound => continue,
+            Err(e) => return Err(failed(&dir, e)),
         };
-        for e in entries.flatten() {
-            let p = e.path();
+        for e in entries {
+            let p = match e {
+                Ok(e) => e.path(),
+                Err(e) if e.kind() == NotFound => break,
+                Err(e) => return Err(failed(&dir, e)),
+            };
             if p.is_dir() {
                 stack.push(p);
             } else if p.extension().is_none_or(|x| x != "tmp")
@@ -83,7 +99,7 @@ fn files(root: &Path) -> BTreeSet<PathBuf> {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// Copy the data dir `src` into `dest`. Returns the number of files copied.
@@ -102,41 +118,76 @@ pub fn run(src: &Path, dest: &Path) -> Result<usize, String> {
     if TREES.iter().any(|t| dest.starts_with(src.join(t))) || dest == src {
         return Err("the backup cannot go inside the data trees".into());
     }
+    let mut copied = BTreeMap::new();
     for attempt in 1..=10 {
-        let before = files(&src);
-        let mut copied = 0;
-        for rel in &before {
-            let to = dest.join(rel);
-            if let Some(parent) = to.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            match fs::copy(src.join(rel), &to) {
-                Ok(_) => copied += 1,
-                // Deleted by a flush or compaction meanwhile: the list check below retries.
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(format!("{}: {e}", rel.display())),
-            }
-        }
-        if files(&src) == before {
+        if catch_up(&src, &dest, &mut copied)? {
             write_cold_manifest(&dest)?;
             let meta =
                 openlens_meta::Meta::open(&src.join("meta.db")).map_err(|e| e.to_string())?;
             meta.backup_to(&dest.join("meta.db"))
                 .map_err(|e| format!("meta.db: {e}"))?;
-            return Ok(copied + 2);
+            return Ok(copied.len() + 2);
         }
-        tracing::info!(
-            attempt,
-            "data changed during the backup copy, starting over"
-        );
-        for t in TREES {
-            let d = dest.join(t);
-            if d.exists() {
-                fs::remove_dir_all(&d).map_err(|e| e.to_string())?;
-            }
-        }
+        tracing::info!(attempt, "data changed during the backup copy, going on");
     }
     Err("the data kept changing during the copy; try again when ingestion is quieter".into())
+}
+
+/// The length and the time of a file: another one that takes its name has
+/// others.
+type Stamp = (u64, std::time::SystemTime);
+
+/// Give `dest` the files that `src` has now, knowing those `copied` before:
+/// only what changed since then is copied, or a large data dir would never
+/// be, as a flush changes it every ten seconds. Returns whether no file came
+/// or went meanwhile: the copy is then of one moment.
+fn catch_up(
+    src: &Path,
+    dest: &Path,
+    copied: &mut BTreeMap<PathBuf, Stamp>,
+) -> Result<bool, String> {
+    let now = files(src)?;
+    let gone: Vec<PathBuf> = copied
+        .keys()
+        .filter(|rel| !now.contains(*rel))
+        .cloned()
+        .collect();
+    for rel in gone {
+        fs::remove_file(dest.join(&rel)).map_err(|e| format!("{}: {e}", rel.display()))?;
+        // Its folders too, once empty: the one of a day says that it has files.
+        for dir in rel.ancestors().skip(1) {
+            if dir.as_os_str().is_empty() || fs::remove_dir(dest.join(dir)).is_err() {
+                break;
+            }
+        }
+        copied.remove(&rel);
+    }
+    for rel in &now {
+        let (from, to) = (src.join(rel), dest.join(rel));
+        // Read before the copy: a file replaced meanwhile is copied again.
+        let copy = || -> std::io::Result<Option<Stamp>> {
+            let meta = fs::metadata(&from)?;
+            let stamp = (meta.len(), meta.modified()?);
+            if copied.get(rel) == Some(&stamp) {
+                return Ok(None);
+            }
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::copy(&from, &to)?;
+            Ok(Some(stamp))
+        };
+        match copy() {
+            Ok(None) => {}
+            Ok(Some(stamp)) => {
+                copied.insert(rel.clone(), stamp);
+            }
+            // Deleted by a flush or compaction meanwhile: the list says so.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{}: {e}", rel.display())),
+        }
+    }
+    Ok(files(src)? == now)
 }
 
 /// Name of a rotated backup: the UTC time, sortable, safe in paths.
@@ -149,8 +200,72 @@ fn is_stamp(name: &str) -> bool {
     chrono::NaiveDateTime::parse_from_str(name, "%Y-%m-%dT%H-%M-%SZ").is_ok()
 }
 
+/// Is `p` one of our copies, and whole? `meta.db` is written last.
+pub(crate) fn is_copy(p: &Path) -> bool {
+    p.file_name().and_then(|n| n.to_str()).is_some_and(is_stamp) && p.join("meta.db").is_file()
+}
+
+/// The whole copies in `into`, the oldest first.
+pub(crate) fn copies(into: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut ours: Vec<PathBuf> = fs::read_dir(into)
+        .map_err(|e| format!("{}: {e}", into.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| is_copy(p))
+        .collect();
+    ours.sort();
+    Ok(ours)
+}
+
+/// Hours after which what a killed process left halfway is removed: longer
+/// than a copy or an upload takes (a protection of the disk).
+const LEFTOVER_HOURS: i64 = 24;
+
+/// Is `p` something a backup makes on its way and then renames or removes:
+/// a hidden partial copy or archive, or a folder an older version left
+/// without its `meta.db`?
+fn is_unfinished(p: &Path) -> bool {
+    let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    if is_stamp(name) {
+        return p.is_dir() && matches!(p.join("meta.db").try_exists(), Ok(false));
+    }
+    name.starts_with('.')
+        && name.get(1..21).is_some_and(is_stamp)
+        && (name.ends_with(".partial") || name.ends_with(".tar.gz.tmp"))
+}
+
+/// Remove from `into` what a killed process left halfway, once it is old
+/// enough not to be another process's work.
+fn clear_leftovers(into: &Path, now: chrono::DateTime<chrono::Utc>) {
+    let Ok(entries) = fs::read_dir(into) else {
+        return;
+    };
+    for p in entries.flatten().map(|e| e.path()) {
+        let old = fs::symlink_metadata(&p)
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| {
+                now - chrono::DateTime::<chrono::Utc>::from(t)
+                    > chrono::Duration::hours(LEFTOVER_HOURS)
+            });
+        if !old || !is_unfinished(&p) {
+            continue;
+        }
+        let gone = if p.is_dir() {
+            fs::remove_dir_all(&p)
+        } else {
+            fs::remove_file(&p)
+        };
+        if let Err(err) = gone {
+            tracing::warn!(path = %p.display(), %err, "unfinished backup not removed");
+        }
+    }
+}
+
 /// Back up into `<into>/<UTC time>`, then delete all but the newest `keep`
 /// copies there. Returns the new copy, its file count and the removed copies.
+/// A copy that fails is removed, and no older one is deleted for it.
 pub fn rotate(
     src: &Path,
     into: &Path,
@@ -160,26 +275,40 @@ pub fn rotate(
     if keep == 0 {
         return Err("--keep must be at least 1".into());
     }
+    clear_leftovers(into, now);
     // Two starts in the same second (an upgrade, then a rollback) must not
     // collide: take the next free second.
     let mut at = now;
     let mut dest = into.join(stamp(at));
-    while dest.exists() {
+    while dest.exists() || into.join(format!(".{}.partial", stamp(at))).exists() {
         at += chrono::Duration::seconds(1);
         dest = into.join(stamp(at));
     }
-    let n = run(src, &dest)?;
-    let mut ours: Vec<PathBuf> = fs::read_dir(into)
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir() && p.file_name().and_then(|n| n.to_str()).is_some_and(is_stamp))
-        .collect();
-    ours.sort();
+    let partial = into.join(format!(".{}.partial", stamp(at)));
+    let made = run(src, &partial).and_then(|n| {
+        fs::rename(&partial, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+        Ok(n)
+    });
+    let n = match made {
+        Ok(n) => n,
+        Err(e) => {
+            if let Err(err) = fs::remove_dir_all(&partial)
+                && err.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(path = %partial.display(), %err, "unfinished backup not removed");
+            }
+            return Err(e);
+        }
+    };
+    let ours = copies(into)?;
     let extra = ours.len().saturating_sub(keep);
-    let removed: Vec<PathBuf> = ours.into_iter().take(extra).collect();
-    for old in &removed {
-        fs::remove_dir_all(old).map_err(|e| format!("{}: {e}", old.display()))?;
+    let mut removed = Vec::new();
+    for old in ours.into_iter().take(extra) {
+        // The new copy is good whatever happens to an old one.
+        match fs::remove_dir_all(&old) {
+            Ok(()) => removed.push(old),
+            Err(err) => tracing::warn!(path = %old.display(), %err, "old backup not removed"),
+        }
     }
     Ok((dest, n, removed))
 }
@@ -270,6 +399,41 @@ mod tests {
         assert!(run(&data, &data.join("cold/x")).is_err(), "inside cold");
     }
 
+    /// A flush changes the files every ten seconds under constant traffic. The
+    /// next pass copies what changed and nothing else, so it can end before
+    /// the next change, however large the data dir is.
+    #[test]
+    fn a_copy_goes_on_with_what_changed_meanwhile() {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dest) = (d.path().join("data"), d.path().join("copy"));
+        let segment = |name: &str| format!("events/project=p/date=2026-01-01/{name}.parquet");
+        let write = |file: &str, text: &str| {
+            let path = src.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write("wal/1.jsonl", "one");
+        write(&segment("a"), "a");
+        write(&segment("b"), "b");
+        let left = "events/project=p/date=2026-01-02";
+        write(&format!("{left}/d.parquet"), "d");
+        let mut copied = BTreeMap::new();
+        assert!(catch_up(&src, &dest, &mut copied).unwrap());
+        // It would be "a" again if it was copied again.
+        fs::write(dest.join(segment("a")), "not copied again").unwrap();
+        write("wal/1.jsonl", "one, two");
+        write(&segment("c"), "c");
+        fs::remove_file(src.join(segment("b"))).unwrap();
+        fs::remove_dir_all(src.join(left)).unwrap();
+        assert!(catch_up(&src, &dest, &mut copied).unwrap());
+        let read = |file: &str| fs::read_to_string(dest.join(file)).unwrap();
+        assert_eq!(read("wal/1.jsonl"), "one, two");
+        assert_eq!(read(&segment("a")), "not copied again");
+        assert_eq!(read(&segment("c")), "c");
+        assert_eq!(files(&dest).unwrap(), files(&src).unwrap());
+        assert!(!dest.join(left).exists(), "nor its folder");
+    }
+
     #[test]
     fn rotation_keeps_the_newest_copies_and_nothing_else_is_touched() {
         let src = tempfile::tempdir().unwrap();
@@ -294,6 +458,67 @@ mod tests {
         );
         assert!(into.path().join("2026-11-23T03-17-00Z/meta.db").exists());
         assert!(rotate(src.path(), into.path(), 0, t0).is_err());
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_nothing_and_keeps_the_older_ones() {
+        let src = tempfile::tempdir().unwrap();
+        openlens_meta::Meta::open(&src.path().join("meta.db")).unwrap();
+        let into = tempfile::tempdir().unwrap();
+        let now = chrono::Utc::now();
+        let (good, _, _) = rotate(src.path(), into.path(), 1, now).unwrap();
+        // A tree that cannot be listed (this fails for every user).
+        fs::write(src.path().join("replay"), b"not a folder").unwrap();
+        let err = rotate(
+            src.path(),
+            into.path(),
+            1,
+            now + chrono::Duration::minutes(1),
+        )
+        .unwrap_err();
+        assert!(err.contains("replay"), "says which folder: {err}");
+        let kept = good.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(names(into.path()), [kept]);
+        assert!(good.join("meta.db").exists());
+    }
+
+    #[test]
+    fn an_unfinished_copy_never_counts_and_goes_after_a_day() {
+        let src = tempfile::tempdir().unwrap();
+        openlens_meta::Meta::open(&src.path().join("meta.db")).unwrap();
+        let into = tempfile::tempdir().unwrap();
+        let now = chrono::Utc::now();
+        let (good, _, _) = rotate(src.path(), into.path(), 2, now).unwrap();
+        // What a killed process leaves: 0.19.0's folder without its store,
+        // then a hidden partial copy and a hidden archive.
+        let half = into.path().join("2099-01-01T00-00-00Z");
+        fs::create_dir_all(half.join("events")).unwrap();
+        fs::create_dir(into.path().join(".2026-01-01T00-00-00Z.partial")).unwrap();
+        fs::write(into.path().join(".2026-01-01T00-00-00Z.tar.gz.tmp"), b"x").unwrap();
+        fs::write(into.path().join(".keep-me.tar.gz.tmp"), b"x").unwrap();
+        assert_eq!(copies(into.path()).unwrap(), std::slice::from_ref(&good));
+
+        let soon = now + chrono::Duration::hours(1);
+        rotate(src.path(), into.path(), 2, soon).unwrap();
+        assert!(good.exists(), "the unfinished one did not take its place");
+        assert!(half.exists(), "it could be another process's work");
+
+        let later = now + chrono::Duration::days(3);
+        rotate(src.path(), into.path(), 2, later).unwrap();
+        assert_eq!(
+            names(into.path()),
+            [".keep-me.tar.gz.tmp".to_owned(), stamp(soon), stamp(later)]
+        );
     }
 
     #[test]

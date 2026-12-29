@@ -2,6 +2,8 @@
 
 use std::collections::{HashSet, VecDeque};
 
+use openlens_event::Event;
+
 /// Event uuids remembered to drop resent events (the SDK retries a failed
 /// send with the same uuids). Retries come within minutes; compaction
 /// removes any duplicate that gets past this window (a restart, say).
@@ -24,13 +26,24 @@ pub(crate) struct Recent {
 pub(crate) fn uuid_key(uuid: &str) -> u128 {
     match uuid::Uuid::try_parse(uuid) {
         Ok(u) => u.as_u128(),
-        Err(_) => {
-            use sha2::{Digest, Sha256};
-            Sha256::digest(uuid.as_bytes())
-                .first_chunk::<16>()
-                .map_or(0, |b| u128::from_be_bytes(*b))
-        }
+        Err(_) => text_key(uuid),
     }
+}
+
+/// What the writer knows an event by: its [`uuid_key`] mixed with its
+/// project, so that an event of one project never passes for a resent event
+/// of another. A day exported from a project and imported into a second one
+/// keeps its uuids.
+pub(crate) fn event_key(ev: &Event) -> u128 {
+    uuid_key(&ev.uuid) ^ text_key(&ev.project)
+}
+
+/// The first 128 bits of the text's SHA-256.
+fn text_key(text: &str) -> u128 {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .first_chunk::<16>()
+        .map_or(0, |b| u128::from_be_bytes(*b))
 }
 
 impl Recent {

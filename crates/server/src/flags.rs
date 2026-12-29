@@ -274,6 +274,7 @@ async fn admin_switch(
         Ok(_) => return err(StatusCode::NOT_FOUND, "no such flag"),
         Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
     }
+    let id = project.clone();
     let input = UpdateInput {
         project,
         key,
@@ -285,7 +286,10 @@ async fn admin_switch(
         rules: b.rules,
     };
     match Update::run(&state, &Caller::default(), input).await {
-        Ok(f) => Json(json!({ "flag": f })).into_response(),
+        Ok(f) => {
+            crate::privacy::audit(&state, &headers, Some(&id), "flag.save", &f.key);
+            Json(json!({ "flag": f })).into_response()
+        }
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }
@@ -304,7 +308,10 @@ async fn admin_put(
     }
     f.key = key;
     match save(&state, &project, &f).await {
-        Ok(()) => Json(json!({ "flag": f })).into_response(),
+        Ok(()) => {
+            crate::privacy::audit(&state, &headers, Some(&project), "flag.save", &f.key);
+            Json(json!({ "flag": f })).into_response()
+        }
         Err(e) => err(StatusCode::BAD_REQUEST, &e),
     }
 }
@@ -318,8 +325,12 @@ async fn admin_delete(
         return r;
     }
     let meta = state.meta.clone();
-    match tokio::task::spawn_blocking(move || meta.delete_flag(&project, &key)).await {
-        Ok(Ok(true)) => Json(json!({ "deleted": true })).into_response(),
+    let (p, k) = (project.clone(), key.clone());
+    match tokio::task::spawn_blocking(move || meta.delete_flag(&p, &k)).await {
+        Ok(Ok(true)) => {
+            crate::privacy::audit(&state, &headers, Some(&project), "flag.delete", &key);
+            Json(json!({ "deleted": true })).into_response()
+        }
         Ok(Ok(false)) => err(StatusCode::NOT_FOUND, "no such flag"),
         _ => err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -340,20 +351,31 @@ async fn project_exists(state: &AppState, id: &str) -> Option<openlens_meta::Pro
 /// Same-origin check for dashboard form posts (on top of SameSite=Lax).
 pub(crate) fn same_origin(headers: &HeaderMap) -> bool {
     let base = crate::public_url(headers);
-    match headers.get("origin").and_then(|v| v.to_str().ok()) {
-        Some(o) => {
-            o == base || o.replace("http://", "https://") == base.replace("http://", "https://")
-        }
+    let same = |o: &str| {
+        o == base || o.replace("http://", "https://") == base.replace("http://", "https://")
+    };
+    match headers.get("origin") {
+        Some(o) => o.to_str().is_ok_and(same),
         None => headers
             .get("referer")
             .and_then(|v| v.to_str().ok())
-            .is_some_and(|r| r.starts_with(&base)),
+            .and_then(origin_of)
+            .is_some_and(same),
     }
+}
+
+/// The scheme and host (with its port) a full address starts with.
+fn origin_of(url: &str) -> Option<&str> {
+    let start = url.find("://")? + 3;
+    let host = url.get(start..)?;
+    let end = host.find(['/', '?', '#']).unwrap_or(host.len());
+    url.get(..start + end)
 }
 
 async fn page(
     _: crate::access::Session,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
     let Some(p) = project_exists(&state, &id).await else {
@@ -371,7 +393,11 @@ async fn page(
         name: &p.name,
         key: &p.api_key,
     };
-    crate::web::html_page(StatusCode::OK, openlens_ui::flags(&info, &flags))
+    let may_change = auth::viewer(&state, &headers).is_some_and(|v| v.can_wire());
+    crate::web::html_page(
+        StatusCode::OK,
+        openlens_ui::flags(&info, &flags, may_change),
+    )
 }
 
 #[derive(Deserialize)]
@@ -384,6 +410,7 @@ async fn page_update(
     _: crate::access::Session,
     _: crate::access::ProjectWire,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path((id, key)): Path<(String, String)>,
     Form(form): Form<FlagForm>,
 ) -> Response {
@@ -400,7 +427,43 @@ async fn page_update(
     }
     let f = f.clone();
     match save(&state, &id, &f).await {
-        Ok(()) => Redirect::to(&format!("/p/{id}/flags")).into_response(),
+        Ok(()) => {
+            crate::privacy::audit(&state, &headers, Some(&id), "flag.save", &f.key);
+            Redirect::to(&format!("/p/{id}/flags")).into_response()
+        }
         Err(e) => err(StatusCode::BAD_REQUEST, &e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn only_this_servers_own_origin_is_the_same() {
+        let same = |name: &'static str, value: &'static str| {
+            let mut h = HeaderMap::new();
+            h.insert("host", "lens.test".parse().unwrap());
+            h.insert(name, value.parse().unwrap());
+            same_origin(&h)
+        };
+        for ok in [
+            "http://lens.test",
+            "http://lens.test/p/a?x=1",
+            "http://lens.test?x",
+        ] {
+            assert!(same("referer", ok), "{ok}");
+        }
+        for other in [
+            "http://lens.test.example/",
+            "http://lens.test:81/",
+            "http://lens.test\u{40}example.com/",
+            "lens.test",
+        ] {
+            assert!(!same("referer", other), "{other}");
+        }
+        assert!(same("origin", "https://lens.test"));
+        assert!(!same("origin", "http://lens.test.example"));
     }
 }

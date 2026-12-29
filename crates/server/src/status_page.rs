@@ -474,9 +474,14 @@ pub(crate) async fn page_save(
     Path(id): Path<String>,
     Form(f): Form<HashMap<String, String>>,
 ) -> Response {
-    let monitored = cmd::monitored(&state.meta, &id);
-    let input = form_input(&id, &monitored, &f);
-    match cmd::Set::run(&state, &Caller::default(), input).await {
+    let set = match cmd::monitored(&state.meta, &id) {
+        Ok(envs) => {
+            let input = form_input(&id, &envs, &f);
+            cmd::Set::run(&state, &Caller::default(), input).await
+        }
+        Err(e) => Err(e),
+    };
+    match set {
         Ok(v) => {
             saved(&state, &headers, &id, &v);
             Redirect::to(&format!("/p/{id}/settings/sharing?done=status")).into_response()

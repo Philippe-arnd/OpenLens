@@ -187,6 +187,10 @@ pub fn in_flight(meta: &Meta, project: &str, b: &Board) -> InFlight {
         .filter_map(|t| {
             let issue = t.issue.clone()?;
             let done = t.outcome.is_some();
+            // Closed without being done: nothing is on its way.
+            if t.dropped.is_some() && !done {
+                return None;
+            }
             Some((
                 done,
                 t.created.clone(),
@@ -275,6 +279,8 @@ mod tests {
             created: "2026-11-01".into(),
             issue: Some((7, "https://github.com/o/r/issues/7".into())),
             closed: None,
+            closed_at: None,
+            dropped: None,
             shipped_in: None,
             outcome: None,
             concluded: None,
@@ -305,6 +311,26 @@ mod tests {
         assert!(
             matches!(stage(&t), Stage::Measured { ref release, ref word, .. } if release == "v2" && word == "no change")
         );
+    }
+
+    /// D-278: nothing ships an issue closed as not planned.
+    #[test]
+    fn an_issue_closed_without_being_done_is_not_in_flight() {
+        let meta = Meta::in_memory().unwrap();
+        let p = meta.create_project("Shop", None).unwrap().id;
+        let closed = tickets::Ticket {
+            closed: Some("2026-11-03".into()),
+            ..ticket()
+        };
+        let not_done = tickets::Ticket {
+            fp: "g".into(),
+            dropped: Some("not_planned".into()),
+            ..closed.clone()
+        };
+        let all = serde_json::to_string(&[closed, not_done]).unwrap();
+        meta.set_project_setting(&p, "tickets", &all).unwrap();
+        let shown = in_flight(&meta, &p, &Board::default());
+        assert_eq!(shown.tickets.len(), 1);
     }
 
     #[test]

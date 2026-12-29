@@ -77,7 +77,7 @@ fn measure(v: &str) -> Result<Measure, Error> {
 fn failed(e: EngineError) -> Error {
     match e {
         EngineError::InvalidFilter(m) => Error::Invalid(m.to_owned()),
-        e @ EngineError::Query(_) => Error::Unavailable(e.to_string()),
+        e @ (EngineError::Query(_) | EngineError::Unread(_)) => Error::Unavailable(e.to_string()),
     }
 }
 

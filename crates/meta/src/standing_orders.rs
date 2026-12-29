@@ -238,7 +238,8 @@ impl Meta {
         })
     }
 
-    /// The run `run` made its change; `after_hash` is the object after it.
+    /// The run `run` made its change; `after_hash` is the object after it,
+    /// empty when it could not be read.
     pub fn standing_order_done(&self, project: &str, run: i64, after_hash: &str) -> Result<()> {
         self.with(|c| {
             c.execute(

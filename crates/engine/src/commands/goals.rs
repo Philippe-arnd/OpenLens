@@ -169,7 +169,7 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
         ..Filters::default()
     };
     let b = host
-        .board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
+        .full_board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
         .await
         .map_err(|e| Error::Unavailable(e.to_string()))?;
     let (w, unread) =
@@ -179,6 +179,7 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
         };
     let today = chrono::Utc::now().date_naive();
     let releases: Vec<(String, String)> = b
+        .detail
         .releases
         .iter()
         .map(|r| (r.release.clone(), r.first_seen.clone()))
@@ -321,7 +322,12 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
         objectives,
         unavailable,
         unread,
-        release_days: b.releases.iter().map(|r| r.first_seen.clone()).collect(),
+        release_days: b
+            .detail
+            .releases
+            .iter()
+            .map(|r| r.first_seen.clone())
+            .collect(),
     })
 }
 
@@ -360,7 +366,7 @@ pub struct NewGuardrail {
 /// their label and why.
 fn unavailable(
     map: Option<&openlens_featuremap::FeatureMap>,
-    b: &crate::Board,
+    b: &crate::FullBoard,
     w: &goals::Weekly,
 ) -> Vec<(String, String, String)> {
     goals::business_kpis(map)
@@ -434,10 +440,13 @@ fn build_goal(ev: &Evaluated, existing: usize, i: NewGoal) -> Result<Goal, Strin
     if existing >= 50 {
         return Err("At most 50 goals per project.".into());
     }
-    let mut guardrails = Vec::new();
+    let mut guardrails: Vec<goals::Guardrail> = Vec::new();
     for NewGuardrail { kpi: k, limit } in i.guardrails.into_iter().take(3) {
         if k.is_empty() || k == i.kpi {
             continue;
+        }
+        if guardrails.iter().any(|g| g.kpi == k) {
+            return Err(format!("Give one guardrail on `{k}`, with one limit."));
         }
         let Some(gc) = ev.choices.iter().find(|x| x.kpi == k) else {
             return Err(format!("The guardrail: {}", refusal(ev, &k)));
@@ -688,23 +697,45 @@ pub struct GuardCheck {
     pub text: String,
 }
 
+/// The incident rule of a goal's guardrail.
+fn guard_rule(goal: &str, kpi: &str) -> String {
+    format!("guardrail:{goal}:{kpi}")
+}
+
+/// The incident rules of every guardrail of the project's goals.
+///
+/// # Errors
+/// The goals cannot be read.
+pub(crate) fn guard_rules(meta: &Meta, project: &str) -> Result<Vec<String>, Error> {
+    Ok(stored(meta, project)?
+        .iter()
+        .flat_map(|g| g.guardrails.iter().map(|gr| guard_rule(&g.id, &gr.kpi)))
+        .collect())
+}
+
 /// Every guardrail with a value now, for incidents that open when it is
-/// breached and close when it recovers.
+/// breached and close when it recovers. One check per incident: a goal
+/// stored with two limits on a KPI breaches it past either.
 #[must_use]
 pub fn guard_checks(ev: &Evaluated) -> Vec<GuardCheck> {
-    let mut out = Vec::new();
+    let mut out: Vec<GuardCheck> = Vec::new();
     for r in &ev.rows {
         for (gr, row) in r.goal.guardrails.iter().zip(&r.guards) {
             let Some(cur) = row.current else { continue };
             let (now, limit) = beside(cur, gr.limit, row.share);
-            out.push(GuardCheck {
-                rule: format!("guardrail:{}:{}", r.goal.id, gr.kpi),
+            let check = GuardCheck {
+                rule: guard_rule(&r.goal.id, &gr.kpi),
                 breached: row.breached,
                 text: format!(
                     "While pursuing \"{}\", {} is {now} (limit {limit})",
                     r.label, row.label
                 ),
-            });
+            };
+            match out.iter().position(|c| c.rule == check.rule) {
+                None => out.push(check),
+                Some(i) if check.breached && !out[i].breached => out[i] = check,
+                Some(_) => {}
+            }
         }
     }
     out
@@ -802,7 +833,8 @@ pub fn close_periods(meta: &Meta, project: &str, ev: &Evaluated) {
         target: c.suggested,
     });
     if let Ok(j) = serde_json::to_string(&json!({
-        "missed": missed, "goals": snapshot, "rows": rows, "suggestion": suggestion,
+        "day": today, "missed": missed, "goals": snapshot, "rows": rows,
+        "suggestion": suggestion,
     })) {
         let _ = meta.set_project_setting(project, "goals_snapshot", &j);
     }
@@ -818,6 +850,28 @@ fn last_pass(meta: &Meta, project: &str) -> Result<serde_json::Value, Error> {
             serde_json::from_str(&j)
                 .map_err(|e| Error::Storage(format!("the goals' last values cannot be read: {e}")))
         })
+}
+
+/// Whether the hourly pass has nothing left to do today: no goal nor
+/// objective to follow, none in the last snapshot either, and a target
+/// already suggested today.
+#[must_use]
+pub fn nothing_to_follow(meta: &Meta, project: &str) -> bool {
+    let (Ok(goals), Ok(planned), Ok(last)) = (
+        stored(meta, project),
+        read::<Objective>(meta, project, OBJECTIVES),
+        last_pass(meta, project),
+    ) else {
+        return false;
+    };
+    let none = |key: &str| last[key].as_array().is_some_and(Vec::is_empty);
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    goals.is_empty()
+        && planned.iter().all(|o| o.archived.is_some())
+        && none("goals")
+        && none("missed")
+        && last["suggestion"].is_object()
+        && last["day"].as_str() == Some(today.as_str())
 }
 
 /// What a snapshot says: (objectives with a missed key result, goal lines

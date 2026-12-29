@@ -10,8 +10,9 @@
 //! when the app address is set or changes, and once a day. The first that
 //! answers 2xx with something other than an HTML page wins (an SPA serves
 //! its `index.html` with 200 on every path, which says nothing). If none
-//! qualifies, the probe keeps `/`. A path set in Settings › Alerts is the
-//! one override and is never replaced.
+//! qualifies, the probe keeps `/`. A route found before stays while the app
+//! fails on it ([`detect_again`], D-277). A path set in Settings › Alerts is
+//! the one override and is never replaced.
 
 use openlens_meta::Meta;
 use serde::{Deserialize, Serialize};
@@ -78,6 +79,22 @@ pub fn detect(mut fetch: impl FnMut(&str) -> Option<Answer>) -> Option<&'static 
         .copied()
         .filter(|r| !r.contains('*'))
         .find(|&r| fetch(r).is_some_and(|a| qualifies(&a)))
+}
+
+/// [`detect`] when a route was found `before`. It is asked first and stays
+/// while it answers with a server error or not at all: the app is failing,
+/// and the home page would say that it is up. Any other answer that is not
+/// a health route's (a 404, an HTML page) drops it.
+pub fn detect_again(
+    before: Option<&str>,
+    mut fetch: impl FnMut(&str) -> Option<Answer>,
+) -> Option<String> {
+    if let Some(route) = before
+        && fetch(route).is_none_or(|a| a.0 >= 500 || qualifies(&a))
+    {
+        return Some(route.to_owned());
+    }
+    detect(fetch).map(str::to_owned)
 }
 
 fn load(meta: &Meta, project: &str) -> Option<Detection> {
@@ -213,6 +230,32 @@ mod tests {
         assert!(
             qualifies(&(200, Some("text/html".into()), b"ok".to_vec())),
             "a bare ok sent as text/html is a health route"
+        );
+    }
+
+    #[test]
+    fn a_failing_health_route_is_not_a_missing_one() {
+        let other = "/api/health";
+        let ok = || -> Answer { (200, Some("application/json".into()), b"{}".to_vec()) };
+        let page = |code: u16| -> Answer { (code, Some("text/plain".into()), b"no".to_vec()) };
+        // What `/healthz` answers, while another route is a good one.
+        let again = |known: Option<Answer>| {
+            detect_again(Some("/healthz"), move |path| match path {
+                "/healthz" => known.clone(),
+                p if p == other => Some(ok()),
+                _ => Some(html_page()),
+            })
+        };
+        for kept in [Some(page(503)), Some(page(500)), None, Some(ok())] {
+            assert_eq!(again(kept.clone()).as_deref(), Some("/healthz"), "{kept:?}");
+        }
+        for gone in [page(404), html_page()] {
+            assert_eq!(again(Some(gone)).as_deref(), Some(other));
+        }
+        assert_eq!(
+            detect_again(None, |_| Some(page(503))),
+            None,
+            "a server error is not enough to find one"
         );
     }
 

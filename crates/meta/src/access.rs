@@ -61,9 +61,8 @@ impl Meta {
         Ok((t, plain))
     }
 
-    /// Add `project` to the projects `user` sees (#841): a project an App
-    /// maintainer created on *Connect an app*. Nothing for a user who sees
-    /// every project.
+    /// Add `project` to the projects `user` sees (#841): a project they
+    /// created. Nothing for a user who sees every project, or the owner.
     pub fn grant_project_to_user(&self, user: &str, project: &str) -> Result<()> {
         self.with(|c| {
             let own: Option<String> = c
@@ -251,7 +250,8 @@ impl Meta {
     }
 
     /// A one-time login link for a user (`None`: the owner, i.e. admin of
-    /// everything, as with the admin token).
+    /// everything, as with the admin token). Refuses a user who is gone or
+    /// whose sign-in is disabled.
     pub fn create_login_link_for(&self, user_id: Option<&str>, ttl_secs: i64) -> Result<String> {
         let token = format!("ll_{}", token(40));
         let expires = Utc::now().timestamp() + ttl_secs;
@@ -260,6 +260,22 @@ impl Meta {
                 "DELETE FROM login_links WHERE expires_at < ?1",
                 [Utc::now().timestamp()],
             )?;
+            if let Some(id) = user_id {
+                let disabled: Option<i64> = c
+                    .query_row("SELECT disabled FROM users WHERE id = ?1", [id], |r| {
+                        r.get(0)
+                    })
+                    .optional()?;
+                match disabled {
+                    Some(0) => {}
+                    Some(_) => {
+                        return Err(MetaError::Invalid(
+                            "the user is disabled: enable their sign-in first",
+                        ));
+                    }
+                    None => return Err(MetaError::Invalid("no such user")),
+                }
+            }
             c.execute(
                 "INSERT INTO login_links (hash, expires_at, user_id) VALUES (?1, ?2, ?3)",
                 params![sha256_hex(&token), expires, user_id],
@@ -329,7 +345,7 @@ fn owner_rights(c: &Connection, owner: &str) -> Result<Option<Rights>> {
 }
 
 /// A comma-separated project list, as `users.projects` stores it.
-fn split_projects(p: &str) -> Vec<String> {
+pub(crate) fn split_projects(p: &str) -> Vec<String> {
     p.split(',')
         .filter(|s| !s.is_empty())
         .map(str::to_owned)

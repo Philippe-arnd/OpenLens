@@ -12,10 +12,14 @@
 #   openlens-obs (D-146).
 # Prints the version it set. A build release (vX.Y.Z-YYMMDD-sha) gets X.Y.Z:
 # a short sha is not always a valid SemVer identifier (a leading zero).
-# usage: scripts/release/set-version.sh vX.Y.Z
+# With --cargo, only the Cargo workspace: the Nix package has no Node.js, and
+# builds no SDK (deploy/nix/package.nix).
+# usage: scripts/release/set-version.sh [--cargo] vX.Y.Z
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-tag="${1:?usage: scripts/release/set-version.sh vX.Y.Z}"
+cargo_only=
+if [ "${1:-}" = --cargo ]; then cargo_only=1; shift; fi
+tag="${1:?usage: scripts/release/set-version.sh [--cargo] vX.Y.Z}"
 v="${tag#v}"
 if [[ "$v" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-[0-9]{6}-[0-9a-f]{7,}$ ]]; then v="${BASH_REMATCH[1]}"; fi
 [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a release version: $tag" >&2; exit 1; }
@@ -35,6 +39,8 @@ awk -v v="$v" -v names="$members" 'BEGIN{n=split(names, a, "\n"); for (i=1; i<=n
   /^version = / && (name in m){print "version = \"" v "\""; name=""; next}
   /^\[\[package\]\]/{name=""} {print}' Cargo.lock > Cargo.lock.new
 mv Cargo.lock.new Cargo.lock
+grep -q "^version = \"$v\"" Cargo.toml || { echo "Cargo.toml version not set" >&2; exit 1; }
+if [ -n "$cargo_only" ]; then echo "$v"; exit 0; fi
 
 node - "$v" <<'EOF'
 const fs = require("fs");
@@ -58,5 +64,4 @@ setline sdk/python/pyproject.toml '^version = ' "version = \"$v\""
 setline sdk/python/openlens/__init__.py '^__version__ = ' "__version__ = \"$v\""
 setline sdk/ruby/lib/openlens.rb '^  VERSION = ' "  VERSION = \"$v\""
 
-grep -q "^version = \"$v\"" Cargo.toml || { echo "Cargo.toml version not set" >&2; exit 1; }
 echo "$v"

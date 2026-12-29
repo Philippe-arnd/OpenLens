@@ -164,7 +164,10 @@ async fn a_landing_page_gives_a_visitor_to_account_rate_between_its_bounds() {
     assert!(linked > 0, "the linked accounts landed from search: {by:?}");
 
     let b = board(&q, "p", &f, None).await.unwrap();
-    let v = b.visitors.expect("a landing page shows the Visitors block");
+    let v = b
+        .home
+        .visitors
+        .expect("a landing page shows the Visitors block");
     let home = v.pages.iter().find(|p| p.value == "/").expect("{v:?}");
     assert!(
         home.signed_up > 0 && home.signed_up < home.visitors,
@@ -176,7 +179,7 @@ async fn a_landing_page_gives_a_visitor_to_account_rate_between_its_bounds() {
             .iter()
             .any(|c| c.value == "search" && c.signup_rate() > 0.0)
     );
-    assert_eq!(b.lifecycle.map(|x| x.total), Some(l.total));
+    assert_eq!(b.home.lifecycle.map(|x| x.total), Some(l.total));
 }
 
 /// #714: with `plans:` in the map, a person whose plan resolves to a paid
@@ -208,6 +211,43 @@ async fn a_pro_plan_user_is_paid_when_the_map_declares_plans() {
     assert!(
         stage(&without, "paid").is_none(),
         "without plans:, a plan alone is not paid: {without:?}"
+    );
+}
+
+/// Split by plan, a person who changed plan is in the group of their last
+/// one, the plan that says whether they pay.
+#[tokio::test]
+async fn a_person_who_changed_plan_is_in_the_group_of_the_last_one() {
+    let mut evs = Vec::new();
+    for (who, before, now) in [("stopped", "pro", "free"), ("payer", "pro", "pro")] {
+        let s = format!("s-{who}");
+        for (event, mins, plan) in [("$identify", 60, before), ("$pageview", 59, now)] {
+            let mut e = ev(who, event, &s, mins, "/", "{}");
+            e.plan = Some(plan.into());
+            evs.push(e);
+        }
+    }
+    let (_dir, q) = store(&evs);
+    let map = openlens_featuremap::parse(&openlens_testkit::plans_feature_map())
+        .map
+        .unwrap();
+    let l = lifecycle(&q, "p", Some((&map, 1)), &Filters::default(), By::Plan)
+        .await
+        .unwrap();
+    let of = |plan: &str, key: &str| {
+        l.groups
+            .iter()
+            .find(|g| g.value == plan)
+            .and_then(|g| g.stages.iter().find(|s| s.key == key))
+            .map(|s| s.people)
+    };
+    assert_eq!(
+        (of("free", "account"), of("free", "paid")),
+        (Some(1), Some(0))
+    );
+    assert_eq!(
+        (of("pro", "account"), of("pro", "paid")),
+        (Some(1), Some(1))
     );
 }
 
@@ -256,7 +296,7 @@ async fn a_daily_user_who_signed_up_before_the_window_is_an_existing_user() {
     assert!(!l.is_empty());
 
     let b = board(&q, "p", &f, None).await.unwrap();
-    let shown = b.lifecycle.expect("the board keeps the block");
+    let shown = b.home.lifecycle.expect("the board keeps the block");
     assert_eq!(shown.total, l.total, "the board and the command agree");
     assert_eq!(shown.note, l.note);
 }

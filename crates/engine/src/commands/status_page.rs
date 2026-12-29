@@ -174,14 +174,15 @@ pub fn check_name(raw: &str) -> Result<String, Error> {
 
 /// The environments that can be shown besides production: the monitored
 /// ones (Settings → Environments).
-#[must_use]
-pub fn monitored(meta: &Meta, project: &str) -> Vec<String> {
-    let json = meta.project_setting(project, "environments").ok().flatten();
-    Rules::parse(json.as_deref())
-        .monitors
-        .into_iter()
-        .map(|m| m.env)
-        .collect()
+///
+/// # Errors
+/// They cannot be read: without them, the page's components would be lost.
+pub fn monitored(meta: &Meta, project: &str) -> Result<Vec<String>, Error> {
+    let json = meta
+        .project_setting(project, "environments")
+        .map_err(storage)?;
+    let monitors = Rules::parse(json.as_deref()).monitors;
+    Ok(monitors.into_iter().map(|m| m.env).collect())
 }
 
 /// Components as stored: production first (named [`DEFAULT_NAME`] when
@@ -269,12 +270,10 @@ pub(crate) fn settings_of(row: &StatusPageRow, monitored: &[String]) -> Settings
 /// # Errors
 /// When the store cannot be read.
 pub fn load(meta: &Meta, project: &str) -> Result<Settings, Error> {
-    Ok(meta
-        .status_page(project)
-        .map_err(storage)?
-        .map_or_else(Settings::default, |row| {
-            settings_of(&row, &monitored(meta, project))
-        }))
+    match meta.status_page(project).map_err(storage)? {
+        Some(row) => Ok(settings_of(&row, &monitored(meta, project)?)),
+        None => Ok(Settings::default()),
+    }
 }
 
 async fn project<H: Host>(host: &H, id: &str) -> Result<openlens_meta::Project, Error> {
@@ -319,7 +318,7 @@ impl Command for Get {
         let settings = load(host.meta(), &p.id)?;
         Ok(View {
             path: settings.slug.as_ref().map(|s| format!("/status/{s}")),
-            monitored: monitored(host.meta(), &p.id),
+            monitored: monitored(host.meta(), &p.id)?,
             address: app_address(host.meta(), &p.id),
             settings,
         })
@@ -389,7 +388,7 @@ impl Command for Set {
     async fn run<H: Host>(host: &H, _: &Caller, i: SetInput) -> Result<View, Error> {
         let p = project(host, &i.project).await?;
         let meta = host.meta();
-        let envs = monitored(meta, &p.id);
+        let envs = monitored(meta, &p.id)?;
         let current = load(meta, &p.id)?;
         let s = changed(&current, &i, &envs)?;
         if let Some(slug) = &s.slug {
@@ -603,7 +602,7 @@ impl Public {
 /// The component an incident rule is about, and whether the rule takes it
 /// down (`down`, the probe) or only degrades it (`failing`, no longer
 /// raised: #1143). Missing traffic says nothing about a component (#1151,
-/// D-196).
+/// D-196). The store reads the same rules: `Meta::outage_refs`.
 fn incident_component(rule: &str) -> Option<(&str, &'static str)> {
     match split_incident_rule(rule) {
         Some((env, "down")) => Some((env, "down")),
@@ -772,7 +771,7 @@ pub fn public(
             .map(|c| c.name.clone())
     };
     let shown: HashSet<&str> = components.iter().map(|c| c.environment.as_str()).collect();
-    let refs = meta.incident_refs(project, since_90).map_err(storage)?;
+    let refs = meta.outage_refs(project, since_90).map_err(storage)?;
     let open: Vec<(&str, &'static str, i64)> = refs
         .iter()
         .filter(|i| i.ended_at.is_none())
@@ -958,7 +957,7 @@ impl Command for GetPublic {
             .filter(|r| r.enabled)
             .ok_or(Error::NotFound)?;
         let p = project(host, &row.project).await?;
-        let s = settings_of(&row, &monitored(meta, &p.id));
+        let s = settings_of(&row, &monitored(meta, &p.id)?);
         let mut v = public(meta, &p.id, &p.name, &s.components, true, Utc::now())?;
         if s.link {
             v.url = app_address(meta, &p.id);

@@ -19,6 +19,71 @@ fn check_role(role: &str, projects: Option<&[String]>) -> Result<()> {
     }
 }
 
+/// Why the only enabled admin keeps the role.
+const LAST_ADMIN: &str = "the last admin must stay an admin";
+
+/// An email as it is stored: trimmed and lowercased.
+fn check_email(email: &str) -> Result<String> {
+    let email = email.trim().to_lowercase();
+    if email.len() > 200 || !email.contains('@') || email.chars().any(char::is_whitespace) {
+        return Err(MetaError::Invalid("invalid email"));
+    }
+    Ok(email)
+}
+
+/// A display name, trimmed; none when blank.
+fn check_name(name: Option<&str>) -> Result<Option<&str>> {
+    let name = name.map(str::trim).filter(|n| !n.is_empty());
+    if name.is_some_and(|n| n.chars().count() > 80) {
+        return Err(MetaError::Invalid("name must be at most 80 characters"));
+    }
+    Ok(name)
+}
+
+/// A time zone name's characters; whether the zone exists is the caller's
+/// to check.
+fn check_zone(timezone: Option<&str>) -> Result<()> {
+    if let Some(tz) = timezone
+        && (tz.is_empty()
+            || tz.len() > 64
+            || !tz
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/_+-".contains(&b)))
+    {
+        return Err(MetaError::Invalid(
+            "time zone must be an IANA name like Europe/Paris",
+        ));
+    }
+    Ok(())
+}
+
+/// A project list as `users.projects` stores it.
+fn join_projects(p: &[String]) -> String {
+    p.iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// What [`Meta::change_user`] stores: the whole profile, then, when given,
+/// whether sign-in is disabled and the time zone.
+#[derive(Debug, Clone, Copy)]
+pub struct UserChange<'a> {
+    /// The display name; `None` or blank removes it.
+    pub name: Option<&'a str>,
+    /// The email.
+    pub email: &'a str,
+    /// `admin`, `maintainer` or `viewer`.
+    pub role: &'a str,
+    /// The projects they see (`None`: all).
+    pub projects: Option<&'a [String]>,
+    /// Disable (`true`) or enable sign-in; `None` leaves it.
+    pub disabled: Option<bool>,
+    /// The time zone, blank to clear it; `None` leaves it.
+    pub timezone: Option<&'a str>,
+}
+
 impl Meta {
     /// Invite or update a user. `role` is `admin`, `maintainer` (an App
     /// maintainer, #844: always limited to projects) or `viewer`;
@@ -29,24 +94,48 @@ impl Meta {
         role: &str,
         projects: Option<&[String]>,
     ) -> Result<User> {
-        let email = email.trim().to_lowercase();
-        if email.len() > 200 || !email.contains('@') || email.chars().any(char::is_whitespace) {
-            return Err(MetaError::Invalid("invalid email"));
-        }
+        self.invite_user(email, None, role, projects)
+    }
+
+    /// [`Meta::upsert_user`] with a display name (`None` or blank: the one
+    /// they have). Refuses to demote the last admin, and to invite someone
+    /// whose sign-in is disabled. A new user gets a random id, never one
+    /// used before (D-273); one who exists keeps theirs.
+    pub fn invite_user(
+        &self,
+        email: &str,
+        name: Option<&str>,
+        role: &str,
+        projects: Option<&[String]>,
+    ) -> Result<User> {
+        let email = check_email(email)?;
+        let name = check_name(name)?;
         check_role(role, projects)?;
-        let projects = projects.map(|p| {
-            p.iter()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(",")
-        });
-        let id = slug(&email.replace('@', "-at-"));
+        let projects = projects.map(join_projects);
         self.with(|c| {
+            let known: Option<(String, i64)> = c
+                .query_row(
+                    "SELECT id, disabled FROM users WHERE email = ?1",
+                    [&email],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            if let Some((id, disabled)) = &known {
+                if *disabled != 0 {
+                    return Err(MetaError::Invalid(
+                        "the user with that email is disabled: enable their sign-in first",
+                    ));
+                }
+                if role != "admin" && Self::last_admin(c, id)? {
+                    return Err(MetaError::Invalid(LAST_ADMIN));
+                }
+            }
+            let id = known.map_or_else(|| format!("u_{}", token(20)), |(id, _)| id);
             c.execute(
-                "INSERT INTO users (id, email, role, projects, created_at) VALUES (?1, ?2, ?3, ?4, ?5) \
-                 ON CONFLICT(email) DO UPDATE SET role = excluded.role, projects = excluded.projects",
-                params![id, email, role, projects, Utc::now().to_rfc3339()],
+                "INSERT INTO users (id, email, role, projects, created_at, name) VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+                 ON CONFLICT(email) DO UPDATE SET role = excluded.role, projects = excluded.projects, \
+                 name = COALESCE(excluded.name, name)",
+                params![id, email, role, projects, Utc::now().to_rfc3339(), name],
             )?;
             Ok(c.query_row(
                 &format!("{USER_SELECT} WHERE email = ?1"),
@@ -68,15 +157,19 @@ impl Meta {
     }
 
     /// Drop a user's password and second factor (#428, #440, an admin's
-    /// reset) in one statement: they sign in with a one-time link and set a
-    /// new one; sessions issued before `at` end.
+    /// reset), and the sign-in links they had: they sign in with a new
+    /// one-time link and set a new one; sessions issued before `at` end.
     pub fn clear_password(&self, id: &str, at: i64) -> Result<bool> {
         self.with(|c| {
-            Ok(c.execute(
+            let tx = c.unchecked_transaction()?;
+            tx.execute("DELETE FROM login_links WHERE user_id = ?1", [id])?;
+            let done = tx.execute(
                 "UPDATE users SET password_hash = NULL, password_at = ?2, totp_secret = NULL, \
                  totp_at = NULL, totp_step = NULL, totp_recovery = NULL WHERE id = ?1",
                 params![id, at],
-            )? == 1)
+            )? == 1;
+            tx.commit()?;
+            Ok(done)
         })
     }
 
@@ -206,30 +299,37 @@ impl Meta {
         role: &str,
         projects: Option<&[String]>,
     ) -> Result<Option<User>> {
-        let email = email.trim().to_lowercase();
-        if email.len() > 200 || !email.contains('@') || email.chars().any(char::is_whitespace) {
-            return Err(MetaError::Invalid("invalid email"));
-        }
-        check_role(role, projects)?;
-        let name = name.map(str::trim).filter(|n| !n.is_empty());
-        if name.is_some_and(|n| n.chars().count() > 80) {
-            return Err(MetaError::Invalid("name must be at most 80 characters"));
-        }
-        let projects = projects.map(|p| {
-            p.iter()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(",")
-        });
+        self.change_user(
+            id,
+            &UserChange {
+                name,
+                email,
+                role,
+                projects,
+                disabled: None,
+                timezone: None,
+            },
+        )
+    }
+
+    /// Change a user all at once: when a part is refused, nothing is
+    /// stored. `None` for an unknown user.
+    pub fn change_user(&self, id: &str, u: &UserChange<'_>) -> Result<Option<User>> {
+        let email = check_email(u.email)?;
+        check_role(u.role, u.projects)?;
+        let name = check_name(u.name)?;
+        let projects = u.projects.map(join_projects);
+        let zone = u.timezone.map(|t| Some(t).filter(|t| !t.is_empty()));
+        check_zone(zone.flatten())?;
         self.with(|c| {
-            if role != "admin" && Self::last_admin(c, id)? {
-                return Err(MetaError::Invalid("the last admin must stay an admin"));
+            let tx = c.unchecked_transaction()?;
+            if u.role != "admin" && Self::last_admin(&tx, id)? {
+                return Err(MetaError::Invalid(LAST_ADMIN));
             }
-            let n = c
+            let n = tx
                 .execute(
                     "UPDATE users SET name = ?2, email = ?3, role = ?4, projects = ?5 WHERE id = ?1",
-                    params![id, name, email, role, projects],
+                    params![id, name, email, u.role, projects],
                 )
                 .map_err(|e| match e {
                     rusqlite::Error::SqliteFailure(f, _)
@@ -242,47 +342,30 @@ impl Meta {
             if n == 0 {
                 return Ok(None);
             }
-            Ok(c.query_row(&format!("{} WHERE id = ?1", USER_SELECT), [id], user_from_row)
-                .optional()?)
+            if let Some(disabled) = u.disabled {
+                set_disabled_in(&tx, id, disabled)?;
+            }
+            if let Some(zone) = zone {
+                set_zone_in(&tx, id, zone)?;
+            }
+            let user = tx
+                .query_row(&format!("{USER_SELECT} WHERE id = ?1"), [id], user_from_row)
+                .optional()?;
+            tx.commit()?;
+            Ok(user)
         })
     }
 
     /// Disable or enable sign-in. Disabling ends the user's sessions at
     /// once and drops their pending links. Refuses the last admin.
     pub fn set_user_disabled(&self, id: &str, disabled: bool) -> Result<bool> {
-        self.with(|c| {
-            if disabled && Self::last_admin(c, id)? {
-                return Err(MetaError::Invalid("the last admin cannot be disabled"));
-            }
-            if disabled {
-                c.execute("DELETE FROM login_links WHERE user_id = ?1", [id])?;
-            }
-            Ok(c.execute(
-                "UPDATE users SET disabled = ?2 WHERE id = ?1",
-                params![id, i64::from(disabled)],
-            )? == 1)
-        })
+        self.with(|c| set_disabled_in(c, id, disabled))
     }
 
     /// Set (or clear, with `None`) the time zone a user reads times in.
     pub fn set_user_timezone(&self, id: &str, timezone: Option<&str>) -> Result<bool> {
-        if let Some(tz) = timezone
-            && (tz.is_empty()
-                || tz.len() > 64
-                || !tz
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"/_+-".contains(&b)))
-        {
-            return Err(MetaError::Invalid(
-                "time zone must be an IANA name like Europe/Paris",
-            ));
-        }
-        self.with(|c| {
-            Ok(c.execute(
-                "UPDATE users SET timezone = ?2 WHERE id = ?1",
-                params![id, timezone],
-            )? == 1)
-        })
+        check_zone(timezone)?;
+        self.with(|c| set_zone_in(c, id, timezone))
     }
 
     /// The user's display choices (#438): the theme (`light`, `dark`, or
@@ -390,4 +473,26 @@ impl Meta {
             Ok(gone)
         })
     }
+}
+
+/// [`Meta::set_user_disabled`], on the caller's connection.
+fn set_disabled_in(c: &Connection, id: &str, disabled: bool) -> Result<bool> {
+    if disabled && Meta::last_admin(c, id)? {
+        return Err(MetaError::Invalid("the last admin cannot be disabled"));
+    }
+    if disabled {
+        c.execute("DELETE FROM login_links WHERE user_id = ?1", [id])?;
+    }
+    Ok(c.execute(
+        "UPDATE users SET disabled = ?2 WHERE id = ?1",
+        params![id, i64::from(disabled)],
+    )? == 1)
+}
+
+/// [`Meta::set_user_timezone`], on the caller's connection.
+fn set_zone_in(c: &Connection, id: &str, timezone: Option<&str>) -> Result<bool> {
+    Ok(c.execute(
+        "UPDATE users SET timezone = ?2 WHERE id = ?1",
+        params![id, timezone],
+    )? == 1)
 }

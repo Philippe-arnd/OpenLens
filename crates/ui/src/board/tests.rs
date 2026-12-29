@@ -4,7 +4,7 @@ use super::*;
 use crate::analysed::finding;
 use openlens_engine::analysed::Analysed;
 use openlens_engine::findings::{Finding, Kind, Priority};
-use openlens_engine::{BoardWindow, Period, ReleaseRow, RetentionRow, Sessions, TaskValue};
+use openlens_engine::{BoardWindow, Period, ReleaseMarker, Sessions, TaskValue};
 
 #[test]
 fn the_waiting_panel_says_the_wait_and_hides_when_the_board_follows() {
@@ -183,6 +183,67 @@ fn the_last_7_days_count_and_mark_their_releases() {
     assert!(head.contains("No release in this period."), "{head}");
 }
 
+/// D-264: a board behind its data says when its numbers are from, in the
+/// reader's zone. A live one says nothing.
+#[test]
+fn a_board_behind_its_data_says_when_it_was_computed() {
+    let mut b = full();
+    assert!(!page(&b).contains("Numbers from"));
+    let at = chrono::DateTime::parse_from_rfc3339("2026-12-28T13:05:00Z").unwrap();
+    let at = at.with_timezone(&chrono::Utc);
+    b.computed_at = Some(at);
+    assert!(page(&b).contains("Numbers from"));
+    let line = |tz: &str| computed_line(at, tz).into_string();
+    assert!(line("UTC").contains(">13:05<"), "{}", line("UTC"));
+    assert!(line("Europe/Paris").contains(">14:05<"));
+    // Behind a share link the reader did not choose the zone: it is named.
+    assert!(!line("Europe/Paris").contains("Europe/Paris"));
+    let shared = render_shared(|| computed_line(at, "Europe/Paris")).into_string();
+    assert!(shared.contains(">14:05</time> Europe/Paris"), "{shared}");
+}
+
+/// A share link to a project without an event says so. How to connect the
+/// app is for the project's people: the reader has neither key nor host.
+#[test]
+fn an_empty_board_behind_a_share_link_shows_no_setup() {
+    let html = shared_page(&Board::default());
+    assert!(html.contains("No data yet"), "{html}");
+    for setup in [
+        "/c.js",
+        "data-key",
+        "agents.md",
+        "warming up",
+        "project key",
+    ] {
+        assert!(!html.contains(setup), "{setup}: {html}");
+    }
+    assert!(page(&Board::default()).contains("/c.js"));
+}
+
+/// D-266: a board says when the long numbers it shows were counted, and
+/// which ones they are. It says nothing when it shows none.
+#[test]
+fn a_board_dates_the_long_numbers_that_it_shows() {
+    let mut b = full();
+    let at = chrono::DateTime::parse_from_rfc3339("2026-12-28T13:05:00Z").unwrap();
+    b.long_computed_at = Some(at.with_timezone(&chrono::Utc));
+    b.newest_releases.clear();
+    assert!(!page(&b).contains("Numbers from"));
+    b.users.known = 40;
+    b.accounts = Some(openlens_engine::board_focus::AccountsTile::default());
+    let html = page(&b);
+    let line = between(&html, "Numbers from", "</p>");
+    assert!(line.contains(">13:05<"), "{line}");
+    assert!(
+        line.contains(" for known users, active accounts."),
+        "{line}"
+    );
+    // Without a window, its active users are those of the last 30 days.
+    b.window = None;
+    b.newest_releases = vec![marker("v2", "2026-12-28 09:00")];
+    assert!(page(&b).contains(" for active users, known users, active accounts, releases."));
+}
+
 #[test]
 fn the_page_head_says_the_window_once() {
     let html = page(&full());
@@ -224,8 +285,9 @@ fn the_board_reads_in_the_mockup_order() {
     for w in order.windows(2) {
         assert!(at(w[0]) < at(w[1]), "{} before {}", w[0], w[1]);
     }
-    // The retention line ends the board (#620): the release comparison
-    // and the secondary cards left for their pages, no disclosure stays.
+    // The link to the weekly cohorts ends the board (#620, #1198): the
+    // release comparison and the secondary cards left for their pages, no
+    // disclosure stays.
     let tail = &html[at("Do they come back?")..];
     assert!(
         !tail.contains("<section") && !tail.contains("<details"),
@@ -235,10 +297,10 @@ fn the_board_reads_in_the_mockup_order() {
 }
 
 #[test]
-fn the_release_table_prints_first_seen_as_the_other_screens_do() {
+fn the_board_prints_no_first_seen_and_no_iso_time() {
     // #556: the table printed the engine's ISO string (`…T20:49`). Since
     // #620 the table is on the Releases page; the board prints no first
-    // seen at all, in either form, and no ISO time anywhere.
+    // seen at all, and no ISO time anywhere.
     let p = ProjectInfo {
         id: "p1",
         name: "P",
@@ -246,13 +308,7 @@ fn the_release_table_prints_first_seen_as_the_other_screens_do() {
     };
     let b = Board {
         total_events: 1,
-        releases: vec![openlens_engine::ReleaseRow {
-            release: "v2".into(),
-            first_seen: "2026-11-16T20:49:31.5Z".into(),
-            users: 3,
-            sessions: 4,
-            ..openlens_engine::ReleaseRow::default()
-        }],
+        newest_releases: vec![marker("v2", "2026-11-16 20:49")],
         ..Board::default()
     };
     let html = board(&p, &b, &Filters::default(), "h", None, &[]).into_string();
@@ -289,8 +345,15 @@ pub(super) fn three() -> Vec<Finding> {
     .collect()
 }
 
+fn marker(release: &str, first_seen: &str) -> ReleaseMarker {
+    ReleaseMarker {
+        release: release.into(),
+        first_seen: first_seen.into(),
+    }
+}
+
 /// A board with three findings, a window compared with the one before,
-/// a few days of active users, two releases and three cohorts.
+/// a few days of active users and two releases.
 pub(super) fn full() -> Board {
     let now = Sessions {
         count: 600,
@@ -334,36 +397,10 @@ pub(super) fn full() -> Board {
             ("2026-11-17".into(), 80),
             ("2026-11-18".into(), 40),
         ],
-        releases: vec![
-            ReleaseRow {
-                release: "v2".into(),
-                first_seen: "2026-11-16T20:49:31Z".into(),
-                users: 144,
-                all_visitors: 200,
-                sessions: 623,
-                error_rate: 0.334,
-                avg_secs: 237.0,
-                bounce_rate: 0.0,
-                tasks_per_session: 2.48,
-                value: TaskValue::new(623, 467, true),
-                ..ReleaseRow::default()
-            },
-            ReleaseRow {
-                release: "v1".into(),
-                first_seen: "2026-09-03T10:00:00Z".into(),
-                users: 300,
-                all_visitors: 420,
-                sessions: 4814,
-                error_rate: 0.029,
-                avg_secs: 272.0,
-                bounce_rate: 0.032,
-                tasks_per_session: 2.76,
-                value: TaskValue::new(4814, 3851, true),
-                ..ReleaseRow::default()
-            },
+        newest_releases: vec![
+            marker("v2", "2026-11-16 20:49"),
+            marker("v1", "2026-09-03 10:00"),
         ],
-        retention_trend: openlens_engine::retention_trend(&cohorts()),
-        retention: cohorts(),
         curves: Some(curves(10)),
         ..Board::default()
     }
@@ -389,27 +426,6 @@ pub(super) fn curves(days: usize) -> openlens_engine::Curves {
         series,
         features: Vec::new(),
     }
-}
-
-/// Three weekly cohorts; the newest is still living its week 1.
-fn cohorts() -> Vec<RetentionRow> {
-    vec![
-        RetentionRow {
-            week: "2026-10-05".into(),
-            users: 41,
-            weeks: vec![0.61, 0.5],
-        },
-        RetentionRow {
-            week: "2026-10-12".into(),
-            users: 29,
-            weeks: vec![0.24, 0.2],
-        },
-        RetentionRow {
-            week: "2026-10-19".into(),
-            users: 12,
-            weeks: vec![0.93],
-        },
-    ]
 }
 
 pub(super) fn page(b: &Board) -> String {
@@ -447,7 +463,7 @@ fn every_kpi_delta_has_a_sign_and_says_what_it_compares_with() {
         );
         assert!(d.contains('+') || d.contains('−'), "a sign: {d}");
         assert!(
-            d.contains("vs the 10 days before") || d.contains("was ") || d.contains("v1: "),
+            d.contains("vs the 10 days before") || d.contains("was "),
             "what it is compared with: {d}"
         );
     }
@@ -489,17 +505,6 @@ fn each_kpi_definition_opens_from_its_button() {
 }
 
 #[test]
-fn heat_cells_are_shaded_by_tenths() {
-    assert!(charts::tenth(1.0) > charts::tenth(0.5));
-    assert!(charts::tenth(0.5) > charts::tenth(0.04));
-    // The cohort table lives on People › Retention since #619.
-    let html = crate::people::cohort_table(&full()).into_string();
-    let heat = between(&html, r#"<table class="heat">"#, "</table>");
-    assert!(heat.contains(r#"class="hc p9">93%"#), "{heat}");
-    assert!(heat.contains(r#"class="hc p5">50%"#), "{heat}");
-}
-
-#[test]
 fn the_board_has_no_inline_style_or_script() {
     for html in [page(&full()), shared_page(&full())] {
         assert!(!html.contains(" style="), "{html}");
@@ -534,42 +539,6 @@ fn the_shared_board_hides_what_needs_a_login() {
         assert!(own.contains(needle), "the signed-in board has {needle}");
         assert!(!shared.contains(needle), "the shared board hides {needle}");
     }
-}
-
-#[test]
-fn the_board_keeps_one_retention_line_and_the_table_moves() {
-    let b = full();
-    let t = b.retention_trend.clone().unwrap();
-    let html = page(&b);
-    let line = between(&html, r#"id="ret-h""#, "</section>");
-    // The two complete cohorts' numbers, as the engine picked them, and
-    // its tag; not the newest cohort's partial week.
-    assert!(
-        line.contains(&pct(t.oldest.1)) && line.contains(&pct(t.newest.1)),
-        "{line}"
-    );
-    let partial = cohorts().last().unwrap().weeks[0];
-    assert!(!line.contains(&pct(partial)), "{line}");
-    let tag = if t.newest.1 < t.oldest.1 {
-        "Falling"
-    } else {
-        "Rising"
-    };
-    assert!(line.contains(tag), "{line}");
-    assert!(line.contains("/p/p1/retention"), "{line}");
-    // The table is on the Retention tab, not here.
-    assert!(!html.contains("First seen (week of)"), "{html}");
-    // Too few complete cohorts: the line says why, without numbers.
-    let early = Board {
-        retention_trend: None,
-        ..full()
-    };
-    let html = page(&early);
-    let line = between(&html, r#"id="ret-h""#, "</section>");
-    assert!(
-        line.contains("Not enough complete cohorts") && !line.contains('%'),
-        "{line}"
-    );
 }
 
 /// One release's numbers: `bad` of `sessions` sessions hit an error.

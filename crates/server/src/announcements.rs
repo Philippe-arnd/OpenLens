@@ -19,6 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::AppState;
+use crate::commands::ZoneQuery;
 use crate::web::html_page;
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -592,11 +593,12 @@ async fn api_list(
     }
 }
 
-/// `POST /api/projects/{id}/announcements`: `announcements.create`.
+/// `POST /api/projects/{id}/announcements[?tz=]`: `announcements.create`.
 async fn api_create(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(zone): Query<ZoneQuery>,
     Json(v): Json<Value>,
 ) -> Response {
     let p = match open(&state, &headers, &id).await {
@@ -607,7 +609,11 @@ async fn api_create(
         Ok(i) => i,
         Err(r) => return *r,
     };
-    match ann::Create::run(&state, &Caller::default(), input).await {
+    let caller = match zone.caller() {
+        Ok(c) => c,
+        Err(e) => return failed(e),
+    };
+    match ann::Create::run(&state, &caller, input).await {
         Ok(a) => {
             crate::privacy::audit(
                 &state,
@@ -622,11 +628,13 @@ async fn api_create(
     }
 }
 
-/// `PATCH /api/projects/{id}/announcements/{a}`: `announcements.update`.
+/// `PATCH /api/projects/{id}/announcements/{a}[?tz=]`:
+/// `announcements.update`.
 async fn api_change(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((id, a)): Path<(String, i64)>,
+    Query(zone): Query<ZoneQuery>,
     Json(mut v): Json<Value>,
 ) -> Response {
     let p = match open(&state, &headers, &id).await {
@@ -640,7 +648,11 @@ async fn api_change(
         Ok(i) => i,
         Err(r) => return *r,
     };
-    match ann::Update::run(&state, &Caller::default(), input).await {
+    let caller = match zone.caller() {
+        Ok(c) => c,
+        Err(e) => return failed(e),
+    };
+    match ann::Update::run(&state, &caller, input).await {
         Ok(a) => {
             crate::privacy::audit(
                 &state,

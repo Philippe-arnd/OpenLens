@@ -69,7 +69,7 @@ pub struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     /// An agent used the admin token in the last 7 days (#778): which
-    /// one and when, for the warning.
+    /// one and when, for the warning. An admin of every project's only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub admin_token_agent: Option<String>,
     /// The checklist of each project the caller may see (#779, #799).
@@ -304,7 +304,9 @@ impl Wiring {
     }
 }
 
-/// The steps from the stores, at `now`.
+/// The steps from the stores, at `now`. Any token may ask, so whose
+/// account it is and which tokens are used are said to an admin of every
+/// project only.
 ///
 /// # Errors
 /// [`Error::Storage`] when the metadata store cannot be read.
@@ -322,11 +324,13 @@ pub fn status<H: Host>(
         .iter()
         .any(|u| meta.password_of(&u.id).ok().flatten().is_some());
     let account = !admins.is_empty() && (!password || with_password);
-    let account_detail = match admins.first() {
-        None => None,
-        Some(_) if !account => Some("No password yet: set one on My profile".to_owned()),
-        Some(u) => Some(u.email.clone()),
-    };
+    let account_detail = admins.first().filter(|_| caller.admin).map(|u| {
+        if account {
+            u.email.clone()
+        } else {
+            "No password yet: set one on My profile".to_owned()
+        }
+    });
 
     let tokens = meta.api_tokens().map_err(store)?;
     let used = tokens
@@ -338,6 +342,7 @@ pub fn status<H: Host>(
             .is_ok_and(|t| now - t.with_timezone(&chrono::Utc) < chrono::Duration::minutes(10))
     });
     let agent_detail = match (&used, tokens.is_empty()) {
+        (Some((at, _)), _) if !caller.admin => Some(format!("last call {}", ago(at, now))),
         (Some((at, t)), _) => Some(match &t.last_client {
             Some(c) => format!("{} · {}", client_name(c), ago(at, now)),
             None => format!("{} · last call {}", t.label, ago(at, now)),
@@ -416,12 +421,13 @@ pub fn status<H: Host>(
     let next = next_step(&steps, best);
     let suggestions = best.map_or_else(Vec::new, |w| suggestions(host, w));
     let ids: Vec<&str> = projects.iter().map(|w| w.id.as_str()).collect();
-    let (waiting_on_human, waiting_unread) = super::approvals::waiting(meta, &ids, now.timestamp());
+    let (waiting_on_human, waiting_unread) =
+        super::approvals::waiting(meta, caller, &ids, now.timestamp());
     Ok(Status {
         total: steps.len(),
         done,
         project: best.map(|w| w.id.clone()),
-        admin_token_agent: admin_token_agent(host, now),
+        admin_token_agent: caller.admin.then(|| admin_token_agent(host, now)).flatten(),
         projects: projects.iter().map(Wiring::setup).collect(),
         watch_url: best.map(|w| format!("/p/{}/setup", w.id)),
         agent_active,

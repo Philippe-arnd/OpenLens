@@ -103,3 +103,97 @@ fn the_trends_card_offers_one_metric_at_a_time_without_script() {
     assert!(card.contains("up to 31 days"), "{card}");
     assert!(!card.contains("<svg"), "{card}");
 }
+
+/// A window that ended in the past is named by its own days, to the eye and
+/// to a screen reader: they are not the last ones, and today is not in them.
+#[test]
+fn a_past_window_is_named_by_its_own_days() {
+    let mut b = full();
+    b.curves = Some(curves(7));
+    for (label, said) in [
+        (
+            "From 2026-11-01 to 2026-11-07 (7 days)",
+            "from 2026-11-01 to 2026-11-07 (7 days)",
+        ),
+        ("During V2-RC (7 days)", "during V2-RC (7 days)"),
+    ] {
+        b.window = Some(openlens_engine::BoardWindow {
+            days: 7,
+            label: label.into(),
+            until: Some("2026-11-08 00:00".into()),
+            ..openlens_engine::BoardWindow::default()
+        });
+        let card = charts::trends("p1", &b, &[]).into_string();
+        let legend = between(&card, r#"class="legend""#, "</p>");
+        assert!(legend.contains(label), "{legend}");
+        assert!(legend.contains("The 7 days before"), "{legend}");
+        assert!(
+            card.contains(&format!(
+                r#"aria-label="Active users, {said} against the 7 days before. "#
+            )),
+            "{card}"
+        );
+        let head = between(&card, "<thead>", "</thead>");
+        assert!(head.contains(label), "{head}");
+        // A day's card has no room for it.
+        assert!(card.contains(">This period</text>"), "{card}");
+        for wrong in ["Last 7 days", "last 7 days", "today"] {
+            assert!(!card.contains(wrong), "{wrong}: {card}");
+        }
+        assert!(card.contains("Whole days from midnight"), "{card}");
+    }
+    // One that ends now holds today.
+    if let Some(w) = b.window.as_mut() {
+        w.until = None;
+    }
+    let card = charts::trends("p1", &b, &[]).into_string();
+    assert!(
+        card.contains("Last 7 days") && card.contains(", today so far."),
+        "{card}"
+    );
+}
+
+/// A line has no length on one day: a day with no value beside it is a dot,
+/// in each of the two lines and in a tile's curve, and its band is as wide.
+#[test]
+fn a_day_alone_is_drawn_as_a_dot() {
+    // The chart of a metric, without the days' cards that only hover shows.
+    let drawn = |c: openlens_engine::Curves, metric: usize| {
+        let b = Board {
+            curves: Some(c),
+            ..full()
+        };
+        let card = charts::trends("p1", &b, &[]).into_string();
+        let chart = card.split(r#"<svg class="tchart""#).nth(metric + 1);
+        let chart = chart.unwrap();
+        chart[..chart.find(r#"<g class="hv">"#).unwrap()].to_owned()
+    };
+    let dots = |chart: &str| {
+        [r#"<circle class="hc""#, r#"<circle class="hp""#].map(|c| chart.matches(c).count())
+    };
+    // A window of one day, and the day before.
+    assert_eq!(dots(&drawn(curves(1), 0)), [1, 1]);
+    let errors = drawn(curves(1), 1);
+    assert_eq!(dots(&errors), [1, 1]);
+    let from = r#"<polygon class="band" points=""#;
+    let band = &between(&errors, from, r#""></polygon>"#)[from.len()..];
+    let mut xs = band.split(' ').map(|p| p.split(',').next().unwrap());
+    let first = xs.next().unwrap();
+    assert!(xs.any(|x| x != first), "{band}");
+    // A tool used every other day: no value has a neighbour.
+    let mut c = curves(5);
+    for (i, d) in c.series.iter_mut().enumerate() {
+        d.lcp_p75 = (i % 2 == 0).then_some(1000.0 + i as f64);
+    }
+    assert_eq!(dots(&drawn(c.clone(), 3)), [2, 3]);
+    // Days in a row are a line alone.
+    assert_eq!(dots(&drawn(c, 0)), [0, 0]);
+
+    let small = |points: &[Option<f64>]| {
+        let svg = charts::sparkline(points, &[], 150.0, 30.0).into_string();
+        svg.matches("<circle").count()
+    };
+    // The last value has its dot already.
+    assert_eq!(small(&[Some(1.0), Some(2.0), Some(3.0)]), 1);
+    assert_eq!(small(&[Some(1.0), None, Some(2.0), None, Some(3.0)]), 3);
+}

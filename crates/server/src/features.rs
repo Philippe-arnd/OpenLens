@@ -53,7 +53,12 @@ pub(crate) async fn page(
         None => current.clone(),
     };
     let yaml = shown.as_ref().map_or_else(String::new, |(_, y)| y.clone());
-    let parsed = openlens_featuremap::parse(&yaml);
+    let mut parsed = openlens_featuremap::parse(&yaml);
+    if parsed.map.is_none() {
+        // Stored by an older release: used as it is, with what a new
+        // version of it has to fix.
+        parsed.map = openlens_featuremap::stored(&yaml);
+    }
     let live = openlens_engine::reads::map_live(&state.query, &p.id, parsed.map.as_ref()).await;
     let history = state.meta.feature_map_versions(&p.id).unwrap_or_default();
     let (health, roles) = match parsed.map.as_ref() {
@@ -266,7 +271,7 @@ pub(crate) async fn feature_or_download(
         .feature_map(&p.id)
         .ok()
         .flatten()
-        .and_then(|(_, y)| openlens_featuremap::parse(&y).map)
+        .and_then(|(_, y)| openlens_featuremap::stored(&y))
     else {
         return gone();
     };
@@ -298,6 +303,17 @@ pub(crate) async fn feature_or_download(
         } else {
             None
         }
+    };
+    // How long its tasks take (#1198), read apart: without it, the funnel
+    // still shows.
+    let task_time = async {
+        if tab != "overview" {
+            return None;
+        }
+        openlens_engine::feature_task_time(&state.query, &p.id, &m, &f, &current)
+            .await
+            .inspect_err(|err| tracing::warn!(project = %p.id, %err, "task time not read"))
+            .ok()
     };
     // What its users said (#718), on the Overview tab: texts for admins.
     let said = async {
@@ -332,9 +348,10 @@ pub(crate) async fn feature_or_download(
             None
         }
     };
-    let (ctx, paths, said, health, searches) = tokio::join!(
+    let (ctx, paths, task_time, said, health, searches) = tokio::join!(
         openlens_engine::feature_context(&state.query, &p.id, &m, &history, &f, &current),
         paths,
+        task_time,
         said,
         health,
         searches
@@ -411,6 +428,7 @@ pub(crate) async fn feature_or_download(
             prev: near(at.checked_sub(1)),
             next: near(Some(at + 1)),
             paths: paths.as_ref(),
+            task_time: task_time.as_ref().map(Option::as_ref),
             feedback: said.as_ref(),
             health: health.as_ref(),
             searches: searches.as_ref(),
@@ -434,7 +452,7 @@ pub(crate) async fn download(
     };
     let (body, mime, ext) = match file.as_str() {
         "map.yaml" => (yaml, "application/yaml", "yaml"),
-        "map.json" => match openlens_featuremap::parse(&yaml).map {
+        "map.json" => match openlens_featuremap::stored(&yaml) {
             Some(m) => (
                 serde_json::to_string_pretty(&m).unwrap_or_default(),
                 "application/json",

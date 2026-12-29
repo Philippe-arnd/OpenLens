@@ -6,7 +6,7 @@
 
 Use **Settings → AI** (admins), or environment variables, which win over the page.
 
-**On the page, pick a provider and paste its key:** Anthropic, OpenAI, Google (Gemini), Mistral, OpenRouter or Ollama (default base URL `http://ollama:11434/v1`). *Save and check* tests the key, then picks the most capable model as the main one and the cheapest as the fast one. Change either under *Models*. A provider that does not list its models gets a built-in default. **Custom** shows every field, for LiteLLM, vLLM, Azure OpenAI or any OpenAI-compatible gateway.
+**On the page, pick a provider and paste its key:** Anthropic, OpenAI, Google (Gemini), Mistral, OpenRouter or Ollama (default base URL `http://ollama:11434/v1`). *Save and check* tests the key, then picks the most capable model as the main one and the cheapest as the fast one. Change either under *Models*. A provider that does not list its models gets a built-in default. For OpenAI, the models that chat completions do not serve with tools (such as `-pro` and `codex`) are left out. **Custom** shows every field, for LiteLLM, vLLM, Azure OpenAI or any OpenAI-compatible gateway.
 
 | Setting | Environment variable | Notes |
 |---|---|---|
@@ -14,8 +14,10 @@ Use **Settings → AI** (admins), or environment variables, which win over the p
 | Base URL | `OPENLENS_LLM_BASE_URL` | Required for `openai-compatible`, for example `http://litellm:4000/v1`. |
 | Model | `OPENLENS_LLM_MODEL` | Defaults to `claude-opus-5-5` for Anthropic. |
 | Fast model | `OPENLENS_LLM_FAST_MODEL` | Optional. Answers short lookups; questions that investigate ("why", "compare") use the main model. |
-| API key | `OPENLENS_LLM_API_KEY` | Optional for local servers. On the page, the key is stored encrypted and is never shown again. |
-| Daily budget | `OPENLENS_LLM_DAILY_TOKENS` | Tokens per project per day. Default 400,000. Each person may also ask 30 questions an hour. [Feedback themes](#feedback-themes) use half of it at most. |
+| API key | `OPENLENS_LLM_API_KEY` | Optional for local servers. On the page, the key is stored encrypted and is never shown again. It belongs to the address it was saved for: another provider or base URL needs its own key. |
+| Daily budget | `OPENLENS_LLM_DAILY_TOKENS` | Tokens per project per day. Default 400,000. Each person may also ask 30 questions an hour. When the count cannot be read, no question is sent. [Feedback themes](#feedback-themes) use half of it at most. |
+
+An answer has at most 8,000 tokens, thinking included (2,000 on a local or custom server). One that is cut there, or that the model refused, says so. A question has 110 seconds, all its rounds together. Each round counts in the daily budget, also when the page was closed before the answer.
 
 *Test* on the page sends one small request and shows the answer, the model and the time.
 
@@ -24,14 +26,14 @@ Use **Settings → AI** (admins), or environment variables, which win over the p
 - **Anthropic:** provider `anthropic`, your API key. The stable prefix (rules, tools, project brief) is cached, so a follow-up question costs mostly its own tokens.
 - **LiteLLM proxy** (routes to any provider, keys stay in the proxy): provider `openai-compatible`, base URL `http://litellm:4000/v1`, model as named in the proxy's config, key = a LiteLLM virtual key.
 - **Ollama** (local: no data leaves your network): provider `openai-compatible`, base URL `http://ollama:11434/v1`, model such as `llama3.1` (it must support tool calls), no key.
-- **OpenRouter, OpenAI, Azure OpenAI, Mistral, vLLM:** provider `openai-compatible`, with their base URL, model and key.
+- **OpenRouter, OpenAI, Azure OpenAI, Mistral, vLLM:** provider `openai-compatible`, with their base URL, model and key. At `api.openai.com`, GPT-5.4 and later use tools without reasoning, the only way chat completions accept them.
 
 ## What the model sees
 
 - **Every request:** fixed rules, the tool list, and a project brief rebuilt daily and whenever the map changes. The brief holds the feature map (keys, names, areas, success events, cadences, stages and the words users call each feature, within a fixed budget, D-172), the headline KPIs, the latest releases and the goals. Findings are read with the `findings` tool: an agent's label is given, never a person's name, and no finding about an account.
 - **Your question,** plus the previous six questions and answers as plain text (no tool results).
 - **Tool results,** as compact tables of at most 20 rows. Available tools: KPIs, insights, one feature's context, error groups, goals, and read-only SQL. A question gets 4 rounds of tool calls and 8 calls in all, at most. A long feature or Web Vitals result leaves out whole list items and says how many.
-- **Never** (Ask): event properties, page URLs, replays, emails, user or session ids. SQL runs on an aggregate-only view: people are counted with `count(DISTINCT user_key)` (a keyed hash), never listed, and groups of fewer than 5 people are left out (D-021). An admin can allow person-level detail for one project on the Ask page.
+- **Never** (Ask): event properties, page URLs, replays, emails, user or session ids. SQL runs on an aggregate-only view: people are counted with `count(DISTINCT user_key)` (a keyed hash), never listed, and groups of fewer than 5 people are left out (D-021). Its functions give numbers or times, not the values of single events (D-292). An admin can allow person-level detail for one project on the Ask page.
 - **What is sent** (on the Ask page, admins only) shows the exact body of the last request for the project. The key travels in a header and is never stored with it.
 
 ## Feedback themes

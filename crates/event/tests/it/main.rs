@@ -164,6 +164,50 @@ fn stored_urls_drop_query_and_fragment_but_keep_campaign_tags() {
     assert!(!out.events[0].properties.contains("SECRET123"));
 }
 
+/// Any client's path loses its query string and fragment too, and what is
+/// not stored does not count in the length.
+#[test]
+fn a_path_or_an_address_is_cut_before_it_is_measured() {
+    let long = "a".repeat(limits::MAX_DIMENSION + 1);
+    let batch = CaptureBatch {
+        batch: vec![
+            raw(
+                "$pageview",
+                json!({ "$pathname": "/reset?token=SECRET123" }),
+            ),
+            raw("$pageview", json!({ "$pathname": "/reset#SECRET123" })),
+            raw("$pageview", json!({ "$pathname": "?token=SECRET123" })),
+            raw(
+                "$pageview",
+                json!({
+                    "$pathname": format!("/list?q={long}"),
+                    "$current_url": format!("https://app.test/list?q={long}&utm_source=news"),
+                }),
+            ),
+            raw(
+                "$request_failed",
+                json!({ "$path": "/api/me?token=SECRET123" }),
+            ),
+            raw("$pageview", json!({ "$pathname": format!("/{long}") })),
+        ],
+        ..Default::default()
+    };
+    let out = normalize_batch("p", batch, Utc::now()).unwrap();
+    assert_eq!(out.rejected.len(), 1, "a path that is too long by itself");
+    let stored = serde_json::to_string(&out.events).unwrap();
+    assert!(!stored.contains("SECRET123"), "{stored}");
+    let paths: Vec<Option<&str>> = out.events.iter().map(|e| e.path.as_deref()).collect();
+    assert_eq!(
+        paths,
+        [Some("/reset"), Some("/reset"), None, Some("/list"), None]
+    );
+    assert_eq!(
+        out.events[3].url.as_deref(),
+        Some("https://app.test/list?utm_source=news")
+    );
+    assert!(out.events[4].properties.contains("/api/me"));
+}
+
 /// The server reads the environment the browser SDK would detect (D-034),
 /// so the two must agree, pattern by pattern, with `sdk/js/src/env.ts`.
 #[test]
@@ -560,6 +604,53 @@ fn secrets_in_an_error_are_masked() {
     assert_eq!(named["ctx"]["port"], 1);
 }
 
+/// Under a name of a secret, a value that is no text is masked too; what
+/// holds nothing stays, since it explains the error.
+#[test]
+fn a_named_secret_is_masked_whatever_its_type() {
+    let mask = openlens_event::secrets::MASK;
+    let props = stored_error(json!({
+        "password": 12_345_678,
+        "headers": {"authorization": ["abc123"], "x-api-key": {"v": "abc123"}},
+        "token": null, "secret": "", "db_password": false, "credentials": [], "retries": 3,
+    }));
+    assert_eq!(
+        props,
+        json!({
+            "password": mask,
+            "headers": {"authorization": mask, "x-api-key": mask},
+            "token": null, "secret": "", "db_password": false, "credentials": [], "retries": 3,
+        })
+    );
+}
+
+/// A quoted value ends at the quote that closes it, not at one it holds,
+/// however many times the text around it was escaped.
+#[test]
+fn a_quote_inside_a_secret_does_not_end_it() {
+    let mask = |t: &str| openlens_event::secrets::mask(t).into_owned();
+    for value in ["ab\"cd-secret", "ab\\", "ab\\\"cd", "\"", "ab\\\\\"cd\\"] {
+        let mut text = json!({"password": value, "n": 1}).to_string();
+        let mut expected = json!({"password": "[masked]", "n": 1}).to_string();
+        for _ in 0..3 {
+            // The backslashes that end a value stay: they say nothing.
+            let got = mask(&text).replace('\\', "");
+            assert_eq!(got, expected.replace('\\', ""), "{text}");
+            text = json!({ "body": text }).to_string();
+            expected = json!({ "body": expected }).to_string();
+        }
+    }
+    assert_eq!(
+        mask("password='it\\'s me', n=1"),
+        "password='[masked]', n=1"
+    );
+    // Cut inside the value: the quote that ends the text around it stays.
+    assert_eq!(
+        mask(r#"{"body":"{\"token\":\"Ab1","n":1}"#),
+        r#"{"body":"{\"token\":\"[masked]","n":1}"#
+    );
+}
+
 /// Masking reads a long text about once, whatever it holds: a value ends
 /// where a PEM block starts, and what comes before the block is masked.
 #[test]
@@ -572,6 +663,14 @@ fn masking_takes_a_time_that_follows_the_length() {
     let took = started.elapsed();
     assert!(masked == after.repeat(n), "{}", &masked[..200]);
     assert!(took.as_secs() < 5, "{took:?}");
+    // Each value opens where the one before it still looks for its end.
+    for part in ["pwd=\"a\\\"", "pwd=\\\"a\\\\\\\"", "token:\"a\\\\\\\""] {
+        let started = std::time::Instant::now();
+        let masked = openlens_event::secrets::mask(&part.repeat(40_000)).into_owned();
+        let took = started.elapsed();
+        assert!(masked.contains("[masked]"), "{part}");
+        assert!(took.as_secs() < 5, "{part}: {took:?}");
+    }
     let quoted = openlens_event::secrets::mask("pwd=\"Ab1-----BEGIN\"");
     assert_eq!(quoted, "pwd=\"[masked]-----BEGIN\"");
 }
@@ -645,7 +744,10 @@ fn an_invitation_never_keeps_the_invitees_address() {
                 "invite_accepted",
                 json!({"invite_id": who, "$account": "acme"}),
             ),
-            raw("invite_accepted", json!({"invite_id": 42})),
+            raw(
+                "invite_accepted",
+                json!({"invite_id": 42, "$release": "web@1.4.2", "$account": "acme@eu"}),
+            ),
         ],
         ..Default::default()
     };
@@ -668,4 +770,7 @@ fn an_invitation_never_keeps_the_invitees_address() {
     assert_eq!(id(0), "inv_42");
     assert!(id(1).is_null(), "an address is no invitation id");
     assert_eq!(id(2), "42");
+    // What every event of the app says is no address of the invitee.
+    assert_eq!(out.events[2].release.as_deref(), Some("web@1.4.2"));
+    assert_eq!(out.events[2].account.as_deref(), Some("acme@eu"));
 }

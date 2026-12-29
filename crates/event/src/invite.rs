@@ -3,9 +3,11 @@
 //! once signed in, on the second; an opaque [`ID`] links the two.
 //!
 //! The invitee's address is never stored. Both events keep a closed list
-//! of properties (the SDK's own context and the invitation's id), and no
-//! value that holds an address: `email`, `name`, a message or a page path
-//! with the address in it are dropped here, whatever the app sends.
+//! of properties (the SDK's own context and the invitation's id): `email`,
+//! `name` or a message are dropped here, whatever the app sends, and so is
+//! a page address with the invitee's in it. What every event of the app
+//! says the same way ([`DIMENSIONS`]) is kept as it is: a release may be
+//! named `web@1.4.2`.
 
 use serde_json::{Map, Value};
 
@@ -39,6 +41,18 @@ const KEPT: [&str; 16] = [
     "$agent",
 ];
 
+/// Those of [`KEPT`] that say who sent the event and from which version of
+/// the app, not what the page was.
+const DIMENSIONS: [&str; 7] = [
+    "$environment",
+    "$release",
+    "$role",
+    "$account",
+    "$plan",
+    "$flags",
+    "$feature",
+];
+
 /// Whether `event` is one of the two.
 #[must_use]
 pub fn is_invite(event: &str) -> bool {
@@ -69,9 +83,10 @@ fn id(v: &Value) -> Option<String> {
 pub(crate) fn clean(props: &mut Map<String, Value>) {
     let id = props.get(ID).and_then(id);
     props.retain(|k, v| {
-        KEPT.contains(&k.as_str())
+        let k = k.as_str();
+        KEPT.contains(&k)
             && match v {
-                Value::String(s) => !has_address(s),
+                Value::String(s) => DIMENSIONS.contains(&k) || !has_address(s),
                 Value::Number(_) | Value::Bool(_) => true,
                 Value::Null | Value::Array(_) | Value::Object(_) => false,
             }

@@ -48,7 +48,7 @@ pub(crate) enum MaintenanceCmd {
         /// Minutes added to its end.
         #[arg(long)]
         minutes: Option<u32>,
-        /// The new end.
+        /// The new end, like the start of `schedule`.
         #[arg(long)]
         end: Option<String>,
         /// Project id.
@@ -90,7 +90,7 @@ pub(crate) fn run(c: &Client, cmd: &MaintenanceCmd) -> Result<bool, String> {
             project,
         } => c.call(
             "POST",
-            &at(project, ""),
+            &c.in_zone(&at(project, "")),
             Some(Body::Json(json!({
                 "text": text, "start": start, "end": end, "minutes": minutes,
                 "components": components, "announce": announce,
@@ -103,7 +103,7 @@ pub(crate) fn run(c: &Client, cmd: &MaintenanceCmd) -> Result<bool, String> {
             project,
         } => c.call(
             "POST",
-            &at(project, &format!("/{id}/extend")),
+            &c.in_zone(&at(project, &format!("/{id}/extend"))),
             Some(Body::Json(json!({ "minutes": minutes, "end": end }))),
         )?,
         MaintenanceCmd::End { id, project } => {

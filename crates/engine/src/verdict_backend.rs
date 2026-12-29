@@ -292,7 +292,8 @@ type RouteErrors = HashMap<String, (Option<TopError>, Vec<RouteSession>)>;
 /// The server errors of `release` in `environment` per route (their
 /// `http.route` and `http.request.method`), with the browser sessions
 /// linked to them as on the Errors page (#624), over the releases'
-/// window. Bounded: 500 (route, group) pairs, 1000 sessions.
+/// window. Bounded: 500 (route, group) pairs, the latest sessions of each
+/// route.
 async fn route_errors(
     q: &QueryEngine,
     project: &str,

@@ -39,13 +39,15 @@ pub(crate) fn health(state: &AppState, project: &str, env: &str, version: i64) -
     if start {
         let (state, project, env) = (state.clone(), project.to_owned(), env.to_owned());
         tokio::spawn(async move {
+            let generation = state.boards.generation(&project);
             let map = crate::load_map(&state, &project)
                 .await
                 .filter(|(_, v)| *v == version);
             if let Some((map, v)) = map {
                 let read =
                     openlens_engine::handbook::read_health(&state, &project, &env, &map, v).await;
-                state.caches.handbook.insert(key.clone(), Arc::new(read));
+                let (kept, read) = (&state.caches.handbook, Arc::new(read));
+                crate::privacy::keep(&state, &project, generation, kept, key.clone(), read);
             }
             state.caches.handbook_reading.remove(&key);
         });

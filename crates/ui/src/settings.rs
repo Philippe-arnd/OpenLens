@@ -131,6 +131,8 @@ pub struct TicketRow {
     pub metric: Option<String>,
     /// The release that shipped it.
     pub shipped_in: Option<String>,
+    /// Its issue was closed without being done: no release will ship it.
+    pub dropped: bool,
     /// (conclusion, reason) of the finding on it.
     pub outcome: Option<(String, String)>,
     /// Who concluded and when, with the days measured.
@@ -152,11 +154,12 @@ fn effect_tone(word: &str) -> &'static str {
 /// first ticket, else the tickets as a table; then the GitHub connection
 /// as a form card (instance admins, D-254). OpenLens creates no ticket
 /// (D-166): the agent files the issue and records its link, and it shows here.
+/// `token`: one is stored, for every project, with or without a repository.
 pub fn tickets(
     p: &ProjectInfo<'_>,
     rows: &[TicketRow],
     calibration: &[openlens_engine::commands::learnings::predictions::Calibration],
-    (repo, connected): (&str, bool),
+    (repo, token): (&str, bool),
     admin: bool,
 ) -> Markup {
     let measured: Vec<&TicketRow> = rows
@@ -207,10 +210,10 @@ pub fn tickets(
                             th scope="row" { @match &r.url { Some(u) => a href=(u) { (r.title) }, None => (r.title) } br; span.muted.small { (r.created) } }
                             td { span.tag.tone-info { (openlens_engine::commands::tickets::from_words(&r.kind)) } }
                             td.small { (r.metric.as_deref().unwrap_or("—")) }
-                            td.small { @match &r.shipped_in { Some(s) => a href=(crate::releases::link(p.id, s)) { code { (s) } }, None => span.muted { "not yet" } } }
+                            td.small { @match &r.shipped_in { Some(s) => a href=(crate::releases::link(p.id, s)) { code { (s) } }, None => span.muted { @if r.dropped { "closed, not done" } @else { "not yet" } } } }
                             td.small { @match &r.outcome {
                                 Some((w, ev)) => { span class={ "tag tone-" (effect_tone(w)) } { (openlens_engine::findings::words(w)) } br; span.muted { (ev) } @if let Some(by) = &r.by { br; span.muted { (by) } } },
-                                None => span.muted { @if r.shipped_in.is_some() { "Not analysed yet" } @else { "waiting" } },
+                                None => span.muted { @if r.shipped_in.is_some() { "Not analysed yet" } @else if r.dropped { "—" } @else { "waiting" } },
                             } (crate::product_memory::beside(r.memory.as_ref())) }
                         }
                     } },
@@ -223,18 +226,18 @@ pub fn tickets(
                 form.card.wide.form-card method="post" action={ "/p/" (p.id) "/tickets/target" } aria-labelledby="github-h" {
                     div.section-head {
                         h2 #github-h { (icon("code")) "GitHub" }
-                        p { @if connected { span.tag.tone-good { (icon("task")) "token stored" } } @else { span.tag { "no token" } } }
+                        p { @if token { span.tag.tone-good { (icon("task")) "token stored" } } @else { span.tag { "no token" } } }
                     }
                     div.form-grid {
                         label.field { "Repository" input type="text" name="repo" value=(repo) placeholder="owner/name" maxlength="140"; small { "The app's repository, as owner/name: issues recorded on it are followed." } }
                         label.field { "Token"
-                            input type="password" name="token" autocomplete="off" placeholder=(if connected { "stored (leave empty to keep it)" } else { "fine-grained, Issues: read and write" });
+                            input type="password" name="token" autocomplete="off" placeholder=(if token { "stored (leave empty to keep it)" } else { "fine-grained, Issues: read and write" });
                             small { "Stored encrypted (or set " code { "OPENLENS_GITHUB_TOKEN" } ") and shared by every project." }
                         }
                     }
                     (crate::project_settings::form_foot("Save", html! { "OpenLens opens no issue. It reads the recorded issues on this repository to know when they close, and comments the finding on them. Without it, your agent records the day an issue closed." }))
                 }
-            } @else if !connected {
+            } @else if repo.is_empty() || !token {
                 p.muted.small { "An instance admin links the app's GitHub repository here." }
             }
         },
@@ -282,6 +285,8 @@ pub struct AskView<'a> {
     pub budget: i64,
     /// Admins confirm changes.
     pub admin: bool,
+    /// Person-level detail is allowed for the project now.
+    pub person_level: bool,
 }
 
 /// Ask OpenLens (#244, #549): when no model is set up, one empty state;
@@ -370,7 +375,7 @@ pub fn ask(v: &AskView<'_>) -> Markup {
                         form.inline method="post" action={ "/p/" (p.id) "/ask/clear" } { button.ghost type="submit" { "Forget this conversation" } }
                         @if v.admin {
                             form.inline method="post" action={ "/p/" (p.id) "/ask/privacy" } {
-                                label.check { input type="checkbox" name="person_level"; " Allow person-level detail (user ids in SQL) for this project" }
+                                label.check { input type="checkbox" name="person_level" checked[v.person_level]; " Allow person-level detail (user ids in SQL) for this project" }
                                 " " button.ghost type="submit" { "Save" }
                             }
                         }
@@ -697,7 +702,7 @@ pub fn ai_settings(v: &AiView<'_>) -> Markup {
                         small { "Off: Ask is turned off." }
                     }
                     label.field { "API key"
-                        input type="password" name="key" autocomplete="off" placeholder=(if v.key_set { "stored (leave empty to keep it)" } else { "paste it here" });
+                        input type="password" name="key" autocomplete="off" placeholder=(if v.key_set { "stored for this address (empty keeps it)" } else { "paste it here" });
                         small.key-help {
                             @for p in &v.presets {
                                 span class={ "for-" (p.id) } { (p.label) " keys look like " code { (p.key_hint) } " · " a href=(p.key_url) rel="noopener" target="_blank" { "get one" } }

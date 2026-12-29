@@ -52,13 +52,10 @@ pub(crate) async fn load(
          FROM {src} WHERE {w30} AND feature IS NOT NULL AND session_id IS NOT NULL \
          GROUP BY session_id, feature, 4 ORDER BY session_id LIMIT {ASK}"
     );
-    let successes: Vec<String> = m
+    let successes: Vec<&str> = m
         .features
         .iter()
         .filter_map(|x| x.success.as_deref())
-        .filter_map(|s| crate::lit(s).ok())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
         .collect();
     let mut out = Sessions::new();
     let read = q.sql(project, &units).await?;
@@ -93,8 +90,8 @@ pub(crate) async fn load(
     if !successes.is_empty() && !out.is_empty() {
         let sql = format!(
             "SELECT session_id, event FROM {src} WHERE {w30} AND session_id IS NOT NULL \
-             AND event IN ({}) GROUP BY 1, 2 ORDER BY session_id LIMIT {ASK}",
-            successes.join(", ")
+             AND {} GROUP BY 1, 2 ORDER BY session_id LIMIT {ASK}",
+            crate::keylist::among("event", successes)?
         );
         let read = q.sql(project, &sql).await?;
         cuts.push(whole_before(&read, "session_id"));

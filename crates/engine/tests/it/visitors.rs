@@ -5,6 +5,12 @@
 use openlens_engine::visitors::VisitorRow;
 use openlens_engine::{Filters, board};
 
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use openlens_event::Event;
+use openlens_query::{DayFeatures, Limits, QueryEngine};
+use openlens_storage::{FlushPolicy, Writer, rollup};
+
+use super::churn_rollup::drop_events;
 use super::lifecycle::{ev, store};
 
 fn row<'a>(rows: &'a [VisitorRow], value: &str) -> &'a VisitorRow {
@@ -62,6 +68,7 @@ async fn the_visitors_block_ranks_entry_pages_by_signups_and_bounces() {
     let (_dir, q) = store(&evs);
     let b = board(&q, "p", &Filters::default(), None).await.unwrap();
     let v = b
+        .home
         .visitors
         .expect("anonymous landings show the Visitors block");
 
@@ -147,7 +154,7 @@ async fn a_visit_that_ends_in_a_signup_counts_whatever_the_user_id_looks_like() 
         ];
         let (_dir, q) = store(&evs);
         let b = board(&q, "p", &Filters::default(), None).await.unwrap();
-        b.visitors.expect("a visit started logged out")
+        b.home.visitors.expect("a visit started logged out")
     };
     let (after, before) = (block("user_42").await, block("0-first").await);
     let pricing = row(&after.pages, "/pricing");
@@ -158,4 +165,116 @@ async fn a_visit_that_ends_in_a_signup_counts_whatever_the_user_id_looks_like() 
         "the session that starts logged in is left out: {after:?}"
     );
     assert_eq!(before, after, "the user id's order changes nothing");
+}
+
+/// [`ev`] at a given time.
+fn at(who: &str, event: &str, session: &str, ts: DateTime<Utc>, path: &str, props: &str) -> Event {
+    Event {
+        uuid: format!("{who}-{event}-{session}-{}", ts.timestamp()),
+        timestamp: ts,
+        received_at: ts,
+        ..ev(who, event, session, 0, path, props)
+    }
+}
+
+/// Visits on closed days, one per way a session can start. Nobody is
+/// identified on these days: the events of a day can go and leave `persons`.
+fn closed_visits(first: NaiveDate) -> Vec<Event> {
+    let t = |day: i64, hour: u32, minute: u32| {
+        (first + Duration::days(day))
+            .and_hms_opt(hour, minute, 0)
+            .unwrap()
+            .and_utc()
+    };
+    let (search, social) = (r#"{"$channel":"search"}"#, r#"{"$channel":"social"}"#);
+    vec![
+        // A bounce, and a visit of three pages.
+        at("v-1", "$pageview", "s-1", t(0, 9, 0), "/pricing", search),
+        at("v-2", "$pageview", "s-2", t(0, 10, 0), "/docs", social),
+        at("v-2", "$pageview", "s-2", t(0, 10, 5), "/pricing", "{}"),
+        at("v-2", "$click", "s-2", t(0, 10, 6), "/pricing", "{}"),
+        // Over midnight: one session, which is no bounce, landed once.
+        at("v-3", "$pageview", "s-3", t(0, 23, 50), "/pricing", search),
+        at("v-3", "$pageview", "s-3", t(1, 0, 10), "/docs", "{}"),
+        // Signs up during the visit, the click and the first event of the
+        // account at the same time; the account comes first in alphabetical
+        // order.
+        at("v-4", "$click", "s-4", t(1, 11, 0), "/docs", "{}"),
+        at(
+            "account-4",
+            "$pageview",
+            "s-4",
+            t(1, 11, 0),
+            "/docs",
+            social,
+        ),
+        // Starts logged in before midnight and goes on logged out: no
+        // anonymous session, though its second day looks like one.
+        at("account-4", "$pageview", "s-5", t(1, 23, 55), "/app", "{}"),
+        at("v-5", "$pageview", "s-5", t(2, 0, 5), "/pricing", search),
+        // Starts with a click: the landing is the page view after it.
+        at("v-6", "$click", "s-6", t(2, 8, 0), "/docs", "{}"),
+        at("v-6", "$pageview", "s-6", t(2, 8, 1), "/pricing", social),
+        // No page view: not in the block.
+        at("v-7", "$click", "s-7", t(2, 9, 0), "/docs", "{}"),
+    ]
+}
+
+/// Today: the accounts, linked to visits of days already rolled up, and one
+/// more visit.
+fn today() -> Vec<Event> {
+    let link = |anon: &str| format!(r#"{{"$anon_distinct_id":"{anon}"}}"#);
+    vec![
+        ev("account-1", "$identify", "s-a1", 9, "/signup", &link("v-1")),
+        ev("account-4", "$identify", "s-a4", 8, "/signup", &link("v-4")),
+        ev("v-8", "$pageview", "s-8", 5, "/docs", "{}"),
+    ]
+}
+
+/// #1207: the block counts the same whether a closed day is read from its
+/// `session_day` rows or from its events, for every way a session starts,
+/// and for accounts linked after the days were rolled up.
+#[tokio::test]
+async fn closed_days_read_from_their_sessions_count_as_their_events() {
+    let first = rollup::last_closed(Utc::now()) - Duration::days(2);
+    let block = |q: QueryEngine, tz: &'static str| async move {
+        let f = Filters {
+            tz: tz.into(),
+            ..Filters::default()
+        };
+        let b = board(&q, "p", &f, None).await.unwrap();
+        b.home.visitors.unwrap()
+    };
+    let all: Vec<Event> = closed_visits(first).into_iter().chain(today()).collect();
+    let (_events, q) = store(&all);
+    let want = block(q, "UTC").await;
+    // Counted by hand: s-1, s-2, s-3, s-4, s-6 and s-8.
+    assert_eq!(want.sessions, 6, "{want:?}");
+    assert_eq!(row(&want.pages, "/pricing").sessions, 3, "{want:?}");
+    assert_eq!(row(&want.pages, "/docs").signed_up, 1, "{want:?}");
+
+    // The same visits, rolled up before the accounts were linked.
+    let (dir, q) = store(&closed_visits(first));
+    let days: Vec<NaiveDate> = first.iter_days().take(3).collect();
+    for d in &days {
+        let tables = q
+            .rollup_day(
+                "p",
+                &d.to_string(),
+                Some(&["session_day"]),
+                &DayFeatures::default(),
+            )
+            .await
+            .unwrap();
+        assert!(rollup::write(dir.path(), "p", *d, rollup::generation(), &tables).unwrap());
+    }
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    w.append(&today()).unwrap();
+    w.flush().unwrap();
+    // Without their events, these days can only come from the rollup.
+    drop_events(dir.path(), &days);
+    for tz in ["UTC", "Europe/Paris"] {
+        let q = QueryEngine::new(dir.path(), Limits::default());
+        assert_eq!(block(q, tz).await, want, "{tz}");
+    }
 }

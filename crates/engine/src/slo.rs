@@ -35,7 +35,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Datelike, Months, NaiveDate, NaiveTime, TimeZone, Utc};
 use openlens_meta::uptime_history::{PROBE_SECS, RAW_DAYS};
-use openlens_meta::{Meta, Project, UptimeDay};
+use openlens_meta::{Meta, MetaError, Project, UptimeDay};
 use serde::Serialize;
 
 use crate::commands::alerts::{Seen, Settings, track_at};
@@ -166,14 +166,18 @@ pub struct Report {
 /// The project's targets by environment.
 #[must_use]
 pub fn targets(meta: &Meta, project: &str) -> BTreeMap<String, f64> {
-    meta.project_setting(project, SETTING)
-        .ok()
-        .flatten()
-        .and_then(|j| serde_json::from_str::<BTreeMap<String, f64>>(&j).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(_, t)| valid_target(*t))
-        .collect()
+    read_targets(meta, project).unwrap_or_default()
+}
+
+/// [`targets`]; an error when they cannot be read, which is not a project
+/// without targets.
+pub(crate) fn read_targets(meta: &Meta, project: &str) -> Result<BTreeMap<String, f64>, MetaError> {
+    let all: BTreeMap<String, f64> = match meta.project_setting(project, SETTING)? {
+        None => BTreeMap::new(),
+        Some(j) => serde_json::from_str(&j)
+            .map_err(|_| MetaError::Invalid("the stored availability targets cannot be read"))?,
+    };
+    Ok(all.into_iter().filter(|(_, t)| valid_target(*t)).collect())
 }
 
 /// The target of `env`, if set.
@@ -192,7 +196,7 @@ fn valid_target(t: f64) -> bool {
 /// A target out of [`MIN_TARGET`]..=[`MAX_TARGET`], too many targets, or
 /// the store.
 pub fn set_target(meta: &Meta, project: &str, env: &str, t: Option<f64>) -> Result<(), Error> {
-    let mut all = targets(meta, project);
+    let mut all = read_targets(meta, project).map_err(|e| Error::Storage(e.to_string()))?;
     match t {
         Some(t) if !valid_target(t) => {
             return Err(Error::Invalid(format!(

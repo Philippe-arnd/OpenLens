@@ -274,11 +274,13 @@ pub fn compact(n: i64) -> String {
     }
 }
 
-/// Percent-encode a query parameter value.
+/// Percent-encode a query value or one path segment: everything but the
+/// unreserved characters. A slash too, so an id such as `tenant/42` stays
+/// in its segment (axum decodes it after matching the route).
 pub fn url_enc(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 (b as char).to_string()
             }
             _ => format!("%{b:02X}"),

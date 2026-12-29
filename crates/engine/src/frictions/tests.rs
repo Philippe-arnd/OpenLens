@@ -552,7 +552,7 @@ fn a_cached_session_is_read_back_and_goes_with_its_recording() {
     assert_eq!(derive::cached(root, "p", list, 1).1.len(), 1);
 
     // Erasing the person's recordings takes the cache along.
-    openlens_replay::erase(root, "p", "ann").unwrap();
+    openlens_replay::erase(root, "p", &["ann".to_owned()].into()).unwrap();
     assert!(
         openlens_replay::read_derived(root, "p", "s1", derive::NAME)
             .unwrap()
@@ -585,7 +585,10 @@ fn a_replay_row_counts_only_from_a_fresh_cache() {
     let later = now + Duration::minutes(derive::SETTLE_MINUTES + 1);
     derive::derive_all(root, "p", &list, &by_id, 1, later);
     let got = derive::tallies(root, "p", &list, 1);
-    let json = openlens_replay::load(root, "p", "s1").unwrap().unwrap().1;
+    let json = openlens_replay::load(root, "p", "s1")
+        .unwrap()
+        .unwrap()
+        .events;
     let digest = crate::session_digest::build(
         &crate::session_digest::parse(&json),
         &events,
@@ -853,4 +856,21 @@ fn a_feature_keeps_every_moment_on_its_pages_and_counts_who_struggled() {
     assert_eq!(count(&all, &env).kept, 0);
     env.in_environment = Some(["s1".to_owned()].into_iter().collect());
     assert_eq!(count(&all, &env).kept, 1);
+}
+
+/// A feature's pages are routes: a moment on any order is on its page.
+#[test]
+fn a_feature_keeps_the_moments_on_every_address_of_its_route() {
+    let on = |id: &str, page: &str| {
+        let spots = vec![spot(Kind::Correction, page, "Postcode")];
+        session(id, "ann", &[page], spots)
+    };
+    let all = [on("s1", "/orders/7"), on("s2", "/orders/8/edit")];
+    let f = Filter {
+        feature: Some("orders".into()),
+        pages: vec!["/orders/:id".into()],
+        ..Filter::default()
+    };
+    let c = count(&all, &f);
+    assert_eq!((c.kept, c.seen, c.touched), (2, 1, 1));
 }

@@ -2,13 +2,15 @@
 //! query, kept for an hour.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
+use serde_json::Value;
 
-use super::{ChurnLine, median_days};
-use crate::{Filters, INTERACTION, Result, USER, int, text};
+use super::{ChurnLine, WHOLE_DAYS, median_days};
+use crate::{EngineError, Filters, INTERACTION, Result, USER, int, text};
 
 /// Where the board's churn line reads its users (#937): the board's event
 /// source, and `person_day` for the closed days rolled up with the map in
@@ -39,11 +41,11 @@ pub(crate) struct Reads<'a> {
 /// times. Each role's line is the one a role filter would give: that
 /// role's events only.
 ///
-/// The lines are kept for [`LINE_FOR`] per data root, project, filters
-/// but the role, churn window, churn event, source and whether anyone was
-/// identified (#748): two numbers that move by the day were paid again on
-/// every recompute of every board. Boards computed at once wait for the
-/// first instead of each running the query.
+/// The lines are kept for [`LINE_FOR`] per project, filters but the role,
+/// churn window, churn event, source and whether anyone was identified
+/// (#748), or until an erasure (D-266): two numbers that move by the day
+/// were paid again on every recompute of every board. Boards computed at
+/// once wait for the first instead of each running the query.
 pub(crate) async fn line(
     q: &QueryEngine,
     project: &str,
@@ -58,31 +60,18 @@ pub(crate) async fn line(
         role: None,
         ..f.clone()
     };
-    let key = format!(
-        "{}\u{0}{project}\u{0}{every:?}\u{0}{c}\u{0}{event:?}\u{0}{src}\u{0}{anyone}",
-        q.root().display(),
-    );
+    let key = format!("{every:?} {c} {event:?} {anyone} {src}");
     let none = || ChurnLine {
         window: c,
         ..ChurnLine::default()
     };
-    let slot = line_slot(&key);
-    // Held while the lines are computed: a board computed at the same time
-    // waits here, then reads what the first one kept.
-    let mut kept = slot.lock().await;
-    let fresh = match &*kept {
-        Some((at, l)) if at.elapsed() < LINE_FOR => Some(l.clone()),
-        _ => None,
-    };
-    let lines = match fresh {
-        Some(l) => l,
-        None => {
-            let l = std::sync::Arc::new(lines_now(q, project, event, &every, r, c).await?);
-            *kept = Some((std::time::Instant::now(), l.clone()));
-            l
-        }
-    };
-    drop(kept);
+    let now = Box::pin(async {
+        let lines = lines_now(q, project, event, &every, r, c).await?;
+        Ok::<_, EngineError>(Arc::new(lines))
+    });
+    let kept = q.kept();
+    let lines = kept.get(project, "churn", key, |_| LINE_FOR, now).await?;
+    let lines = lines.value;
     if let Some(l) = lines.by_role.get(&f.role) {
         return Ok(l.clone());
     }
@@ -110,72 +99,42 @@ struct Lines {
 
 /// How long computed churn lines are reused.
 const LINE_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
-/// Snapshots kept at most (one per board key; the old ones go first, then
-/// any idle one).
-const LINES_KEPT: usize = 256;
-
-/// The lines of one key, when computed, and when.
-type LineSlot =
-    std::sync::Arc<futures::lock::Mutex<Option<(std::time::Instant, std::sync::Arc<Lines>)>>>;
-type LineCache = std::sync::Mutex<HashMap<String, LineSlot>>;
-
-fn new_slot() -> LineSlot {
-    std::sync::Arc::new(futures::lock::Mutex::new(None))
-}
-
-fn line_cache() -> &'static LineCache {
-    static CACHE: std::sync::OnceLock<LineCache> = std::sync::OnceLock::new();
-    CACHE.get_or_init(LineCache::default)
-}
-
-/// The slot of `key`, made when missing. A poisoned lock gives a slot of
-/// its own: the lines are computed again, not shared.
-fn line_slot(key: &str) -> LineSlot {
-    let Ok(mut cache) = line_cache().lock() else {
-        return new_slot();
-    };
-    if let Some(s) = cache.get(key) {
-        return s.clone();
-    }
-    // A slot being computed is busy and stays; an idle one goes once its
-    // lines are old.
-    cache.retain(|_, s| {
-        s.try_lock()
-            .is_none_or(|g| matches!(&*g, Some((at, _)) if at.elapsed() < LINE_FOR))
-    });
-    if cache.len() >= LINES_KEPT
-        && let Some(idle) = cache
-            .iter()
-            .find(|(_, s)| s.try_lock().is_some())
-            .map(|(k, _)| k.clone())
-    {
-        cache.remove(&idle);
-    }
-    let s = new_slot();
-    cache.insert(key.to_owned(), s.clone());
-    s
-}
 
 /// One row per (role or every role, lifetime in days, churned) over the
 /// users of `rows` ([`user_rows`]): the users in it (`n`), and those of
 /// them active at the start of the last churn window `c` (`at_start`),
 /// with `today` in days since 1970. A row with no `rk` is every role
-/// together; the others carry `=` and the role.
+/// together; the others carry `=` and the role. Those who were there before
+/// the window have no lifetime ([`life_sql`]).
 fn lines_sql(rows: &str, today: i64, c: i64) -> String {
     let start = today - c;
     let back = start - c;
     format!(
         "WITH d AS ({rows}), \
-         u AS (SELECT rk, min(fd) AS fd, max(ld) AS ld, max(cancelled) AS cancelled \
+         u AS (SELECT distinct_id, rk, min(fd) AS fd, max(ld) AS ld, max(cancelled) AS cancelled \
            FROM (SELECT distinct_id, fd, ld, cancelled, \
                  CASE WHEN role IS NULL THEN '' ELSE '=' || role END AS rk FROM d) e \
            GROUP BY GROUPING SETS ((distinct_id), (distinct_id, rk))) \
-         SELECT rk, ld - fd AS life, \
-           CASE WHEN {today} - ld > {c} OR cancelled > 0 THEN 1 ELSE 0 END AS gone, \
-           sum(CASE WHEN fd < {start} AND ld >= {back} THEN 1 ELSE 0 END) AS at_start, \
+         SELECT u.rk AS rk, {life} AS life, \
+           CASE WHEN {today} - u.ld > {c} OR u.cancelled > 0 THEN 1 ELSE 0 END AS gone, \
+           sum(CASE WHEN u.fd < {start} AND u.ld >= {back} THEN 1 ELSE 0 END) AS at_start, \
            count(*) AS n \
-         FROM u WHERE fd IS NOT NULL AND ld IS NOT NULL AND (rk IS NULL OR rk <> '') \
-         GROUP BY 1, 2, 3 ORDER BY rk NULLS FIRST"
+         FROM persons p RIGHT JOIN u ON p.person = u.distinct_id \
+         WHERE u.fd IS NOT NULL AND u.ld IS NOT NULL AND (u.rk IS NULL OR u.rk <> '') \
+         GROUP BY 1, 2, 3 ORDER BY rk NULLS FIRST",
+        life = life_sql(today),
+    )
+}
+
+/// How many days a user stayed, in SQL, from their first visit ever to their
+/// last interaction. `u` is the user, with the days of their first and last
+/// interactions in the window (`fd`, `ld`), and `p` their row of `persons`.
+/// NULL when they were there before the window ([`WHOLE_DAYS`]).
+pub(super) fn life_sql(today: i64) -> String {
+    let first = format!("least(u.fd, {})", epoch_day("p.first_seen"));
+    format!(
+        "CASE WHEN {first} >= {from} THEN u.ld - {first} END",
+        from = today - WHOLE_DAYS
     )
 }
 
@@ -185,7 +144,8 @@ fn epoch_day(t: &str) -> String {
 }
 
 /// One row per user and role over the last 90 days at `now`, with the
-/// filters `f`: `distinct_id`, `role`, the days of their first and last
+/// filters `f`, from the event source `src` and `person_day`, whose raw role
+/// `role` maps: `distinct_id`, `role`, the days of their first and last
 /// interactions (`fd`, `ld`; UTC days, as [`super::users_sql`] reads
 /// them) and whether they cancelled (`cancelled`, an event matching
 /// `cancel`). The first of a user's rows is the earliest `fd`, the last
@@ -195,16 +155,15 @@ fn epoch_day(t: &str) -> String {
 /// `person_day`'s interaction columns, every other day from the events
 /// (D-040, D-148). Cancellations always come from the events: a narrow
 /// scan of the one event.
-fn user_rows(
-    r: &Reads<'_>,
+pub(super) fn user_rows(
+    (src, role): (&str, &str),
     rolled: &[NaiveDate],
     f: &Filters,
     now: DateTime<Utc>,
     cancel: &str,
 ) -> Result<String> {
-    let src = r.src;
     let w = f.clause_at(90, now)?;
-    let (skip, from_rollup) = crate::board_people::split(rolled, now, 90, f, r.role);
+    let (skip, from_rollup) = crate::board_people::split(rolled, now, 90, f, role);
     let mut sql = format!(
         "SELECT distinct_id, role, {fd} AS fd, {ld} AS ld, \
          max(CASE WHEN {cancel} THEN 1 ELSE 0 END) AS cancelled \
@@ -220,7 +179,6 @@ fn user_rows(
         " UNION ALL SELECT distinct_id, role, fd, ld, 0 AS cancelled FROM \
          (SELECT person AS distinct_id, {role} AS role, {fd} AS fd, {ld} AS ld \
           FROM person_day WHERE {rw} AND last_interaction_ts IS NOT NULL) p WHERE {USER}",
-        role = r.role,
         fd = epoch_day("first_interaction_ts"),
         ld = epoch_day("last_interaction_ts"),
     ));
@@ -252,7 +210,7 @@ async fn lines_now(
     };
     // Only the days rolled up with the interaction columns (D-148).
     let rolled = crate::board_people::with_interactions(q, project, reads.rolled).await?;
-    let rows = user_rows(reads, &rolled, f, now, &cancel)?;
+    let rows = user_rows((reads.src, reads.role), &rolled, f, now, &cancel)?;
     let today = now.timestamp().div_euclid(86_400);
     let res = q.sql(project, &lines_sql(&rows, today, c)).await?;
     let mut lives: HashMap<Option<String>, Vec<(i64, bool)>> = HashMap::new();
@@ -262,7 +220,7 @@ async fn lines_now(
     };
     for r in &res.rows {
         let role = text(r, "rk").map(|k| k.strip_prefix('=').unwrap_or(&k).to_owned());
-        let (life, gone, n) = (int(r, "life"), int(r, "gone") > 0, int(r, "n"));
+        let (gone, n) = (int(r, "gone") > 0, int(r, "n"));
         let at_start = int(r, "at_start");
         let l = out.by_role.entry(role.clone()).or_insert(ChurnLine {
             window: c,
@@ -272,10 +230,12 @@ async fn lines_now(
         if gone {
             l.churned_recent += at_start;
         }
-        lives.entry(role).or_default().extend(std::iter::repeat_n(
-            (life, gone),
-            usize::try_from(n).unwrap_or(0),
-        ));
+        if let Some(life) = r.get("life").and_then(Value::as_i64) {
+            lives.entry(role).or_default().extend(std::iter::repeat_n(
+                (life, gone),
+                usize::try_from(n).unwrap_or(0),
+            ));
+        }
     }
     for (role, l) in &mut out.by_role {
         l.median_days = lives.get(role).and_then(|v| median_days(v));

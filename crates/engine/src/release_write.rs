@@ -41,7 +41,7 @@
 //!   in a message.
 
 use chrono::{DateTime, Utc};
-use openlens_meta::release_reads::{GitPr, GitRead};
+use openlens_meta::release_reads::{GitPr, GitRead, ReleaseRange};
 use openlens_meta::release_writes::{PrComment, ReleaseWrite};
 use serde::Serialize;
 use serde_json::json;
@@ -503,6 +503,14 @@ async fn write_one<H: Host>(
     out
 }
 
+/// Production's newest recorded releases, those of the other environments
+/// not counted.
+fn recorded<H: Host>(host: &H, project: &str) -> Result<Vec<ReleaseRange>, String> {
+    host.meta()
+        .release_ranges(project, Some(ENVIRONMENT), release_git::LISTED as i64)
+        .map_err(|e| format!("could not list the recorded releases: {e}"))
+}
+
 /// The hourly pass for one project (a schedule, not a command: the
 /// server's job calls it right after [`release_git::pass`]): write the
 /// findings on production's releases back. Gives the failures, for the
@@ -511,13 +519,10 @@ pub async fn pass<H: Host>(host: &H, project: &str) -> Vec<String> {
     if host.github(project).is_none() {
         return Vec::new();
     }
-    match host
-        .meta()
-        .release_ranges(project, release_git::LISTED as i64)
-    {
-        Ok(r) if r.iter().any(|r| r.environment == ENVIRONMENT) => {}
+    match recorded(host, project) {
+        Ok(r) if !r.is_empty() => {}
         Ok(_) => return Vec::new(),
-        Err(e) => return vec![format!("could not list the recorded releases: {e}")],
+        Err(e) => return vec![e],
     }
     let all = match crate::commands::releases::concluded(host, project, ENVIRONMENT).await {
         Ok(all) => all,
@@ -535,18 +540,15 @@ pub async fn write<H: Host>(host: &H, project: &str, found: &[Found]) -> Vec<Str
     let Some(gh) = host.github(project) else {
         return Vec::new();
     };
-    let ranges = match host
-        .meta()
-        .release_ranges(project, release_git::LISTED as i64)
-    {
+    let ranges = match recorded(host, project) {
         Ok(r) => r,
-        Err(e) => return vec![format!("could not list the recorded releases: {e}")],
+        Err(e) => return vec![e],
     };
     let base = base(host, project);
     let mut failures = Vec::new();
     let mut budget = COMMENTS_PER_PASS;
     let mut written = 0;
-    for r in ranges.iter().filter(|r| r.environment == ENVIRONMENT) {
+    for r in &ranges {
         if written >= RELEASES_PER_PASS {
             break;
         }

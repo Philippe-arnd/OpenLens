@@ -8,9 +8,9 @@ namespace OpenLens;
  * OpenLens server SDK for PHP: a thin client over the HTTP API.
  *
  * No extension beyond json (streams, not curl). PHP has no background
- * thread, so events are queued and sent when the queue reaches flushAt, and
- * at the end of the request (a shutdown function). Errors never reach the
- * app: they go to onError.
+ * thread, so events are queued and sent every flushAt events, and at the end
+ * of the request (a shutdown function). Errors never reach the app: they go
+ * to onError.
  *
  *   $ol = new \OpenLens\OpenLens('https://lens.example.com', 'pk_...', ['release' => 'v1.4.2']);
  *   $ol->identify('42', ['role' => 'owner', 'account' => 'acme']);
@@ -31,6 +31,23 @@ final class OpenLens
     public const COMMIT_VARS = ['SOURCE_COMMIT', 'GITHUB_SHA', 'VERCEL_GIT_COMMIT_SHA', 'CF_PAGES_COMMIT_SHA', 'RENDER_GIT_COMMIT', 'HEROKU_SLUG_COMMIT'];
     /** At most this many errors with one message per minute. */
     private const MAX_SAME_ERROR = 5;
+    /** Events and bytes kept while the server is away: past them, the oldest go. */
+    private const MAX_QUEUE = 1000;
+    private const MAX_QUEUE_BYTES = 8_000_000;
+    /** Most events and bytes in one request: the server takes 1,000 and 1 MiB. */
+    private const MAX_BATCH = 500;
+    private const MAX_BODY = 900_000;
+    /** The lists and objects that may be around a value: the server stores a
+     * depth of 10, and counts 1 for the value itself. */
+    private const MAX_DEPTH = 9;
+    /** Most bytes the server stores of one event's properties. */
+    private const MAX_PROPERTIES = 64 * 1024;
+    /** Properties it stores apart: they do not count in that size. */
+    private const APART = ['$current_url', '$pathname', '$feature', '$role', '$account', '$plan', '$environment', '$release', '$flags'];
+    /** Events whose long texts it cuts itself. */
+    private const CUT = ['$feedback', '$mood', '$mood_shown', '$ai_outcome', '$search', 'invite_sent', 'invite_accepted'];
+    /** The text itself, as the server counts its bytes, and not `\u00e9`. */
+    private const JSON = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_INVALID_UTF8_SUBSTITUTE;
     private const FATAL = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR;
 
     private string $host;
@@ -43,10 +60,24 @@ final class OpenLens
     private float $timeout;
     /** @var callable(\Throwable): void */
     private $onError;
-    /** @var list<array<string, mixed>> */
+    /** @var list<string> each event as JSON */
     private array $queue = [];
+    /** Bytes in the queue. */
+    private int $bytes = 0;
+    /** Events queued since the last request: flushAt of them make a new one. */
+    private int $fresh = 0;
+    /** Events dropped by the full queue since the last report. */
+    private int $dropped = 0;
+    /** The last request failed and its events are queued again. */
+    private bool $failing = false;
+    /** onError is running. */
+    private bool $reporting = false;
+    /** The process the queue belongs to. */
+    private int|false $pid;
     /** @var \WeakMap<\Throwable, true> */
     private \WeakMap $reported;
+    /** @var list<string> the last exceptions reported, as PHP prints them */
+    private array $reportedTexts = [];
     private int $seenMinute = -1;
     /** @var array<string, int> */
     private array $seenErrors = [];
@@ -74,7 +105,19 @@ final class OpenLens
         $this->timeout = $options['timeout'] ?? 5.0;
         $this->onError = $options['onError'] ?? static function (\Throwable $e): void {
         };
-        register_shutdown_function([$this, 'flush']);
+        $this->pid = self::pid();
+        register_shutdown_function(function (): void {
+            $this->flush();
+            // Again after those of the app, which may capture too.
+            register_shutdown_function(function (): void {
+                if ($this->fresh > 0) {
+                    $this->flush();
+                }
+                if ($this->queue !== [] && !$this->failing) {
+                    $this->report(new \RuntimeException('OpenLens: ' . count($this->queue) . ' events not sent before the end of the script'));
+                }
+            });
+        });
     }
 
     /** Record an event for a user. @param array<string, mixed> $properties */
@@ -152,15 +195,18 @@ final class OpenLens
             }
             $stack = get_class($e) . ': ' . $e->getMessage() . "\n" . $e->getTraceAsString();
             $this->captureError(get_class($e), $e->getMessage(), $stack, $frames, $context);
+            $this->reportedTexts = array_slice([...$this->reportedTexts, (string) $e], -10);
         } catch (\Throwable $err) {
-            ($this->onError)($err);
+            $this->report($err);
         }
     }
 
     /**
      * Report the exception or fatal error that ends the script, at the end of
      * the request, then let PHP fail as it would have (its own message and
-     * exit code are kept). Opt-in.
+     * exit code are kept). An exception already given to captureException()
+     * and thrown again, or thrown as the previous one of another, is not
+     * reported twice. Opt-in.
      */
     public function captureUncaught(): void
     {
@@ -171,6 +217,11 @@ final class OpenLens
                     return;
                 }
                 $text = $err['message'];
+                foreach ($this->reportedTexts as $known) {
+                    if (str_starts_with($text, 'Uncaught ' . $known)) {
+                        return;
+                    }
+                }
                 [$head] = explode("\nStack trace:", $text, 2);
                 $frames = [['file' => $err['file'], 'line' => $err['line']]];
                 if (preg_match('/^Uncaught ([^\s:]+): (.*) in (.+):(\d+)$/s', $head, $m) === 1) {
@@ -186,7 +237,7 @@ final class OpenLens
                 $this->captureError($type, $message, $type . ': ' . $text, $frames, []);
                 $this->flush();
             } catch (\Throwable $e) {
-                ($this->onError)($e);
+                $this->report($e);
             }
         });
     }
@@ -251,6 +302,7 @@ final class OpenLens
         if ($distinctId === '' || $event === '') {
             return;
         }
+        $this->ownQueue();
         $props = ['$lib' => 'php', '$environment' => $this->environment];
         if ($this->release !== null) {
             $props['$release'] = $this->release;
@@ -260,14 +312,102 @@ final class OpenLens
             'distinct_id' => $distinctId,
             'uuid' => self::uuid(),
             'timestamp' => self::now(),
-            'properties' => array_merge($props, $properties),
         ];
         if ($sessionId !== null) {
             $item['session_id'] = $sessionId;
         }
-        $this->queue[] = $item;
-        if (count($this->queue) >= $this->flushAt) {
+        try {
+            $line = $this->encode($item, array_merge($props, $properties));
+        } catch (\Throwable $e) {
+            $this->report($e);
+            return;
+        }
+        $this->queue[] = $line;
+        $this->bytes += strlen($line);
+        $this->fresh++;
+        if ($this->fresh >= min($this->flushAt, self::MAX_QUEUE) || ($this->bytes > self::MAX_QUEUE_BYTES && !$this->failing)) {
             $this->flush();
+        }
+        $this->bound();
+    }
+
+    /**
+     * One event as JSON. A property that cannot be written (NAN, a resource,
+     * a value that contains itself or nests too deep) is left out and
+     * reported: it never costs the events sent with it. Throws for an event
+     * that the server would refuse for its size.
+     * @param array<string, string> $item
+     * @param array<array-key, mixed> $properties
+     */
+    private function encode(array $item, array $properties): string
+    {
+        $parts = [];
+        $size = 1; // two braces, and one comma less than properties
+        foreach ($properties as $name => $value) {
+            try {
+                $part = json_encode((string) $name, self::JSON) . ':' . json_encode($value, self::JSON, self::MAX_DEPTH);
+            } catch (\Throwable) {
+                $this->report(new \InvalidArgumentException("OpenLens: property \"{$name}\" of \"{$item['event']}\" left out: it cannot be written as JSON, or nests too deep"));
+                continue;
+            }
+            $parts[] = $part;
+            if (!is_scalar($value) || !in_array($name, self::APART, true)) {
+                $size += strlen($part) + 1;
+            }
+        }
+        if ($size > self::MAX_PROPERTIES && !in_array($item['event'], self::CUT, true)) {
+            throw new \LengthException("OpenLens: event \"{$item['event']}\" dropped: its properties pass 64 KB");
+        }
+        return substr(json_encode($item, self::JSON), 0, -1) . ',"properties":{' . implode(',', $parts) . '}}';
+    }
+
+    /** Keep the latest events. */
+    private function bound(): void
+    {
+        $over = max(0, count($this->queue) - self::MAX_QUEUE);
+        $size = array_sum(array_map(strlen(...), array_slice($this->queue, 0, $over)));
+        while ($this->bytes - $size > self::MAX_QUEUE_BYTES) {
+            $size += strlen($this->queue[$over++]);
+        }
+        if ($over > 0) {
+            array_splice($this->queue, 0, $over);
+            $this->bytes -= $size;
+            $this->dropped += $over;
+        }
+    }
+
+    /** This process; false where the host disables getmypid(). */
+    private static function pid(): int|false
+    {
+        return function_exists('getmypid') ? getmypid() : false;
+    }
+
+    /** A forked process starts with an empty queue: its parent sends its own events. */
+    private function ownQueue(): void
+    {
+        $pid = self::pid();
+        if ($pid !== $this->pid) {
+            $this->pid = $pid;
+            $this->queue = [];
+            $this->bytes = $this->fresh = $this->dropped = 0;
+            $this->failing = false;
+        }
+    }
+
+    /** Tell onError. An error of the handler itself stays here, and so do
+     * those of the calls it makes: it would be told about them for ever. */
+    private function report(\Throwable $e): void
+    {
+        if ($this->reporting) {
+            return;
+        }
+        $this->reporting = true;
+        try {
+            ($this->onError)($e);
+        } catch (\Throwable) {
+            // the app's own handler failed
+        } finally {
+            $this->reporting = false;
         }
     }
 
@@ -331,24 +471,24 @@ final class OpenLens
      */
     public function isEnabled(string $flag, string $distinctId, array $traits = []): bool
     {
-        $q = ['key' => $this->key, 'distinct_id' => $distinctId];
-        foreach (['role', 'account', 'plan'] as $t) {
-            if (isset($traits[$t]) && $traits[$t] !== '') {
-                $q[$t] = $traits[$t];
-            }
-        }
-        foreach (array_slice($traits['properties'] ?? [], 0, 20, true) as $k => $v) {
-            if ($v !== null && $v !== '') {
-                $q['p.' . strtolower((string) $k)] = is_bool($v) ? ($v ? 'true' : 'false') : (string) $v;
-            }
-        }
         try {
+            $q = ['key' => $this->key, 'distinct_id' => $distinctId];
+            foreach (['role', 'account', 'plan'] as $t) {
+                if (isset($traits[$t]) && $traits[$t] !== '') {
+                    $q[$t] = $traits[$t];
+                }
+            }
+            foreach (array_slice($traits['properties'] ?? [], 0, 20, true) as $k => $v) {
+                if ($v !== null && $v !== '') {
+                    $q['p.' . strtolower((string) $k)] = is_bool($v) ? ($v ? 'true' : 'false') : (string) $v;
+                }
+            }
             $body = $this->request('GET', '/flags?' . http_build_query($q), null);
             $data = json_decode($body, true, 16, JSON_THROW_ON_ERROR);
             $flags = is_array($data) ? ($data['flags'] ?? []) : [];
             return is_array($flags) && in_array($flag, $flags, true);
         } catch (\Throwable $e) {
-            ($this->onError)($e);
+            $this->report($e);
             return false;
         }
     }
@@ -378,7 +518,7 @@ final class OpenLens
             $this->request('POST', $path, null);
             return true;
         } catch (\Throwable $e) {
-            ($this->onError)($e);
+            $this->report($e);
             return false;
         }
     }
@@ -412,27 +552,77 @@ final class OpenLens
             );
             return true;
         } catch (\Throwable $e) {
-            ($this->onError)($e);
+            $this->report($e);
             return false;
         }
     }
 
-    /** Send queued events now. */
+    /**
+     * Send queued events now, in as many requests as they need, for about two
+     * timeouts at most. When the server is away (no answer, 429, 5xx) they
+     * are queued again, with the same uuids, so none counts twice; what it
+     * refuses is dropped.
+     */
     public function flush(): void
     {
-        if ($this->queue === []) {
-            return;
+        if ($this->reporting) {
+            return; // onError called it: it would fail and report again
         }
-        $batch = $this->queue;
-        $this->queue = [];
-        try {
-            $body = json_encode(['sent_at' => self::now(), 'batch' => $batch], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
-            $this->request('POST', '/capture', $body);
-        } catch (\Throwable $e) {
-            ($this->onError)($e);
+        $this->ownQueue();
+        $this->fresh = 0;
+        $end = microtime(true) + $this->timeout;
+        $left = count($this->queue);
+        do {
+            [$n, $size] = [0, 0];
+            foreach ($this->queue as $line) {
+                if ($n === min($left, self::MAX_BATCH) || ($n > 0 && $size + strlen($line) + $n > self::MAX_BODY)) {
+                    break;
+                }
+                $size += strlen($line);
+                $n++;
+            }
+            if ($n === 0) {
+                break;
+            }
+            $lines = array_splice($this->queue, 0, $n);
+            $this->bytes -= $size;
+            $left -= $n;
+            $this->failing = !$this->post($lines);
+            if ($this->failing) {
+                $this->queue = [...$lines, ...$this->queue];
+                $this->bytes += $size;
+                $this->bound();
+            }
+        } while (!$this->failing && microtime(true) < $end);
+        if ($this->dropped > 0) {
+            $this->report(new \RuntimeException("OpenLens: {$this->dropped} events dropped, the oldest of a full queue"));
+            $this->dropped = 0;
         }
     }
 
+    /**
+     * Send one batch; false when the server is away and may take it later.
+     * @param list<string> $lines
+     */
+    private function post(array $lines): bool
+    {
+        try {
+            $answer = json_decode($this->request('POST', '/capture', '{"sent_at":"' . self::now() . '","batch":[' . implode(',', $lines) . ']}'), true);
+            // What the server took but could not store: a name or an id too long.
+            $refused = is_array($answer) && is_array($answer['rejected'] ?? null) ? count($answer['rejected']) : 0;
+            if ($refused > 0) {
+                $this->report(new \RuntimeException("OpenLens: {$refused} events refused by the server"));
+            }
+            return true;
+        } catch (\Throwable $e) {
+            $this->report($e);
+            $status = $e->getCode();
+            return $status !== 0 && $status !== 429 && $status < 500;
+        }
+    }
+
+    /** The answer; an exception whose code is the status, 0 without an answer.
+     * Its text never has the query, which names the user. */
     private function request(string $method, string $path, ?string $body, ?string $auth = null): string
     {
         $headers = $auth ?? "x-openlens-key: {$this->key}\r\n";
@@ -449,6 +639,7 @@ final class OpenLens
             // goes to the host it was given for, nowhere else.
             'follow_location' => $auth === null ? 1 : 0,
         ]]);
+        [$shown] = explode('?', $path, 2);
         $err = null;
         set_error_handler(static function (int $no, string $msg) use (&$err): bool {
             $err = $msg;
@@ -460,16 +651,24 @@ final class OpenLens
             restore_error_handler();
         }
         if ($res === false) {
-            throw new \RuntimeException('OpenLens: ' . ($err ?? 'request failed'));
+            // "file_get_contents(<the URL>): <why>"
+            $why = explode('): ', (string) $err, 2)[1] ?? 'request failed';
+            throw new \RuntimeException("OpenLens: {$method} {$shown}: {$why}");
         }
         // PHP < 8.4 sets $http_response_header in this scope.
         $status = 0;
         $lines = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
-        if (isset($lines[0]) && preg_match('#^HTTP/\S+ (\d{3})#', $lines[0], $m) === 1) {
-            $status = (int) $m[1];
+        foreach ($lines as $line) {
+            // One for each redirect followed: the last is the answer.
+            if (preg_match('#^HTTP/\S+ (\d{3})#', $line, $m) === 1) {
+                $status = (int) $m[1];
+                if ($method === 'POST' && in_array($status, [301, 302, 303], true)) {
+                    break; // followed as a GET, without the body
+                }
+            }
         }
         if ($status < 200 || $status >= 300) {
-            throw new \RuntimeException("OpenLens: {$method} {$path} returned {$status}");
+            throw new \RuntimeException("OpenLens: {$method} {$shown} returned {$status}", $status);
         }
         return $res;
     }
