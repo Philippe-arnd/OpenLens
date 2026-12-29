@@ -126,6 +126,29 @@ async fn a_default_board_that_failed_rests_until_a_page_computes_it() {
     assert_eq!(state.boards.computed(), 2);
 }
 
+/// D-072: a default board is computed ahead once after startup. When an
+/// erasure empties it and nobody looks, it waits for a reader. D-073: how
+/// long it took outlives it, and a failure that follows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_is_known_of_a_board_outlives_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Known", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    super::prewarm(&state).await;
+    state.boards.forget(&p.id);
+    super::prewarm(&state).await;
+    assert_eq!(state.boards.computed(), 1, "nobody asked for it");
+
+    let f = crate::board_query::BoardQuery::default()
+        .filters("UTC")
+        .unwrap();
+    let broken = without_queries(&state);
+    super::board(&broken, &p.id, &f, None).await.unwrap_err();
+    let r = super::ready(&state, &p.id, &f, None);
+    assert!(!r.hit && r.estimate.is_some(), "{r:?}");
+}
+
 /// D-072: the longer the failed attempt ran, the longer the wait; one
 /// that failed at once waits too, and the memory of failures is bounded.
 #[test]
