@@ -1,6 +1,6 @@
 # Server SDKs
 
-Thin clients for events that happen on the server: a payment confirmed, an export generated, a job that finished. They are also for flags checked server-side. They have no dependencies, batch their events, and never throw into your app. One call does, because you must know its outcome: [`forget`](#forget-a-person).
+Thin clients for events that happen on the server: a payment confirmed, an export generated, a job that finished. They are also for flags checked server-side. They have no dependencies, batch their events, and never throw into your app. Two things do: creating the client without a `host` or a `key`, and [`forget`](#forget-a-person), because you must know its outcome.
 
 | Language | Path | Install (once published) |
 | --- | --- | --- |
@@ -49,7 +49,10 @@ ol.capture(str(user.id), "invoice_sent")
 ```
 
 ```go
-ol, _ := openlens.New(openlens.Config{Host: os.Getenv("OPENLENS_HOST"), Key: os.Getenv("OPENLENS_KEY"), Release: os.Getenv("GIT_SHA")})
+ol, err := openlens.New(openlens.Config{Host: os.Getenv("OPENLENS_HOST"), Key: os.Getenv("OPENLENS_KEY"), Release: os.Getenv("GIT_SHA")})
+if err != nil {
+	log.Fatal(err) // Host or Key is missing: there is no client to call
+}
 defer ol.Shutdown()
 ol.Capture(userID, "invoice_sent", nil)
 if ol.IsEnabled(ctx, "new-billing", userID, openlens.Traits{Role: role}) { /* … */ }
@@ -64,6 +67,8 @@ OL.capture(user.id.to_s, "invoice_sent")
 $ol = new \OpenLens\OpenLens(getenv('OPENLENS_HOST'), getenv('OPENLENS_KEY'), ['release' => getenv('GIT_SHA') ?: null]);
 $ol->capture((string) $user->id, 'invoice_sent'); // sent at the end of the request
 ```
+
+**Where OpenLens is not set up,** such as on a developer's machine or in your tests, create no client: without a `host` or a `key`, Node, Python, Ruby and PHP throw, and Go returns an error and no client.
 
 **When events are sent:** every 5 seconds, and as soon as 50 are queued, from the background: `capture` and `identify` never wait for the OpenLens server. What does wait is what gives an answer (`isEnabled`, `checkIn`, `subscription`, `forget`), `flush`, `shutdown` and the report of a crash. In Python and Ruby the background thread starts with the first event of each process, so a server that forks its workers (gunicorn with `--preload`, Celery, `multiprocessing`, Puma) needs nothing more to send on time: each worker sends its own events, never those its parent had queued. uWSGI needs `enable-threads`.
 
@@ -103,7 +108,7 @@ app.use(ol.expressErrors()); // last: reports the error, then next(err)
 ol.captureUncaught(); // optional: crashes and unhandled rejections
 ```
 
-`user` puts the person's id on the errors. If you measure people anonymously, it must return nothing for those who did not choose the detailed mode: see [People measured anonymously](#people-measured-anonymously).
+`user` puts the person's id on the errors. It answers at once, like `label` and `route` below: what an `async` function returns is not waited for, and counts as nothing. If you measure people anonymously, it must return nothing for those who did not choose the detailed mode: see [People measured anonymously](#people-measured-anonymously).
 
 - **Route stats:** each request counts in its route template (`/api/entries/:id`, never the raw URL) and status code, in one stats window (see **Stats window** below), as one data point of OpenTelemetry's `http.server.request.duration` histogram: the semantic-convention attributes `http.request.method`, `http.route`, `http.response.status_code`, seconds, and the default explicit bounds (5 ms to 10 s). Every request counts: nothing is sampled. One that the client or the proxy gave up on counts with the time it had taken, and with the status `0` when nothing was answered yet; only an event stream (`text/event-stream`), which always ends that way, does not. Other frameworks call `ol.recordRequest({ method, route, status, ms })`.
 - **Mounted routers** (D-290): a route keeps the template of every router in front of it, never their part of the URL: with `app.use("/orgs/:org", orgs)`, the route `/entries/:id` of `orgs` is `/orgs/:org/entries/:id`, also when its error is handled outside the router. A route declared with a list of paths is named by the one that matched. Of a router mounted with a RegExp, each group is `*`, and a segment that looks like an id (a number, a UUID, a token) is `:id`. A word there cannot be told from a fixed part: put what varies in a group, or mount the router with a parameter. When `app.param` replaced a parameter with something else, such as the row it names, that router is `/*`.
@@ -250,7 +255,7 @@ $ol->subscription(['account' => 'acme', 'plan' => 'pro', 'amount' => 49.9, 'curr
 
 ## People measured anonymously
 
-An app can measure everybody anonymously, and in detail only the people who choose it: that is the [`mode` of the browser SDK](../js/README.md#anonymous-or-detailed) (D-295). **The server SDKs do not know who chose what.** They send the user's id each time you give it to them, whatever the mode in the browser, but for one case below. So your app must hold it back: for a person who did not choose the detailed mode, `user` returns nothing, and `distinct_id` is not given.
+An app can measure everybody anonymously, and in detail only the people who choose it: that is the [`mode` of the browser SDK](js/README.md#anonymous-or-detailed) (D-295). **The server SDKs do not know who chose what.** They send the user's id each time you give it to them, whatever the mode in the browser, but for one case below. So your app must hold it back: for a person who did not choose the detailed mode, `user` returns nothing, and `distinct_id` is not given.
 
 ```js
 // `detailedMeasurement` is the choice that your app keeps with the account.
@@ -326,7 +331,7 @@ async function forgetJob({ userId, reason }) {
 
 - **Stop once the person accepts again.** A call with `withdraw` erases up to its own moment. A retry that comes after they accepted again would erase what they did since: check their choice before each run of the job.
 - **Any call can be sent again.** The answer is the same for someone erased before, or never seen.
-- **The person's id is in the address of this call.** The SDK writes it nowhere, nor the token: not in its errors, nor in the outgoing calls that Node counts. What else sees the requests of your server may write it, such as its tracing (OpenTelemetry records the address of outgoing calls) or a proxy's log: leave OpenLens's address out of those.
+- **The person's id is in the address of this call.** The SDK writes it nowhere, nor the token: not in its errors, nor in the outgoing calls that Node counts. What else sees the requests of your server may write it, such as its tracing (OpenTelemetry records the address of outgoing calls) or a proxy's log: leave OpenLens's address out of those. On PHP 8.1, the stack of a `ForgetError` shows the first 15 characters of the id, unless `zend.exception_ignore_args` is on, as in PHP's own `php.ini-production`.
 - **Java, or no SDK:** `DELETE /api/projects/{project}/people/{id}/forget?reason=leave` with `Authorization: Bearer <token>` and the id percent-encoded, `/` included. Only a 200 with `{"done":true}` means that it is done. Wait at least 2 minutes for the answer, and send the same call again after a 429, a 5xx or no answer.
 
 ## Job check-ins

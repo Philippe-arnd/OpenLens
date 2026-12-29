@@ -18,7 +18,7 @@ use crate::alert_rules::answer;
 use crate::web::html_page;
 
 /// The two calls, explained.
-const HOW: &str = "https://github.com/Philippe-arnd/OpenLens/blob/main/docs/deploy/README.md#when-a-list-or-a-setting-cannot-be-read";
+pub(crate) const HOW: &str = "https://github.com/Philippe-arnd/OpenLens/blob/main/docs/deploy/README.md#when-a-list-or-a-setting-cannot-be-read";
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -66,10 +66,19 @@ fn allowed(state: &AppState, headers: &HeaderMap) -> Result<Caller, Box<Response
 }
 
 /// Every hour: delete what was set aside and is past its time, and say in
-/// the log which alert rules nothing checks.
+/// the log what cannot be read: the documents, and the alert rules that
+/// nothing checks.
 pub(crate) fn hourly(state: &AppState, project: &str) {
     if let Err(err) = cmd::clean(&state.meta, project, chrono::Utc::now().timestamp()) {
         tracing::warn!(project, %err, "contents set aside not cleaned; will retry");
+    }
+    for found in cmd::unreadable(&state.meta, project).unwrap_or_default() {
+        let document = found.document;
+        tracing::error!(
+            project,
+            document,
+            "what is stored cannot be read, so nothing uses it; an admin of every project starts it again: {HOW}"
+        );
     }
     let rules = openlens_engine::commands::rules::unreadable(&state.meta, project);
     for rule in rules.unwrap_or_default() {

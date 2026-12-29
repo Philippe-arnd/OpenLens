@@ -36,6 +36,7 @@ const ANSWERS: &[&str] = &[
     "feedback",
     "flows",
     "goals",
+    "handbook",
     "impact",
     "insights",
     "kpi-report",
@@ -65,6 +66,8 @@ const PAGES: &[&str] = &[
     "flags",
     "flows",
     "goals",
+    "handbook",
+    "handbook.md",
     "pages",
     "releases",
     "retention",
@@ -91,6 +94,11 @@ struct Env {
     env: Option<String>,
     environment: Option<String>,
 }
+
+/// The environment of an answer to a question asked with a body, which
+/// [`Env`] cannot read: its handler leaves it with the answer.
+#[derive(Clone)]
+pub(crate) struct Environment(pub(crate) String);
 
 impl Env {
     fn of(req: &Request) -> String {
@@ -121,6 +129,25 @@ fn answers(method: &Method, rest: &str) -> bool {
         })
 }
 
+/// What the `people` of a comparison are (D-243, D-245, D-322): each day of
+/// somebody anonymous, not an average.
+const COMPARED: &str = "A comparison takes somebody measured anonymously as another person every \
+                        day: its `people` is higher than the number of people behind it, and a \
+                        range, a detectable change or a number of days can be a little too small.";
+
+/// The note of the answer `rest`, after the project, `general` being that of
+/// the others. The measure of a ticket holds comparisons beside other numbers.
+fn note_of(rest: &str, general: String) -> String {
+    let parts: Vec<&str> = rest.split('/').collect();
+    match parts[..] {
+        ["evidence", "compare" | "budget"] => {
+            format!("Some users are measured anonymously, with a new id every day. {COMPARED}")
+        }
+        ["tickets", _, "measure"] => format!("{general} {COMPARED}"),
+        _ => general,
+    }
+}
+
 /// Add whom the numbers stand for to the pages and the answers with numbers
 /// of people. The access layer is outside this one: a page is read by
 /// somebody who may see it; an answer is only completed once it was given.
@@ -137,18 +164,23 @@ pub(crate) async fn layer(State(state): State<AppState>, req: Request, next: Nex
         };
         return WORDS.scope(words, next.run(req)).await;
     }
-    let project = split(&path, "/api/projects/")
-        .filter(|(_, rest)| answers(req.method(), rest))
-        .map(|(project, _)| project);
+    let asked = split(&path, "/api/projects/").filter(|(_, rest)| answers(req.method(), rest));
     let r = next.run(req).await;
     let json = r
         .headers()
         .get(header::CONTENT_TYPE)
         .is_some_and(|t| t.as_bytes() == b"application/json");
-    match project {
-        Some(project) if r.status() == StatusCode::OK && json => {
+    let env = r
+        .extensions()
+        .get::<Environment>()
+        .map_or(env, |e| e.0.clone());
+    match asked {
+        Some((project, rest)) if r.status() == StatusCode::OK && json => {
             match of(&state.query, project, &env).await {
-                Some(p) => with(r, &p).await,
+                Some(mut p) => {
+                    p.note = note_of(rest, p.note);
+                    with(r, &p).await
+                }
                 None => r,
             }
         }
@@ -203,6 +235,20 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(added(body.as_bytes(), p), now.as_bytes(), "{body}");
+        }
+    }
+
+    /// The people of a comparison are a sum of days, and the general note
+    /// says that a number of people is their average.
+    #[test]
+    fn a_comparison_has_a_note_of_its_own() {
+        let of = |rest: &str| note_of(rest, "An average.".to_owned());
+        for rest in ["evidence/compare", "evidence/budget"] {
+            assert!(of(rest).ends_with(COMPARED) && !of(rest).contains("average"));
+        }
+        assert_eq!(of("tickets/f1/measure"), format!("An average. {COMPARED}"));
+        for rest in ["evidence/chart", "tickets", "releases/compare"] {
+            assert_eq!(of(rest), "An average.", "{rest}");
         }
     }
 

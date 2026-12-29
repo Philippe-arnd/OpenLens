@@ -9,11 +9,11 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use openlens_featuremap::FeatureMap;
-use openlens_query::{QueryEngine, Row, STORED_PERSON_DAY};
+use openlens_query::{Daily, QueryEngine, Row, STORED_PERSON_DAY};
 
 use crate::board_detail::role_of;
 use crate::person_days::PersonDays;
-use crate::population::FOLLOWED;
+use crate::population::{FOLLOWED, only_followed};
 use crate::rhythm::{self, CADENCES, Cadence, DAYS, Interval};
 use crate::use_shape::{Change, count_changes, days_read};
 use crate::weeks::{Cohorts, Mondays, micros};
@@ -285,7 +285,8 @@ pub(crate) async fn features(
         let q = &q.with_params(&f.params()?);
         let now = Utc::now();
         let days = PersonDays::open(q, project, map, now, DAYS).await?;
-        let sql = features_sql(&days.uses(&everyone(f), DAYS)?, f, day_of(now));
+        let daily = q.daily(project).await?;
+        let sql = features_sql(&days.uses(&everyone(f), DAYS)?, f, day_of(now), daily);
         let of: Groups = q
             .fold(project, &sql, |of: &mut Groups, row| {
                 if row.int(1) == Some(1)
@@ -362,15 +363,17 @@ fn words_for(back: i64) -> usize {
 
 /// The query of [`features`] over `uses` ([`PersonDays::uses`]): the feature,
 /// whether the person counts, and their days.
-fn features_sql(uses: &str, f: &Filters, today: i64) -> String {
+fn features_sql(uses: &str, f: &Filters, today: i64, daily: Daily) -> String {
     let words = words_for(DAYS);
     let names: Vec<String> = (0..words).map(|i| format!("w{i}")).collect();
     format!(
         "SELECT feature, {counts} AS counts, {names} FROM \
-         (SELECT distinct_id, feature, {days} FROM ({uses}) AS d GROUP BY distinct_id, feature) AS u",
+         (SELECT distinct_id, feature, {days} FROM ({uses}) AS d \
+          WHERE TRUE{followed} GROUP BY distinct_id, feature) AS u",
         counts = counts(f),
         names = names.join(", "),
         days = days_sql(today, words),
+        followed = only_followed(daily, "distinct_id"),
     )
 }
 
@@ -390,6 +393,8 @@ async fn people_sql(
 ) -> Result<String> {
     let (src, role) = (source(map), role_of(map));
     let all = everyone(f);
+    let daily = q.daily(project).await?;
+    let followed = only_followed(daily, "distinct_id");
     let rolled = board_people::days_of_any_map(q, project, now, back).await?;
     let (skip, rolled) = board_people::split(&rolled, now, back, &all, &role);
     let today = day_of(now);
@@ -417,7 +422,7 @@ async fn people_sql(
         "SELECT distinct_id, role, {marks}, 0 AS cancelled FROM \
          (SELECT distinct_id, role, {ts} AS a, {ts} AS b, \
           CASE WHEN {INTERACTION} THEN {ts} END AS t \
-          FROM {src} WHERE {w}{skip}) AS e GROUP BY distinct_id, role",
+          FROM {src} WHERE {w}{skip}{followed}) AS e GROUP BY distinct_id, role",
         ts = micros("timestamp"),
         w = all.clause_at(back, now)?,
     );
@@ -427,7 +432,8 @@ async fn people_sql(
              weeks, cut, 0 AS cancelled FROM \
              (SELECT person, role, {marks} FROM \
               (SELECT person, role, {a} AS a, {b} AS b, {t} AS t \
-               FROM {STORED_PERSON_DAY} WHERE {w}) AS r GROUP BY person, role) AS g",
+               FROM {STORED_PERSON_DAY} WHERE {w}{followed}) AS r GROUP BY person, role) AS g",
+            followed = only_followed(daily, "person_of(person)"),
             names = names.join(", "),
             a = micros("first_ts"),
             b = micros("last_ts"),
@@ -438,7 +444,8 @@ async fn people_sql(
         // A narrow scan of the one event, whatever the day.
         rows.push_str(&format!(
             " UNION ALL SELECT distinct_id, role, {none}, CAST(NULL AS BIGINT) AS weeks, \
-             CAST(NULL AS BIGINT) AS cut, 1 AS cancelled FROM {src} WHERE {w} AND event = {event}",
+             CAST(NULL AS BIGINT) AS cut, 1 AS cancelled FROM {src} \
+             WHERE {w} AND event = {event}{followed}",
             none = each(&|n| format!("CAST(NULL AS BIGINT) AS {n}")),
             w = all.clause_at(DAYS, now)?,
             event = crate::lit(event)?,
@@ -515,6 +522,9 @@ fn life(recent: u128, first: Option<i64>, cancelled: bool) -> Option<Life> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+    use openlens_query::{IdentityRows, IdentitySource, Limits};
+
     use super::*;
 
     /// The scan of the people covers what a daily and a weekly app need, and
@@ -564,6 +574,32 @@ mod tests {
         assert_eq!(life(Some(DAYS)), Some((DAYS - 1, 0)));
         assert_eq!(life(Some(DAYS + 1)), None);
         assert_eq!(super::life(0, Some(3), true), None, "only cancelled");
+    }
+
+    /// Somebody anonymous has another id every day. A large app has millions
+    /// of them over the days read, so they go before people are grouped. The
+    /// queries of an app without them ask nothing more.
+    #[tokio::test]
+    async fn nobody_anonymous_takes_a_group() {
+        let dir = tempfile::tempdir().unwrap();
+        for anonymous_since in [None, Some(0)] {
+            let rows = IdentityRows {
+                anonymous_since,
+                ..IdentityRows::default()
+            };
+            let who = IdentitySource(Arc::new(move |_: &str| Ok(Some(rows.clone()))));
+            let q = QueryEngine::new(dir.path(), Limits::default()).with_identity(who);
+            let (f, now) = (Filters::default(), Utc::now());
+            let daily = q.daily("p").await.unwrap();
+            let mondays = Mondays::at(&f, now).unwrap();
+            let people = people_sql(&q, "p", None, &f, (now, BACK), &mondays).await;
+            let features = features_sql("SELECT 1", &f, day_of(now), daily);
+            for sql in [people.unwrap(), features] {
+                let before = sql.contains(" AND is_followed(distinct_id) GROUP BY")
+                    || sql.contains(" AND is_followed(distinct_id)) AS e GROUP BY");
+                assert_eq!(before, anonymous_since.is_some(), "{sql}");
+            }
+        }
     }
 
     /// An app that sends an id as a feature: the answer says so, instead of

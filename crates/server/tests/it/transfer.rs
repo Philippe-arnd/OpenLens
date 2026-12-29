@@ -256,6 +256,34 @@ async fn an_imported_event_keeps_its_uuid_in_each_project() {
     assert_eq!(r.rows[0]["uuid"], uuid);
 }
 
+/// The people of an anonymous app that moved here are counted from the day
+/// of their first event, not from the day of the import: the average of a
+/// month is not the sum of its days (D-322).
+#[tokio::test]
+async fn imported_anonymous_people_are_counted_from_their_first_day() {
+    let h = harness();
+    openlens_server::identity::backfill(&h.state, "default")
+        .await
+        .unwrap();
+    let now = chrono::Utc::now();
+    let at = |days: i64| now - chrono::Duration::days(days);
+    // Somebody new each day, as the ids of a day are.
+    let file = |days: std::ops::Range<i64>| {
+        let line = |n: i64| saved(&format!("cku_{n:020x}"), at(n)).to_string();
+        days.map(line).collect::<Vec<_>>().join("\n")
+    };
+    let since = || h.state.meta.anonymous_users_since("default").unwrap();
+    // The last ten days, then the ten before, then a day in between.
+    for (days, first) in [(0..10, 9), (10..20, 19), (25..26, 25), (20..21, 25)] {
+        let (status, v) = import(&h, "default", file(days)).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!(since(), Some(at(first).timestamp()));
+        let r = get(&h, "/api/projects/default/board", None, true).await;
+        let board: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+        assert_eq!(board["users"]["mau"], 1, "{}", board["users"]);
+    }
+}
+
 #[tokio::test]
 async fn an_import_is_refused_on_a_nearly_full_disk_as_captures_are() {
     let mut h = harness();

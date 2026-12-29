@@ -256,15 +256,25 @@ fn projects_rename_rotate_and_drop_their_settings() {
 }
 
 #[test]
-fn the_first_anonymous_user_of_a_project_is_noted_once() {
+fn the_first_anonymous_user_of_a_project_is_the_earliest() {
     let m = Meta::in_memory().unwrap();
     let p = m.create_project("Journal", None).unwrap();
     let other = m.create_project("Notes", None).unwrap();
     assert_eq!(m.anonymous_users_since(&p.id).unwrap(), None);
-    m.note_anonymous_user(&p.id, 1_800_000_000).unwrap();
-    m.note_anonymous_user(&p.id, 1_800_086_400).unwrap();
+    assert!(m.note_anonymous_user(&p.id, 1_800_000_000).unwrap());
+    assert!(!m.note_anonymous_user(&p.id, 1_800_086_400).unwrap());
     let since = m.anonymous_users_since(&p.id).unwrap();
     assert_eq!(since, Some(1_800_000_000), "the first time stays");
+    // An import brings older events.
+    assert!(m.note_anonymous_user(&p.id, 1_799_913_600).unwrap());
+    let since = m.anonymous_users_since(&p.id).unwrap();
+    assert_eq!(since, Some(1_799_913_600));
+    // Taken back only as it was read (D-323).
+    assert!(!m.forget_anonymous_users(&p.id, 1_800_000_000).unwrap());
+    assert!(m.anonymous_users_since(&p.id).unwrap().is_some());
+    assert!(m.forget_anonymous_users(&p.id, 1_799_913_600).unwrap());
+    assert_eq!(m.anonymous_users_since(&p.id).unwrap(), None);
+    assert!(m.note_anonymous_user(&p.id, 1_800_000_000).unwrap());
     assert_eq!(m.anonymous_users_since(&other.id).unwrap(), None);
     // A project created later under the same name starts from nothing.
     assert!(m.delete_project(&p.id).unwrap());

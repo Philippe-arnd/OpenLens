@@ -10,7 +10,7 @@ use chrono::{DateTime, TimeZone};
 use openlens_engine::reach::{self, Reach, WINDOW_S};
 
 /// Users whose request failed, one each.
-const USERS: usize = 6;
+pub(super) const USERS: usize = 6;
 
 fn trace(i: usize) -> String {
     format!(
@@ -69,7 +69,7 @@ fn b64(bytes: &[u8]) -> String {
 
 /// What the server sent, as the filters hold it.
 #[derive(Clone, Copy, PartialEq)]
-enum Server {
+pub(super) enum Server {
     /// Filters holding every failed request's trace id.
     Received,
     /// Filters holding other requests only.
@@ -81,7 +81,7 @@ enum Server {
 /// `USERS` users with a page view and a failed `PUT /api/tasks/:id`
 /// (status 0, 23 s after it was sent) at `at`, and the server's route
 /// stats and trace filters around it.
-fn events(at: DateTime<Utc>, server: Server) -> Vec<Event> {
+pub(super) fn events(at: DateTime<Utc>, server: Server) -> Vec<Event> {
     let mut evs = Vec::new();
     for i in 0..USERS {
         let (who, s) = (format!("u{i}"), format!("s{i}"));

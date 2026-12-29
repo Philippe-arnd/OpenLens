@@ -43,9 +43,7 @@ pub(super) fn signals(m: &Measures, checks: &[TargetCheck]) -> Vec<Signal> {
     };
 
     // Used by: share of active users, and how it moved in points.
-    let share = (u.active > 0).then_some(u.users as f64 / u.active as f64);
-    let prev = (u.prev_active > 0).then_some(u.prev_users as f64 / u.prev_active as f64);
-    let change = match (share, prev) {
+    let change = match (u.share, u.prev_share) {
         (Some(s), Some(p)) => {
             let d = ((s - p) * 100.0).round();
             if d >= 1.0 {
@@ -65,7 +63,7 @@ pub(super) fn signals(m: &Measures, checks: &[TargetCheck]) -> Vec<Signal> {
     } else {
         tile(
             "Used by",
-            share.map_or_else(|| "—".to_owned(), words),
+            u.share.map_or_else(|| "—".to_owned(), words),
             change,
             format!("{} of {} active users", u.users, u.active),
             "muted",

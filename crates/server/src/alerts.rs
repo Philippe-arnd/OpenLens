@@ -244,6 +244,10 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
         if due(60, 4) {
             Box::pin(openlens_engine::commands::tickets::hourly(state, &p)).await;
         }
+        // Whether anybody is still measured anonymously (D-323).
+        if due(60, 7) {
+            Box::pin(crate::cookieless::hourly(state, &p.id)).await;
+        }
         // Release notes (#574, D-093): read a few recorded releases'
         // commit ranges from GitHub; a failure is retried next hour.
         if due(60, 5) {

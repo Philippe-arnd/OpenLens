@@ -12,6 +12,9 @@ fn params(path: &str) -> Vec<Value> {
         .collect()
 }
 
+/// What every answer with numbers of people may have (D-322): said once.
+const POPULATION: &str = "An answer with numbers of people has `population` when the app measures some users anonymously: `people` (how many shared detailed usage over the last 30 days), `share_of_daily_users` (their share of the users of a day) and `note`, which says what each number counts. A number of people over several days is then the average of its days, but in a comparison (`evidence/compare`, `evidence/budget`, the measure of a ticket), which takes these users as other people every day.";
+
 /// The OpenAPI 3.1 document of [`ROUTES`], relative to `/api/v1`.
 pub(crate) fn document() -> Value {
     let mut paths: Map<String, Value> = Map::new();
@@ -38,7 +41,11 @@ pub(crate) fn document() -> Value {
     }
     json!({
         "openapi": "3.1.0",
-        "info": {"title": "OpenLens API", "version": env!("CARGO_PKG_VERSION")},
+        "info": {
+            "title": "OpenLens API",
+            "version": env!("CARGO_PKG_VERSION"),
+            "description": POPULATION,
+        },
         "servers": [{"url": "/api/v1"}, {"url": "/api", "description": "Unversioned alias"}],
         "paths": paths,
         "components": {

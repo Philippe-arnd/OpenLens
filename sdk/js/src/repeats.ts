@@ -72,3 +72,10 @@ export function errorKey(kind: string, message: string, stack?: string): string 
     .find((l) => /:\d+:\d+\)?$/.test(l));
   return `${kind} ${message.slice(0, 200)} ${frame || ""}`;
 }
+
+/** `text` with its web addresses cut at `?` or `#`, like the page's own; the
+ * `:line:column` of a frame and the punctuation around stay. The server does
+ * the same (`openlens_event::address`), for every SDK. */
+export function withoutQueries(text: string): string {
+  return text.replace(/(https?:\/\/[^\s?#"'<>]*)[?#][^\s"'<>]*?((:\d{1,7}:\d{1,7})?[)\]},.;:\\]*)(?=[\s"'<>]|$)/gi, "$1$2");
+}
