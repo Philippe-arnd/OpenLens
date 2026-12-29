@@ -120,12 +120,6 @@ pub struct Release {
     pub deployed_at: Option<String>,
     /// The status of its latest deploy in the environment (deploy hook).
     pub deploy: Option<Status>,
-    /// **Deprecated** (#1145, removed in 0.20): the conclusion of
-    /// `finding`, none without one.
-    pub verdict: Option<String>,
-    /// **Deprecated** (#1145, removed in 0.20): the finding's reason; for
-    /// a release with traffic and no finding, that it is not analysed yet.
-    pub reasons: Vec<String>,
     /// What the owner or their agent concluded on it (#1144).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finding: Option<crate::findings::Finding>,
@@ -604,8 +598,6 @@ impl Traffic {
                     staged_as: promo.map(|p| p.1.clone()),
                     deployed_at: None,
                     deploy: None,
-                    verdict: None,
-                    reasons: Vec::new(),
                     finding: None,
                     runtime: None,
                 }
@@ -739,8 +731,6 @@ fn with_deploys(
             staged_as: None,
             deployed_at: (st == Status::Succeeded).then_some(when),
             deploy: Some(st),
-            verdict: None,
-            reasons: Vec::new(),
             finding: None,
             runtime: None,
         });

@@ -35,8 +35,7 @@ fn a_comparison_gives_numbers_their_samples_and_interval_and_no_verdict() {
     let prev = side("v1", 150, 500, 10);
     for bad in [8, 80] {
         let r = against(&side("v2", 120, 400, bad), Some(&prev), &[]);
-        assert!(r.verdict.is_none() && r.finding.is_none());
-        assert_eq!(r.reasons, [NOT_ANALYSED]);
+        assert!(r.finding.is_none());
         let c = check(&r, "error_rate");
         assert_eq!((c.n, c.n_previous), (Some(400), Some(500)));
         let d = c.difference.unwrap();
@@ -49,17 +48,6 @@ fn a_comparison_gives_numbers_their_samples_and_interval_and_no_verdict() {
             assert!(!json.contains(word), "{word}: {json}");
         }
     }
-}
-
-#[test]
-fn a_finding_fills_the_deprecated_verdict_with_its_conclusion_and_author() {
-    let mut r = against(&side("v2", 120, 400, 8), None, &[]);
-    let f = crate::findings::tests::on_release("v2", "regressed", None);
-    r.set_finding(Some(f));
-    assert_eq!(r.verdict.as_deref(), Some("regressed"));
-    assert!(r.reasons[0].contains("by agent"), "{:?}", r.reasons);
-    r.set_finding(None);
-    assert!(r.verdict.is_none());
 }
 
 /// #1095: the interval holds at every look, so it is wider than one fixed

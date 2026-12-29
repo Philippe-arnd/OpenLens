@@ -204,8 +204,11 @@ async fn a_release_is_numbers_until_a_finding_concludes_on_it() {
     let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
     let against = v["previous_release"].as_str().unwrap_or_default();
     assert!(against.contains("days before"), "{v}");
-    assert!(v["verdict"].is_null() && v["finding"].is_null(), "{v}");
-    assert_eq!(v["reasons"], serde_json::json!(["Not analysed yet"]), "{v}");
+    assert!(v["finding"].is_null(), "{v}");
+    // What 0.19 announced as gone in 0.20 (docs/stability.md).
+    for gone in ["verdict", "reasons"] {
+        assert!(v.get(gone).is_none(), "{gone}: {v}");
+    }
     assert!(!v["current"]["new_errors"].as_array().unwrap().is_empty());
     let errors = v["checks"]
         .as_array()
@@ -257,15 +260,13 @@ async fn a_release_is_numbers_until_a_finding_concludes_on_it() {
     let r = get(&h, "/api/projects/default/releases", None, true).await;
     let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
     let rows = v["releases"].as_array().unwrap();
-    let verdict = |name: &str| {
-        rows.iter()
-            .find(|x| x["release"] == name)
-            .map(|x| x["verdict"].clone())
-            .unwrap()
-    };
-    assert_eq!(verdict("v2"), "regressed");
-    assert!(verdict("v1").is_null(), "nobody analysed it");
-    let v2 = rows.iter().find(|x| x["release"] == "v2").unwrap();
+    let row = |name: &str| rows.iter().find(|x| x["release"] == name).unwrap();
+    let (v1, v2) = (row("v1"), row("v2"));
+    assert_eq!(v2["finding"]["conclusion"], "regressed", "{v2}");
+    assert!(v1["finding"].is_null(), "nobody analysed it: {v1}");
+    for (gone, x) in [("verdict", v2), ("reasons", v2), ("verdict", &v["latest"])] {
+        assert!(x.get(gone).is_none(), "{gone}: {x}");
+    }
     let author = v2["finding"]["author"].as_str().unwrap_or_default();
     assert!(author.contains("release check"), "{v2}");
 
@@ -437,7 +438,7 @@ async fn the_board_compares_the_newest_release_as_the_releases_list_does() {
         latest["previous_release"], listed["previous_release"],
         "{latest}"
     );
-    assert!(latest["verdict"].is_null(), "{latest}");
+    assert!(latest.get("verdict").is_none(), "{latest}");
     assert!(
         latest["current"]["new_errors"]
             .as_array()
