@@ -107,3 +107,41 @@ async fn the_replay_page_tells_what_happened_without_recorded_text() {
         "{list}"
     );
 }
+
+/// #1227: the heatmap is drawn over a recording that shows the page, not
+/// over the latest visit of it, whatever that one recorded.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_heatmap_is_drawn_over_a_recording_that_shows_the_page() {
+    let h = harness();
+    let at = |secs: i64| {
+        (chrono::Utc::now() - chrono::Duration::seconds(secs))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    };
+    // The latest visit has a recording of another page only.
+    let visits = [("shows-it", 300, "/pricing"), ("elsewhere", 100, "/")];
+    let views: Vec<_> = visits
+        .iter()
+        .map(|(session, secs, _)| serde_json::json!({"event": "$pageview", "distinct_id": session, "session_id": session, "timestamp": at(*secs), "properties": {"$pathname": "/pricing"}}))
+        .collect();
+    let batch = serde_json::json!({ "key": h.key, "batch": views }).to_string();
+    let (status, _) = post(&h, "/capture", batch.into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    for (session, _, page) in visits {
+        let events = serde_json::json!([
+            {"type": 4, "timestamp": 1, "data": {"href": format!("https://app.test{page}")}},
+            {"type": 2, "timestamp": 2, "data": {"node": {"type": 0, "id": 1, "childNodes": []}}},
+        ]);
+        let chunk = serde_json::value::RawValue::from_string(events.to_string()).unwrap();
+        let (root, now) = (&h.state.data_dir, chrono::Utc::now());
+        openlens_replay::append(root, "default", session, session, 0, &chunk, now).unwrap();
+    }
+
+    let cookie = login_cookie(&h).await;
+    let url = "/p/default/heatmap?path=%2Fpricing";
+    let map = body(get(&h, url, Some(&cookie), false).await).await;
+    let overlay = "/p/default/heatmap/overlay?path=%2Fpricing";
+    assert!(map.contains(&format!("href=\"{overlay}\"")), "{map}");
+    let shown = body(get(&h, overlay, Some(&cookie), false).await).await;
+    assert!(shown.contains("/replays/shows-it/events.json"), "{shown}");
+}

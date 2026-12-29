@@ -62,7 +62,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-045](D-045.md) | 2026-11-26 | The self-healing routine opens pull requests; a person merges them | accepted |
 | [D-046](D-046.md) | 2026-11-26 | The scale benchmark rolls up its days before measuring, with the map stored first | accepted |
 | [D-047](D-047.md) | 2026-11-27 | The board's sessions and releases combine `session_day` for closed days with the events for the rest | accepted |
-| [D-049](D-049.md) | 2026-11-26 | Release states from the share of daily users; time in staging from the name or the build fingerprint | amended by [D-194](D-194.md) |
+| [D-049](D-049.md) | 2026-11-26 | Release states from the share of daily users; time in staging from the name or the build fingerprint | amended by [D-194](D-194.md) and [D-315](D-315.md) |
 | [D-050](D-050.md) | 2026-11-26 | Self-hosting part 2: install.sh delegates to openlens-update, no in-binary updater, Nomad pinned by digest, NixOS built from source | accepted |
 | [D-051](D-051.md) | 2026-11-27 | The board holds no copy of the events: success events and Web Vitals are bounded scans, and boards are no longer capped at two | amended by [D-261](D-261.md) |
 | [D-053](D-053.md) | 2026-11-26 | A per-project deploy hook: one secret URL, formats told apart by shape, deploys tied to releases by name, commit or time | accepted |
@@ -274,3 +274,5 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-296](D-296.md) | 2026-12-29 | The two modes in the browser: a change drops what was seen in detail and links nothing to what was anonymous, the other open tabs follow; only the server makes the daily ids, none is a person, and the flags of a browser that keeps no id are decided by it for the day | accepted |
 | [D-297](D-297.md) | 2026-12-29 | The browser script may take 11 KiB, for the two modes; amends D-003 | accepted |
 | [D-298](D-298.md) | 2026-12-29 | A recording keeps no query string in any address it holds; amends D-289 | accepted |
+| [D-314](D-314.md) | 2026-12-29 | The people who left a feature unfinished, asked by a follow-up question without a step, are read from the daily tables for the days that are over; amends D-279 | accepted |
+| [D-315](D-315.md) | 2026-12-29 | A list of releases that is too long keeps those most people came with: half of its 500 places, and 100 per day behind the states; the other places go to the latest ones; amends D-049 | accepted |

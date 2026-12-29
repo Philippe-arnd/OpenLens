@@ -7,8 +7,8 @@ use crate::tables::{EventCols, empty_art, event_table};
 /// Right now (#228): who is using the app, refreshed every 10 seconds by
 /// the browser (a `Refresh` header: no script).
 pub fn live(p: &ProjectInfo<'_>, f: &Filters, l: &openlens_engine::Live) -> Markup {
-    // Quiet: nobody in the last 30 minutes. The latest events still cover
-    // the last 24 hours, so the newest one says since when.
+    // Quiet: nobody in the last 30 minutes. The latest events are then
+    // those of the last 24 hours, so the newest one says since when.
     let quiet = l.all_visitors_30m == 0;
     let list = |title: &str, glyph: &str, rows: &[(String, i64, i64)]| {
         html! {
