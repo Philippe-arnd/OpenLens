@@ -20,7 +20,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::Utc;
+use chrono::{DateTime, Duration, Utc};
 use openlens_meta::deploys::Deploy;
 use serde::Serialize;
 
@@ -136,10 +136,25 @@ fn firsts(daily: &[Daily]) -> HashMap<&str, i64> {
     first
 }
 
+/// The day up to which a release may have been there before the traffic was
+/// read, in the zone `tz`: the first of the [`WINDOW_DAYS`], which is read
+/// in part, or the first of a cut read ([`Delivery::read_from`]).
+fn there_before(read_from: Option<&str>, tz: &str, now: DateTime<Utc>) -> String {
+    let tz = tz.parse().unwrap_or(chrono_tz::UTC);
+    let first = (now - Duration::days(WINDOW_DAYS - 1)).with_timezone(&tz);
+    let first = first.format("%Y-%m-%d").to_string();
+    match read_from {
+        Some(day) if day > first.as_str() => day.to_owned(),
+        _ => first,
+    }
+}
+
 /// The changes of one environment from its traffic: each release that
-/// reached live or was rolled back, oldest first.
+/// reached live or was rolled back, oldest first. Those seen on
+/// the day `before` or earlier are left out ([`there_before`]): when they
+/// shipped is not known, nor which of two of them is the older one.
 #[must_use]
-pub fn from_traffic(daily: &[Daily]) -> Vec<Change> {
+pub fn from_traffic(daily: &[Daily], before: &str) -> Vec<Change> {
     let first = firsts(daily);
     let rank = |r: &str| (first.get(r).copied().unwrap_or(i64::MAX), r.to_owned());
     let mut days: BTreeMap<&str, Vec<&Daily>> = BTreeMap::new();
@@ -178,8 +193,14 @@ pub fn from_traffic(daily: &[Daily]) -> Vec<Change> {
             }
         }
     }
+    let there: HashSet<&str> = daily
+        .iter()
+        .filter(|d| d.day.as_str() <= before)
+        .map(|d| d.release.as_str())
+        .collect();
     let mut out: Vec<Change> = track
         .into_iter()
+        .filter(|(r, _)| !there.contains(r))
         .filter(|(_, t)| t.live.is_some() || t.rolled_back.is_some())
         .filter_map(|(r, t)| {
             let at = t.major.or(t.live)?;
@@ -200,8 +221,8 @@ pub fn from_traffic(daily: &[Daily]) -> Vec<Change> {
 
 /// The changes of one environment from its deploys (oldest first, each
 /// with the release it is tied to): each succeeded deploy, and each
-/// failed one. A rolled-back deploy marks the latest succeeded one before
-/// it failed, restored then.
+/// failed one. A rollback restores the failed deploys right before it;
+/// without any, it marks the latest succeeded one failed, restored then.
 #[must_use]
 pub fn from_deploys(deploys: &[(&Deploy, Option<String>)]) -> Vec<Change> {
     let mut out: Vec<Change> = Vec::new();
@@ -228,10 +249,21 @@ pub fn from_deploys(deploys: &[(&Deploy, Option<String>)]) -> Vec<Change> {
                 restored_at: None,
             }),
             Some(Status::RolledBack) => {
-                if let Some(c) = out
-                    .iter_mut()
-                    .rev()
-                    .find(|c| c.shipped && c.restored_at.is_none())
+                let shipped = out.iter().rposition(|c| c.shipped);
+                let mut failed = false;
+                for c in out.iter_mut().skip(shipped.map_or(0, |i| i + 1)) {
+                    if c.restored_at.is_none() {
+                        c.restored_at = Some(d.at);
+                        failed = true;
+                    }
+                }
+                // After a failed deploy, the users stay on the change that
+                // shipped before it: that one did not fail.
+                if !failed
+                    && let Some(c) = out
+                        .iter_mut()
+                        .rev()
+                        .find(|c| c.shipped && c.restored_at.is_none())
                 {
                     c.failed = true;
                     c.restored_at = Some(d.at);
@@ -364,19 +396,22 @@ pub fn delivery(
     deploys: &[Deploy],
     known: &Known,
 ) -> Delivery {
-    let days = days.clamp(1, WINDOW_DAYS);
-    let since = Utc::now().timestamp() - days * 86_400;
-    let (per_env, tz) = (&listed.daily, listed.timezone.as_str());
+    let (now, days) = (Utc::now(), days.clamp(1, WINDOW_DAYS));
+    let since = now.timestamp() - days * 86_400;
+    let tz = listed.timezone.as_str();
+    let before = there_before(listed.read_from.as_deref(), tz, now);
+    let traffic = (&listed.daily, before.as_str());
     Delivery {
         read_from: listed.read_from.clone(),
-        ..assemble(per_env, deploys, environment, (since, days), tz, known)
+        ..assemble(traffic, deploys, environment, (since, days), tz, known)
     }
 }
 
-/// The metrics of every environment with traffic or deploys; `period` is
-/// its start (Unix seconds) and its length in days.
+/// The metrics of every environment with traffic or deploys. The traffic
+/// goes with the day of [`there_before`]; `period` is its start (Unix
+/// seconds) and its length in days.
 fn assemble(
-    per_env: &HashMap<String, Vec<Daily>>,
+    (per_env, before): (&HashMap<String, Vec<Daily>>, &str),
     deploys: &[Deploy],
     environment: Option<&str>,
     period: (i64, i64),
@@ -409,7 +444,8 @@ fn assemble(
     envs.dedup();
     let mut out = Vec::with_capacity(envs.len());
     for env in envs {
-        let traffic = from_traffic(per_env.get(&env).map(Vec::as_slice).unwrap_or_default());
+        let daily = per_env.get(&env).map(Vec::as_slice).unwrap_or_default();
+        let traffic = from_traffic(daily, before);
         let mine: Vec<(&Deploy, Option<String>)> = ds
             .iter()
             .zip(&tied)
@@ -492,7 +528,7 @@ mod tests {
             &[("v1", 99), ("v2", 1)],
             &[("v1", 2), ("v3", 98)],
         ]);
-        let cs = from_traffic(&d);
+        let cs = from_traffic(&d, "");
         let names: Vec<_> = cs.iter().filter_map(|c| c.release.as_deref()).collect();
         assert_eq!(names, ["v1", "v2", "v3"]);
         let v2 = &cs[1];
@@ -508,8 +544,76 @@ mod tests {
     #[test]
     fn a_canary_that_never_took_the_users_is_not_a_change() {
         let d = days(&[&[("v1", 100)], &[("v1", 95), ("v2", 5)]]);
-        let cs = from_traffic(&d);
+        let cs = from_traffic(&d, "");
         assert!(cs.iter().all(|c| c.release.as_deref() == Some("v1")));
+    }
+
+    /// Two releases were there when the read starts: which one is older, and
+    /// when they shipped, is not known.
+    #[test]
+    fn a_release_there_on_the_first_day_read_is_not_a_change() {
+        let d = days(&[
+            &[("old", 40), ("older", 60)],
+            &[("old", 60), ("older", 40)],
+            &[("old", 1), ("older", 99)],
+            &[("older", 1), ("new", 99)],
+            &[("older", 98), ("new", 2)],
+        ]);
+        let names = |before: &str| -> Vec<(String, bool)> {
+            from_traffic(&d, before)
+                .into_iter()
+                .filter_map(|c| Some((c.release?, c.failed)))
+                .collect()
+        };
+        let new = ("new".to_owned(), true);
+        // Read from the first day on, `older` looks rolled back.
+        assert_eq!(names(""), [("older".to_owned(), true), new.clone()]);
+        assert_eq!(names("2026-11-01"), [new], "its rollback is known");
+    }
+
+    /// The 90 days start inside a day, and a cut read starts later.
+    #[test]
+    fn a_release_ships_when_a_day_was_read_before_it() {
+        let now: DateTime<Utc> = "2026-11-29T23:30:00Z".parse().unwrap();
+        assert_eq!(there_before(None, "UTC", now), "2026-09-01");
+        for (cut, day) in [
+            (None, "2026-09-02"),
+            (Some("2026-08-31"), "2026-09-02"),
+            (Some("2026-10-05"), "2026-10-05"),
+        ] {
+            assert_eq!(there_before(cut, "Europe/Paris", now), day);
+        }
+    }
+
+    /// v2 never reached the users: rolling it back takes nothing from v1.
+    #[test]
+    fn a_rollback_after_a_failed_deploy_restores_that_deploy() {
+        let ds = [
+            dep("v1", Status::Succeeded, 100),
+            dep("v2", Status::Failed, 1_000),
+            dep("v2", Status::Failed, 1_100),
+            dep("v2", Status::RolledBack, 1_300),
+        ];
+        let read = |ds: &[Deploy]| {
+            let tied: Vec<_> = ds.iter().map(|d| (d, d.release.clone())).collect();
+            let known = Known::default();
+            metrics(
+                PRODUCTION,
+                Source::Deploys,
+                &from_deploys(&tied),
+                0,
+                7,
+                &known,
+            )
+        };
+        let m = read(&ds);
+        assert_eq!((m.changes, m.failures), (3, 2), "v1 did not fail");
+        assert_eq!((m.restored, m.unrestored), (2, 0));
+        assert!(m.restore_secs < Some(1_000), "{:?}", m.restore_secs);
+        // Rolled back once more: now v1 is taken back.
+        let mut more = ds.to_vec();
+        more.push(dep("v1", Status::RolledBack, 2_000));
+        assert_eq!(read(&more).failures, 3);
     }
 
     #[test]
@@ -586,8 +690,8 @@ mod tests {
             regressed: regressed(&listed),
             ..Known::default()
         };
-        let before = assemble(&per_env, &[], None, (0, 7), "UTC", &Known::default());
-        let after = assemble(&per_env, &[], None, (0, 7), "UTC", &known);
+        let before = assemble((&per_env, ""), &[], None, (0, 7), "UTC", &Known::default());
+        let after = assemble((&per_env, ""), &[], None, (0, 7), "UTC", &known);
         let (b, a) = (&before.environments[0], &after.environments[0]);
         assert!(a.changes > 0);
         assert_eq!(a.changes, b.changes, "a finding adds no change");
@@ -613,7 +717,7 @@ mod tests {
             dep("v1", Status::Succeeded, 0),
             dep("v2", Status::Succeeded, 80_000),
         ];
-        let d = assemble(&per_env, &ds, None, (0, 7), "UTC", &Known::default());
+        let d = assemble((&per_env, ""), &ds, None, (0, 7), "UTC", &Known::default());
         let envs: Vec<_> = d
             .environments
             .iter()
