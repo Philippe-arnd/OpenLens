@@ -30,7 +30,9 @@ jobs:
         with:
           persist-credentials: false
       - name: wait
-        run: sleep $(( ${{ inputs.wait_minutes }} * 60 ))
+        env:
+          WAIT_MINUTES: ${{ inputs.wait_minutes }}
+        run: sleep "${WAIT_MINUTES}m"
       - name: check
         env:
           GH_TOKEN: ${{ github.token }}
