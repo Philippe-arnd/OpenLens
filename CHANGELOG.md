@@ -75,6 +75,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Past objectives write their shares in percent** (#1277): `25% (target 50%)`, no longer `0.250 (target 0.500)`
 - **Comments of a recording that cannot be read say so** (#1277), no longer *None yet*
 - **The Events page keeps the period of the link that opened it** (#1277): *Apply* no longer changes 14 days into 24 hours
+- **A share link says when it expires, to the minute, in the reader's time zone** (#1277), no longer a day in UTC
 <!-- 0.21 end -->
 
 ### Added
