@@ -298,6 +298,7 @@ fn a_share_link_tells_nothing_about_one_or_two_people() {
             visitors: 20,
             bounces: 6,
             signed_up: 1,
+            ..Default::default()
         }],
     });
     b.in_flight.goals = vec![goal("Stickiness (DAU ÷ MAU)"), goal("Monthly active users")];

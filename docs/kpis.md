@@ -204,7 +204,7 @@ From a first visit to a customer who stays (D-111). Read over the board's window
 
 `lifecycle` (MCP and `openlens-cli lifecycle`, `GET /api/projects/{id}/lifecycle`) returns the same numbers as the board for the same filters, optionally per first-touch channel, role, plan (that of the person's last event in the window) or release (`by`).
 
-**Visitors** (the board's block, shown only when the window has anonymous traffic, #709): per entry page (the first page view of each anonymous session) and per channel (that page view's landing channel), the top 10 by visitors, with sessions, bounce rate and **signup rate** = visitors linked to an account created in the window ÷ visitors (a lower bound). A session is anonymous when its first event was sent before login: it still counts after its id was linked, and when the visit ends in a signup (#1164). A share link shows the channels only (D-281).
+**Visitors** (the board's block, shown only when the window has anonymous traffic, #709): per entry page (the first page view of each anonymous session) and per channel (that page view's landing channel), the top 10 by visitors, with sessions, bounce rate and **signup rate** = visitors linked to an account created in the window ÷ visitors (a lower bound). A session is anonymous when its first event was sent before login: it still counts after its id was linked, and when the visit ends in a signup (#1164). With people measured anonymously, the visitors are those of an average day, and the signup rate is made from the visitors of all the days, each counted once a day. A share link shows the channels only (D-281).
 
 ## Features
 

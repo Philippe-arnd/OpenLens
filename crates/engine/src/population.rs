@@ -289,6 +289,7 @@ impl Board {
         self.mood = None;
         for row in self.visitors.iter_mut().flat_map(|v| &mut v.channels) {
             row.signed_up = 0;
+            row.signup_rate = None;
         }
         let d = &mut self.in_flight;
         let all = d.goals.len();

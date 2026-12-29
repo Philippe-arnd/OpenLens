@@ -114,6 +114,42 @@ async fn the_visitors_never_linked_are_added_up_before_the_rounding() {
     }
 }
 
+/// 4 visitors a day for ten days came to the board's Visitors block by one
+/// channel: 4 of an average day, as the note of the board says, and not 40. One
+/// of them came every day in detail, and signed up: 1 in 40, and not 1 in 4.
+#[tokio::test]
+async fn the_visitors_of_the_board_are_those_of_an_average_day() {
+    let mut evs = came(&[4; 10]);
+    for (n, e) in (0i64..).zip(evs.iter_mut()) {
+        e.distinct_id = if n % 4 == 0 {
+            "a-lasting".to_owned()
+        } else {
+            id(VISITOR, n)
+        };
+        e.properties = r#"{"$channel":"search"}"#.into();
+    }
+    let told = r#"{"$anon_distinct_id":"a-lasting"}"#;
+    evs.push(ev("user-0", "$identify", "s-signup", 1, "/", told));
+    let in_the_mode = host(&evs).await;
+    let (_dir, without) = super::lifecycle::store(&evs);
+    for (q, visitors, rate, daily) in [
+        (&in_the_mode.query, 4, 1.0 / 40.0, true),
+        (&without, 31, 1.0 / 31.0, false),
+    ] {
+        let b = board(q, "p", &Filters::default(), None).await.unwrap();
+        let v = b.visitors.as_ref().unwrap();
+        assert_eq!(v.sessions, 40, "{v:?}");
+        for rows in [&v.channels, &v.pages] {
+            let [row] = rows.as_slice() else {
+                panic!("one row: {rows:?}");
+            };
+            assert_eq!((row.visitors, row.signed_up), (visitors, 1), "{row:?}");
+            assert!((row.signup_rate() - rate).abs() < 1e-9, "{row:?}");
+            assert_eq!(row.signup_rate.is_some(), daily, "{row:?}");
+        }
+    }
+}
+
 /// *Who uses what*: one of 4 people used search on one day of ten, which is
 /// 1 user in 40 of a day and not 1 in 4.
 #[tokio::test]
