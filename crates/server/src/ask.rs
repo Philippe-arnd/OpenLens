@@ -180,7 +180,9 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
         project: p.id.clone(),
         role: None,
     };
-    if let Ok(b) = ask_cmd::Board::run(state, &Caller::default(), input).await {
+    let board = ask_cmd::Board::run(state, &Caller::default(), input).await;
+    let unread = board.is_err();
+    if let Ok(b) = board {
         s.push_str(&format!(
             "\n## Last 30 days (production)\nDAU {} · WAU {} · MAU {} · stickiness {:.2} · sessions {} · bounce {} · sessions with errors {}\n",
             b.users.dau, b.users.wau, b.users.mau, b.users.stickiness, b.sessions.count,
@@ -208,6 +210,10 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
             s.push_str("\nThe goals could not be read now.\n");
             return s;
         }
+    }
+    if unread {
+        s.push_str("\nThe numbers of the last 30 days could not be read now.\n");
+        return s;
     }
     let (briefs, kept) = (&state.caches.ask_briefs, (version, s.clone()));
     crate::privacy::keep(state, &p.id, generation, briefs, p.id.clone(), kept);
