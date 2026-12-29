@@ -79,6 +79,13 @@ test("a link says that it is one, not where it goes", () => {
   assert.equal(recorded("app-link", { href: "https://app.test/customers/jane-doe" }).href, "#");
   assert.equal(recorded("a", { href: "https://app.test/customers/jane-doe" }, "", true).href, "#", "in a drawing too");
   assert.equal(recorded("base", { href: "https://app.test/app/?token=s3cret" }).href, "https://app.test/app/");
+  // A preload is of anything: only a style draws the page.
+  const preload = { rel: "preload", as: "fetch", href: "https://app.test/api/me?mail=jane", title: "Jane Doe" };
+  const hidden = { ...preload, href: "#", title: "**** ***" };
+  assert.deepEqual(recorded("link", { ...preload }), hidden);
+  const later = { type: 2, id: 2, tagName: "link", attributes: { ...preload }, childNodes: [] };
+  scrub({ type: 3, timestamp: 1, data: { source: 0, adds: [{ node: later }] } }, () => el("link", preload), PAGE);
+  assert.deepEqual(later.attributes, hidden);
 });
 
 test("what draws the page stays", () => {

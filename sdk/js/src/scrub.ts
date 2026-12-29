@@ -153,7 +153,9 @@ function attributes(a: Attrs, tag: string, svg: boolean, find: Find, cut: (v: st
   // An attribute of the element, which a change may not list.
   const of = (name: string) => String(a[name] ?? find()?.getAttribute(name) ?? "").toLowerCase();
   const gauge = /^(progress|meter|li)$/.test(tag);
-  const sheet = () => tag === "style" || (tag === "link" && /style|preload/.test(of("rel")));
+  // A preload may be of anything (`as="fetch"`): only a style draws.
+  const rel = (r: RegExp) => r.test(of("rel"));
+  const sheet = () => tag === "style" || (tag === "link" && (rel(/style/) || (rel(/preload/) && of("as") === "style")));
   for (const name of Object.keys(a)) {
     const v = a[name];
     // Removed (null), a style's changes, or rrweb's own numbers.
