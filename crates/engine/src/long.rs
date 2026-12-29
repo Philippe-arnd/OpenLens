@@ -50,6 +50,8 @@ pub struct Long<'a> {
     /// The filters, and what they mean: the map and who counts as a user.
     filters: Filters,
     means: String,
+    /// Before the board read anything, the days that have a daily table
+    /// included.
     began: DateTime<Utc>,
     oldest: Mutex<Option<DateTime<Utc>>>,
 }
@@ -137,9 +139,11 @@ impl<'a> Long<'a> {
         T: Clone + Send + Sync + 'static,
     {
         let key = format!("{f:?} {}", self.means);
-        let on = self.q.keeps_long();
-        let how_long = move |took| if on { keep(took) } else { Duration::ZERO };
         let kept = self.q.kept();
+        let how_long = |took| {
+            let on = self.q.keeps_long() && !kept.forgotten_since(self.project, self.began);
+            if on { keep(took) } else { Duration::ZERO }
+        };
         let d = kept.get(self.project, what, key, how_long, compute).await?;
         if d.at < self.began
             && let Ok(mut oldest) = self.oldest.lock()
@@ -171,5 +175,31 @@ mod tests {
         assert_eq!(keep(secs(6)), secs(600));
         assert_eq!(keep(secs(90)), secs(3_600));
         assert_eq!(keep(Duration::MAX), secs(3_600));
+    }
+
+    /// An import or an erasure takes daily tables away. A board that had
+    /// read which days have theirs counts nobody on these days: it is
+    /// computed again, and its numbers must not outlive it (D-272).
+    #[tokio::test]
+    async fn a_board_that_began_before_an_erasure_leaves_no_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let limits = openlens_query::Limits::default();
+        let q = QueryEngine::new(dir.path(), limits).keeping_long();
+        let f = Filters::default();
+        let board = || Long::of(&q, "p", &f, None);
+        let users = async |board: &Long<'_>, n: i64| {
+            let counted = async {
+                openlens_query::ran_for(Duration::from_secs(5));
+                Ok::<_, crate::EngineError>(n)
+            };
+            board.read("users", counted).await.unwrap()
+        };
+        let before = board().await;
+        q.kept().forget("p");
+        assert_eq!(users(&before, 1).await, 1);
+        assert_eq!(users(&board().await, 2).await, 2, "nothing was kept");
+        assert_eq!(users(&board().await, 3).await, 2, "kept");
+        q.kept().forget("another");
+        assert_eq!(users(&board().await, 4).await, 2, "not this project");
     }
 }

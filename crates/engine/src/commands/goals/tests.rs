@@ -126,6 +126,45 @@ fn unreadable_goals_are_refused_and_kept() {
     );
 }
 
+/// The hourly pass computes the whole board: without a goal, one pass a day
+/// is enough for the target that the home page suggests.
+#[test]
+fn a_project_without_goals_is_measured_once_a_day() {
+    let meta = Meta::in_memory().unwrap();
+    let p = meta.create_project("shop", None).unwrap().id;
+    let idle = || nothing_to_follow(&meta, &p);
+    assert!(!idle(), "no pass yet");
+    close_periods(&meta, &p, &evaluated(Vec::new(), Vec::new()));
+    assert!(!idle(), "no value to suggest a target from yet");
+    let choice = GoalChoice {
+        kpi: "bounce_rate".into(),
+        label: "Bounce rate".into(),
+        up: false,
+        share: true,
+        current: 0.4,
+        suggested: 0.3,
+    };
+    close_periods(&meta, &p, &evaluated(vec![choice], Vec::new()));
+    assert!(idle());
+
+    let mut last = last_pass(&meta, &p).unwrap();
+    last["day"] = json!("2020-01-01");
+    meta.set_project_setting(&p, "goals_snapshot", &last.to_string())
+        .unwrap();
+    assert!(!idle(), "another day");
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    last["day"] = json!(today);
+    meta.set_project_setting(&p, "goals_snapshot", &last.to_string())
+        .unwrap();
+    assert!(idle());
+    edit(&meta, &p, GOALS, |all| {
+        all.push(goal("g1"));
+        Ok(())
+    })
+    .unwrap();
+    assert!(!idle(), "a goal is measured every hour");
+}
+
 /// The archive is final: an hour without the weekly values archives
 /// nothing, and the next one does.
 #[test]

@@ -215,7 +215,11 @@ async fn a_board_that_a_job_asks_for_is_not_watched() {
     crate::goals::hourly(&jobs, &p).await;
     assert!(state.boards.computed() > 0, "it asked for a board");
     assert!(!watched(), "a job is not a reader");
-    crate::goals::hourly(&state, &p).await;
+    // The hourly job reads once a day when there is no goal: ask as the
+    // page does.
+    openlens_engine::commands::goals::evaluate(&state, &p, "UTC")
+        .await
+        .unwrap();
     assert!(watched(), "the same read, for a page");
 }
 
@@ -317,6 +321,33 @@ async fn a_long_number_outlives_its_board_but_not_an_erasure() {
     assert_eq!(orders().await, Some(3));
     crate::privacy::erased(&state, &p.id);
     assert_eq!(orders().await, None, "nothing was paid");
+}
+
+/// D-264: a board tells the time from which events are missing, which is
+/// when its computation started: a large app's runs for half a minute.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_board_behind_its_data_counts_the_time_it_took_to_compute() {
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Behind", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let f = crate::board_query::BoardQuery::default()
+        .filters("UTC")
+        .unwrap();
+    super::board(&state, &p.id, &f, None).await.unwrap();
+    let e = state.boards.get(&super::key_of(&p.id, &f, None)).unwrap();
+    let took = |took: Duration| super::Entry { took, ..e.clone() };
+    let ended = chrono::Utc::now();
+    assert!(
+        took(Duration::ZERO)
+            .behind_since(e.generation + 1)
+            .is_none()
+    );
+    let slow = took(super::LIVE);
+    let since = slow.behind_since(e.generation + 1).unwrap();
+    assert!(since <= ended - chrono::Duration::from_std(super::LIVE).unwrap());
+    assert!(slow.behind_since(e.generation).is_none(), "nothing newer");
 }
 
 /// D-266: a board says when its long numbers were counted once that is over

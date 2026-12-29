@@ -305,7 +305,8 @@ pub(crate) async fn weekly<H: Host>(
     map: Option<&FeatureMap>,
     f: &crate::Filters,
 ) -> Result<Weekly, Error> {
-    let w = goals::weekly(host.query(), project, map, f)
+    // As patient as the board they are read with (D-267).
+    let w = goals::weekly(&host.query().patient(), project, map, f)
         .await
         .map_err(|e| Error::Unavailable(e.to_string()))?;
     Ok(with_recurring(host, project, map, f, w))

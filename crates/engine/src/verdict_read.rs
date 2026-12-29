@@ -414,10 +414,12 @@ fn latest_key(scope: &Scope<'_>, releases: &[Release], now: DateTime<Utc>) -> Op
     let ours = ordered(releases, scope.environment, scope.tz);
     let newest = ours.last()?.1;
     // The days before the newest hold the releases that ran in them: every
-    // release, its first event and the features it touched.
+    // release and the features it touched. Not its first event: that of the
+    // oldest is the first one within the 90 days read, so it moves with them,
+    // every minute.
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for (_, r) in &ours {
-        (&r.release, &r.first_seen, scope.touched.get(&r.release)).hash(&mut h);
+        (&r.release, scope.touched.get(&r.release)).hash(&mut h);
     }
     Some(format!(
         "{:?} {:?} {} {:?} {:x} {:?}",

@@ -3,6 +3,7 @@
 //! blocking thread, never on an async worker, so `/capture` keeps its
 //! workers while an erasure runs.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 use chrono::NaiveDate;
@@ -20,8 +21,8 @@ pub(crate) enum Outcome {
     Refused,
     /// Not computed or not written; the log names the table and says why.
     Failed,
-    /// The pass must stop: the lock is poisoned, the task died or the
-    /// feature map cannot be read.
+    /// The pass must stop: the lock is poisoned, the server is stopping or
+    /// the feature map cannot be read.
     Stop,
 }
 
@@ -43,7 +44,15 @@ where
         let Ok(_guard) = privacy::MAINTENANCE.lock() else {
             return Outcome::Stop;
         };
-        match openlens_query::replacing(|| write(&st.data_dir, &id)) {
+        // Caught here, the lock still held: a write that crashes must not
+        // leave it unusable for the other tables, nor for an erasure.
+        let write = AssertUnwindSafe(|| write(&st.data_dir, &id));
+        let done = openlens_query::replacing(|| catch_unwind(write));
+        let Ok(done) = done else {
+            tracing::error!(project = %id, %day, table = name, "rollup write crashed");
+            return Outcome::Failed;
+        };
+        match done {
             Ok(true) => {
                 st.boards.closed().days_changed(&id, [day]);
                 Outcome::Written
@@ -58,7 +67,7 @@ where
     match done.await {
         Ok(outcome) => outcome,
         Err(err) => {
-            tracing::error!(project, %err, "rollup write crashed");
+            tracing::error!(project, %err, "rollup write stopped");
             Outcome::Stop
         }
     }

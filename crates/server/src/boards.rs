@@ -57,8 +57,10 @@ use openlens_featuremap::FeatureMap;
 
 use crate::AppState;
 
+mod busy;
 mod detail;
 
+use busy::Busy;
 pub(crate) use detail::{Parts, for_job, full, full_if_read};
 
 /// How long a result outlives new data while it is recomputed, at least
@@ -73,7 +75,8 @@ const CAPACITY: usize = 64;
 const WATCHED: Duration = Duration::from_secs(900);
 /// How many times as long as its last attempt ran a board is left alone
 /// before the server computes it again by itself (D-072, D-264): it then
-/// takes at most a fifth of the time, whether it succeeds or fails.
+/// takes at most a fifth of the time, whether it succeeds or fails. The rest
+/// of one that succeeds stops at [`MAX_AGE`], which one of 75 s reaches.
 const REST: u32 = 4;
 /// The shortest such wait after a failure, for a board that failed at once.
 const FAILED_FLOOR: Duration = Duration::from_secs(60);
@@ -111,10 +114,11 @@ impl Entry {
         !self.rest_left().is_zero()
     }
 
-    /// When it was computed, if newer data is not in it and that is
-    /// longer ago than [`LIVE`].
+    /// When its computation started, if newer data is not in it and that is
+    /// longer ago than [`LIVE`]: the events that came while it ran are not
+    /// in it either, and on a large app it runs for half a minute.
     fn behind_since(&self, generation: u64) -> Option<chrono::DateTime<chrono::Utc>> {
-        let age = self.at.elapsed();
+        let age = self.at.elapsed() + self.took;
         if self.generation == generation || age < LIVE {
             return None;
         }
@@ -835,13 +839,9 @@ fn derive_frictions(state: &AppState, project: &str, f: &Filters) {
         f.environment,
         f.release.as_deref().unwrap_or_default()
     );
-    let Ok(mut deriving) = state.boards.inner.deriving.lock() else {
+    let Some(busy) = Busy::with(&state.boards, |b| &b.deriving, key) else {
         return;
     };
-    if !deriving.insert(key.clone()) {
-        return;
-    }
-    drop(deriving);
     let (state, project, env, release) = (
         state.clone(),
         project.to_owned(),
@@ -849,6 +849,7 @@ fn derive_frictions(state: &AppState, project: &str, f: &Filters) {
         f.release.clone(),
     );
     tokio::spawn(async move {
+        let _busy = busy;
         openlens_engine::commands::frictions::derive_board(
             &state,
             &project,
@@ -856,9 +857,6 @@ fn derive_frictions(state: &AppState, project: &str, f: &Filters) {
             release.as_deref(),
         )
         .await;
-        if let Ok(mut d) = state.boards.inner.deriving.lock() {
-            d.remove(&key);
-        }
     });
 }
 
@@ -871,15 +869,12 @@ fn refresh_later(
     map: Option<(FeatureMap, i64)>,
     rest: Duration,
 ) {
-    let Ok(mut busy) = state.boards.inner.refreshing.lock() else {
+    let Some(busy) = Busy::with(&state.boards, |b| &b.refreshing, key.clone()) else {
         return;
     };
-    if !busy.insert(key.clone()) {
-        return;
-    }
-    drop(busy);
     let state = state.clone();
     tokio::spawn(async move {
+        let _busy = busy;
         tokio::time::sleep(rest).await;
         let lock = state.boards.flight(&key);
         let _computing = lock.lock().await;
@@ -900,9 +895,6 @@ fn refresh_later(
         };
         if let Err(err) = done {
             tracing::warn!(project, %err, "board refresh failed");
-        }
-        if let Ok(mut busy) = state.boards.inner.refreshing.lock() {
-            busy.remove(&key);
         }
     });
 }

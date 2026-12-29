@@ -42,7 +42,7 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Task completion",
-        "Started tasks that were completed, over the board's period (the last 7 days by default): a session that uses a feature with a success event starts one task, completed when it reaches that event. A session counts 30 minutes after its last event. Against the same length before, or the previous release when one release is picked.",
+        "Started tasks that were completed, over the board's period (the last 7 days by default): a session that uses a feature with a success event starts one task, completed when it reaches that event. A session counts 30 minutes after its last event. Against the same length before.",
     ),
     (
         "Sessions with a completed task",

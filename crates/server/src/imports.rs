@@ -33,8 +33,7 @@ pub(crate) fn store(
     let mut days: BTreeSet<NaiveDate> = events.iter().map(|e| e.timestamp.date_naive()).collect();
     // The others keep the tables they have: nothing could make them again.
     days.retain(|day| *day >= oldest && !crate::cold::is_cold(root, project, *day));
-    // No table is written meanwhile.
-    openlens_query::replacing(|| -> Result<Result<(), String>, String> {
+    let write = || -> Result<Result<(), String>, String> {
         rollup::forget_for_import(root, project, &days, now).map_err(|e| e.to_string())?;
         let mut writer = state.writer.lock().map_err(|_| "writer lock poisoned")?;
         writer.append(events).map_err(|e| e.to_string())?;
@@ -42,11 +41,23 @@ pub(crate) fn store(
         // Imported rows land in old partitions: write them now.
         let written = crate::flush_now(state).map(|_| ());
         // Last, so a table computed from here on has these events.
-        for day in days {
-            let key = (project.to_owned(), day);
+        for day in &days {
+            let key = (project.to_owned(), *day);
             state.caches.imported.insert(key, Utc::now());
         }
         Ok(written)
+    };
+    // No table is written meanwhile.
+    openlens_query::replacing(|| {
+        let stored = write();
+        // Also when it failed: some tables may be gone. A board that had read
+        // which days have theirs counts nobody on the others. It is computed
+        // again, and none of its numbers is kept for longer.
+        state.boards.bump(project);
+        let changed = days.iter().copied();
+        state.boards.closed().days_changed(project, changed);
+        state.query.kept().forget(project);
+        stored
     })
 }
 
@@ -57,12 +68,47 @@ pub(crate) fn last(state: &AppState, project: &str, day: NaiveDate) -> Option<Da
     state.caches.imported.get(&(project.to_owned(), day))
 }
 
-/// Whether an import may still be sending events for `day`.
+/// Whether an import may still be sending events for `day`, or has sent some
+/// that could not be written yet: a table made now would never have them.
 pub(crate) fn under_way(
     state: &AppState,
     project: &str,
     day: NaiveDate,
     now: DateTime<Utc>,
 ) -> bool {
-    last(state, project, day).is_some_and(|at| now - at < Duration::seconds(QUIET_SECONDS))
+    // A flush that holds the writer may be writing them.
+    let waiting = || {
+        state.writer.try_lock().map_or(true, |w| {
+            let days = w.buffered_days();
+            days.get(project).is_some_and(|days| days.contains(&day))
+        })
+    };
+    last(state, project, day)
+        .is_some_and(|at| now - at < Duration::seconds(QUIET_SECONDS) || waiting())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// The disk was full when an import came: its events wait in the
+    /// write-ahead log, and so does its day.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_day_waits_for_the_imported_events_that_are_not_written_yet() {
+        let dir = tempfile::tempdir().unwrap();
+        let day: NaiveDate = "2026-03-17".parse().unwrap();
+        let (state, project) = crate::jobs_tests::server_with(dir.path(), &[day]).await;
+        let late = crate::jobs_tests::view(&project, day);
+        state.writer.lock().unwrap().append(&[late]).unwrap();
+        let now = Utc::now();
+        let waits = || under_way(&state, &project, day, now);
+        assert!(!waits(), "a few late events, and no import");
+        let ended = now - Duration::seconds(QUIET_SECONDS);
+        let key = (project.clone(), day);
+        state.caches.imported.insert(key, ended);
+        assert!(waits());
+        crate::flush_now(&state).unwrap();
+        assert!(!waits());
+    }
 }

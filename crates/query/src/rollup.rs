@@ -386,6 +386,8 @@ impl QueryEngine {
             if wanted.is_some_and(|w| !w.iter().any(|n| n == name)) {
                 continue;
             }
+            // A page's query that runs out of memory beside it runs again.
+            let _running = crate::retry::Running::start();
             let table = async {
                 let ctx = self.context(project).await?;
                 compute(&ctx, name, &schema, day, features).await

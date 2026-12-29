@@ -808,7 +808,8 @@ pub fn close_periods(meta: &Meta, project: &str, ev: &Evaluated) {
         target: c.suggested,
     });
     if let Ok(j) = serde_json::to_string(&json!({
-        "missed": missed, "goals": snapshot, "rows": rows, "suggestion": suggestion,
+        "day": today, "missed": missed, "goals": snapshot, "rows": rows,
+        "suggestion": suggestion,
     })) {
         let _ = meta.set_project_setting(project, "goals_snapshot", &j);
     }
@@ -824,6 +825,28 @@ fn last_pass(meta: &Meta, project: &str) -> Result<serde_json::Value, Error> {
             serde_json::from_str(&j)
                 .map_err(|e| Error::Storage(format!("the goals' last values cannot be read: {e}")))
         })
+}
+
+/// Whether the hourly pass has nothing left to do today: no goal nor
+/// objective to follow, none in the last snapshot either, and a target
+/// already suggested today.
+#[must_use]
+pub fn nothing_to_follow(meta: &Meta, project: &str) -> bool {
+    let (Ok(goals), Ok(planned), Ok(last)) = (
+        stored(meta, project),
+        read::<Objective>(meta, project, OBJECTIVES),
+        last_pass(meta, project),
+    ) else {
+        return false;
+    };
+    let none = |key: &str| last[key].as_array().is_some_and(Vec::is_empty);
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    goals.is_empty()
+        && planned.iter().all(|o| o.archived.is_some())
+        && none("goals")
+        && none("missed")
+        && last["suggestion"].is_object()
+        && last["day"].as_str() == Some(today.as_str())
 }
 
 /// What a snapshot says: (objectives with a missed key result, goal lines
