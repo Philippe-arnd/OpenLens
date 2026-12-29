@@ -13,7 +13,7 @@ use openlens_sqlgen::Params;
 use super::{Measure, Subject};
 use crate::dependencies::{self, DependencyStat};
 use crate::errors::{FINGERPRINT, INTERRUPTED, SERVER_ID, TRACE_ID};
-use crate::population::{all_per_day, all_per_day_between, per_day};
+use crate::population::all_per_day_between;
 use crate::routes::{self, RouteStat};
 use crate::{EngineError, NOT_SERVER, Result, Span, before, bind, float, int, text};
 
@@ -111,7 +111,9 @@ pub(crate) struct Ask {
 /// One figure read.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Got {
-    /// The figure; none when nothing gives one (a share of no request).
+    /// The figure; none when nothing gives one (a share of no request). An
+    /// average of people is not rounded ([`super::pass::judge`] shows it as
+    /// whole people).
     pub value: Option<f64>,
     /// What it was computed from.
     pub sample: i64,
@@ -211,6 +213,20 @@ fn figure(measure: Measure, v: i64, s: i64) -> Got {
     }
 }
 
+/// [`figure`] of people over `span`, counted by `daily` once a day: the value is
+/// their average, not rounded, and the sample is the one to show.
+fn figure_of_people(measure: Measure, daily: Daily, span: Span, v: i64, s: i64) -> Got {
+    // Everybody can meet a request that failed.
+    let daily = match measure {
+        Measure::FailedRequests => daily.of_all(),
+        _ => daily,
+    };
+    Got {
+        value: Some(span.average(daily, v)),
+        ..figure(measure, span.mean(daily, v), span.mean(daily, s))
+    }
+}
+
 /// The success event of the feature `key`, when the map gives one.
 pub(crate) fn success<'a>(map: Option<&'a FeatureMap>, key: &str) -> Option<&'a str> {
     let map = map?;
@@ -243,29 +259,30 @@ async fn counted(
     let mut notes: Vec<Option<String>> = vec![None; asks.len()];
     let mut cols = Vec::new();
     let now = Utc::now();
-    // How many people are in a window, of the rows that `only` keeps.
-    let people = |slot: Slot, only: &str, mean: fn(&str, Span) -> String| {
+    // How many people are in a window, of the rows that `only` keeps: with
+    // anonymous users each one once a day, before the average.
+    let people = |slot: Slot, only: &str| {
         let of = |s: Slot| {
             let s = s.sql();
             format!("count(DISTINCT CASE WHEN {s}{only} THEN on_day(distinct_id, timestamp) END)")
         };
         match slot.cut(daily) {
             Some([before, since]) => format!("greatest({}, {})", of(before), of(since)),
-            None => mean(&of(slot), slot.ago(now)),
+            None => of(slot),
         }
     };
     for (i, a) in asks.iter().enumerate() {
         let s = a.slot.sql();
         cols.push(match measure {
-            Measure::ActiveUsers => format!("{} AS v{i}", people(a.slot, "", per_day)),
+            Measure::ActiveUsers => format!("{} AS v{i}", people(a.slot, "")),
             Measure::ErrorSessions => format!(
                 "count(DISTINCT CASE WHEN {s} AND event = '$error' THEN session_id END) AS v{i}, \
                  count(DISTINCT CASE WHEN {s} THEN session_id END) AS s{i}"
             ),
             Measure::FailedRequests => format!(
                 "{} AS v{i}, {} AS s{i}",
-                people(a.slot, &format!(" AND {}", failed()), all_per_day),
-                people(a.slot, "", all_per_day)
+                people(a.slot, &format!(" AND {}", failed())),
+                people(a.slot, "")
             ),
             Measure::SuccessEvent => {
                 let key = a.subject.as_deref().unwrap_or_default();
@@ -292,14 +309,18 @@ async fn counted(
     let r = rows.first().unwrap_or(&none);
     Ok(notes
         .into_iter()
+        .zip(asks)
         .enumerate()
-        .map(|(i, note)| {
+        .map(|(i, (note, a))| {
             let (v, s) = (int(r, &format!("v{i}")), int(r, &format!("s{i}")));
             match measure {
                 _ if note.is_some() => Got {
                     note,
                     ..Got::default()
                 },
+                m if of_people(m) && a.slot.cut(daily).is_none() => {
+                    figure_of_people(m, daily, a.slot.ago(now), v, s)
+                }
                 m => figure(m, v, s),
             }
         })
@@ -774,21 +795,17 @@ pub(crate) async fn series(
             }
             _ => {
                 if let Some(o) = out.get_mut(i) {
-                    let days = match m {
-                        Measure::ActiveUsers => Some(daily),
-                        Measure::FailedRequests => Some(daily.of_all()),
-                        _ => None,
-                    };
+                    let (v, s) = (int(row, "v"), int(row, "s"));
                     let at = i64::try_from(i).unwrap_or(i64::MAX);
                     let slot = Slot {
                         from: g.at(at),
                         to: g.at(at.saturating_add(1)),
                     };
-                    let of = |k: &str| {
-                        let n = int(row, k);
-                        days.map_or(n, |d| slot.ago(now).mean(d, n))
+                    *o = if of_people(m) {
+                        figure_of_people(m, daily, slot.ago(now), v, s)
+                    } else {
+                        figure(m, v, s)
                     };
-                    *o = figure(m, of("v"), of("s"));
                 }
             }
         }

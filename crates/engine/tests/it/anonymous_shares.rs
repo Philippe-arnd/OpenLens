@@ -3,13 +3,15 @@
 //! before their average is rounded to whole people.
 
 use chrono::{Duration, Utc};
+use openlens_engine::rules::replay::replay;
 use openlens_engine::{
     Filters, History, Touch, Window, acquisition, audience, board, digest, digest_markdown,
     digest_week, feature_context, never_linked, releases, role_matrix,
 };
 use openlens_event::Event;
 
-use super::anonymous_users::{USER, VISITOR, four_a_day, host, id};
+use super::alert_rules::{set, tick, view};
+use super::anonymous_users::{USER, VISITOR, four_a_day, host, id, shop};
 use super::lifecycle::ev;
 use super::users_rule::{Kind, map};
 
@@ -156,6 +158,29 @@ async fn the_visitors_of_the_board_are_those_of_an_average_day() {
             assert!((row.signup_rate() - rate).abs() < 1e-9, "{row:?}");
             assert_eq!(row.signup_rate.is_some(), daily, "{row:?}");
         }
+    }
+}
+
+/// A rule on a rise of 50% does not fire on 10%, live and replayed: 10 users a
+/// week then 11 are 1 and 2 of an average day, and not twice as many. One on 5%
+/// does. The users of the day before make the two weeks whole ones.
+#[tokio::test]
+async fn a_rule_on_a_change_reads_it_before_the_averages_are_rounded() {
+    let evs = came(&[2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1]);
+    let (h, p) = shop(&evs, true).await;
+    let now = Utc::now();
+    for (rise, times) in [(50, 0), (5, 1)] {
+        let fields = serde_json::json!({"measure": "active_users", "condition": "rises",
+            "value": rise, "window_minutes": 10_080, "min_sample": 0});
+        set(&h, &p, "users", fields.clone()).await.unwrap();
+        tick(&h, &p, now).await;
+        let check = view(&h, &p, "users").await.check.unwrap();
+        assert_eq!((check.value, check.base), (Some(2.0), Some(1.0)));
+        assert!(check.text.contains("2 now, 1 before (+10%)"), "{check:?}");
+        let rule = serde_json::from_value(fields).unwrap();
+        let r = replay(&h, &p, &rule, chrono_tz::UTC, now).await;
+        assert!(r.read && r.checked > 0, "{r:?}");
+        assert_eq!(r.times, times, "{r:?}");
     }
 }
 
