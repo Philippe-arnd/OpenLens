@@ -33,7 +33,7 @@ pub(crate) fn card(s: &S3Holdings, cold_days: usize, cold_on: bool) -> Markup {
         section.card.wide #on-s3 aria-labelledby="on-s3-h" {
             h2 #on-s3-h { (icon("layers")) "On S3 only" }
             @if let Some(what) = &s.running {
-                p role="status" { span.tag.tone-info { "Under way" } " " (what) ". Reload the page to see when it is over." }
+                p role="status" { span.tag.tone-info { "Under way" } " " (what) ". " a href="/settings/storage" { "See if it is over" } }
             }
             @if let Some(why) = &s.error {
                 p.alert role="alert" { "The last action stopped before its end: " (why) "." }
@@ -147,5 +147,8 @@ mod tests {
         assert!(offered(&s, 4, false));
         s.running = Some("bringing 4 days back".into());
         assert!(!offered(&s, 4, false), "one at a time");
+        // The page is the answer to the button: a reload would press it again.
+        let page = card(&s, 4, false).into_string();
+        assert!(page.contains("<a href=\"/settings/storage\">"), "{page}");
     }
 }

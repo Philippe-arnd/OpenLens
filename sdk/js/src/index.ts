@@ -586,7 +586,7 @@ export function reset(): void {
   who = undefined;
   if (!cfg || !(state.uid || state.user)) return;
   // Nor is that user found again by a yes or by the detailed mode.
-  delete removed[storageKey()];
+  for (const name of ["", "_flags", "_variants"]) delete removed[storageKey() + name];
   flush();
   state = { ...fresh(), last: Date.now() };
   save();
@@ -1209,8 +1209,8 @@ export function init(config: Config): void {
   replayRate = validRate(kept("_rate"));
   sampleRate = validRate(kept("_srate"));
   if (refused) move();
-  mode = mode || config.mode;
-  if (mode) {
+  mode = mode ?? config.mode;
+  if (mode != null) {
     listen();
     // Whatever is not the one word that allows more.
     if (mode !== "detailed") {
@@ -1229,6 +1229,9 @@ function start(): void {
   // First: the page view below asks which surveys were answered.
   refresh();
   move(true);
+  // The anonymous mode took them out of the memory as well.
+  activeFlags = kept("_flags") || activeFlags;
+  activeVariants = kept("_variants") || activeVariants;
   save();
   const auto = cfg!.autocapture !== false;
   if (!timer) {

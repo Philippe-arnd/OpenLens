@@ -812,7 +812,7 @@ function sign(internal) {
 function reset() {
   who = void 0;
   if (!cfg || !(state.uid || state.user)) return;
-  delete removed[storageKey()];
+  for (const name of ["", "_flags", "_variants"]) delete removed[storageKey() + name];
   flush();
   state = { ...fresh(), last: Date.now() };
   save();
@@ -1267,8 +1267,8 @@ function init(config) {
   replayRate = validRate(kept("_rate"));
   sampleRate = validRate(kept("_srate"));
   if (refused) move();
-  mode = mode || config.mode;
-  if (mode) {
+  mode = mode != null ? mode : config.mode;
+  if (mode != null) {
     listen();
     if (mode !== "detailed") {
       turn(true);
@@ -1282,6 +1282,8 @@ function init(config) {
 function start() {
   refresh();
   move(true);
+  activeFlags = kept("_flags") || activeFlags;
+  activeVariants = kept("_variants") || activeVariants;
   save();
   const auto = cfg.autocapture !== false;
   if (!timer) {
