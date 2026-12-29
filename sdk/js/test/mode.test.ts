@@ -195,6 +195,17 @@ test("an app that reads the choice just after init counts the page once, for the
   p.sdk.shutdown();
 });
 
+test("the detailed mode finds the flags the browser kept, before the server answers", async () => {
+  const p = await open({ kept: from0191(), answer: (url) => (url.includes("/flags?") ? new Response("", { status: 503 }) : undefined) });
+  p.sdk.init(ANONYMOUS);
+  assert.equal(p.sdk.isEnabled("mine"), false);
+  p.sdk.setMode("detailed");
+  assert.equal(p.sdk.isEnabled("mine"), true);
+  const [view] = await p.events("$pageview");
+  assert.deepEqual([view?.distinct_id, view?.properties.$flags], ["user-1", "mine"]);
+  p.sdk.shutdown();
+});
+
 test("nobody is found again after a logout in the anonymous mode", async () => {
   for (const dims of [{}, { internal: true }]) {
     const p = await open();

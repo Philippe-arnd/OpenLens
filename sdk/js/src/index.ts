@@ -1229,6 +1229,9 @@ function start(): void {
   // First: the page view below asks which surveys were answered.
   refresh();
   move(true);
+  // The anonymous mode took them out of the memory as well.
+  activeFlags = kept("_flags") || activeFlags;
+  activeVariants = kept("_variants") || activeVariants;
   save();
   const auto = cfg!.autocapture !== false;
   if (!timer) {
