@@ -159,14 +159,36 @@ const bareSet = (set: string) => set.replace(/(^|\s)(?!data:)([^\s?]*)\?\S*?(?=,
 
 const QUOTED = `"[^"\\\\\n]*(?:\\\\[^][^"\\\\\n]*)*"?|'[^'\\\\\n]*(?:\\\\[^][^'\\\\\n]*)*'?`;
 /** Where a style holds an address: `url(…)`, `@import "…"`. */
-const URLS = new RegExp(`(url\\(\\s*|@import\\s*(?=["']))(${QUOTED}|[^\\s"')]+)`, "gi");
-/** `image-set("a.png" 1x, "b.png" 2x)`, and what it holds. */
-const SETS = new RegExp(`image-set\\((?:${QUOTED}|\\([^()]*\\)|[^()"'])*`, "gi");
-const STRINGS = new RegExp(QUOTED, "g");
+const URLS = new RegExp(`(url\\(\\s*|@import\\s*(?=["']))(${QUOTED}|(?:\\\\[^]|[^\\s"')\\\\])+)`, "gi");
+const PARTS = new RegExp(`${QUOTED}|\\\\[^]|[()]`, "g");
+
+/** The same for the addresses in quotes of each `image-set("a.png" 1x, …)`,
+ * up to the parenthesis that ends it. */
+function bareSets(css: string): string {
+  let depth = 0;
+  const cut = (part: string) => {
+    if (depth && part === "(") depth++;
+    else if (depth && part === ")") depth--;
+    else if (depth && /^["']/.test(part)) return bare(part);
+    return part;
+  };
+  return css
+    .split(/(image-set\()/i)
+    .map((s, i) => {
+      if (i % 2) depth++;
+      return i % 2 || !depth ? s : s.replace(PARTS, cut);
+    })
+    .join("");
+}
 
 /** The same for the addresses in a style, or in the paint of a drawing. */
-const bareStyle = (css: string) =>
-  css.includes("?") ? css.replace(SETS, (set) => set.replace(STRINGS, bare)).replace(URLS, (_, at: string, address: string) => at + bare(address)) : css;
+const bareStyle = (css: string) => (css.includes("?") ? bareSets(css).replace(URLS, (_, at: string, address: string) => at + bare(address)) : css);
+
+/** The same for what an animation goes through, between `;`. */
+const bareSteps = (steps: string) => bareStyle(steps).replace(/\?[^;#]*/g, "");
+
+/** An address and its query string, in any text. */
+const QUERY = /\?[^\s"'?!)]/;
 
 /** Does this attribute stay whatever it holds? */
 function stays(name: string, tag: string, svg: boolean): boolean {
@@ -211,10 +233,10 @@ function attributes(a: Attrs, tag: string, svg: boolean, find: Find, cut: (v: st
     } else if (stays(name, tag, svg) || (name === "title" && sheet()) || (tag === "meta" && name === "content" && of("name") === "color-scheme")) {
       // The last two say which stylesheets apply together, and light or
       // dark: not texts.
-      const to = /^(src|poster|background)$/.test(name) ? bare : /srcset$/.test(name) ? bareSet : bareStyle;
+      const to = /^(src|poster|background)$/.test(name) ? bare : /srcset$/.test(name) ? bareSet : /^(values|from|to|by)$/.test(name) ? bareSteps : bareStyle;
       a[name] = to(cut(v));
     } else if (TEXTS.has(name) || !WORD.test(v)) {
-      a[name] = mask(v, find());
+      a[name] = QUERY.test(v) ? stars(v) : mask(v, find());
     }
   }
 }

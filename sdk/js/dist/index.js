@@ -518,7 +518,7 @@ var state;
 var queue = [];
 var consent;
 var who;
-var paused = false;
+var paused = 0;
 var mode;
 var anonymous = false;
 var tabs;
@@ -717,13 +717,17 @@ function maybeSurvey(event) {
   };
   const w = window;
   w.__openlensSurvey = { survey: s, answer: (v) => close({ $answer: v }), dismiss: () => close({ $dismissed: true }) };
-  setTimeout(() => w.__openlensSurveyShow ? w.__openlensSurveyShow() : script("/s.js"), 1200);
+  setTimeout(() => {
+    if (anonymous || consent !== "granted") surveyOpen = false;
+    else if (w.__openlensSurveyShow) w.__openlensSurveyShow();
+    else script("/s.js");
+  }, 1200);
 }
 function search(query, opts) {
   track("$search", searchProps(query, opts.results));
 }
-function aiOutcome(feature2, outcome, answer) {
-  track("$ai_outcome", aiProps(feature2, outcome, answer));
+function aiOutcome(feature2, outcome, answer2) {
+  track("$ai_outcome", aiProps(feature2, outcome, answer2));
 }
 function feature(key, props) {
   track("$feature", { ...writable(props), $feature: key });
@@ -810,8 +814,11 @@ function sign(internal) {
   queue = queue.map((e) => e.replace(`"distinct_id":"${COOKIELESS}"`, `"distinct_id":"${state.anon}"`));
 }
 function reset() {
+  if (leave() && anonymous) tell(void 0, "left");
+}
+function leave() {
   who = void 0;
-  if (!cfg || !(state.uid || state.user)) return;
+  if (!cfg || !(state.uid || state.user)) return false;
   for (const name of ["", "_flags", "_variants"]) delete removed[storageKey() + name];
   flush();
   state = { ...fresh(), last: Date.now() };
@@ -820,10 +827,15 @@ function reset() {
   keep("_variants", activeVariants = {});
   activeSurveys = [];
   loadFlags();
+  return true;
 }
 function setConsent(granted) {
+  answer(granted);
+  tell(void 0, consent);
+}
+function answer(granted) {
   const before = consent;
-  paused = false;
+  paused = 0;
   if (cfg && refuses()) granted = false;
   consent = granted ? "granted" : "denied";
   if (!cfg) return;
@@ -839,7 +851,6 @@ function setConsent(granted) {
     flush();
   }
   wake();
-  tell(void 0, consent);
 }
 function setMode(to) {
   mode = to;
@@ -865,7 +876,15 @@ function turn(on2, here) {
     move();
     removed[storageKey()] = JSON.stringify(state);
   } else {
-    if (here && lastPath) queue = queue.filter((e) => !/^\{"event":"\$(pageview|scroll|vital)"/.test(e));
+    if (here && lastPath) {
+      let again = true;
+      queue = queue.reverse().filter((e) => {
+        const { event, properties } = JSON.parse(e);
+        const drop = again && /^\$(pageview|scroll|vital)$/.test(event) && properties.$pathname === route();
+        if (event === "$pageview") again = false;
+        return !drop;
+      }).reverse();
+    }
     flush();
   }
   anonymous = on2;
@@ -887,25 +906,33 @@ function listen() {
     return;
   }
   tabs.onmessage = (e) => {
-    const [on2, said, theirs] = e.data;
+    const [on2, said, theirs, live, starts] = e.data;
+    if (said === "left") {
+      if (anonymous) leave();
+      return;
+    }
+    const back = paused === 1 && live;
     if (on2 === !anonymous) {
-      if (!on2) {
-        who = void 0;
-        removed[storageKey()] = theirs;
+      if (back) {
+        paused = 0;
+        consent = "granted";
       }
+      if (starts && said !== "denied") flush();
+      if (!on2) who = void 0;
+      Object.assign(removed, theirs);
       change(on2);
     }
-    if (said === "denied") pause();
-    else if (said && paused) setConsent(true);
+    if (said === "denied") pause(2);
+    else if (paused && (said || back)) answer(true);
   };
 }
-function tell(on2, said = consent === "granted" ? consent : void 0) {
-  if (tabs) tabs.postMessage([on2, said, on2 === false && JSON.stringify(state)]);
+function tell(on2, said, live = consent === "granted", starts) {
+  if (tabs) tabs.postMessage([on2, said, on2 ? removed : on2 === false && { [storageKey()]: JSON.stringify(state) }, live, starts]);
 }
-function pause() {
-  if (consent !== "granted") return;
+function pause(why = 1) {
+  if (consent !== "granted" && !paused) return;
   consent = "denied";
-  paused = true;
+  paused = Math.max(paused, why);
   wake();
 }
 function flush(beacon = false) {
@@ -1252,7 +1279,8 @@ function init(config) {
   if (cfg || typeof window === "undefined") return;
   if (!config.host || !config.key) return;
   cfg = { ...config, host: config.host.replace(/\/$/, ""), release: config.release || detectRelease() };
-  const refused = consent === "denied";
+  const said = consent;
+  const refused = said === "denied";
   consent = refused || config.consent === "denied" || refuses() ? "denied" : consent || config.consent || "granted";
   try {
     build = buildFingerprint(pageAssets(), location.origin, config.host);
@@ -1270,10 +1298,9 @@ function init(config) {
   mode = mode != null ? mode : config.mode;
   if (mode != null) {
     listen();
-    if (mode !== "detailed") {
-      turn(true);
-      tell(true, refused ? consent : void 0);
-    }
+    const nameless = mode !== "detailed";
+    if (nameless) turn(true);
+    tell(nameless || void 0, said === consent ? said : void 0, consent !== "denied" && state.last > 0, true);
   }
   arrive();
   if (consent === "denied") return;
@@ -1301,7 +1328,7 @@ function start() {
     addEventListener("storage", (e) => {
       if (e.key !== storageKey() || anonymous) return;
       if (!e.newValue) pause();
-      else if (paused) setConsent(true);
+      else if (paused === 1) answer(true);
     });
   } else if (auto && sawPage) pageview();
   if (consent !== "granted") return;
