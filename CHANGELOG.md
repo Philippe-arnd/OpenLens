@@ -170,6 +170,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
+- **The Live page reads 30 minutes of events, not a day** (#1227). *Latest events* lists those of the last 30 minutes, as the rest of the page does. When nobody came in them it reads the last 24 hours, and says since when. The same goes for `events` in `GET /api/projects/{id}/live` and the MCP tool `live`.
 - **To check when you upgrade from 0.19.0.** Most installs have nothing to do. The entries below say more.
   - **An update script on your server** is not replaced by a release, and this one corrects it: install it again before you upgrade ([docs/deploy](docs/deploy/README.md)). For systemd, run `install.sh` again. For Docker Compose and Nomad, download `openlens-compose-update` or `openlens-nomad-update` again.
   - **An update of your own** that starts the new server before it stops the old one no longer works: stop the old one first.
