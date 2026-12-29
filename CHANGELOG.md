@@ -58,6 +58,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **`openlens-cli import --format csv`** (#1277) reads a file that starts with a byte order mark and quotes its first header. Every row was refused when that column was one of the event, the user or the time. When it was another one, its property had quotes in its name: such a file, imported again, counts its events again under the right name.
 - **Python SDK** (#1277): an app's own subclass of `ProxyHandler`, in the opener that it installed, is used as it is. The SDK put the plain one in its place, without what the app had added.
 - **Browser SDK** (#1277): with two tabs in the detailed mode, a logout in one just before it turns anonymous is a logout in the other too. The other tab still counted as somebody signed in, and going back to the detailed mode there found the person again.
+- **The labels of a curve's axis on the board** (#1277) are the values of its lines. A share that goes up to 10% showed 0, 2, 5, 8 and 10% for lines at 0, 2.5, 5, 7.5 and 10%.
 <!-- 0.21 end -->
 
 ### Added
