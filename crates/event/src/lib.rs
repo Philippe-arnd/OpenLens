@@ -8,6 +8,8 @@
 //!
 //! Layer: L0 (see `docs/architecture.md`).
 
+use std::borrow::Cow;
+
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -508,8 +510,16 @@ fn normalize_event(
     {
         *p = clean_path(p);
     }
-    // What an error quotes may hold a secret (#1161, D-189).
+    // What an error quotes may hold a secret (#1161, D-189), and the
+    // address of a page with its query string.
     if name == names::ERROR {
+        for key in ["$message", "$source", "$stack"] {
+            if let Some(Value::String(text)) = props.get_mut(key)
+                && let Cow::Owned(cut) = address::without_queries(text)
+            {
+                *text = cut;
+            }
+        }
         secrets::mask_properties(&mut props);
     }
 

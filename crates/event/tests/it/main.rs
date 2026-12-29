@@ -604,6 +604,63 @@ fn secrets_in_an_error_are_masked() {
     assert_eq!(named["ctx"]["port"], 1);
 }
 
+/// The addresses an error quotes are stored like the page's own, without
+/// what follows `?` or `#`. The position in a frame stays, and so does the
+/// sentence around them.
+#[test]
+fn the_addresses_of_an_error_lose_their_query() {
+    let cases = [
+        (
+            "https://a.example/n?id=marie:9:121",
+            "https://a.example/n:9:121",
+        ),
+        (
+            "Error: boom\n    at f (http://a.example/n?q=(x)&id=marie:9:121)\n    at HTTPS://a.example/v.js?v=3:1:200",
+            "Error: boom\n    at f (http://a.example/n:9:121)\n    at HTTPS://a.example/v.js:1:200",
+        ),
+        (
+            "eval at g (http://a.example/n?id=marie:9:12), <anonymous>:1:1",
+            "eval at g (http://a.example/n:9:12), <anonymous>:1:1",
+        ),
+        (
+            "{\"u\":\"https://a.example/b?x=1#f\",\"n\":2}",
+            "{\"u\":\"https://a.example/b\",\"n\":2}",
+        ),
+        (
+            "GET https://a.example/u?mail=x: 500, why?",
+            "GET https://a.example/u: 500, why?",
+        ),
+        (
+            "(see http://a.example/#marie). né ?",
+            "(see http://a.example/). né ?",
+        ),
+        ("https://a.example/n?id=é", "https://a.example/n"),
+        // Too many digits for a column.
+        ("https://a.example/n?at=1:0612345678", "https://a.example/n"),
+    ];
+    for (sent, kept) in cases {
+        let props = stored_error(json!({"$message": sent, "$source": sent, "$stack": sent}));
+        for key in ["$message", "$source", "$stack"] {
+            assert_eq!(props[key], kept);
+        }
+        // An export imported again is stored as it was, and not copied.
+        assert!(matches!(
+            openlens_event::address::without_queries(kept),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+    for cut in [
+        "http://",
+        "https://?",
+        "http://?:1",
+        "://?",
+        "http://a?)",
+        "http://a?:",
+    ] {
+        let _ = openlens_event::address::without_queries(cut);
+    }
+}
+
 /// Under a name of a secret, a value that is no text is masked too; what
 /// holds nothing stays, since it explains the error.
 #[test]

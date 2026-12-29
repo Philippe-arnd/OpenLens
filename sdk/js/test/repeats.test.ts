@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Repeats, errorKey } from "../src/repeats";
+import { Repeats, errorKey, withoutQueries } from "../src/repeats";
 
 test("an error thrown 1,000 times sends one event and one count", () => {
   const r = new Repeats();
@@ -41,4 +41,16 @@ test("memory is bounded: past the cap new fingerprints are sent every time", () 
   for (let i = 0; i < 1000; i++) r.first("$error", `k${i}`, "s1", {});
   assert.ok(r.first("$error", "k999", "s1", {}), "not remembered");
   assert.equal(r.first("$error", "k0", "s1", {}), false, "remembered");
+});
+
+test("the addresses of an error lose their query and keep their position", () => {
+  for (const [text, kept] of [
+    ["https://app.example.com/notes?id=marie:9:121", "https://app.example.com/notes:9:121"],
+    ["Error: boom\n    at f (http://a.example/n?q=(x)&id=marie:9:121)\n    at http://a.example/a.js:1:2", "Error: boom\n    at f (http://a.example/n:9:121)\n    at http://a.example/a.js:1:2"],
+    ['f@https://a.example/#token=abc:1:2\n{"u":"https://a.example/b?x=1"}', 'f@https://a.example/:1:2\n{"u":"https://a.example/b"}'],
+    ["GET https://a.example/u?mail=x: 500 (why?) #5", "GET https://a.example/u: 500 (why?) #5"],
+  ] as const) {
+    assert.equal(withoutQueries(text), kept);
+    assert.equal(withoutQueries(kept), kept);
+  }
 });
