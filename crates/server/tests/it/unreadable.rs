@@ -317,3 +317,25 @@ async fn a_rule_that_cannot_be_read_is_named_and_can_be_removed() {
     let (s, v) = call(&h, "PUT", &one, "adm_test", rule).await;
     assert_eq!(s, StatusCode::OK, "{v}");
 }
+
+/// Recordings that cannot be read are not recordings that do not exist.
+#[tokio::test]
+async fn a_recording_that_cannot_be_read_is_not_a_missing_one() {
+    let h = harness();
+    post(&h, "/capture", batch(&h.key), false).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    let cookie = login_cookie(&h).await;
+    let paths = ["/p/default/replays/sess-9", "/p/default/watch?churned_at=x"];
+    for path in paths {
+        let r = get(&h, path, Some(&cookie), false).await;
+        assert!(!r.status().is_server_error(), "{path}");
+    }
+    // A file where the folder of the recordings should be.
+    let dir = h.state.data_dir.join("replay");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("project=default"), "x").unwrap();
+    for path in paths {
+        let r = get(&h, path, Some(&cookie), false).await;
+        assert!(r.status().is_server_error(), "{path}");
+    }
+}

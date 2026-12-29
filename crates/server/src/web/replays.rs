@@ -121,11 +121,16 @@ pub(super) async fn replays_page(
                 &rate,
             ),
         ),
-        _ => html(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            openlens_ui::message("Can't show that", "Recordings cannot be read right now."),
-        ),
+        _ => cannot_read(),
     }
+}
+
+/// A failed read is not "no recording".
+fn cannot_read() -> Response {
+    html(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        openlens_ui::message("Can't show that", "Recordings cannot be read right now."),
+    )
 }
 
 /// The player page is the only dashboard page that runs a script: its own
@@ -182,7 +187,7 @@ pub(super) async fn player_page(
     let recordings =
         tokio::task::spawn_blocking(move || openlens_replay::list(&root, &pid, None)).await;
     let Ok(Ok(recordings)) = recordings else {
-        return not_found();
+        return cannot_read();
     };
     if !recordings.iter().any(|r| r.session_id == session) {
         return not_found();
@@ -327,14 +332,12 @@ pub(super) async fn watch_churned(
             tokio::task::spawn_blocking(move || openlens_replay::list(&root, &pid, None))
         }
     );
-    let recorded: std::collections::HashSet<String> = match recorded {
-        Ok(Ok(l)) => l.into_iter().map(|r| r.session_id).collect(),
-        _ => Default::default(),
+    let (Ok(sessions), Ok(Ok(recorded))) = (sessions, recorded) else {
+        return cannot_read();
     };
-    let hit = sessions
-        .unwrap_or_default()
-        .into_iter()
-        .find(|(s, _)| recorded.contains(s));
+    let recorded: std::collections::HashSet<String> =
+        recorded.into_iter().map(|r| r.session_id).collect();
+    let hit = sessions.into_iter().find(|(s, _)| recorded.contains(s));
     match hit {
         Some((s, ts)) => Redirect::to(&format!(
             "/p/{}/replays/{s}?at={}",

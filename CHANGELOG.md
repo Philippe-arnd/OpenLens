@@ -67,6 +67,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The recording player with a screen reader or the keyboard** (#1277): the position is read as a time, not as milliseconds, the frame of the recorded page has a name, and Tab no longer goes through the links and fields of that page.
 - **A recording that cannot be played says so** (#1277). A failed read or a broken recording left *Loading the recording…* for ever, and events or clicks that could not be read were left out without a word.
 - **A recording too large to be played whole says that it is its beginning** (#1277). It ended early without a word.
+- **Recordings that cannot be read say so** (#1277), on the page of a recording and behind *Watch one* on the Churn page. Both said that nothing was recorded.
 <!-- 0.21 end -->
 
 ### Added
