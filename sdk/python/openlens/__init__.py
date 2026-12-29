@@ -226,6 +226,11 @@ def _leads_to(location: Optional[str], url: str, path: str) -> str:
         return ""
 
 
+# What the server takes away around an id: `strip()` also takes U+001C to
+# U+001F, which would name another person.
+_AROUND = "\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+
+
 def _segment(text: str) -> str:
     """One segment of a path, with every reserved character encoded. Half of a
     character is replaced, as in the events."""
@@ -600,7 +605,7 @@ class OpenLens:
         is done, and raises a `ForgetError` otherwise. It sends the same call
         again for up to 5 minutes, so call it from a job that can run again,
         not from a request."""
-        who = "" if who is None else str(who).strip()  # as the id of an event is
+        who = "" if who is None else str(who).strip(_AROUND)  # as the id of an event is
         if not who:
             raise ForgetError("OpenLens: forget() needs the id of a person")
         if reason not in ("leave", "withdraw"):
