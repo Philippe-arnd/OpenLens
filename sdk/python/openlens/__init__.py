@@ -20,6 +20,7 @@ Server errors: `ol.capture_exception(err)` in an `except` block, or
 from __future__ import annotations
 
 import atexit
+import copy
 import http.client
 import json
 import math
@@ -209,7 +210,21 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _send_to_host(req: urllib.request.Request, timeout: float) -> Any:
-    return urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout)
+    """As `urlopen` does, without following a redirect: through the opener that
+    the app installed (its proxy, its certificates), if it did."""
+    installed = getattr(urllib.request, "_opener", None)
+    if not isinstance(installed, urllib.request.OpenerDirector):
+        return urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout)
+    opener = urllib.request.OpenerDirector()
+    opener.addheaders = installed.addheaders
+    opener.add_handler(_NoRedirect())
+    for h in installed.handlers:
+        # Copies: a handler belongs to one opener, and may call it again.
+        if isinstance(h, urllib.request.ProxyHandler):
+            opener.add_handler(urllib.request.ProxyHandler(h.proxies))
+        elif not isinstance(h, urllib.request.HTTPRedirectHandler):
+            opener.add_handler(copy.copy(h))
+    return opener.open(req, timeout=timeout)
 
 
 def _leads_to(location: Optional[str], url: str, path: str) -> str:
