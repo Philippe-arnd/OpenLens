@@ -4,12 +4,32 @@
 //! is never stored), and sessions continue while the visitor is active
 //! within 30 minutes. The salt changes every UTC day and the previous one
 //! is overwritten, so a visitor can't be followed from one day to the next.
+//!
+//! In the anonymous mode (#1233, D-295) a second placeholder says that
+//! somebody is signed in, never who: `cku_` and the same hash. Only the
+//! server makes these ids (D-296).
+
+use std::net::IpAddr;
 
 use axum::http::HeaderMap;
+use chrono::{DateTime, Utc};
+use openlens_event::Event;
+use openlens_meta::Meta;
 use rand::Rng;
 use sha2::{Digest, Sha256};
 
+use crate::AppState;
+
+/// What the SDK sends for a visitor, and for the session of anybody.
 const PLACEHOLDER: &str = "$cookieless";
+/// What it sends for somebody signed in, in the anonymous mode.
+const SIGNED_IN: &str = "$cookieless_user";
+/// What the id of a visitor starts with, then the hash.
+const VISITOR: &str = "ck_";
+/// The same for somebody signed in.
+const USER: &str = "cku_";
+/// Characters of the hash, in hex.
+const HASH: usize = 20;
 const SESSION_GAP: i64 = 30 * 60;
 
 /// `n` random bytes in hex, from the generator every token here comes from
@@ -21,7 +41,7 @@ pub(crate) fn random_hex(n: usize) -> String {
 }
 
 /// Today's salt, made when the day changes (the old one is overwritten).
-pub(crate) fn salt(meta: &openlens_meta::Meta, today: &str) -> String {
+pub(crate) fn salt(meta: &Meta, today: &str) -> String {
     if let Ok(Some(v)) = meta.setting("cookieless_salt")
         && let Some((day, s)) = v.split_once(':')
         && day == today
@@ -36,11 +56,65 @@ pub(crate) fn salt(meta: &openlens_meta::Meta, today: &str) -> String {
 /// The visitor id for this request today.
 pub(crate) fn visitor(salt: &str, project: &str, ip: &str, ua: &str) -> String {
     let h = Sha256::digest(format!("{salt}\n{project}\n{ip}\n{ua}").as_bytes());
-    format!("ck_{}", &hex::encode(h)[..20])
+    format!("{VISITOR}{}", &hex::encode(h)[..HASH])
 }
 
-fn in_session(e: &openlens_event::Event) -> bool {
+/// How the daily id that `id` stands for starts: [`VISITOR`] or [`USER`];
+/// none for any other id. One that a client made up counts too: it gets the
+/// client's own, so nobody passes for another visitor or lasts for longer
+/// than a day.
+fn kind(id: &str) -> Option<&'static str> {
+    let made = |prefix: &str| {
+        id.strip_prefix(prefix).is_some_and(|h| {
+            h.len() == HASH && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+    };
+    if id == PLACEHOLDER || made(VISITOR) {
+        Some(VISITOR)
+    } else if id == SIGNED_IN || made(USER) {
+        Some(USER)
+    } else {
+        None
+    }
+}
+
+/// Does `id` last for a day only? It then names nobody.
+pub(crate) fn is_daily(id: &str) -> bool {
+    kind(id).is_some()
+}
+
+/// What tells a client from the others for a day: its address (none without
+/// a proxy in front) and its browser. Never stored.
+pub(crate) struct Client {
+    ip: Option<IpAddr>,
+    ua: String,
+}
+
+impl Client {
+    pub(crate) fn of(peer: &crate::capture::Peer, headers: &HeaderMap) -> Self {
+        let ua = headers.get("user-agent").and_then(|v| v.to_str().ok());
+        Self {
+            ip: crate::audience::client_ip(peer, headers),
+            ua: ua.unwrap_or("").to_owned(),
+        }
+    }
+
+    /// Its visitor id in `project` on the day of `now`.
+    fn visitor(&self, meta: &Meta, project: &str, now: DateTime<Utc>) -> Option<String> {
+        let ip = self.ip?.to_string();
+        let today = now.format("%Y-%m-%d").to_string();
+        Some(visitor(&salt(meta, &today), project, &ip, &self.ua))
+    }
+}
+
+fn in_session(e: &Event) -> bool {
     e.session_id.as_deref() == Some(PLACEHOLDER)
+}
+
+/// Does this event link a daily id to a login?
+fn links(e: &Event) -> bool {
+    e.event == openlens_event::names::IDENTIFY
+        && crate::identity::anon_of(&e.properties).is_some_and(is_daily)
 }
 
 /// The session of visitor `id` for a batch received at `t` (Unix seconds):
@@ -49,7 +123,7 @@ fn in_session(e: &openlens_event::Event) -> bool {
 /// nobody uses does not keep one open.
 fn session(
     open: &crate::cache::Bounded<String, (String, i64)>,
-    events: &[openlens_event::Event],
+    events: &[Event],
     id: &str,
     t: i64,
 ) -> Option<String> {
@@ -69,40 +143,35 @@ fn session(
 
 /// Replace the placeholders of cookieless events (no-op otherwise).
 pub(crate) fn resolve(
-    state: &crate::AppState,
-    events: &mut [openlens_event::Event],
+    state: &AppState,
+    events: &mut [Event],
     peer: &crate::capture::Peer,
     headers: &HeaderMap,
 ) {
-    let marked = |e: &openlens_event::Event| e.distinct_id == PLACEHOLDER || in_session(e);
+    let marked = |e: &Event| is_daily(&e.distinct_id) || in_session(e) || links(e);
     if !events.iter().any(marked) {
         return;
     }
-    let now = chrono::Utc::now();
-    let today = now.format("%Y-%m-%d").to_string();
-    let ua = headers
-        .get("user-agent")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
+    let now = Utc::now();
     let Some(project) = events.first().map(|e| e.project.clone()) else {
         return;
     };
     // Without an address (no proxy in front), each request is its own visitor.
-    let id = match crate::audience::client_ip(peer, headers) {
-        Some(ip) => visitor(&salt(&state.meta, &today), &project, &ip.to_string(), ua),
-        None => format!("ck_{}", random_hex(10)),
-    };
+    let id = Client::of(peer, headers)
+        .visitor(&state.meta, &project, now)
+        .unwrap_or_else(|| format!("{VISITOR}{}", random_hex(HASH / 2)));
+    // By the visitor's id for everybody: signing in goes on with the session.
     let sid = session(&state.caches.cookieless, events, &id, now.timestamp());
+    let hash = id.strip_prefix(VISITOR).unwrap_or(&id);
     for e in events.iter_mut() {
-        if e.distinct_id == PLACEHOLDER {
-            e.distinct_id.clone_from(&id);
+        if let Some(kind) = kind(&e.distinct_id) {
+            e.distinct_id = format!("{kind}{hash}");
         }
         if in_session(e) {
             e.session_id.clone_from(&sid);
         }
         // The daily id must never become a durable link to a login.
-        if e.event == "$identify"
-            && e.properties.contains(PLACEHOLDER)
+        if links(e)
             && let Ok(serde_json::Value::Object(mut p)) =
                 serde_json::from_str::<serde_json::Value>(&e.properties)
         {
@@ -114,9 +183,51 @@ pub(crate) fn resolve(
     }
 }
 
+/// Note, once per project, that its stored `events` hold somebody signed in
+/// and anonymous ([`Meta::anonymous_users_since`]). A project already noted
+/// costs nothing while it is cached, then one metadata read.
+pub(crate) fn note_seen(state: &AppState, events: &[Event]) {
+    let seen = &state.caches.anonymous_users_seen;
+    for e in events {
+        if kind(&e.distinct_id) != Some(USER)
+            || e.environment == crate::capture::BOT_ENVIRONMENT
+            || seen.get(&e.project).is_some()
+        {
+            continue;
+        }
+        let at = e.received_at.timestamp();
+        if let Err(err) = state.meta.note_anonymous_user(&e.project, at) {
+            tracing::warn!(project = %e.project, %err, "anonymous users: not noted");
+            continue;
+        }
+        seen.insert(e.project.clone(), ());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
+
+    #[test]
+    fn a_daily_id_is_a_placeholder_or_one_the_server_could_have_made() {
+        let hash = "0123456789abcdef0123";
+        for (id, kind) in [
+            ("$cookieless", Some("ck_")),
+            ("$cookieless_user", Some("cku_")),
+            (&*format!("ck_{hash}"), Some("ck_")),
+            (&*format!("cku_{hash}"), Some("cku_")),
+            // An app's own ids stay what they are.
+            ("ck_live", None),
+            ("cku_17", None),
+            (&*format!("ck_{hash}4"), None),
+            (&*format!("cku_{}", hash.to_uppercase()), None),
+            (&*format!("cks_{hash}"), None),
+            (hash, None),
+            ("", None),
+        ] {
+            assert_eq!(super::kind(id), kind, "{id}");
+        }
+    }
 
     #[test]
     fn events_without_a_session_do_not_keep_one_open() {

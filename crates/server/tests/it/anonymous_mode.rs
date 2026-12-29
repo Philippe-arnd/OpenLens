@@ -1,0 +1,131 @@
+//! People measured anonymously although they are signed in (#1233, D-295,
+//! D-296): what the server makes of the mark that the browser sends.
+
+use std::collections::BTreeSet;
+
+use super::*;
+
+const UA: &str = "Mozilla/5.0 (X11; Linux x86_64) Firefox/132.0";
+
+/// Send `batch` as the browser at `ip` does.
+async fn send(h: &Harness, ip: &str, batch: serde_json::Value) {
+    let body = serde_json::json!({ "key": h.key, "batch": batch }).to_string();
+    let resp = router(h.state.clone())
+        .oneshot(
+            Request::post("/capture")
+                .header("content-type", "application/json")
+                .header("x-forwarded-for", ip)
+                .header("user-agent", UA)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+}
+
+/// A page view of `id`, in the session that the server makes.
+fn view(id: &str) -> serde_json::Value {
+    serde_json::json!({"event": "$pageview", "distinct_id": id, "session_id": "$cookieless", "properties": {"$pathname": "/"}})
+}
+
+/// The different values of `column` in the stored events.
+async fn stored(h: &Harness, column: &str) -> BTreeSet<String> {
+    openlens_server::flush_now(&h.state).unwrap();
+    let sql = format!("SELECT DISTINCT {column} AS v FROM raw_events");
+    let r = h.state.query.sql("default", &sql).await.unwrap();
+    r.rows
+        .iter()
+        .filter_map(|x| x["v"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[tokio::test]
+async fn signing_in_keeps_the_hash_and_the_session() {
+    let h = harness();
+    let since = || h.state.meta.anonymous_users_since("default").unwrap();
+    send(
+        &h,
+        "198.51.100.23",
+        serde_json::json!([view("$cookieless")]),
+    )
+    .await;
+    assert_eq!(since(), None, "a visitor is not a signed-in person");
+
+    send(
+        &h,
+        "198.51.100.23",
+        serde_json::json!([view("$cookieless"), view("$cookieless_user")]),
+    )
+    .await;
+    let first = since();
+    assert!(first.is_some(), "the project uses the anonymous mode");
+    send(
+        &h,
+        "198.51.100.23",
+        serde_json::json!([view("$cookieless_user")]),
+    )
+    .await;
+    assert_eq!(since(), first);
+
+    let ids = stored(&h, "distinct_id").await;
+    let visitor = ids.iter().find_map(|d| d.strip_prefix("ck_"));
+    let user = ids.iter().find_map(|d| d.strip_prefix("cku_"));
+    assert!(ids.len() == 2 && visitor.is_some(), "{ids:?}");
+    assert_eq!(visitor, user, "the same hash");
+    let sessions = stored(&h, "session_id").await;
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
+}
+
+#[tokio::test]
+async fn a_daily_id_that_a_client_made_up_is_not_kept() {
+    let h = harness();
+    let forged = "0123456789abcdef0123";
+    send(
+        &h,
+        "198.51.100.23",
+        serde_json::json!([
+            view("$cookieless"),
+            view(&format!("ck_{forged}")),
+            view(&format!("cku_{forged}")),
+            // An app's own ids may start the same.
+            view("ck_live"),
+        ]),
+    )
+    .await;
+    let ids = stored(&h, "distinct_id").await;
+    assert!(ids.contains("ck_live"), "{ids:?}");
+    assert!(!ids.iter().any(|d| d.contains(forged)), "{ids:?}");
+    assert_eq!(ids.len(), 3, "the client's own two ids: {ids:?}");
+}
+
+#[tokio::test]
+async fn a_daily_id_never_becomes_a_person_nor_leads_to_one() {
+    let h = harness();
+    openlens_server::identity::backfill(&h.state, "default")
+        .await
+        .unwrap();
+    let login = |id: &str, anon: &str| serde_json::json!({"event": "$identify", "distinct_id": id, "session_id": "s1", "properties": {"$anon_distinct_id": anon}});
+    send(
+        &h,
+        "198.51.100.23",
+        serde_json::json!([
+            login("ana", "$cookieless_user"),
+            login("ana", "cku_0123456789abcdef0123"),
+            login("$cookieless_user", "device-1"),
+            login("bo", "device-2"),
+        ]),
+    )
+    .await;
+    let t = h.state.meta.identities("default").unwrap().unwrap();
+    let people: Vec<&str> = t.persons.iter().map(|p| p.person.as_str()).collect();
+    assert_eq!(people, ["ana", "bo"]);
+    assert_eq!(t.aliases, [("device-2".to_owned(), "bo".to_owned())]);
+    let kept = stored(&h, "properties").await;
+    assert!(
+        !kept
+            .iter()
+            .any(|p| p.contains("cookieless") || p.contains("cku_")),
+        "{kept:?}"
+    );
+}

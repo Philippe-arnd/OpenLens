@@ -20,7 +20,7 @@ const MAX_ANON_CHARS: usize = 200;
 
 /// The anonymous id of an `$identify`'s properties, read exactly as the
 /// query layer did (`"$anon_distinct_id":"([^"]{1,200})"`, first match).
-fn anon_of(properties: &str) -> Option<&str> {
+pub(crate) fn anon_of(properties: &str) -> Option<&str> {
     let mut from = 0;
     while let Some(i) = properties.get(from..).and_then(|s| s.find(ANON_KEY)) {
         let start = from + i + ANON_KEY.len();
@@ -37,12 +37,22 @@ fn anon_of(properties: &str) -> Option<&str> {
     None
 }
 
+/// The `$identify` events of `project` that name a person. One sent for a
+/// daily id (D-295) names nobody, and tomorrow it would be nobody's.
+fn identifies<'a>(project: &str, events: &'a [Event]) -> impl Iterator<Item = &'a Event> {
+    events.iter().filter(move |e| {
+        e.event == openlens_event::names::IDENTIFY
+            && e.project == project
+            && !crate::cookieless::is_daily(&e.distinct_id)
+    })
+}
+
 /// What an `$identify` event records: `(person, anon, first_seen, internal)`.
 fn identified(e: &Event) -> Identified {
     (
         e.distinct_id.clone(),
         anon_of(&e.properties)
-            .filter(|a| *a != e.distinct_id)
+            .filter(|a| *a != e.distinct_id && !crate::cookieless::is_daily(a))
             .map(str::to_owned),
         e.timestamp.timestamp_micros(),
         e.properties.contains("\"$internal\":true"),
@@ -52,9 +62,7 @@ fn identified(e: &Event) -> Identified {
 /// The people of a captured batch's `$identify` events, with their traits
 /// (D-009), for [`record`].
 pub(crate) fn seen_of<'a>(project: &str, events: &'a [Event]) -> Vec<Seen<'a>> {
-    events
-        .iter()
-        .filter(|e| e.event == openlens_event::names::IDENTIFY && e.project == project)
+    identifies(project, events)
         .map(|e| Seen {
             distinct_id: &e.distinct_id,
             role: e.role.as_deref(),
@@ -77,11 +85,7 @@ pub(crate) fn record(
     events: &[Event],
     seen: &[Seen<'_>],
 ) -> Result<(), String> {
-    let rows: Vec<Identified> = events
-        .iter()
-        .filter(|e| e.event == openlens_event::names::IDENTIFY && e.project == project)
-        .map(identified)
-        .collect();
+    let rows: Vec<Identified> = identifies(project, events).map(identified).collect();
     let changed = state
         .meta
         .record_identify(project, seen, &rows)

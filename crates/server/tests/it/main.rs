@@ -25,6 +25,7 @@ mod alert_channels;
 mod alert_rules;
 mod allowlist;
 mod announcements;
+mod anonymous_mode;
 mod approvals;
 mod ask;
 mod assets;
