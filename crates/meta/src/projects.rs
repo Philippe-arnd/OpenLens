@@ -167,6 +167,12 @@ impl Meta {
         self.with(|c| Ok(c.execute_batch(&format!("ALTER TABLE {table} RENAME TO lost_{table}"))?))
     }
 
+    /// Give back a table that [`Self::lose_table_for_tests`] took (tests).
+    #[doc(hidden)]
+    pub fn find_table_for_tests(&self, table: &str) -> Result<()> {
+        self.with(|c| Ok(c.execute_batch(&format!("ALTER TABLE lost_{table} RENAME TO {table}"))?))
+    }
+
     /// Ensure at least one project exists; returns the first one.
     pub fn ensure_default_project(&self, key: Option<&str>) -> Result<Project> {
         match self.projects()?.into_iter().next() {

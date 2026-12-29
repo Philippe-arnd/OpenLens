@@ -233,6 +233,49 @@ async fn the_endpoint_refuses_what_it_must() {
     assert_eq!(r.status(), StatusCode::METHOD_NOT_ALLOWED);
 }
 
+/// A store that cannot say whether a token is known does not make it a wrong
+/// one: the agent is told to try again, and its address is not locked out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_that_could_not_be_checked_is_not_a_wrong_one() {
+    let h = harness();
+    let (_, read) = h
+        .state
+        .meta
+        .create_api_token("read", None, "agent", openlens_meta::OWNER)
+        .unwrap();
+    let call = |uri: &'static str, token: String| {
+        let list = msg(1, "tools/list", serde_json::json!({}));
+        let req = if uri == "/mcp" {
+            Request::post(uri).header("content-type", "application/json")
+        } else {
+            Request::get(uri)
+        };
+        let req = req
+            .header("authorization", format!("Bearer {token}"))
+            .header("x-forwarded-for", "198.51.100.61")
+            .body(Body::from(list))
+            .unwrap();
+        router(h.state.clone()).oneshot(req)
+    };
+    h.state.meta.lose_table_for_tests("api_tokens").unwrap();
+    // More than the wrong tokens one address may send.
+    for _ in 0..20 {
+        for uri in ["/mcp", "/api/projects"] {
+            let r = call(uri, read.clone()).await.unwrap();
+            assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+            let said = body_text(r).await;
+            assert!(!said.contains(&read) && !said.contains("no such table"));
+        }
+    }
+    h.state.meta.find_table_for_tests("api_tokens").unwrap();
+    for uri in ["/mcp", "/api/projects"] {
+        let good = call(uri, read.clone()).await.unwrap();
+        assert_eq!(good.status(), StatusCode::OK, "{uri}");
+        let wrong = call(uri, "olt_nope".to_owned()).await.unwrap();
+        assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED, "{uri}");
+    }
+}
+
 /// The ops profile's `tokens` lists what `GET /api/tokens` (the page's
 /// command) lists (#807), and a disabled owner's token is refused here too.
 #[tokio::test(flavor = "multi_thread")]
