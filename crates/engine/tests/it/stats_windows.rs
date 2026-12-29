@@ -168,7 +168,7 @@ async fn answers(q: &QueryEngine) -> String {
     };
     let (v1, v2) = (side("v1"), side("v2"));
     assert!(v1.hours > 0.0 && v2.restarts > v1.restarts);
-    let rt_check = runtime::check(&v2, Some(&v1));
+    let rt_check = runtime::check(&v2, Some(&v1)).unwrap();
     let pair = routes::latest_releases(q, "p", "production", None)
         .await
         .unwrap()

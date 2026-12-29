@@ -14,7 +14,8 @@
 //!   the windows' p99). Memory follows uptime and load.
 //! - **Against what ran before** ([`check`]): restarts per day on both
 //!   sides, with the p-value of the two rates: numbers, never a verdict
-//!   (#1145, D-210). A release with no runtime stats has no runtime fields.
+//!   (#1145, D-210). A side without a rate yet has none, never 0. A
+//!   release with no runtime stats has no runtime fields.
 //!
 //! The stats are read from `raw_events`: the `events` view leaves them
 //! out, so no user KPI ever counts them.
@@ -74,7 +75,10 @@ impl RuntimeStat {
 /// What is shown of a release's runtime next to the one before it.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct RuntimeShown {
-    /// Restarts per day after the rollout.
+    /// Restarts since the rollout, known before there is a rate.
+    pub restarts: i64,
+    /// Restarts per day after the rollout; none before the release has run
+    /// an hour past it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restarts_per_day: Option<f64>,
     /// The same, on the release before.
@@ -107,6 +111,7 @@ pub fn shown(current: &RuntimeStat, previous: Option<&RuntimeStat>) -> RuntimeSh
         _ => None,
     };
     RuntimeShown {
+        restarts: current.restarts,
         restarts_per_day: current.restarts_per_day(),
         previous_restarts_per_day: previous.and_then(RuntimeStat::restarts_per_day),
         rss_max_bytes: current.rss_max_bytes,
@@ -135,25 +140,28 @@ fn two_rates(n1: i64, t1: f64, n2: i64, t2: f64) -> Option<f64> {
 }
 
 /// Process restarts per day against what ran before, with the p-value of
-/// the two rates (#1145): numbers, and no word on what they mean.
+/// the two rates (#1145): numbers, and no word on what they mean. None
+/// before the release has a rate ([`RuntimeStat::restarts_per_day`]); a
+/// release before without one is not compared with.
 #[must_use]
-pub fn check(current: &RuntimeStat, previous: Option<&RuntimeStat>) -> Check {
-    let per_day =
-        |r: &RuntimeStat| verdict::Value::number(r.restarts_per_day().unwrap_or(0.0), None);
+pub fn check(current: &RuntimeStat, previous: Option<&RuntimeStat>) -> Option<Check> {
+    let per_day = |r: &RuntimeStat| Some(verdict::Value::number(r.restarts_per_day()?, None));
+    let before = previous.and_then(per_day);
     let mut c = Check::of(
         "runtime",
         "restarts_per_day",
         "Process restarts per day",
-        per_day(current),
-        previous.map(per_day),
+        per_day(current)?,
+        before,
         &|v| format!("{v:.1}"),
     );
     let hours = current.settled_hours();
     c.note
         .push_str(&format!(" ({} restarts in {hours:.0} h)", current.restarts));
-    c.p_value =
-        previous.and_then(|p| two_rates(current.restarts, hours, p.restarts, p.settled_hours()));
-    c
+    c.p_value = previous
+        .filter(|_| before.is_some())
+        .and_then(|p| two_rates(current.restarts, hours, p.restarts, p.settled_hours()));
+    Some(c)
 }
 
 /// One release's runtime, with when it first reported.
@@ -272,19 +280,35 @@ mod tests {
     #[test]
     fn a_crash_loop_shows_in_its_numbers_and_memory_in_its_growth() {
         let before = stat(2, 72.0, 200 << 20);
-        let c = check(&stat(120, 48.0, 200 << 20), Some(&before));
+        let c = check(&stat(120, 48.0, 200 << 20), Some(&before)).unwrap();
         assert!(c.current > c.previous.unwrap_or(f64::MAX), "{}", c.note);
         assert!(c.p_value.is_some_and(|p| p < 0.001), "{c:?}");
         assert!(c.note.contains("120 restarts"), "{}", c.note);
         // The same restarts: nothing in the test, the growth is shown.
         let leaking = stat(2, 72.0, 800 << 20);
-        let same = check(&leaking, Some(&before));
+        let same = check(&leaking, Some(&before)).unwrap();
         assert!(same.p_value.is_some_and(|p| p > 0.5), "{same:?}");
         let s = shown(&leaking, Some(&before));
         assert!(s.rss_growth.is_some_and(|g| g > 1.0));
         // Nothing before: the number alone.
-        let alone = check(&leaking, None);
+        let alone = check(&leaking, None).unwrap();
         assert!(alone.previous.is_none() && alone.p_value.is_none());
+    }
+
+    /// Before an hour past the rollout there is no rate: 0 would read as
+    /// no restart at all.
+    #[test]
+    fn a_rate_not_known_yet_is_not_a_rate_of_zero() {
+        let before = stat(2, 72.0, 200 << 20);
+        let looping = stat(30, 80.0 / 60.0, 200 << 20);
+        assert!(check(&looping, Some(&before)).is_none());
+        let s = shown(&looping, Some(&before));
+        assert_eq!((s.restarts, s.restarts_per_day), (30, None));
+        // The release before ran too little: this one's number, alone.
+        let alone = check(&before, Some(&looping)).unwrap();
+        assert!(alone.previous.is_none() && alone.difference.is_none());
+        assert!(alone.p_value.is_none(), "{alone:?}");
+        assert!(!alone.note.contains('→'), "{}", alone.note);
     }
 
     #[test]

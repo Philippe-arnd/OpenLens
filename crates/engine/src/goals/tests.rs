@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 
 fn s(v: &[(&str, f64)]) -> Vec<(String, f64)> {
     v.iter().map(|(d, x)| ((*d).to_owned(), *x)).collect()
@@ -300,6 +301,12 @@ fn revenue_in_several_currencies_is_refused_unless_the_rates_convert_it() {
     ];
     let mixed = fold_revenue(&rows, None, today);
     assert!(mixed.now.is_none() && mixed.refused.is_some(), "{mixed:?}");
+    // A free order in another currency mixes nothing.
+    let mut free = rows.clone();
+    free[1].2 = 0.0;
+    let one = fold_revenue(&free, None, today);
+    assert_eq!((one.refused, one.now), (None, Some(100.0)));
+    assert_eq!(one.currency.as_deref(), Some("EUR"));
     let rates = RevenueSettings {
         currency: "EUR".into(),
         rates: [("USD".to_owned(), 0.9)].into_iter().collect(),

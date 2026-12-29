@@ -187,6 +187,11 @@ async fn board_adoption_is_the_share_of_users_and_equals_the_goal() {
     let goal = weeks.adoption_now.get("search").copied().unwrap();
     let shown = search.users as f64 / b.users.mau as f64;
     assert!((goal - shown).abs() < 1e-9, "goal {goal}, board {shown}");
+    // The trend of a goal on its success is made of the same people as the
+    // value now: 2 of the 4 users, not 11 of the 16 people.
+    let week = weeks.success["search"].last().unwrap().1;
+    let now = search.completed_users as f64 / search.users as f64;
+    assert!((week - now).abs() < 1e-9, "week {week}, board {now}");
 }
 
 /// #1165: while nobody was identified, every visitor is a user of the
@@ -390,6 +395,24 @@ async fn a_feature_has_the_same_users_on_every_surface() {
         .unwrap();
     assert_eq!(c.a.n, 10, "{c:?}");
     assert!((c.a.value - 0.2).abs() < 1e-9, "{c:?}");
+}
+
+/// A server error sent with a person's session: `$server` is nobody, as on
+/// the Errors page, and the session is still that person's.
+#[tokio::test]
+async fn the_server_is_not_a_person_on_a_feature_s_page() {
+    let (_dir, q) = store(&[
+        ev("alice", "$identify", "s-1", 10, "/", "{}"),
+        ev("alice", "$click", "s-1", 9, "/search", "{}"),
+        ev("$server", "$error", "s-1", 8, "/search", "{}"),
+    ]);
+    let (m, f) = (map(), Filters::default());
+    let ctx = openlens_engine::feature_context(&q, "p", &m, &History::default(), &f, "search")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((ctx.errors[0].count, ctx.errors[0].users), (1, 0));
+    assert_eq!(ctx.sessions[0].distinct_id, "alice");
 }
 
 /// #1167: without anyone identified the visitors are the users, never

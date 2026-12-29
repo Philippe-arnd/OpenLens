@@ -36,7 +36,8 @@ pub enum By {
     Channel,
     /// Each person's first role in the window (the map's canonical role).
     Role,
-    /// Each person's plan in the window.
+    /// Each person's plan at their last event of the window, as for who
+    /// pays.
     Plan,
     /// The release of each person's first event in the window.
     Release,
@@ -355,7 +356,8 @@ pub(crate) async fn compute(
         By::Plan => (
             "",
             format!(
-                ", k AS (SELECT distinct_id, max(plan) AS g FROM {src} WHERE {w} AND plan IS NOT NULL GROUP BY distinct_id)"
+                ", k AS (SELECT distinct_id, last_value(plan ORDER BY timestamp) AS g FROM {src} \
+                 WHERE {w} AND plan IS NOT NULL GROUP BY distinct_id)"
             ),
             "coalesce(k.g, '(none)')",
         ),
