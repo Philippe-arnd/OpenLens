@@ -177,7 +177,8 @@ async fn a_page_that_fails_says_how_to_start_the_document_again() {
 }
 
 /// An action would show as one that nobody filed, the draft would name no
-/// issue already filed, and the log would say that nothing was tried.
+/// issue already filed, the log would say that nothing was tried, and the
+/// handbook and the brief that no ticket names a feature.
 #[tokio::test]
 async fn tickets_that_cannot_be_read_are_not_a_project_without_tickets() {
     let h = harness();
@@ -195,6 +196,8 @@ async fn tickets_that_cannot_be_read_are_not_a_project_without_tickets() {
     };
     let meta = &h.state.meta;
     meta.record_finding("default", about, &said).unwrap();
+    let map = "features:\n  - key: search\n    name: Search\n    entry: { routes: ['/search'] }\n";
+    meta.save_feature_map("default", map).unwrap();
     for ok in [true, false] {
         if !ok {
             store(&h, "tickets", CUT);
@@ -203,6 +206,8 @@ async fn tickets_that_cannot_be_read_are_not_a_project_without_tickets() {
             "next-actions",
             "tickets/draft?kind=finding&subject=1",
             "learnings",
+            "handbook",
+            "brief?feature=search",
         ] {
             let uri = format!("/api/projects/default/{read}");
             let (s, v) = call(&h, "GET", &uri, "adm_test", Value::Null).await;
@@ -210,11 +215,13 @@ async fn tickets_that_cannot_be_read_are_not_a_project_without_tickets() {
             let why = v["message"].as_str().unwrap_or_default();
             assert_eq!(why.contains("cannot be read"), !ok, "{read}: {v}");
         }
-        let page = get(&h, "/p/default/actions", Some(&owner), false).await;
-        assert_eq!(page.status().is_success(), ok);
-        let html = body_text(page).await;
-        assert_eq!(html.contains("the recorded tickets cannot be read"), !ok);
-        assert_eq!(html.contains("#when-a-list-or-a-setting"), !ok);
+        for page in ["actions", "handbook"] {
+            let page = get(&h, &format!("/p/default/{page}"), Some(&owner), false).await;
+            assert_eq!(page.status().is_success(), ok);
+            let html = body_text(page).await;
+            assert_eq!(html.contains("the recorded tickets cannot be read"), !ok);
+            assert_eq!(html.contains("#when-a-list-or-a-setting"), !ok);
+        }
     }
 }
 

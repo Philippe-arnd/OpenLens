@@ -13,8 +13,8 @@ use std::sync::Arc;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use openlens_engine::commands::Command;
 use openlens_engine::commands::features::{Handbook, HandbookInput};
+use openlens_engine::commands::{Command, Error};
 use openlens_engine::handbook::Read;
 use serde::Deserialize;
 
@@ -66,7 +66,7 @@ async fn run(
     headers: &HeaderMap,
     id: &str,
     env: Option<String>,
-) -> Result<openlens_engine::handbook::Handbook, openlens_engine::commands::Error> {
+) -> Result<openlens_engine::handbook::Handbook, Error> {
     let input = HandbookInput {
         project: id.to_owned(),
         environment: env,
@@ -95,6 +95,11 @@ pub(crate) async fn page(
         key: &p.api_key,
     };
     let h = run(&state, &headers, &p.id, q.env).await;
+    if let Err(e @ Error::Storage(_)) = &h {
+        let title = "The handbook could not be written now";
+        let page = (StatusCode::SERVICE_UNAVAILABLE, title);
+        return crate::documents::failed_page(&state, &p.id, page, e);
+    }
     let error = h.as_ref().err().map(ToString::to_string);
     html_page(
         StatusCode::OK,
