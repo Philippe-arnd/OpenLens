@@ -748,6 +748,16 @@ pub(crate) async fn trusted_headers_layer(
     res
 }
 
+/// The name under which a release's source maps are kept: what a file name
+/// cannot hold is `_`, as `openlens-cli sourcemaps` sends it (`web/1.4.2`).
+pub(crate) fn map_release(release: &str) -> String {
+    let kept = |c: char| c.is_ascii_alphanumeric() || "-_.@+".contains(c);
+    release
+        .chars()
+        .map(|c| if kept(c) { c } else { '_' })
+        .collect()
+}
+
 /// The original source position of each error group's latest stack, using
 /// the source maps uploaded for that occurrence's release.
 pub(crate) async fn resolve_frames(
@@ -764,7 +774,8 @@ pub(crate) async fn resolve_frames(
     tokio::task::spawn_blocking(move || {
         work.into_iter()
             .map(|(stack, release)| {
-                openlens_errors::resolve(&root, &project, release.as_deref()?, stack.as_deref()?)
+                let release = map_release(release.as_deref()?);
+                openlens_errors::resolve(&root, &project, &release, stack.as_deref()?)
             })
             .collect()
     })
