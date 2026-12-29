@@ -328,7 +328,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "flags",
                 effect: Effect::ReadOnly,
-                description: "The project's feature flags (key, enabled, rollout %, target roles and accounts, property rules, variants), each with the `mark` of what it says now.",
+                description: "The project's feature flags (key, enabled, rollout %, target roles, accounts it is always on for, property rules, variants), each with the `mark` of what it says now.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
@@ -340,7 +340,7 @@ impl<A: Api> OpenLensTools<A> {
                     "enabled":{"description":"Whether the flag is on (default: true)","type":"boolean"},
                     "rollout":{"description":"Share of matching users who get it, 0 to 100 % (default: 0)","type":"integer","minimum":0,"maximum":100},
                     "roles":{"description":"Only users with one of these roles (default: every role)","type":"array","items":{"type":"string"}},
-                    "accounts":{"description":"Only users of these accounts (default: every account)","type":"array","items":{"type":"string"}},
+                    "accounts":{"description":"Always on for the users of these accounts, whatever the rollout, the roles and the rules (default: none). It keeps nobody out: to reach one account only, use a rule, 'account in acme'","type":"array","items":{"type":"string"}},
                     "description":{"description":"What the flag guards, for the team","type":"string"},
                     "rules":{"type":"array","items":{"type":"string"},"description":"Property rules, all must match: 'plan in pro, team', 'country not in FR'; values with a comma go in a JSON list after a colon, 'account in: [\"Acme, Inc\"]' (any identify() property; a user without it is out)"},
                     "seen":{"description":"The `mark` of the flag you read in `flags`: when somebody changed it since, nothing is saved and the answer says so (default: the flag as it is now)","type":"string"}
