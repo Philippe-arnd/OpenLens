@@ -201,6 +201,9 @@ pub(super) enum UsersCmd {
     Disable { id: String },
     /// Allow sign-in again.
     Enable { id: String },
+    /// Forget the single sign-on account linked to a user (their sessions
+    /// end): the next one that signs in with their email is linked.
+    Unlink { id: String },
     /// Remove a user (never the last admin).
     Delete { id: String },
 }

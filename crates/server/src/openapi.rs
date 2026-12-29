@@ -67,7 +67,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/sql",
         "read",
-        "Run read-only SQL on `events`. At most 10,000 rows: `truncated` is true when the query has more. A query of over 200 operators in a row, 100 tables or 100 `UNION`s is refused, and so is one that reads over 300 tables once each `WITH` part counts each time it is read: write `x IN ('a', 'b')`, not a long chain of `OR`.",
+        "Run read-only SQL on `events`. At most 10,000 rows: `truncated` is true when the query has more. A query of over 200 operators in a row, 100 tables or 100 `UNION`s is refused, and so is one that reads over 300 tables once each `WITH` part counts each time it is read, or has over 10 calls such as `CAST` or `EXTRACT` in one another: write `x IN ('a', 'b')`, not a long chain of `OR`.",
     ),
     (
         "GET",
@@ -752,7 +752,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/surveys",
         "read",
-        "Micro-surveys and their answers (`results`). When the answers cannot be read, `results` is left out and `results_unread` says why.",
+        "Micro-surveys and their answers (`results`). When the answers cannot be read, `results` is left out and `results_unread` says why. 503 when the surveys themselves cannot be read.",
     ),
     (
         "PUT",
@@ -880,7 +880,12 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "admin",
         "Turn the mood check on or off (`{\"on\": true}`). It changes what the app's users see, so it needs an admin: an agent files `mood.set` with `POST /api/projects/{project}/approvals` instead, and a person approves it.",
     ),
-    ("GET", "/api/audit", "admin", "The audit log."),
+    (
+        "GET",
+        "/api/audit",
+        "admin",
+        "The audit log. 503 when it cannot be read, never an empty log.",
+    ),
     (
         "GET",
         "/api/tokens",

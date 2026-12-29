@@ -19,22 +19,22 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - A flush with a lot of text for one day writes it in several files of 256 MiB of text at most, which compaction then puts together.
 - An HTTP/2 connection with no request in progress for 10 seconds is asked to end, as an HTTP/1 one already is. A client opens another one by itself.
 - An SQL query is refused when it reads more than 300 tables once each `WITH` part is counted as many times as it is read, when a column is made of more than 100,000 others from one inner query to the next, or when more than 10 calls such as `CAST`, `FLOOR` or `EXTRACT` are in one another. The answer says which (D-366).
-- **An admin can unlink a member from single sign-on** without removing them: *Unlink single sign-on* on the member's page, or `PATCH /api/users/{id}` with `unlink_sign_in: true`. Their sessions end, and the next single sign-on with their email links the account it comes from.
+- **An admin can unlink a member from single sign-on** without removing them: *Unlink single sign-on* on the member's page, `openlens-cli users unlink <id>`, or `PATCH /api/users/{id}` with `unlink_sign_in: true`. Their sessions end, and the next single sign-on with their email links the account it comes from.
 - Erasing a person also takes their id out of the accounts and the rules of the flags, and a flag that was only for them stays for nobody when it is switched on again (D-367).
 - What is deleted from `meta.db` is overwritten, and an erasure empties its log (D-368).
 - In the cookieless mode, a visitor has one id from the first second of a UTC day.
 - The limit of 5 people in Ask counts the people with a daily id as many as on an average day of the group (D-369). A group with few of them a day is left out: ask about a shorter time or a wider group.
 
 ### Fixed
-- **The adoption ladder of an app that measures people anonymously** (#1277, D-340) follows the people measured in detail over 30 days. It compared features within one day, so a step done once, such as a setup, looked skipped. The `requires` finding of map health does the same, and both say so.
+- **The adoption ladder of an app that measures people anonymously** (#1277, D-340) follows the people measured in detail over 30 days. It compared features within one day, so a step done once, such as a setup, looked skipped. The numbers of the ladder change once: they are now people, and only those who chose to share detailed usage. The `requires` finding of map health does the same, and both say so.
 - **Who a follow-up question asks** (#1277): someone who finished a feature in a session, then used it again the same day outside any session, counts as having left it unfinished on the days that are over too.
 - **The days that count for nobody in People › Usage are named** (#1277). An old version rolled some days up without the time people were active. Once their events are gone, these days are in no number of the rhythm or of the shape of use. The page now says how many there are, and `rhythm` and `use_shape` list them in `uncounted_days`.
 - **A small environment keeps its releases when there are too many to read** (#1277, D-343). Above 10,000 releases and days, each day kept the 100 releases with the most people, so staging could lose its states and shares. Half of these places now go to every environment in turn. The *Releases* page says when this happens, and the API and the agent tool give `kept_per_day`.
 - **The change of users on the *Releases* page, in an app that measures people anonymously** (#1277), is made from the averages before they are rounded: 4 users a day then 2.3 are 42% fewer, not 50%. The API gives it: `users_change`.
 - **The release after a rollback** (#1277, D-342) has the right commit range when the deploy step records the release it went back to: the range starts there, not at the release that was taken back.
-- **The visitors of the *Lifecycle* block, in an app that measures people anonymously** (#1277, D-341), are those of an average day, as the note of the board says. They were the sum of the days, so the number falls once.
+- **The visitors of the *Lifecycle* block, in an app that measures people anonymously** (#1277, D-341), are those of an average day, as the note of the board says. They were the sum of the days, so the number falls once. The visitor → account rate is still made from every visitor of the period, and the block says so.
 - **The anonymous visitors of the board, in an app that measures people anonymously** (#1277), are rounded once. The number was one rounded average less another, so it could be one visitor away.
-- ***Uses (7 d)* on the *Features* page** (#1277) counts the last 7 times 24 hours, as the board does. It took the whole of the first day too, so up to 8 days. The users beside it and the hits of each success event follow the same days.
+- ***Uses (7 d)* on the *Features* page** (#1277) counts the last 7 times 24 hours, as the board does. It took the whole of the first day too, so up to 8 days: the number falls once. The users beside it and the hits of each success event follow the same days.
 - **The number of stored events no longer drops for a moment while files are merged** (#1277): the board counts again when a file it was about to read has just been merged with others.
 - **Events that came late still reach the daily numbers after a backup is put back** (#1277, D-345): each daily table now says when it was computed, where OpenLens looked at the dates of the files, which a restore renews. Tables made by an older version are read as before until they are made again.
 - **Erasing a person no longer loses the counts of a day that has just passed 400 days** (#1277, D-346), nor those of a day whose events are on S3 but for one that came late. The day keeps its daily numbers, without the rows of that person.
@@ -58,6 +58,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **`openlens-cli import --format csv`** (#1277) reads a file that starts with a byte order mark and quotes its first header. Every row was refused when that column was one of the event, the user or the time. When it was another one, its property had quotes in its name: such a file, imported again, counts its events again under the right name.
 - **Python SDK** (#1277): an app's own subclass of `ProxyHandler`, in the opener that it installed, is used as it is. The SDK put the plain one in its place, without what the app had added.
 - **Browser SDK** (#1277): with two tabs in the detailed mode, a logout in one just before it turns anonymous is a logout in the other too. The other tab still counted as somebody signed in, and going back to the detailed mode there found the person again.
+- The agent tool `set_flag` says what its `accounts` do: the flag is always on for them, and nobody else is kept out. To reach one account only, use a rule.
 <!-- 0.21 end -->
 
 ### Added

@@ -589,6 +589,11 @@ fn run(cli: Cli) -> Result<bool, String> {
                         Some(Body::Json(json!({ "disabled": off }))),
                     )?
                 }
+                UsersCmd::Unlink { id } => c.call(
+                    "PATCH",
+                    &format!("/api/users/{}", query_value(id)),
+                    Some(Body::Json(json!({ "unlink_sign_in": true }))),
+                )?,
                 UsersCmd::Delete { id } => {
                     c.call("DELETE", &format!("/api/users/{}", query_value(id)), None)?
                 }

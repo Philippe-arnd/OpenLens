@@ -123,6 +123,36 @@ fn flows_send_the_feature_as_it_was_typed() {
     assert!(seen[0].contains(query), "{}", seen[0]);
 }
 
+/// The command line unlinks a member as the page does, and changes nothing
+/// else of them.
+#[test]
+fn users_unlink_forgets_the_single_sign_on_account_alone() {
+    let (c, seen) = scripted(vec![Some((200, "{}".to_owned()))]);
+    let line = [
+        "openlens-cli",
+        "--server",
+        c.server.as_str(),
+        "--token",
+        "t",
+        "users",
+        "unlink",
+        "a/b",
+    ];
+    let cli = <super::Cli as clap::Parser>::try_parse_from(line).unwrap();
+    assert!(super::run(cli).unwrap());
+    let seen = seen.lock().unwrap();
+    assert!(
+        seen[0].starts_with("PATCH /api/users/a%2Fb "),
+        "{}",
+        seen[0]
+    );
+    assert!(
+        seen[0].ends_with(r#" {"unlink_sign_in":true}"#),
+        "{}",
+        seen[0]
+    );
+}
+
 /// `login-link` alone is the owner's link: a role or projects with no
 /// email would end in one, open to everything.
 #[test]
