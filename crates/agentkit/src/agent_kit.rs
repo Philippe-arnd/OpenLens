@@ -265,7 +265,7 @@ fn set_feature<A: Api + ?Sized>(c: &A, project: &str, args: &Value) -> Result<Va
     let mut map = match status {
         200 => v["yaml"]
             .as_str()
-            .and_then(|y| openlens_featuremap::parse(y).map)
+            .and_then(openlens_featuremap::stored)
             .ok_or(
                 "the stored map does not read back: push a valid openlens.features.yaml first",
             )?,

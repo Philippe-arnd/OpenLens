@@ -772,8 +772,8 @@ pub(crate) async fn resolve_frames(
     .unwrap_or_else(|_| vec![None; groups.len()])
 }
 
-/// The project's latest valid feature map, if it has one; or why it cannot
-/// be read.
+/// The project's latest feature map, if it has one; or why it cannot be
+/// read.
 pub(crate) async fn read_map(
     state: &AppState,
     project: &str,
@@ -784,8 +784,7 @@ pub(crate) async fn read_map(
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
-    Ok(stored
-        .and_then(|(version, yaml)| openlens_featuremap::parse(&yaml).map.map(|m| (m, version))))
+    Ok(stored.and_then(|(version, yaml)| openlens_featuremap::stored(&yaml).map(|m| (m, version))))
 }
 
 /// [`read_map`], for what has no way to say that it could not be read: no

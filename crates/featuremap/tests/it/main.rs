@@ -3,6 +3,8 @@
 // Test helpers may unwrap: a failure here is a test failure.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod routes;
+
 use openlens_featuremap::{
     MAX_CHANGED_FILES, MAX_EVENTS, MAX_FEATURE_EVENTS, MAX_PATHS, MAX_PROPS, MAX_REQUIRED,
     code_path_matches, features_of_file, parse, route_regex, to_yaml, touched_features, valid_prop,

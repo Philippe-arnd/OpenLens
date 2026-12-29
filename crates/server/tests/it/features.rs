@@ -911,3 +911,32 @@ async fn churn_part_two_cancels_exports_and_win_back_flags() {
         assert_eq!(f["treated_active"], active, "{query}: {text}");
     }
 }
+
+/// A check added since a map was stored refuses the next push of it, never
+/// the map in use.
+#[tokio::test]
+async fn a_map_stored_before_a_check_is_still_the_projects_map() {
+    let h = harness();
+    let yaml = "features:\n  - key: files\n    name: Files\n    success: file_opened\n    entry: { routes: ['/files', '/files/*.pdf'] }\n";
+    h.state.meta.save_feature_map("default", yaml).unwrap();
+
+    let health = get(&h, "/api/projects/default/feature-map/health", None, true).await;
+    assert_eq!(health.status(), StatusCode::OK);
+    let owner = login_cookie(&h).await;
+    let page = body_text(get(&h, "/p/default/features", Some(&owner), false).await).await;
+    assert!(page.contains("/p/default/features/files"), "{page}");
+    assert!(page.contains("features[0].entry.routes[1]"), "{page}");
+    let one = get(&h, "/p/default/features/files", Some(&owner), false).await;
+    assert_eq!(one.status(), StatusCode::OK);
+
+    let pushed = router(h.state.clone())
+        .oneshot(
+            Request::put("/api/projects/default/feature-map")
+                .header("authorization", "Bearer adm_test")
+                .body(Body::from(yaml))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pushed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}

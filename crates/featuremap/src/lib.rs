@@ -14,6 +14,7 @@ mod help;
 mod outcomes;
 mod paths;
 mod resolver;
+mod routes;
 mod targets;
 pub use events::{
     DeclaredEvent, MAX_EVENTS, MAX_FEATURE_EVENTS, MAX_PROP_CHARS, MAX_PROPS, MAX_REQUIRED,
@@ -27,8 +28,10 @@ pub use paths::{
     TouchedFeature, check_code_path, code_path_matches, features_of_file, touched_features,
 };
 pub use resolver::Resolver;
+pub use routes::route_regex;
 pub use targets::{MAX_TARGET_MS, Targets};
 
+use routes::route_matches;
 use serde::{Deserialize, Serialize};
 
 /// Largest accepted map, in bytes.
@@ -39,6 +42,8 @@ pub const MAX_FEATURES: usize = 500;
 pub const MAX_ROLES: usize = 50;
 /// Maximum plans in a map (#712).
 pub const MAX_PLANS: usize = 50;
+/// Most steps in one feature: each is a name in the queries.
+pub const MAX_STEPS: usize = 30;
 /// Default churn window, in days.
 pub const DEFAULT_CHURN_DAYS: u32 = 14;
 
@@ -312,6 +317,18 @@ pub fn parse(src: &str) -> Parsed {
     }
 }
 
+/// A map the server stored, read back. It was valid for the release that
+/// stored it, so what [`validate`] refuses since then is refused in the next
+/// push only: reading stays possible, and the project keeps its features.
+/// `None` when `src` is not a map at all.
+#[must_use]
+pub fn stored(src: &str) -> Option<FeatureMap> {
+    if src.len() > MAX_BYTES {
+        return None;
+    }
+    serde_norway::from_str(src).ok()
+}
+
 /// Validate a map already deserialized.
 pub fn validate(m: &FeatureMap) -> Vec<Issue> {
     let mut v = Vec::new();
@@ -326,10 +343,8 @@ pub fn validate(m: &FeatureMap) -> Vec<Issue> {
             "must be between 1 and 365 (default 14)",
         ));
     }
-    if let Some(e) = &m.churn_event
-        && (e.trim().is_empty() || e.len() > 200)
-    {
-        v.push(err("churn_event", "event names are 1-200 characters"));
+    if let Some(e) = &m.churn_event {
+        events::check_name("churn_event".into(), e, &mut v);
     }
     if let Some(r) = &m.revenue {
         let code = |c: &str| c.len() == 3 && c.bytes().all(|b| b.is_ascii_uppercase());
@@ -415,8 +430,20 @@ pub fn validate(m: &FeatureMap) -> Vec<Issue> {
         }
         match &f.success {
             None => v.push(warn(format!("{p}.success"), "no success event: say which event means the user got value (e.g. `entry_saved`), and track it with openlens.track() if the app does not emit it")),
-            Some(s) if s.trim().is_empty() || s.len() > 200 => v.push(err(format!("{p}.success"), "event names are 1-200 characters")),
-            _ => {}
+            Some(s) => events::check_name(format!("{p}.success"), s, &mut v),
+        }
+        if f.steps.len() > MAX_STEPS {
+            v.push(err(
+                format!("{p}.steps"),
+                format!(
+                    "feature `{}` lists {} steps: at most {MAX_STEPS}; keep the ones a user must go through",
+                    f.key,
+                    f.steps.len()
+                ),
+            ));
+        }
+        for (j, s) in f.steps.iter().enumerate() {
+            events::check_name(format!("{p}.steps[{j}]"), s, &mut v);
         }
         if let Some(a) = &f.area
             && (a.trim().is_empty() || a.chars().count() > 60 || a.chars().any(char::is_control))
@@ -475,15 +502,7 @@ pub fn validate(m: &FeatureMap) -> Vec<Issue> {
                 ));
             }
         }
-        for (j, r) in f.entry.routes.iter().enumerate() {
-            if !r.starts_with('/')
-                || r.len() > 300
-                || r.chars()
-                    .any(|c| c.is_whitespace() || c == '\'' || c == '\\')
-            {
-                v.push(err(format!("{p}.entry.routes[{j}]"), "routes start with `/`, use `:param` or `*` for variable parts, and contain no spaces or quotes"));
-            }
-        }
+        routes::validate(&f.entry.routes, &p, &mut v);
     }
     relations(m, &keys, &mut v);
     outcomes::validate(m, &mut v);
@@ -511,6 +530,12 @@ pub fn validate(m: &FeatureMap) -> Vec<Issue> {
         if let Some(x) = &f.success {
             in_sql.push((format!("features[{i}].success"), x));
         }
+        for (j, x) in f.steps.iter().enumerate() {
+            in_sql.push((format!("features[{i}].steps[{j}]"), x));
+        }
+    }
+    if let Some(x) = &m.churn_event {
+        in_sql.push(("churn_event".into(), x));
     }
     for (path, value) in in_sql {
         if openlens_sqlgen::checked(value).is_err() {
@@ -885,50 +910,4 @@ impl FeatureMap {
 fn sql_escape(s: &str) -> String {
     let q = openlens_sqlgen::quote(s);
     q[1..q.len() - 1].to_owned()
-}
-
-/// Turn a route pattern into an anchored regex: `:param` matches one
-/// segment, `*` matches the rest.
-pub fn route_regex(route: &str) -> String {
-    let mut out = String::from("^");
-    for (i, seg) in route.trim_end_matches('/').split('/').enumerate() {
-        if i > 0 {
-            out.push('/');
-        }
-        if seg == "*" {
-            out.push_str(".*");
-        } else if seg.starts_with(':') {
-            out.push_str("[^/]+");
-        } else {
-            for c in seg.chars() {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '~' {
-                    out.push(c);
-                } else {
-                    out.push('\\');
-                    out.push(c);
-                }
-            }
-        }
-    }
-    if out == "^" {
-        out.push('/');
-    }
-    out.push_str("/?$");
-    out
-}
-
-fn route_matches(route: &str, path: &str) -> bool {
-    let r: Vec<&str> = route.trim_end_matches('/').split('/').collect();
-    let p: Vec<&str> = path.trim_end_matches('/').split('/').collect();
-    for (i, seg) in r.iter().enumerate() {
-        if *seg == "*" {
-            return true;
-        }
-        match p.get(i) {
-            Some(ps) if seg.starts_with(':') && !ps.is_empty() => {}
-            Some(ps) if ps == seg => {}
-            _ => return false,
-        }
-    }
-    r.len() == p.len()
 }

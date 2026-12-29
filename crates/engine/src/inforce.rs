@@ -48,7 +48,7 @@ pub fn history(meta: &openlens_meta::Meta, project: &str) -> Vec<MapAt> {
             Some(MapAt {
                 version: v.version,
                 saved: saved.with_timezone(&Utc),
-                map: openlens_featuremap::parse(&yaml).map?,
+                map: openlens_featuremap::stored(&yaml)?,
             })
         })
         .collect()
@@ -96,7 +96,7 @@ impl History {
                 .feature_map_version(project, n)
                 .ok()
                 .flatten()
-                .and_then(|y| openlens_featuremap::parse(&y).map);
+                .and_then(|y| openlens_featuremap::stored(&y));
             if let Some(m) = map {
                 older.push((n, m));
             }

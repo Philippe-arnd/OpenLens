@@ -123,7 +123,7 @@ fn map_for(
             return Some((m.map.clone(), v));
         }
         let yaml = meta.feature_map_version(project, v).ok().flatten();
-        if let Some(m) = yaml.and_then(|y| openlens_featuremap::parse(&y).map) {
+        if let Some(m) = yaml.and_then(|y| openlens_featuremap::stored(&y)) {
             return Some((m, v));
         }
     }

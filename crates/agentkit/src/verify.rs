@@ -34,9 +34,7 @@ pub fn verify_report<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, Str
     let (map_status, map) = c.call("GET", &format!("/api/projects/{project}/feature-map"), None)?;
     let mut features = Vec::new();
     if map_status == 200
-        && let Some(m) = map["yaml"]
-            .as_str()
-            .and_then(|y| openlens_featuremap::parse(y).map)
+        && let Some(m) = map["yaml"].as_str().and_then(openlens_featuremap::stored)
     {
         // Raw events carry `feature` only for data-feature/feature() uses;
         // route entry points are resolved here with the map, like the board does.
