@@ -170,6 +170,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
+- **PagerDuty and Opsgenie get alerts only** (D-277): planned maintenance, announcements and what a standing order did open no incident there, and a test checks the key without paging anyone.
+- **Forms are counted per fill** (D-279), not per session. For a form filled several times in a session, starts, submits and field counts go up; the time to fill and *Came back to it* go down.
+- **A page of a feature is its route** (D-279): `/orders/1` and `/orders/2` are one page. The speed, the errors and the targets of such features now rest on all their visits, so an alert rule on them may open or close at its first check.
+- **`releases` with `env` lists the release notes of that environment only**, and `instance_status_page.set` can be requested only with a token for every project.
 - **The S3 copy follows the disk** (D-270): files replaced here, and the days of a deleted project, are deleted there within the hour. The S3 key must be able to list and delete objects.
 - **The S3 destination cannot be removed or moved while days of events are on S3 only.** Bring them back first.
 - **`PATCH /api/users/{id}` stores the whole change or nothing.** On a user's page, `*` means every project, and a member with no project left keeps none until you name some.
@@ -287,6 +291,32 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **Frictions of busy apps are complete**: a batch of long recordings lost the clicks and errors of its last sessions, and that result was kept. Every recording is read again once, so the first reading after the upgrade is slower. Rage clicks, errors and U-turns can go up; several clicks on one dead element are now one.
+- **The report of a new release is no longer cut by older, busier ones**: its routes, outgoing hosts, new errors and features are read for the releases compared only.
+- **One event with an impossible number no longer fails a whole report** (routes, dependencies, release comparison, forms, audience, session digests).
+- **Error groups show their own roles, releases, places and sessions**: a very frequent error could empty those of the others.
+- **A flow that starts at a feature counts only the successes that follow it.**
+- **The *left a task unfinished* cohort no longer holds people who finished** (D-279).
+- **A feature whose pages could not be read says so**, instead of 0 errors and a target met.
+- **Deploys**: a Flux chart test, chart pull or removal is not one, and a deploy whose name matches no release is tied by its commit. For those projects, deploy frequency goes down and the change failure rate goes up.
+- **The false discovery cutoff of `insights` counts every comparison made**: above 2,000 comparisons it was too generous.
+- **Feedback over 10,000 in a period is said to be partial**, and free-text survey answers read as they were written, without `\"` and `\n`.
+- **An expired certificate is reported at once**, and its warning no longer ends with "is back".
+- **An app that fails on its health route stays down**: the daily search no longer switches to the home page.
+- **A goal takes one guardrail per KPI**: two limits on the same KPI hid the breach.
+- **The status page shows an outage however many other alerts fire**, and an announcement posted as resolved is over.
+- **An alert rule sent with `state: null` is refused** instead of becoming a draft.
+- **A maintenance window is marked announced only when a channel took the message**, or will.
+- **Approval requests say what they do now**: turning a page off is no longer shown as keeping it off, and the card names the address a link publishes. A storage error no longer deletes a request.
+- **A ticket ships in the right release** (D-278): the first one after its issue was closed, to the minute, among all those of 90 days. A reopened issue waits again, and one closed as not planned or duplicate ships nothing.
+- **Win-back flags**: a failed read is said, no longer shown as 0 active users, and lists of thousands of people are counted.
+- **Findings on production releases are written back to GitHub** however often another environment deploys.
+- **Ids with a slash**: a person, session or feature whose id holds a `/` opens its own page, export and deletion.
+- **Filters**: a role, release or environment the board does not list stays selected when another filter changes. Feature flow keeps its view.
+- **The board says when its revenue or its active accounts could not be read** (D-281), instead of leaving the tile out.
+- **No form that the server refuses**: viewers read Flags and Surveys without their forms.
+- **Ask and Tickets show what is stored**: the person-level box is ticked when it is allowed, and the GitHub token shows as stored before a repository is set.
+- **Acquisition**: the top channel is the one that brought the most users.
 - **Alert rules on failed requests**: the team's own network problems are no longer taken off the customers' count, so a rule fires when it should.
 - **Revenue goals**: a currency that brought nothing (a trial, an old cancelled subscription, a free order) no longer refuses the goal as "several currencies".
 - **Goals on `success:<feature>`**: the weekly trend counts users only, as the value does. On an app with anonymous visitors, the trend, the suggested target and the projection move.
@@ -401,6 +431,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - Footer links are underlined, so the *Security update available* notice (red) stays distinguishable from the footer text in the dark theme (WCAG 2.2 AA, axe `link-in-text-block`) (#957).
 
 ### Security
+- **An alert channel moved to another server asks for its key and headers again**, and the secrets in its address are masked everywhere, approval requests included.
+- **Someone limited to some projects sees those projects only** in the instance alert channels, and `setup.status` gives the administrator's email and the names of tokens to instance admins only.
+- **Text sent by an app cannot add lines, links or instructions** to a drafted ticket or the weekly digest.
+- **A share link names no page of the app** (D-281): a shared board or digest keeps its channels and counts, without entry pages or the page of a friction.
 - **An erasure reaches every copy that OpenLens reads**: the days on S3, the linked anonymous ids, or nothing is erased and the page says so. An import refuses lines about an erased person.
 - **Deleting a project also deletes its S3 days and its icon** (D-270).
 - **Accounts** (D-273): a new account gets an id never used before, a password reset ends the sign-in links made earlier, and creating a member's link is written to the audit log.
