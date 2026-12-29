@@ -38,6 +38,7 @@ mod digest_map_change;
 mod event_pages;
 mod evidence;
 mod explore;
+mod goals_hourly;
 mod instance_status_page;
 mod jobs;
 mod journeys;

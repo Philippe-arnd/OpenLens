@@ -53,6 +53,40 @@ pub(crate) struct Completion {
     pub rolled: Vec<NaiveDate>,
 }
 
+/// Whether an event is a completed task, in SQL: a success event of the map
+/// ([`success_features`]), or any feature use when it declares none.
+pub(crate) fn task_of(success: Option<&(String, String)>) -> &str {
+    success.map_or("feature IS NOT NULL", |(_, event)| event.as_str())
+}
+
+impl<'a> SessionRows<'a> {
+    /// The rows of a board at `now`, from `src`: `success` is what
+    /// [`success_features`] says of its map, `rolled` the closed days read
+    /// from `session_day`, then those read from `session_feature_day`.
+    ///
+    /// Task completion (D-165) reads the features with a success event;
+    /// without them, the value is the share of sessions with a task.
+    pub(crate) fn of(
+        src: &'a str,
+        role: String,
+        success: Option<&'a (String, String)>,
+        (rolled, rolled_features): (Vec<NaiveDate>, Vec<NaiveDate>),
+        now: DateTime<Utc>,
+    ) -> Self {
+        Self {
+            src,
+            role,
+            task: task_of(success),
+            rolled,
+            now,
+            completion: success.map(|(features, _)| Completion {
+                features: features.clone(),
+                rolled: rolled_features,
+            }),
+        }
+    }
+}
+
 impl SessionRows<'_> {
     /// Per session, release and feature with a success event over `span`:
     /// `session_id`, `release`, `feature`, `ok` (its success events that

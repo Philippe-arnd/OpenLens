@@ -1,5 +1,6 @@
 //! Goals: what is refused, stored and archived.
 
+use super::hourly::{close_periods, guard_checks, last_pass, nothing_to_follow};
 use super::*;
 
 fn evaluated(choices: Vec<GoalChoice>, unavailable: Vec<(String, String, String)>) -> Evaluated {
@@ -204,8 +205,7 @@ fn unreadable_goals_are_refused_and_kept() {
     );
 }
 
-/// The hourly pass computes the whole board: without a goal, one pass a day
-/// is enough for the target that the home page suggests.
+/// Without a goal, one pass a day is enough for the target that the home page suggests.
 #[test]
 fn a_project_without_goals_is_measured_once_a_day() {
     let meta = Meta::in_memory().unwrap();
@@ -225,7 +225,7 @@ fn a_project_without_goals_is_measured_once_a_day() {
     close_periods(&meta, &p, &evaluated(vec![choice], Vec::new()));
     assert!(idle());
 
-    let mut last = hourly::last_pass(&meta, &p).unwrap();
+    let mut last = last_pass(&meta, &p).unwrap();
     last["day"] = json!("2020-01-01");
     meta.set_project_setting(&p, "goals_snapshot", &last.to_string())
         .unwrap();

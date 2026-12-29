@@ -31,6 +31,7 @@ pub mod audience;
 mod board;
 /// The board's server side: key actions and the 5xx share (#623).
 pub mod board_backend;
+mod board_blocks;
 pub mod board_cost;
 pub mod board_curves;
 mod board_detail;

@@ -196,8 +196,9 @@ async fn a_heavy_board_is_served_while_it_rests() {
     assert_eq!(state.boards.computed(), 2);
 }
 
-/// D-264: the goals read every hour ask for a board, and nobody looks
-/// at it: it is not computed ahead of new data for that.
+/// D-264: nobody looks at a board that a job asks for: it is not computed
+/// ahead of new data for that. D-311: the hourly pass over the goals asks
+/// for none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_board_that_a_job_asks_for_is_not_watched() {
     let dir = tempfile::tempdir().unwrap();
@@ -213,10 +214,12 @@ async fn a_board_that_a_job_asks_for_is_not_watched() {
         viewed.contains_key(&p.id)
     };
     crate::goals::hourly(&jobs, &p).await;
+    assert_eq!(state.boards.computed(), 0, "it reads its few numbers");
+    openlens_engine::commands::goals::evaluate(&jobs, &p, "UTC")
+        .await
+        .unwrap();
     assert!(state.boards.computed() > 0, "it asked for a board");
     assert!(!watched(), "a job is not a reader");
-    // The hourly job reads once a day when there is no goal: ask as the
-    // page does.
     openlens_engine::commands::goals::evaluate(&state, &p, "UTC")
         .await
         .unwrap();

@@ -12,12 +12,10 @@ use crate::Filters;
 use crate::goals::{self, Goal, Move, Objective, Status};
 
 mod hourly;
+mod now;
 mod store;
 pub(crate) use self::hourly::guard_rules;
-pub use self::hourly::{
-    GuardCheck, Measured, MeasuredGoal, Snapshot, close_periods, guard_checks, measured,
-    nothing_to_follow, snapshot,
-};
+pub use self::hourly::{GuardCheck, Measured, MeasuredGoal, Snapshot, hourly, measured, snapshot};
 pub(crate) use self::store::stored;
 use self::store::{GOALS, OBJECTIVES, edit, read};
 
@@ -198,26 +196,6 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
     let rows: Vec<GoalRow> = stored
         .into_iter()
         .map(|g| {
-            let (current, series) = goals::kpi_values_with(&b, &w, &g.kpi);
-            let (st, projected) = goals::status(&g, current, &series, today);
-            let (label, _, share) = goals::kpi_info(&g.kpi);
-            let days_left = chrono::NaiveDate::parse_from_str(&g.deadline, "%Y-%m-%d")
-                .map_or(0, |d| (d - today).num_days());
-            let guards = g
-                .guardrails
-                .iter()
-                .map(|gr| {
-                    let (cur, _) = goals::kpi_values_with(&b, &w, &gr.kpi);
-                    let (label, _, share) = goals::kpi_info(&gr.kpi);
-                    GuardRow {
-                        label,
-                        share,
-                        current: cur,
-                        limit: gr.limit,
-                        breached: cur.is_some_and(|c| gr.breached(c)),
-                    }
-                })
-                .collect();
             let moves = goals::movers(&b, &g);
             let during: Vec<Change> = marks
                 .iter()
@@ -225,26 +203,15 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
                 .take(5)
                 .cloned()
                 .collect();
+            let app_outcomes = map
+                .as_ref()
+                .map(|(m, _)| crate::outcomes::of_kpi(m, &g.kpi))
+                .unwrap_or_default();
             GoalRow {
-                status: st.label().to_owned(),
-                state: st,
-                good: st == Status::Reached,
-                bad: st == Status::Missed,
-                gap: current.map(|c| g.target - c),
-                label,
-                share,
-                current,
-                projected,
-                series,
-                days_left,
-                guards,
                 moves,
                 marks: during,
-                app_outcomes: map
-                    .as_ref()
-                    .map(|(m, _)| crate::outcomes::of_kpi(m, &g.kpi))
-                    .unwrap_or_default(),
-                goal: g,
+                app_outcomes,
+                ..goal_row(g, today, &|kpi| goals::kpi_values_with(&b, &w, kpi))
             }
         })
         .collect();
@@ -281,20 +248,88 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
         .into_iter()
         .filter_map(|k| {
             let (current, series) = goals::kpi_values_with(&b, &w, &k);
-            let current = current?;
-            let (label, up, share) = goals::kpi_info(&k);
-            let (_, target) = goals::suggest(current, &series, up, share);
-            Some(GoalChoice {
-                kpi: k,
-                label,
-                up,
-                share,
-                current,
-                suggested: target,
-            })
+            Some(choice(k, current?, &series))
         })
         .collect();
-    let objectives = planned
+    let objectives = objective_rows(planned, &rows);
+    Ok(Evaluated {
+        rows,
+        choices,
+        objectives,
+        unavailable,
+        unread,
+        release_days: b
+            .detail
+            .releases
+            .iter()
+            .map(|r| r.first_seen.clone())
+            .collect(),
+    })
+}
+
+/// The value now of a KPI and its series, oldest first.
+type Values = (Option<f64>, Vec<(String, f64)>);
+
+/// `g` and its guardrails with what `values` says of their KPIs: where it
+/// stands, without what happened in the period.
+fn goal_row(g: Goal, today: chrono::NaiveDate, values: &dyn Fn(&str) -> Values) -> GoalRow {
+    let (current, series) = values(&g.kpi);
+    let (st, projected) = goals::status(&g, current, &series, today);
+    let (label, _, share) = goals::kpi_info(&g.kpi);
+    let days_left = chrono::NaiveDate::parse_from_str(&g.deadline, "%Y-%m-%d")
+        .map_or(0, |d| (d - today).num_days());
+    let guards = g
+        .guardrails
+        .iter()
+        .map(|gr| {
+            let (cur, _) = values(&gr.kpi);
+            let (label, _, share) = goals::kpi_info(&gr.kpi);
+            GuardRow {
+                label,
+                share,
+                current: cur,
+                limit: gr.limit,
+                breached: cur.is_some_and(|c| gr.breached(c)),
+            }
+        })
+        .collect();
+    GoalRow {
+        status: st.label().to_owned(),
+        state: st,
+        good: st == Status::Reached,
+        bad: st == Status::Missed,
+        gap: current.map(|c| g.target - c),
+        label,
+        share,
+        current,
+        projected,
+        series,
+        days_left,
+        guards,
+        moves: Vec::new(),
+        marks: Vec::new(),
+        app_outcomes: Vec::new(),
+        goal: g,
+    }
+}
+
+/// A target to suggest on `kpi`, from its value now and its series.
+fn choice(kpi: String, current: f64, series: &[(String, f64)]) -> GoalChoice {
+    let (label, up, share) = goals::kpi_info(&kpi);
+    let (_, suggested) = goals::suggest(current, series, up, share);
+    GoalChoice {
+        kpi,
+        label,
+        up,
+        share,
+        current,
+        suggested,
+    }
+}
+
+/// The objectives with their key results, among the goals `rows`.
+fn objective_rows(planned: Vec<Objective>, rows: &[GoalRow]) -> Vec<ObjectiveRow> {
+    planned
         .into_iter()
         .map(|o| {
             let krs: Vec<&GoalRow> = rows
@@ -321,20 +356,7 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
                 objective: o,
             }
         })
-        .collect();
-    Ok(Evaluated {
-        rows,
-        choices,
-        objectives,
-        unavailable,
-        unread,
-        release_days: b
-            .detail
-            .releases
-            .iter()
-            .map(|r| r.first_seen.clone())
-            .collect(),
-    })
+        .collect()
 }
 
 /// What a new goal is made of.

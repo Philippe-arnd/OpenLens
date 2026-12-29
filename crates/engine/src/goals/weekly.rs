@@ -7,9 +7,37 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
 use super::{RevenueWeeks, Weekly, fold_adoption, fold_revenue, fold_users, monday, users};
+use crate::board_blocks::only;
 use crate::keylist::among;
 use crate::whole::{self, ASK};
 use crate::{Filters, Result, float, int, source, text};
+
+/// A part of [`Weekly`], read on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum WeeklyPart {
+    /// The daily and monthly users, and the stickiness.
+    Users,
+    /// The Web Vitals.
+    Vitals,
+    /// The success of the features.
+    Success,
+    /// The revenue of the success events.
+    Revenue,
+    /// The adoption of the features, now too. It counts the weeks' users.
+    Adoption,
+    /// The *Not great* answers.
+    NotGreat,
+}
+
+/// Every part.
+const EVERY: [WeeklyPart; 6] = [
+    WeeklyPart::Users,
+    WeeklyPart::Vitals,
+    WeeklyPart::Success,
+    WeeklyPart::Revenue,
+    WeeklyPart::Adoption,
+    WeeklyPart::NotGreat,
+];
 
 /// Measure [`Weekly`] over the last 16 weeks, every count of people made
 /// in SQL (#1184).
@@ -19,6 +47,18 @@ pub async fn weekly(
     map: Option<&FeatureMap>,
     f: &Filters,
 ) -> Result<Weekly> {
+    weekly_of(q, project, map, f, &EVERY).await
+}
+
+/// These `parts` of [`weekly`]; the others are left empty (D-311).
+pub(crate) async fn weekly_of(
+    q: &QueryEngine,
+    project: &str,
+    map: Option<&FeatureMap>,
+    f: &Filters,
+    parts: &[WeeklyPart],
+) -> Result<Weekly> {
+    let wants = |part: WeeklyPart| parts.contains(&part);
     let q = &q.with_params(&f.params()?);
     let src = source(map);
     let w = f.clause(112)?;
@@ -45,7 +85,7 @@ pub async fn weekly(
         })
         .unwrap_or_default();
     let succeeds = among("event", successes.iter().map(String::as_str))?;
-    let success = (!successes.is_empty()).then(|| {
+    let success = (wants(WeeklyPart::Success) && !successes.is_empty()).then(|| {
         format!(
             "SELECT wk, feature, count(*) AS users, sum(s) AS ok FROM \
              (SELECT {wk} AS wk, feature, distinct_id, \
@@ -60,7 +100,7 @@ pub async fn weekly(
     );
     // Revenue per day and currency (#714), 16 weeks plus the 30 days the
     // oldest week looks back over; a few hundred rows.
-    let revenue = (!successes.is_empty())
+    let revenue = (wants(WeeklyPart::Revenue) && !successes.is_empty())
         .then(|| -> Result<String> {
             Ok(format!(
                 "SELECT {day} AS d, {cur} AS cur, sum({amount}) AS amt FROM {src} \
@@ -73,7 +113,7 @@ pub async fn weekly(
         .transpose()?;
     // Feature adoption (#714): users per week and feature, and per
     // feature over 30 days, aggregated in SQL.
-    let (adopt_weeks, adopt_30, month) = if features.is_empty() {
+    let (adopt_weeks, adopt_30, month) = if features.is_empty() || !wants(WeeklyPart::Adoption) {
         (None, None, None)
     } else {
         (
@@ -104,15 +144,18 @@ pub async fn weekly(
         }
     };
     let (u, v, rev, aw, a30, month, ng) = futures::join!(
-        q.sql(project, &users),
-        q.sql(project, &vitals),
+        opt((wants(WeeklyPart::Users) || wants(WeeklyPart::Adoption)).then_some(users)),
+        opt(wants(WeeklyPart::Vitals).then_some(vitals)),
         opt(revenue),
         opt(adopt_weeks),
         opt(adopt_30),
         opt(month),
-        crate::not_great::weeks(q, project, map, f),
+        only(
+            wants(WeeklyPart::NotGreat),
+            crate::not_great::weeks(q, project, map, f)
+        ),
     );
-    let per_week = users::week_users(&u?.rows);
+    let per_week = users::week_users(&u?.map(|r| r.rows).unwrap_or_default());
     let mut out = fold_users(&per_week, today);
     out.not_great = ng?;
     if let Some(rows) = rev? {
@@ -161,7 +204,7 @@ pub async fn weekly(
     }
     // Vitals: daily p75s, averaged per week (an approximation of the weekly p75).
     let mut vit: BTreeMap<(String, NaiveDate), (f64, usize)> = BTreeMap::new();
-    for r in &v?.rows {
+    for r in &v?.map(|r| r.rows).unwrap_or_default() {
         if let (Some(n), Some(d)) = (text(r, "name"), text(r, "d"))
             && let Ok(day) = NaiveDate::parse_from_str(d.get(..10).unwrap_or(&d), "%Y-%m-%d")
         {

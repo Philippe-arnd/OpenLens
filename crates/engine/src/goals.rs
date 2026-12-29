@@ -21,6 +21,7 @@ mod users;
 mod weekly;
 pub use users::{AdoptionSeries, WeekUsers, fold_adoption, fold_users};
 pub use weekly::weekly;
+pub(crate) use weekly::{WeeklyPart, weekly_of};
 
 /// KPIs a goal can target: (key, label, higher is better, is a share).
 /// Besides these, `success:<feature>`, `feature_adoption:<feature>` and

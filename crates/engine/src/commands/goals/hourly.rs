@@ -1,13 +1,72 @@
 //! The hourly pass over the goals and objectives (#272), and the last
 //! values it leaves for the board and the digest.
 
-use openlens_meta::Meta;
+use std::collections::BTreeSet;
+
+use openlens_meta::{Meta, Project};
 use serde_json::json;
 
 use super::store::{self, OBJECTIVES, edit, read, stored};
-use super::{Error, Evaluated};
+use super::{Error, Evaluated, Host, choice, goal_row, now, objective_rows};
 use crate::commands::in_flight;
 use crate::goals::{self, Objective};
+
+/// The hourly pass (#272) over the goals of `p`: the objectives past their
+/// period are archived with the final values, a snapshot is kept for the
+/// board and the digest, and the guardrails are returned, for their
+/// incidents to open or close.
+///
+/// It reads the KPIs of the goals and nothing else (D-311). Without a goal
+/// nor an objective, once a day is enough, for the target that the home page
+/// suggests.
+///
+/// # Errors
+/// [`Error::Unavailable`] when a number it needs cannot be read,
+/// [`Error::Storage`] when the goals cannot be: nothing is judged then.
+pub async fn hourly<H: Host>(host: &H, p: &Project) -> Result<Vec<GuardCheck>, Error> {
+    if nothing_to_follow(host.meta(), &p.id) {
+        return Ok(Vec::new());
+    }
+    let ev = Box::pin(followed(host, p)).await?;
+    close_periods(host.meta(), &p.id, &ev);
+    Ok(guard_checks(&ev))
+}
+
+/// The goals and objectives of `p` with their values now, as `evaluate`
+/// gives them, without what the pass has no use for: the series, the
+/// projections, what moved a goal, and the targets to suggest beside goals.
+pub(super) async fn followed<H: Host>(host: &H, p: &Project) -> Result<Evaluated, Error> {
+    let goals = stored(host.meta(), &p.id)?;
+    let planned: Vec<Objective> = read(host.meta(), &p.id, OBJECTIVES)?;
+    let kpis: BTreeSet<String> = goals
+        .iter()
+        .flat_map(|g| {
+            let guards = g.guardrails.iter().map(|gr| gr.kpi.clone());
+            guards.chain([g.kpi.clone()])
+        })
+        .collect();
+    let suggest = goals.is_empty();
+    let map = host.feature_map(&p.id).await;
+    let m = map.as_ref().map(|(m, v)| (m, *v));
+    let read = now::read(host, &p.id, m, kpis, suggest).await?;
+    let today = chrono::Utc::now().date_naive();
+    let rows: Vec<_> = goals
+        .into_iter()
+        .map(|g| goal_row(g, today, &|kpi| (read.value(kpi), Vec::new())))
+        .collect();
+    let suggested = read.value(now::SUGGESTED).filter(|_| suggest);
+    Ok(Evaluated {
+        objectives: objective_rows(planned, &rows),
+        rows,
+        choices: suggested
+            .map(|v| choice(now::SUGGESTED.to_owned(), v, &read.error_rates()))
+            .into_iter()
+            .collect(),
+        unavailable: Vec::new(),
+        unread: read.unread,
+        release_days: Vec::new(),
+    })
+}
 
 /// A guardrail as the hourly pass checks it (#272).
 pub struct GuardCheck {
@@ -39,7 +98,7 @@ pub(crate) fn guard_rules(meta: &Meta, project: &str) -> Result<Vec<String>, Err
 /// breached and close when it recovers. One check per incident: a goal
 /// stored with two limits on a KPI breaches it past either.
 #[must_use]
-pub fn guard_checks(ev: &Evaluated) -> Vec<GuardCheck> {
+pub(super) fn guard_checks(ev: &Evaluated) -> Vec<GuardCheck> {
     let mut out: Vec<GuardCheck> = Vec::new();
     for r in &ev.rows {
         for (gr, row) in r.goal.guardrails.iter().zip(&r.guards) {
@@ -97,7 +156,7 @@ fn archived(o: &Objective, ev: &Evaluated, today: &str) -> goals::Archived {
 /// archived with the final values, and a snapshot feeds the board banner
 /// and the digest. Nothing is done without the weekly values: an archived
 /// objective is final, and would be kept as missed.
-pub fn close_periods(meta: &Meta, project: &str, ev: &Evaluated) {
+pub(super) fn close_periods(meta: &Meta, project: &str, ev: &Evaluated) {
     if ev.unread.is_some() {
         return;
     }
@@ -178,7 +237,7 @@ pub(super) fn last_pass(meta: &Meta, project: &str) -> Result<serde_json::Value,
 /// objective to follow, none in the last snapshot either, and a target
 /// already suggested today.
 #[must_use]
-pub fn nothing_to_follow(meta: &Meta, project: &str) -> bool {
+pub(super) fn nothing_to_follow(meta: &Meta, project: &str) -> bool {
     let (Ok(goals), Ok(planned), Ok(last)) = (
         stored(meta, project),
         read::<Objective>(meta, project, OBJECTIVES),
