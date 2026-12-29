@@ -221,4 +221,23 @@ At this size the 90-day window was 16 times the snapshot cap of the time (4 M ro
 
 **Every night** (#314): `perf.yml` runs the perf build on demo data, one minute of ingestion and one minute with `--with-board`, and keeps the JSON as an artifact. `scripts/perf/compare.py` checks it two ways. **Targets** are fixed: at least 20,000 events/s, capture p99 under 50 ms while boards are read, no failed request. A failed request fails the run at once; a timing target fails it only when the previous run on `main` missed it too, since one noisy night on a shared runner is not a regression (#896). **Trend** is the change against the average of the last 7 runs on `main`, failed or not, so the average follows the code instead of freezing on the last green nights (#578); a metric more than 20 % worse comments on one issue without failing. The same night runs the `scale` job at 4 M events (realistic profile, 1 GiB cap); its summary leads with the board's real compute time (the page's cold time is a cache hit since D-072) and the peak memory. `scripts/perf/scale_targets.py` compares that run with the footprint targets above and warns on a miss, without failing yet (#748).
 
+**Every week** (#1194): `perf.yml` looks for the largest app one small server holds (#1193): not how many events a second it takes in, but how large an app it serves all day, boards included. Each size (17, 34 and 68 M events over 90 days, `persona` profile) has its own job, with the server alone in a cgroup of **1 vCPU and 1 GB** (`cpu.max` and `memory.max`, as a container limit). `scripts/perf/small_server.py` takes it through a server's day:
+
+1. its start-up work;
+2. the pages people open, once each: the default board, Retention, Releases, a board filtered on a role, then the default board of a reader in Europe/Paris;
+3. 15 minutes of traffic at 9 events/s, the rate of 750,000 events a day, with that last board open and loaded again every 5 s.
+
+A server that dies is started again for the next step, as a container is, and the summary says when it died.
+
+The summary starts with one line, the largest size held: it meets every target of #1193, and so does every smaller size. Then come each size beside its targets, and the bytes on disk per event and per column (`cargo xtask disk-use DATA_DIR`, which reads the Parquet footers and counts apart the copy an upgrade keeps). It warns and never fails on a missed target. Read it over several weeks, never on one run: the runners are shared.
+
+| Number | How it is measured |
+| --- | --- |
+| Events lost | Events sent during the traffic that a query does not find within two minutes |
+| Peak memory | The most resident memory of the server, from its start to the end |
+| Age of the live numbers | Each time the open board is shown, the time since the last flush its numbers include, from the server's log |
+| Processor | The cgroup's `cpu.stat` over the traffic; 100 % is the whole vCPU |
+
+By hand, on any branch: `gh workflow run perf.yml --ref BRANCH -f small_server=68000000` (one size, or several separated by commas), which runs nothing of the nightly. `-f steady_minutes=2` is only for checking the test itself.
+
 **Ingestion while the dashboard is read** (#344): add `--with-board PROJECT` to compute that project's board in a loop on two more connections. Give it a session in `OPENLENS_BENCH_COOKIE` (for example `ol_session=…`, from the `set-cookie` of `curl -i -XPOST $URL/login -d token=$TOKEN`). The JSON gains a `board` entry (pages computed, p50 and max), and the bench warns when the capture p99 goes above 50 ms. Delete the data dir and the `perf` build afterwards: see the disk rule in `docs/development.md`.
