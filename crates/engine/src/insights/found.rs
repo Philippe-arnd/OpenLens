@@ -19,6 +19,8 @@
 //! | `friction` (recorded sessions) | `friction` |
 //! | `unhappy` | `unhappy` |
 
+use std::collections::{BTreeMap, HashMap};
+
 use serde_json::{Map, Value};
 
 use super::{FlagCohort, Funnel};
@@ -87,11 +89,15 @@ pub fn kind_of<'a>(kind: &'a str, subject: &str) -> &'a str {
 
 type Row = Map<String, Value>;
 
-/// The features of `rows`, once each.
-fn features(rows: &[Row]) -> Vec<String> {
-    let mut out: Vec<String> = rows.iter().filter_map(|r| text(r, "feature")).collect();
-    out.sort();
-    out.dedup();
+/// The rows of each feature. A large map has thousands of rows here: they
+/// are read once, not once per feature.
+fn by_feature(rows: &[Row]) -> BTreeMap<String, Vec<&Row>> {
+    let mut out: BTreeMap<String, Vec<&Row>> = BTreeMap::new();
+    for r in rows {
+        if let Some(f) = text(r, "feature") {
+            out.entry(f).or_default().push(r);
+        }
+    }
     out
 }
 
@@ -101,13 +107,11 @@ fn features(rows: &[Row]) -> Vec<String> {
 /// per feature and number of uses.
 pub(super) fn retention(early: &[Row], all: i64, kept: i64) -> Vec<Candidate> {
     let mut out = Vec::new();
-    for f in features(early) {
+    for (f, rows) in by_feature(early) {
         for k in TIMES {
-            let (with, kept_with) = early
+            let (with, kept_with) = rows
                 .iter()
-                .filter(|r| {
-                    text(r, "feature").as_deref() == Some(f.as_str()) && int(r, "bucket") >= k
-                })
+                .filter(|r| int(r, "bucket") >= k)
                 .fold((0, 0), |(u, s), r| {
                     (u + int(r, "users"), s + int(r, "kept"))
                 });
@@ -159,16 +163,12 @@ pub(super) fn last_place(churned: &[Row], left: i64, reach: &[Row]) -> Vec<Candi
 pub(super) fn role_use(roles: &[Row], totals: &[(String, i64)]) -> Vec<Candidate> {
     let all: i64 = totals.iter().map(|(_, n)| n).sum();
     let mut out = Vec::new();
-    for f in features(roles) {
-        let used = |role: &str| {
-            roles
-                .iter()
-                .find(|r| {
-                    text(r, "role").as_deref() == Some(role)
-                        && text(r, "feature").as_deref() == Some(f.as_str())
-                })
-                .map_or(0, |r| int(r, "users"))
-        };
+    for (f, rows) in by_feature(roles) {
+        let users: HashMap<String, i64> = rows
+            .iter()
+            .filter_map(|r| Some((text(r, "role")?, int(r, "users"))))
+            .collect();
+        let used = |role: &str| users.get(role).copied().unwrap_or(0);
         let overall: i64 = totals.iter().map(|(r, _)| used(r)).sum();
         for (role, n) in totals {
             if role.starts_with("unmatched:") {
@@ -434,6 +434,26 @@ mod tests {
             got[0].difference.unwrap() > 0.0 && got[0].size() == 9,
             "{got:?}"
         );
+    }
+
+    /// 500 features used by 50 roles: the rows were read again for each
+    /// feature and role, which took minutes.
+    #[test]
+    fn each_role_of_a_large_map_is_compared_with_its_own_numbers() {
+        let rows: Vec<Row> = (0..500)
+            .flat_map(|f| (0..50).map(move |r| (f, r)))
+            .map(|(f, r)| {
+                row(json!({"role": format!("r{r}"), "feature": format!("f{f}"), "users": r + 1}))
+            })
+            .collect();
+        let totals: Vec<(String, i64)> = (0..50).map(|r| (format!("r{r}"), 100)).collect();
+        let all = role_use(&rows, &totals);
+        assert_eq!(all.len(), 500 * 50);
+        let c = all.iter().find(|c| c.subject == "r9:f123").unwrap();
+        // 10 of the 100 people of the role, and the 1,275 users less them.
+        assert_eq!((c.a.n, c.b.n), (100, 4_900));
+        assert!((c.a.value - 0.1).abs() < 1e-9, "{c:?}");
+        assert!((c.b.value - 1_265.0 / 4_900.0).abs() < 1e-9, "{c:?}");
     }
 
     #[test]

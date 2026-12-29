@@ -171,7 +171,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                             tbody { @for x in &v.ctx.flags {
                                 tr { th scope="row" { a href={ "/p/" (pid) "/flags-edit?key=" (url_enc(&x.flag)) } { code { (x.flag) } } }
                                      td.num { (compact(x.users)) @if all > 0 { br; span.muted.small { (share(x.users, all)) " of its users" } } }
-                                     td.num { @if f.success.is_some() { (share(x.success_users, x.users)) } @else { span.muted { "—" } } } }
+                                     td.num { @if f.success.is_some() { (pct(x.success_rate.unwrap_or(0.0))) } @else { span.muted { "—" } } } }
                             } }
                         }
                         p.muted.small { "From the flags the SDK reports on each event. Compare with the feature's overall success on the Overview tab." }
@@ -199,7 +199,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                                 tr { th scope="row" { @if r.release == "untagged" { span.muted { "untagged" } } @else { a href=(detail_url(pid, &format!("/features/{}?release={}", url_enc(&f.key), url_enc(&r.release)), &Filters { release: None, ..fl.clone() })) { code { (r.release) } } } }
                                      td.mono { (r.first_seen.get(..10).unwrap_or(&r.first_seen)) }
                                      td.num { (compact(r.users)) } td.num { (compact(r.uses)) }
-                                     td.num { @if f.success.is_some() { (share(r.success_users, r.users)) } @else { span.muted { "—" } } }
+                                     td.num { @if f.success.is_some() { (pct(r.success_rate.unwrap_or(0.0))) } @else { span.muted { "—" } } }
                                      td.small { @match r.map_version {
                                          Some(n) => { a href={ "/p/" (v.p.id) "/features?v=" (n) } { "map v" (n) } @if r.before_first_map { span.muted { " (released before the first map)" } } @if r.not_in_map { span.muted { " · not in that map" } } },
                                          None => span.muted { "current map" },
@@ -660,6 +660,8 @@ mod tests {
                 prev_users: 30,
                 active: 42,
                 prev_active: 42,
+                share: Some(34.0 / 42.0),
+                prev_share: Some(30.0 / 42.0),
                 uses: 300,
                 success: None,
             },
@@ -684,6 +686,7 @@ mod tests {
                 role: "member".into(),
                 users: 30,
                 active: 34,
+                share: Some(30.0 / 34.0),
             }],
             targets: openlens_featuremap::Targets {
                 error_free_sessions: Some(0.99),

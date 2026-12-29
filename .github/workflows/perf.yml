@@ -40,6 +40,9 @@ on:
       small_server:
         description: "Run the weekly test instead (#1194), 1 vCPU and 1 GB: event counts, comma-separated, e.g. 68000000 (0: skip)"
         default: "0"
+      anonymous:
+        description: "Persona app (weekly test, or scale_profile persona): percent of its people measured anonymously, 0 to 100"
+        default: "0"
       steady_minutes:
         description: "Minutes of traffic of the weekly test (fewer than 15 only to check the test itself)"
         default: "15"
@@ -259,6 +262,7 @@ jobs:
     env:
       EVENTS: ${{ matrix.events }}
       PROFILE: ${{ github.event_name == 'schedule' && 'realistic' || inputs.scale_profile }}
+      ANONYMOUS: ${{ inputs.anonymous || '0' }}
       GEN: ${{ github.workspace }}/.scale-gen
       BIN: ${{ github.workspace }}/bin
     steps:
@@ -280,7 +284,7 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ env.GEN }}
-          key: scale-data-v1-${{ matrix.events }}-${{ env.PROFILE || 'default' }}-${{ steps.day.outputs.day }}-${{ hashFiles('xtask/src/bench_gen.rs', 'crates/query/src/rollup.rs', 'crates/storage/src/**', 'crates/testkit/src/**', 'Cargo.lock') }}
+          key: scale-data-v1-${{ matrix.events }}-${{ env.PROFILE || 'default' }}-${{ env.ANONYMOUS }}-${{ steps.day.outputs.day }}-${{ hashFiles('xtask/src/bench_gen.rs', 'crates/query/src/rollup.rs', 'crates/storage/src/**', 'crates/testkit/src/**', 'Cargo.lock') }}
       - name: generate
         id: gen
         if: steps.cache.outputs.cache-hit != 'true'
@@ -290,7 +294,8 @@ jobs:
           gen_start=$(date +%s)
           args=(--events "$EVENTS" --map-out "$GEN/map.yaml")
           case "$PROFILE" in
-            realistic|persona) args+=(--profile "$PROFILE") ;;
+            realistic) args+=(--profile realistic) ;;
+            persona) args+=(--profile persona --anonymous "$ANONYMOUS") ;;
           esac
           "$BIN/xtask" bench-gen "$GEN/data" "${args[@]}" > "$GEN/gen.json"
           echo "GEN_SECONDS=$(( $(date +%s) - gen_start ))" >> "$GITHUB_ENV"
@@ -377,6 +382,7 @@ jobs:
         events: ${{ fromJSON(format('[{0}]', inputs.small_server || '17000000,34000000,68000000')) }}
     env:
       EVENTS: ${{ matrix.events }}
+      ANONYMOUS: ${{ inputs.anonymous || '0' }}
       STEADY_MINUTES: ${{ inputs.steady_minutes || '15' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -391,7 +397,7 @@ jobs:
       - name: generate
         run: |
           mkdir -p "$RUNNER_TEMP/small"
-          bin/xtask bench-gen "$RUNNER_TEMP/small/data" --events "$EVENTS" --profile persona --map-out "$RUNNER_TEMP/small/map.yaml" > "$RUNNER_TEMP/small/gen.json"
+          bin/xtask bench-gen "$RUNNER_TEMP/small/data" --events "$EVENTS" --profile persona --anonymous "$ANONYMOUS" --map-out "$RUNNER_TEMP/small/map.yaml" > "$RUNNER_TEMP/small/gen.json"
           cat "$RUNNER_TEMP/small/gen.json"
           df -h "$RUNNER_TEMP"
       - name: measure

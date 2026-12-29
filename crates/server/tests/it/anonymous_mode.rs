@@ -243,3 +243,134 @@ async fn the_first_anonymous_user_changes_who_counts_and_every_answer_says_so() 
     let html = body_text(get(&h, "/p/default/settings/alerts", Some(&owner), false).await).await;
     assert!(!html.contains(note));
 }
+
+/// An impact is asked with a body, its environment too: it says whom the
+/// numbers of that environment stand for, not those of production.
+#[tokio::test]
+async fn an_impact_says_who_is_counted_in_its_own_environment() {
+    let h = harness();
+    openlens_server::identity::backfill(&h.state, "default")
+        .await
+        .unwrap();
+    let mut ana = view("ana");
+    ana["event"] = "$identify".into();
+    let mut seen = view("ana");
+    for e in [&mut ana, &mut seen] {
+        e["session_id"] = "s1".into();
+        e["properties"]["$environment"] = "staging".into();
+    }
+    let batch = serde_json::json!([ana, seen, view("$cookieless_user")]);
+    send(&h, "198.51.100.23", batch).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    for (env, people) in [("staging", 1), ("production", 0)] {
+        let body = serde_json::json!({ "paths": ["src/a.rs"], "environment": env });
+        let req = Request::post("/api/projects/default/impact")
+            .header("authorization", "Bearer adm_test")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let r = router(h.state.clone()).oneshot(req).await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+        assert_eq!(v["environment"], env);
+        assert_eq!(v["population"]["people"], people, "{env}: {v}");
+    }
+}
+
+/// The answers that count nobody over several days, so nothing is said of
+/// whom they count. A new one goes here, or in the `ANSWERS` of
+/// `population.rs`.
+const NOBODY: &[&str] = &[
+    "agent-visitors",
+    "ai-outcomes",
+    "alert-channels",
+    "alert-rule-history",
+    "alerts",
+    "announcements",
+    "approvals",
+    "board/estimate",
+    "delivery",
+    "dependencies",
+    "environments",
+    "feature-map",
+    "feature-map/suggestions",
+    "feature-map/versions",
+    "findings",
+    "flags",
+    "forms",
+    "frictions",
+    "incidents",
+    "jobs",
+    "journeys",
+    "learnings",
+    "live",
+    "maintenance",
+    "mood",
+    "orders",
+    "recurring-revenue",
+    "replays",
+    "runtime",
+    "setup/activity",
+    "status",
+    "status-page",
+    "timeline",
+    "unreadable",
+    "uptime",
+    "uptime/days",
+    "uptime/report",
+    "vitals",
+];
+
+/// Every answer of the API about a project says whom its numbers of people
+/// stand for, or is known to have none.
+#[tokio::test]
+async fn every_answer_with_numbers_of_people_says_whom_they_count() {
+    const MAP: &str = "features:\n  - key: home\n    name: Home\n    entry: { routes: ['/'] }\n";
+    let h = harness();
+    h.state.meta.save_feature_map("default", MAP).unwrap();
+    openlens_server::identity::backfill(&h.state, "default")
+        .await
+        .unwrap();
+    let batch = serde_json::json!([view("$cookieless_user")]);
+    send(&h, "198.51.100.23", batch).await;
+    let said = read(&h, "/api/projects/default/board").await["population"].clone();
+    assert_eq!(said["people"], 0, "{said}");
+
+    let doc = openlens_server::openapi_document();
+    let of_a_project = doc["paths"].as_object().unwrap().iter();
+    let (mut with, mut without) = (Vec::new(), Vec::new());
+    for (path, methods) in of_a_project {
+        let Some(rest) = path.strip_prefix("/projects/{project}/") else {
+            continue;
+        };
+        // An export is lines of events, not an answer.
+        if methods.get("get").is_none() || rest.contains('{') || rest == "export" {
+            continue;
+        }
+        let r = get(&h, &format!("/api/projects/default/{rest}"), None, true).await;
+        let ok = r.status() == StatusCode::OK;
+        let body = body_text(r).await;
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) else {
+            continue;
+        };
+        // Some need more than a project.
+        if !ok {
+            continue;
+        }
+        // The digest comes with its text, and says it beside its numbers.
+        let numbers = if rest == "digest" { &v[rest] } else { &v };
+        if numbers["population"] == said {
+            with.push(rest);
+        } else {
+            without.push(rest);
+        }
+    }
+    without.retain(|rest| !NOBODY.contains(rest));
+    assert!(
+        without.is_empty(),
+        "nothing says whom they count: {without:?}"
+    );
+    let known: Vec<_> = with.iter().filter(|rest| NOBODY.contains(rest)).collect();
+    assert!(known.is_empty(), "they say it, and are listed: {known:?}");
+    assert!(with.len() >= 20, "{with:?}");
+}

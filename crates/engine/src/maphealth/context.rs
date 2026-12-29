@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::{FeatureHealth, Finding, Rung, measure};
 use crate::errors::SERVER_ID;
-use crate::inforce::FeatureRelease;
+use crate::inforce::{FeatureRelease, rate};
 use crate::population::{all_per_day_between, per_day};
 use crate::{Filters, OCCURRENCES, Result, USER, int, source, text};
 
@@ -94,6 +94,9 @@ pub struct FeatureFlag {
     pub users: i64,
     /// Of whom reached the success event.
     pub success_users: i64,
+    /// Their share, 0 to 1, made from the days when people are counted by
+    /// the day; none without a success event.
+    pub success_rate: Option<f64>,
 }
 
 /// [`FeatureContext`] for `key` (its current key or a former one).
@@ -154,17 +157,15 @@ pub async fn feature_context(
          FROM {src} WHERE {w30} AND feature = {k} AND session_id IS NOT NULL \
          GROUP BY session_id ORDER BY at DESC LIMIT 50"
     );
+    let who_succeeded = format!("count(DISTINCT CASE WHEN event = {ok} THEN who END)");
     let flags = format!(
         "WITH y AS (SELECT on_day(distinct_id, timestamp) AS who, event, \
            unnest(string_to_array(flags, ',')) AS flag \
            FROM {src} WHERE {w30} AND {USER} AND feature = {k} AND flags IS NOT NULL) \
-         SELECT flag, {u} AS u, {s} AS s \
+         SELECT flag, {u} AS u, {s} AS s, count(DISTINCT who) AS used, {who_succeeded} AS ok \
          FROM y WHERE flag <> '' GROUP BY flag ORDER BY u DESC LIMIT 10",
         u = per_day("count(DISTINCT who)", crate::Span::days(30)),
-        s = per_day(
-            &format!("count(DISTINCT CASE WHEN event = {ok} THEN who END)"),
-            crate::Span::days(30)
-        ),
+        s = per_day(&who_succeeded, crate::Span::days(30)),
     );
     let (r, p, rel, err, ses, fl) = futures::join!(
         q.sql(project, &roles),
@@ -257,6 +258,7 @@ pub async fn feature_context(
                     flag: text(x, "flag")?,
                     users: int(x, "u"),
                     success_users: int(x, "s"),
+                    success_rate: succ.as_ref().and_then(|_| rate(x)),
                 })
             })
             .collect(),

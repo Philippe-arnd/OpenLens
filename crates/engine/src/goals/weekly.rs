@@ -9,7 +9,7 @@ use openlens_query::QueryEngine;
 use super::{RevenueWeeks, Weekly, fold_adoption, fold_revenue, fold_users, monday, users};
 use crate::board_blocks::only;
 use crate::keylist::among;
-use crate::population::FOLLOWED;
+use crate::population::{COUNTED_DAYS, FOLLOWED};
 use crate::whole::{self, ASK};
 use crate::{Filters, Result, float, int, source, text};
 
@@ -63,7 +63,7 @@ pub(crate) async fn weekly_of(
     let q = &q.with_params(&f.params()?);
     let daily = q.daily(project).await?;
     let src = source(map);
-    let w = f.clause(112)?;
+    let w = f.clause(COUNTED_DAYS)?;
     let day = f.day()?;
     // The days of people: those of UTC with anonymous users (D-322).
     let on = f.on_days_of(daily).day()?;

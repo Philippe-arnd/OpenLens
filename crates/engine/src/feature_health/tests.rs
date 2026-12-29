@@ -11,6 +11,8 @@ fn fine() -> Measures {
             prev_users: 36,
             active: 50,
             prev_active: 50,
+            share: Some(0.8),
+            prev_share: Some(0.72),
             uses: 400,
             success: Some((30, 28)),
         },
@@ -154,6 +156,7 @@ fn errors_a_stopped_event_or_one_person_are_measures_not_a_state() {
     m.use_ = Use {
         users: 1,
         active: 1,
+        share: Some(1.0),
         ..Use::default()
     };
     let h = health(m);

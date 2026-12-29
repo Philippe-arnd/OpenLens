@@ -246,6 +246,10 @@ pub struct Subtraction {
 pub struct Value {
     /// Distinct users in 30 days.
     pub active_users: i64,
+    /// The share of them who used each feature, as on the board: with
+    /// anonymous users, the numbers shown are too rounded to divide
+    /// (D-322). Empty when the board could not be read.
+    pub shares: HashMap<String, f64>,
     /// Accounts per feature in 30 days; empty when the app sends none.
     pub accounts: HashMap<String, i64>,
     /// (feature, currency, total) of the success events' revenue; none
@@ -264,6 +268,7 @@ impl Default for Value {
     fn default() -> Self {
         Self {
             active_users: 0,
+            shares: HashMap::new(),
             accounts: HashMap::new(),
             revenue: Some(Vec::new()),
             compared: None,
@@ -368,8 +373,10 @@ pub fn review(m: &FeatureMap, h: &MapHealth, r: &Releases, v: &Value, env: &str)
                 users,
                 success_users: num(|x| x.success_users),
                 prev_uses: num(|x| x.prev_uses),
-                users_share: (!solo && v.active_users > 0)
-                    .then_some(users as f64 / v.active_users as f64),
+                users_share: (!solo && v.active_users > 0).then(|| {
+                    let share = v.shares.get(&f.key).copied();
+                    share.unwrap_or(users as f64 / v.active_users as f64)
+                }),
                 accounts: if v.accounts.is_empty() {
                     None
                 } else {
@@ -478,7 +485,13 @@ pub async fn read<H: Host>(
         crate::revenue::revenue(q, project, Some(m), &f)
     );
     let mut v = value?;
-    v.compared = board.ok().map(|b| b.detail.compared.list);
+    if let Ok(b) = board {
+        let shares = b.features.iter();
+        v.shares = shares
+            .filter_map(|x| Some((x.key.clone(), x.share?)))
+            .collect();
+        v.compared = Some(b.detail.compared.list);
+    }
     v.findings = crate::analysed::on_features(host.meta(), project, now);
     v.revenue = revenue
         .ok()

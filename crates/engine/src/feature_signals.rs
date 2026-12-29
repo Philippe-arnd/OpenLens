@@ -129,6 +129,8 @@ mod tests {
             completed: 0,
             completed_users: 0,
             user_days: users,
+            share: None,
+            success_rate: None,
             declared,
         }
     }

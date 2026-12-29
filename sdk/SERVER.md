@@ -255,7 +255,7 @@ $ol->subscription(['account' => 'acme', 'plan' => 'pro', 'amount' => 49.9, 'curr
 
 ## People measured anonymously
 
-An app can measure everybody anonymously, and in detail only the people who choose it: that is the [`mode` of the browser SDK](../js/README.md#anonymous-or-detailed) (D-295). **The server SDKs do not know who chose what.** They send the user's id each time you give it to them, whatever the mode in the browser, but for one case below. So your app must hold it back: for a person who did not choose the detailed mode, `user` returns nothing, and `distinct_id` is not given.
+An app can measure everybody anonymously, and in detail only the people who choose it: that is the [`mode` of the browser SDK](js/README.md#anonymous-or-detailed) (D-295). **The server SDKs do not know who chose what.** They send the user's id each time you give it to them, whatever the mode in the browser, but for one case below. So your app must hold it back: for a person who did not choose the detailed mode, `user` returns nothing, and `distinct_id` is not given.
 
 ```js
 // `detailedMeasurement` is the choice that your app keeps with the account.

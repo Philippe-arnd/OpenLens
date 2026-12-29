@@ -17,6 +17,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - In an app with such people, a number of people over several days (weekly and monthly users, reach, the users of a feature, of a release or of an error) is the average of its days. So it falls once, when the first anonymous user arrives.
   - What follows people from one day to another (retention, churn, lifecycle, rhythm, accounts, stickiness, revenue per user) counts the people measured in detail.
   - The pages, the API and the agent tools say so with the same words, in `population`: how many people share detailed usage, and their share of the users of a day.
+  - Shares and rates are made from the days, before the averages are rounded to whole people, and the API gives them: `share` and `success_rate` for each feature of the board, `share` in a feature's health, `success_rate` per flag and per release of a feature.
+  - A ticket says it too, under its evidence: *2 users* there are those of an average day.
+  - It lasts while the last 16 weeks hold somebody signed in and anonymous (D-323). OpenLens looks every hour: an app that stops the mode, or an admin who erases the person of a trial, gets the totals back.
   - Nothing changes for an app without anonymous users.
 - **What OpenLens sees** (#1099, D-241): of the pages the server served, the share a browser reported, overall, per page and per day, with its range and its change. A blocked script no longer reads as a drop.
   - It is `capture_coverage` in `board`, `kpi_report` and `verify`, and a line under the board's tiles. It needs a server SDK; without one it is unknown and says why.
@@ -190,7 +193,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A label on the route stats** (#1239, D-321): `ol.express({ label: (req, res) => "token" })` in the Node SDK splits each route by who calls or by what is called, such as every tool of an MCP server behind one address. *Quality › Routes*, the API and the MCP tool `routes` give the requests, the 5xx share and the p95 of each label. A label is a word of the app, never a person: anything else counts as `(other)`. Without one nothing changes.
 
 ### Changed
-- **People › Retention opens faster on a very large app** (#1193, D-328). Its cohorts, survival curve, rhythm, growth and active days each grouped 90 days of people again. They now share two reads of the daily tables. No new table, no setting.
+- **People › Retention opens faster on a very large app** (#1193, D-328). Its cohorts, survival curve, rhythm, growth and active days each grouped 90 days of people again. They now share two reads of the daily tables. No new table, no setting. In an app that measures people anonymously, their ids, new each day, are left out before people are grouped.
 - **After a change of the feature map, the rhythm, the growth and the active days count all your days** (#1193, D-328). They left out the old days that were counted with an earlier map and whose events are gone, while the cohorts and the survival curve of the same page counted them. The four now count the same people, so these numbers can go up once. The numbers per feature still leave these days out, and the page says how many.
 - **The flags of a browser that keeps no id hold for the day** (#1233, D-296). With `cookieless`, a flag at 10 % was on for all visitors or for nobody. It is now decided by the visitor's daily id, so it is on for a tenth of them and stays the same until midnight UTC. Behind no proxy, everybody still gets one answer.
 - **A session recording keeps no query string in any address it holds** (D-298): those of stylesheets, images and media, and those written in a style, are cut like the page's own. The replay looks the same. An app with an older SDK gets this with the server.
@@ -375,6 +378,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ### Fixed
 - Node SDK: `null` in place of an optional argument is as nothing given. `identify(id, null)` and `aiOutcome` threw into the app, and `captureException(err, null)` lost the error. `checkIn` without a name no longer makes a job called `undefined`.
 - **Node SDK: an `async` function given as `onError`, `user`, `label` or `route` no longer ends the app when it fails,** and what it returns is not taken for a person or a label. The SDK does not wait for these functions: they must answer at once.
+- **The comparisons of a large feature map come in seconds** (*Insights*, `insights`, the whole board): with 500 features and 50 roles, the server read the same rows again for each feature and role, on one core, for longer than all its queries.
 - **An error's addresses are kept without what follows `?` or `#`,** in its message, its stack and its source, whatever SDK sent it. The line and the column stay, so source maps read them as before. The groups of errors do not split: one whose message holds such an address is named without it from now on, so a ticket recorded on it may have to be recorded again.
 - A clicked link keeps its page only, also from a browser SDK older than 0.19.1, and none for `mailto:` and `tel:`. Of an `fbclid` or a `msclkid`, only the channel is kept.
 - **`verify` no longer takes its own test person for a user** (#1236): in an app that never calls `identify`, the second run said that users were identified.
