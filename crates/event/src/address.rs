@@ -7,6 +7,8 @@
 
 use std::borrow::Cow;
 
+use serde_json::{Map, Value};
+
 /// Digits of a line or a column, at most: more is no position.
 const MAX_DIGITS: usize = 7;
 
@@ -43,6 +45,29 @@ pub fn without_queries(text: &str) -> Cow<'_, str> {
     }
     out.push_str(text.get(kept..).unwrap_or_default());
     Cow::Owned(out)
+}
+
+/// Cut the addresses in the texts of an `$error`. Whether one was cut.
+pub(crate) fn cut_in_error(props: &mut Map<String, Value>) -> bool {
+    let mut any = false;
+    for key in ["$message", "$source", "$stack"] {
+        if let Some(Value::String(text)) = props.get_mut(key)
+            && let Cow::Owned(cut) = without_queries(text)
+        {
+            *text = cut;
+            any = true;
+        }
+    }
+    any
+}
+
+/// The `properties` of an `$error` stored before capture cut its addresses,
+/// with them cut (D-335); `None` when there is nothing to cut, or when they
+/// cannot be read.
+#[must_use]
+pub fn cut_in_stored_error(properties: &str) -> Option<String> {
+    let mut props: Map<String, Value> = serde_json::from_str(properties).ok()?;
+    cut_in_error(&mut props).then(|| Value::Object(props).to_string())
 }
 
 /// Where the next address goes on after its `://`, from `from`.

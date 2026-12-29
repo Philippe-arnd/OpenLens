@@ -518,13 +518,7 @@ fn normalize_event(
     // What an error quotes may hold a secret (#1161, D-189), and the
     // address of a page with its query string.
     if name == names::ERROR {
-        for key in ["$message", "$source", "$stack"] {
-            if let Some(Value::String(text)) = props.get_mut(key)
-                && let Cow::Owned(cut) = address::without_queries(text)
-            {
-                *text = cut;
-            }
-        }
+        address::cut_in_error(&mut props);
         secrets::mask_properties(&mut props);
     }
 

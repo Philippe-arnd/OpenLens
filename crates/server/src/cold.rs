@@ -113,11 +113,11 @@ const IN_ORDER_PER_PASS: usize = 20;
 const STAGE: &str = ".s3-fetch";
 
 /// The first line of a marker whose objects are each a current part of the
-/// day, with the page addresses that capture stores now (D-302). Without it
-/// (written before 0.20, or rebuilt from S3) an object can be an older
+/// day, with the page addresses that capture stores now, in its errors too
+/// (D-302, D-335). Without it (written before 0.20.1, or rebuilt from S3) an object can be an older
 /// version of another one, or hold query strings: the day is put in order
 /// before it is trusted ([`put_in_order`]).
-const SETTLED: &str = "settled, addresses cleaned";
+const SETTLED: &str = "settled, addresses and errors cleaned";
 
 struct Marker {
     settled: bool,
@@ -783,7 +783,7 @@ fn bring_back(
 
 /// What a day that came back from S3 must not keep: the events of `ids`,
 /// everyone forgotten in the project, and what capture drops from the address
-/// of a page (D-302). Returns the events erased.
+/// of a page (D-302), in an error too (D-335). Returns the events erased.
 fn tidy(root: &Path, project: &str, day: NaiveDate, ids: &Forgotten) -> Result<usize, String> {
     let n = openlens_storage::erase_day(root, project, day, ids).map_err(|e| e.to_string())?;
     openlens_storage::clean_urls_of(root, project, day).map_err(|e| e.to_string())?;
