@@ -204,6 +204,7 @@ fn a_failed_board_rests_in_proportion_to_its_attempt() {
         ran,
         end: End::Failed(UnreadReason::Memory),
         took: None,
+        own: None,
     };
     let slow = Duration::from_secs(100);
     assert!(failed(slow).rests(at + slow * 3));
@@ -215,7 +216,7 @@ fn a_failed_board_rests_in_proportion_to_its_attempt() {
     let key = |i: usize| (format!("p{i}"), String::new(), 0);
     let many = super::CAPACITY * 5;
     for i in 0..many {
-        c.attempted(key(i), slow, End::Failed(UnreadReason::Memory));
+        c.attempted(key(i), (slow, slow), End::Failed(UnreadReason::Memory));
     }
     assert!(c.inner.attempts.lock().unwrap().len() < many);
     assert!(c.rests(&key(many - 1)), "the newest is kept");
@@ -262,12 +263,27 @@ async fn a_board_rests_for_the_shorter_of_its_last_two_computations() {
     let key = super::key_of(&p.id, &f, None);
     // The time before this one, as short as can be.
     let end = End::Whole;
-    state.boards.attempted(key.clone(), Duration::ZERO, end);
+    let none = (Duration::ZERO, Duration::ZERO);
+    state.boards.attempted(key.clone(), none, end);
     super::board(&state, &p.id, &f, None).await.unwrap();
     let e = state.boards.get(&key).unwrap();
     assert!(e.took > Duration::ZERO, "what it really took is still said");
     assert_eq!(e.cost, Duration::ZERO);
     assert_eq!(state.boards.took(&key), Some(e.took));
+}
+
+/// D-360: a board that counts numbers for the next ones too does not rest
+/// for them: they already rest, for a hundred times what they cost.
+#[test]
+fn a_board_does_not_rest_for_the_numbers_it_counts_for_the_next_ones() {
+    use std::time::Duration;
+    let secs = Duration::from_secs;
+    assert_eq!(super::own_part(secs(18), secs(10), secs(8)), secs(10));
+    assert_eq!(super::own_part(secs(12), secs(12), secs(0)), secs(12));
+    // Two queries at a time ran for longer than the board did.
+    assert_eq!(super::own_part(secs(20), secs(10), secs(30)), secs(5));
+    // No query ran: its time is its own.
+    assert_eq!(super::own_part(secs(2), secs(0), secs(0)), secs(2));
 }
 
 /// D-264: neither the server nor a page has a heavy board computed
@@ -677,7 +693,9 @@ async fn a_board_that_lacks_a_block_is_never_kept_as_a_whole_one() {
     // It has rested, and no new data came: a whole one takes its place.
     assert!(state.boards.rests(&key), "as a board that failed");
     let whole = std::time::Duration::ZERO;
-    state.boards.attempted(key.clone(), whole, End::Whole);
+    state
+        .boards
+        .attempted(key.clone(), (whole, whole), End::Whole);
     set_took(&state, std::time::Duration::ZERO);
     super::prewarm(&state).await;
     assert_eq!(state.boards.computed(), 2);

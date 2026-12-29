@@ -26,6 +26,7 @@ async fn a_long_number_is_counted_once_for_every_window_and_zone() {
     assert_eq!(first.read("users", slowly(1)).await.unwrap(), 1);
     assert_eq!(first.read_window("visitors", slowly(1)).await.unwrap(), 1);
     assert_eq!(first.oldest(), None, "counted with this board");
+    assert!(first.counted() >= 2 * Duration::from_millis(300));
 
     let other = Filters {
         window: Window::Rolling,
@@ -35,7 +36,9 @@ async fn a_long_number_is_counted_once_for_every_window_and_zone() {
     let later = Long::of(&q, "p", &other, Some(1)).await;
     assert_eq!(later.read_window("visitors", slowly(2)).await.unwrap(), 2);
     assert_eq!(later.oldest(), None, "it covers the window of the board");
+    let counted = later.counted();
     assert_eq!(later.read("users", slowly(2)).await.unwrap(), 1, "kept");
+    assert_eq!(later.counted(), counted, "it cost this board nothing");
     assert!(later.oldest().is_some());
 
     let admins = Filters {

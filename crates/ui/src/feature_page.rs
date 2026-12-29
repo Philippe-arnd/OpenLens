@@ -56,7 +56,7 @@ pub fn tab_parts(tab: &str) -> &'static [&'static str] {
     match tab {
         "errors" => &["errors"],
         "replays" => &["sessions"],
-        "flags" => &["map", "flags"],
+        "flags" => &["flags"],
         "releases" => &["releases"],
         "history" => &[],
         _ => &["map", "flags"],
@@ -190,7 +190,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                                      td.num { @if f.success.is_some() { (pct(x.success_rate.unwrap_or(0.0))) } @else { span.muted { "—" } } } }
                             } }
                         }
-                        @if let Some(x) = v.ctx.unread.iter().find(|x| x.part == "map") {
+                        @if let Some(x) = v.ctx.unread.iter().find(|x| x.part == "users") {
                             p.muted.small { "The share of its users who had each flag on could not be read: " (x.reason.words()) "." }
                         }
                         p.muted.small { "From the flags the SDK reports on each event. Compare with the feature's overall success on the Overview tab." }
@@ -556,7 +556,7 @@ mod tests {
             );
             assert!(!html.contains(nothing), "{html}");
         }
-        // Without the health of the map, a flag has no share: said too.
+        // Without the users of the feature, a flag has no share: said too.
         let mut ctx = openlens_engine::FeatureContext {
             flags: vec![openlens_engine::maphealth::FeatureFlag {
                 flag: "beta".into(),
@@ -568,7 +568,7 @@ mod tests {
         let missing = "had each flag on could not be read: it took too long.";
         assert!(!render(&ctx, "flags").contains(missing));
         ctx.unread = vec![openlens_engine::maphealth::UnreadPart {
-            part: "map",
+            part: "users",
             reason: openlens_engine::UnreadReason::TimeLimit,
             error: String::new(),
         }];

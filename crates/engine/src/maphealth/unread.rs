@@ -35,6 +35,7 @@ impl UnreadPart {
             "errors" => "The errors of its sessions",
             "sessions" => "Its latest sessions",
             "flags" => "The flags on while it was used",
+            "users" => "How many people use it",
             other => other,
         };
         format!("{what} could not be read: {}", self.reason.words())

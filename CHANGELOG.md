@@ -42,6 +42,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Availability targets that cannot be read no longer drop an alert** (#1277). The upgrade from the alerts of before the rules (D-204) keeps the draft of the error budget, and the proposed rules hold it too and say that nothing watches the targets now.
 - **Approving a next action no longer says "Can't approve it" when it was approved** (#1277). When the product memory or the expected result cannot be kept, the page says that the decision is saved and what was not kept. Asking for more and dismissing do the same.
 - **A goal is refused when the limit of its guardrail is not a number** (#1277). `1,5` was taken for no limit, so the goal watched the suggested one without a word. An empty limit is still the suggested one.
+### Changed
+- **The *Flags* tab of a feature reads the users of that feature alone** (#1277), no longer the health of the whole map. When they cannot be counted, the flags still show, and the tab says that their share is missing.
+- **A board reads the same days once** (#1277): the people of the month, the known users and the visitors come from one read, and so do the new accounts and those from before. The revenue looks for a payment first, and counts the active people, from the daily tables, only when there is one. No number changes.
+- **The live numbers of a large app are less old** (#1277, D-360): a board no longer rests longer because it also counted the numbers kept for the next ones.
+- **The weekly test of a small server says how long the disk made it wait** (#1277): the time the server waited, the slow writes it logged, and how long the machine takes to sync one small write.
 
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.

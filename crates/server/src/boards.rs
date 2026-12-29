@@ -12,8 +12,9 @@
 //! - after new data, the previous result is still served for [`STALE`] while
 //!   one recomputation runs in the background, so a captured event shows on
 //!   the board within about 20 s (10 s flush + [`STALE`]). A board that
-//!   takes long to compute rests before that ([`rest_of`], D-264, D-316), is
-//!   served meanwhile ([`served_for`]), and says when it was computed once
+//!   takes long to compute rests before that ([`rest_of`], D-264, D-316),
+//!   but not for the numbers it counts for the next boards too
+//!   (`own_part`, D-360). It is served meanwhile ([`served_for`]), and says when it was computed once
 //!   that is over a minute ago ([`LIVE`]);
 //! - after an erasure, nothing computed before it is served
 //!   ([`BoardCache::forget`]);
@@ -67,7 +68,7 @@ pub use cache::BoardCache;
 pub(crate) use cache::RevenueResult;
 #[cfg(test)]
 use cache::{Attempt, CAPACITY, MAX_AGE, STALE, rest_of, served_for};
-use cache::{End, Entry, Key, LIVE, cost_of, fresh, servable};
+use cache::{End, Entry, Key, LIVE, cost_of, fresh, own_part, servable};
 pub(crate) use detail::{Parts, for_job, full, full_if_read};
 
 /// The cache key of a board.
@@ -367,37 +368,42 @@ async fn compute(
     // The app's status too, for its last event: read on every page, it cost
     // a cached board page a query over the day's events, as the feedback
     // did (#791). The page reads the rest of the status again.
-    let (board, revenue, latest, frictions, accounts, status) = tokio::join!(
-        Box::pin(openlens_engine::board_reusing(
-            &state.query,
-            project,
-            f,
-            map,
-            kept.as_deref(),
-            &long,
-        )),
-        long.read(
-            "revenue",
-            openlens_engine::revenue(&state.query, project, map.map(|(m, _)| m), f),
-        ),
-        Box::pin(openlens_engine::commands::releases::latest(
-            state,
-            project,
-            &f.environment,
-            &long
-        )),
-        Box::pin(frictions),
-        Box::pin(async {
-            if !page {
-                return Ok(None);
-            }
-            let tile = openlens_engine::commands::accounts::tile(state, project, &f.environment);
-            long.read("accounts", tile).await
-        }),
-        Box::pin(openlens_engine::commands::alerts::status_now(
-            state, project
-        ))
-    );
+    let blocks = async {
+        tokio::join!(
+            Box::pin(openlens_engine::board_reusing(
+                &state.query,
+                project,
+                f,
+                map,
+                kept.as_deref(),
+                &long,
+            )),
+            long.read(
+                "revenue",
+                openlens_engine::revenue(&state.query, project, map.map(|(m, _)| m), f),
+            ),
+            Box::pin(openlens_engine::commands::releases::latest(
+                state,
+                project,
+                &f.environment,
+                &long
+            )),
+            Box::pin(frictions),
+            Box::pin(async {
+                if !page {
+                    return Ok(None);
+                }
+                let tile =
+                    openlens_engine::commands::accounts::tile(state, project, &f.environment);
+                long.read("accounts", tile).await
+            }),
+            Box::pin(openlens_engine::commands::alerts::status_now(
+                state, project
+            ))
+        )
+    };
+    let (blocks, own) = openlens_query::timed(Box::pin(blocks)).await;
+    let (board, revenue, latest, frictions, accounts, status) = blocks;
     let revenue = revenue.map_err(|err| {
         tracing::warn!(project, %err, "revenue not computed");
         err.to_string()
@@ -424,7 +430,8 @@ async fn compute(
     let mut board = board.inspect_err(|err| {
         tracing::warn!(project, %err, "board not computed; not cached");
         let end = End::Failed(openlens_engine::UnreadReason::of(err));
-        cache.attempted(key.clone(), started.elapsed(), end);
+        let ran = started.elapsed();
+        cache.attempted(key.clone(), (ran, ran), end);
     })?;
     if let openlens_engine::board_verdict::LatestRelease::Unavailable { reason } = &latest {
         tracing::warn!(project, %reason, "latest release not compared");
@@ -448,11 +455,12 @@ async fn compute(
         board.feedback_week = crate::feedback::week(state, project, f).await;
     }
     let took = started.elapsed();
+    let own = own_part(took, own, long.counted());
     let entry = Entry {
         generation,
         at: Instant::now(),
         took,
-        cost: cost_of(cache.took(&key), took),
+        cost: cost_of(cache.own(&key), own),
         board: Arc::new(board),
         revenue: Arc::new(revenue),
         parts: Parts::default(),
@@ -461,7 +469,7 @@ async fn compute(
     for u in &entry.board.unread {
         tracing::warn!(project, block = u.block.key(), err = %u.error, "board block not read");
     }
-    cache.attempted(key.clone(), took, End::with(&entry.board));
+    cache.attempted(key.clone(), (took, own), End::with(&entry.board));
     // How long a board took, computed for a page or ahead (D-072): the
     // `scale` job reads it, since the page may be served from the cache.
     tracing::info!(

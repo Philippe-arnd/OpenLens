@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::keylist::among;
 use crate::population::FOLLOWED;
 use crate::whole::{ASK, cut};
-use crate::{Filters, Result, int, lit, source, text};
+use crate::{Filters, Result, board_people, int, lit, lookups, source, text};
 
 /// Revenue figures in one currency.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -102,6 +102,32 @@ fn shown_sql(settings: Option<&openlens_featuremap::RevenueSettings>, cur: &str)
     ))
 }
 
+/// The people active in the last 30 days. A closed day comes from its
+/// `person_day` rows, rolled up with any map: they keep the role as it was
+/// sent, and the features play no part.
+async fn active_people(
+    q: &QueryEngine,
+    project: &str,
+    m: &FeatureMap,
+    f: &Filters,
+    src: &str,
+) -> Result<i64> {
+    let now = chrono::Utc::now();
+    let people = board_people::People {
+        src,
+        role: lookups(m).0,
+        task: "false",
+        rolled: crate::releases::rolled_days(q, project, now).await?,
+        now,
+    };
+    let sql = format!(
+        "SELECT count(DISTINCT distinct_id) AS n FROM {} WHERE {FOLLOWED}",
+        people.rows(f, 30)?
+    );
+    let rows = q.sql(project, &sql).await?.rows;
+    Ok(rows.first().map_or(0, |r| int(r, "n")))
+}
+
 /// Revenue of a project, or None when no success event carries an amount.
 pub async fn revenue(
     q: &QueryEngine,
@@ -150,8 +176,6 @@ pub async fn revenue(
          (SELECT distinct_id, {shown} AS shown FROM {paid}{only}) s GROUP BY shown",
         shown = shown_sql(settings, "cur")?,
     );
-    let active_sql =
-        format!("SELECT count(DISTINCT distinct_id) AS n FROM {src} WHERE {w} AND {FOLLOWED}");
     // What the people measured in detail paid: the rest has no person.
     let own_sql = (!only.is_empty())
         .then(|| format!("SELECT cur, sum(amt) AS amt FROM {paid}{only} GROUP BY cur LIMIT {ASK}"));
@@ -161,24 +185,24 @@ pub async fn revenue(
             None => Ok(None),
         }
     };
-    let (rows, payers, active, own) = futures::join!(
-        q.sql(project, &sql),
-        q.sql(project, &payers_sql),
-        q.sql(project, &active_sql),
-        own
-    );
-    let rows = rows?;
+    // The people are read once there is a payment: most apps have none.
+    let rows = q.sql(project, &sql).await?;
     let partial = cut(&rows);
     let rows = rows.rows;
     if rows.is_empty() {
         return Ok(None);
     }
+    let (payers, active, own) = futures::join!(
+        q.sql(project, &payers_sql),
+        active_people(q, project, m, f, &src),
+        own
+    );
     let payers: BTreeMap<String, i64> = payers?
         .rows
         .iter()
         .filter_map(|r| Some((text(r, "shown")?, int(r, "n"))))
         .collect();
-    let active = active?.rows.first().map_or(0, |r| int(r, "n")).max(1);
+    let active = active?.max(1);
     let own: Option<BTreeMap<String, f64>> = own?.map(|r| {
         let mut by: BTreeMap<String, f64> = BTreeMap::new();
         for r in &r.rows {

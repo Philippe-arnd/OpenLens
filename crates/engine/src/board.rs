@@ -317,38 +317,43 @@ pub(crate) async fn board_of(
              count(DISTINCT distinct_id) AS wau FROM {p7} WHERE {USER}"
         )
     };
-    let known_sql = format!("SELECT count(DISTINCT distinct_id) AS n FROM {p90} WHERE {FOLLOWED}");
     // Visitors who never logged in; the `$server` pseudo user is none
     // (#593 D).
-    let (mau_sql, anonymous_sql) = if daily.on() {
-        // One read: somebody who came as a visitor and signed in the same
-        // day is a user, not a visitor as well.
-        (
+    let month_sql = if daily.on() {
+        // Somebody who came as a visitor and signed in the same day is a
+        // user, not a visitor as well.
+        vec![
             format!("SELECT count(DISTINCT distinct_id) AS n FROM {p30} WHERE {FOLLOWED}"),
+            format!("SELECT count(DISTINCT distinct_id) AS n FROM {p90} WHERE {FOLLOWED}"),
             format!(
                 "SELECT {} AS users, {} AS n FROM {p30} WHERE {NOT_SERVER}",
                 user_days("day", ""),
                 people_days("day"),
             ),
-        )
+        ]
     } else {
-        (
-            format!("SELECT count(DISTINCT distinct_id) AS n FROM {p30} WHERE {USER}"),
-            format!(
-                "SELECT count(DISTINCT distinct_id) AS n FROM {p30} WHERE NOT ({USER}) AND {NOT_SERVER}"
-            ),
-        )
+        // One read of the 90 days: whoever came in the last 30 has their
+        // last event there.
+        let recent = format!("last_ts >= {}", before(now, Span::days(30).start));
+        vec![format!(
+            "SELECT sum(CASE WHEN {USER} THEN 1 ELSE 0 END) AS known, \
+             sum(CASE WHEN {USER} AND {recent} THEN 1 ELSE 0 END) AS mau, \
+             sum(CASE WHEN NOT ({USER}) AND {NOT_SERVER} AND {recent} THEN 1 ELSE 0 END) AS anonymous \
+             FROM (SELECT distinct_id, max(last_ts) AS last_ts FROM {p90} GROUP BY distinct_id) AS p"
+        )]
     };
     let counted = async {
-        let (people, known, visits) = futures::join!(
-            q.sql(project, &mau_sql),
-            q.sql(project, &known_sql),
-            q.sql(project, &anonymous_sql),
-        );
-        let n = |r: &openlens_query::QueryResult, col| r.rows.first().map_or(0, |r| int(r, col));
-        let (people, known, visits) = (people?, known?, visits?);
-        let (visitors, users) = (n(&visits, "n"), n(&visits, "users"));
-        Ok::<_, EngineError>((n(&people, "n"), n(&known, "n"), visitors, users))
+        let reads = month_sql.iter().map(|sql| q.sql(project, sql));
+        let read = futures::future::try_join_all(reads).await?;
+        let n = |i: usize, col| {
+            let row = read.get(i).and_then(|r| r.rows.first());
+            row.map_or(0, |r| int(r, col))
+        };
+        Ok::<_, EngineError>(if daily.on() {
+            (n(0, "n"), n(1, "n"), n(2, "n"), n(2, "users"))
+        } else {
+            (n(0, "mau"), n(0, "known"), n(0, "anonymous"), 0)
+        })
     };
     let month = async {
         Ok::<_, EngineError>(if daily.on() {
@@ -501,7 +506,11 @@ pub(crate) async fn board_of(
         ),
     };
     // The window's comparison (D-055, D-161): users of the window and of
-    // the same length before it, and the sessions block before it.
+    // the same length before it, and the sessions block before it. The
+    // headline numbers already count the users of the last 7 days.
+    let of_the_week = |w: &board_window::Resolved| {
+        !daily.on() && blocks.has(Block::Users) && w.current == Span::days(7)
+    };
     let compare = match &win {
         Some(w) if !reuse => {
             let users = |s: Span| -> Result<String> {
@@ -524,7 +533,7 @@ pub(crate) async fn board_of(
             return Ok::<_, EngineError>(None);
         };
         let (a, b, c) = futures::join!(
-            q.sql(project, now_users),
+            board_kept::unless_kept(q, project, now_users, win.as_ref().is_some_and(of_the_week)),
             q.sql(project, before_users),
             q.sql(project, before_sessions),
         );
@@ -615,6 +624,7 @@ pub(crate) async fn board_of(
     // Whom the use of the features is a share of, before the average.
     let mut active_days = month.days;
     if let Some(w) = win {
+        let in_headline = of_the_week(&w);
         let estimate = match &costed {
             Some((rolled, first)) => {
                 let sizes = q.day_sizes(project, *first, now.date_naive()).await?;
@@ -629,7 +639,11 @@ pub(crate) async fn board_of(
         window.estimate = estimate;
         if let Some((now_users, before_users, before_sessions)) = compared? {
             let n = |r: Option<&Map<String, Value>>| r.map_or(0, |r| int(r, "n"));
-            active_days = n(now_users.rows.first());
+            active_days = if in_headline {
+                b.users.wau
+            } else {
+                n(now_users.rows.first())
+            };
             let before_days = n(before_users.rows.first());
             let (now, before) = ((w.current, active_days), (w.previous, before_days));
             window.users_change = population::change(daily, now, before);

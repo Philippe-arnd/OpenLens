@@ -100,7 +100,7 @@ fn seed() -> tempfile::TempDir {
                 ("$pageview", "/write", "{}"),
                 ("open_editor", "/write", "{}"),
                 ("fill_section", "/write", "{}"),
-                ("entry_saved", "/write", "{}"),
+                ("entry_saved", "/write", r#"{"revenue":5}"#),
                 ("$pageview", "/search", "{}"),
                 ("search_done", "/search", "{}"),
                 ("$error", "/search", r#"{"$message":"x"}"#),
@@ -208,6 +208,9 @@ async fn a_board_reads_closed_days_from_the_daily_tables() {
         let m = Some((&map, 1));
         let long = Long::of(&q, "p", &f, Some(1)).await;
         let b = board_reusing(&q, "p", &f, m, None, &long).await.unwrap();
+        // The server computes it with the home page.
+        let revenue = openlens_engine::revenue(&q, "p", Some(&map), &f).await;
+        assert!(revenue.unwrap().is_some());
         home.extend(reads.take());
         board_detail(&q, "p", &f, m, &b).await.unwrap();
         parts.extend(reads.take());

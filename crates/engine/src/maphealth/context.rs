@@ -110,7 +110,9 @@ pub struct FeatureFlag {
 
 /// The parts of a [`FeatureContext`] that are read apart, by the names of
 /// [`UnreadPart::part`]. `map` is everything that comes from the health of
-/// the map, and the share of the feature's users who had a flag on.
+/// the map. `flags` alone counts the users of the feature by itself, for the
+/// share of them who had each one on: when that cannot be read, the part that
+/// is missing is `users`.
 pub const PARTS: [&str; 7] = [
     "map", "roles", "pages", "releases", "errors", "sessions", "flags",
 ];
@@ -228,13 +230,22 @@ pub async fn feature_context_of(
             Ok(Vec::new())
         }
     };
-    let (r, p, rel, err, ses, fl) = futures::join!(
+    // The health of the map has them too, among much more.
+    let users = async {
+        if asked("flags") && !asked("map") {
+            days.users_of(q, project, m, f, &key).await.map(Some)
+        } else {
+            Ok(None)
+        }
+    };
+    let (r, p, rel, err, ses, fl, users) = futures::join!(
         rows(q, project, &roles, asked("roles")),
         rows(q, project, &pages, asked("pages")),
         releases,
         rows(q, project, &errors, asked("errors")),
         rows(q, project, &sessions, asked("sessions")),
-        rows(q, project, &flags, asked("flags"))
+        rows(q, project, &flags, asked("flags")),
+        users
     );
     let releases = take(&mut unread, "releases", rel)?;
     let (r, p) = (
@@ -246,9 +257,10 @@ pub async fn feature_context_of(
         take(&mut unread, "sessions", ses)?,
         take(&mut unread, "flags", fl)?,
     );
+    let users = take(&mut unread, "users", users)?;
     let area = def.as_ref().and_then(|d| d.area.clone());
     let own = health.features.iter().find(|x| x.key == key).cloned();
-    let user_days = own.as_ref().map_or(0, |h| h.user_days);
+    let user_days = users.or(own.as_ref().map(|h| h.user_days)).unwrap_or(0);
     Ok(Some(FeatureContext {
         app_outcomes: crate::outcomes::of_feature(m, &key),
         health: own,
