@@ -16,6 +16,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - Erasing a person also takes their id out of the accounts and the rules of the flags, and a flag that was only for them stays for nobody when it is switched on again (D-367).
 - What is deleted from `meta.db` is overwritten, and an erasure empties its log (D-368).
 - In the cookieless mode, a visitor has one id from the first second of a UTC day.
+- The limit of 5 people in Ask counts the people with a daily id as many as on an average day of the group (D-369). A group with few of them a day is left out: ask about a shorter time or a wider group.
 
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.
