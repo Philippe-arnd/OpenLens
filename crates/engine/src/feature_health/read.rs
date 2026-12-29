@@ -208,33 +208,36 @@ pub(crate) async fn completion(
 
 /// The sessions that used it, and those with an error on `pages`, its
 /// routes (or an error naming it), now and before. An error elsewhere in
-/// the session does not count: it is not the feature's.
+/// the session does not count: it is not the feature's. The sessions of a
+/// closed day come from its daily table (`days`), the errors from the
+/// events, which are sorted by name.
 pub(crate) async fn errors(
     q: &QueryEngine,
     project: &str,
-    src: &str,
+    m: &FeatureMap,
+    days: &MapDays,
     f: &Filters,
     key: &str,
     pages: &[String],
 ) -> Result<Errors> {
     let q = q.with_params(&f.params()?);
-    let (w, k, cut) = (f.clause(2 * DAYS)?, crate::lit(key)?, cut());
+    let (w, k, cut) = (days.clause(f)?, crate::lit(key)?, days.cut());
     let on = match list(pages)? {
         Some(l) => format!("(feature = {k} OR {ROUTE_SQL} IN ({l}))"),
         None => format!("feature = {k}"),
     };
-    let split = format!(
-        "max(CASE WHEN timestamp >= {cut} THEN 1 ELSE 0 END) AS cur, \
-         max(CASE WHEN timestamp < {cut} THEN 1 ELSE 0 END) AS prev"
-    );
     let sql = format!(
-        "WITH used AS (SELECT session_id, {split} FROM {src} WHERE {w} AND feature = {k} \
-           AND session_id IS NOT NULL GROUP BY session_id), \
-         bad AS (SELECT session_id, {split} FROM {src} WHERE {w} AND event = '$error' AND {on} \
+        "WITH used AS (SELECT session_id, max(CASE WHEN cur THEN 1 ELSE 0 END) AS cur, \
+           max(CASE WHEN cur THEN 0 ELSE 1 END) AS prev FROM {sessions} GROUP BY session_id), \
+         bad AS (SELECT session_id, max(CASE WHEN timestamp >= {cut} THEN 1 ELSE 0 END) AS cur, \
+           max(CASE WHEN timestamp < {cut} THEN 1 ELSE 0 END) AS prev \
+           FROM {src} WHERE {w} AND event = '$error' AND {on} \
            AND session_id IN (SELECT session_id FROM used) GROUP BY session_id) \
          SELECT u.s AS sessions, u.p AS prev_sessions, b.s AS errors, b.p AS prev_errors \
          FROM (SELECT sum(cur) AS s, sum(prev) AS p FROM used) u \
-         CROSS JOIN (SELECT sum(cur) AS s, sum(prev) AS p FROM bad) b"
+         CROSS JOIN (SELECT sum(cur) AS s, sum(prev) AS p FROM bad) b",
+        sessions = days.sessions_of(m, f, key)?,
+        src = crate::source(Some(m)),
     );
     let r = q.sql(project, &sql).await?;
     let row = r.rows.first().cloned().unwrap_or_default();

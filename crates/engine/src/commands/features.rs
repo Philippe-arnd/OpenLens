@@ -129,7 +129,7 @@ impl Command for Health {
         };
         let (usage, errors, roles, speed, found, said, completion, mood, ai) = futures::join!(
             read::usage(q, &p.id, &map, &days, &f, &key, feature.success.as_deref()),
-            read::errors(q, &p.id, &src, &f, &key, &paths),
+            read::errors(q, &p.id, &map, &days, &f, &key, &paths),
             read::roles(q, &p.id, &src, &f, &key),
             read::speed(q, &p.id, &src, &f, &pages),
             super::frictions::compute(host, &p, FRICTION_DAYS, &only, false),
