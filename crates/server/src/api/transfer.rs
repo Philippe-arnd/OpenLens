@@ -1,7 +1,9 @@
 //! Import and export of events. Moved out of api.rs as is (#307).
 
 use std::collections::{BTreeSet, HashMap};
+use std::convert::Infallible;
 
+use axum::body::{Body, Bytes};
 use chrono::{DateTime, NaiveDate, Utc};
 use openlens_event::{CaptureBatch, RawEvent};
 use serde_json::Map;
@@ -288,10 +290,28 @@ pub(super) struct ExportQuery {
 /// Most rows one export request returns (one day of one project).
 pub(super) const EXPORT_MAX_ROWS: usize = 500_000;
 
+/// About how many bytes of an export are written at a time.
+const EXPORT_PART: usize = 64 * 1024;
+
+/// How long an export waits for the one before it. A protection (rule 17):
+/// past it the client is told to come back, rather than left waiting.
+const EXPORT_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The turn of an export, held while its rows are in memory: a day may be
+/// hundreds of megabytes, so one at a time. `None` when the one before did
+/// not end in time.
+pub(crate) async fn export_turn(state: &AppState) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+    let turn = state.caches.exports.clone().lock_owned();
+    tokio::time::timeout(EXPORT_WAIT, turn).await.ok()
+}
+
+/// Said when [`export_turn`] gives none.
+pub(crate) const EXPORT_BUSY: &str = "another export is running; try again in a minute";
+
 /// `GET /api/projects/{id}/export?date=YYYY-MM-DD`: one day of raw events
 /// as JSONL, for agents doing deep analysis. The CLI walks a date range day
 /// by day, so memory stays bounded. `x-openlens-truncated: true` when the
-/// day had more than 500k events.
+/// day had more than 500k events. 409 when the day is on S3 only.
 pub(super) async fn export(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -308,10 +328,37 @@ pub(super) async fn export(
     export_day(&state, &p.id, &q.date).await
 }
 
+/// The refusal of a day whose events are not all on this server (D-031).
+async fn on_s3(state: &AppState, project: &str, day: NaiveDate) -> Option<Response> {
+    let (root, key) = (state.data_dir.clone(), (project.to_owned(), day));
+    let cold =
+        tokio::task::spawn_blocking(move || crate::cold::cold_days(&root).contains(&key)).await;
+    match cold {
+        Ok(false) => None,
+        Ok(true) => Some(err(
+            StatusCode::CONFLICT,
+            &format!(
+                "the events of {day} are on S3 only: read them in the bucket, under {}/",
+                crate::cold::rel(project, day)
+            ),
+        )),
+        Err(_) => Some(err(StatusCode::INTERNAL_SERVER_ERROR, "export task failed")),
+    }
+}
+
 /// One day of a project's events as NDJSON (`date` is YYYY-MM-DD).
 pub(crate) async fn export_day(state: &AppState, project: &str, date: &str) -> Response {
-    if !openlens_engine::reads::is_day(date) {
+    let day = Some(date)
+        .filter(|d| openlens_engine::reads::is_day(d))
+        .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+    let Some(day) = day else {
         return err(StatusCode::BAD_REQUEST, "date must be YYYY-MM-DD");
+    };
+    let Some(turn) = export_turn(state).await else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, EXPORT_BUSY);
+    };
+    if let Some(r) = on_s3(state, project, day).await {
+        return r;
     }
     let engine = openlens_query::QueryEngine::new(
         &state.data_dir,
@@ -321,25 +368,37 @@ pub(crate) async fn export_day(state: &AppState, project: &str, date: &str) -> R
             ..openlens_query::Limits::default()
         },
     );
-    match openlens_engine::reads::day_events(&engine, project, date).await {
-        Ok(res) => {
-            let mut body = String::new();
-            for row in &res.rows {
-                body.push_str(&Value::Object(row.clone()).to_string());
-                body.push('\n');
-            }
-            (
-                [
-                    ("content-type", "application/x-ndjson"),
-                    (
-                        "x-openlens-truncated",
-                        if res.truncated { "true" } else { "false" },
-                    ),
-                ],
-                body,
-            )
-                .into_response()
-        }
-        Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
+    let res = match openlens_engine::reads::day_events(&engine, project, date).await {
+        Ok(res) => res,
+        Err(e) => return err(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
+    // The day may have left for S3 while it was read.
+    if let Some(r) = on_s3(state, project, day).await {
+        return r;
     }
+    let truncated = if res.truncated { "true" } else { "false" };
+    // Written as it is sent, each row freed on the way; the turn ends with
+    // the last one, or when the client leaves.
+    let parts = futures::stream::unfold(
+        (res.rows.into_iter(), turn),
+        |(mut rows, turn)| async move {
+            let mut part = String::new();
+            while part.len() < EXPORT_PART
+                && let Some(row) = rows.next()
+            {
+                part.push_str(&Value::Object(row).to_string());
+                part.push('\n');
+            }
+            let part = (!part.is_empty()).then(|| Ok::<_, Infallible>(Bytes::from(part)))?;
+            Some((part, (rows, turn)))
+        },
+    );
+    (
+        [
+            ("content-type", "application/x-ndjson"),
+            ("x-openlens-truncated", truncated),
+        ],
+        Body::from_stream(parts),
+    )
+        .into_response()
 }

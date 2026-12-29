@@ -30,6 +30,15 @@ fn saved(who: &str, at: chrono::DateTime<chrono::Utc>) -> serde_json::Value {
     })
 }
 
+/// A cold day, as its marker says it.
+fn on_s3(h: &Harness, day: &str) -> std::path::PathBuf {
+    let dir = h.state.data_dir.join("cold/project=default");
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = dir.join(format!("date={day}"));
+    std::fs::write(&marker, "").unwrap();
+    marker
+}
+
 /// A longer export of the same data adds only its new events, and two lines
 /// that are the same in one file stay two events.
 #[tokio::test]
@@ -117,4 +126,107 @@ async fn an_import_into_a_day_already_rolled_up_reaches_its_tables() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(rollup::refresh(root, "default", now).unwrap(), [day]);
     assert!(!rollup::has(root, "default", day).unwrap());
+}
+
+#[tokio::test]
+async fn a_day_on_s3_is_not_exported_as_an_empty_one() {
+    let h = harness();
+    let marker = on_s3(&h, "2026-01-01");
+    let export = "/api/projects/default/export?date=2026-01-01";
+    let r = get(&h, export, None, true).await;
+    assert_eq!(r.status(), StatusCode::CONFLICT);
+    assert!(body_text(r).await.contains("S3"));
+    std::fs::remove_file(marker).unwrap();
+    assert_eq!(get(&h, export, None, true).await.status(), StatusCode::OK);
+}
+
+/// An export holds its rows in memory until they are sent: the next one
+/// waits for that.
+#[tokio::test]
+async fn one_export_runs_at_a_time() {
+    let h = harness();
+    post(&h, "/capture", batch(&h.key), false).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    let today = chrono::Utc::now().format("%Y-%m-%d");
+    let uri = format!("/api/projects/default/export?date={today}");
+    let unread = get(&h, &uri, None, true).await;
+    assert_eq!(unread.status(), StatusCode::OK);
+    let short = std::time::Duration::from_millis(500);
+    let second = tokio::time::timeout(short, get(&h, &uri, None, true)).await;
+    assert!(second.is_err(), "the first is not sent yet");
+    drop(unread);
+    let third = get(&h, &uri, None, true).await;
+    assert_eq!(third.status(), StatusCode::OK);
+    assert!(!body_text(third).await.is_empty());
+}
+
+/// Without the S3 destination, the days that are only there are not left
+/// out in silence, and the destination cannot be removed or moved.
+#[tokio::test]
+async fn days_on_s3_only_keep_their_destination_and_their_place_in_an_export() {
+    let h = harness();
+    post(&h, "/capture", batch(&h.key), false).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let marker = on_s3(&h, "2026-01-01");
+    let export = "/p/default/people/u1/export.json";
+    let r = get(&h, export, Some(&owner), false).await;
+    assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body_text(r).await.contains("S3"));
+
+    h.state.meta.set_setting("s3:bucket", "ours").unwrap();
+    let bucket = || h.state.meta.setting("s3:bucket").unwrap();
+    let change = async |body: &str| post_form(&h, "/settings/storage/s3", &owner, body).await;
+    change("action=remove").await;
+    change("action=save&bucket=another&access_key=AKID&secret=Secret123").await;
+    assert_eq!(bucket().as_deref(), Some("ours"));
+    std::fs::remove_file(marker).unwrap();
+    change("action=remove").await;
+    assert!(bucket().is_none_or(|b| b.is_empty()));
+    let r = get(&h, export, Some(&owner), false).await;
+    assert_eq!(r.status(), StatusCode::OK);
+}
+
+/// What cannot be read about a person is said, not left out of the export.
+#[tokio::test]
+async fn a_persons_export_says_what_it_could_not_read() {
+    let h = harness();
+    post(&h, "/capture", batch(&h.key), false).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    // Not a folder: it cannot be listed.
+    let replays = h.state.data_dir.join("replay");
+    std::fs::write(&replays, "").unwrap();
+    let export = "/p/default/people/u1/export.json";
+    let r = get(&h, export, Some(&owner), false).await;
+    assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body_text(r).await.contains("recordings"));
+    std::fs::remove_file(&replays).unwrap();
+    let r = get(&h, export, Some(&owner), false).await;
+    assert_eq!(r.status(), StatusCode::OK);
+}
+
+/// An erasure that cannot find the linked ids does nothing and says so.
+#[tokio::test]
+async fn an_erasure_that_cannot_read_the_linked_ids_is_refused() {
+    let h = harness();
+    post(&h, "/capture", batch(&h.key), false).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    let forget = || {
+        let req = Request::delete("/api/projects/default/people/u1/forget")
+            .header("authorization", "Bearer adm_test")
+            .body(Body::empty())
+            .unwrap();
+        router(h.state.clone()).oneshot(req)
+    };
+    let today = chrono::Utc::now().format("%Y-%m-%d");
+    let day = format!("events/project=default/date={today}/broken.parquet");
+    let broken = h.state.data_dir.join(day);
+    std::fs::write(&broken, "not parquet").unwrap();
+    let r = forget().await.unwrap();
+    assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!h.state.meta.is_forgotten("default", "u1").unwrap());
+    std::fs::remove_file(&broken).unwrap();
+    assert_eq!(forget().await.unwrap().status(), StatusCode::OK);
+    assert!(h.state.meta.is_forgotten("default", "u1").unwrap());
 }

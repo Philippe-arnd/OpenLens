@@ -242,8 +242,12 @@ pub fn list_all(root: &Path, project: &str) -> Result<Vec<Summary>> {
 /// The recordings in `dir`, optionally of one person, most recently
 /// updated first.
 fn summaries(dir: &Path, distinct_id: Option<&str>) -> Result<Vec<Summary>> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Ok(Vec::new());
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        // Nothing was ever recorded. A folder that cannot be read is not
+        // the same: it is an error, not an empty list.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
     };
     let mut out = Vec::new();
     for entry in entries.flatten() {

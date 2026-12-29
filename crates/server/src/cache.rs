@@ -236,6 +236,9 @@ pub struct Caches {
     pub(crate) handbook: Bounded<String, std::sync::Arc<openlens_engine::handbook::Read>>,
     /// The handbook reads running now, so each starts once.
     pub(crate) handbook_reading: Bounded<String, ()>,
+    /// Held while an export's rows are in memory, until they are sent: one
+    /// export at a time ([`crate::api::export_turn`]).
+    pub(crate) exports: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Default for Caches {
@@ -287,6 +290,7 @@ impl Default for Caches {
             ),
             handbook: Bounded::new(1_000, 60 * MIN),
             handbook_reading: Bounded::new(1_000, 30 * MIN),
+            exports: std::sync::Arc::default(),
         }
     }
 }

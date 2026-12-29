@@ -229,13 +229,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/import",
         "write",
-        "Import past events (JSON lines).",
+        "Import past events (JSON lines). Sending a line again is safe: an event without a `uuid` gets one from its content, so it is stored once. The same line twice in a request is two events; `repeat` (a number) says how many times the requests before had it. Lines about an erased person are refused.",
     ),
     (
         "GET",
         "/api/projects/{project}/export",
         "read",
-        "Export one day as JSON lines (`?date=`).",
+        "Export one day as JSON lines (`?date=`). `x-openlens-truncated: true` when the day has more than 500,000 events; 409 when the day is on S3 only; 503 when another export is still running after a minute.",
     ),
     (
         "GET",

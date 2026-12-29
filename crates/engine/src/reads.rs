@@ -102,28 +102,30 @@ pub async fn map_live(q: &QueryEngine, project: &str, map: Option<&FeatureMap>) 
 }
 
 /// The anonymous ids `$identify` linked to a person in the stored events
-/// (the person's own id left out). Empty when the id cannot be bound or
-/// the query fails.
-pub async fn linked_anonymous_ids(q: &QueryEngine, project: &str, who: &str) -> Vec<String> {
+/// (the person's own id left out). An error when they could not all be
+/// read: an erasure or an export must not go on without some of them.
+pub async fn linked_anonymous_ids(
+    q: &QueryEngine,
+    project: &str,
+    who: &str,
+) -> Result<Vec<String>> {
     let mut params = openlens_sqlgen::Params::new();
-    let Ok(person) = params.bind(who) else {
-        return Vec::new();
-    };
+    let person = params
+        .bind(who)
+        .map_err(|_| EngineError::InvalidFilter("distinct_id"))?;
     let sql = format!(
         "SELECT DISTINCT regexp_match(properties, '\"\\$anon_distinct_id\":\"([^\"]+)\"')[1] AS anon \
          FROM raw_events WHERE event = '$identify' AND distinct_id = {person}"
     );
-    q.with_params(&params)
-        .sql(project, &sql)
-        .await
-        .map(|r| {
-            r.rows
-                .iter()
-                .filter_map(|x| x.get("anon").and_then(|v| v.as_str()).map(str::to_owned))
-                .filter(|a| a != who)
-                .collect()
-        })
-        .unwrap_or_default()
+    let r = q.with_params(&params).sql(project, &sql).await?;
+    if r.truncated {
+        return Err(QueryError::TooBig.into());
+    }
+    Ok(r.rows
+        .iter()
+        .filter_map(|x| x.get("anon").and_then(|v| v.as_str()).map(str::to_owned))
+        .filter(|a| a != who)
+        .collect())
 }
 
 /// Every stored event of these ids, oldest first (the right-of-access
