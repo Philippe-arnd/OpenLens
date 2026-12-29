@@ -180,6 +180,8 @@ pub struct Caches {
     /// The last try of the scheduled backup, also kept in the store: this
     /// one holds when the store takes no write (a full disk).
     pub(crate) backup_tried: Mutex<Option<chrono::DateTime<chrono::Utc>>>,
+    /// A backup runs now.
+    pub(crate) backup_running: std::sync::atomic::AtomicBool,
     /// What an admin asked of the S3 destination (#1227).
     pub(crate) s3_asked: Mutex<crate::s3_asked::Asked>,
     /// Cookieless mode: visitor → (session id, last seen, Unix s).
@@ -286,6 +288,7 @@ impl Default for Caches {
             network: crate::network::Network::default(),
             disk_logged: Mutex::default(),
             backup_tried: Mutex::default(),
+            backup_running: std::sync::atomic::AtomicBool::new(false),
             s3_asked: Mutex::default(),
             cookieless: Bounded::new(100_000, 30 * MIN),
             agent_keys: Bounded::new(256, 6 * 60 * MIN),

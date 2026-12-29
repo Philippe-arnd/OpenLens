@@ -110,7 +110,7 @@ async fn view(
                 how: r.how,
             })
             .collect(),
-        running: crate::backups::running(),
+        running: crate::backups::running(state),
         has_latest: crate::backups::latest(state).is_some(),
         data_dir: state.data_dir.display().to_string(),
         cold_on: crate::cold::enabled(meta),
@@ -454,7 +454,7 @@ pub(crate) async fn run_now(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
-    if crate::backups::running() {
+    if crate::backups::running(&state) {
         return render(&state, None, Some("A backup is already running.".into())).await;
     }
     let st = state.clone();
