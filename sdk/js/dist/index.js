@@ -1282,6 +1282,8 @@ function init(config) {
 function start() {
   refresh();
   move(true);
+  activeFlags = kept("_flags") || activeFlags;
+  activeVariants = kept("_variants") || activeVariants;
   save();
   const auto = cfg.autocapture !== false;
   if (!timer) {
