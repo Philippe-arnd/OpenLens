@@ -282,14 +282,16 @@ export class OpenLens {
    * outcomes count once); `sessionId` comes from `req.openlens`.
    * @param {{ promptVersion?: string, model?: string, id?: string, sessionId?: string }} opts
    */
-  aiOutcome(distinctId, feature, outcome, { promptVersion, model, id, sessionId } = {}) {
+  aiOutcome(distinctId, feature, outcome, opts) {
     if (!distinctId) return;
+    const { promptVersion, model, id, sessionId } = opts ?? {};
     const labels = { $about: feature, $outcome: outcome, $prompt_version: promptVersion, $model: model, $interaction: id };
     this.push("$ai_outcome", distinctId, labels, /^[A-Za-z0-9_-]{1,100}$/.test(sessionId || "") ? sessionId : undefined);
   }
 
   /** Set the user's role (and account, plan): what OpenLens slices every KPI by. */
-  identify(distinctId, dims = {}) {
+  identify(distinctId, dims) {
+    dims ??= {};
     const p = {};
     if (dims.role) p.$role = dims.role;
     if (dims.account) p.$account = dims.account;
@@ -306,7 +308,8 @@ export class OpenLens {
 
   /** Is a flag on for this user? Resolves to false on any error.
    * `dims`: { role, account, plan, properties: { seats: 12, … } } for rules. */
-  async isEnabled(flag, distinctId, dims = {}) {
+  async isEnabled(flag, distinctId, dims) {
+    dims ??= {};
     try {
       const q = new URLSearchParams({ key: this.key, distinct_id: String(distinctId) });
       if (dims.role) q.set("role", dims.role);
@@ -337,7 +340,8 @@ export class OpenLens {
    * @param {{ distinctId?: string, sessionId?: string, traceId?: string, anonymous?: boolean,
    *   route?: string, method?: string, properties?: Record<string, unknown> }} [ctx]
    */
-  captureException(err, ctx = {}) {
+  captureException(err, ctx) {
+    ctx ??= {};
     try {
       if (err && typeof err === "object") {
         if (this.reported.has(err)) return;
@@ -1043,7 +1047,8 @@ export class OpenLens {
    *   `ms`: the run's duration; `expectEvery`: seconds between runs, instead
    *   of the schedule OpenLens learns.
    */
-  async checkIn(slug, opts = {}) {
+  async checkIn(slug, opts) {
+    opts ??= {};
     try {
       const q = new URLSearchParams();
       if (opts.status) q.set("status", opts.status);
@@ -1051,7 +1056,7 @@ export class OpenLens {
       if (opts.expectEvery !== undefined) q.set("expectEvery", String(Math.round(opts.expectEvery)));
       const qs = q.toString();
       const r = await this.fetch(
-        `${this.host}/check-in/${encodeURIComponent(String(slug))}${qs ? `?${qs}` : ""}`,
+        `${this.host}/check-in/${encodeURIComponent(String(slug ?? ""))}${qs ? `?${qs}` : ""}`,
         { method: "POST", headers: { "x-openlens-key": this.key } },
       );
       if (!r.ok) this.onError(new Error(`OpenLens check-in failed: HTTP ${r.status}`));

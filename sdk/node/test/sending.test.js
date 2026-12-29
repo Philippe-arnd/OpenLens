@@ -384,3 +384,26 @@ test("an async function of the app that fails does not end the process", async (
   assert.equal(await new Promise((done) => child.on("close", done)), 0, err);
   assert.equal(out.trim(), "$server");
 });
+
+test("null in place of what is optional is as nothing given", async () => {
+  const urls = [];
+  const { ol, requests, errors } = client(() => 200, {
+    fetch: async (url, init) => {
+      urls.push(url);
+      if (init.body) requests.push(JSON.parse(init.body).batch);
+      return new Response('{"accepted":1,"flags":["f"]}');
+    },
+  });
+  ol.capture("u1", "a", null);
+  ol.identify("u1", null);
+  ol.aiOutcome("u1", "chat", "kept", null);
+  ol.captureException(new Error("x"), null);
+  assert.equal(await ol.isEnabled("f", "u1", null), true);
+  assert.equal(await ol.checkIn("job", null), true);
+  // No name: refused by the server, and never a job called "undefined".
+  await ol.checkIn(undefined);
+  await ol.flush();
+  assert.deepEqual(names(requests[0]), ["a", "$identify", "$ai_outcome", "$error"]);
+  assert.deepEqual(urls.filter((u) => u.includes("check-in")), ["http://x/check-in/job", "http://x/check-in/"]);
+  assert.deepEqual(errors, []);
+});
