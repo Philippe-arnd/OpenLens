@@ -280,3 +280,22 @@ async fn a_feature_map_that_cannot_be_read_is_an_error() {
         assert!(v.get("versions").is_none(), "{v}");
     }
 }
+
+/// A timeline that cannot be read is not one where nothing happened.
+#[tokio::test]
+async fn a_timeline_that_cannot_be_read_is_an_error() {
+    for table in ["audit", "incidents", "notes"] {
+        let h = harness();
+        let owner = login_cookie(&h).await;
+        let page = async |h: &Harness| get(h, "/p/default/timeline", Some(&owner), false).await;
+        let api = async |h: &Harness| get(h, "/api/projects/default/timeline", None, true).await;
+        assert_eq!(page(&h).await.status(), StatusCode::OK);
+        assert_eq!(api(&h).await.status(), StatusCode::OK);
+        h.state.meta.lose_table_for_tests(table).unwrap();
+        for r in [page(&h).await, api(&h).await] {
+            assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE, "{table}");
+            let said = body_text(r).await;
+            assert!(said.contains("timeline could not be read now"), "{said}");
+        }
+    }
+}

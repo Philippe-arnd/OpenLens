@@ -26,14 +26,15 @@ const CHANGES: [&str; 6] = [
 
 /// Everything that happened since `days` ago, newest first, on the days of
 /// the zone `tz`: the reader's, or UTC for the API (D-137). The releases
-/// come with their first day in that zone.
+/// come with their first day in that zone. An error when a part cannot be
+/// read: that is not a quiet project.
 pub(crate) fn collect(
     state: &AppState,
     project: &str,
     releases: &[(String, String)],
     days: i64,
     tz: &str,
-) -> Vec<openlens_ui::Mark> {
+) -> openlens_meta::Result<Vec<openlens_ui::Mark>> {
     let now = chrono::Utc::now();
     let since = now.timestamp() - days * 86400;
     let zone = tz.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
@@ -57,11 +58,7 @@ pub(crate) fn collect(
             });
         }
     }
-    for (at, actor, _, action, detail) in state
-        .meta
-        .project_audit_of(project, since, &CHANGES)
-        .unwrap_or_default()
-    {
+    for (at, actor, _, action, detail) in state.meta.project_audit_of(project, since, &CHANGES)? {
         let text = match action.as_str() {
             "flag.save" => format!("Flag {detail} changed"),
             "flag.delete" => "A flag was deleted".to_owned(),
@@ -80,7 +77,7 @@ pub(crate) fn collect(
             author_id: None,
         });
     }
-    for (rule, start, end, cause, _) in state.meta.incidents(project, since).unwrap_or_default() {
+    for (rule, start, end, cause, _) in state.meta.incidents(project, since)? {
         let what = match rule.as_str() {
             "down" => "App down",
             "traffic" => "Traffic stopped",
@@ -107,9 +104,7 @@ pub(crate) fn collect(
             author_id: None,
         });
     }
-    for (id, day, author, author_id, body) in
-        state.meta.notes(project, &since_day).unwrap_or_default()
-    {
+    for (id, day, author, author_id, body) in state.meta.notes(project, &since_day)? {
         out.push(openlens_ui::Mark {
             day,
             kind: "note".into(),
@@ -120,8 +115,25 @@ pub(crate) fn collect(
         });
     }
     out.sort_by(|a, b| b.day.cmp(&a.day).then(a.kind.cmp(&b.kind)));
-    out
+    Ok(out)
 }
+
+/// [`collect`], for what has no way to say that it could not be read:
+/// nothing then, and a line in the log.
+pub(crate) fn collect_or_none(
+    state: &AppState,
+    project: &str,
+    releases: &[(String, String)],
+    days: i64,
+    tz: &str,
+) -> Vec<openlens_ui::Mark> {
+    collect(state, project, releases, days, tz)
+        .inspect_err(|err| tracing::warn!(project, %err, "timeline not read"))
+        .unwrap_or_default()
+}
+
+/// What says that the timeline is not known.
+const UNREAD: &str = "The timeline could not be read now";
 
 /// `GET /p/{id}/timeline` (`?confirm=delete&item=<note>`: the dialog that
 /// deletes that note, #681).
@@ -154,7 +166,15 @@ pub(crate) async fn page(
                     .collect()
             })
             .unwrap_or_default();
-    let marks = collect(&state, &p.id, &releases, 90, &f.tz);
+    let marks = match collect(&state, &p.id, &releases, 90, &f.tz) {
+        Ok(m) => m,
+        Err(e) => {
+            return html_page(
+                StatusCode::SERVICE_UNAVAILABLE,
+                openlens_ui::message(UNREAD, &e.to_string()),
+            );
+        }
+    };
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
@@ -249,7 +269,12 @@ pub(crate) async fn api_list(
     if let Err(r) = crate::api::known_project(&state, &id).await {
         return *r;
     }
-    let marks = collect(&state, &id, &[], 90, "UTC");
+    let marks = match collect(&state, &id, &[], 90, "UTC") {
+        Ok(m) => m,
+        Err(e) => {
+            return crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, format!("{UNREAD}: {e}"));
+        }
+    };
     Json(json!({ "timeline": marks.iter().map(|m| json!({ "day": m.day, "kind": m.kind, "text": m.text })).collect::<Vec<_>>() })).into_response()
 }
 

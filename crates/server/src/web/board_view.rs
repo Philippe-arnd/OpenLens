@@ -250,7 +250,7 @@ pub(crate) fn render_board(
                 (chrono::Utc::now() - t.and_utc()).num_days() + 1
             })
         });
-    let marks = crate::timeline::collect(state, &p.id, &releases, days, &f.tz);
+    let marks = crate::timeline::collect_or_none(state, &p.id, &releases, days, &f.tz);
     match board {
         Ok(b) => html(
             StatusCode::OK,

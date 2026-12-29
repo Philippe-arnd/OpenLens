@@ -66,7 +66,7 @@ impl Host for AppState {
     }
 
     fn changes(&self, project: &str, releases: &[(String, String)], days: i64) -> Vec<Change> {
-        crate::timeline::collect(self, project, releases, days, "UTC")
+        crate::timeline::collect_or_none(self, project, releases, days, "UTC")
             .into_iter()
             .map(|m| Change {
                 day: m.day,
