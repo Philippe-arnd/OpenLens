@@ -82,6 +82,7 @@ mod status_page;
 mod subtraction;
 mod team;
 mod teams;
+mod themes_erasure;
 mod time_zone;
 mod token_owners;
 mod totp;

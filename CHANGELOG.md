@@ -530,6 +530,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The portfolio no longer reads ~0 right after a deploy** (#953, D-149): its reach, value, quality and speed now cover the last 7 days (rolling, like the digest), not the board's *since the latest release* window, and the page and the `portfolio` tool say so. With fewer than 5 sessions in those 7 days, value and quality show a dash with *not enough data* (null with `not_enough_data` in the API and MCP) instead of 0.
 - On a phone, event names in the Events, Live, person and Errors tables no longer break letter by letter, and page paths keep a readable width (#871).
 - Footer links are underlined, so the *Security update available* notice (red) stays distinguishable from the footer text in the dark theme (WCAG 2.2 AA, axe `link-in-text-block`) (#957).
+- **A feedback theme never stays after an erasure that it could echo** (#1227, D-326). In an app with more than 10,000 feedbacks in 90 days, a theme stayed when someone who had contributed to it was erased. Such an app has no themes any more, since OpenLens cannot check their texts, and the Feedback page says so.
 
 ### Security
 - **Ask's SQL without person-level detail checks every part of a query** (D-292): people and sessions can only be counted, functions give numbers or times, and a `FILTER` that keeps 1 to 4 people leaves its row out. An error no longer quotes the value of a row.
