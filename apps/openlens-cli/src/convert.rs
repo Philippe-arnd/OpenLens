@@ -198,6 +198,9 @@ fn event(m: &Mapping, rec: &Map<String, Value>) -> Result<(String, bool), String
                     "/".into()
                 }
             });
+        // An empty address stays, with `/`: the server knows that it is no
+        // page. Without them, a file imported by 0.19.0 would be sent as
+        // another text, and its events counted twice.
         props.insert("$current_url".into(), Value::String(u));
         props.insert(
             "$pathname".into(),

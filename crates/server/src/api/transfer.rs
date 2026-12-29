@@ -19,7 +19,7 @@ use super::*;
 /// also the person's signup date (#707, D-111), carried by the
 /// `$identify` as `$created_at`. Any other line is an event (`event`, `distinct_id`,
 /// `timestamp`, `properties`, and its own `uuid` if it has one), e.g. a past
-/// success event. Every imported event carries
+/// success event; a row of an export is one too. Every imported event carries
 /// `$backfill: true`. A line about a forgotten person is refused. So is one
 /// whose time cannot be read, or an event without one (D-282): it would be
 /// stored as something that happened now.
@@ -99,6 +99,29 @@ fn import_id(project: &str, what: &Value) -> String {
 /// Whether an imported line's time can be read, as the events are.
 fn readable(time: &str) -> bool {
     DateTime::parse_from_rfc3339(time).is_ok()
+}
+
+/// The properties of a row of an export: JSON text there, and those that
+/// have a column of their own left out of it.
+fn exported(properties: &str, row: &Map<String, Value>) -> Map<String, Value> {
+    let Ok(Value::Object(mut props)) = serde_json::from_str::<Value>(properties) else {
+        return Map::new();
+    };
+    for (column, name) in [
+        ("url", "$current_url"),
+        ("path", "$pathname"),
+        ("feature", "$feature"),
+        ("role", "$role"),
+        ("account", "$account"),
+        ("plan", "$plan"),
+        ("environment", "$environment"),
+        ("release", "$release"),
+    ] {
+        if let Some(v) = row.get(column).filter(|v| v.is_string()) {
+            props.insert(name.into(), v.clone());
+        }
+    }
+    props
 }
 
 /// Read the lines of an import into `project`. An error when `forgotten`
@@ -216,8 +239,19 @@ fn read_lines(
             });
             let mut props = match o.remove("properties") {
                 Some(Value::Object(m)) => m,
+                Some(Value::String(s)) => exported(&s, &o),
                 _ => Map::new(),
             };
+            // `openlens-cli import --format` gives an event without a page
+            // the home page and an empty address: it was on no page.
+            if props.get("$pathname").is_some_and(|p| p == "/")
+                && props
+                    .get("$current_url")
+                    .and_then(Value::as_str)
+                    .is_some_and(|u| u.trim().is_empty())
+            {
+                props.remove("$pathname");
+            }
             props.insert("$backfill".into(), Value::Bool(true));
             out.raws.push(RawEvent {
                 event: text(&o, "event").unwrap_or_default(),

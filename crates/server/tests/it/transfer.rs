@@ -136,6 +136,69 @@ async fn a_line_without_a_time_that_can_be_read_is_refused() {
     assert_eq!(count(&h, "default").await, 2);
 }
 
+/// A day exported from one server and imported on another keeps its pages,
+/// its people and its properties.
+#[tokio::test]
+async fn an_exported_day_is_imported_whole() {
+    let h = harness();
+    let event = serde_json::json!({
+        "event": "entry_saved", "distinct_id": "u1", "session_id": "s1",
+        "properties": {
+            "$current_url": "https://app.example.com/entries?ref=mail", "$pathname": "/entries",
+            "$feature": "entries", "$role": "owner", "$account": "acme", "$plan": "pro",
+            "$environment": "staging", "$release": "1.4.2", "seats": 3,
+        },
+    });
+    let sent = serde_json::json!({ "key": h.key, "batch": [event] });
+    post(&h, "/capture", sent.to_string().into_bytes(), false).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    let today = chrono::Utc::now().format("%Y-%m-%d");
+    let uri = format!("/api/projects/default/export?date={today}");
+    let file = body_text(get(&h, &uri, None, true).await).await;
+    let copy = h.state.meta.create_project("Copy", None).unwrap().id;
+    let (status, v) = import(&h, &copy, file).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v["accepted_events"], 1, "{v}");
+    let row = async |project: &str| {
+        let sql = "SELECT uuid, session_id, CAST(timestamp AS VARCHAR) AS moment, url, path, feature, \
+                   role, account, plan, environment, release, properties FROM raw_events";
+        let r = h.state.query.sql(project, sql).await.unwrap();
+        r.rows[0].clone()
+    };
+    let (mut before, mut after) = (row("default").await, row(&copy).await);
+    assert_eq!(before["feature"], "entries");
+    let props = |v: Option<serde_json::Value>| -> serde_json::Value {
+        serde_json::from_str(v.unwrap().as_str().unwrap()).unwrap()
+    };
+    let (was, mut is) = (
+        props(before.remove("properties")),
+        props(after.remove("properties")),
+    );
+    assert_eq!(after, before);
+    assert_eq!(
+        is.as_object_mut().unwrap().remove("$backfill"),
+        Some(serde_json::Value::Bool(true))
+    );
+    assert_eq!(is, was);
+}
+
+/// An export of another tool with an empty page: the event was on none, and
+/// is no visit of the home page.
+#[tokio::test]
+async fn an_event_with_an_empty_address_is_on_no_page() {
+    let h = harness();
+    let mut lines = vec![saved("u1", days_ago(9)); 2];
+    lines[0]["properties"] = serde_json::json!({ "$current_url": "", "$pathname": "/" });
+    lines[1]["properties"] =
+        serde_json::json!({ "$current_url": "https://app.example.com/", "$pathname": "/" });
+    let body = format!("{}\n{}", lines[0], lines[1]);
+    assert_eq!(import(&h, "default", body).await.0, StatusCode::OK);
+    let sql = "SELECT count(*) AS n, count(path) AS paths FROM raw_events";
+    let r = h.state.query.sql("default", sql).await.unwrap();
+    assert_eq!(r.rows[0]["n"], 2);
+    assert_eq!(r.rows[0]["paths"], 1);
+}
+
 /// An event keeps its own uuid, and the same one in another project is
 /// another event.
 #[tokio::test]

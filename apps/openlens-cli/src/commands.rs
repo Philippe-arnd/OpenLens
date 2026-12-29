@@ -242,7 +242,7 @@ pub(super) enum Command {
         #[arg(long, default_value = "default")]
         project: String,
         /// JSONL file. Person lines: {"type":"person","id","role","account","plan","created_at","last_seen_at"}.
-        /// Event lines: {"event","distinct_id","timestamp","properties"}.
+        /// Event lines: {"event","distinct_id","timestamp","properties"}, or a file of `export`.
         /// Times are RFC 3339: a line whose time cannot be read is refused.
         #[arg(long)]
         file: PathBuf,
