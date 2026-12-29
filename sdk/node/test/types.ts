@@ -7,6 +7,7 @@ void ol.isEnabled("pro-export", "u1", { plan: "pro", properties: { seats: 12, tr
 ol.express({
   user: (req) => req.user?.id,
   route: (req) => (req.path.startsWith("/assets/") ? "/assets/*" : undefined),
+  label: (req, res) => (res.locals.tool ? `mcp:${res.locals.tool}` : req.headers.authorization ? "token" : "web"),
 });
 void ol.forget("u1");
 ol.forget("u1", "withdraw").catch((e: unknown) => {

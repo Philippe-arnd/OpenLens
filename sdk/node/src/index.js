@@ -9,6 +9,7 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import diagnostics from "node:diagnostics_channel";
 import { AsyncLocalStorage, AsyncResource } from "node:async_hooks";
 import { MAX_BATCH, MAX_BODY, encodeEvent } from "./batch.js";
+import { Labels, isLabel } from "./labels.js";
 import { contentType, followRouters, routeOf, safeCall } from "./routes.js";
 import { TraceFilters } from "./seen.js";
 
@@ -227,6 +228,12 @@ export class OpenLens {
     this.deadline = Infinity;
     /** @type {Map<string, any>} */
     this.stats = new Map();
+    // The points of requests with a label (#1239), apart: when they are too
+    // many, a request counts without its label, never not at all.
+    /** @type {Map<string, any>} */
+    this.labelled = new Map();
+    this.labels = new Labels();
+    this.badLabel = false;
     /** @type {Map<string, any>} */
     this.clientStats = new Map();
     // The trace ids received per 10-minute window (#959, D-157).
@@ -374,8 +381,10 @@ export class OpenLens {
    * keeps the session, never the user (D-089). `userAgent`, when given,
    * only says whether the request is a monitor's probe
    * ({@link MONITOR_AGENTS}), which is not counted; it is never kept.
+   * `label` splits the route's numbers (`"token"`, `"mcp:list_tasks"`, see
+   * `express({ label })`).
    * @param {{ method: string, route: string, status: number, ms: number,
-   *   traceId?: string, sessionId?: string, userAgent?: string }} r
+   *   traceId?: string, sessionId?: string, userAgent?: string, label?: string }} r
    */
   recordRequest(r) {
     this.countRequest(r, true);
@@ -400,13 +409,20 @@ export class OpenLens {
       const route = String(r.route).slice(0, 300);
       const raw = Math.trunc(Number(r.status) || 0);
       const status = raw >= 100 && raw < 600 ? raw : 0;
-      const key = `${start} ${len} ${method} ${route} ${status}`;
-      let s = this.stats.get(key);
+      let key = `${start} ${len} ${method} ${route} ${status}`;
+      let stats = this.stats;
+      let label = this.labelOf(r.label, `${start} ${len}`);
+      if (label !== undefined) {
+        const own = `${key} ${label}`;
+        if (this.labelled.has(own) || this.labelled.size < MAX_STATS_KEYS) [stats, key] = [this.labelled, own];
+        else label = undefined;
+      }
+      let s = stats.get(key);
       const secs = Math.max(0, Number(r.ms) || 0) / 1000;
       if (!s) {
-        if (this.stats.size >= MAX_STATS_KEYS) return;
-        s = { start, len, method, route, status, count: 0, sum: 0, min: secs, max: 0, buckets: new Array(BOUNDS_S.length + 1).fill(0) };
-        this.stats.set(key, s);
+        if (stats.size >= MAX_STATS_KEYS) return;
+        s = { start, len, method, route, status, label, count: 0, sum: 0, min: secs, max: 0, buckets: new Array(BOUNDS_S.length + 1).fill(0) };
+        stats.set(key, s);
       }
       s.count += 1;
       s.sum += secs;
@@ -453,6 +469,11 @@ export class OpenLens {
    * proxy gave up on counts too, with the time it had taken and, when
    * nothing was answered yet, the status 0; only an event stream
    * (`text/event-stream`), which always ends that way, does not.
+   * `opts.label(req, res)` splits the numbers of each route (#1239), by who
+   * calls or by what is called behind one address: `"token"`, `"web"`,
+   * `"mcp:list_tasks"`. It is read when the response ends. Never a user's id
+   * nor free text: past 50 labels a window, or when it is not 1 to 64 letters,
+   * digits and `-_.:/`, it is `(other)`.
    */
   express(opts = {}) {
     // Runtime health comes with the middleware (#610).
@@ -498,6 +519,7 @@ export class OpenLens {
             traceId: ctx.traceId,
             sessionId: ctx.sessionId,
             userAgent: (req.headers || {})["user-agent"],
+            label: typeof opts.label === "function" ? safeCall(opts.label, req, res) : undefined,
             stores,
           }, false);
         } catch (e) {
@@ -513,6 +535,18 @@ export class OpenLens {
       });
       this.requests.run(stores, next);
     };
+  }
+
+  /** @private The label of a request as it counts in `window`, if it has one.
+   * `onError` is told once of one that cannot be kept, never what it is. */
+  labelOf(label, window) {
+    if (label === undefined || label === null || label === "") return undefined;
+    const text = String(label);
+    if (!this.badLabel && !isLabel(text)) {
+      this.badLabel = true;
+      this.onError(new Error("OpenLens: a request's label counts as (other): it must be 1 to 64 letters, digits and -_.:/ without an id"));
+    }
+    return this.labels.in(window, text);
   }
 
   /**
@@ -949,32 +983,35 @@ export class OpenLens {
   /** @private Turn the stats of closed windows (all of them when `all`) into events. */
   drainStats(all) {
     const now = Date.now();
-    for (const [key, s] of this.stats) {
-      if (!all && !this.closed(s, now)) continue;
-      this.stats.delete(key);
-      // One data point of OpenTelemetry's `http.server.request.duration`
-      // histogram, with its semantic-convention attributes (#601).
-      this.push(
-        "$request_stats",
-        SERVER_ID,
-        {
-          $metric: "http.server.request.duration",
-          $unit: "s",
-          "http.request.method": s.method,
-          "http.route": s.route,
-          "http.response.status_code": s.status,
-          count: s.count,
-          sum: round6(s.sum),
-          min: round6(s.min),
-          max: round6(s.max),
-          bucket_counts: s.buckets,
-          $window_s: s.len / 1000,
-          ...storesProp(s.stores),
-          ...exemplarsProp(s),
-        },
-        undefined,
-        new Date(s.start),
-      );
+    for (const stats of [this.stats, this.labelled]) {
+      for (const [key, s] of stats) {
+        if (!all && !this.closed(s, now)) continue;
+        stats.delete(key);
+        // One data point of OpenTelemetry's `http.server.request.duration`
+        // histogram, with its semantic-convention attributes (#601).
+        this.push(
+          "$request_stats",
+          SERVER_ID,
+          {
+            $metric: "http.server.request.duration",
+            $unit: "s",
+            "http.request.method": s.method,
+            "http.route": s.route,
+            "http.response.status_code": s.status,
+            ...(s.label && { $request_label: s.label }),
+            count: s.count,
+            sum: round6(s.sum),
+            min: round6(s.min),
+            max: round6(s.max),
+            bucket_counts: s.buckets,
+            $window_s: s.len / 1000,
+            ...storesProp(s.stores),
+            ...exemplarsProp(s),
+          },
+          undefined,
+          new Date(s.start),
+        );
+      }
     }
     // The trace filters of closed windows (#959, D-157), with the stats.
     for (const f of this.traceFilters.drain(now, all)) {

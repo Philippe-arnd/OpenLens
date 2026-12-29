@@ -60,7 +60,9 @@ export interface ExceptionContext extends RequestContext {
 /** One request; `traceId` and `sessionId` are kept if it becomes an exemplar (never a user id). */
 export interface RequestRecord { method: string; route: string; status: number; ms: number; traceId?: string; sessionId?: string;
   /** Only read to skip monitors' probes (`MONITOR_AGENTS`); never kept or sent. */
-  userAgent?: string }
+  userAgent?: string;
+  /** Splits the route's numbers (`"token"`, `"mcp:list_tasks"`), as `label` of `express()`. */
+  label?: string }
 export declare const SERVER_ID: "$server";
 /** The default stats window (10 minutes), used until the server advertises another. */
 export declare const STATS_WINDOW_MS: number;
@@ -124,8 +126,9 @@ export declare class OpenLens {
   instrumentPg(pool: unknown): void;
   /** Express middleware: route stats, runtime health and `req.openlens`. `user` reads the signed-in user's id for
    * server errors, never for exemplars. `route` names a request that no route template covers (static files), with a
-   * template (`"/assets/*"`), never a URL. */
-  express(opts?: { user?: (req: any) => string | undefined | null; route?: (req: any) => string | undefined | null }): (req: any, res: any, next: (err?: unknown) => void) => void;
+   * template (`"/assets/*"`), never a URL. `label` splits each route's numbers by who calls or what is called
+   * (`"token"`, `"mcp:list_tasks"`): 1 to 64 letters, digits and `-_.:/`, 50 per stats window, never a user's id. */
+  express(opts?: { user?: (req: any) => string | undefined | null; route?: (req: any) => string | undefined | null; label?: (req: any, res: any) => string | undefined | null }): (req: any, res: any, next: (err?: unknown) => void) => void;
   /** Express error handler: reports the error, then `next(err)`. */
   expressErrors(): (err: unknown, req: any, res: any, next: (err?: unknown) => void) => void;
   /** Job check-in at the end of a cron or background job; false on any error, never throws. */

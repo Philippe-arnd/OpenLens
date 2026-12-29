@@ -287,3 +287,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-316](D-316.md) | 2026-12-29 | A board rests for 4 times the shorter of its last two computations, so one slowed down by the work beside it does not hold the live numbers back; amends D-264 | accepted |
 | [D-319](D-319.md) | 2026-12-29 | What a server SDK sends follows no redirect, and only the answer of `/capture` counts as sent; otherwise the events are kept and the mistake is said once, with the address to use; amends D-290 | accepted |
 | [D-320](D-320.md) | 2026-12-29 | The server SDKs erase a person with `forget`, the one call that throws: it ends well only once OpenLens says that it is done, and tries for 5 minutes at most | accepted |
+| [D-321](D-321.md) | 2026-12-29 | A label of the app (`express({ label })`) splits the numbers of a route and never adds a request to them; it names a kind of call, never a person, and what may be one counts as `(other)` | accepted |

@@ -131,7 +131,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "routes",
             effect: Effect::ReadOnly,
-            description: "The app's server routes over the last `days` in one environment (production unless env), from the server SDK's middleware: per method and route, requests, 5xx share, p50 and p95, its feature, its slowest request and first 5xx, and the browser requests that never reached the server. `dependencies`: the app's outgoing calls per external host, failures and p95. Use it to find a slow or failing endpoint or third party.",
+            description: "The app's server routes over the last `days` in one environment (production unless env), from the server SDK's middleware: per method and route, requests, 5xx share, p50 and p95, its feature, its slowest request and first 5xx, its `labels` (the same numbers per label the app gives its requests, such as who calls or which tool), and the browser requests that never reached the server. `dependencies`: the app's outgoing calls per external host, failures and p95. Use it to find a slow or failing endpoint or third party.",
             input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"days":{"description":"How many days back to read, 1 to 90 (default: 7)","type":"integer","minimum":1,"maximum":90}}))}),
         },
         ToolSpec {
