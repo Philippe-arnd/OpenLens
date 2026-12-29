@@ -880,6 +880,11 @@ fn a_table_computed_while_its_day_leaves_is_not_written() {
     let before = rollup::erasures(t.root(), "p");
     assert_eq!(t.offload(), 1);
     assert!(!rollup::write(t.root(), "p", t.old, before, &rollup::empty()).unwrap());
+    // Nor one computed while the day was away, once it is back.
+    let before = rollup::erasures(t.root(), "p");
+    t.restore().unwrap();
+    assert_eq!(t.rows(), 1);
+    assert!(!rollup::write(t.root(), "p", t.old, before, &rollup::empty()).unwrap());
 }
 
 /// D-307. Everyone of a cold day was erased since the backup was made: its
