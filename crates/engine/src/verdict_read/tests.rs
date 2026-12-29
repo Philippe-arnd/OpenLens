@@ -100,6 +100,41 @@ async fn the_kept_comparison_is_the_one_computed_now() {
     assert!(new_errors(&next) > new_errors(&kept));
 }
 
+/// The first event of an old release is the first one within the days read,
+/// which move on: the kept comparison is not made again for that.
+#[tokio::test]
+async fn the_comparison_is_kept_while_the_days_read_move_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let mut first = events("v1", 72, None, "a");
+    first.extend(events("v2", 30, None, "a"));
+    w.append(&first).unwrap();
+    w.flush().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let r = crate::releases::releases(&q, "p", "UTC", Some("production"), &[], &[])
+        .await
+        .unwrap();
+    let touched = HashMap::new();
+    let scope = Scope {
+        environment: "production",
+        tz: &r.timezone,
+        map: None,
+        goals: &[],
+        touched: &touched,
+    };
+    let now = Utc::now();
+    let key = |of: &str, minutes: i64| {
+        let mut all = r.releases.clone();
+        let moved = all.iter_mut().find(|r| r.release == of).unwrap();
+        let first = crate::board_window::parse_local(&moved.first_seen, "UTC").unwrap();
+        let first = first + chrono::Duration::minutes(minutes);
+        moved.first_seen = first.format("%Y-%m-%d %H:%M").to_string();
+        latest_key(&scope, &all, now).unwrap()
+    };
+    assert_eq!(key("v1", 0), key("v1", 1));
+    assert_ne!(key("v2", 0), key("v2", 1), "the days before it are others");
+}
+
 /// The board's comparison of production at `now`, from the releases stored.
 async fn latest_of(q: &QueryEngine, now: DateTime<Utc>) -> Option<Report> {
     let r = crate::releases::releases(q, "p", "UTC", Some("production"), &[], &[])
