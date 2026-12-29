@@ -30,6 +30,9 @@
 //! - **Data stores** ([`StoreStat`], #772, D-122): per route and kind, the
 //!   calls, their time and the wait for a connection, when the app sends
 //!   them; read by the routes list and a route's ticket only.
+//! - **Labels** ([`LabelStat`], #1239, D-321): a route's requests by who
+//!   calls or by what is called, when the app says it; read by the routes
+//!   list only.
 //!
 //! The stats are read from `raw_events`: the `events` view leaves them
 //! out, so no user KPI ever counts them.
@@ -47,11 +50,13 @@ use crate::{EngineError, Result, int, text};
 pub mod drift;
 pub mod health;
 mod keys;
+mod labels;
 mod stores;
 
 #[cfg(test)]
 use keys::normalize;
 pub use keys::{USES_DAYS, assign, key_actions, rank, ranked_key_actions};
+pub use labels::{LabelStat, MAX_LABELS};
 pub use stores::{STORE_KINDS, StoreStat, StoreUse};
 
 /// Upper bounds of the histogram buckets as the SDKs send them: one more
@@ -105,6 +110,11 @@ pub struct RouteStat {
     /// ticket only; empty when the app does not measure it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stores: Vec<StoreStat>,
+    /// Its requests per label of the app (#1239), read by the routes list
+    /// only; empty when the app gives none. Those without a label are what
+    /// is left of `requests`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<LabelStat>,
 }
 
 /// One real request behind a route's numbers (#607, D-089): what an
@@ -480,6 +490,7 @@ pub(crate) fn row_stat(
         slowest: None,
         first_5xx: None,
         stores: Vec::new(),
+        labels: Vec::new(),
     };
     assign(&mut s, keys);
     s.stores = stores::read(r, s.requests, s.sum_ms);
@@ -507,17 +518,20 @@ pub async fn list(
         "date >= '{since}' AND timestamp >= now() - INTERVAL '{days} days' AND environment = {env}"
     );
     let qp = q.with_params(&params);
-    let (sums, picks) = (
+    let (sums, picks, by_label) = (
         stats_sql_stores(&w, None, MAX_ROUTES),
         exemplars_sql(&w, None, MAX_ROUTES * 2),
+        labels::sql(&w),
     );
-    let (keys, r, ex) = futures::join!(
+    let (keys, r, ex, by_label) = futures::join!(
         ranked_key_actions(q, project, map),
         qp.sql(project, &sums),
-        qp.sql(project, &picks)
+        qp.sql(project, &picks),
+        qp.sql(project, &by_label)
     );
     let mut out: Vec<RouteStat> = r?.rows.iter().filter_map(|x| row_stat(x, &keys)).collect();
     attach(&mut out, &picked(&ex?.rows), None);
+    labels::attach(&mut out, &by_label?.rows);
     Ok(out)
 }
 

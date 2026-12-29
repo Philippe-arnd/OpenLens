@@ -41,7 +41,7 @@ test("received trace ids are sent as one filter per closed window", async () => 
   const got = [];
   const fetch = async (_url, init) => {
     got.push(...JSON.parse(init.body).batch);
-    return { ok: true, status: 200, headers: new Headers() };
+    return new Response(`{"accepted":1}`);
   };
   const ol = new OpenLens({ host: "http://x", key: "k", flushInterval: 60000, fetch });
   const traced = "4bf92f3577b34da6a3ce929d0e0e4736";
@@ -71,7 +71,7 @@ test("express() notes a request on arrival, once, even if it never finishes", as
   const got = [];
   const fetch = async (_url, init) => {
     got.push(...JSON.parse(init.body).batch);
-    return { ok: true, status: 200, headers: new Headers() };
+    return new Response(`{"accepted":1}`);
   };
   const ol = new OpenLens({ host: "http://x", key: "k", flushInterval: 60000, fetch });
   const mw = ol.express();

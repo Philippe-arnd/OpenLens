@@ -21,6 +21,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Release comparison | On the Releases page and in `release_report`: a release against the 7 days before it, other days or another release, each measure with its interval and samples (D-210). OpenLens gives no verdict: the finding on the release says what it did |
 | Solo audience | A project with 2 identified users at most over 30 days (#1002, D-160): every insight, release and map read says so first and shows per-person numbers as *not enough people to tell* |
 | Server routes | Quality › Routes (#622) and `routes`: requests, 5xx share and response times per server route template, from the server SDK, with a ten-day p95 line and the move since the release before; the Errors page keeps one line and a link |
+| Request label | *By label* under a route on Quality › Routes, `labels` in `routes` (#1239, D-321): a route's requests by the word the app gives each one (`token`, `web`, `mcp:list_tasks`), never a person; `(other)` holds those that cannot be kept |
 | Dependencies | Errors › Dependencies (#630) and `dependencies`: the external hosts the backend calls (host only), with calls, failed share and p95 and the move since the release before; in the comparison's Backend group |
 | Runtime health | In `runtime` and `release_report`: process restarts per day, memory (RSS) and event-loop delay per release, from the Node SDK |
 | Key action | A server route a feature of the map declares under `server:`; it comes first in a release's comparison |
