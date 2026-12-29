@@ -12,12 +12,12 @@ The package needs Rust 1.89 or newer: NixOS 25.11 or later. It is built on your 
 
 ## Install
 
-With flakes, pin a release tag in your system flake:
+With flakes, pin a [release tag](https://github.com/Philippe-arnd/OpenLens/releases/latest) in your system flake:
 
 ```nix
 {
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
-  inputs.openlens.url = "github:Philippe-arnd/OpenLens/v0.6.0";
+  inputs.openlens.url = "github:Philippe-arnd/OpenLens/vX.Y.Z";
   inputs.openlens.inputs.nixpkgs.follows = "nixpkgs";
 
   outputs = { nixpkgs, openlens, ... }: {
@@ -32,8 +32,16 @@ With flakes, pin a release tag in your system flake:
 Without flakes, import the module from the release's archive:
 
 ```nix
-imports = [ "${builtins.fetchTarball "https://github.com/Philippe-arnd/OpenLens/archive/v0.6.0.tar.gz"}/deploy/nix/module.nix" ];
+imports = [ "${builtins.fetchTarball "https://github.com/Philippe-arnd/OpenLens/archive/vX.Y.Z.tar.gz"}/deploy/nix/module.nix" ];
 ```
+
+**The version comes from that archive.** `openlens --version`, `GET /version`, the *Update available* notice and the copy made before an upgrade all need it, and only the tag says it:
+
+| Source | Version |
+| --- | --- |
+| `github:Philippe-arnd/OpenLens/vX.Y.Z`, or the archive of the tag | `X.Y.Z` |
+| `github:Philippe-arnd/OpenLens/main` | the last release, one patch up, with the date and the commit: `0.19.2-261230-g0123456789ab` |
+| `git+https:`, `path:`, a clone | the one in `Cargo.toml`, which is not the release: do not run it on data you keep |
 
 Then, in `configuration.nix`:
 
@@ -75,9 +83,9 @@ Loopback (`127.0.0.0/8` and `::1`) is always trusted, so this adds nothing beyon
 
 ## Updates
 
-The system's own upgrades update OpenLens: move the tag (`inputs.openlens.url = "github:Philippe-arnd/OpenLens/v0.6.1"`, or the archive URL), then `nixos-rebuild switch`. Pin a release tag, never `main`, which is the `edge` channel. Patches of a minor (`v0.6.x`) bring fixes without behaviour changes; before the next minor, read its **Changed** section in the [CHANGELOG](../../CHANGELOG.md). The dashboard footer says *Update available* when a newer release is out.
+The system's own upgrades update OpenLens: move the tag (`inputs.openlens.url = "github:Philippe-arnd/OpenLens/vX.Y.Z"`, or the archive URL), then `nixos-rebuild switch`. Pin a release tag, never `main`, which is the `edge` channel: the archive of a commit also changes when that commit becomes a release, and Nix then reports a hash mismatch until you run `nix flake update openlens`. Patches of a minor (`vX.Y.*`) bring fixes without behaviour changes; before the next minor, read its **Changed** section in the [CHANGELOG](../../CHANGELOG.md). The dashboard footer says *Update available* when a newer release is out.
 
-On start, a new version backs up its data to `backups/upgrade/` and refuses data written by a newer release ([README.md](README.md#updates-without-anyone)).
+On start, a new version backs up its data to `backups/upgrade/` and refuses data written by a newer release ([README.md](README.md#updates-without-anyone)). The packages of 0.12.0 to 0.19.0 all call themselves 0.12.0, so an update between two of them made no copy, and the footer always announced an update. The first update to a later release makes one.
 
 ### Roll back
 

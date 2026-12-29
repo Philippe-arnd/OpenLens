@@ -1,0 +1,3 @@
+# The archives that GitHub and `git archive` make of a commit say which
+# release it is, for deploy/nix/package.nix (docs/deploy/nixos.md).
+deploy/nix/archive-version.txt export-subst
