@@ -211,11 +211,11 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "Last before leaving",
-        "Sessions whose last interaction was this field: where people gave up.",
+        "Times the form was left unsent with this field as the last one touched: where people gave up.",
     ),
     (
         "Came back to it",
-        "Sessions that left this field and returned to it later: a sign of hesitation.",
+        "Times the form was filled by someone who returned to this field after another one: a sign of hesitation. One fill counts once.",
     ),
     (
         "Time spent",

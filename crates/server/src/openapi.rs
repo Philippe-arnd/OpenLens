@@ -710,7 +710,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/forms",
         "read",
-        "Forms and where people give up. `partial` on each: counted on part of the 30 days' sessions, each of them whole, when there are more of them than one read returns.",
+        "Forms and where people give up, counted per fill: sending the form ends one, the next field starts another, in the same session or not (`sessions` of a field is the fills that reached it). `partial` on each: counted on part of the 30 days' sessions, each of them whole, when there are more of them than one read returns.",
     ),
     (
         "GET",

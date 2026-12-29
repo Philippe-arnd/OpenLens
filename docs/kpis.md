@@ -97,6 +97,7 @@ Above about 2,000 active users a day, the browser SDK sends `$vital`, `$scroll` 
 
 - **Unchanged:** every number that counts people or sessions (DAU, WAU, MAU, sessions, bounces, retention, error rate) does not depend on these events: `$scroll`, `$vital` and `$field` are not interactions, and every session keeps its page views, clicks and submits. A test guards this (`crates/engine/tests/it/sampled.rs`).
 - **Scaled:** absolute counts of these events weigh each by `1 / $sample` (no `$sample` is 1): form starts, submits and per-field counts on the Forms page, and the sessions per scroll depth in the page rollups.
+- **A form is counted per fill** (D-279): sending it ends a fill, and the next field entered starts another, in the same session or not. Abandonment is the share of the fills that were not sent.
 - **Shares and percentiles** (Web Vitals p75, scroll depth reached, form abandonment) need no weight. The number of vital *measurements* shown next to a p75 is the measurements taken, not scaled: it is what the precision depends on.
 - **Heatmaps:** clicks are all kept (rage clicks, hotspots, bounces), but their positions are a sample: the click map shows where people click, not how many times.
 - **Session duration** runs from the first to the last event; in a session left out of the sample, a trailing `$scroll` or `$vital` is missing, so durations of large apps can read slightly shorter.

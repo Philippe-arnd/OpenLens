@@ -336,7 +336,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "forms",
             effect: Effect::ReadOnly,
-            description: "The app's forms, the most abandoned first: sessions that started and submitted each, median time to fill, and per field the sessions, the abandons where it was the last field touched, corrections and median time; a session that gave up, to replay. `partial`: counted on part of the 30 days' sessions, each of them whole, because there are more of them than one read returns.",
+            description: "The app's forms, the most started first, counted per fill (sending the form ends one, the next field starts another, in the same session or not): `starts`, `submits`, median time to fill, and per field the fills that reached it (`sessions`), the abandons where it was the last field touched, the fills that came back to it and the median time; a session that gave up, to replay. `partial`: counted on part of the 30 days' sessions, each of them whole, because there are more of them than one read returns.",
             input_schema: json!({"type":"object","properties":filtered(json!({}))}),
         },
         ToolSpec {
