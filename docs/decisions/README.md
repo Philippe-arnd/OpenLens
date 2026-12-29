@@ -95,7 +95,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-081](D-081.md) | 2026-11-26 | No speculation rules: no prerender or prefetch on hover | accepted |
 | [D-082](D-082.md) | 2026-11-27 | Backend signal: server errors as `$error`, route stats aggregated in the SDK, trace headers same-origin by default | accepted |
 | [D-083](D-083.md) | 2026-11-27 | Server routes in the verdict and the alerts: fixed rules, key actions in the map, no new setting | amended by [D-204](D-204.md) |
-| [D-084](D-084.md) | 2026-11-27 | OpenTelemetry alignment: trace context read, never written; semantic-convention names | accepted |
+| [D-084](D-084.md) | 2026-11-27 | OpenTelemetry alignment: trace context read, never written; semantic-convention names | amended by [D-331](D-331.md) |
 | [D-085](D-085.md) | 2026-11-27 | OTLP metrics ingestion: `http.server.request.duration` over OTLP/HTTP, no spans | accepted |
 | [D-086](D-086.md) | 2026-11-27 | Job check-ins: one endpoint, a learned schedule, three alerts, one availability switch | amended by [D-204](D-204.md) and [D-253](D-253.md) |
 | [D-087](D-087.md) | 2026-11-27 | Runtime health per release: `$runtime_stats` from the Node SDK, restarts judged, memory and loop delay shown | accepted |
@@ -285,3 +285,5 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-314](D-314.md) | 2026-12-29 | The people who left a feature unfinished, asked by a follow-up question without a step, are read from the daily tables for the days that are over; amends D-279 | accepted |
 | [D-315](D-315.md) | 2026-12-29 | A list of releases that is too long keeps those most people came with: half of its 500 places, and 100 per day behind the states; the other places go to the latest ones; amends D-049 | accepted |
 | [D-316](D-316.md) | 2026-12-29 | A board rests for 4 times the shorter of its last two computations, so one slowed down by the work beside it does not hold the live numbers back; amends D-264 | accepted |
+| [D-331](D-331.md) | 2026-12-29 | In the anonymous mode the browser says `x-openlens-session: $anonymous`, and a server SDK then reports the error without its user; a safety net: the app's server still names nobody by itself; amends D-084 | accepted |
+| [D-332](D-332.md) | 2026-12-29 | `verify`, `onboarding`, *Setup progress* and *Install* know an app that measures people anonymously by the events it sends, and ask it for no identity, role, linked visit, survey or mood check | accepted |

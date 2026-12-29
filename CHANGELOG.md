@@ -9,6 +9,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - In the anonymous mode the browser keeps nothing, no session is recorded, and `identify` sends no id and no trait: only that somebody is signed in. What an older version kept in the browser is removed.
   - What a person did anonymously is never linked to them after they choose the detailed mode. When they leave it, what was not sent yet is dropped. The other open tabs of the app follow.
   - Do Not Track, Global Privacy Control and `setConsent` win over the mode. An app that gives no mode measures what it did before.
+- **The setup knows the anonymous mode** (#1236, D-332). `verify`, `onboarding`, *Setup progress* and *Settings → Install* no longer ask for `identify`, a role or a linked visit when the app says that somebody is signed in without saying who. They say what they saw. An app that does neither still gets that advice.
+- **A guide and texts for an app that measures people anonymously** (#1236): the agent guide asks the owner first, then says how to keep the choice, change it and erase. `docs/privacy.md` has the mode among the profiles, with what is lost, and texts to reuse for the app's privacy page and its setting.
+- **A server error of a person measured anonymously names nobody** (#1236, D-331): the browser says so in `x-openlens-session`, and the Node, Python, Go, Ruby and PHP SDKs then leave the user out. The route and the release stay. A page load says nothing: `user` must return nothing for these people.
 - **What OpenLens sees** (#1099, D-241): of the pages the server served, the share a browser reported, overall, per page and per day, with its range and its change. A blocked script no longer reads as a drop.
   - It is `capture_coverage` in `board`, `kpi_report` and `verify`, and a line under the board's tiles. It needs a server SDK; without one it is unknown and says why.
   - It also gives the share of page views from an old browser SDK, and the share of sessions that sent their vitals, scrolls and form fields.
@@ -354,6 +357,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The temporary files of large queries are in the data directory** (#1227), under `query-tmp`, and are deleted at each start. They take 8 GB at most. They were in the temporary directory of the system, where a crash left them.
 
 ### Fixed
+- **`verify` no longer takes its own test person for a user** (#1236): in an app that never calls `identify`, the second run said that users were identified.
 - **A page no longer waits for the server's own work** (#1227, D-310). On a small server, a board computed again, the alerts or a daily table could take both of the places that queries have. One is now always left to the pages.
 - **The live numbers of a large app stay recent on a small server** (#1193, D-316). When a board was computed at the same moment as another one, it took much longer, and then rested in proportion: nothing new showed for several minutes. One slow computation no longer counts.
 - **Goals cost much less to follow** (#1227, D-311). Every hour, a project with a goal had its whole board computed. The server now reads only the numbers that its goals and guardrails need, with the same values.
