@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::{Daily, QueryEngine, Row, STORED_PERSON_DAY};
 
@@ -196,6 +196,10 @@ pub(crate) struct People {
     /// Who was active in each period, the last one first, for the periods
     /// that the days read cover.
     pub changes: HashMap<Cadence, Vec<Change>>,
+    /// Closed days, the oldest first, whose tables say who was there and not
+    /// who did something, and whose events are gone: they are in the cohorts
+    /// and in no other number here.
+    uncounted: Vec<NaiveDate>,
     /// What `cohorts` is made from.
     weeks: Cohorts,
 }
@@ -257,7 +261,8 @@ pub(crate) async fn people(
         let q = &q.with_params(&f.params()?);
         let now = Utc::now();
         let mondays = Mondays::at(f, now)?;
-        let sql = people_sql(q, project, map, f, (now, back), &mondays).await?;
+        let (rolled, uncounted) = board_people::days_of_any_map(q, project, now, back).await?;
+        let sql = people_sql(q, project, map, f, (now, back), &mondays, &rolled).await?;
         let today = day_of(now);
         let mut p: People = q
             .fold(project, &sql, move |p: &mut People, row| {
@@ -265,6 +270,7 @@ pub(crate) async fn people(
             })
             .await?;
         p.today = today;
+        p.uncounted = uncounted;
         p.cohorts = p.weeks.rows(&mondays);
         Ok::<_, EngineError>(p)
     };
@@ -380,8 +386,8 @@ fn features_sql(uses: &str, f: &Filters, today: i64, daily: Daily) -> String {
 /// The query of [`people`]: one row per person, then one per person and role
 /// (`k` is `=` and the role, or empty without one).
 ///
-/// The days read from `person_day` are grouped by the id and the role as
-/// they were stored. Who the person is and what the role is called are then
+/// The days read from `person_day` (`rolled`) are grouped by the id and the
+/// role as they were stored. Who the person is and what the role is called are then
 /// asked once per group.
 async fn people_sql(
     q: &QueryEngine,
@@ -390,13 +396,13 @@ async fn people_sql(
     f: &Filters,
     (now, back): (DateTime<Utc>, i64),
     mondays: &Mondays,
+    rolled: &[NaiveDate],
 ) -> Result<String> {
     let (src, role) = (source(map), role_of(map));
     let all = everyone(f);
     let daily = q.daily(project).await?;
     let followed = only_followed(daily, "distinct_id");
-    let rolled = board_people::days_of_any_map(q, project, now, back).await?;
-    let (skip, rolled) = board_people::split(&rolled, now, back, &all, &role);
+    let (skip, rolled) = board_people::split(rolled, now, back, &all, &role);
     let today = day_of(now);
     let words = words_for(back);
     let names: Vec<String> = (0..words).map(|i| format!("w{i}")).collect();
@@ -471,6 +477,14 @@ async fn people_sql(
 }
 
 impl People {
+    /// The days of the last `back` days that are in no number of who was
+    /// active, as `YYYY-MM-DD`.
+    pub(crate) fn uncounted(&self, back: i64) -> Vec<String> {
+        let old = |d: &&NaiveDate| (**d - NaiveDate::default()).num_days() >= self.today - back;
+        let days = self.uncounted.iter().filter(old);
+        days.map(NaiveDate::to_string).collect()
+    }
+
     /// Count a row of [`people_sql`].
     fn add(&mut self, row: &Row<'_>, today: i64, back: i64, mondays: &Mondays) {
         if row.int(1) != Some(1) {
@@ -592,7 +606,7 @@ mod tests {
             let (f, now) = (Filters::default(), Utc::now());
             let daily = q.daily("p").await.unwrap();
             let mondays = Mondays::at(&f, now).unwrap();
-            let people = people_sql(&q, "p", None, &f, (now, BACK), &mondays).await;
+            let people = people_sql(&q, "p", None, &f, (now, BACK), &mondays, &[]).await;
             let features = features_sql("SELECT 1", &f, day_of(now), daily);
             for sql in [people.unwrap(), features] {
                 let before = sql.contains(" AND is_followed(distinct_id) GROUP BY")

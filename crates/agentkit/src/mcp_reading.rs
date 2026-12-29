@@ -301,7 +301,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         &[
             "`median_days` is the median, over the `sample` (people active on 3 days or more, of the `used_by` who came), of the mean number of days between two active days: one vote per person. `low` and `high` are its 95% range. `rhythm` is the nearest of a day, a week and a month, given only when the whole range agrees; otherwise it is null and `why` says why (under 6 people, or a range over two rhythms). Days are UTC days.",
             "`windows` are the periods that fit the rhythm: `period_days` to compare with the period before, `churn_after_days`, `cohort_days`. `learnt` false means today's windows, because the rhythm is not known. Nothing changes by itself: `churn_in_force` is the churn window the numbers use, and `churn_after_days` in the feature map changes it. Agree with your owner before you change it.",
-            "A feature's `declared` is its `cadence` in the map. `differs` true means people come back at another rhythm: it can be a wrong declaration, or a feature that does not serve as often as it should. `unavailable_days` could not be counted.",
+            "A feature's `declared` is its `cadence` in the map. `differs` true means people come back at another rhythm: it can be a wrong declaration, or a feature that does not serve as often as it should. `unavailable_days` could not be counted per feature; `uncounted_days`, among them, count for the app neither.",
             WHO,
         ],
     ),
@@ -310,7 +310,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         &[
             "A period is `period_days` whole UTC days, the last one ending yesterday; `period_from` says where it comes from: `rhythm` (learnt from the app), `default` (the rhythm is not known, 7 days) or `asked`. Active means one interaction or more, so `people` can be under the board's active users, which count any event.",
             "`active_days` counts the people active on 1, 2 … N days: the first number came once, the last ones are the core. `roles` and `features` are the same per role and feature, those with 3 people or more; someone with two roles counts in both.",
-            "`growth` has one entry per period, oldest first: `new` (first use), `back` (after a period or more without use), `stayed`, `left` (active in the period before, not in this one). `change` = `active` − `before` = `new` + `back` − `left`, always. `quick_ratio` is (`new` + `back`) ÷ `left`, null when nobody left. With `feature`, new means new to the feature in the days read. `accounts` is the same for accounts, null when the app sends none or when `notes` says why. `unavailable_days` could not be counted.",
+            "`growth` has one entry per period, oldest first: `new` (first use), `back` (after a period or more without use), `stayed`, `left` (active in the period before, not in this one). `change` = `active` − `before` = `new` + `back` − `left`, always. `quick_ratio` is (`new` + `back`) ÷ `left`, null when nobody left. With `feature`, new means new to the feature in the days read. `accounts` is the same for accounts, null when the app sends none or when `notes` says why. `unavailable_days` could not be counted (without `feature` and `account`, in the curves of the features only); `uncounted_days` are in no number of everyone either.",
             WHO,
         ],
     ),

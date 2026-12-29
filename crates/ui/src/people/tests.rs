@@ -623,7 +623,8 @@ fn the_retention_tab_says_the_rhythm_or_why_it_is_not_known() {
                 differs: app.rhythm.map(|_| true),
                 interval: app.clone(),
             }],
-            unavailable_days: Vec::new(),
+            unavailable_days: vec!["2026-11-02".into(), "2026-11-03".into()],
+            uncounted_days: vec!["2026-11-02".into()],
             note: app.why.clone().unwrap_or_else(|| "The note.".into()),
             app,
         };
@@ -642,6 +643,11 @@ fn the_retention_tab_says_the_rhythm_or_why_it_is_not_known() {
     let known = page(Interval::new(20, 12, 7.0, 6.0, 8.0));
     assert!(
         known.contains("<strong>Weekly</strong>") && known.contains(">differs<"),
+        "{known}"
+    );
+    assert!(
+        known.contains("2 older days are not counted per feature")
+            && known.contains("1 older day is not counted at all"),
         "{known}"
     );
     let unknown = page(Interval::new(4, 2, 7.0, 6.0, 8.0));
@@ -679,6 +685,7 @@ fn the_retention_tab_shows_who_came_and_who_left() {
         features: Vec::new(),
         sentences: vec!["More people left than came.".into()],
         unavailable_days: Vec::new(),
+        uncounted_days: Vec::new(),
         notes: Vec::new(),
     };
     let (stay, f) = (Stay::default(), Filters::default());

@@ -244,13 +244,13 @@ pub(crate) async fn with_interactions(
 /// was there and who did something, whatever the map each was rolled up with
 /// (D-328). A day rolled up before the interaction columns existed is read
 /// from its events, unless they are gone: its rows then still say who was
-/// there.
+/// there, not who did something. The second list names these days (#1277).
 pub(crate) async fn days_of_any_map(
     q: &QueryEngine,
     project: &str,
     now: DateTime<Utc>,
     back: i64,
-) -> Result<Vec<NaiveDate>> {
+) -> Result<(Vec<NaiveDate>, Vec<NaiveDate>)> {
     let last = openlens_query::last_closed(now);
     let since = (now - Duration::days(back)).date_naive();
     let sql = format!(
@@ -271,10 +271,12 @@ pub(crate) async fn days_of_any_map(
     }
     if let (Some(first), Some(last)) = (older.iter().min(), older.iter().max()) {
         let gone = q.days_without_events(project, *first, *last).await?;
-        days.extend(older.iter().filter(|d| gone.contains(d)));
+        older.retain(|d| gone.contains(d));
+        days.extend(&older);
     }
     days.sort_unstable();
-    Ok(days)
+    older.sort_unstable();
+    Ok((days, older))
 }
 
 /// How a window of `days` days at `now`, with the filters `f`, splits
