@@ -62,6 +62,7 @@ pub struct Person {
 }
 
 mod access;
+pub use access::ERASE;
 /// Alert channels and their delivery log (#800, D-128).
 pub mod alert_channels;
 pub use alert_channels::{AlertChannel, AlertDelivery};
@@ -703,7 +704,7 @@ fn token(len: usize) -> String {
 pub struct ApiToken {
     /// Stable id, used to revoke it.
     pub id: String,
-    /// `read`, `write` or `admin`.
+    /// `read`, `write`, `admin` or [`ERASE`].
     pub scope: String,
     /// The projects it may reach; `None`: every project.
     pub projects: Option<Vec<String>>,
