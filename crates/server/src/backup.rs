@@ -354,10 +354,16 @@ mod tests {
         fs::write(data.join(".secret.key"), [9u8; 32]).unwrap();
         let meta = openlens_meta::Meta::open(&data.join("meta.db")).unwrap();
         meta.ensure_default_project(None).unwrap();
+        let salt = crate::cookieless::salt(&meta, "2026-12-29");
+        meta.set_setting("kept", "in every copy").unwrap();
         drop(meta);
 
         let out = d.path().join("backup");
         assert_eq!(run(&data, &out).unwrap(), 9);
+        // What lasts for one day is not in, not even as deleted bytes.
+        let db = fs::read(out.join("meta.db")).unwrap();
+        let has = |text: &str| db.windows(text.len()).any(|w| w == text.as_bytes());
+        assert!(has("in every copy") && !has(&salt));
         // The icons are in (#488), the keys are not, on purpose.
         assert!(out.join("icons/p.img").exists());
         assert!(!out.join("icons/q.tmp").exists());

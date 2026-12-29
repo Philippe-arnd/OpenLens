@@ -181,7 +181,9 @@ module OpenLens
     # A script that ends without shutdown: the threads end with it. Runs after
     # what the app does at its own exit, since it was registered before.
     ALL = ObjectSpace::WeakMap.new
-    private_constant :ALL
+    # What a token is made of: anything else in a header is an error.
+    TOKEN = /\A[!-~]+\z/
+    private_constant :ALL, :TOKEN
     at_exit { ALL.keys.each { |client| client.send(:shutdown_at_exit) } }
 
     def initialize(host:, key:, release: nil, environment: nil, flush_at: 50,
@@ -193,7 +195,7 @@ module OpenLens
       @key = key
       # An API token with the `write` scope on this project, for
       # subscription only (#1102): a secret, unlike the key.
-      @token = token
+      @token = token.to_s.strip
       # Another one, with the `erase` scope, for forget only.
       @erase_token = erase_token.to_s.strip
       @project = project
@@ -380,7 +382,10 @@ module OpenLens
     # billing address. False on any error, never raises.
     def subscription(account:, amount:, currency:, status:, subscription: nil, plan: nil, interval: nil,
                      seats: nil, at: nil)
-      raise ArgumentError, "OpenLens: subscription needs the client's token:" if @token.to_s.empty?
+      # Checked here: Net::HTTP says a token it cannot send in its error.
+      unless @token.match?(TOKEN)
+        raise ArgumentError, "OpenLens: subscription needs the client's token:, an API token with the `write` scope"
+      end
 
       body = { "account" => account, "subscription" => subscription, "plan" => plan, "amount" => amount,
                "currency" => currency, "interval" => interval, "status" => status, "seats" => seats,
@@ -414,7 +419,7 @@ module OpenLens
       unless %w[leave withdraw].include?(reason.to_s)
         raise ForgetError, 'OpenLens: forget takes the reason "leave" or "withdraw"'
       end
-      unless @erase_token.match?(/\A[!-~]+\z/)
+      unless @erase_token.match?(TOKEN)
         raise ForgetError, "OpenLens: forget needs the client's erase_token:, an API token with the `erase` scope"
       end
 

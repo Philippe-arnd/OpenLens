@@ -70,6 +70,14 @@ pub(crate) async fn ingest(
         Ok(p) => p,
         Err(resp) => return *resp,
     };
+    // The id as the person's events have it: an erasure looks for that one.
+    let who = chunk.distinct_id.trim().to_owned();
+    if who.is_empty() || who.len() > openlens_event::limits::MAX_ID {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "distinct_id is missing or too long",
+        );
+    }
     // Forgotten people stay forgotten: their recordings are dropped too
     // (#230, review of v0.3.0). Someone who withdrew has theirs back once
     // they accepted again: a chunk goes by its oldest event (D-301).
@@ -77,10 +85,7 @@ pub(crate) async fn ingest(
         || chrono::Utc::now().timestamp_micros(),
         |ms| ms.saturating_mul(1_000),
     );
-    let forgotten = state
-        .meta
-        .is_forgotten_at(&project.id, &chunk.distinct_id, from);
-    match forgotten {
+    match state.meta.is_forgotten_at(&project.id, &who, from) {
         Ok(false) => {}
         Ok(true) => return StatusCode::OK.into_response(),
         // Not known: refused, and sent again later, rather than stored.
@@ -98,7 +103,7 @@ pub(crate) async fn ingest(
             &root,
             &project.id,
             &chunk.session_id,
-            &chunk.distinct_id,
+            &who,
             chunk.seq,
             &chunk.events,
             chrono::Utc::now(),

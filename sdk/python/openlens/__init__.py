@@ -184,6 +184,10 @@ def _fits(event: str, line: bytes, props: dict[str, Any]) -> bool:
     return len(_encode({k: v for k, v in props.items() if k not in apart})) <= MAX_PROPERTIES
 
 
+# What a token is made of: anything else in a header is an error.
+_TOKEN = re.compile(r"[!-~]+")
+
+
 class ForgetError(Exception):
     """What `forget` raises: OpenLens did not say that the person is erased.
     `status` is its answer, 0 without one; `retryable`: the same call may work
@@ -557,8 +561,10 @@ class OpenLens:
         "canceled". `at` as a datetime is UTC when it has no time zone. No
         card and no billing address. False on any error, never raises."""
         try:
-            if not self.token:
-                raise ValueError("OpenLens: subscription() needs the client's token")
+            token = str(self.token or "").strip()
+            # Checked here: http.client says a token it cannot send in its error.
+            if not _TOKEN.fullmatch(token):
+                raise ValueError("OpenLens: subscription() needs the client's token: an API token with the `write` scope")
             body = {
                 "account": account,
                 "subscription": subscription,
@@ -573,7 +579,7 @@ class OpenLens:
             }
             data = json.dumps({k: v for k, v in body.items() if v is not None}).encode()
             url = f"{self.host}/api/projects/{urllib.parse.quote(self.project, safe='')}/subscriptions"
-            headers = {"content-type": "application/json", "authorization": f"Bearer {self.token}"}
+            headers = {"content-type": "application/json", "authorization": f"Bearer {token}"}
             req = urllib.request.Request(url, data=data, method="POST", headers=headers)
             with _send_to_host(req, self.timeout) as r:
                 r.read()
@@ -598,7 +604,7 @@ class OpenLens:
             raise ForgetError("OpenLens: forget() needs the id of a person")
         if reason not in ("leave", "withdraw"):
             raise ForgetError('OpenLens: forget() takes the reason "leave" or "withdraw"')
-        if not re.fullmatch(r"[!-~]+", self._erase_token):
+        if not _TOKEN.fullmatch(self._erase_token):
             raise ForgetError("OpenLens: forget() needs the client's erase_token: an API token with the `erase` scope")
         path = f"/api/projects/{_segment(self.project)}/people/{_segment(who)}/forget"
         end = time.monotonic() + FORGET_SECONDS
