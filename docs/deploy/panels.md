@@ -4,7 +4,7 @@ Dokploy, CapRover, Dokku, Portainer, Unraid and TrueNAS all run the one Docker i
 
 Whatever the panel, the rules are those of [docker.md](docker.md):
 
-- **The image:** `ghcr.io/philippe-arnd/openlens`, on a channel: a minor such as `:0.6` (patches only) or `:latest`, never `:edge`. Its platforms are listed in [README.md](README.md#image-and-release-channels).
+- **The image:** `ghcr.io/philippe-arnd/openlens`, on a channel: `:latest`, or a minor such as `:0.19` (patches only, and no security fix once the next minor is out), never `:edge`. Its platforms are listed in [README.md](README.md#image-and-release-channels).
 - **One volume at `/data`,** writable by the image's user (uid 65532). A new named volume gets the right owner by itself; a host folder needs `chown 65532:65532`, or the container run as the folder's owner.
 - **One instance.** OpenLens is the only writer of its data: never scale it above 1, and update it by stopping the old container before starting the new one, which is what a plain redeploy does.
 - **Port 8686,** behind the panel's proxy with HTTPS. Set `OPENLENS_PUBLIC_URL` to the public address.
@@ -17,7 +17,7 @@ The Compose file the panels below take:
 ```yaml
 services:
   openlens:
-    image: ghcr.io/philippe-arnd/openlens:0.6
+    image: ghcr.io/philippe-arnd/openlens:latest
     restart: unless-stopped
     environment:
       OPENLENS_PUBLIC_URL: https://analytics.example.com
@@ -48,10 +48,10 @@ Updates: **Deploy** again pulls the channel tag. To redeploy on a schedule or fr
 [`deploy/caprover/openlens.yml`](../../deploy/caprover/openlens.yml) is a one-click app template:
 
 1. **Apps → One-Click Apps/Databases → TEMPLATE** (the last entry of the list), paste the file, **Next**.
-2. Name the app (for example `openlens`) and pick the channel (`0.6` by default). The public URL is set to `https://<app>.<your root domain>`.
+2. Name the app (for example `openlens`) and pick the channel (`latest` by default). The public URL is set to `https://<app>.<your root domain>`.
 3. In the app's **HTTP Settings**, **Enable HTTPS**, then **Force HTTPS**. Print the owner link on the host: `docker exec $(docker ps -q -f name=srv-captain--openlens) openlens owner-link`.
 
-Keep the app at one instance. Updates: **Deployment → Deploy via ImageName** with the same channel tag (`ghcr.io/philippe-arnd/openlens:0.6`) pulls it again; CapRover's Swarm service stops the old container first.
+Keep the app at one instance. Updates: **Deployment → Deploy via ImageName** with the same channel tag (`ghcr.io/philippe-arnd/openlens:latest`) pulls it again; CapRover's Swarm service stops the old container first.
 
 ## Dokku
 
@@ -66,12 +66,12 @@ dokku storage:mount openlens /var/lib/dokku/data/storage/openlens:/data
 dokku config:set --no-restart openlens OPENLENS_PUBLIC_URL=https://analytics.example.com
 dokku domains:set openlens analytics.example.com
 dokku ports:set openlens http:80:8686
-dokku git:from-image openlens ghcr.io/philippe-arnd/openlens:v0.6.0
+dokku git:from-image openlens ghcr.io/philippe-arnd/openlens:vX.Y.Z
 dokku letsencrypt:enable openlens    # with the dokku-letsencrypt plugin
 dokku enter openlens web /usr/local/bin/openlens owner-link   # first start: a single-use owner link, valid 1 hour
 ```
 
-Dokku deploys an image when its name changes, so it follows releases rather than a channel: `dokku git:from-image openlens ghcr.io/philippe-arnd/openlens:v0.6.1` updates to a release, and the same command with the previous release goes back. Backups: `dokku enter openlens web /usr/local/bin/openlens backup --into /data/backups/daily --keep 7`.
+Dokku deploys an image when its name changes, so it follows releases rather than a channel: `dokku git:from-image openlens ghcr.io/philippe-arnd/openlens:vX.Y.Z` updates to a release, and the same command with the previous release goes back. Backups: `dokku enter openlens web /usr/local/bin/openlens backup --into /data/backups/daily --keep 7`.
 
 ## Portainer
 

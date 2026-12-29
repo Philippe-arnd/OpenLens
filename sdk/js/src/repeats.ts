@@ -9,9 +9,10 @@
  */
 
 /** A fingerprint already sent in session `sid`, its event and properties,
- * and the repeats counted since the last flush. */
+ * and the repeats counted since the last flush. No session: nobody was
+ * using the page. */
 interface Seen {
-  sid: string;
+  sid: string | undefined;
   event: string;
   props: Record<string, unknown>;
   n: number;
@@ -19,7 +20,7 @@ interface Seen {
 
 /** A repeat event to send, in the session of its first event. */
 export interface Repeat {
-  sid: string;
+  sid: string | undefined;
   event: string;
   props: Record<string, unknown>;
 }
@@ -33,7 +34,7 @@ export class Repeats {
   /** Is this the first `event` with fingerprint `key` in session `sid`?
    * Then send it; else it is counted. `props` are what its repeat event
    * will carry. */
-  first(event: string, key: string, sid: string, props: Record<string, unknown>): boolean {
+  first(event: string, key: string, sid: string | undefined, props: Record<string, unknown>): boolean {
     const k = `${event} ${key}`;
     const s = this.seen.get(k);
     if (s && s.sid === sid) {
@@ -65,9 +66,9 @@ export class Repeats {
 /** The fingerprint of an error: its message and the first stack frame
  * with a position (the message alone without one). */
 export function errorKey(kind: string, message: string, stack?: string): string {
-  const frame = stack
-    ?.split("\n")
+  const frame = (stack || "")
+    .split("\n")
     .map((l) => l.trim())
     .find((l) => /:\d+:\d+\)?$/.test(l));
-  return `${kind} ${message.slice(0, 200)} ${frame ?? ""}`;
+  return `${kind} ${message.slice(0, 200)} ${frame || ""}`;
 }

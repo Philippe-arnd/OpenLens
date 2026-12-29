@@ -34,6 +34,8 @@ mod disk_use;
 mod env_docs;
 mod file_length;
 mod layers;
+#[cfg(all(test, target_os = "linux"))]
+mod script_tests;
 mod server_sql;
 mod sql_guard;
 

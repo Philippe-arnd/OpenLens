@@ -22,15 +22,15 @@ function serverOf(src: string): string {
 
 window.openlens = openlens;
 const script = document.currentScript as HTMLScriptElement | null;
-const key = script?.dataset.key;
-if (script && key) {
+if (script && script.dataset.key) {
+  const d = script.dataset;
   openlens.init({
-    host: script.dataset.host || serverOf(script.src),
-    key,
+    host: d.host || serverOf(script.src),
+    key: d.key!,
     release: detectRelease(script),
-    environment: script.dataset.environment || undefined,
-    replay: script.dataset.replay !== "off" && script.dataset.cookieless === undefined,
-    cookieless: script.dataset.cookieless !== undefined && script.dataset.cookieless !== "false",
-    consent: (script.dataset.consent as "granted" | "pending" | "denied" | undefined) || undefined,
+    environment: d.environment,
+    replay: d.replay !== "off" && d.cookieless === undefined,
+    cookieless: d.cookieless !== undefined && d.cookieless !== "false",
+    consent: d.consent as "granted" | "pending" | "denied" | undefined,
   });
 }

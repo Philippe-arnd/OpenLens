@@ -24,13 +24,20 @@ spec:
             fsGroup: 65532
             seccompProfile:
               type: RuntimeDefault
-          # The data volume is ReadWriteOnce: run next to the OpenLens pod.
+          # The data volume is ReadWriteOnce: run next to the OpenLens pod, on
+          # the node that the chart's own affinity chose for it.
           affinity:
             podAffinity:
               requiredDuringSchedulingIgnoredDuringExecution:
                 - labelSelector:
                     matchLabels: {{- include "openlens.selector" . | nindent 22 }}
                   topologyKey: kubernetes.io/hostname
+          {{- with .Values.nodeSelector }}
+          nodeSelector: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations: {{- toYaml . | nindent 12 }}
+          {{- end }}
           containers:
             - name: backup
               image: {{ include "openlens.image" . | quote }}

@@ -170,6 +170,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
+- **`identify` with another user than the one before starts a new session**, and so a new recording.
+- **Errors and failed requests no longer extend a session**: in a tab nobody has used for 30 minutes they are counted in no session, so the long sessions of idle tabs get shorter.
+- **With `consent: "pending"`, flags wait for the answer** (D-288): `isEnabled` and `variant` give the last answer kept in the browser, or false, until the visitor accepts.
+- **The CapRover, Unraid and Nomad recipes and the commands of the guides follow `:latest`** instead of `:0.6` (D-291). An existing install keeps its channel; a minor gets no security fix once the next one is out.
+- **The Kubernetes guide says to bring your own token Secret with Argo CD** (`adminToken.existingSecret`): without it, each sync made a new token.
 - **An S3 key that cannot delete ends each hourly pass at the first refusal**, and the log says why (D-285).
 - **Web Vitals count the best page loads**: a page where nothing moves reports a CLS of 0, and a visit of fast interactions reports its first one. The p75 of CLS and INP falls once an app loads the new SDK, with no change in the app.
 - **Placeholders and the labels of submit buttons read as stars in replays**, unless the app marks them `data-openlens-unmask` (D-289).
@@ -304,6 +309,17 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **Accepting after a refusal starts the whole capture at once**, not only the replay.
+- **A logout in one tab is a logout in the others.** The next user no longer gets the flags or traits of the one before, and a cookieless logout no longer makes a new visitor.
+- **A property that JSON cannot write** (a BigInt, an object that holds itself) no longer stops the capture of the browser SDK: it is left out.
+- **The browser SDK no longer makes some valid `fetch` calls fail**, and a reused `XMLHttpRequest` reports a failure once.
+- **In a single-page app, Web Vitals name the page that was loaded**, and the scroll depth is that of the page being left. In a fixed layout, it is that of the part that scrolls.
+- **systemd**: a rollback of `openlens-update` deletes nothing before the copy it puts back is whole. `install.sh` run again keeps an `openlens.service` you changed, and a new channel stops the daily updates of the previous one. The newest release of an older minor is found again.
+- **Docker Compose**: `openlens-compose-update` goes back to the previous image when the new container cannot be started, instead of leaving OpenLens stopped.
+- **Nomad and Docker Swarm**: an update that was rolled back is reported as such and not tried again every day. For Swarm, `openlens-swarm-update` replaces the daily `docker stack deploy`.
+- **NixOS**: the package has the version of its release instead of 0.12.0, so an upgrade copies the data first and *Update available* is right.
+- **Kubernetes**: a new version has 15 minutes to copy its data before it answers (it had 2), so the upgrade of a large volume no longer restarts for ever. The backup and update jobs follow `nodeSelector` and `tolerations`; on a dedicated node, no backup ran.
+- **Releases**: the notes no longer depend on the length of `[Unreleased]`, and the upgrade check and the release summary fail when they cannot read a part.
 - **Old days on S3 no longer get stuck** (D-285): after a backup is put back, when an erasure removed their daily tables, or when the S3 key cannot delete, erasures and exports go on and the disk does not fill up. An export no longer holds people forgotten since a day moved to S3.
 - **An export whose client stops reading no longer blocks the others**: after a minute it is cut with an error, and the next export runs.
 - **A busy metadata store no longer makes a good API token look revoked**: `/mcp` and the API answer 503 instead of 401, and the address is not locked out.
@@ -484,6 +500,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - Footer links are underlined, so the *Security update available* notice (red) stays distinguishable from the footer text in the dark theme (WCAG 2.2 AA, axe `link-in-text-block`) (#957).
 
 ### Security
+- **Consent holds from the first moment** (D-288): with `consent: "pending"`, the browser SDK writes nothing to the device and asks the server for nothing until the visitor accepts. After a no, `identify` keeps and sends nothing. A no given before `init` counts, and Do Not Track, Global Privacy Control and robots win over a yes.
+- **A no leaves nothing behind**: `setConsent(false)` removes the ids, traits, flags and unsent requests that the SDK kept in the browser. A later yes starts a new visitor.
+- **Clicks and submits hold nothing a person typed**: a submit no longer sends the form's text, nor a click the text around a text area, a list or an editable part. Mail and phone links are not sent, and only the site of the referrer is.
+- **The public site shows release notes as text and http(s) links only.**
 - **Replays keep neither the query string of the page's address nor the text of attributes** (D-289): `title`, `alt`, `placeholder`, `aria-label`, link and form addresses, and the values of hidden fields and choices are masked too. The recorder comes from the server, so apps get this without a change. Recordings made before the upgrade are not rewritten; they expire after 30 days.
 - **A login link with a role or projects but no email is refused** (API, MCP, CLI), and `create_token` refuses a list of projects that it cannot read.
 - **An erasure fails, instead of reporting success**, when a recording could not be deleted or its owner could not be read.

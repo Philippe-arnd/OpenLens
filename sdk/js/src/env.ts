@@ -2,21 +2,9 @@
 
 export function detectEnvironment(host: string): string {
   const h = host.toLowerCase();
-  if (
-    h === "localhost" ||
-    h === "0.0.0.0" ||
-    h === "[::1]" ||
-    h.startsWith("127.") ||
-    h.endsWith(".local") ||
-    h.endsWith(".localhost") ||
-    h.endsWith(".test")
-  ) {
-    return "development";
-  }
+  if (/^(localhost$|0\.0\.0\.0$|\[::1\]$|127\.)|\.(local|localhost|test)$/.test(h)) return "development";
   if (/(^|[.-])(staging|stage|stg)([.-]|$)/.test(h)) return "staging";
-  if (/(^|[.-])(preview|pr-\d+|review)([.-]|$)/.test(h) || h.endsWith(".vercel.app") || h.endsWith(".netlify.app")) {
-    return "preview";
-  }
+  if (/(^|[.-])(preview|pr-\d+|review)([.-]|$)|\.(vercel|netlify)\.app$/.test(h)) return "preview";
   // No pattern: the server's host rules decide; without one it stays apart
   // from production (D-034).
   return "unknown";
@@ -26,11 +14,10 @@ export function detectEnvironment(host: string): string {
  * `<meta name="openlens-release">`, else the generic `<meta name="release">`
  * some frameworks emit (#495). */
 export function detectRelease(script?: HTMLScriptElement | null): string | undefined {
-  const fromScript = script?.dataset.release;
-  if (fromScript) return fromScript;
+  if (script && script.dataset.release) return script.dataset.release;
   for (const name of ["openlens-release", "release"]) {
     const meta = document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);
-    if (meta?.content) return meta.content;
+    if (meta && meta.content) return meta.content;
   }
   return undefined;
 }
