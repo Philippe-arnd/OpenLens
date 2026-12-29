@@ -99,7 +99,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let day: NaiveDate = "2026-03-17".parse().unwrap();
         let (state, project) = crate::jobs_tests::server_with(dir.path(), &[day]).await;
-        let late = crate::jobs_tests::view(&project, day);
+        // Another event than the one stored, or it is dropped as sent twice.
+        let late = Event {
+            uuid: "late".into(),
+            ..crate::jobs_tests::view(&project, day)
+        };
         state.writer.lock().unwrap().append(&[late]).unwrap();
         let now = Utc::now();
         let waits = || under_way(&state, &project, day, now);
