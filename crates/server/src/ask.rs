@@ -200,6 +200,7 @@ pub(crate) fn tsv(rows: &[Map<String, Value>]) -> String {
 /// The project brief (about 1.5k tokens), rebuilt daily and when the map
 /// changes: it sits in the cached prefix.
 async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
+    let generation = state.boards.generation(&p.id);
     let map = crate::load_map(state, &p.id).await;
     let version = map.as_ref().map_or(0, |(_, v)| *v);
     if let Some((v, b)) = state.caches.ask_briefs.get(&p.id)
@@ -241,10 +242,8 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
             return s;
         }
     }
-    state
-        .caches
-        .ask_briefs
-        .insert(p.id.clone(), (version, s.clone()));
+    let (briefs, kept) = (&state.caches.ask_briefs, (version, s.clone()));
+    crate::privacy::keep(state, &p.id, generation, briefs, p.id.clone(), kept);
     s
 }
 

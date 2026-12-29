@@ -2,6 +2,7 @@
 //! data (right of access), and the audit log of admin actions.
 
 use std::collections::HashSet;
+use std::hash::Hash;
 use std::sync::Mutex;
 
 use axum::Json;
@@ -13,6 +14,7 @@ use serde_json::json;
 
 use crate::AppState;
 use crate::auth;
+use crate::cache::Bounded;
 use crate::web::html_page;
 
 /// Held while files are rewritten (compaction, erasure), so two rewrites
@@ -129,13 +131,44 @@ pub(crate) fn forget_blocking(
         replays +=
             openlens_replay::erase(&state.data_dir, project, id).map_err(|e| e.to_string())?;
     }
-    state.boards.forget(project);
+    erased(state, project);
     state.boards.closed().project_changed(project);
-    state.caches.board_jobs.forget(project);
     crate::feedback_themes::forgotten(state, project);
     // Out of every follow-up question's cohort at once (#1131).
     crate::cohorts::forgotten(state, project, &ids);
     Ok((ids.len(), events, replays))
+}
+
+/// Events of `project` were erased, or moved to another environment: nothing
+/// computed before now is shown again (D-264, D-266).
+pub(crate) fn erased(state: &AppState, project: &str) {
+    // Marked first, for what is being computed ([`keep`]).
+    state.boards.forget(project);
+    state.query.kept().forget(project);
+    let c = &state.caches;
+    c.board_jobs.forget(project);
+    c.ask_briefs.remove(&project.to_owned());
+    c.ask_last_sent.remove(&project.to_owned());
+    // Kept per link and per map: every project's go.
+    c.share_pages.clear();
+    c.handbook.clear();
+}
+
+/// Keep `value` in `cache`, unless events of `project` were erased since its
+/// data were at `generation`, before `value` was computed.
+pub(crate) fn keep<K: Eq + Hash + Clone, V>(
+    state: &AppState,
+    project: &str,
+    generation: u64,
+    cache: &Bounded<K, V>,
+    key: K,
+    value: V,
+) {
+    cache.insert(key.clone(), value);
+    // Looked at last: an erasure that comes later empties the cache itself.
+    if state.boards.erased_since(project, generation) {
+        cache.remove(&key);
+    }
 }
 
 /// The anonymous ids that were linked to a person by `$identify`.
