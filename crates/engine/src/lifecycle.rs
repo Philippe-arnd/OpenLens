@@ -188,6 +188,9 @@ struct Counts {
     ids: i64,
     cookieless: i64,
     linked: i64,
+    /// The days on which the `linked` accounts came logged out, one per
+    /// account and day.
+    linked_days: i64,
     accounts: i64,
     invited: i64,
     activated: i64,
@@ -206,6 +209,7 @@ impl Counts {
         self.ids += o.ids;
         self.cookieless += o.cookieless;
         self.linked += o.linked;
+        self.linked_days += o.linked_days;
         self.accounts += o.accounts;
         self.invited += o.invited;
         self.activated += o.activated;
@@ -245,9 +249,15 @@ fn line(value: String, c: &Counts, p: Present) -> LifecycleLine {
     // Visitors come before the first user, so the days are those of all.
     let visitors = |n: i64| p.span.mean(p.daily.of_all(), n);
     if p.visitors {
+        // Counted like `visitors`: once, or once a day.
+        let linked = if p.daily.on() {
+            c.linked_days
+        } else {
+            c.linked
+        };
         stages.push(Stage {
             key: "visitor",
-            people: visitors(c.visitors + c.linked),
+            people: visitors(c.visitors + linked),
         });
     }
     stages.push(Stage {
@@ -424,9 +434,10 @@ pub(crate) async fn compute(
         "WITH x AS (SELECT distinct_id, max(last_ts) AS last_ts, sum(successes) AS successes{in_rows} \
          FROM {rows} WHERE {FOLLOWED} GROUP BY distinct_id){keyed}, \
          s AS (SELECT person, COALESCE(signed_up, first_seen) AS signup FROM persons), \
-         l AS (SELECT DISTINCT a.person FROM (SELECT DISTINCT distinct_id FROM raw_events \
+         l AS (SELECT a.person, count(DISTINCT r.date) AS days \
+               FROM (SELECT DISTINCT distinct_id, date FROM raw_events \
                WHERE {w} AND distinct_id IN (SELECT anon FROM person_aliases)) r \
-               JOIN person_aliases a ON a.anon = r.distinct_id), \
+               JOIN person_aliases a ON a.anon = r.distinct_id GROUP BY a.person), \
          pay AS ({payers}), \
          inv AS (SELECT DISTINCT distinct_id FROM {src} WHERE {w} AND event = '{ACCEPTED}') \
          SELECT {key} AS g, s.signup >= {start} AS fresh, count(*) AS accounts, \
@@ -434,6 +445,7 @@ pub(crate) async fn compute(
          sum(CASE WHEN x.successes > 0 THEN 1 ELSE 0 END) AS activated, \
          sum(CASE WHEN pay.distinct_id IS NOT NULL THEN 1 ELSE 0 END) AS paid, \
          sum(CASE WHEN l.person IS NOT NULL THEN 1 ELSE 0 END) AS linked, \
+         sum(coalesce(l.days, 0)) AS linked_days, \
          sum(CASE WHEN s.signup < {churn_cut} THEN 1 ELSE 0 END) AS judged, \
          sum(CASE WHEN s.signup < {churn_cut} AND x.last_ts >= {week} THEN 1 ELSE 0 END) AS retained, \
          sum(CASE WHEN s.signup < {churn_cut} AND x.last_ts < {churn_cut} THEN 1 ELSE 0 END) AS churned, \
@@ -509,6 +521,7 @@ pub(crate) async fn compute(
         c.activated += int(row, "activated");
         c.paid += int(row, "paid");
         c.linked += int(row, "linked");
+        c.linked_days += int(row, "linked_days");
         c.judged += int(row, "judged");
         c.retained += int(row, "retained");
         c.churned += int(row, "churned");
