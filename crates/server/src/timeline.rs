@@ -241,6 +241,9 @@ pub(crate) async fn api_list(
     if !auth::has_bearer(&state, &headers) {
         return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
+    if let Err(r) = crate::api::known_project(&state, &id).await {
+        return *r;
+    }
     let marks = collect(&state, &id, &[], 90);
     Json(json!({ "timeline": marks.iter().map(|m| json!({ "day": m.day, "kind": m.kind, "text": m.text })).collect::<Vec<_>>() })).into_response()
 }
@@ -255,6 +258,9 @@ pub(crate) async fn api_add(
 ) -> Response {
     if !auth::has_bearer(&state, &headers) {
         return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
+    }
+    if let Err(r) = crate::api::known_project(&state, &id).await {
+        return *r;
     }
     let day = b
         .day

@@ -91,3 +91,24 @@ async fn a_busy_project_keeps_its_latest_change_on_the_timeline() {
     assert_eq!(all.last().unwrap().4, "last");
     assert!(all.iter().all(|e| e.4 != "first"));
 }
+
+/// A note or a comment on a project that does not exist was answered 201
+/// and kept where nobody sees it.
+#[tokio::test]
+async fn a_note_or_a_comment_on_an_unknown_project_is_refused() {
+    let h = harness();
+    let (note, comment) = (r#"{"body":"Deployed v2"}"#, r#"{"at":1,"body":"Here"}"#);
+    for (path, body) in [("timeline", note), ("replays/s1/comments", comment)] {
+        for (method, body, known) in [
+            ("GET", "", StatusCode::OK),
+            ("POST", body, StatusCode::CREATED),
+        ] {
+            for (project, expected) in [("default", known), ("typo", StatusCode::NOT_FOUND)] {
+                let uri = format!("/api/projects/{project}/{path}");
+                let (s, v) = crate::team::api_as(&h, method, &uri, "adm_test", body).await;
+                assert_eq!(s, expected, "{method} {uri}: {v}");
+            }
+        }
+    }
+    assert!(h.state.meta.notes("typo", "2000-01-01").unwrap().is_empty());
+}

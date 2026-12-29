@@ -101,6 +101,9 @@ pub(crate) async fn api_list(
     if !auth::has_bearer(&state, &headers) {
         return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
+    if let Err(r) = crate::api::known_project(&state, &project).await {
+        return *r;
+    }
     let meta = state.meta.clone();
     match tokio::task::spawn_blocking(move || meta.replay_comments(&project, &session)).await {
         Ok(Ok(c)) => Json(json!({ "comments": c })).into_response(),
@@ -128,6 +131,9 @@ pub(crate) async fn api_add(
     }
     if !openlens_replay::valid_id(&session) {
         return crate::apierr::json(StatusCode::BAD_REQUEST, "invalid session id");
+    }
+    if let Err(r) = crate::api::known_project(&state, &project).await {
+        return *r;
     }
     let meta = state.meta.clone();
     let at = (b.at.max(0.0) * 1000.0) as i64;
