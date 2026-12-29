@@ -143,7 +143,8 @@ const asked = new Set<string>();
 let sawPage = false;
 
 function uuid(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  // Only in a secure context.
+  if (crypto.randomUUID as unknown) return crypto.randomUUID();
   const hex = (from = 0) => fnv("" + Math.random()).slice(from);
   return `${hex()}-${hex(4)}-4${hex(5)}-a${hex(5)}-${hex()}${hex(4)}`;
 }
@@ -194,7 +195,8 @@ function forget(): void {
 
 /** A visitor nobody knows yet. */
 function fresh(): State {
-  return cfg!.cookieless ? { anon: COOKIELESS, dims: {}, sid: COOKIELESS, last: 0 } : { anon: uuid(), dims: {}, sid: uuid(), last: 0 };
+  const id = () => (cfg!.cookieless ? COOKIELESS : uuid());
+  return { anon: id(), dims: {}, sid: id(), last: 0 };
 }
 
 /** Pick up what another tab of the same app saved (login, logout, the
@@ -343,18 +345,25 @@ function after(event: string, rage?: boolean): void {
   if (rage || (event === "$error" && !idle())) {
     state.rs = { sid: state.sid, on: true };
     save();
-    window.__openlensReplay?.wake?.();
+    wake();
   }
   if (event === "$pageview") sawPage = true;
   maybeSurvey(event);
-  window.__openlensMood?.seen?.(event);
+  const m = window.__openlensMood;
+  if (m && m.seen) m.seen(event);
+}
+
+/** Tell the recorder of a trigger, the rate or the visitor's answer. */
+function wake(): void {
+  const r = window.__openlensReplay;
+  if (r && r.wake) r.wake();
 }
 
 /** Load one of OpenLens's lazy bundles (`/r.js`, `/s.js`, `/m.js`: the
  * server serves `/c.js` with their hashed URLs in their place). */
-function script(host: string, file: string): void {
+function script(file: string): void {
   const s = document.createElement("script");
-  s.src = host + file;
+  s.src = cfg!.host + file;
   s.async = true;
   document.head.appendChild(s);
 }
@@ -364,30 +373,24 @@ function script(host: string, file: string): void {
  * it may show: consent granted, not cookieless, not internal, and this
  * browser due (asked 30 days ago or more). */
 function startMood(after: unknown): void {
-  if (!cfg || cfg.cookieless || consent !== "granted" || state.dims.internal || !Array.isArray(after) || window.__openlensMood) return;
-  const key = storageKey();
-  try {
-    if (!due(localStorage.getItem(`${key}_mood`), Date.now())) return;
-  } catch {
-    return;
-  }
+  if (!cfg || !deviceStore() || state.dims.internal || !Array.isArray(after) || window.__openlensMood || !due(kept("_mood"), Date.now())) return;
   window.__openlensMood = {
     after: after.filter((e): e is string => typeof e === "string"),
-    key,
+    key: storageKey(),
     allowed: () => consent === "granted" && !state.dims.internal,
     busy: () => surveyOpen,
     track,
     flush,
   };
-  script(cfg.host, "/m.js");
+  script("/m.js");
 }
 
 /** Show a micro-survey after its trigger event, once per user, never to
  * the team (#1131). */
 function maybeSurvey(event: string): void {
-  if (surveyOpen || window.__openlensMood?.open || consent !== "granted" || !cfg || state.dims.internal) return;
+  if (surveyOpen || (window.__openlensMood && window.__openlensMood.open) || consent !== "granted" || state.dims.internal) return;
   // Storage blocked: once per user could not be kept.
-  if (!cfg.cookieless && !deviceStore()) return;
+  if (!cfg!.cookieless && !deviceStore()) return;
   const s = activeSurveys.find((x) => x.trigger === event && !asked.has(x.key) && !kept(`_survey_${x.key}`));
   if (!s) return;
   surveyOpen = true;
@@ -403,11 +406,7 @@ function maybeSurvey(event: string): void {
     __openlensSurveyShow?: () => void;
   };
   w.__openlensSurvey = { survey: s, answer: (v) => close({ $answer: v }), dismiss: () => close({ $dismissed: true }) };
-  const host = cfg.host;
-  setTimeout(() => {
-    if (w.__openlensSurveyShow) w.__openlensSurveyShow();
-    else script(host, "/s.js");
-  }, 1200);
+  setTimeout(() => (w.__openlensSurveyShow ? w.__openlensSurveyShow() : script("/s.js")), 1200);
 }
 
 /** A search in the app and how many results it gave. Its text is sent only when it found nothing. */
@@ -443,14 +442,14 @@ let flagsAsked = 0;
 
 /** Fetch the flags that are on for the current user. */
 function loadFlags(): void {
-  if (!cfg || !origFetch || consent !== "granted") return;
-  const q = new URLSearchParams({ key: cfg.key, distinct_id: state.uid || state.anon });
+  if (!origFetch || consent !== "granted") return;
+  const q = new URLSearchParams({ key: cfg!.key, distinct_id: state.uid || state.anon });
   for (const k of DIMS) if (state.dims[k]) q.set(k, state.dims[k]!);
   for (const [k, v] of Object.entries(state.dims.properties || {}).slice(0, 20)) {
     if (v !== undefined && v !== null && v !== "") q.set(`p.${k.toLowerCase()}`, String(v).slice(0, 100));
   }
   const n = ++flagsAsked;
-  origFetch(`${cfg.host}/flags?${q}`)
+  origFetch(`${cfg!.host}/flags?${q}`)
     .then((r) => (r.ok ? r.json() : null))
     .then((j: { flags?: string[]; variants?: Record<string, string>; surveys?: SurveyDef[]; replay_rate?: unknown; sample_rate?: unknown; sister_hosts?: unknown; mood?: unknown } | null) => {
       if (!j || n !== flagsAsked) return;
@@ -465,7 +464,7 @@ function loadFlags(): void {
       // and without a budget (no `sample_rate`) every session sends all.
       keep("_rate", (replayRate = validRate(j.replay_rate) ?? 1));
       keep("_srate", (sampleRate = validRate(j.sample_rate) ?? 1));
-      window.__openlensReplay?.wake?.();
+      wake();
       if (j.flags) {
         keep("_flags", (activeFlags = j.flags));
         keep("_variants", (activeVariants = j.variants || {}));
@@ -487,9 +486,8 @@ export function variant(key: string): string | null {
 
 /** `created_at` as RFC 3339, or nothing when it is not a date. */
 function createdAt(v: string | Date | undefined): string | undefined {
-  if (v === undefined || v === null) return undefined;
-  const t = v instanceof Date ? v : new Date(String(v));
-  return isNaN(t.getTime()) ? undefined : t.toISOString();
+  const t = new Date(v instanceof Date ? v : String(v));
+  return isNaN(+t) ? undefined : t.toISOString();
 }
 
 /** Identify the logged-in user and the dimensions OpenLens slices by.
@@ -557,7 +555,7 @@ export function setConsent(granted: boolean): void {
     if (cfg.replay !== false && !cfg.cookieless) startReplay();
   }
   // The recorder stops and empties its buffer (#327), or starts afresh.
-  window.__openlensReplay?.wake?.();
+  wake();
 }
 
 /** Send queued events now. */
@@ -603,7 +601,7 @@ const unloadBudget = new UnloadBudget();
 /** localStorage, when the SDK may write to the device at all: not in
  * cookieless mode, not without consent. */
 function deviceStore(): Store | undefined {
-  if (!cfg || cfg.cookieless || consent !== "granted") return undefined;
+  if (cfg!.cookieless || consent !== "granted") return undefined;
   try {
     return localStorage;
   } catch {
@@ -626,9 +624,9 @@ function unloadSender(): Sender {
 /** Send what the last visit could not, before anything else. */
 function resendParked(): void {
   const s = deviceStore();
-  if (!s || !cfg) return;
+  if (!s) return;
   for (const p of takeParked(s, Date.now())) {
-    if (!p.url.startsWith(`${cfg.host}/`)) continue;
+    if (!p.url.startsWith(`${cfg!.host}/`)) continue;
     post(p.url, p.body, false, () => consent === "granted" && park(s, p));
   }
 }
@@ -728,6 +726,8 @@ function describe(el: Element, path?: EventTarget[]): Props {
   return p;
 }
 
+const gone = () => document.visibilityState === "hidden";
+
 /** Hear `type` before the page does; never stops or delays it. */
 const on = (type: string, f: (e: Event) => void) => addEventListener(type, f, { capture: true, passive: true });
 
@@ -765,9 +765,9 @@ function autocapture(): void {
   on("pointerdown", seen);
   on("keydown", seen);
   on("scroll", () => (maxScroll = Math.max(maxScroll, depth(0))));
-  addEventListener("visibilitychange", () => document.visibilityState === "hidden" && reportScroll(), true);
+  on("visibilitychange", () => gone() && reportScroll());
 
-  document.addEventListener(
+  on(
     "click",
     (e) => {
       // The composed path reaches inside open shadow roots, where e.target
@@ -784,43 +784,41 @@ function autocapture(): void {
         : {};
       track("$click", { ...describe(target, path), ...pos, ...(raged ? { $rage: true } : {}) });
     },
-    true,
   );
   const onSubmit = (e: Event) => {
     const form = e.target instanceof HTMLFormElement ? e.target : null;
     if (!form || marked(lineage(form), "ignore")) return;
     track("$submit", { ...describe(form), $form: formName(form) });
   };
-  document.addEventListener("submit", onSubmit, true);
+  on("submit", onSubmit);
   // Form fields (#232): one `$field` event when a field is left, with the
   // time spent in it and whether it changed. The value never leaves the
   // page; passwords and ignored or masked fields send nothing.
   const fields = new WeakMap<Element, { t: number; v: string }>();
   const fieldOf = (e: Event) => {
-    const el = e.composedPath()[0];
-    if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) return null;
+    const el = e.composedPath()[0] as HTMLInputElement;
+    if (!(el instanceof Element && el.matches("input,textarea,select"))) return null;
     if (/^(password|hidden|submit|button|reset|image|file)$/.test(el.type)) return null;
     const form = el.form;
     const up = lineage(el);
     return !form || marked(up, "ignore") || marked(up, "mask") ? null : { el, form };
   };
-  document.addEventListener(
+  on(
     "focusin",
     (e) => {
       const f = fieldOf(e);
       if (f) fields.set(f.el, { t: Date.now(), v: f.el.value });
     },
-    true,
   );
-  document.addEventListener(
+  on(
     "focusout",
     (e) => {
       const f = fieldOf(e);
       const start = f && fields.get(f.el);
       if (!f || !start) return;
       fields.delete(f.el);
-      const label = f.el.labels?.[0]?.textContent?.trim();
-      const name = (f.el.getAttribute("name") || f.el.id || f.el.getAttribute("aria-label") || label || f.el.type || "field").slice(0, 60);
+      const [label] = f.el.labels || [];
+      const name = (f.el.getAttribute("name") || f.el.id || f.el.getAttribute("aria-label") || (label && label.textContent!.trim()) || f.el.type).slice(0, 60);
       track("$field", {
         $form: formName(f.form),
         $field: name,
@@ -828,7 +826,6 @@ function autocapture(): void {
         $changed: f.el.value !== start.v,
       });
     },
-    true,
   );
   // `submit` does not leave a shadow root: listen on each open root the
   // user reaches (focus or click inside it comes before any submit).
@@ -841,8 +838,8 @@ function autocapture(): void {
       }
     }
   };
-  document.addEventListener("focusin", watch, true);
-  document.addEventListener("pointerdown", watch, true);
+  on("focusin", watch);
+  on("pointerdown", watch);
 
   // Errors: one per session and fingerprint, then a count (#703).
   const report = (kind: string, message: string, stack?: string, source?: string) =>
@@ -853,7 +850,7 @@ function autocapture(): void {
       $source: source,
     });
   addEventListener("error", (e) => {
-    if (e instanceof ErrorEvent) report("error", e.message || "error", e.error?.stack, `${e.filename}:${e.lineno}:${e.colno}`);
+    if (e instanceof ErrorEvent) report("error", e.message || "error", e.error && e.error.stack, `${e.filename}:${e.lineno}:${e.colno}`);
   });
   addEventListener("unhandledrejection", (e) => {
     const r = e.reason;
@@ -867,20 +864,13 @@ function autocapture(): void {
   // Failed requests: path and status only, never bodies. Our own calls are
   // skipped. How they failed (#958): time to failure, hidden page, aborted,
   // the network as the browser says it.
-  const own = (u: string) => !!cfg && u.startsWith(cfg.host);
+  const own = (u: string) => u.startsWith(cfg!.host);
   let hides = 0;
-  addEventListener("visibilitychange", () => document.visibilityState === "hidden" && hides++, true);
-  const at = (): At => ({ t: Date.now(), h: hides, hidden: document.visibilityState === "hidden" });
+  on("visibilitychange", () => gone() && hides++);
+  const at = (): At => ({ t: Date.now(), h: hides, hidden: gone() });
   const failed = (method: string, rawUrl: string, status: number, trace: string | undefined, start: At, err?: unknown) => {
-    let path = rawUrl;
-    try {
-      const u = new URL(rawUrl, location.href);
-      path = u.host === location.host ? u.pathname : u.host + u.pathname;
-    } catch {
-      // keep the raw value
-    }
     const { $ms, ...how } = failFacts(start, at(), err);
-    const props = { $method: method.toUpperCase(), $path: path.slice(0, 300), $status: status, ...how };
+    const props = { $method: method.toUpperCase(), $path: resourcePath(rawUrl, location.href, 300) || rawUrl.slice(0, 300), $status: status, ...how };
     // One per session, method, path, status and interruption, then a count
     // (#703). The repeats carry no trace id: they are not one request.
     const key = `${props.$method} ${props.$path} ${status}${how.$hidden || how.$aborted ? " i" : ""}`;
@@ -902,7 +892,7 @@ function autocapture(): void {
         ours = own(url);
         if (!ours && traced(url)) {
           const h = new Headers((init && init.headers) || r.headers);
-          trace = linkHeaders((k) => h.get(k), (k, v) => h.set(k, v));
+          trace = linkHeaders(h);
           init = { ...init, headers: h };
         }
       } catch {
@@ -931,7 +921,7 @@ function autocapture(): void {
       if (traced(u)) {
         try {
           // XHR headers cannot be read back: only the session header is added.
-          linkHeaders(() => null, (k, v) => this.setRequestHeader(k, v));
+          linkHeaders({ get: () => null, set: (k, v) => this.setRequestHeader(k, v) });
         } catch {
           // not opened, or a header the browser refuses
         }
@@ -958,7 +948,7 @@ function autocapture(): void {
  * session; afterwards only count it (#703). `props` go on the repeat event
  * too, `own` only on the first. */
 function once(event: string, key: string, props: Props, own: Props = {}): void {
-  if (!cfg || consent === "denied") return;
+  if (consent === "denied") return;
   refresh();
   // A page fails without anyone there (a dashboard that polls all night):
   // that never extends a session past the last click, key or page view.
@@ -971,10 +961,10 @@ function once(event: string, key: string, props: Props, own: Props = {}): void {
 /** Should this request carry the session header? Same origin, or one the
  * app listed in `traceOrigins`, and only with consent (#593). */
 function traced(rawUrl: string): boolean {
-  if (!cfg || consent !== "granted") return false;
+  if (consent !== "granted") return false;
   try {
     const o = new URL(rawUrl, location.href).origin;
-    return o === location.origin || (cfg.traceOrigins || []).some((t) => t.replace(/\/$/, "") === o);
+    return o === location.origin || (cfg!.traceOrigins || []).some((t) => t.replace(/\/$/, "") === o);
   } catch {
     return false;
   }
@@ -985,9 +975,9 @@ function traced(rawUrl: string): boolean {
  * W3C `traceparent`, if it set one. OpenLens reads trace context and never
  * writes it: a `traceparent` of ours would decide the sampling of the
  * app's OpenTelemetry, and `baggage` is forwarded to other services (#601). */
-function linkHeaders(get: (k: string) => string | null, set: (k: string, v: string) => void): string | undefined {
-  if (!cfg!.cookieless && !idle() && !get("x-openlens-session")) set("x-openlens-session", state.sid);
-  const m = /^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/.exec((get("traceparent") || "").trim());
+function linkHeaders(h: Pick<Headers, "get" | "set">): string | undefined {
+  if (!cfg!.cookieless && !idle() && !h.get("x-openlens-session")) h.set("x-openlens-session", state.sid);
+  const m = /^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/.exec((h.get("traceparent") || "").trim());
   return m && !/^0+$/.test(m[1]!) ? m[1] : undefined;
 }
 
@@ -996,12 +986,7 @@ function linkHeaders(get: (k: string) => string | null, set: (k: string, v: stri
  * never in cookieless mode or without consent, then take the parameter
  * out of the address bar (before the router hooks are installed). */
 function arrive(): void {
-  let got: ReturnType<typeof takeAnon>;
-  try {
-    got = takeAnon(location.href);
-  } catch {
-    return;
-  }
+  const got = takeAnon(location.href);
   if (!got) return;
   if (got.id && consent !== "denied" && !cfg!.cookieless && mayAdopt(state)) {
     state.anon = got.id;
@@ -1016,11 +1001,11 @@ function arrive(): void {
 
 /** An anonymous visitor follows a link to a sister host (#710, D-112):
  * the link carries the anonymous id for this one navigation and gets its
- * own address back right after. Left click, Enter and middle click. */
+ * own address back right after. Left click, Enter and middle click. The
+ * placeholder of cookieless mode is no id, so nothing is added there. */
 function linkOut(e: Event): void {
-  if (!cfg || cfg.cookieless || consent !== "granted" || sisterHosts.length === 0) return;
-  const a = e.composedPath().find((x): x is HTMLAnchorElement => x instanceof HTMLAnchorElement && x.hasAttribute("href"));
-  if (!a) return;
+  const a = e.composedPath().find((x): x is HTMLAnchorElement => x instanceof HTMLAnchorElement);
+  if (!a || consent !== "granted") return;
   refresh();
   if (state.uid) return;
   const orig = a.getAttribute("href")!;
@@ -1062,8 +1047,8 @@ export function init(config: Config): void {
 function start(): void {
   const auto = cfg!.autocapture !== false;
   if (!timer) {
-    document.addEventListener("click", linkOut, true);
-    document.addEventListener("auxclick", linkOut, true);
+    on("click", linkOut);
+    on("auxclick", linkOut);
     // A prerendered page (speculation rules) is not a visit until it is shown.
     const doc = document as Document & { prerendering?: boolean };
     if (auto) {
@@ -1071,9 +1056,7 @@ function start(): void {
       else autocapture();
     }
     timer = setInterval(() => flush(), 5000);
-    addEventListener("visibilitychange", () =>
-      document.visibilityState === "hidden" ? flush(true) : unloadBudget.reset(),
-    );
+    addEventListener("visibilitychange", () => (gone() ? flush(true) : unloadBudget.reset()));
     addEventListener("pagehide", () => flush(true));
     addEventListener("pageshow", () => unloadBudget.reset());
   } else if (auto && sawPage) pageview();
@@ -1087,8 +1070,8 @@ function start(): void {
 
 /** Load the replay recorder once the page is idle (it is a separate, larger bundle). */
 function startReplay(): void {
-  if (!cfg || window.__openlensReplay) return;
-  const c = cfg;
+  if (window.__openlensReplay) return;
+  const c = cfg!;
   window.__openlensReplay = {
     host: c.host,
     key: c.key,
@@ -1107,7 +1090,7 @@ function startReplay(): void {
       return d && d.on;
     },
   };
-  const load = () => script(c.host, "/r.js");
+  const load = () => script("/r.js");
   const idle = () => ((window as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback || setTimeout)(load);
   if (document.readyState === "complete") idle();
   else addEventListener("load", idle);

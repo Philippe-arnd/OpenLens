@@ -14,11 +14,10 @@ export function detectEnvironment(host: string): string {
  * `<meta name="openlens-release">`, else the generic `<meta name="release">`
  * some frameworks emit (#495). */
 export function detectRelease(script?: HTMLScriptElement | null): string | undefined {
-  const fromScript = script?.dataset.release;
-  if (fromScript) return fromScript;
+  if (script && script.dataset.release) return script.dataset.release;
   for (const name of ["openlens-release", "release"]) {
     const meta = document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);
-    if (meta?.content) return meta.content;
+    if (meta && meta.content) return meta.content;
   }
   return undefined;
 }

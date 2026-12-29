@@ -37,7 +37,7 @@ export const PARK_TTL_MS = 24 * 3600 * 1000;
 
 /** Size in bytes on the wire (UTF-8), not in characters. */
 export function bytes(s: string): number {
-  return new TextEncoder().encode(s).length;
+  return new Blob([s]).size;
 }
 
 function read(store: Store, now: number): Parked[] {
@@ -105,16 +105,9 @@ export class UnloadBudget {
    * Returns how it went. */
   send(s: Sender, url: string, body: string): "sent" | "parked" | "dropped" {
     const n = bytes(body);
-    if (this.spent + n <= UNLOAD_BUDGET) {
-      if (s.beacon?.(url, body)) {
-        this.spent += n;
-        return "sent";
-      }
-      if (!s.beacon) {
-        this.spent += n;
-        s.keepalive(url, body);
-        return "sent";
-      }
+    if (this.spent + n <= UNLOAD_BUDGET && (s.beacon ? s.beacon(url, body) : (s.keepalive(url, body), true))) {
+      this.spent += n;
+      return "sent";
     }
     if (s.store) {
       park(s.store, { url, body, at: s.now() });
