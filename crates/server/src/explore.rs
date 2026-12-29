@@ -627,6 +627,15 @@ async fn exit_answers(
         .inspect_err(unread)
         .ok()?;
     answers.retain(|r| keys.contains(&r.key));
+    // One that nobody answered is there all the same.
+    for key in keys {
+        if !answers.iter().any(|r| r.key == key) {
+            answers.push(openlens_engine::SurveyResults {
+                key,
+                ..Default::default()
+            });
+        }
+    }
     Some(answers)
 }
 

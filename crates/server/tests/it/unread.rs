@@ -264,6 +264,10 @@ async fn an_exit_survey_that_cannot_be_read_does_not_look_missing() {
     let survey = r#"{"key":"why","question":"Why?","kind":"text","trigger":"cancelled","enabled":true,"sample":100}"#;
     let (s, v) = crate::team::api_as(&h, "PUT", uri, "adm_test", survey).await;
     assert_eq!(s, StatusCode::OK, "{v}");
+    // Nobody answered it yet: it is there all the same.
+    let page = html(&h).await;
+    assert!(page.contains("no answer in the last 30 days"), "{page}");
+    assert!(!page.contains(none) && !page.contains(unread), "{page}");
     let whole = h.state.query.clone();
     h.state.query = whole.failing_for_tests(&["AND event = '$survey'"]);
     let page = html(&h).await;
