@@ -12,6 +12,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A small environment keeps its releases when there are too many to read** (#1277, D-343). Above 10,000 releases and days, each day kept the 100 releases with the most people, so staging could lose its states and shares. Half of these places now go to every environment in turn. The *Releases* page says when this happens, and the API and the agent tool give `kept_per_day`.
 - **The change of users on the *Releases* page, in an app that measures people anonymously** (#1277), is made from the averages before they are rounded: 4 users a day then 2.3 are 42% fewer, not 50%. The API gives it: `users_change`.
 - **The release after a rollback** (#1277, D-342) has the right commit range when the deploy step records the release it went back to: the range starts there, not at the release that was taken back.
+- **The visitors of the *Lifecycle* block, in an app that measures people anonymously** (#1277, D-341), are those of an average day, as the note of the board says. They were the sum of the days, so the number falls once.
 
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.

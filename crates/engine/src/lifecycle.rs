@@ -21,7 +21,7 @@
 use chrono::{DateTime, Utc};
 use openlens_event::invite::ACCEPTED;
 use openlens_featuremap::FeatureMap;
-use openlens_query::QueryEngine;
+use openlens_query::{Daily, QueryEngine};
 use serde::Serialize;
 
 use crate::board_people::People;
@@ -76,7 +76,8 @@ impl By {
 pub struct Stage {
     /// `visitor`, `account`, `invited`, `activated`, `paid` or `retained`.
     pub key: &'static str,
-    /// People at this stage.
+    /// People at this stage. Of the visitors, with anonymous users, those of
+    /// an average day (D-341).
     pub people: i64,
 }
 
@@ -89,7 +90,9 @@ pub struct VisitorRate {
     /// Why it is not available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
-    /// Anonymous visitors of the window never linked to a user.
+    /// Anonymous visitors of the window never linked to a user, each id once:
+    /// what the rates are made from. In cookieless mode with anonymous users,
+    /// where there is no rate, those of an average day.
     pub visitors: i64,
     /// Accounts created in the window with a linked anonymous visit in it.
     pub linked_accounts: i64,
@@ -178,7 +181,11 @@ impl Lifecycle {
 /// The raw counts of one group.
 #[derive(Debug, Clone, Default)]
 struct Counts {
+    /// Never-linked visitors: each id once, or, with anonymous users, each
+    /// person once a day.
     visitors: i64,
+    /// The ids of these visitors, each one once.
+    ids: i64,
     cookieless: i64,
     linked: i64,
     accounts: i64,
@@ -196,6 +203,7 @@ struct Counts {
 impl Counts {
     fn add(&mut self, o: &Counts) {
         self.visitors += o.visitors;
+        self.ids += o.ids;
         self.cookieless += o.cookieless;
         self.linked += o.linked;
         self.accounts += o.accounts;
@@ -220,6 +228,9 @@ struct Present {
     activated: bool,
     paid: bool,
     retention: bool,
+    /// How the visitors are counted over the window.
+    daily: Daily,
+    span: Span,
 }
 
 fn ratio(n: i64, of: i64) -> f64 {
@@ -231,10 +242,12 @@ const COOKIELESS: &str = "not available in cookieless mode: anonymous visitors g
 
 fn line(value: String, c: &Counts, p: Present) -> LifecycleLine {
     let mut stages = Vec::new();
+    // Visitors come before the first user, so the days are those of all.
+    let visitors = |n: i64| p.span.mean(p.daily.of_all(), n);
     if p.visitors {
         stages.push(Stage {
             key: "visitor",
-            people: c.visitors + c.linked,
+            people: visitors(c.visitors + c.linked),
         });
     }
     stages.push(Stage {
@@ -268,18 +281,22 @@ fn line(value: String, c: &Counts, p: Present) -> LifecycleLine {
     let visitor_rate = p.visitors.then(|| VisitorRate {
         available: !p.cookieless,
         why: p.cookieless.then(|| COOKIELESS.to_owned()),
-        visitors: c.visitors,
+        visitors: if p.cookieless {
+            visitors(c.visitors)
+        } else {
+            c.ids
+        },
         linked_accounts: c.linked,
         accounts: c.accounts,
         rate: if p.cookieless {
             0.0
         } else {
-            ratio(c.linked, c.visitors + c.linked)
+            ratio(c.linked, c.ids + c.linked)
         },
         upper: if p.cookieless {
             0.0
         } else {
-            ratio(c.accounts, c.visitors + c.accounts)
+            ratio(c.accounts, c.ids + c.accounts)
         },
     });
     let retention = p.retention.then_some(Retention {
@@ -433,11 +450,31 @@ pub(crate) async fn compute(
     });
     // Visitors never linked to a user (the `events` view gives a linked
     // anonymous id its user); the server's daily cookieless ids start
-    // with `ck_` (#273).
+    // with `ck_` (#273). With anonymous users, a visitor counts once a day,
+    // and not on the day they signed in (D-341), as in the Visitors block.
+    let daily = q.daily(project).await?;
+    let (never, ids) = if daily.on() {
+        (
+            format!(
+                "SELECT * FROM (SELECT max(distinct_id) AS distinct_id, \
+                 max(CASE WHEN {USER} THEN 1 ELSE 0 END) AS signed_in{in_rows} \
+                 FROM {rows} WHERE {NOT_SERVER} GROUP BY on_day(distinct_id, day)) AS d \
+                 WHERE signed_in = 0"
+            ),
+            "count(DISTINCT x.distinct_id)",
+        )
+    } else {
+        (
+            format!(
+                "SELECT distinct_id{in_rows} FROM {rows} WHERE NOT ({USER}) AND {NOT_SERVER} \
+                 GROUP BY distinct_id"
+            ),
+            "count(*)",
+        )
+    };
     let visitors_sql = format!(
-        "WITH x AS (SELECT distinct_id{in_rows} FROM {rows} WHERE NOT ({USER}) AND {NOT_SERVER} \
-         GROUP BY distinct_id){keyed} \
-         SELECT {key} AS g, count(*) AS visitors, \
+        "WITH x AS ({never}){keyed} \
+         SELECT {key} AS g, count(*) AS visitors, {ids} AS ids, \
          sum(CASE WHEN starts_with(x.distinct_id, 'ck_') THEN 1 ELSE 0 END) AS cookieless \
          FROM x{join_k} GROUP BY 1"
     );
@@ -489,6 +526,7 @@ pub(crate) async fn compute(
             .entry(text(row, "g").unwrap_or_default())
             .or_default();
         c.visitors += int(row, "visitors");
+        c.ids += int(row, "ids");
         c.cookieless += int(row, "cookieless");
     }
     for row in &existing?.unwrap_or_default() {
@@ -506,11 +544,13 @@ pub(crate) async fn compute(
     let present = Present {
         visitors: total.visitors + total.linked > 0,
         // Most never-linked visitors carry the server's daily ids.
-        cookieless: total.cookieless * 2 > total.visitors,
+        cookieless: total.cookieless * 2 > total.ids,
         invited: total.invited > 0,
         activated: !r.success_list.is_empty(),
         paid: paid_any? > 0,
         retention: span.end == 0,
+        daily,
+        span,
     };
     // Say why the cohort is empty (#1006): the existing users are not in
     // it, and a funnel of zeros must not read as nobody.

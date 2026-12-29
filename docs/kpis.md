@@ -193,7 +193,7 @@ From a first visit to a customer who stays (D-111). Read over the board's window
 
 | Stage | Definition |
 | --- | --- |
-| **Visitor** | Anonymous visitors seen in the window who were never linked to a user, plus the accounts created in the window whose linked anonymous ids were seen in it. Shown when the window has anonymous traffic. |
+| **Visitor** | Anonymous visitors seen in the window who were never linked to a user, plus the accounts created in the window whose linked anonymous ids were seen in it. Shown when the window has anonymous traffic. In an app that measures some users anonymously, those of an average day (D-341), as in the *Visitors* block. |
 | **Account created** | People whose **signup** (see Users) falls in the window and who have an event in it under the filters. |
 | **Invited** | Of the accounts created, those whose person sent `invite_accepted` in the window (D-250). Shown when there is at least one. |
 | **Activated** | Of the accounts created, those who reached a success event of the feature map (the value moment). Shown when the map declares success events. |

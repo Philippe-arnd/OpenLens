@@ -746,6 +746,54 @@ async fn visitors_from_before_the_first_user_are_an_average_too() {
     }
 }
 
+/// Ten days with 26 users and 78 visitors, each counted once a day: 2.6 and
+/// 7.8 on an average day.
+fn uneven_visitors() -> Vec<Event> {
+    let came = |came| Kind {
+        came,
+        used: 0,
+        done: 0,
+    };
+    let mut evs = Vec::new();
+    for day in 0..10 {
+        let browsers = day * 1_000;
+        let users = if day < 4 { 2 } else { 3 };
+        let visitors = if day < 2 { 7 } else { 8 };
+        let mut today = in_browsers(USER, came(users), browsers + 500);
+        today.extend(in_browsers(VISITOR, came(visitors), browsers));
+        within_a_second(&mut today, day);
+        for e in &mut today {
+            e.uuid = format!("{}-{day}", e.uuid);
+            e.session_id = e.session_id.as_ref().map(|s| format!("{s}-{day}"));
+        }
+        evs.extend(today);
+    }
+    evs
+}
+
+/// The visitor stage of the lifecycle is the average of the days too, as the
+/// note beside it says, and not the 78 of all the days (#1277, D-341).
+#[tokio::test]
+async fn the_visitors_of_the_lifecycle_are_those_of_an_average_day() {
+    use openlens_engine::lifecycle::{By, lifecycle};
+    let evs = uneven_visitors();
+    let (dir, _) = store(&evs);
+    let (rolled, _) = rolled_copy(dir.path()).await;
+    for (from, dir) in [("events", dir), ("daily tables", rolled)] {
+        let host = host_on(dir, &evs).await;
+        let (m, f) = (map(), Filters::default());
+        for by in [By::None, By::Release] {
+            let l = lifecycle(&host.query, "p", Some((&m, 1)), &f, by)
+                .await
+                .unwrap();
+            let visitors = &l.total.stages[0];
+            assert_eq!((visitors.key, visitors.people), ("visitor", 8), "{from}");
+            let rate = l.total.visitor_rate.unwrap();
+            assert_eq!((rate.available, rate.visitors), (false, 8), "{from}");
+        }
+    }
+}
+
 /// The users of a past week are divided by its days since the first user,
 /// not by the Monday after it too.
 #[tokio::test]
