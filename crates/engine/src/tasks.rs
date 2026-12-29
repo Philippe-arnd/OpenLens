@@ -303,7 +303,7 @@ pub(crate) fn event_rows(src: &str, f: &Filters, churn: i64) -> Result<String> {
 pub struct RetentionRow {
     /// First day of the cohort week (YYYY-MM-DD).
     pub week: String,
-    /// Users first seen that week.
+    /// Users first seen that week, of those the filters keep since.
     pub users: i64,
     /// Share active in week 1, 2, …, up to the current week.
     pub weeks: Vec<f64>,
@@ -323,46 +323,58 @@ pub(crate) async fn retention(
     let q = &q.with_params(&f.params()?);
     // Weeks start on Monday in the reader's time zone (D-017).
     let first = f.local("least(min(ev.first_ts), min(p.first_seen))")?;
+    let here = f.local("min(ev.first_ts)")?;
     let ts = f.local("act.ts")?;
     let now = f.local("now()")?;
+    let weeks_after = |week: &str| {
+        format!(
+            "CAST(round((date_part('epoch', {week}) - date_part('epoch', fs.cw)) / 604800) AS BIGINT)"
+        )
+    };
     let sql = format!(
         "WITH ev AS (SELECT distinct_id, first_ts, last_ts FROM {rows} WHERE {USER}), \
-         fs AS (SELECT ev.distinct_id, date_trunc('week', {first}) AS cw \
+         fs AS (SELECT ev.distinct_id, date_trunc('week', {first}) AS cw, \
+                  date_trunc('week', {here}) AS hw \
                 FROM ev LEFT JOIN persons p ON ev.distinct_id = p.person GROUP BY ev.distinct_id), \
          act AS (SELECT distinct_id, first_ts AS ts FROM ev UNION ALL SELECT distinct_id, last_ts AS ts FROM ev), \
          a AS (SELECT DISTINCT act.distinct_id, fs.cw, \
-                 CAST(round((date_part('epoch', date_trunc('week', {ts})) - date_part('epoch', fs.cw)) / 604800) AS BIGINT) AS k \
+                 {k} AS k, {k0} AS k0 \
                FROM act JOIN fs ON act.distinct_id = fs.distinct_id \
                WHERE fs.cw >= date_trunc('week', {now}) - INTERVAL '49 days') \
-         SELECT substr(CAST(cw AS VARCHAR), 1, 10) AS week, k, count(*) AS users FROM a GROUP BY cw, k ORDER BY cw, k"
+         SELECT substr(CAST(cw AS VARCHAR), 1, 10) AS week, k, count(*) AS users, \
+           sum(CASE WHEN k = k0 THEN 1 ELSE 0 END) AS starts FROM a GROUP BY cw, k ORDER BY cw, k",
+        k = weeks_after(&format!("date_trunc('week', {ts})")),
+        k0 = weeks_after("fs.hw"),
     );
     let rows = q.sql(project, &sql).await?.rows;
-    // Sorted here too: the ratios need each cohort's size (k = 0) first.
-    let mut cells: Vec<(String, i64, i64)> = rows
-        .iter()
-        .filter_map(|r| Some((text(r, "week")?, int(r, "k"), int(r, "users"))))
-        .collect();
+    let mut cells: Vec<(String, i64, i64)> = Vec::new();
+    // A cohort is everyone in it, each counted on the week of their first
+    // row: under a filter, it can come after the week of their first visit.
+    let mut sizes: BTreeMap<String, i64> = BTreeMap::new();
+    for r in &rows {
+        let Some(week) = text(r, "week") else {
+            continue;
+        };
+        *sizes.entry(week.clone()).or_default() += int(r, "starts");
+        cells.push((week, int(r, "k"), int(r, "users")));
+    }
     cells.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
     let mut out: Vec<RetentionRow> = Vec::new();
     for (week, k, n) in cells {
         if out.last().is_none_or(|x| x.week != week) {
             out.push(RetentionRow {
+                users: sizes.get(&week).copied().unwrap_or(0),
                 week,
-                users: 0,
                 weeks: Vec::new(),
             });
         }
         let Some(row) = out.last_mut() else { continue };
-        match k {
-            0 => row.users = n,
-            1..=7 => {
-                let i = usize::try_from(k).unwrap_or(0);
-                if row.weeks.len() < i {
-                    row.weeks.resize(i, 0.0);
-                }
-                row.weeks[i - 1] = n as f64 / row.users.max(1) as f64;
+        if (1..=7).contains(&k) {
+            let i = usize::try_from(k).unwrap_or(1);
+            if row.weeks.len() < i {
+                row.weeks.resize(i, 0.0);
             }
-            _ => {}
+            row.weeks[i - 1] = n as f64 / row.users.max(1) as f64;
         }
     }
     // A cohort has as many measurable weeks as have started since it began.

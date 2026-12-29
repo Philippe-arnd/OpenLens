@@ -1,7 +1,8 @@
-//! Who comes back, when their first visit is before the days read (D-275).
+//! Who comes back, when their first visit is before the days read or out of
+//! the filters: the users who had left and the weekly cohorts (D-275).
 
-use openlens_engine::churn;
 use openlens_engine::churn::Quiet;
+use openlens_engine::{churn, retention_cohorts};
 
 use super::churn_rollup::rolled_copy;
 use super::*;
@@ -93,4 +94,37 @@ async fn a_user_away_for_longer_than_the_days_read_came_back() {
     let q = QueryEngine::new(rolled.path(), Limits::default());
     let b = board(&q, "p", &Filters::default(), None).await.unwrap();
     assert_eq!(b.users.resurrected, Some(2), "from the daily tables");
+}
+
+/// Half of a week's new users were first seen on staging: they are in its
+/// cohort on production from the day they come there, and no share of a
+/// cohort is over the whole of it.
+#[tokio::test]
+async fn a_cohort_holds_everyone_who_comes_back_in_it() {
+    let now = Utc::now();
+    let week = i64::from(chrono::Datelike::weekday(&now.date_naive()).num_days_from_monday());
+    // Noon on the Monday three weeks ago, `days` later.
+    let at = |days: i64| {
+        let noon = (now.date_naive() - Duration::days(week + 21 - days)).and_hms_opt(12, 0, 0);
+        (now - noon.unwrap().and_utc()).num_minutes()
+    };
+    let mut events: Vec<On> = Vec::new();
+    for (user, first) in [
+        ("a", "production"),
+        ("b", "production"),
+        ("c", "staging"),
+        ("d", "staging"),
+    ] {
+        events.push((user, "member", "$identify", at(0), first));
+        events.push((user, "member", "$pageview", at(8), "production"));
+    }
+    events.push(("a", "member", "$pageview", at(15), "production"));
+    let dir = app(&events);
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let cohorts = retention_cohorts(&q, "p", &Filters::default(), None)
+        .await
+        .unwrap();
+    assert_eq!(cohorts.len(), 1, "{cohorts:?}");
+    assert_eq!(cohorts[0].users, 4, "{cohorts:?}");
+    assert_eq!(cohorts[0].weeks[..2], [1.0, 0.25], "{cohorts:?}");
 }
