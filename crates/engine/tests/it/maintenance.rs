@@ -51,6 +51,20 @@ impl TestHost {
         self.query = self.query.failing_for_tests(sql);
     }
 
+    /// Roll up every closed day of `project`, as the server does.
+    pub(crate) async fn roll_up(&self, project: &str, features: &openlens_query::DayFeatures) {
+        use openlens_storage::rollup;
+        let root = self.dir.path();
+        for day in rollup::missing(root, project, chrono::Utc::now()).unwrap() {
+            let tables = self
+                .query
+                .rollup_day(project, &day.to_string(), None, features)
+                .await
+                .unwrap();
+            assert!(rollup::write(root, project, day, rollup::generation(), &tables).unwrap());
+        }
+    }
+
     /// What the queries read is noted in `reads` from now on.
     pub(crate) fn note_reads(&mut self, reads: &openlens_query::Reads) {
         self.query = self.query.noting(reads);

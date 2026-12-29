@@ -5,7 +5,7 @@
 use openlens_engine::commands::explore::{FlagAudience, FlagAudiences, FlagAudiencesInput};
 use openlens_engine::commands::{Caller, Command, Error, Host};
 use openlens_meta::Project;
-use openlens_query::Reads;
+use openlens_query::{DayFeatures, Reads};
 use openlens_storage::rollup;
 
 use super::*;
@@ -89,14 +89,7 @@ async fn the_lists_of_every_flag_are_read_at_once() {
     let days_ago = |n: usize| if n % 2 == 0 { 5 * 24 * 60 } else { 5 };
     let who = ids.iter().enumerate();
     visits(&h, &p, who.map(|(n, id)| (id.as_str(), days_ago(n))));
-    for day in rollup::missing(h.data_dir(), &p.id, Utc::now()).unwrap() {
-        let tables = h
-            .query()
-            .rollup_day(&p.id, &day.to_string(), None, &DayFeatures::default())
-            .await
-            .unwrap();
-        assert!(rollup::write(h.data_dir(), &p.id, day, rollup::generation(), &tables).unwrap());
-    }
+    h.roll_up(&p.id, &DayFeatures::default()).await;
 
     let reads = Reads::default();
     h.note_reads(&reads);
