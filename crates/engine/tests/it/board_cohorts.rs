@@ -9,7 +9,7 @@
 //! counts.
 
 use chrono::{Duration, Utc};
-use openlens_engine::{Board, Filters, board, rollups::day_features};
+use openlens_engine::{Filters, FullBoard, board, rollups::day_features};
 use openlens_event::Event;
 use openlens_featuremap::{FeatureMap, parse};
 use openlens_query::{Limits, QueryEngine};
@@ -145,7 +145,8 @@ async fn roll_up(root: &std::path::Path) -> Vec<chrono::NaiveDate> {
 }
 
 /// The cohort blocks of a board, in a stable order.
-fn cohorts(b: &Board) -> String {
+fn cohorts(b: &FullBoard) -> String {
+    let d = &b.detail;
     let mut compared: Vec<String> = b
         .comparisons()
         .iter()
@@ -160,7 +161,7 @@ fn cohorts(b: &Board) -> String {
     completed.sort();
     format!(
         "readiness {}\nresurrected {}\nretention {:?}\njourneys {:?}\ncompared {compared:?}\ncompleted {completed:?}",
-        b.readiness.judged_users, b.users.resurrected, b.retention, b.journeys
+        d.readiness.judged_users, d.resurrected, d.retention, d.journeys
     )
 }
 

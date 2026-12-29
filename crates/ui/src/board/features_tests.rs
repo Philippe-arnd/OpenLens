@@ -54,26 +54,18 @@ fn a_feature_nobody_used_is_no_done_task_even_with_successes() {
 
 #[test]
 fn a_success_every_user_reaches_is_listed_and_its_finding_named() {
-    let task = |feature: &str, median_secs: f64| openlens_engine::TaskTime {
-        feature: feature.into(),
-        median_secs,
-        p90_secs: median_secs * 2.0,
-        tasks: 40,
-    };
     // Home's success is its page view: every user reaches it at once.
     let b = Board {
         features: vec![used("export", 40, 10), used("home", 40, 40)],
-        task_times: vec![task("export", 60.0), task("home", 0.0)],
         ..full()
     };
     let html = features::features("p1", &Filters::default(), &b).into_string();
     let card = tasks(&html);
-    // A real task is timed and shows how often it succeeds.
-    assert!(card.contains("Task time") && card.contains("25%"), "{card}");
-    // Everyone reached home's: the number is given, with no task time (it
-    // lasts no time at all), and what to check (D-253).
+    // A real task shows how often it succeeds.
+    assert!(card.contains("25%"), "{card}");
+    // Everyone reached home's: the number is given, and what to check
+    // (D-253).
     assert!(card.contains("/features/home?"), "{card}");
-    assert_eq!(card.matches("Task time").count(), 1, "{card}");
     assert!(card.contains("every user reached"), "{card}");
     // It links to the Map health finding, which carries that anchor.
     let prefix = "href=\"/p/p1/features#";

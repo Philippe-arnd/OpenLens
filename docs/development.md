@@ -15,6 +15,7 @@ OPENLENS_DATA_DIR=./data OPENLENS_ADMIN_TOKEN=demo-admin-token-for-local-use-onl
 cargo xtask demo-site ./demo   # the same data as a static, read-only site (builds and starts the server; replays not included)
 cargo build --profile perf -p openlens   # optimised, no LTO: use for timing (debug is ~5x slower)
 cargo xtask bench http://127.0.0.1:PORT KEY   # ingestion load test, see docs/benchmarks.md
+cargo xtask disk-use ./data   # what a data dir takes on the disk, by folder and by event column (stop the server first)
 ```
 
 ## CI

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use openlens_engine::candidates::{Candidate, Compared};
 use openlens_engine::commands::actions::{self, ApproveInput, NextInput, ProposeInput, State};
 use openlens_engine::commands::{Caller, Change, Command, Host, alerts, tickets};
-use openlens_engine::{Board, Filters};
+use openlens_engine::{Board, Detail, Filters, FullBoard};
 use openlens_featuremap::FeatureMap;
 use openlens_meta::findings::{FindingSubject, FindingVersion};
 use openlens_meta::{Meta, Project};
@@ -92,9 +92,17 @@ impl Host for Shop {
     async fn board(
         &self,
         project: &str,
+        f: &Filters,
+        m: Option<(&FeatureMap, i64)>,
+    ) -> openlens_engine::Result<Board> {
+        Ok(self.full_board(project, f, m).await?.home)
+    }
+    async fn full_board(
+        &self,
+        project: &str,
         _: &Filters,
         _: Option<(&FeatureMap, i64)>,
-    ) -> openlens_engine::Result<Board> {
+    ) -> openlens_engine::Result<FullBoard> {
         let n = self.boards.fetch_add(1, Ordering::Relaxed) + 1;
         if let Some((at, json)) = self.meanwhile.lock().unwrap().as_ref()
             && *at == n
@@ -103,19 +111,23 @@ impl Host for Shop {
                 .set_project_setting(project, "actions", json)
                 .unwrap();
         }
-        Ok(Board {
-            compared: Compared::of(
-                Candidate::step(
-                    "finish",
-                    "checkout",
-                    "people who reached its success event, in 30 days",
-                    ("started it", 240),
-                    ("reached its success event", 120),
-                )
-                .into_iter()
-                .collect(),
-            ),
-            ..Board::default()
+        let compared = Compared::of(
+            Candidate::step(
+                "finish",
+                "checkout",
+                "people who reached its success event, in 30 days",
+                ("started it", 240),
+                ("reached its success event", 120),
+            )
+            .into_iter()
+            .collect(),
+        );
+        Ok(FullBoard {
+            detail: Detail {
+                compared,
+                ..Detail::default()
+            },
+            ..FullBoard::default()
         })
     }
     fn changes(&self, _: &str, _: &[(String, String)], _: i64) -> Vec<Change> {

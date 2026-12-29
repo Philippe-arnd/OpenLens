@@ -185,6 +185,54 @@ async fn a_cached_board_page_keeps_its_last_event() {
     assert!(second.contains("no event since"), "no event read again");
 }
 
+/// The parts of a board that its page does not show and the API gives.
+pub(crate) fn assert_whole(board: &serde_json::Value) {
+    for part in [
+        "vitals_why",
+        "retention",
+        "task_times",
+        "role_features",
+        "releases",
+        "readiness",
+        "journeys",
+        "funnels",
+    ] {
+        let there = board.get(part).is_some_and(|v| !v.is_null());
+        assert!(there, "no {part}: {board}");
+    }
+    assert!(board["users"]["resurrected"].is_i64(), "{board}");
+}
+
+/// The API gives the whole board (#1198), also when the page has just had
+/// it computed without the parts it does not show.
+#[tokio::test]
+async fn the_api_gives_the_parts_that_the_board_page_leaves_out() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    // With a session: the releases table counts sessions.
+    let batch = serde_json::json!({"key": h.key, "batch": [
+        {"event": "$pageview", "distinct_id": "u1", "session_id": "s1",
+         "properties": {"$pathname": "/", "$release": "1.4.2"}}
+    ]});
+    let (status, _) = post(&h, "/capture", batch.to_string().into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let page = get(&h, "/p/default", Some(&owner), false).await;
+    assert_eq!(page.status(), StatusCode::OK);
+    let _ = body_text(page).await;
+    let before = h.state.boards.computed();
+    let r = get(&h, "/api/projects/default/board", None, true).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let board: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    assert_whole(&board);
+    assert_eq!(board["releases"][0]["release"], "1.4.2", "{board}");
+    assert_eq!(
+        h.state.boards.computed(),
+        before,
+        "the board is the kept one"
+    );
+}
+
 /// The pages that need only the filter bar's options read them alone: each
 /// used to compute a whole board for them. The bar still offers the
 /// releases seen, and not a hidden environment.
@@ -218,10 +266,23 @@ async fn a_report_page_computes_no_board_for_its_filter_bar() {
     assert_eq!(status, StatusCode::OK, "{v}");
 
     let before = h.state.boards.computed();
-    for page in ["breakdown", "acquisition", "forms", "churn", "audience"] {
+    for page in [
+        "breakdown",
+        "acquisition",
+        "forms",
+        "churn",
+        "audience",
+        "retention",
+        "flows",
+        "flows?to=success",
+    ] {
         let html = open(page).await;
         assert!(!html.contains("t show that"), "{page} was computed");
-        assert!(html.contains(r#"<option value="1.4.2""#), "{page}: {html}");
+        // A page that is not ready at once shows its content alone, without
+        // the bar (D-073): how fast this machine is decides it.
+        let bar = !html.contains("board-waiting");
+        let offered = html.contains(r#"<option value="1.4.2""#);
+        assert!(offered || !bar, "{page}: {html}");
         assert!(!html.contains(qa), "{page} offers a hidden environment");
         assert_eq!(
             h.state.boards.computed(),

@@ -68,6 +68,7 @@ async fn new_job(
         map: crate::load_map(state, &p.id).await,
         params: q.params(),
         filters: f,
+        whole: false,
     })
 }
 
@@ -145,16 +146,15 @@ pub(crate) async fn page(
         return not_found();
     };
     if let Some(done) = &job.result {
-        let (board, revenue) = &**done;
         let host = crate::public_url(&headers);
-        let revenue = revenue.as_ref().ok().and_then(Option::as_ref);
+        let revenue = done.revenue.as_ref().ok().and_then(Option::as_ref);
         return crate::web::render_board(
             &state,
             &p,
             &job.filters,
             &host,
             (v.admin, crate::setup::shown_to(&v), None),
-            Ok(board.clone()),
+            Ok(done.board.clone()),
             revenue,
         );
     }
@@ -218,15 +218,18 @@ fn api_owner(state: &AppState, headers: &HeaderMap) -> String {
 
 /// A job as the API shows it: the board (as `GET …/board` answers it) and
 /// its revenue once done.
-fn job_json(j: &Job) -> serde_json::Value {
+async fn job_answer(state: &AppState, j: &Job) -> Response {
     let (board, revenue) = match &j.result {
-        Some(done) => (
-            serde_json::to_value(&done.0).unwrap_or_default(),
-            json!(done.1.as_ref().ok()),
-        ),
+        Some(done) => match done.whole(state, j).await {
+            Ok(b) => (
+                serde_json::to_value(&b).unwrap_or_default(),
+                json!(done.revenue.as_ref().ok()),
+            ),
+            Err(e) => return crate::apierr::json(StatusCode::BAD_REQUEST, e.to_string()),
+        },
         None => (serde_json::Value::Null, serde_json::Value::Null),
     };
-    json!({
+    axum::Json(json!({
         "id": j.id,
         "project": j.project,
         "state": j.state,
@@ -237,7 +240,8 @@ fn job_json(j: &Job) -> serde_json::Value {
         "error": j.error,
         "board": board,
         "revenue": revenue,
-    })
+    }))
+    .into_response()
 }
 
 fn api_job_path(project: &str, id: &str) -> String {
@@ -267,7 +271,8 @@ pub(crate) async fn api_start(
     };
     let owner = api_owner(&state, &headers);
     let new = match new_job(&state, owner, &p, &q, "UTC").await {
-        Ok(n) => n,
+        // The API answers with the whole board.
+        Ok(n) => NewJob { whole: true, ..n },
         Err(e) => return crate::apierr::json(StatusCode::BAD_REQUEST, e),
     };
     match super::start(&state, new) {
@@ -334,7 +339,7 @@ pub(crate) async fn api_get(
     Path((project, id)): Path<(String, String)>,
 ) -> Response {
     match api_find(&state, &headers, &project, &id) {
-        Ok((_, j)) => axum::Json(job_json(&j)).into_response(),
+        Ok((_, j)) => job_answer(&state, &j).await,
         Err(r) => *r,
     }
 }
@@ -353,7 +358,7 @@ pub(crate) async fn api_cancel(
     let jobs = &state.caches.board_jobs;
     jobs.cancel(&owner, &id);
     match jobs.get(&owner, &id) {
-        Some(j) => axum::Json(job_json(&j)).into_response(),
+        Some(j) => job_answer(&state, &j).await,
         None => crate::apierr::json(StatusCode::NOT_FOUND, "no such board job"),
     }
 }

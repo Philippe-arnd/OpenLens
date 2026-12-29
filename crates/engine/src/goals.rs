@@ -17,7 +17,7 @@ use openlens_query::QueryEngine;
 use serde::{Deserialize, Serialize};
 
 use crate::whole::{self, ASK, MAX_KEYS};
-use crate::{Board, Filters, Result, float, int, source, text};
+use crate::{Board, Filters, FullBoard, Result, float, int, source, text};
 
 mod users;
 pub use users::{AdoptionSeries, WeekUsers, fold_adoption, fold_users};
@@ -82,7 +82,7 @@ pub fn business_kpis(map: Option<&FeatureMap>) -> Vec<String> {
 /// Why a business KPI (#714) cannot be a goal of this project now, in
 /// words; none when it can (its data exists) or for another KPI.
 #[must_use]
-pub fn why_not(kpi: &str, map: Option<&FeatureMap>, b: &Board, w: &Weekly) -> Option<String> {
+pub fn why_not(kpi: &str, map: Option<&FeatureMap>, b: &FullBoard, w: &Weekly) -> Option<String> {
     let has = || kpi_values_with(b, w, kpi).0.is_some();
     match kpi {
         "revenue" => {
@@ -155,8 +155,9 @@ fn signup_rate(b: &Board) -> Option<f64> {
 /// Week-1 retention per weekly cohort (#714), the board's retention
 /// cohorts (docs/kpis.md): (cohort week, share active the week after),
 /// only for cohorts whose week 1 is over, oldest first.
-fn retention_series(b: &Board) -> Vec<(String, f64)> {
+fn retention_series(b: &FullBoard) -> Vec<(String, f64)> {
     let mut v: Vec<(String, f64)> = b
+        .detail
         .retention
         .iter()
         .filter(|r| r.users > 0 && r.weeks.len() > 1)
@@ -280,9 +281,10 @@ pub struct Move {
 
 /// Releases since the goal was set, ranked by how much they moved its KPI.
 #[must_use]
-pub fn movers(b: &Board, goal: &Goal) -> Vec<Move> {
+pub fn movers(b: &FullBoard, goal: &Goal) -> Vec<Move> {
     let (_, series) = kpi_values(b, &goal.kpi);
     let names: HashMap<String, String> = b
+        .detail
         .releases
         .iter()
         .map(|r| {
@@ -610,7 +612,7 @@ pub async fn weekly(
 
 /// [`kpi_values`], with weekly series where releases give none.
 #[must_use]
-pub fn kpi_values_with(b: &Board, w: &Weekly, kpi: &str) -> (Option<f64>, Vec<(String, f64)>) {
+pub fn kpi_values_with(b: &FullBoard, w: &Weekly, kpi: &str) -> (Option<f64>, Vec<(String, f64)>) {
     if let Some(v) = crate::not_great::values(&w.not_great, kpi) {
         return v;
     }
@@ -758,8 +760,8 @@ pub fn kpi_info(kpi: &str) -> (String, bool, bool) {
 /// The KPI's value now, and per release (oldest first) as (first seen
 /// day, value), from the board.
 #[must_use]
-pub fn kpi_values(b: &Board, kpi: &str) -> (Option<f64>, Vec<(String, f64)>) {
-    let mut rel: Vec<&crate::ReleaseRow> = b.releases.iter().collect();
+pub fn kpi_values(b: &FullBoard, kpi: &str) -> (Option<f64>, Vec<(String, f64)>) {
+    let mut rel: Vec<&crate::ReleaseRow> = b.detail.releases.iter().collect();
     rel.reverse();
     let series = |f: &dyn Fn(&crate::ReleaseRow) -> f64| -> Vec<(String, f64)> {
         rel.iter()
@@ -777,7 +779,7 @@ pub fn kpi_values(b: &Board, kpi: &str) -> (Option<f64>, Vec<(String, f64)>) {
         "bounce_rate" => (Some(b.sessions.bounce_rate), series(&|r| r.bounce_rate)),
         "avg_secs" => (Some(b.sessions.avg_secs), series(&|r| r.avg_secs)),
         "tasks_per_session" => (
-            b.releases.first().map(|r| r.tasks_per_session),
+            b.detail.releases.first().map(|r| r.tasks_per_session),
             series(&|r| r.tasks_per_session),
         ),
         // Task completion (D-165) only: a map without success events has

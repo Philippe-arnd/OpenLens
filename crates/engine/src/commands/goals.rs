@@ -169,7 +169,7 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
         ..Filters::default()
     };
     let b = host
-        .board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
+        .full_board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
         .await
         .map_err(|e| Error::Unavailable(e.to_string()))?;
     let (w, unread) =
@@ -179,6 +179,7 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
         };
     let today = chrono::Utc::now().date_naive();
     let releases: Vec<(String, String)> = b
+        .detail
         .releases
         .iter()
         .map(|r| (r.release.clone(), r.first_seen.clone()))
@@ -321,7 +322,12 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
         objectives,
         unavailable,
         unread,
-        release_days: b.releases.iter().map(|r| r.first_seen.clone()).collect(),
+        release_days: b
+            .detail
+            .releases
+            .iter()
+            .map(|r| r.first_seen.clone())
+            .collect(),
     })
 }
 
@@ -360,7 +366,7 @@ pub struct NewGuardrail {
 /// their label and why.
 fn unavailable(
     map: Option<&openlens_featuremap::FeatureMap>,
-    b: &crate::Board,
+    b: &crate::FullBoard,
     w: &goals::Weekly,
 ) -> Vec<(String, String, String)> {
     goals::business_kpis(map)

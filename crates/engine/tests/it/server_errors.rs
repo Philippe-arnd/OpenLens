@@ -68,7 +68,7 @@ async fn user_numbers(evs: &[Event]) -> String {
         .iter()
         .map(|x| (x.release.clone(), x.users, x.share))
         .collect();
-    let cohorts: Vec<_> = b.retention.iter().map(|c| c.users).collect();
+    let cohorts: Vec<_> = b.detail.retention.iter().map(|c| c.users).collect();
     format!(
         "dau {} wau {} mau {} anonymous {} known {} cohorts {cohorts:?} releases {shares:?}",
         b.users.dau, b.users.wau, b.users.mau, b.users.anonymous, b.users.known

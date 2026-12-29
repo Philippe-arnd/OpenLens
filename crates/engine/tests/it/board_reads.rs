@@ -1,11 +1,12 @@
 //! What a board reads of the days that are over (#1205): their daily
-//! tables, never their events, but for the queries named in [`ALLOWED`].
+//! tables, never their events, but for the queries named in [`ALLOWED`]
+//! for its home page, and in [`ALLOWED_ON_DEMAND`] for its other parts.
 //!
 //! It is what makes a board cost the same at 7 and at 90 days, and no time
 //! measured on a shared runner would show that it stopped being true.
 
 use chrono::NaiveDate;
-use openlens_engine::{Window, rollups::day_features};
+use openlens_engine::{Window, board_detail, board_reusing, rollups::day_features};
 use openlens_featuremap::FeatureMap;
 use openlens_query::{QueryReads, Reads};
 use openlens_storage::rollup;
@@ -22,10 +23,6 @@ const ALLOWED: &[(&str, &str)] = &[
     (
         "count(DISTINCT distinct_id) AS everyone",
         "release states outside UTC: until they read `person_day` (#1207)",
-    ),
-    (
-        "near AS (SELECT x.* FROM events x",
-        "task times: until they leave the home page (#1198)",
     ),
     (
         "SELECT DISTINCT distinct_id FROM raw_events",
@@ -49,6 +46,20 @@ const ALLOWED: &[(&str, &str)] = &[
         "$lib_version",
         "capture coverage: page views per SDK version",
     ),
+];
+
+/// The same for the parts of a board that its home page does not show
+/// (#1198), computed when something asks for the whole board.
+const ALLOWED_ON_DEMAND: &[(&str, &str)] = &[(
+    "near AS (SELECT x.* FROM events x",
+    "task times: the events of the half hour before a success, in no daily table",
+)];
+
+/// The queries that the home page and the parts both start with: which days
+/// have their tables, and whether anyone is identified.
+const SHARED: [&str; 2] = [
+    "count(map_version) AS versioned",
+    "FROM persons WHERE NOT internal",
 ];
 
 /// Every optional part of a board has something to compute.
@@ -147,32 +158,17 @@ async fn roll_up(root: &std::path::Path, map: &FeatureMap) {
     }
 }
 
-#[tokio::test]
-async fn a_board_reads_closed_days_from_the_daily_tables() {
-    let dir = seed();
-    let map = map();
-    roll_up(dir.path(), &map).await;
-    let reads = Reads::default();
-    let q = QueryEngine::new(dir.path(), Limits::default()).noting(&reads);
-    // The board page as most readers open it, then the fixed windows of the
-    // alerts, the goals and the digest.
-    for (window, tz) in [(Window::Rolling, "Europe/Paris"), (Window::Fixed, "UTC")] {
-        let f = Filters {
-            tz: tz.into(),
-            window,
-            ..Filters::default()
-        };
-        board(&q, "p", &f, Some((&map, 1))).await.unwrap();
-    }
+/// Check that none of the queries `left` of `part` reads the events of a
+/// closed day, but for those `allowed`, and that each of these still does.
+fn check(part: &str, mut left: Vec<QueryReads>, allowed: &[(&str, &str)]) {
     let last = rollup::last_closed(Utc::now()).to_string();
-    let mut left: Vec<QueryReads> = reads.take();
     left.retain(|r| r.event_days.iter().any(|d| *d <= last));
 
-    let unused: Vec<_> = ALLOWED
+    let unused: Vec<_> = allowed
         .iter()
         .filter(|(sql, _)| !left.iter().any(|r| r.sql.contains(sql)))
         .collect();
-    left.retain(|r| !ALLOWED.iter().any(|(sql, _)| r.sql.contains(sql)));
+    left.retain(|r| !allowed.iter().any(|(sql, _)| r.sql.contains(sql)));
     // The end of a query holds its own tables and filters: the start is
     // often the list of the columns of the feature map's projection.
     let named: Vec<String> = left
@@ -186,9 +182,43 @@ async fn a_board_reads_closed_days_from_the_daily_tables() {
         .collect();
     assert!(
         named.is_empty() && unused.is_empty(),
-        "{} queries of the board read the events of days that are over, instead of \
+        "{} queries of {part} read the events of days that are over, instead of \
          their daily tables:\n{}\nIn the list, and read nothing any more: {unused:?}",
         named.len(),
         named.join("\n")
     );
+}
+
+#[tokio::test]
+async fn a_board_reads_closed_days_from_the_daily_tables() {
+    let dir = seed();
+    let map = map();
+    roll_up(dir.path(), &map).await;
+    let reads = Reads::default();
+    let q = QueryEngine::new(dir.path(), Limits::default()).noting(&reads);
+    let (mut home, mut parts) = (Vec::new(), Vec::new());
+    // The board page as most readers open it, then the fixed windows of the
+    // alerts, the goals and the digest.
+    for (window, tz) in [(Window::Rolling, "Europe/Paris"), (Window::Fixed, "UTC")] {
+        let f = Filters {
+            tz: tz.into(),
+            window,
+            ..Filters::default()
+        };
+        let m = Some((&map, 1));
+        let b = board_reusing(&q, "p", &f, m, None).await.unwrap();
+        home.extend(reads.take());
+        board_detail(&q, "p", &f, m, &b).await.unwrap();
+        parts.extend(reads.take());
+    }
+    // Opening the home page runs no query of the parts it does not show.
+    let twice: Vec<&str> = parts
+        .iter()
+        .map(|r| r.sql.as_str())
+        .filter(|sql| home.iter().any(|h| h.sql == *sql))
+        .filter(|sql| !SHARED.iter().any(|s| sql.contains(s)))
+        .collect();
+    assert!(!parts.is_empty() && twice.is_empty(), "{twice:#?}");
+    check("the home page", home, ALLOWED);
+    check("the parts on demand", parts, ALLOWED_ON_DEMAND);
 }

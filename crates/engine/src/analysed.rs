@@ -18,7 +18,7 @@ use crate::board_verdict::LatestRelease;
 use crate::commands::in_flight::Stage;
 use crate::findings::{self, Finding, Kind, Priority};
 use crate::releases::PRODUCTION;
-use crate::{Board, ReleaseRow};
+use crate::{Board, ReleaseMarker};
 
 /// What a page says when the findings could not be read.
 pub const UNREAD: &str = "The findings could not be read now";
@@ -143,7 +143,7 @@ impl Analysed {
 
     /// Say what changed since each finding was written: the newest of
     /// `releases` (of `environment`, first seen in `tz`).
-    pub fn set_changed(&mut self, releases: &[ReleaseRow], environment: &str, tz: &str) {
+    pub fn set_changed(&mut self, releases: &[ReleaseMarker], environment: &str, tz: &str) {
         let seen: Vec<(String, String)> = releases
             .iter()
             .filter(|r| !r.first_seen.is_empty())
@@ -269,7 +269,8 @@ impl Board {
     /// changed since each: they are newer than a kept board.
     pub fn read_findings(&mut self, meta: &Meta, project: &str, environment: &str, tz: &str) {
         self.analysed = read(meta, project, environment);
-        self.analysed.set_changed(&self.releases, environment, tz);
+        self.analysed
+            .set_changed(&self.newest_releases, environment, tz);
     }
 
     /// What a share link shows of the findings ([`Analysed::for_share`]),

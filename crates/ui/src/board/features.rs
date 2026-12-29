@@ -214,10 +214,7 @@ fn tasks(pid: &str, f: &Filters, b: &Board) -> Markup {
                 @let row = html! {
                     b { (name) }
                     span.small.muted.num { (compact(x.completed)) " done" }
-                    span class="delta flat"
-                        title=[b.task_time(&x.key).map(|t| format!("Task time: median {}, p90 {}", duration(t.median_secs), duration(t.p90_secs)))] {
-                        (pct(rate))
-                    }
+                    span class="delta flat" { (pct(rate)) }
                 };
                 @if shared() { div.task { (row) } }
                 @else { a.task href=(detail_url(pid, &format!("/features/{}", url_enc(&x.key)), f)) { (row) } }

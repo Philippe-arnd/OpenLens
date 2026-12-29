@@ -1,18 +1,18 @@
 //! The board (#452): the numbers of every block, and the filter bar's
 //! options. No block reads a projection held in memory (#502, D-051): the
-//! people, sessions and releases blocks combine the daily rollups of
-//! closed days with the events of the other days (D-040, D-047); success
-//! events and Web Vitals are event-filtered scans of 30 and 7 days. The
-//! comparisons, retention and resurrected users read the same people and
-//! session rows, and journeys `session_feature_day` with the first success
-//! from an event-filtered scan (#452, D-059); task times, flag cohorts and
-//! funnels read their own window of days from the files.
+//! people and sessions blocks combine the daily rollups of closed days with
+//! the events of the other days (D-040, D-047); success events and Web
+//! Vitals are event-filtered scans of 30 and 7 days. Flag cohorts read their
+//! own window of days from the files.
+//!
+//! What no block of the home page shows (comparisons, retention, releases
+//! table, journeys, funnels, task times) is computed on demand
+//! ([`board_detail()`], #1198).
 //!
 //! The period blocks (sessions, tasks, errors, the daily active series,
-//! features, roles, role × feature and success events) read 7, 14 or 30
-//! days, or, on the board pages, the last 7 days and the 7 before (#1030,
-//! D-161, [`board_window`]), or a date range or past release (#513,
-//! D-060).
+//! features, roles and success events) read 7, 14 or 30 days, or, on the
+//! board pages, the last 7 days and the 7 before (#1030, D-161,
+//! [`board_window`]), or a date range or past release (#513, D-060).
 
 use super::*;
 use crate::ranges::Range;
@@ -39,10 +39,31 @@ pub async fn filter_options(
         }
         .clause(30)?
     );
-    // The latest releases over 90 days: closed days with `person_day`
-    // rows come from the rollup (#748), the rest from the events. With a
-    // role filter, the rollup's raw roles would need the map in force, so
-    // the events are read.
+    let (roles, releases, stored) = futures::join!(
+        q.sql(project, &roles_sql),
+        newest_releases(q, project, f, &src),
+        q.raw_summary(project),
+    );
+    let mut b = Board {
+        filters: Some(f.clone()),
+        ..Board::default()
+    };
+    b.set_roles(&roles?.rows);
+    b.newest_releases = releases?;
+    b.environments = stored?.environments;
+    Ok(b)
+}
+
+/// The newest releases seen over 90 days, whatever the release filter:
+/// closed days with `person_day` rows come from the rollup (#748), the rest
+/// from the events. With a role filter, the rollup's raw roles would need
+/// the map in force, so the events are read.
+async fn newest_releases(
+    q: &QueryEngine,
+    project: &str,
+    f: &Filters,
+    src: &str,
+) -> Result<Vec<ReleaseMarker>> {
     let any_release = Filters {
         release: None,
         ..f.clone()
@@ -56,62 +77,51 @@ pub async fn filter_options(
     let (skip, from_rollup) =
         board_people::split_span(&rolled, now, Span::days(90), &any_release, "role");
     let w = any_release.clause_at(90, now)?;
-    let releases_sql = match from_rollup {
-        None => format!(
-            "SELECT release, CAST(min(timestamp) AS VARCHAR) AS first_seen, \
-             {USERS} AS users, count(DISTINCT CASE WHEN {NOT_SERVER} THEN distinct_id END) AS visitors \
-             FROM {src} WHERE {w} AND release IS NOT NULL \
-             GROUP BY release ORDER BY min(timestamp) DESC LIMIT 5"
-        ),
-        Some(r) => format!(
-            "SELECT release, CAST(min(first) AS VARCHAR) AS first_seen, \
-             {USERS} AS users, count(DISTINCT CASE WHEN {NOT_SERVER} THEN distinct_id END) AS visitors FROM \
-             (SELECT release, distinct_id, min(timestamp) AS first FROM {src} \
-              WHERE {w}{skip} AND release IS NOT NULL GROUP BY release, distinct_id \
-              UNION ALL SELECT release, person AS distinct_id, first_ts AS first FROM person_day \
-              WHERE {r} AND release IS NOT NULL) AS r \
-             GROUP BY release ORDER BY min(first) DESC LIMIT 5"
-        ),
-    };
-    let (roles, releases, stored) = futures::join!(
-        q.sql(project, &roles_sql),
-        q.sql(project, &releases_sql),
-        q.raw_summary(project),
+    let mut seen = format!(
+        "SELECT release, min(timestamp) AS first FROM {src} \
+         WHERE {w}{skip} AND release IS NOT NULL GROUP BY release"
     );
-    let mut b = Board {
-        filters: Some(f.clone()),
-        ..Board::default()
-    };
-    b.set_roles(&roles?.rows);
-    b.releases = releases?
+    if let Some(r) = from_rollup {
+        seen.push_str(&format!(
+            " UNION ALL SELECT release, min(first_ts) AS first FROM person_day \
+             WHERE {r} AND release IS NOT NULL GROUP BY release"
+        ));
+    }
+    let sql = format!(
+        "SELECT release, date_part('epoch', min(first)) AS secs FROM ({seen}) AS r \
+         GROUP BY release ORDER BY min(first) DESC LIMIT {}",
+        board_window::NEWEST
+    );
+    Ok(q.sql(project, &sql)
+        .await?
         .rows
         .iter()
-        .map(|r| ReleaseRow {
-            release: text(r, "release").unwrap_or_default(),
-            first_seen: text(r, "first_seen").unwrap_or_default(),
-            users: int(r, "users"),
-            all_visitors: int(r, "visitors"),
-            ..ReleaseRow::default()
+        .filter_map(|r| {
+            Some(ReleaseMarker {
+                release: text(r, "release")?,
+                first_seen: crate::releases::local(float(r, "secs"), &f.tz),
+            })
         })
-        .collect();
-    b.environments = stored?.environments;
-    Ok(b)
+        .collect())
 }
 
-/// Compute the board for a project, with its feature map when it has one.
-/// Queries run concurrently.
+/// Compute the whole board for a project, with its feature map when it has
+/// one: what the home page shows ([`board_reusing`]) and the parts on
+/// demand ([`board_detail()`]). Queries run concurrently.
 pub async fn board(
     q: &QueryEngine,
     project: &str,
     f: &Filters,
     map: Option<(&FeatureMap, i64)>,
-) -> Result<Board> {
-    board_reusing(q, project, f, map, None).await
+) -> Result<FullBoard> {
+    let home = Box::pin(board_reusing(q, project, f, map, None)).await?;
+    let detail = Box::pin(board_detail(q, project, f, map, &home)).await?;
+    Ok(FullBoard::of(home, detail))
 }
 
-/// [`board`], with the period blocks `kept` from an earlier board of the
-/// same filters and map over the same closed days (#516, D-064): they are
-/// not read again, every other block is.
+/// What the home page of the board shows, with the period blocks `kept`
+/// from an earlier board of the same filters and map over the same closed
+/// days (#516, D-064): they are not read again, every other block is.
 pub async fn board_reusing(
     q: &QueryEngine,
     project: &str,
@@ -131,8 +141,7 @@ pub async fn board_reusing(
     let anyone = any_person(q, project).await?;
     // The people blocks read `person_day` for the closed days rolled up
     // with the map in force, the events for the rest (#492, D-040).
-    // The sessions block and the releases table do the same with
-    // `session_day` (#498, D-047).
+    // The sessions block does the same with `session_day` (#498, D-047).
     let now = chrono::Utc::now();
     // The board pages read their period blocks over the last 7 days
     // (D-161), or a date range or past release they ask for (D-060); a
@@ -146,9 +155,8 @@ pub async fn board_reusing(
         .map_or(90, |w| w.previous.start / 86_400 + 2)
         .max(90);
     let version = map.map(|(_, v)| v);
-    // Journeys read `session_feature_day` the same way (#452, D-059), and
-    // success events (the block, the first success of each journey)
-    // `success_day` (D-062).
+    // Task completion reads `session_feature_day` the same way (D-165), and
+    // success events `success_day` (D-062).
     let (rolled_people, rolled_sessions, rolled_features, rolled_successes) = futures::try_join!(
         board_people::rolled_days_back(q, project, "person_day", version, now, back),
         board_people::rolled_days_back(q, project, "session_day", version, now, back),
@@ -212,17 +220,6 @@ pub async fn board_reusing(
         rolled: rolled_people,
         now,
     };
-    // Only the people who reached a success: `firsts` is the journeys
-    // query's own table (#748).
-    let journey_rows = board_sessions::feature_rows_of(
-        &src,
-        &role,
-        &rolled_features,
-        now,
-        f,
-        30,
-        Some("SELECT distinct_id FROM firsts"),
-    )?;
     let success_reads = board_success::SuccessRows {
         src: &src,
         role: role.clone(),
@@ -234,7 +231,7 @@ pub async fn board_reusing(
         ..f.clone()
     };
     // MAU, known and anonymous users keep their KPI windows (docs/kpis.md);
-    // features, roles and role × feature are period blocks.
+    // features and roles are period blocks.
     let (p30, p_features, p_roles, p90) = (
         people.rows(f, 30)?,
         people.days_in(f, span(30), true)?,
@@ -268,7 +265,7 @@ pub async fn board_reusing(
         .filter(|keys| !keys.is_empty())
         .map(|keys| board_sessions::Completion {
             features: keys.join(", "),
-            rolled: rolled_features.clone(),
+            rolled: rolled_features,
         });
     let sessions = board_sessions::SessionRows {
         src: &src,
@@ -292,20 +289,6 @@ pub async fn board_reusing(
             None => Ok(None),
         }
     };
-    // The comparisons read the same rows as the blocks, over their own
-    // fixed windows (#452, D-059).
-    let compared_rows = insights::ComparedRows {
-        people90: p90.clone(),
-        people30: p30.clone(),
-        roles30: people.rows(&any_role, 30)?,
-        sessions90: sessions.rows(
-            &Filters {
-                release: None,
-                ..f.clone()
-            },
-            Span::days(90),
-        )?,
-    };
     // Days are the reader's days (D-137), here and in the features block.
     let dau_sql = format!(
         "SELECT day AS date, count(DISTINCT distinct_id) AS n FROM {} WHERE {USER} GROUP BY 1 ORDER BY 1",
@@ -325,11 +308,14 @@ pub async fn board_reusing(
         "SELECT role, {USERS} AS users FROM {p_roles} \
          GROUP BY role ORDER BY users DESC LIMIT 12"
     );
-    let role_features_sql = format!(
-        "SELECT role, feature, count(DISTINCT distinct_id) AS users FROM {p_roles} \
-         WHERE role IS NOT NULL AND feature IS NOT NULL AND {USER} GROUP BY role, feature"
-    );
-    let releases_sql = sessions.releases_sql(f)?;
+    // The latest releases, by name: the ones the window read, else a read of
+    // their own.
+    let newest = async {
+        match &win {
+            Some(w) => Ok(w.newest.clone()),
+            None => newest_releases(q, project, f, &src).await,
+        }
+    };
     // The lifecycle and the anonymous traffic of the window (#708, #709):
     // the same reads as the `lifecycle` command, so both agree.
     let life_reads = crate::lifecycle::Reads {
@@ -419,10 +405,9 @@ pub async fn board_reusing(
         vitals,
         features,
         roles,
-        releases,
+        newest,
         stored,
         success,
-        role_features,
         anonymous,
         known,
         compared,
@@ -438,10 +423,9 @@ pub async fn board_reusing(
         q.sql(project, &vitals_sql),
         board_kept::unless_kept(q, project, &features_sql, reuse),
         board_kept::unless_kept(q, project, &roles_sql, reuse),
-        q.sql(project, &releases_sql),
+        newest,
         q.raw_summary(project),
         board_kept::unless_kept(q, project, &success_sql, reuse),
-        board_kept::unless_kept(q, project, &role_features_sql, reuse),
         q.sql(project, &anonymous_sql),
         q.sql(project, &known_sql),
         compared,
@@ -458,6 +442,11 @@ pub async fn board_reusing(
         lifecycle: Some(life?).filter(|l| !l.is_empty()),
         visitors: anonymous_traffic?,
         mood: mood?,
+        newest_releases: newest?,
+        read: Some(ReadAt {
+            now,
+            window: win.as_ref().map(|w| w.current),
+        }),
         ..Board::default()
     };
     if let Some(r) = users?.rows.first() {
@@ -471,7 +460,7 @@ pub async fn board_reusing(
                 0.0
             },
             stickiness_range: Range::of(int(r, "dau"), int(r, "mau")),
-            resurrected: 0,
+            resurrected: None,
             anonymous: anonymous?.rows.first().map_or(0, |r| int(r, "n")),
             known: known?.rows.first().map_or(0, |r| int(r, "n")),
         };
@@ -545,11 +534,6 @@ pub async fn board_reusing(
             declared: false,
         })
         .collect();
-    b.role_features = role_features?
-        .rows
-        .iter()
-        .filter_map(|r| Some((text(r, "role")?, text(r, "feature")?, int(r, "users"))))
-        .collect();
     let success_rows = success?.rows;
     if let Some((m, version)) = map {
         b.map_version = Some(version);
@@ -589,56 +573,12 @@ pub async fn board_reusing(
     if let Some(k) = kept {
         k.put_into(&mut b);
     }
-    b.releases = releases?
-        .rows
-        .iter()
-        .map(|r| ReleaseRow {
-            release: text(r, "release").unwrap_or_default(),
-            first_seen: text(r, "first_seen").unwrap_or_default(),
-            users: int(r, "users"),
-            all_visitors: int(r, "visitors"),
-            sessions: int(r, "sessions"),
-            error_rate: float(r, "error_rate"),
-            error_rate_range: Range::of_share(float(r, "error_rate"), int(r, "sessions")),
-            avg_secs: float(r, "avg_secs"),
-            bounce_rate: float(r, "bounce_rate"),
-            bounce_rate_range: Range::of_share(float(r, "bounce_rate"), int(r, "sessions")),
-            tasks_per_session: float(r, "tasks_per_session"),
-            value: value_of(r),
-        })
-        .collect();
     let stored = stored?;
     b.environments = stored.environments;
     let agents_seen = b
         .environments
         .iter()
         .any(|e| e == crate::agent_visitors::AGENT_ENVIRONMENT);
-    let churn = map.map_or(14, |(m, _)| i64::from(m.churn_days()));
-    let successes: Vec<(String, String)> = map
-        .map(|(m, _)| {
-            m.features
-                .iter()
-                .filter_map(|x| Some((x.key.clone(), x.success.clone()?)))
-                .collect()
-        })
-        .unwrap_or_default();
-    let funnel_defs: Vec<(String, Vec<String>)> = map
-        .map(|(m, _)| {
-            m.features
-                .iter()
-                .filter(|x| !x.steps.is_empty())
-                .map(|x| {
-                    let mut steps = x.steps.clone();
-                    if let Some(s) = &x.success
-                        && steps.last() != Some(s)
-                    {
-                        steps.push(s.clone());
-                    }
-                    (x.key.clone(), steps)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
     // The Retention tile's churn rate and median lifetime (#616): the
     // Churn page's users query, beside the other blocks, with the closed
     // days from `person_day` (#937).
@@ -657,33 +597,21 @@ pub async fn board_reusing(
         rolled: &people.rolled,
     };
     let (
-        (readiness, mut compared),
-        journeys,
         cohorts,
-        funnels,
-        task_times,
-        resurrected,
-        retention,
         churn_line,
         server,
         coverage,
-        (plan_moves, converted),
+        plan_moves,
         audience,
         feature_curves,
         agent_visitors,
     ) = futures::try_join!(
-        insights::compute(q, project, &compared_rows, f, churn, &successes),
-        insights::journeys(q, project, &success_reads, &journey_rows, f, &successes),
         insights::flag_cohorts(q, project, &src, map.map(|(m, _)| m), f),
-        insights::funnels(q, project, &src, f, &funnel_defs),
-        tasks::task_times(q, project, map.map(|(m, _)| m), f, &successes),
-        tasks::resurrected(q, project, &p90, f, churn),
-        tasks::retention(q, project, &p90, f),
         crate::churn::line(q, project, map.map(|(m, _)| m), f, &churn_reads),
         crate::board_backend::read(q, project, f, server_spans, map.map(|(m, _)| m), now),
         crate::capture_coverage::read(q, project, f, server_spans, now),
         // Plans (#712, #713, D-113): nothing without `plans:` in the map.
-        crate::plans::read(q, project, f, map.map(|(m, _)| m), &compared_rows.people90),
+        crate::plans::read(q, project, f, map.map(|(m, _)| m), &p90),
         crate::audience::read(q, project, now),
         board_curves::features(
             q,
@@ -712,34 +640,10 @@ pub async fn board_reusing(
     b.audience = audience;
     b.agent_visitors = agent_visitors;
     b.plans = plan_moves;
-    // Every comparison made, for `insights` (#1149).
-    compared.extend(converted);
-    compared.extend(insights::found::funnel_steps(&funnels));
-    compared.extend(insights::found::flags(&cohorts));
-    compared.extend(insights::found::vitals(&b.vitals));
-    b.compared = crate::candidates::Compared::of(compared);
     b.server = Some(server);
     b.capture_coverage = Some(coverage);
     b.churn = Some(churn_line);
-    b.retention_trend = tasks::retention_trend(&retention);
-    b.retention = retention;
-    b.task_times = task_times;
-    b.users.resurrected = resurrected;
-    b.funnels = funnels;
-    b.journeys = journeys;
     b.flag_cohorts = cohorts;
-    if b.vitals.iter().any(|v| {
-        v.rating != "good" && vitals_guide(&v.name).is_some_and(|g| g.pages || g.name == "TTFB")
-    }) {
-        let (pages, attr) = futures::join!(
-            vitals::pages(q, project, &src, f),
-            vital_parts::attribution(q, project, &src, f)
-        );
-        b.vitals_why = vitals::explain(&b.vitals, &pages?, &attr?, true);
-    } else {
-        b.vitals_why = vitals::explain(&b.vitals, &[], &vital_parts::Attribution::default(), true);
-    }
-    b.readiness = readiness;
     b.total_events = i64::try_from(stored.rows).unwrap_or(i64::MAX);
     Ok(b)
 }

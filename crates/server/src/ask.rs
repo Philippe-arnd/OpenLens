@@ -221,9 +221,9 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
             b.users.dau, b.users.wau, b.users.mau, b.users.stickiness, b.sessions.count,
             words(b.sessions.bounce_rate), words(b.sessions.error_rate)
         ));
-        if !b.releases.is_empty() {
+        if !b.detail.releases.is_empty() {
             s.push_str("releases (newest first): release\tusers\tsessions\terror rate\tbounce\n");
-            for r in b.releases.iter().take(3) {
+            for r in b.detail.releases.iter().take(3) {
                 s.push_str(&format!(
                     "{}\t{}\t{}\t{:.3}\t{:.3}\n",
                     r.release, r.users, r.sessions, r.error_rate, r.bounce_rate
@@ -295,7 +295,7 @@ async fn run_tool(
                         value_cell(&b.sessions.value),
                         value_name(&b.sessions.value)
                     );
-                    for r in b.releases.iter().take(MAX_ROWS) {
+                    for r in b.detail.releases.iter().take(MAX_ROWS) {
                         t.push_str(&format!(
                             "\n{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{:.2}\t{}",
                             r.release,

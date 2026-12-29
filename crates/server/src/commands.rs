@@ -53,6 +53,15 @@ impl Host for AppState {
         crate::boards::board(self, project, f, map).await
     }
 
+    async fn full_board(
+        &self,
+        project: &str,
+        f: &openlens_engine::Filters,
+        map: Option<(&FeatureMap, i64)>,
+    ) -> openlens_engine::Result<openlens_engine::FullBoard> {
+        crate::boards::full(self, project, f, map).await
+    }
+
     fn changes(&self, project: &str, releases: &[(String, String)], days: i64) -> Vec<Change> {
         crate::timeline::collect(self, project, releases, days)
             .into_iter()

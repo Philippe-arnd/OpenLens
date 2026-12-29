@@ -291,7 +291,7 @@ async fn page_at(
         None,
     )
     .await
-    .map(|b| b.releases.into_iter().map(|r| r.release).collect())
+    .map(|b| b.newest_releases.into_iter().map(|r| r.release).collect())
     .unwrap_or_default();
     let yesterday = {
         let now = chrono::Utc::now() - chrono::Duration::days(1);

@@ -187,19 +187,6 @@ fn none_yet() -> Markup {
     html! { "—" }
 }
 
-/// The previous release's row of the releases table, against the
-/// window's release (or the release filter): the Value tile's
-/// comparison, the unit the verdict and the Releases page use.
-fn previous_release<'a>(b: &'a Board, f: &Filters) -> Option<&'a openlens_engine::ReleaseRow> {
-    let current = b
-        .window
-        .as_ref()
-        .and_then(|w| w.release.as_deref())
-        .or(f.release.as_deref())?;
-    let at = b.releases.iter().position(|r| r.release == current)?;
-    b.releases.get(at + 1).filter(|r| r.sessions > 0)
-}
-
 /// The Reach line under the active users: known users, the role split
 /// and today's active users so far (#613: never the headline).
 fn reach_sub(b: &Board, f: &Filters, period: &str) -> String {
@@ -350,8 +337,7 @@ pub(super) fn outcomes(
         },
     };
     // Value (D-165): task completion, else the share of sessions with a
-    // completed task, against the previous release, else the window
-    // before. A share moves in points.
+    // completed task, against the window before. A share moves in points.
     let v = now.value;
     let value = match v.rate {
         _ if now.count == 0 => Kpi {
@@ -374,34 +360,18 @@ pub(super) fn outcomes(
             more: None,
         },
         Some(rate) => {
-            let vs = match previous_release(b, f) {
-                Some(r) => r
-                    .value
-                    .rate
-                    .filter(|_| r.value.completion == v.completion)
-                    .and_then(|then| {
-                        Some((
-                            share_delta(
-                                (v.completed, v.started),
-                                (r.value.completed, r.value.started),
-                                true,
-                            )?,
-                            format!("{}: {}", r.release, pct(then)),
-                        ))
-                    }),
-                None => compared.and_then(|p| {
-                    let then = p.previous.sessions.value;
-                    if then.completion != v.completion {
-                        return None;
-                    }
-                    let d = share_delta(
-                        (v.completed, v.started),
-                        (then.completed, then.started),
-                        true,
-                    )?;
-                    Some((d, against.clone()?))
-                }),
-            };
+            let vs = compared.and_then(|p| {
+                let then = p.previous.sessions.value;
+                if then.completion != v.completion {
+                    return None;
+                }
+                let d = share_delta(
+                    (v.completed, v.started),
+                    (then.completed, then.started),
+                    true,
+                )?;
+                Some((d, against.clone()?))
+            });
             let sub = if v.completion {
                 format!(
                     "{} of {} started tasks completed, {}",

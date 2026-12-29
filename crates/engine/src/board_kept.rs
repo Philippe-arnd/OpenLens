@@ -3,11 +3,10 @@
 //!
 //! A date range that ends before today reads its period blocks (sessions,
 //! the daily active series and curves, features with their success events, roles,
-//! role × feature, the window and its comparison) from days that are
-//! over: they change only when something is written to one of those days.
-//! The other blocks (DAU, WAU, MAU, known users, Web Vitals, the insight
-//! comparisons, journeys, retention, the releases table…) keep their windows
-//! before now and are computed on every board.
+//! the window and its comparison) from days that are over: they change only
+//! when something is written to one of those days. The other blocks (DAU,
+//! WAU, MAU, known users, Web Vitals…) keep their windows before now and are
+//! computed on every board.
 
 use super::*;
 
@@ -20,7 +19,6 @@ pub struct PeriodBlocks {
     features: Vec<FeatureUse>,
     roles: Vec<RoleUsers>,
     role_gaps: Vec<(String, i64)>,
-    role_features: Vec<(String, String, i64)>,
     window: Option<BoardWindow>,
 }
 
@@ -35,7 +33,6 @@ impl PeriodBlocks {
             features: b.features.clone(),
             roles: b.roles.clone(),
             role_gaps: b.role_gaps.clone(),
-            role_features: b.role_features.clone(),
             window: b.window.clone(),
         }
     }
@@ -48,7 +45,6 @@ impl PeriodBlocks {
         b.features = self.features.clone();
         b.roles = self.roles.clone();
         b.role_gaps = self.role_gaps.clone();
-        b.role_features = self.role_features.clone();
         b.window = self.window.clone();
     }
 }
