@@ -80,7 +80,7 @@ To check the ref too, add `--source-branch main` for a build release or a releas
   | [Docker Compose](docker.md#updates) | `openlens-compose-update` from cron | back to the previous image |
   | [systemd](systemd.md#hands-off-updates) | `openlens-update` and its daily timer, which check the checksum and the provenance first | back to the previous release, and to the upgrade backup if needed |
   | [Kubernetes](kubernetes.md#hands-off-updates) | the chart's opt-in `autoUpdate` CronJob, or Argo CD Image Updater or Flux on the tag in Git | no automatic rollback |
-  | [Swarm](swarm.md#updates) | `docker stack deploy` again from cron | rolled back by Swarm |
+  | [Swarm](swarm.md#updates) | `openlens-swarm-update` from cron, on the digest behind the channel | rolled back by Swarm |
   | [Nomad](nomad.md#updates) | `openlens-nomad-update` from cron, on the digest behind the channel | reverted by Nomad |
   | [NixOS](nixos.md#updates) | the system's upgrades, with the release tag pinned in the flake | `nixos-rebuild switch --rollback` |
   | [Coolify](coolify.md#updates), [other panels](panels.md) | a redeploy pulls the channel tag again | by hand |
