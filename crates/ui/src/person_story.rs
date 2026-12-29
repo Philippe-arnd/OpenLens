@@ -214,7 +214,7 @@ pub(crate) fn story_parts(
         section.person-section aria-labelledby="p-latest" {
             div.person-head {
                 h2 #p-latest { "Latest session" @if let Some(n) = frictions { " · " (n) @if n == 1 { " friction" } @else { " frictions" } } }
-                @if recordings > 0 { a href={ "/p/" (pid) "/replays?u=" (url_enc(who)) } aria-label={ "All " (recordings) " recordings" } { "All " (recordings) } }
+                @if recordings > 0 { a href={ "/p/" (pid) "/replays?u=" (url_enc(who)) } aria-label={ "All " (recordings) (if recordings == 1 { " recording" } else { " recordings" }) } { "All " (recordings) } }
             }
             @match &s.latest {
                 Some(l) => (latest_card(pid, l, tz)),

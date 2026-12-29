@@ -62,7 +62,7 @@ pub fn flags(p: &ProjectInfo<'_>, flags: &[openlens_flags::Flag], may_change: bo
                         tr {
                             th scope="row" { a href={ "/p/" (p.id) "/flags-edit?key=" (url_enc(&f.key)) } title=(if may_change { "Edit" } else { "Open" }) { code { (f.key) } } @if !f.description.is_empty() { br; span.muted.small { (f.description) } } }
                             td.small { @if f.roles.is_empty() { "every role" } @else { (f.roles.join(", ")) }
-                                @if !f.accounts.is_empty() { br; span.muted { "+ " (f.accounts.len()) " accounts" } }
+                                @if !f.accounts.is_empty() { br; span.muted { "+ " (f.accounts.len()) (if f.accounts.len() == 1 { " account" } else { " accounts" }) } }
                                 @for r in &f.rules { br; code { (r) } } }
                             td.rollout {
                                 (rollout_bar(f.rollout))
@@ -812,7 +812,7 @@ pub fn replays(
                     head: html! {},
                     cols: &cols,
                     body,
-                    foot: crate::tables::pager(&format!("{} recordings · times in {}", list.len(), tz_label(tz)), &[]),
+                    foot: crate::tables::pager(&format!("{} recording{} · times in {}", list.len(), if list.len() == 1 { "" } else { "s" }, tz_label(tz)), &[]),
                 }
                 .render())
             }
