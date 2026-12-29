@@ -186,8 +186,10 @@ fn a_derived_file_goes_with_its_recording() {
         write_derived(d.path(), "p", "s", "../x", b"{}"),
         Err(Error::InvalidId)
     ));
+    // One kept with spaces around its id is of the same person.
+    append(d.path(), "p", "spaced", " ann ", 0, &raw("[]"), now).unwrap();
     // Erasing a person takes their recording's derived file.
-    assert_eq!(erase(d.path(), "p", &ids(&["ann"])).unwrap(), 1);
+    assert_eq!(erase(d.path(), "p", &ids(&["ann"])).unwrap(), 2);
     assert!(
         read_derived(d.path(), "p", "s", "moments")
             .unwrap()

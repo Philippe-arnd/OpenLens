@@ -150,6 +150,9 @@ export function detectRelease(env) {
   return version ? version.slice(0, 200) : undefined;
 }
 
+/** What a token is made of: anything else in a header is an error. */
+const TOKEN = /^[!-~]+$/;
+
 /**
  * What `forget()` throws: OpenLens did not say that the person is erased.
  * `status` is its answer, 0 without one; `retryable`: the same call may work
@@ -167,6 +170,8 @@ export class ForgetError extends Error {
 export class OpenLens {
   /** For `forget()` only. Private: not in what `console.log` shows. */
   #eraseToken;
+  /** For `subscription()` only. Private, too. */
+  #token;
 
   /**
    * @param {{ host: string, key: string, release?: string, environment?: string,
@@ -180,7 +185,7 @@ export class OpenLens {
     this.key = opts.key;
     // An API token with the `write` scope on this project, for
     // `subscription()` only (#1102): a secret, unlike the key.
-    this.token = opts.token;
+    this.#token = String(opts.token ?? "").trim();
     this.#eraseToken = String(opts.eraseToken ?? "").trim();
     this.project = opts.project ?? "default";
     // An explicit release wins; else what the host exposes (#495).
@@ -1066,11 +1071,12 @@ export class OpenLens {
    */
   async subscription(change) {
     try {
-      if (!this.token) throw new Error("OpenLens: subscription() needs the `token` option");
+      // Checked here: `fetch` says a token it cannot send in its error.
+      if (!TOKEN.test(this.#token)) throw new Error("OpenLens: subscription() needs the `token` option: an API token with the `write` scope");
       const { account, subscription, plan, amount, currency, interval, status, seats, at } = change;
       const r = await this.fetch(`${this.host}/api/projects/${encodeURIComponent(this.project)}/subscriptions`, {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${this.token}` },
+        headers: { "content-type": "application/json", authorization: `Bearer ${this.#token}` },
         body: JSON.stringify({
           account, subscription, plan, amount, currency, interval, status, seats,
           at: at instanceof Date ? at.toISOString() : at,
@@ -1102,7 +1108,7 @@ export class OpenLens {
     const id = String(who ?? "").trim(); // as the id of an event is
     if (!id) throw new ForgetError("needs the id of a person");
     if (reason !== "leave" && reason !== "withdraw") throw new ForgetError('takes the reason "leave" or "withdraw"');
-    if (!/^[!-~]+$/.test(this.#eraseToken)) throw new ForgetError("needs the `eraseToken` option: an API token with the `erase` scope");
+    if (!TOKEN.test(this.#eraseToken)) throw new ForgetError("needs the `eraseToken` option: an API token with the `erase` scope");
     const path = `/api/projects/${segment(this.project)}/people/${segment(id)}/forget`;
     const end = performance.now() + FORGET_MS;
     for (let pause = 1000; ; pause = Math.min(2 * pause, 60_000)) {

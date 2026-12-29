@@ -54,6 +54,8 @@ final class OpenLens
     private const CUT = ['$feedback', '$mood', '$mood_shown', '$ai_outcome', '$search', 'invite_sent', 'invite_accepted'];
     /** The text itself, as the server counts its bytes, and not `\u00e9`. */
     private const JSON = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_INVALID_UTF8_SUBSTITUTE;
+    /** What a token is made of: a line break would begin another header. */
+    private const TOKEN = '/^[!-~]+$/D';
     private const FATAL = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR;
 
     private string $host;
@@ -104,7 +106,7 @@ final class OpenLens
         $this->key = $key;
         // An API token with the `write` scope on this project, for
         // subscription() only (#1102): a secret, unlike the key.
-        $this->token = $options['token'] ?? '';
+        $this->token = trim($options['token'] ?? '');
         // Another one, with the `erase` scope, for forget() only.
         $this->eraseToken = trim($options['eraseToken'] ?? '');
         $this->project = $options['project'] ?? 'default';
@@ -559,8 +561,8 @@ final class OpenLens
     public function subscription(array $change): bool
     {
         try {
-            if ($this->token === '') {
-                throw new \InvalidArgumentException('OpenLens: subscription() needs the token option');
+            if (preg_match(self::TOKEN, $this->token) !== 1) {
+                throw new \InvalidArgumentException('OpenLens: subscription() needs the token option: an API token with the `write` scope');
             }
             $fields = ['account', 'subscription', 'plan', 'amount', 'currency', 'interval', 'status', 'seats', 'at'];
             $body = array_filter(array_intersect_key($change, array_flip($fields)), static fn ($v): bool => $v !== null);
@@ -610,7 +612,7 @@ final class OpenLens
         if ($reason !== 'leave' && $reason !== 'withdraw') {
             throw new ForgetError('OpenLens: forget() takes the reason "leave" or "withdraw"');
         }
-        if (preg_match('/^[!-~]+$/D', $this->eraseToken) !== 1) {
+        if (preg_match(self::TOKEN, $this->eraseToken) !== 1) {
             throw new ForgetError('OpenLens: forget() needs the eraseToken option: an API token with the `erase` scope');
         }
         $path = '/api/projects/' . rawurlencode($this->project) . '/people/' . rawurlencode($who) . '/forget';

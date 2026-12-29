@@ -79,6 +79,15 @@ $closed = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts + ['token' => 
 check(!$closed->subscription($change) && count($subErrors) === 1, 'a refused subscription is false and reaches onError');
 $bare = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts);
 check(!$bare->subscription($change) && count($subErrors) === 2, 'no token, nothing sent');
+foreach (["olt_a\r\nx-other: olt_b", 'olt_a olt_b', 'olt_é', " \n"] as $token) {
+    $told = [];
+    $odd = new OpenLens("http://127.0.0.1:$port", 'pk_t', ['token' => $token, 'onError' => function (\Throwable $e) use (&$told): void {
+        $told[] = $e->getMessage();
+    }]);
+    $before = (string) file_get_contents($log);
+    check(!$odd->subscription($change) && count($told) === 1 && str_contains($told[0], 'token') && !str_contains($told[0], 'olt_'), 'a token that no header can carry is refused, and not said');
+    check((string) file_get_contents($log) === $before, 'nor sent');
+}
 $moved = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts + ['token' => 'olt_t', 'project' => 'moved']);
 check(!$moved->subscription($change) && count($subErrors) === 3, 'a redirected subscription is false and reaches onError');
 check(!str_contains((string) file_get_contents($log), '"elsewhere"'), 'the token follows no redirect');
