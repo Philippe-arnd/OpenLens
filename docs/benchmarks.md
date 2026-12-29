@@ -364,6 +364,7 @@ The summary starts with one line, the largest size held: it meets every target o
 | Peak memory | The most resident memory of the server, from its start to the end |
 | Age of the live numbers | Each time the open board is shown, the time since the last flush its numbers include, from the server's log |
 | Processor | The cgroup's `cpu.stat` over the traffic; 100 % is the whole vCPU |
+| Disk, during the traffic | The share of the time in which the server waited for it (the cgroup's `io.pressure`), the writes of half a second or more in the server's log, and how long the machine takes to sync one write of 4 KB a second, made outside the server. No target: when the capture is slow and these are too, the machine is the cause |
 
 By hand, on any branch: `gh workflow run perf.yml --ref BRANCH -f small_server=68000000` (one size, or several separated by commas), which runs nothing of the nightly. `-f steady_minutes=2` is only for checking the test itself.
 
