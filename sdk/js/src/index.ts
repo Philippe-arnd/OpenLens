@@ -774,10 +774,12 @@ function autocapture(): void {
   for (const m of ["pushState", "replaceState"] as const) {
     const orig = history[m];
     history[m] = function (this: History, ...args: Parameters<History["pushState"]>) {
-      // Before the app draws the next page.
-      const left = reached();
       const r = orig.apply(this, args);
-      setTimeout(() => pageview(left), 0);
+      if (lastPath && route() !== lastPath) {
+        // Before the app draws the next page.
+        const left = reached();
+        setTimeout(() => pageview(left), 0);
+      }
       return r;
     };
   }

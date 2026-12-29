@@ -53,6 +53,21 @@ test("in a fixed layout, the part that scrolls is measured", async () => {
   p.sdk.shutdown();
 });
 
+test("an address that changes on the same page costs no measure of the page", async () => {
+  const p = await open({ url: "https://app.example.com/map" });
+  p.sdk.init(AUTO);
+  let measured = 0;
+  Object.defineProperty(p.root, "scrollHeight", { get: () => (measured++, 600) });
+  for (let i = 0; i < 20; i++) push(`/map?zoom=${i}`);
+  await later();
+  assert.equal(measured, 0);
+  push("/list");
+  assert.ok(measured > 0);
+  await later();
+  assert.deepEqual(await depths(p), [["/map", 100]]);
+  p.sdk.shutdown();
+});
+
 test("a page that cannot say what is shown at a point still navigates", async () => {
   const p = await open({ url: "https://app.example.com/a" });
   delete (p.window.document as { elementFromPoint?: unknown }).elementFromPoint;
