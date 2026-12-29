@@ -88,7 +88,8 @@ pub struct Digest {
     pub goals_unread: bool,
     /// The production releases first seen in the last 7 days, newest
     /// first: (release, the finding on it) (#522, D-067, D-210; set by
-    /// the server from `releases.list`).
+    /// the server from `releases.list`). The names are data from the app,
+    /// cleaned and shortened.
     pub releases: Vec<(String, String)>,
     /// The week's releases counted by finding, all of them (#1064; set by
     /// the server from `releases.list`): `releases` lists at most
@@ -304,7 +305,7 @@ pub fn release_lines(
                     )
                 },
             );
-            (x.release.clone(), line)
+            (crate::digest_week::clean(&x.release), line)
         })
         .collect()
 }
@@ -557,8 +558,10 @@ pub fn older_findings(n: usize) -> String {
     }
 }
 
-/// The digest as Markdown (email body, agents).
+/// The digest as Markdown (email body, agents). What the app sent or an
+/// author wrote is only text in it.
 pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> String {
+    let d = &d.for_markdown();
     let mut s = format!("# {project_name}: your week\n\n");
     // What waits for the reader first (#1091), then the week as a short
     // story (#1064).
@@ -625,11 +628,7 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
     if !d.below_target.is_empty() {
         s.push_str("\n## Below target\n\n");
         for b in &d.below_target {
-            s.push_str(&format!(
-                "- **{}:** {}\n",
-                crate::digest_week::clean(&b.name),
-                b.words()
-            ));
+            s.push_str(&format!("- **{}:** {}\n", b.name, b.words()));
         }
     }
     if !d.frictions.is_empty() {

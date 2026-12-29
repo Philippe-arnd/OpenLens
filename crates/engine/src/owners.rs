@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use openlens_featuremap::{Feature, FeatureMap};
 use openlens_meta::User;
 
+use crate::app_text::inert;
 use crate::commands::Host;
 use crate::digest::{Digest, task_trend};
 use crate::handbook::{display, member, one_line, read_health};
@@ -80,7 +81,8 @@ fn week(f: &Feature, d: &Digest) -> Vec<String> {
         ));
     }
     for b in d.below_target.iter().filter(|b| b.feature == f.key) {
-        out.push(format!("Below target: {}.", b.words()));
+        // It can name a page, which is data from the app.
+        out.push(format!("Below target: {}.", inert(&b.words())));
     }
     out
 }

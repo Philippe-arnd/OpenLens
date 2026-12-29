@@ -54,6 +54,15 @@ pub(crate) fn inert(s: &str) -> String {
     out
 }
 
+/// Whether what follows an `&` makes it an entity: `#64;`, `amp;`.
+fn entity(after: &[char]) -> bool {
+    let name = after
+        .iter()
+        .take_while(|c| c.is_ascii_alphanumeric() || **c == '#')
+        .count();
+    name > 0 && after.get(name) == Some(&';')
+}
+
 /// Add `s`, which holds no backtick, to `out` with its marks escaped.
 fn plain(s: &str, out: &mut String) {
     let chars: Vec<char> = s.chars().collect();
@@ -63,14 +72,19 @@ fn plain(s: &str, out: &mut String) {
     };
     for (i, c) in chars.iter().copied().enumerate() {
         let mark = match c {
-            '\\' | '*' | '[' | ']' | '<' | '>' | '~' | '&' => true,
+            '\\' | '*' | '[' | '~' => true,
+            // A tag, a comment.
+            '<' => chars
+                .get(i + 1)
+                .is_some_and(|n| n.is_ascii_alphabetic() || matches!(n, '/' | '!' | '?')),
+            '&' => entity(&chars[i + 1..]),
             // Inside a word, it is only a character.
             '_' => !(word(i.checked_sub(1)) && word(Some(i + 1))),
             // An address is no link.
             ':' => chars.get(i + 1) == Some(&'/') && chars.get(i + 2) == Some(&'/'),
             '.' => i >= 3 && chars[i - 3..i].iter().all(|w| matches!(w, 'w' | 'W')),
-            // A list, or the line under a heading.
-            '-' | '+' | '=' => out.is_empty(),
+            // A quote, a list, or the line under a heading.
+            '>' | '-' | '+' | '=' => out.is_empty(),
             _ => false,
         };
         if mark {
@@ -118,8 +132,13 @@ mod tests {
         // One mark closes nothing: it is not kept.
         assert!(!s.contains('`'), "{s}");
 
-        let kept = "`/a_b` is used but belongs to no feature: 40% (n = 50), task_done 1.4.0";
-        assert_eq!(inert(kept), kept);
+        for kept in [
+            "`/a_b` is used but belongs to no feature: 40% (n = 50), task_done 1.4.0",
+            "Q&A, 3 < 5 > 2",
+        ] {
+            assert_eq!(inert(kept), kept);
+        }
+        assert_eq!(inert("&#64;ada &lt;b"), "\\&#\u{2060}64;ada \\&lt;b");
         // Two spans side by side stay two.
         assert_eq!(inert("`a``*b*`"), "`a` `*b*`");
         assert_eq!(inert("- item"), "\\- item");
