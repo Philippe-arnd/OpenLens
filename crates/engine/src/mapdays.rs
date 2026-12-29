@@ -1,5 +1,5 @@
 //! Where the feature map's numbers read from (#483, D-054): its users,
-//! uses and successes per feature, the `requires` pairs, the roles of a
+//! uses and successes per feature, the users of one feature, the `requires` pairs, the roles of a
 //! feature and the relations between features come from the daily
 //! rollups for the closed days rolled up with the map in force, and from
 //! the events for the other days, as the board's blocks do (D-040, D-047,
@@ -234,6 +234,26 @@ impl MapDays {
             }
         }
         Ok(())
+    }
+
+    /// The users of the feature `key` over the last 30 days, as
+    /// [`MapDays::usage`] counts them for every feature: with anonymous users,
+    /// each once a day.
+    pub(crate) async fn users_of(
+        &self,
+        q: &QueryEngine,
+        project: &str,
+        m: &FeatureMap,
+        f: &Filters,
+        key: &str,
+    ) -> Result<i64> {
+        let sql = format!(
+            "SELECT count(DISTINCT who) AS n FROM {people} WHERE cur AND {USER} AND feature = {key}",
+            people = self.people(m, f)?,
+            key = lit(key)?,
+        );
+        let rows = q.sql(project, &sql).await?.rows;
+        Ok(rows.first().map_or(0, |r| int(r, "n")))
     }
 
     /// Users and users who succeeded (when `success`: it declares a

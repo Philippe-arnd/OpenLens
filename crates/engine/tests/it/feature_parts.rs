@@ -74,11 +74,7 @@ async fn only_the_parts_asked_for_are_read() {
     let empty = to_value(FeatureContext::default()).unwrap();
     let (map, f, h) = (map(), Filters::default(), History::default());
     for (part, ..) in parts {
-        // The share of a flag is taken of the users that the map counts.
-        let asked = match part {
-            "flags" => vec!["map", "flags"],
-            part => vec![part],
-        };
+        let asked = [part];
         let is_asked = |x: &str| asked.contains(&x);
         let others = parts.iter().filter(|x| !is_asked(x.0));
         let failing: Vec<&str> = others.map(|x| x.1).collect();
@@ -94,6 +90,20 @@ async fn only_the_parts_asked_for_are_read() {
             }
         }
     }
+}
+
+/// The tab of the flags takes their shares of the users of the feature, and
+/// says it when it cannot count them.
+#[tokio::test]
+async fn the_flags_alone_say_when_their_share_is_missing() {
+    let (_dir, q) = store(&seed());
+    let q = q.failing_for_tests(&["count(DISTINCT who) AS n FROM"]);
+    let (map, f, h) = (map(), Filters::default(), History::default());
+    let ctx = feature_context_of(&q, "p", &map, &h, &f, "search", &["flags"]).await;
+    let ctx = ctx.unwrap().unwrap();
+    let unread: Vec<_> = ctx.unread.iter().map(|x| x.part).collect();
+    assert_eq!(unread, ["users"]);
+    assert_eq!((ctx.flags[0].users, ctx.flags[0].share), (3, None));
 }
 
 #[tokio::test]
