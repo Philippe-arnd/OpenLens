@@ -279,7 +279,8 @@ async fn vitals_why(
 }
 
 /// The weekly retention cohorts alone, as the whole board gives them: for
-/// the Retention page.
+/// the Retention page, from the scan of the people that its other blocks
+/// share (D-328).
 ///
 /// # Errors
 /// A failed query, or a filter that is not acceptable.
@@ -289,26 +290,9 @@ pub async fn retention_cohorts(
     f: &Filters,
     map: Option<(&FeatureMap, i64)>,
 ) -> Result<Vec<RetentionRow>> {
-    let q = &q.with_params(&f.params()?);
-    let now = Utc::now();
-    // The first and the last event of a person's day are all the cohorts
-    // need: a day counts whatever the map it was rolled up with, and the
-    // map in force names the role here (as in `churn::stay`).
-    let m = map.map(|(m, _)| m);
-    let rolled = crate::releases::rolled_days(q, project, now).await?;
-    let (skip, rolled) = board_people::split(&rolled, now, 90, f, &role_of(m));
-    let mut rows = format!(
-        "SELECT distinct_id, min(timestamp) AS first_ts, max(timestamp) AS last_ts \
-         FROM {src} WHERE {w}{skip} GROUP BY distinct_id, date",
-        src = source(m),
-        w = f.clause_at(90, now)?,
-    );
-    if let Some(w) = rolled {
-        rows.push_str(&format!(
-            " UNION ALL SELECT person AS distinct_id, first_ts, last_ts FROM person_day WHERE {w}"
-        ));
-    }
-    tasks::retention(q, project, &format!("({rows}) AS people"), f).await
+    let map = map.map(|(m, _)| m);
+    let people = spans::people(q, project, map, f, spans::BACK).await?;
+    Ok(people.cohorts.clone())
 }
 
 /// The releases table alone, as the whole board gives it.

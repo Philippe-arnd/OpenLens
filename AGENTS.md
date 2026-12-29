@@ -77,7 +77,7 @@ Layers (checked by `cargo xtask layers`; register every new crate in `xtask/src/
 Checks:
 
 ```sh
-cargo xtask ci                                        # the PR gate (CI also runs the browser e2e when the SDK/capture changes)
+cargo xtask ci                                        # the PR gate (the browser e2e runs nightly, on release tags and by hand: docs/contributing.md)
 cargo test -p <crate>
 cargo clippy -p <crate> --all-targets -- -D warnings
 cargo xtask layers

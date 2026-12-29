@@ -365,11 +365,34 @@ test("an exemplar never keeps a user id, request body, header, cookie or query s
   assert.ok(!JSON.stringify(stats).includes(secret), "no body, header, cookie or query string");
 });
 
+test("the error of a person measured anonymously names nobody, and keeps its route and release (#1236)", async () => {
+  const { s, got, host } = await collector();
+  const ol = new OpenLens({ host, key: "k", release: "v7", flushInterval: 60000 });
+  const mw = ol.express({ user: () => "u7" });
+  const res = { statusCode: 500, on: () => {} };
+  const fails = (name, session) => {
+    const req = { method: "POST", baseUrl: "/api", route: { path: `/${name}/:id` }, headers: { "x-openlens-session": session } };
+    mw(req, res, () => {});
+    ol.expressErrors()(new Error(name), req, res, () => {});
+  };
+  fails("anonymous", "$anonymous");
+  fails("detailed", "s9");
+  await ol.shutdown();
+  s.close();
+  const of = (name) => got.find((e) => e.event === "$error" && e.properties.$message === `Error: ${name}`);
+  const { distinct_id, session_id, properties } = of("anonymous");
+  assert.deepEqual([distinct_id, session_id], ["$server", undefined]);
+  assert.deepEqual([properties["http.route"], properties.$release], ["/api/anonymous/:id", "v7"]);
+  assert.ok(!JSON.stringify(of("anonymous")).includes("u7"));
+  assert.equal(of("detailed").distinct_id, "u7");
+});
+
 test("hostile trace and session headers are ignored", () => {
   assert.deepEqual(requestContext({ traceparent: `00-${"0".repeat(32)}-${"c".repeat(16)}-01` }), {});
   assert.deepEqual(requestContext({ traceparent: `ff-${"a".repeat(32)}-${"c".repeat(16)}-01` }), {});
   assert.deepEqual(requestContext({ traceparent: "garbage", "x-openlens-session": "a b;c" }), {});
   assert.deepEqual(requestContext({ "x-openlens-session": "x".repeat(5000) }), {});
+  assert.deepEqual(requestContext({ "x-openlens-session": "$anonymously" }), {});
 });
 
 test("subscription posts with the token, without other fields, and never throws", async () => {

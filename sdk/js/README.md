@@ -102,8 +102,8 @@ With the script tag, add `data-mode="anonymous"`.
 - **To detailed:** recording and identification begin with the change. What the person did before is never linked to them.
 - **To anonymous:** the recording stops, what was not sent is dropped, and everything the SDK kept in the browser is removed, also what an older version kept.
 - **The other open tabs follow**, if they gave a mode too. One that never did stops when the browser is emptied, as after `setConsent(false)`.
+- **Your server must follow the choice too:** give the server SDKs no user id for a person in the anonymous mode ([how](https://github.com/Philippe-arnd/OpenLens/blob/main/sdk/SERVER.md#people-measured-anonymously)). As a safety net, the SDK's requests to your own origin say `x-openlens-session: $anonymous`, and an error of such a request is then sent without its user. A page load carries no header.
 - Do Not Track, Global Privacy Control and `setConsent` win over the mode.
-- **Your server must follow the choice too.** The server SDKs send a user's id each time they are given one: give them none for a person in the anonymous mode ([how](https://github.com/Philippe-arnd/OpenLens/blob/main/sdk/SERVER.md#people-measured-anonymously)).
 
 ## Privacy
 

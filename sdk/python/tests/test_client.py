@@ -238,6 +238,23 @@ class ExceptionTest(unittest.TestCase):
         self.assertLess(len(same), 10, "a repeated message is rate-limited")
         self.assertEqual(sum(1 for e in errs if e["properties"]["exception.type"] == "KeyError"), 1)
 
+    def test_error_of_an_anonymous_person_names_nobody(self):
+        from openlens import request_context
+
+        GOT.clear()
+        srv = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        ol = OpenLens(host=f"http://127.0.0.1:{srv.server_port}", key="pk_t", release="v7", flush_interval=60)
+        for session in ("$anonymous", "s1"):
+            ol.capture_exception(ValueError(session), distinct_id="u7", route="/entries/<id>", **request_context({"X-OpenLens-Session": session}))
+        ol.shutdown()
+        srv.shutdown()
+        srv.server_close()
+        errs = [e for _, b in GOT for e in b["batch"] if e["event"] == "$error"]
+        self.assertEqual([(e["distinct_id"], e.get("session_id")) for e in errs], [("$server", None), ("u7", "s1")])
+        p = errs[0]["properties"]
+        self.assertEqual((p["http.route"], p["$release"]), ("/entries/<id>", "v7"))
+
     def test_rejects_hostile_context(self):
         from openlens import request_context
 

@@ -8,6 +8,7 @@ import { chromium } from "playwright";
 const PERSON = { args: ["--disable-blink-features=AutomationControlled"] };
 import http from "node:http";
 import { createRequire } from "node:module";
+import { OpenLens } from "../../sdk/node/src/index.js";
 
 const [server, key, admin] = process.argv.slice(2);
 // A micro-survey shown after any click, to check the widget end to end.
@@ -54,6 +55,18 @@ const anna = { id: "anna-4711", dims: { role: "role-4711", account: "account-471
 const anonymousPage = `<!doctype html><html><body><button data-feature="export">Export</button>
 <script src="${server}/c.js" data-key="${key}" data-mode="anonymous"></script>
 <script>openlens.identify("${anna.id}", ${JSON.stringify(anna.dims)});</script></body></html>`;
+// The app's own API (#1236, D-331): each call throws, and its server names
+// everybody. The Node SDK reports the error as in an Express app.
+const api = new OpenLens({ host: server, key, release: "e2e-api", environment: "development", flushInterval: 500 });
+const named = api.express({ user: () => anna.id });
+const reported = api.expressErrors();
+const fail = (req, res) => {
+  req.route = { path: "/api/fail" };
+  named(req, res, () => reported(new Error(`e2e ${req.url.split("?")[1]}`), req, res, () => {
+    res.statusCode = 500;
+    res.end();
+  }));
+};
 const site = http
   .createServer((req, res) => {
     if (req.url.startsWith("/_l/")) {
@@ -68,6 +81,7 @@ const site = http
       res.setHeader("content-security-policy", moodCsp);
       return res.end(moodPage);
     }
+    if (req.url.startsWith("/api/fail?")) return fail(req, res);
     if (req.url === "/anonymous") return res.end(anonymousPage);
     if (profiles[req.url.slice(1)]) return res.end(profilePage(profiles[req.url.slice(1)]));
     res.end(req.url === "/proxied" ? proxied : page);
@@ -267,6 +281,7 @@ if (admin) {
   const one = await watch("anonymous");
   await one.page.click("button[data-feature=export]");
   await one.page.evaluate(() => openlens.flush());
+  await one.page.evaluate(() => fetch("/api/fail?anonymous"));
   await one.page.waitForTimeout(3000);
   await anonymous("anonymous", one.page, one.seen);
   // The survey set up above, which a browser that keeps nothing would show
@@ -286,6 +301,7 @@ if (admin) {
   if (login?.distinct_id !== anna.id || login.properties.$role !== anna.dims.role) problems.push("detailed: nobody was identified");
   if (JSON.stringify(login?.properties.$anon_distinct_id || "").includes("cookieless")) problems.push("detailed: linked to the anonymous visit");
   if (!(await kept(one.page)).length) problems.push("detailed: no state in localStorage");
+  await one.page.evaluate(() => fetch("/api/fail?detailed"));
   await two.page.evaluate(() => { openlens.track("in_the_other_tab"); openlens.flush(); });
   await two.page.waitForTimeout(500);
   if (events(two.seen).find((e) => e.event === "in_the_other_tab")?.distinct_id !== anna.id) problems.push("detailed: the other tab did not follow");
@@ -305,12 +321,35 @@ if (admin) {
   await anonymous("anonymous again", one.page, one.seen.slice(from));
   await anonymous("the other tab", two.page, two.seen.slice(other));
   if (events([...one.seen, ...two.seen]).some((e) => e.event === "never_sent")) problems.push("anonymous again: what was seen in detail was still sent");
+  await one.page.evaluate(() => fetch("/api/fail?again"));
   await b.close();
+  // What OpenLens stored of the three server errors.
+  if (admin) {
+    await api.flush();
+    const query = { sql: "SELECT distinct_id, session_id, release, properties FROM events WHERE event = '$error' AND release = 'e2e-api'" };
+    let rows = [];
+    for (let i = 0; i < 20 && rows.length < 3; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const r = await fetch(`${server}/api/projects/default/sql`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" },
+        body: JSON.stringify(query),
+      });
+      rows = r.ok ? (await r.json()).rows : [];
+    }
+    for (const [step, who] of [["anonymous", "$server"], ["detailed", anna.id], ["again", "$server"]]) {
+      const e = rows.map((r) => ({ ...r, properties: JSON.parse(r.properties) })).find((r) => r.properties.$message === `Error: e2e ${step}`);
+      if (!e) problems.push(`server error, ${step}: not stored`);
+      else if (e.distinct_id !== who) problems.push(`server error, ${step}: of ${e.distinct_id}, not ${who}`);
+      else if (e.properties["http.route"] !== "/api/fail") problems.push(`server error, ${step}: route ${e.properties["http.route"]}`);
+      else if (!e.session_id !== (who === "$server")) problems.push(`server error, ${step}: session ${e.session_id}`);
+    }
+  }
   if (problems.length) {
     console.error(`anonymous mode: ${problems.join("; ")}`);
     process.exit(1);
   }
-  console.log("anonymous mode ok: emptied, nobody named, no recording; detailed and back without a reload, both tabs");
+  console.log("anonymous mode ok: emptied, nobody named, by the server neither, no recording; detailed and back without a reload, both tabs");
 }
 // The mood check (#1083, D-177): turned on, with a success event to
 // follow. Under the strict CSP it shows after that event, styled, and its
@@ -366,6 +405,7 @@ if (admin) {
   console.log("mood check: shown after a success under a strict CSP, one answer, still under reduced motion, no axe violation");
 }
 site.close();
+await api.shutdown();
 
 const events = sent.flatMap((b) => JSON.parse(b).batch.map((e) => e.event));
 if (admin) {

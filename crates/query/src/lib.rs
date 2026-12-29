@@ -31,6 +31,9 @@ mod aggregate;
 mod daily;
 mod day_files;
 mod failing;
+mod fold;
+pub use fold::Row;
+use fold::start;
 pub mod functions;
 mod host;
 mod identity;
@@ -66,6 +69,11 @@ const PATIENT: Duration = Duration::from_secs(120);
 /// their waits included (D-267): a board whose queries fail one after the
 /// other would keep the other pages waiting for tens of minutes.
 const TOGETHER: Duration = Duration::from_secs(300);
+
+/// `person_day` with the id each row was stored with, where `person_day` has
+/// the merged one: for a scan that merges people once they are grouped
+/// (D-328).
+pub const STORED_PERSON_DAY: &str = "stored_person_day";
 
 /// Where queries too big for their memory put the rest, in the data directory.
 const SPILLED: &str = "query-tmp";
@@ -309,6 +317,9 @@ pub struct QueryEngine {
     /// The turns of the background queries (D-310), one less than the slots.
     /// Shared by every copy of the engine, as the slots are.
     turns: Arc<tokio::sync::Semaphore>,
+    /// One [`QueryEngine::fold`] of the pages at a time (D-328): each groups
+    /// everyone. Shared by every copy of the engine, as the slots are.
+    folds: Arc<tokio::sync::Semaphore>,
     /// Queries stopped at the time limit, shared by every copy (#346).
     timeouts: Arc<std::sync::atomic::AtomicU64>,
     /// Values for the `$name` placeholders of this copy's queries (#310).
@@ -330,7 +341,7 @@ pub struct QueryEngine {
     failing: failing::Failing,
     /// Results kept for longer than one board (#1199), shared by every copy
     /// of the engine.
-    kept: Arc<Kept>,
+    kept: Kept,
     /// Whether the numbers over a month are among them ([`Self::keeps_long`]).
     long: bool,
 }
@@ -360,6 +371,7 @@ impl QueryEngine {
             slots: Arc::new(permits(hot_slots)),
             hot_slots,
             turns: Arc::new(permits(slots::background_turns(hot_slots))),
+            folds: Arc::new(permits(1)),
             timeouts: Arc::default(),
             params: Arc::default(),
             cold: false,
@@ -368,7 +380,7 @@ impl QueryEngine {
             end: None,
             reads: None,
             failing: Arc::default(),
-            kept: Arc::default(),
+            kept: Kept::default(),
             long: false,
         }
     }
@@ -436,10 +448,10 @@ impl QueryEngine {
 
     /// Run `query` on this engine, and again when a second attempt can
     /// succeed ([`retry::once_more`]).
-    async fn attempts<F, Fut>(&self, query: F) -> Result<QueryResult, QueryError>
+    async fn attempts<T, F, Fut>(&self, query: F) -> Result<T, QueryError>
     where
         F: Fn(Self) -> Fut,
-        Fut: std::future::Future<Output = Result<QueryResult, QueryError>>,
+        Fut: std::future::Future<Output = Result<T, QueryError>>,
     {
         let second = if self.cold {
             retry::Second::AfterOthers
@@ -524,12 +536,11 @@ impl QueryEngine {
         // linked visits, #708) reads no rows instead of failing.
         ctx.register_table("person_aliases", identity.aliases)
             .map_err(|e| QueryError::Storage(e.to_string()))?;
-        // Nobody to merge: no lookup per row.
+        // Nobody to merge: no lookup per row. The function is there all the
+        // same, for a query that merges by itself (D-328).
         let merge = !identity.lookup.is_empty();
-        let person_of = merge.then(|| person_of_udf(identity.lookup));
-        if let Some(f) = &person_of {
-            ctx.register_udf(f.clone());
-        }
+        let person_of = person_of_udf(identity.lookup);
+        ctx.register_udf(person_of.clone());
         let view = ctx
             .sql(&events_view_sql(merge))
             .await
@@ -551,10 +562,14 @@ impl QueryEngine {
                 .with_schema(schema);
             let t =
                 ListingTable::try_new(config).map_err(|e| QueryError::Storage(e.to_string()))?;
-            let t: Arc<dyn TableProvider> = match &person_of {
-                Some(f) => merged(&ctx, Arc::new(t), f)?,
-                None => Arc::new(t),
-            };
+            let mut t: Arc<dyn TableProvider> = Arc::new(t);
+            if name == "person_day" {
+                ctx.register_table(STORED_PERSON_DAY, t.clone())
+                    .map_err(|e| QueryError::Storage(e.to_string()))?;
+            }
+            if merge {
+                t = merged(&ctx, t, &person_of)?;
+            }
             ctx.register_table(name, t)
                 .map_err(|e| QueryError::Storage(e.to_string()))?;
         }
@@ -810,11 +825,11 @@ impl QueryEngine {
     }
 
     /// Apply the size check, the time limit and the debug log to a query.
-    async fn timed(
+    async fn timed<T>(
         &self,
         sql: &str,
-        run: impl std::future::Future<Output = Result<QueryResult, QueryError>>,
-    ) -> Result<QueryResult, QueryError> {
+        run: impl std::future::Future<Output = Result<T, QueryError>>,
+    ) -> Result<T, QueryError> {
         if sql.len() > 20_000 {
             return Err(QueryError::Rejected("query is too long".into()));
         }
@@ -920,8 +935,8 @@ async fn plan(
         .map_err(|e| QueryError::Rejected(e.to_string()))
 }
 
-/// Run a query and collect at most `max_rows` rows as JSON objects. With
-/// `reads`, note there what it is planned to read, under its SQL.
+/// Run a query ([`start`]) and collect at most `max_rows` rows as JSON
+/// objects.
 async fn drain(
     df: datafusion::dataframe::DataFrame,
     max_rows: usize,
@@ -933,17 +948,7 @@ async fn drain(
         .iter()
         .map(|f| f.name().clone())
         .collect();
-    // `DataFrame::execute_stream`, with the plan at hand.
-    let task = Arc::new(df.task_ctx());
-    let plan = df
-        .create_physical_plan()
-        .await
-        .map_err(|e| QueryError::Rejected(e.to_string()))?;
-    if let Some((reads, sql)) = reads {
-        reads.note(sql, &plan);
-    }
-    let mut stream = datafusion::physical_plan::execute_stream(plan, task)
-        .map_err(|e| QueryError::Rejected(e.to_string()))?;
+    let mut stream = start(df, reads).await?;
     let mut rows = Vec::new();
     let mut truncated = false;
     while let Some(batch) = stream.next().await {

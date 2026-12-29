@@ -165,6 +165,7 @@ mod session_over;
 pub mod shares;
 mod sim;
 pub mod slo;
+mod spans;
 pub mod stats;
 /// What each feature costs against what it gives (#1082, D-176).
 pub mod subtraction;
@@ -186,6 +187,7 @@ mod verdict_read;
 pub mod visitors;
 pub mod vital_parts;
 pub mod vitals;
+mod weeks;
 mod whole;
 pub use acquisition::{AcquisitionRow, Touch, acquisition};
 pub use board::{board, board_reusing, filter_options};
