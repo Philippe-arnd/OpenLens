@@ -239,6 +239,7 @@ pub(crate) async fn feature_or_download(
     headers: HeaderMap,
     Path((id, key)): Path<(String, String)>,
     Query(q): Query<FeatureQuery>,
+    Query(asked): Query<Vec<(String, String)>>,
 ) -> Response {
     if key == "map.yaml" || key == "map.json" {
         return download(
@@ -279,8 +280,14 @@ pub(crate) async fn feature_or_download(
         return gone();
     };
     if current != key {
-        return axum::response::Redirect::to(&format!("/p/{}/features/{current}", p.id))
-            .into_response();
+        // With the tab and the filters it was asked with.
+        let mut to = format!("/p/{}/features/{current}", p.id);
+        if let Ok(kept) = serde_urlencoded::to_string(&asked)
+            && !kept.is_empty()
+        {
+            to = format!("{to}?{kept}");
+        }
+        return Redirect::to(&to).into_response();
     }
     let Some(feature) = m.features.iter().find(|f| f.key == current) else {
         return gone();

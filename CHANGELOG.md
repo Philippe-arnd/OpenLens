@@ -60,6 +60,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Browser SDK** (#1277): with two tabs in the detailed mode, a logout in one just before it turns anonymous is a logout in the other too. The other tab still counted as somebody signed in, and going back to the detailed mode there found the person again.
 - **A note or a replay comment sent to a project that does not exist is refused** (#1277). The API answered that it was made, and nobody could see it. Reading them answers 404 too, not an empty list.
 - **The timeline and the marks of the board's chart are on the days of your own time zone** (#1277, D-137). A flag change, an alert or a feature map push made near midnight UTC was a day early or late, or was missing from the chart. The API still gives UTC days.
+- **A link to the old name of a feature keeps its tab and its filters** (#1277). It opened the *Overview* tab of production, whatever the link asked.
 <!-- 0.21 end -->
 
 ### Added
