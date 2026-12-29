@@ -141,6 +141,19 @@ async fn a_board_job_is_its_starters_alone_limited_and_cancellable() {
         mine,
         "one job per person: the second goes to the first"
     );
+    // Also from another project, where that job is not.
+    let other = h.state.meta.create_project("Other", None).unwrap().id;
+    let page = format!("/p/{other}/board/jobs");
+    let r = send(&h, "POST", &page, Some(&owner), "").await;
+    assert_eq!(location(&r), mine);
+    let api = format!("/api/projects/{other}/board/jobs");
+    let r = send(&h, "POST", &api, None, "").await;
+    assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+    let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    assert_eq!(
+        v["url"],
+        format!("/api{}", mine.replacen("/p/", "/projects/", 1))
+    );
     let anas = start(ana.clone()).await;
     let bobs = start(bob.clone()).await;
     tokio::task::yield_now().await;
