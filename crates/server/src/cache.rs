@@ -230,8 +230,8 @@ pub struct Caches {
     /// spares ingestion a metadata read per batch.
     pub(crate) release_seen: Bounded<String, ()>,
     /// Projects known to have anonymous people who are signed in (D-295),
-    /// for the same reason, and a time on or after their first day.
-    pub(crate) anonymous_users_seen: Bounded<String, i64>,
+    /// for the same reason.
+    pub(crate) anonymous_users_seen: Bounded<String, ()>,
     /// The releases whose events reached the files, by a key of their
     /// project, environment and name (a day): one that is not here is new
     /// (#1199, D-266).

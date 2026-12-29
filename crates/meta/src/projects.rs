@@ -241,13 +241,10 @@ impl Meta {
         Ok(since.and_then(|at| at.parse().ok()))
     }
 
-    /// Note that such an event is of the time `at`. The first UTC day is what
-    /// counts, and an import brings older ones: true when `at` is on an
-    /// earlier day than those noted before.
+    /// Note that such an event was received at `at`. Only the first is kept:
+    /// true when it is this one.
     pub fn note_anonymous_user(&self, project: &str, at: i64) -> Result<bool> {
-        let day = |at: i64| at.div_euclid(86_400);
-        let since = self.anonymous_users_since(project)?;
-        if since.is_some_and(|since| day(since) <= day(at)) {
+        if self.anonymous_users_since(project)?.is_some() {
             return Ok(false);
         }
         self.set_project_setting(project, ANONYMOUS_USERS, &at.to_string())?;

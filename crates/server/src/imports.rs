@@ -37,9 +37,8 @@ pub(crate) fn store(
         let mut writer = state.writer.lock().map_err(|_| "writer lock poisoned")?;
         writer.append(events).map_err(|e| e.to_string())?;
         drop(writer);
-        // Another server's daily ids say as much as ours (D-295), and since
-        // the days they came.
-        crate::cookieless::note_seen(state, events, |e| e.timestamp);
+        // Another server's daily ids say as much as ours (D-295).
+        crate::cookieless::note_seen(state, events);
         // Imported rows land in old partitions: write them now.
         let written = crate::flush_for(state, project);
         // Last, so a table computed from here on has these events.

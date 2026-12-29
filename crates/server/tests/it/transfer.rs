@@ -3,11 +3,7 @@
 
 use super::*;
 
-pub(super) async fn import(
-    h: &Harness,
-    project: &str,
-    body: String,
-) -> (StatusCode, serde_json::Value) {
+async fn import(h: &Harness, project: &str, body: String) -> (StatusCode, serde_json::Value) {
     let req = Request::post(format!("/api/projects/{project}/import"))
         .header("authorization", "Bearer adm_test")
         .body(Body::from(body))

@@ -192,33 +192,6 @@ async fn read(h: &Harness, uri: &str) -> serde_json::Value {
     serde_json::from_str(&body_text(r).await).unwrap()
 }
 
-/// An import brings the days from before the first event received here: a
-/// week of one anonymous user a day is one user a day, not the sum of the
-/// week on the day of the import.
-#[tokio::test]
-async fn imported_anonymous_users_are_counted_since_their_own_days() {
-    let h = harness();
-    openlens_server::identity::backfill(&h.state, "default")
-        .await
-        .unwrap();
-    let today = serde_json::json!([view("$cookieless_user")]);
-    send(&h, "198.51.100.23", today).await;
-    let lines: Vec<String> = (1..=6)
-        .map(|day| {
-            let at = chrono::Utc::now() - chrono::Duration::days(day);
-            let mut line = view(&format!("cku_{day:020x}"));
-            line["timestamp"] = at.to_rfc3339().into();
-            line["session_id"] = format!("s-{day}").into();
-            line.to_string()
-        })
-        .collect();
-    let (status, answer) = super::transfer::import(&h, "default", lines.join("\n")).await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
-    let board = read(&h, "/api/projects/default/board").await;
-    let users = &board["users"];
-    assert_eq!((&users["wau"], &users["mau"]), (&1.into(), &1.into()));
-}
-
 /// D-322: until the first anonymous user, the visitors of an app where
 /// nobody signs in are its users, and no answer has a `population`. The
 /// first one changes both at once: no number kept from before is shown.

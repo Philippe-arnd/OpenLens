@@ -406,7 +406,7 @@ pub(crate) fn store(state: &AppState, events: &[openlens_event::Event]) -> Resul
     // A release in the events wires the app (#834): noted once per project.
     releases::note_seen(state, events);
     // So does somebody signed in and anonymous (D-295).
-    crate::cookieless::note_seen(state, events, |e| e.received_at);
+    crate::cookieless::note_seen(state, events);
     Ok(())
 }
 

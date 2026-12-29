@@ -9,7 +9,6 @@
 //! somebody is signed in, never who: `cku_` and the same hash. Only the
 //! server makes these ids (D-296).
 
-use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use axum::http::HeaderMap;
@@ -185,38 +184,34 @@ pub(crate) fn resolve(
     }
 }
 
-/// Note for each project that its stored `events` hold somebody signed in and
-/// anonymous, and since `when` ([`Meta::anonymous_users_since`]). A project
-/// already noted costs nothing while it is cached, then one metadata read.
-pub(crate) fn note_seen(state: &AppState, events: &[Event], when: fn(&Event) -> DateTime<Utc>) {
+/// Note, once per project, that its stored `events` hold somebody signed in
+/// and anonymous ([`Meta::anonymous_users_since`]). A project already noted
+/// costs nothing while it is cached, then one metadata read.
+pub(crate) fn note_seen(state: &AppState, events: &[Event]) {
     let seen = &state.caches.anonymous_users_seen;
-    let mut first: BTreeMap<&String, i64> = BTreeMap::new();
     for e in events {
-        if kind(&e.distinct_id) == Some(USER) && e.environment != crate::capture::BOT_ENVIRONMENT {
-            let at = when(e).timestamp();
-            let first = first.entry(&e.project).or_insert(at);
-            *first = at.min(*first);
-        }
-    }
-    for (project, at) in first {
-        if seen.get(project).is_some_and(|noted| noted <= at) {
+        if kind(&e.distinct_id) != Some(USER)
+            || e.environment == crate::capture::BOT_ENVIRONMENT
+            || seen.get(&e.project).is_some()
+        {
             continue;
         }
-        match state.meta.note_anonymous_user(project, at) {
+        let at = e.received_at.timestamp();
+        match state.meta.note_anonymous_user(&e.project, at) {
             // From now on, visitors are no users and numbers over several
             // days are averages (D-322): none from before may be shown
             // beside those.
             Ok(true) => {
-                state.query.identity_changed(project);
-                crate::privacy::erased(state, project);
+                state.query.identity_changed(&e.project);
+                crate::privacy::erased(state, &e.project);
             }
             Ok(false) => {}
             Err(err) => {
-                tracing::warn!(%project, %err, "anonymous users: not noted");
+                tracing::warn!(project = %e.project, %err, "anonymous users: not noted");
                 continue;
             }
         }
-        seen.insert(project.clone(), at);
+        seen.insert(e.project.clone(), ());
     }
 }
 
