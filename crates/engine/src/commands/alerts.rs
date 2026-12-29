@@ -29,7 +29,9 @@ use crate::maintenance::{PRODUCTION, counted, overlap_seconds, running_at};
 
 pub mod health;
 mod quiet;
+mod unwatched;
 pub use quiet::{flush_queue, notify};
+pub use unwatched::close_unwatched;
 
 /// One project's alert settings (`project:<id>:alerts`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

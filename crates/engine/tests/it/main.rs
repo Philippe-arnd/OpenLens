@@ -16,6 +16,7 @@ mod alert_channels;
 mod alert_drafts;
 mod alert_rules;
 mod alert_targets;
+mod alert_unwatched;
 mod alert_upgrade;
 mod announcements;
 mod board_cohorts;

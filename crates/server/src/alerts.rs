@@ -204,6 +204,12 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
     let Ok(projects) = state.meta.projects() else {
         return;
     };
+    let now = chrono::Utc::now().timestamp();
+    for p in &projects {
+        if let Err(err) = cmd::close_unwatched(&state.meta, &p.id, now) {
+            tracing::warn!(project = %p.id, %err, "incidents without a check not closed; will retry");
+        }
+    }
     Box::pin(crate::probes::round(state, &projects)).await;
     let Some((_running, minutes)) = state.caches.alert_passes.begin(minute) else {
         tracing::warn!("the previous alert pass still runs: its work is done by the next one");

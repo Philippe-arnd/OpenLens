@@ -52,7 +52,7 @@ The address, the key and the header values are stored and never shown again: pag
 | Field | Meaning |
 |---|---|
 | `version` | `1`. A change that removes or renames a field raises it; new fields may appear without a new version, so ignore the ones you do not know. |
-| `state` | `open` when the alert starts, `resolved` when it ends. |
+| `state` | `open` when the alert starts, `resolved` when it ends. A check that is switched off or removed meanwhile ends its alert in OpenLens without a message: close it in your tool. |
 | `project` | The project's id; empty for a test of an instance channel. |
 | `rule` | What raised it: `down`, `cert`, `cert_expired`, `budget_spent`, `test`, or a prefixed one (`rule:<key>` for an alert rule, `job:<slug>:failed` or `:missed`, `guardrail:…`); a monitored environment's rules read `env:<env>:<rule>`. |
 | `incident` | The same for an alert and its resolution. |
