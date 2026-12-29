@@ -756,3 +756,18 @@ async fn a_busy_batch_reads_every_session_whole() {
         assert_eq!(got["s2"][0].path.as_deref(), Some("/p0"));
     }
 }
+
+/// A number no SDK sends is no number: the session is still read.
+#[tokio::test]
+async fn a_number_out_of_range_never_fails_the_read() {
+    use crate::whole::tests::{engine, event};
+    let mut e = event("u", "s1", "$request_failed");
+    e.properties = json!({ "$status": u64::MAX, "$depth": u64::MAX }).to_string();
+    let (_dir, q) = engine(&[e], 100);
+    let (src, help) = (crate::source(None), crate::searches::help_sql(None));
+    let got = tracked(&q, "p", &src, "s1", Utc::now(), &help)
+        .await
+        .unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].status, got[0].depth), (None, None));
+}

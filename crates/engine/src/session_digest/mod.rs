@@ -695,8 +695,8 @@ fn columns(src: &str, help: &str) -> String {
          (event IN ('$click', '$search') AND {own} IS NULL AND feature IS NOT NULL) AS page_feature, \
          {no_result} AS no_result, {help} AS help, \
          properties LIKE '%\"$rage\":true%' AS rage, \
-         CAST(regexp_match(properties, '\"\\$depth\":([0-9]+)')[1] AS BIGINT) AS depth, \
-         CAST(regexp_match(properties, '\"\\$status\":([0-9]+)')[1] AS BIGINT) AS status, \
+         TRY_CAST(regexp_match(properties, '\"\\$depth\":([0-9]+)')[1] AS BIGINT) AS depth, \
+         TRY_CAST(regexp_match(properties, '\"\\$status\":([0-9]+)')[1] AS BIGINT) AS status, \
          regexp_match(properties, '\"\\$method\":\"([A-Za-z]{{1,10}})\"')[1] AS method, \
          regexp_match(properties, '\"\\$path\":\"([^\"]{{1,300}})\"')[1] AS target, \
          regexp_match(properties, '\"\\$message\":\"([^\"]{{0,{MESSAGE}}})')[1] AS message, \

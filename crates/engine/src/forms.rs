@@ -237,7 +237,7 @@ pub async fn forms(
         "coalesce(regexp_match(properties, '\"\\$form\":\"([^\"]{1,100})\"')[1], path, '(page)')";
     let sql = format!(
         "SELECT session_id, {form} AS form, regexp_match(properties, '\"\\$field\":\"([^\"]{{1,60}})\"')[1] AS field, \
-         CAST(regexp_match(properties, '\"\\$ms\":([0-9]+)')[1] AS BIGINT) AS ms, event, coalesce(path, '') AS path, \
+         TRY_CAST(regexp_match(properties, '\"\\$ms\":([0-9]+)')[1] AS BIGINT) AS ms, event, coalesce(path, '') AS path, \
          {SAMPLE_WEIGHT} AS w \
          FROM {src} WHERE {w} AND event IN ('$field', '$submit') AND session_id IS NOT NULL \
          ORDER BY session_id, timestamp LIMIT {ASK}"

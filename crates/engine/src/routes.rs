@@ -398,6 +398,21 @@ fn secs_sql(k: &str) -> String {
     )
 }
 
+/// The SQL of `agg`, a number of seconds, in whole ms. Bounded: one event
+/// can hold any number, and a cast that overflows fails the whole read.
+pub(crate) fn whole_ms_sql(agg: &str) -> String {
+    format!("CAST(least({agg} * 1000, 9000000000000000.0) AS BIGINT)")
+}
+
+/// The SQL of bucket `i` (from 1) of a point's histogram, 0 when it is
+/// absent or no count.
+pub(crate) fn bucket_sql(i: usize) -> String {
+    format!(
+        "COALESCE(TRY_CAST(split_part({}, ',', {i}) AS BIGINT), 0)",
+        attr_sql("bucket_counts", "\\[([0-9,]{0,400})\\]")
+    )
+}
+
 /// The SQL summing the stats per route (and per the `extra` expression,
 /// selected as `part`) where `w` holds, `limit` rows at most; each
 /// histogram bucket is its own column.
@@ -419,12 +434,7 @@ fn build_stats_sql(w: &str, extra: Option<&str>, limit: usize, with_stores: bool
     let int_of = int_sql;
     let secs_of = secs_sql;
     let buckets: Vec<String> = (1..=BUCKETS)
-        .map(|i| {
-            format!(
-                "sum(COALESCE(CAST(NULLIF(split_part({}, ',', {i}), '') AS BIGINT), 0)) AS b{i}",
-                attr("bucket_counts", "\\[([0-9,]{0,400})\\]")
-            )
-        })
+        .map(|i| format!("sum({}) AS b{i}", bucket_sql(i)))
         .collect();
     let route = attr("http\\.route", "\"((?:[^\"\\\\]|\\\\.){1,300})\"");
     let method = attr("http\\.request\\.method", "\"([A-Z]{1,10})\"");
@@ -441,11 +451,11 @@ fn build_stats_sql(w: &str, extra: Option<&str>, limit: usize, with_stores: bool
     format!(
         "SELECT {sel}{method} AS method, {route} AS route, sum({count}) AS requests, \
          sum(CASE WHEN {status} >= 500 THEN {count} ELSE 0 END) AS errors, \
-         CAST(sum({sum}) * 1000 AS BIGINT) AS sum_ms, CAST(max({max}) * 1000 AS BIGINT) AS max_ms, {buckets}{store_cols} \
+         {sum} AS sum_ms, {max} AS max_ms, {buckets}{store_cols} \
          FROM raw_events WHERE event = '{event}' AND {w} \
          GROUP BY {group}{method}, {route} ORDER BY requests DESC LIMIT {limit}",
-        sum = secs_of("sum"),
-        max = secs_of("max"),
+        sum = whole_ms_sql(&format!("sum({})", secs_of("sum"))),
+        max = whole_ms_sql(&format!("max({})", secs_of("max"))),
         buckets = buckets.join(", "),
         event = openlens_event::names::REQUEST_STATS,
     )

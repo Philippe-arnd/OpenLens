@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::routes::{BUCKETS, RouteStat};
+use crate::routes::{BUCKETS, RouteStat, bucket_sql, whole_ms_sql};
 use crate::{EngineError, Result, int, text};
 
 /// Hosts read at most (the SDK sends at most 50 per window and process).
@@ -89,12 +89,7 @@ pub(crate) fn stats_sql(w: &str, extra: Option<&str>, limit: usize) -> String {
         )
     };
     let buckets: Vec<String> = (1..=BUCKETS)
-        .map(|i| {
-            format!(
-                "sum(COALESCE(CAST(NULLIF(split_part({}, ',', {i}), '') AS BIGINT), 0)) AS b{i}",
-                attr("bucket_counts", "\\[([0-9,]{0,400})\\]")
-            )
-        })
+        .map(|i| format!("sum({}) AS b{i}", bucket_sql(i)))
         .collect();
     let host = attr("server\\.address", "\"([A-Za-z0-9._:\\[\\]-]{1,253})\"");
     let status = int_of("http\\.response\\.status_code");
@@ -106,11 +101,11 @@ pub(crate) fn stats_sql(w: &str, extra: Option<&str>, limit: usize) -> String {
         "SELECT {sel}{host} AS host, sum({count}) AS calls, \
          sum(CASE WHEN {status} >= 500 OR {status} < 100 THEN {count} ELSE 0 END) AS errors, \
          sum(CASE WHEN {status} < 100 THEN {count} ELSE 0 END) AS no_response, \
-         CAST(sum({sum}) * 1000 AS BIGINT) AS sum_ms, CAST(max({max}) * 1000 AS BIGINT) AS max_ms, {buckets} \
+         {sum} AS sum_ms, {max} AS max_ms, {buckets} \
          FROM raw_events WHERE event = '{event}' AND {w} \
          GROUP BY {group}{host} ORDER BY calls DESC LIMIT {limit}",
-        sum = secs_of("sum"),
-        max = secs_of("max"),
+        sum = whole_ms_sql(&format!("sum({})", secs_of("sum"))),
+        max = whole_ms_sql(&format!("max({})", secs_of("max"))),
         buckets = buckets.join(", "),
         event = openlens_event::names::CLIENT_STATS,
     )
