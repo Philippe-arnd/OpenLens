@@ -180,6 +180,26 @@ class ClientTest < Minitest::Test
     srv&.stop
   end
 
+  def test_the_subscription_token_is_in_no_error
+    srv = FakeServer.new
+    change = { account: "acme", amount: 1, currency: "EUR", status: "active" }
+    opts = { host: "http://127.0.0.1:#{srv.port}", key: "pk_t", flush_interval: 60 }
+    ["olt_a\nolt_b", "olt_a olt_b", "olt_é", " \n"].each do |token|
+      told = []
+      ol = OpenLens::Client.new(**opts, token: token, on_error: ->(e) { told << e })
+      refute ol.subscription(**change)
+      assert_equal 1, told.size
+      assert_includes told[0].message, "token"
+      refute_includes "#{told[0].full_message} #{told[0].cause.inspect}", "olt_"
+    end
+    assert_empty srv.subscriptions
+    # As a secret read from a file is: with the line break at its end.
+    assert OpenLens::Client.new(**opts, token: "olt_w\n").subscription(**change)
+    assert_equal "Bearer olt_w", srv.subscriptions[0][1]
+  ensure
+    srv&.stop
+  end
+
   def test_detects_the_host_commit
     sha = "0123456789abcdef0123456789abcdef01234567"
     assert_equal sha[0, 12], OpenLens.detect_release("RENDER_GIT_COMMIT" => "abc", "GITHUB_SHA" => sha)

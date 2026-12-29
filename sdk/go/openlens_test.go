@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -229,6 +230,36 @@ func TestSubscription(t *testing.T) {
 	b := bodies[0]
 	if len(b) != 6 || b["account"] != "acme" || b["amount"] != 49.9 || b["seats"] != float64(3) || b["environment"] != "production" {
 		t.Fatalf("body %v", b)
+	}
+}
+
+func TestTheSubscriptionTokenIsInNoText(t *testing.T) {
+	var auth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { auth = append(auth, r.Header.Get("authorization")) }))
+	defer srv.Close()
+	change := SubscriptionChange{Account: "acme", Amount: 1, Currency: "EUR", Status: "active"}
+	for _, token := range []string{"olt_a\nolt_b", "olt_a olt_b", "olt_é", " \n"} {
+		var told []error
+		ol, err := New(Config{Host: srv.URL, Key: "pk_t", Token: token, FlushInterval: time.Minute, OnError: func(e error) { told = append(told, e) }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ol.Subscription(context.Background(), change) || len(told) != 1 || !strings.Contains(told[0].Error(), "Config.Token") || strings.Contains(told[0].Error(), "olt_") {
+			t.Errorf("%q", told)
+		}
+		ol.Shutdown()
+	}
+	// As a secret read from a file is: with the line break at its end.
+	ol, err := New(Config{Host: srv.URL, Key: "pk_t", Token: "olt_w\n", FlushInterval: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ol.Shutdown()
+	if !ol.Subscription(context.Background(), change) || len(auth) != 1 || auth[0] != "Bearer olt_w" {
+		t.Errorf("sent %q", auth)
+	}
+	if text := fmt.Sprintf("%+v %#v", ol, ol); strings.Contains(text, "olt_w") {
+		t.Errorf("in %s", text)
 	}
 }
 

@@ -111,6 +111,17 @@ class SubscriptionTest(unittest.TestCase):
         self.assertFalse(bare.subscription(**change), "no token, nothing sent")
         bare.shutdown()
         self.assertEqual((len(SUBSCRIPTIONS), len(errors)), (2, 2))
+        for token in ["olt_a\nolt_b", "olt_a olt_b", "olt_é", " \n"]:
+            told = []
+            odd = OpenLens(host=host, key="pk_t", flush_interval=60, on_error=told.append, token=token)
+            self.assertFalse(odd.subscription(**change))
+            self.assertEqual(len(told), 1)
+            self.assertIn("token", str(told[0]))
+            self.assertNotIn("olt_", f"{told[0]!r} {told[0].__cause__!r} {told[0].__context__!r}")
+        self.assertEqual(len(SUBSCRIPTIONS), 2, "nothing sent")
+        # As a secret read from a file is: with the line break at its end.
+        OpenLens(host=host, key="pk_t", flush_interval=60, token="olt_w\n").subscription(**change)
+        self.assertEqual(SUBSCRIPTIONS[-1][1], "Bearer olt_w")
         srv.shutdown()
         srv.server_close()
 

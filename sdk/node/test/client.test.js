@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { inspect } from "node:util";
 import { OpenLens, detectRelease, requestContext, BOUNDS_S, isHealthRoute, isMonitorAgent } from "../src/index.js";
 
 function server(handler) {
@@ -403,6 +404,37 @@ test("subscription posts with the token, without other fields, and never throws"
   s.close();
   assert.equal(got.length, 2);
   assert.equal(errors.length, 2);
+});
+
+test("the subscription token is in no error and in no text of the client", async (t) => {
+  const got = [];
+  const s = await server((req, res) => {
+    req.resume();
+    got.push(req.headers.authorization);
+    res.end("{}");
+  });
+  t.after(() => {
+    s.closeAllConnections();
+    s.close();
+  });
+  const change = { account: "acme", amount: 1, currency: "EUR", status: "active" };
+  const opts = { host: `http://localhost:${s.address().port}`, key: "pk_t", flushInterval: 60000 };
+  for (const token of ["olt_a\nolt_b", "olt_a olt_b", "olt_é", " \n"]) {
+    const told = [];
+    const ol = new OpenLens({ ...opts, token, onError: (e) => told.push(e) });
+    assert.equal(await ol.subscription(change), false);
+    assert.equal(told.length, 1);
+    assert.match(told[0].message, /`token`/);
+    assert.ok(!inspect(told, { showHidden: true }).includes("olt_"));
+    await ol.shutdown();
+  }
+  assert.deepEqual(got, []);
+  // As a secret read from a file is: with the line break at its end.
+  const ol = new OpenLens({ ...opts, token: "olt_w\n" });
+  assert.equal(await ol.subscription(change), true);
+  assert.deepEqual(got, ["Bearer olt_w"]);
+  assert.ok(!inspect(ol, { showHidden: true, depth: 9 }).includes("olt_w"));
+  await ol.shutdown();
 });
 
 test("a server that never answers does not hold the app", async () => {
