@@ -89,6 +89,7 @@ mod transfer;
 mod unhappy;
 mod unread;
 mod users;
+mod verify_features;
 mod voice;
 mod welcome_account;
 mod write_errors;

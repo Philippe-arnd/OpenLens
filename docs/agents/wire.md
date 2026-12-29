@@ -24,7 +24,7 @@ API quick reference (send `Authorization: Bearer <token>` on every call; a `writ
 | --- | --- |
 | `POST /api/projects` `{"name": "My app"}` | Create a project. Returns `key`, a ready-made `snippet` and this guide. |
 | `GET /api/projects` | List projects and their keys. |
-| `POST /api/projects/<id>/sql` `{"sql": "SELECT …"}` | Read-only SQL on table `events`. Check that events arrive. |
+| `POST /api/projects/<id>/sql` `{"sql": "SELECT …"}` | Read-only SQL on table `events`. Check that events arrive. At most 10,000 rows: `truncated` is true when the query has more. |
 | `GET /api/projects/<id>/board` | The Focus board numbers as JSON. |
 | `POST /api/projects/<id>/approvals` `{"command", "input", "why"}` | File an approval request: one prepared command (`status_page.set`, `instance_status_page.set` with a token for every project, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`, `orders.set`, `tickets.target`; nothing else), checked now and run when an instance admin approves it on *Setup progress*. `GET` lists the pending ones (admin token only; `onboarding`'s `waiting_on_human` shows them to a `write` token). |
 | `POST /api/login-links` | Admin token. A one-time login link for the PM, valid 24 hours (an invite with `email`: 7 days). Opening it shows a "Continue" button; only that POST uses the link, so link previews do not burn it. |
@@ -121,7 +121,7 @@ Errors are JSON: `{"code": "...", "message": "..."}`. Act on `code`, which is on
    5. Run the tests in the app's CI, before the deploy. To refresh them, once a month or after a large change, run the command again and compare the `id`s: write a test for a new one, and remove the test of one that is gone. When only the counts changed, the tests stay as they are.
 
    Few pages named, or `unnamed_clicks` above 0? Declare the pages in the map's `routes` and give the elements a `data-feature`. [`examples/notes-ssr/e2e`](../../examples/notes-ssr/e2e) is a spec with its test, run by `node --test examples/notes-ssr/e2e/journeys.test.mjs`.
-6. **Verify.** Load a page of the app and click through the main features, then run `openlens-cli verify --project <id>`. It must say `"ok": true`: events arrive, users are identified with a role, a release is tagged, and the map is pushed. It also lists each feature's events, so a feature at 0 has not fired yet. Its check `visitor linked to the person` sends a test anonymous page view, then an `$identify` linking that id (a test person marked internal, in `development`, so it counts in no production number), and waits up to 45 s for the page view to belong to the person; its `detail` also says when the project has a single production host (no landing page to link). It does not change `ok`.
+6. **Verify.** Load a page of the app and click through the main features, then run `openlens-cli verify --project <id>`. It must say `"ok": true`: events arrive, users are identified with a role, a release is tagged, and the map is pushed. It also lists each feature's events, so a feature at 0 has not fired yet; `null` means that not every event could be matched to a feature, and `features_partial` is then true. Its check `visitor linked to the person` sends a test anonymous page view, then an `$identify` linking that id (a test person marked internal, in `development`, so it counts in no production number), and waits up to 45 s for the page view to belong to the person; its `detail` also says when the project has a single production host (no landing page to link). It does not change `ok`.
 7. **Keep it current.** Add the block printed by `openlens-cli rules` to the app's own `AGENTS.md` (or `CLAUDE.md`). In short:
    > Before you change a mapped feature, read `change_brief` with its key or the files you will touch. When you add, rename or remove a user-facing feature, update `openlens.features.yaml` (entry points, success event) in the same change and run `openlens-cli features lint`. Run `openlens-cli release` in the deploy step, read `release_report` after each deploy and record what it means with `record_finding`, and remove the flags `stale_flags` shows nobody needs.
 
@@ -158,7 +158,7 @@ Errors are JSON: `{"code": "...", "message": "..."}`. Act on `code`, which is on
 
 ## Querying with SQL
 
-The `sql` tool (CLI `openlens-cli sql`, `POST /api/projects/<id>/sql`) runs one read-only SQL statement (DataFusion dialect) on the table **`events`**, one project only, with a row cap, a time limit and a memory cap. `events` merges each visitor's anonymous id into the user they logged in as and leaves out the server's own stats; `raw_events` is the stored rows as they are.
+The `sql` tool (CLI `openlens-cli sql`, `POST /api/projects/<id>/sql`) runs one read-only SQL statement (DataFusion dialect) on the table **`events`**, one project only, with a row cap (10,000: the answer then says `truncated`, so count in the query, not the rows), a time limit and a memory cap. `events` merges each visitor's anonymous id into the user they logged in as and leaves out the server's own stats; `raw_events` is the stored rows as they are.
 
 Columns of `events`:
 

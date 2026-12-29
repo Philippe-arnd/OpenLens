@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::mcp_profile::Profile;
 use crate::mcp_schema::with;
-use crate::{Api, Body};
+use crate::{Api, Body, SqlRows};
 
 /// The MCP tools, over any [`Api`] (the CLI's HTTP client, a test fake).
 pub struct OpenLensTools<A> {
@@ -64,24 +64,33 @@ const SQL_DEFAULT_ROWS: u64 = 200;
 const SQL_MAX_ROWS: u64 = 1000;
 
 /// The `sql` tool's result: at most the agent's `limit` rows (default
-/// [`SQL_DEFAULT_ROWS`], at most [`SQL_MAX_ROWS`]), saying when it cut.
-fn capped_rows(mut rows: Vec<Value>, args: &Value) -> Value {
+/// [`SQL_DEFAULT_ROWS`], at most [`SQL_MAX_ROWS`]), saying when it cut,
+/// and when the server had cut before it: `total` is then not the count
+/// of the query's rows.
+fn capped_rows(answer: SqlRows, args: &Value) -> Value {
+    let cut = answer.cut();
+    let mut rows = answer.rows;
     let limit = args
         .get("limit")
         .and_then(Value::as_u64)
         .map_or(SQL_DEFAULT_ROWS, |l| l.clamp(1, SQL_MAX_ROWS));
     let total = rows.len();
     rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-    if rows.len() < total {
-        return json!({
-            "truncated": true,
-            "shown": rows.len(),
-            "total": total,
-            "hint": "add LIMIT or narrow the period / filters, or pass a larger `limit`",
-            "rows": rows,
-        });
+    if rows.len() == total && cut.is_none() {
+        return json!({ "rows": rows });
     }
-    json!({ "rows": rows })
+    let mut out = json!({
+        "truncated": true,
+        "shown": rows.len(),
+        "total": total,
+        "hint": "add LIMIT or narrow the period / filters, or pass a larger `limit`",
+        "rows": rows,
+    });
+    if let Some(why) = cut {
+        out["total_is_a_minimum"] = json!(true);
+        out["note"] = json!(why);
+    }
+    out
 }
 
 fn s(args: &Value, k: &str) -> Option<String> {
@@ -311,7 +320,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "sql",
                 effect: Effect::ReadOnly,
-                description: "Read-only SQL (DataFusion) on table `events`: uuid, event, distinct_id, session_id, timestamp, url, path, feature, role, account, plan, environment, release, properties (JSON text), date, and on page views (NULL on other events) country, device, browser, os, lang, screen_width, channel. Read another property with json_get_str(properties, '$key'). Prune with `date >= 'YYYY-MM-DD'`. Returns at most `limit` rows (default 200, max 1000) and 50 KB; a cut result says `truncated: true` with `shown` and `total`: add LIMIT or narrow the period.",
+                description: "Read-only SQL (DataFusion) on table `events`: uuid, event, distinct_id, session_id, timestamp, url, path, feature, role, account, plan, environment, release, properties (JSON text), date, and on page views (NULL on other events) country, device, browser, os, lang, screen_width, channel. Read another property with json_get_str(properties, '$key'). Prune with `date >= 'YYYY-MM-DD'`. Returns at most `limit` rows (default 200, max 1000) and 50 KB; a cut result says `truncated: true` with `shown` and `total`: add LIMIT or narrow the period. The server itself stops at 10,000 rows: `total_is_a_minimum: true` then says that the query has more, so count in the query, not the rows.",
                 input_schema: json!({"type":"object","properties":with(json!({"query":{"description":"One read-only SQL statement on the table `events`","type":"string"},"limit":{"description":"Rows returned at most (default 200)","type":"integer","minimum":1,"maximum":SQL_MAX_ROWS}})),"required":["query"]}),
             },
             ToolSpec {

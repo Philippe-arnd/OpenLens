@@ -670,7 +670,8 @@ pub(super) enum Command {
         #[arg(long)]
         projects: Option<String>,
     },
-    /// Run read-only SQL on a project's `events` table.
+    /// Run read-only SQL on a project's `events` table. The server stops
+    /// at 10,000 rows: `truncated` then says that there are more.
     Sql {
         /// Project id.
         #[arg(long, default_value = "default")]

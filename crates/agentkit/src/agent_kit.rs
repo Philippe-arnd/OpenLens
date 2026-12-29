@@ -84,7 +84,8 @@ pub(crate) fn release_layers<A: Api + ?Sized>(c: &A, project: &str) -> Result<Va
             project,
             "SELECT count(*) AS n FROM events WHERE timestamp >= now() - INTERVAL '7 days' \
              AND strpos(properties, '\"$build\"') > 0",
-        )?,
+        )?
+        .rows,
         "n",
     );
     let (status, r) = c.call("GET", &format!("/api/projects/{project}/releases"), None)?;
@@ -368,7 +369,7 @@ fn stale_flags<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, String> {
     let mut views = 0;
     for chunk in candidates.chunks(FLAGS_PER_QUERY) {
         let keys: Vec<&str> = chunk.iter().map(|(k, _)| *k).collect();
-        let rows = c.sql(project, &flags_sql(&keys))?;
+        let rows = c.sql(project, &flags_sql(&keys))?.rows;
         views = first_int(&rows, "n");
         for i in 0..chunk.len() {
             seen.push((

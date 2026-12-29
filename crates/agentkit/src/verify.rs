@@ -3,11 +3,11 @@
 
 use serde_json::{Value, json};
 
-use crate::{Api, Body, api_error};
+use crate::{Api, Body, SqlRows, api_error};
 
 /// The verify checklist as JSON (shared with the MCP tool).
 pub fn verify_report<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, String> {
-    let n = |rows: Vec<Value>| rows.first().and_then(|r| r["n"].as_i64()).unwrap_or(0);
+    let n = |r: SqlRows| r.rows.first().and_then(|r| r["n"].as_i64()).unwrap_or(0);
     let recent = "timestamp >= now() - INTERVAL '1 day'";
     let events = n(c.sql(
         project,
@@ -33,35 +33,30 @@ pub fn verify_report<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, Str
 
     let (map_status, map) = c.call("GET", &format!("/api/projects/{project}/feature-map"), None)?;
     let mut features = Vec::new();
+    let mut partial = false;
     if map_status == 200
         && let Some(m) = map["yaml"]
             .as_str()
             .and_then(|y| openlens_featuremap::parse(y).map)
     {
-        // Raw events carry `feature` only for data-feature/feature() uses;
-        // route entry points are resolved here with the map, like the board does.
-        let rows = c.sql(
-            project,
-            &format!(
-                "SELECT feature, path, count(*) AS n FROM events WHERE {recent} \
-                 AND (feature IS NOT NULL OR path IS NOT NULL) GROUP BY feature, path"
-            ),
-        )?;
-        let mut counts: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
-        for r in &rows {
-            let n = r["n"].as_i64().unwrap_or(0);
-            let key = r["feature"].as_str().map(str::to_owned).or_else(|| {
-                r["path"]
-                    .as_str()
-                    .and_then(|p| m.feature_for_path(p))
-                    .map(str::to_owned)
-            });
+        let (sql, all_rules) = features_sql(&m, recent);
+        let read = c.sql(project, &sql)?;
+        partial = read.truncated || !all_rules;
+        let mut counts: std::collections::HashMap<&str, i64> = std::collections::HashMap::new();
+        for r in &read.rows {
+            let key = match r["feature"].as_str() {
+                Some(k) => m.current_key(k),
+                None => r["path"].as_str().and_then(|p| m.feature_for_path(p)),
+            };
             if let Some(k) = key {
-                *counts.entry(k).or_default() += n;
+                *counts.entry(k).or_default() += r["n"].as_i64().unwrap_or(0);
             }
         }
         for f in &m.features {
-            features.push(json!({ "key": f.key, "events_last_day": counts.get(&f.key).copied().unwrap_or(0) }));
+            // No event among part of the pages is not known to be none.
+            let events = counts.get(f.key.as_str()).copied();
+            let events = events.or((!partial).then_some(0));
+            features.push(json!({ "key": f.key, "events_last_day": events }));
         }
     }
     // Hosts stored as `unknown`: counted in no production number (D-034).
@@ -110,7 +105,36 @@ pub fn verify_report<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, Str
         "robots_last_day": bots,
         "capture_coverage": seen,
         "busiest_route_without_session": probe,
-        "note": "features with 0 events have not been exercised yet; click through them once to confirm they fire" }))
+        "features_partial": partial,
+        "note": if partial { PARTIAL } else { "features with 0 events have not been exercised yet; click through them once to confirm they fire" } }))
+}
+
+/// Said when the events of the last day could not all be given a feature.
+const PARTIAL: &str = "the events of the last day could not all be matched to a feature: a count is a minimum, and null means not known. `map_health` counts every feature over 30 days";
+
+/// The longest feature expression put in a query, which the server
+/// refuses over 20,000 characters.
+const MAX_RULES_SQL: usize = 18_000;
+
+/// Events per feature as the board counts them (`FeatureMap::feature_sql`):
+/// a former key is its feature's, and so is a success event sent without
+/// a feature. Events with neither come per page, for the caller to match
+/// with the map's routes. Also whether the query holds all these rules: on
+/// a very large map the success events are left out.
+fn features_sql(m: &openlens_featuremap::FeatureMap, recent: &str) -> (String, bool) {
+    let mut named = m.clone();
+    for f in &mut named.features {
+        f.entry.routes.clear();
+    }
+    let rules = named.feature_sql();
+    let whole = rules.len() <= MAX_RULES_SQL;
+    let feature = if whole { rules.as_str() } else { "feature" };
+    let sql = format!(
+        "SELECT feature, CASE WHEN feature IS NULL THEN path END AS path, count(*) AS n \
+         FROM (SELECT {feature} AS feature, path FROM events WHERE {recent}) e \
+         WHERE feature IS NOT NULL OR path IS NOT NULL GROUP BY 1, 2 ORDER BY feature, n DESC"
+    );
+    (sql, whole)
 }
 
 /// Of the pages the server served in the last 7 days, the share a browser
@@ -128,15 +152,17 @@ fn capture_coverage<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, Stri
 /// how many points carried a session in an exemplar.
 fn route_share_sql(recent: &str) -> String {
     format!(
-        r#"SELECT concat(regexp_match(properties, '"http\.request\.method":"([A-Z]{{1,10}})"')[1], ' ', regexp_match(properties, '"http\.route":"([^"]{{1,300}})"')[1]) AS route, sum(COALESCE(CAST(regexp_match(properties, '"count":([0-9]{{1,18}})')[1] AS BIGINT), 0)) AS n, sum(CASE WHEN properties LIKE '%"session.id"%' THEN 1 ELSE 0 END) AS sessions FROM raw_events WHERE {recent} AND event = '$request_stats' GROUP BY 1"#
+        r#"SELECT concat(regexp_match(properties, '"http\.request\.method":"([A-Z]{{1,10}})"')[1], ' ', regexp_match(properties, '"http\.route":"([^"]{{1,300}})"')[1]) AS route, sum(COALESCE(CAST(regexp_match(properties, '"count":([0-9]{{1,18}})')[1] AS BIGINT), 0)) AS n, sum(CASE WHEN properties LIKE '%"session.id"%' THEN 1 ELSE 0 END) AS sessions FROM raw_events WHERE {recent} AND event = '$request_stats' GROUP BY 1 ORDER BY n DESC"#
     )
 }
 
 /// Of the last day's requests, the route that took the most of those with
 /// no session on any of them: a monitoring probe when it holds most of the
 /// traffic (#861), and for the reader to say. None when every route had a
-/// session, or nothing was measured.
-fn busiest_without_session(rows: &[Value]) -> Option<Value> {
+/// session, or nothing was measured. `partial` when the routes were not all
+/// read: `of` is then a minimum.
+fn busiest_without_session(read: &SqlRows) -> Option<Value> {
+    let rows = &read.rows;
     let total: i64 = rows.iter().filter_map(|r| r["n"].as_i64()).sum();
     rows.iter()
         .filter(|r| r["sessions"].as_i64() == Some(0))
@@ -145,7 +171,7 @@ fn busiest_without_session(rows: &[Value]) -> Option<Value> {
         .max_by_key(|(_, n)| *n)
         .map(|(route, n)| {
             json!({ "route": route, "requests": n, "of": total,
-                "share": n as f64 / total as f64,
+                "share": n as f64 / total as f64, "partial": read.truncated,
                 "note": "a monitoring probe has no session: when this is one, point it at /api/health or a HEALTH_ROUTES path (the SDK skips known monitors by user agent)" })
         })
 }
@@ -247,7 +273,7 @@ pub(crate) fn linkage<A: Api + ?Sized>(
             format!("the test events were refused: {}", api_error(status, &v)),
         ));
     }
-    let n = |rows: Vec<Value>| rows.first().and_then(|r| r["n"].as_i64()).unwrap_or(0);
+    let n = |r: SqlRows| r.rows.first().and_then(|r| r["n"].as_i64()).unwrap_or(0);
     let recent = "timestamp >= now() - INTERVAL '1 hour' AND event = '$pageview'";
     let started = std::time::Instant::now();
     loop {

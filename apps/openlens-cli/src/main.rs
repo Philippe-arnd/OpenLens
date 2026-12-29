@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use openlens_agentkit::{Api, Body, api_error, query_value, verify_report};
+use openlens_agentkit::{Api, Body, SqlRows, api_error, query_value, verify_report};
 use serde_json::{Value, json};
 
 mod agent_visitors;
@@ -252,7 +252,7 @@ impl Client {
         Ok((status, value))
     }
 
-    pub(crate) fn sql(&self, project: &str, query: &str) -> Result<Vec<Value>, String> {
+    pub(crate) fn sql(&self, project: &str, query: &str) -> Result<SqlRows, String> {
         Api::sql(self, &query_value(project), query)
     }
 }
@@ -942,8 +942,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             Ok(status == 200)
         }
         Command::Sql { project, query } => {
-            let rows = client()?.sql(project, query)?;
-            out(&json!({ "rows": rows }));
+            out(&client()?.sql(project, query)?.to_json());
             Ok(true)
         }
         Command::Guide => {
