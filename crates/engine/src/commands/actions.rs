@@ -455,7 +455,8 @@ pub fn assemble(
         ));
     }
     for k in by_fp.values() {
-        if k.outcome.is_some() || k.issue.is_none() || out.iter().any(|a| a.id == k.fp) {
+        let over = k.outcome.is_some() || k.dropped.is_some() || k.issue.is_none();
+        if over || out.iter().any(|a| a.id == k.fp) {
             continue;
         }
         let f = Finding {

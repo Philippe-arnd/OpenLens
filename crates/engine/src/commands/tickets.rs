@@ -89,6 +89,15 @@ pub struct Ticket {
     /// Day the issue was closed.
     #[serde(default)]
     pub closed: Option<String>,
+    /// When it was closed (RFC 3339), as GitHub says (D-278). None when an
+    /// agent recorded the day, or 0.19.0 kept no more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_at: Option<String>,
+    /// The issue was closed without being done: GitHub's reason, such as
+    /// `not_planned` or `duplicate` (D-278). No release ships it, and it is
+    /// not followed any more, until it is recorded again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped: Option<String>,
     /// The first release seen after it was closed.
     #[serde(default)]
     pub shipped_in: Option<String>,
@@ -508,6 +517,8 @@ pub async fn draft<H: Host>(
             created: chrono::Utc::now().format("%Y-%m-%d").to_string(),
             issue: None,
             closed: None,
+            closed_at: None,
+            dropped: None,
             shipped_in: None,
             outcome: None,
             concluded: None,

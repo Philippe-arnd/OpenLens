@@ -2,23 +2,122 @@
 //! command (the server's job calls it). It follows each issue to its close
 //! and to the release that shipped it, and comments the finding written on
 //! the ticket. It measures nothing and concludes nothing.
+//!
+//! An issue is read again until a release ships it (D-278): one opened
+//! again waits, and one closed without being done is not followed further.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, Duration, Utc};
 use openlens_meta::{Meta, Project};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::learning::edit;
 use super::record::{Follow, follow};
 use super::{GitHub, Ticket, load};
-use crate::Filters;
 use crate::commands::Host;
 use crate::findings::{MAX_REASON, public_byline, words};
 use crate::release_write::escape;
+use crate::releases::WINDOW_DAYS;
 
 /// Whether the ticket still waits for its issue to close or for a release.
-/// One OpenLens judged before 0.19 is over.
+/// One OpenLens judged before 0.19 is over, and so is one whose issue was
+/// closed without being done.
 fn waits(t: &Ticket) -> bool {
-    t.shipped_in.is_none() && t.concluded.as_ref().is_none_or(|c| !c.kept)
+    t.shipped_in.is_none() && t.dropped.is_none() && t.concluded.as_ref().is_none_or(|c| !c.kept)
+}
+
+/// What GitHub says of an issue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Issue {
+    /// It could not be read: nothing is known this hour.
+    Unread,
+    /// Open, or opened again.
+    Open,
+    /// Closed, at that time.
+    Closed {
+        at: DateTime<Utc>,
+        /// GitHub's reason when it was not done (`not_planned`,
+        /// `duplicate`).
+        dropped: Option<String>,
+    },
+}
+
+impl Issue {
+    /// From GitHub's answer (pure). An issue closed with no reason, as
+    /// before GitHub had them, was done.
+    pub(super) fn of(v: &Value) -> Self {
+        let closed = match v["state"].as_str() {
+            Some("open") => return Self::Open,
+            Some("closed") => v["closed_at"].as_str(),
+            _ => None,
+        };
+        let Some(at) = closed.and_then(time) else {
+            return Self::Unread;
+        };
+        Self::Closed {
+            at,
+            dropped: v["state_reason"]
+                .as_str()
+                .filter(|r| !matches!(*r, "" | "completed"))
+                .map(|r| r.chars().take(40).collect()),
+        }
+    }
+
+    /// Write it on the ticket. Whether a release may be looked for now: not
+    /// for an issue closed when it was last read and unread this hour, which
+    /// may be open again. One with only a day (an agent's, or 0.19.0's) goes
+    /// on with it.
+    pub(super) fn write_on(self, t: &mut Ticket) -> bool {
+        match self {
+            Self::Unread => t.closed_at.is_none(),
+            Self::Open => {
+                t.closed = None;
+                t.closed_at = None;
+                false
+            }
+            Self::Closed { at, dropped } => {
+                t.closed = Some(at.format("%Y-%m-%d").to_string());
+                t.closed_at = Some(at.to_rfc3339());
+                t.dropped = dropped;
+                t.dropped.is_none()
+            }
+        }
+    }
+}
+
+/// An RFC 3339 time, in UTC.
+fn time(t: &str) -> Option<DateTime<Utc>> {
+    let t = DateTime::parse_from_rfc3339(t).ok()?;
+    Some(t.with_timezone(&Utc))
+}
+
+/// A time as the releases' first events are written, in UTC.
+fn minute(t: DateTime<Utc>) -> String {
+    t.format("%Y-%m-%d %H:%M").to_string()
+}
+
+/// The first of `releases` (the minute each was first seen, and its name)
+/// seen once the issue of `t` was closed, as `release|day` (pure). By the
+/// minute it was closed; by the day when no more is known.
+pub(super) fn shipped(t: &Ticket, releases: &[(String, String)]) -> Option<String> {
+    let day = t.closed.as_deref()?;
+    let at = t.closed_at.as_deref().and_then(time).map(minute);
+    // `YYYY-MM-DD HH:MM` sorts by time, and after its day alone.
+    let from = at.as_deref().unwrap_or(day);
+    let (seen, release) = releases.iter().filter(|(s, _)| s.as_str() >= from).min()?;
+    Some(format!("{release}|{}", seen.get(..10).unwrap_or("")))
+}
+
+/// Production's releases over 90 days, with the minute each was first seen.
+/// One already there on the first of these days may be older, so nothing
+/// says that it came after an issue: it is left out.
+async fn seen<H: Host>(host: &H, project: &str) -> Vec<(String, String)> {
+    let from = minute(Utc::now() - Duration::days(WINDOW_DAYS - 1));
+    let all = crate::board::releases_seen(host.query(), project).await;
+    all.unwrap_or_default()
+        .into_iter()
+        .map(|r| (r.first_seen, r.release))
+        .filter(|(seen, _)| *seen > from)
+        .collect()
 }
 
 /// The version of the finding on `t` that its issue has not been told.
@@ -48,8 +147,8 @@ pub(super) fn comment(t: &Ticket) -> Option<String> {
     ))
 }
 
-/// Read each recorded issue until it closes, find the release that shipped
-/// it, and comment the finding on it. An issue on the project's GitHub
+/// Read each recorded issue until a release ships it, find that release,
+/// and comment the finding on it. An issue on the project's GitHub
 /// repository (or filed there by OpenLens before D-166) is read there; one
 /// in another tracker is followed from the closing day the agent recorded
 /// ([`follow`]) and gets no comment.
@@ -67,27 +166,10 @@ pub async fn hourly<H: Host>(host: &H, p: &Project) {
     if !all.iter().any(followed) {
         return;
     }
-    let releases: Vec<(String, String)> = if all.iter().any(|t| followed(t) && waits(t)) {
-        let f = Filters::default();
-        let map = host.feature_map(&p.id).await;
-        host.board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
-            .await
-            .map(|b| {
-                b.newest_releases
-                    .iter()
-                    .map(|r| {
-                        let day = r.first_seen.get(..10).unwrap_or("").to_owned();
-                        (day, r.release.clone())
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    let today = chrono::Utc::now().date_naive();
+    // Read once, and only for a ticket whose issue is closed.
+    let mut releases: Option<Vec<(String, String)>> = None;
     for t in &mut all {
-        let mut changed = false;
+        let was = t.clone();
         let Some((n, _)) = t.issue.clone() else {
             continue;
         };
@@ -97,20 +179,15 @@ pub async fn hourly<H: Host>(host: &H, p: &Project) {
             Follow::Wait => continue,
         };
         if waits(t) {
-            if t.closed.is_none()
-                && let Some(g) = on_gh
-            {
-                t.closed = closed_on(host, g, n, today).await;
-                changed |= t.closed.is_some();
-            }
-            if let Some(closed) = t.closed.as_deref() {
-                // The oldest release first seen on or after the close.
-                t.shipped_in = releases
-                    .iter()
-                    .filter(|(day, _)| day.as_str() >= closed)
-                    .min()
-                    .map(|(day, release)| format!("{release}|{day}"));
-                changed |= t.shipped_in.is_some();
+            let look = match on_gh {
+                Some(g) => read(host, g, n).await.write_on(t),
+                None => true,
+            };
+            if look && t.closed.is_some() {
+                if releases.is_none() {
+                    releases = Some(seen(host, &p.id).await);
+                }
+                t.shipped_in = shipped(t, releases.as_deref().unwrap_or_default());
             }
         }
         // Said once per version of the finding, and tried again next hour
@@ -125,28 +202,30 @@ pub async fn hourly<H: Host>(host: &H, p: &Project) {
                 .is_ok()
             {
                 t.commented = Some(v);
-                changed = true;
             }
         }
         // At once: a restart during the pass does not comment twice.
-        if changed {
-            let _ = keep(host.meta(), &p.id, t);
+        if *t != was {
+            let _ = keep(host.meta(), &p.id, &was, t);
         }
     }
 }
 
-/// Store what the pass learned of `t`, on the tickets as they are now: some
-/// may have been recorded while GitHub answered.
-pub(super) fn keep(meta: &Meta, project: &str, t: &Ticket) -> Result<(), String> {
+/// Store what the pass learned of a ticket (it `was`, and is now `t`), on
+/// the tickets as they are now: some may have been recorded while GitHub
+/// answered.
+pub(super) fn keep(meta: &Meta, project: &str, was: &Ticket, t: &Ticket) -> Result<(), String> {
+    let close = |x: &Ticket| (x.closed.clone(), x.closed_at.clone(), x.dropped.clone());
     edit(meta, project, |all| {
         let same = |x: &&mut Ticket| x.fp == t.fp && x.created == t.created && x.issue == t.issue;
         if let Some(x) = all.iter_mut().rfind(same) {
-            if x.closed.is_none() {
-                x.closed.clone_from(&t.closed);
-            }
-            // A release found for another closing day is not this one's.
-            if x.closed == t.closed && t.shipped_in.is_some() {
-                x.shipped_in.clone_from(&t.shipped_in);
+            // A closing day recorded meanwhile stays, and a release found
+            // for another one is not its.
+            if close(x) == close(was) {
+                (x.closed, x.closed_at, x.dropped) = close(t);
+                if t.shipped_in.is_some() {
+                    x.shipped_in.clone_from(&t.shipped_in);
+                }
             }
             x.commented = t.commented;
         }
@@ -154,17 +233,11 @@ pub(super) fn keep(meta: &Meta, project: &str, t: &Ticket) -> Result<(), String>
     })
 }
 
-/// The day the issue `n` was closed; none while it is open or cannot be
-/// read.
-async fn closed_on<H: Host>(host: &H, g: &GitHub, n: u64, today: NaiveDate) -> Option<String> {
+/// The issue `n` as GitHub has it now.
+async fn read<H: Host>(host: &H, g: &GitHub, n: u64) -> Issue {
     let url = format!("{}/repos/{}/issues/{n}", g.api, g.repo);
-    let v = host.github_call("GET", &url, &g.token, None).await.ok()?;
-    if v["state"] != "closed" {
-        return None;
+    match host.github_call("GET", &url, &g.token, None).await {
+        Ok(v) => Issue::of(&v),
+        Err(_) => Issue::Unread,
     }
-    let day = v["closed_at"].as_str().and_then(|d| d.get(..10));
-    Some(
-        day.filter(|d| !d.is_empty())
-            .map_or_else(|| today.format("%Y-%m-%d").to_string(), str::to_owned),
-    )
 }

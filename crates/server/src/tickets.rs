@@ -149,6 +149,7 @@ pub(crate) async fn list(
             shipped_in: t
                 .shipped_in
                 .map(|s| s.split('|').next().unwrap_or("").to_owned()),
+            dropped: t.dropped.is_some(),
             outcome: t.outcome,
             by: t.concluded.map(|c| match &c.days {
                 Some(d) => format!("{}, over {d}", c.byline()),

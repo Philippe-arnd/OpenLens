@@ -139,6 +139,8 @@ fn last_seen(pid: &str, f: &Finding, host: &str) -> Draft {
             created: ymd(today()),
             issue: None,
             closed: None,
+            closed_at: None,
+            dropped: None,
             shipped_in: None,
             outcome: None,
             concluded: None,

@@ -58,7 +58,7 @@ pub async fn filter_options(
     );
     let (roles, releases, stored) = futures::join!(
         q.sql(project, &roles_sql),
-        newest_releases(q, project, f, &src, &role, &rolled),
+        newest_releases(q, project, f, &src, &role, &rolled, board_window::NEWEST),
         q.raw_summary(project),
     );
     let mut b = Board {
@@ -71,9 +71,24 @@ pub async fn filter_options(
     Ok(b)
 }
 
-/// The newest releases seen over 90 days, whatever the release filter: the
-/// `rolled` closed days come from `person_day` (#748), the rest from the
-/// events. `role` maps the rollup's raw role to the canonical one.
+/// Releases [`releases_seen`] reads at most: far more than a team ships in
+/// 90 days, and under the rows one query may return.
+const MAX_SEEN: usize = 5_000;
+
+/// Every release production was seen with over 90 days, newest first, by
+/// its first event in UTC: what the filter bar reads, without its limit to
+/// the newest few (D-278).
+pub(crate) async fn releases_seen(q: &QueryEngine, project: &str) -> Result<Vec<ReleaseMarker>> {
+    let f = Filters::default();
+    let q = &q.with_params(&f.params()?);
+    let rolled = crate::releases::rolled_days(q, project, chrono::Utc::now()).await?;
+    let (src, role) = (source(None), board_detail::role_of(None));
+    newest_releases(q, project, &f, &src, &role, &rolled, MAX_SEEN).await
+}
+
+/// The `limit` newest releases seen over 90 days, whatever the release
+/// filter: the `rolled` closed days come from `person_day` (#748), the rest
+/// from the events. `role` maps the rollup's raw role to the canonical one.
 async fn newest_releases(
     q: &QueryEngine,
     project: &str,
@@ -81,6 +96,7 @@ async fn newest_releases(
     src: &str,
     role: &str,
     rolled: &[chrono::NaiveDate],
+    limit: usize,
 ) -> Result<Vec<ReleaseMarker>> {
     let any_release = Filters {
         release: None,
@@ -102,8 +118,7 @@ async fn newest_releases(
     }
     let sql = format!(
         "SELECT release, date_part('epoch', min(first)) AS secs FROM ({seen}) AS r \
-         GROUP BY release ORDER BY min(first) DESC LIMIT {}",
-        board_window::NEWEST
+         GROUP BY release ORDER BY min(first) DESC LIMIT {limit}"
     );
     Ok(q.sql(project, &sql)
         .await?
@@ -354,7 +369,16 @@ pub async fn board_reusing(
             Some(w) => Ok(w.newest.clone()),
             None => {
                 let rolled = crate::releases::rolled_days(q, project, now).await?;
-                newest_releases(q, project, f, &src, &people.role, &rolled).await
+                newest_releases(
+                    q,
+                    project,
+                    f,
+                    &src,
+                    &people.role,
+                    &rolled,
+                    board_window::NEWEST,
+                )
+                .await
             }
         }
     };

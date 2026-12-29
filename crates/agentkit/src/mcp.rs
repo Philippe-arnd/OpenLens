@@ -239,13 +239,13 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "record_ticket",
                 effect: Effect::Additive,
-                description: "Record the issue you filed for a finding (same kind and subject as `ticket_draft`), so OpenLens follows it to the release that ships the fix, from which `measure_ticket` reads its effect. An issue on the project's GitHub repository is read to know when it is closed and gets your finding on the ticket as a comment; for another tracker, record it again with closed. Recording the same finding again updates the ticket still followed.",
+                description: "Record the issue you filed for a finding (same kind and subject as `ticket_draft`), so OpenLens follows it to the release that ships the fix, from which `measure_ticket` reads its effect. An issue on the project's GitHub repository is read to know when it is closed, until a release ships it, and gets your finding on the ticket as a comment; for another tracker, record it again with closed. Recording the same finding again updates the ticket still followed.",
                 input_schema: json!({"type":"object","properties":with(json!({"kind":{"description":"What the finding is","type":"string","enum":["insight","release","error","goal","map","route","retire","finding"]},"subject":{"description":"Which one, as `ticket_draft` takes it","type":"string"},"url":{"description":"The issue's https:// address","type":"string"},"number":{"description":"The issue's number (default: the address's last segment when it is a number)","type":"integer","minimum":0},"flag":{"type":"string","description":"The flag the change ships behind"},"closed":{"description":"The day the issue was closed (YYYY-MM-DD, your local day or the UTC one), for a tracker OpenLens does not read","type":"string"},"prediction":crate::mcp_learnings::prediction()})),"required":["kind","subject","url"]}),
             },
             ToolSpec {
                 name: "tickets",
                 effect: Effect::ReadOnly,
-                description: "Tickets recorded for findings (the issues agents filed), the release that shipped each, and what the finding on each concludes: `outcome` (its conclusion and its reason, an author's text) and `concluded` (`by`, `at`, `finding`, `days`: the days measured). The learning log and its counts. Without a conclusion, read `measure_ticket`. What OpenLens judged itself before 0.19 is kept, with `by` OpenLens.",
+                description: "Tickets recorded for findings (the issues agents filed), the release that shipped each (`dropped`: its issue was closed without being done, so none will), and what the finding on each concludes: `outcome` (its conclusion and its reason, an author's text) and `concluded` (`by`, `at`, `finding`, `days`: the days measured). The learning log and its counts. Without a conclusion, read `measure_ticket`. What OpenLens judged itself before 0.19 is kept, with `by` OpenLens.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {

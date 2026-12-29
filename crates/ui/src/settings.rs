@@ -131,6 +131,8 @@ pub struct TicketRow {
     pub metric: Option<String>,
     /// The release that shipped it.
     pub shipped_in: Option<String>,
+    /// Its issue was closed without being done: no release will ship it.
+    pub dropped: bool,
     /// (conclusion, reason) of the finding on it.
     pub outcome: Option<(String, String)>,
     /// Who concluded and when, with the days measured.
@@ -207,10 +209,10 @@ pub fn tickets(
                             th scope="row" { @match &r.url { Some(u) => a href=(u) { (r.title) }, None => (r.title) } br; span.muted.small { (r.created) } }
                             td { span.tag.tone-info { (openlens_engine::commands::tickets::from_words(&r.kind)) } }
                             td.small { (r.metric.as_deref().unwrap_or("—")) }
-                            td.small { @match &r.shipped_in { Some(s) => a href=(crate::releases::link(p.id, s)) { code { (s) } }, None => span.muted { "not yet" } } }
+                            td.small { @match &r.shipped_in { Some(s) => a href=(crate::releases::link(p.id, s)) { code { (s) } }, None => span.muted { @if r.dropped { "closed, not done" } @else { "not yet" } } } }
                             td.small { @match &r.outcome {
                                 Some((w, ev)) => { span class={ "tag tone-" (effect_tone(w)) } { (openlens_engine::findings::words(w)) } br; span.muted { (ev) } @if let Some(by) = &r.by { br; span.muted { (by) } } },
-                                None => span.muted { @if r.shipped_in.is_some() { "Not analysed yet" } @else { "waiting" } },
+                                None => span.muted { @if r.shipped_in.is_some() { "Not analysed yet" } @else if r.dropped { "—" } @else { "waiting" } },
                             } (crate::product_memory::beside(r.memory.as_ref())) }
                         }
                     } },
