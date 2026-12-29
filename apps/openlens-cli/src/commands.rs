@@ -801,7 +801,9 @@ pub(super) enum FlagsCmd {
         #[arg(long)]
         description: Option<String>,
         /// A property rule, repeatable, all must match: `plan in pro,team`,
-        /// `country not in FR`. A user who did not send the property is out.
+        /// `country not in FR`. Values with a comma go in a JSON list after a
+        /// colon: `account in: ["Acme, Inc"]`. A user who did not send the
+        /// property is out.
         /// The rules given replace those of the flag ("" for none).
         #[arg(long = "rule")]
         rules: Vec<String>,

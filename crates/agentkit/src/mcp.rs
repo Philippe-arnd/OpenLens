@@ -342,7 +342,7 @@ impl<A: Api> OpenLensTools<A> {
                     "roles":{"description":"Only users with one of these roles (default: every role)","type":"array","items":{"type":"string"}},
                     "accounts":{"description":"Only users of these accounts (default: every account)","type":"array","items":{"type":"string"}},
                     "description":{"description":"What the flag guards, for the team","type":"string"},
-                    "rules":{"type":"array","items":{"type":"string"},"description":"Property rules, all must match: 'plan in pro, team', 'country not in FR' (any identify() property; a user without it is out)"}
+                    "rules":{"type":"array","items":{"type":"string"},"description":"Property rules, all must match: 'plan in pro, team', 'country not in FR'; values with a comma go in a JSON list after a colon, 'account in: [\"Acme, Inc\"]' (any identify() property; a user without it is out)"}
                 })),"required":["key"]}),
             },
             ToolSpec {

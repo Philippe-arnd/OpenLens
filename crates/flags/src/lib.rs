@@ -96,9 +96,25 @@ pub fn valid_property(k: &str) -> bool {
 }
 
 impl Rule {
-    /// Parse `plan in pro, team` or `country not in FR, DE`.
+    /// Parse `plan in pro, team` or `country not in FR, DE`; with a colon,
+    /// the values are a JSON list, which can hold a comma (D-350):
+    /// `account in: ["Acme, Inc"]`.
     pub fn parse(s: &str) -> Result<Self, String> {
         let s = s.trim();
+        if let Some((property, op, list)) = Self::listed(s) {
+            let values = serde_json::from_str(list.trim()).map_err(|_| {
+                format!(
+                    "`{s}`: after the colon, write the values as a JSON list: [\"a, b\", \"c\"]"
+                )
+            })?;
+            let r = Self {
+                property,
+                op,
+                values,
+            };
+            r.check()?;
+            return Ok(r);
+        }
         let (property, op, rest) = if let Some((p, r)) = s.split_once(" not in ") {
             (p, RuleOp::NotIn, r)
         } else if let Some((p, r)) = s.split_once(" in ") {
@@ -120,6 +136,19 @@ impl Rule {
         };
         r.check()?;
         Ok(r)
+    }
+
+    /// The parts of `s` when its values are written as a JSON list. No rule
+    /// of the plain form is read so: a colon right after the operator would
+    /// have to be in the name of its property, where none is accepted.
+    fn listed(s: &str) -> Option<(String, RuleOp, &str)> {
+        [(" not in:", RuleOp::NotIn), (" in:", RuleOp::In)]
+            .into_iter()
+            .find_map(|(word, op)| {
+                let (property, list) = s.split_once(word)?;
+                let property = property.trim().to_lowercase();
+                valid_property(&property).then_some((property, op, list))
+            })
     }
 
     fn check(&self) -> Result<(), String> {
@@ -170,13 +199,20 @@ impl Rule {
     }
 }
 
+/// The text that [`Rule::parse`] reads back as the same rule, on one line:
+/// the plain form when it can say it, else the one with a JSON list.
 impl std::fmt::Display for Rule {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let op = match self.op {
             RuleOp::In => "in",
             RuleOp::NotIn => "not in",
         };
-        write!(f, "{} {op} {}", self.property, self.values.join(", "))
+        let plain = format!("{} {op} {}", self.property, self.values.join(", "));
+        if !plain.contains(['\n', '\r']) && Self::parse(&plain).as_ref() == Ok(self) {
+            return f.write_str(&plain);
+        }
+        let list = serde_json::to_string(&self.values).map_err(|_| std::fmt::Error)?;
+        write!(f, "{} {op}: {list}", self.property)
     }
 }
 

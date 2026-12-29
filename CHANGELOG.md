@@ -8,6 +8,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Fixed
 - **The export of a person has the feature flags of each event** (#1277). They are stored with the event and were left out.
+- **A flag rule whose value holds a comma stays the same when the flag is edited** (#1277, D-350). Saving the flag's page turned `Acme, Inc` into two values. Such values are now written as a list after a colon: `account in: ["Acme, Inc"]`, in the page, in `--rule` and in `set_flag`. Rules written before keep their meaning.
 
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.
