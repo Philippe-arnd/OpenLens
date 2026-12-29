@@ -44,6 +44,7 @@ mod feature_health;
 mod feature_tabs;
 mod features;
 mod findings;
+mod flag_marks;
 mod followup;
 mod frictions;
 mod goto;

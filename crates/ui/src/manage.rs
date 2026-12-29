@@ -56,6 +56,9 @@ pub fn flags(p: &ProjectInfo<'_>, flags: &[openlens_flags::Flag], may_change: bo
                         Col::Shown("State"), Col::Hidden("Actions"),
                     ],
                     body: html! { @for f in flags {
+                        // What the forms change: refused if it is another
+                        // flag by then (D-351).
+                        @let seen = openlens_engine::commands::flags::mark(f);
                         tr {
                             th scope="row" { a href={ "/p/" (p.id) "/flags-edit?key=" (url_enc(&f.key)) } title=(if may_change { "Edit" } else { "Open" }) { code { (f.key) } } @if !f.description.is_empty() { br; span.muted.small { (f.description) } } }
                             td.small { @if f.roles.is_empty() { "every role" } @else { (f.roles.join(", ")) }
@@ -64,6 +67,7 @@ pub fn flags(p: &ProjectInfo<'_>, flags: &[openlens_flags::Flag], may_change: bo
                             td.rollout {
                                 (rollout_bar(f.rollout))
                                 @if may_change { form.inline method="post" action={ "/p/" (p.id) "/flags/" (url_enc(&f.key)) } {
+                                    input type="hidden" name="seen" value=(seen);
                                     @if f.enabled { input type="hidden" name="enabled" value="on"; }
                                     input type="number" name="rollout" min="0" max="100" value=(f.rollout) aria-label={ "Rollout percentage of " (f.key) };
                                     " % " button.ghost type="submit" { "Save" }
@@ -71,6 +75,7 @@ pub fn flags(p: &ProjectInfo<'_>, flags: &[openlens_flags::Flag], may_change: bo
                             }
                             td { @if f.enabled { span.tag.tone-good { (icon("task")) "on" } } @else { span.tag { (icon("ban")) "off" } } }
                             td { @if may_change { form.inline method="post" action={ "/p/" (p.id) "/flags/" (url_enc(&f.key)) } {
+                                input type="hidden" name="seen" value=(seen);
                                 @if !f.enabled { input type="hidden" name="enabled" value="on"; }
                                 input type="hidden" name="rollout" value=(f.rollout);
                                 button type="submit" { (if f.enabled { "Switch off" } else { "Switch on" }) }
@@ -85,19 +90,36 @@ pub fn flags(p: &ProjectInfo<'_>, flags: &[openlens_flags::Flag], may_change: bo
     )
 }
 
+/// A flag form that was not saved, to show it again.
+pub struct FlagRefused<'a> {
+    /// Why.
+    pub why: &'a str,
+    /// The key of the flag it changes; empty for a new one.
+    pub original: &'a str,
+    /// The mark of the flag it was made from (D-351).
+    pub seen: &'a str,
+}
+
 /// Create or edit a flag (#220). `flag` is None for a new one. Delete
 /// sits in the danger zone; `confirm` opens its dialog (#545). Without
 /// `may_change` (an admin or an App maintainer) only its results show.
+/// `refused`: `flag` is what was typed, and it was not saved.
 pub fn flag_edit(
     p: &ProjectInfo<'_>,
     flag: Option<&openlens_flags::Flag>,
-    error: Option<&str>,
+    refused: Option<&FlagRefused<'_>>,
     readout: &[openlens_engine::VariantRow],
     confirm: Option<Confirm>,
     may_change: bool,
 ) -> Markup {
     use crate::detail::{confirm_dialog, confirm_href, danger_item, danger_zone, typed_form};
+    use openlens_engine::commands::flags::{NO_FLAG, mark};
     let new = flag.is_none_or(|f| f.key.is_empty());
+    let (original, seen) = match (refused, flag) {
+        (Some(r), _) => (r.original, r.seen.to_owned()),
+        (None, Some(f)) => (f.key.as_str(), mark(f)),
+        (None, None) => ("", NO_FLAG.to_owned()),
+    };
     let f = flag.cloned().unwrap_or(openlens_flags::Flag {
         key: String::new(),
         description: String::new(),
@@ -125,12 +147,13 @@ pub fn flag_edit(
                 h1 { @if new { "New flag" } @else { "Flag " code { (f.key) } } }
                 p.muted { a href={ "/p/" (p.id) "/flags" } { "← Flags" } " · the code checks it with " code { "openlens.isEnabled(\"" (if f.key.is_empty() { "key" } else { &f.key }) "\")" } }
             } }
-            @if let Some(e) = error { p.alert role="alert" { (e) } }
+            @if let Some(r) = refused { p.alert role="alert" { (r.why) } }
             @if !may_change {
                 section.card { p.muted { "Admins and App maintainers create and change flags." } }
             } @else { section.card.wide {
                 form.settings method="post" action=(action) {
-                    input type="hidden" name="original" value=(if new { "" } else { flag.map_or("", |x| x.key.as_str()) });
+                    input type="hidden" name="original" value=(original);
+                    input type="hidden" name="seen" value=(seen);
                     label { "Key " input type="text" name="key" value=(f.key) required maxlength="64" pattern="[a-z0-9_-]+" placeholder="new-editor"; }
                     label { "What it is for " input type="text" name="description" value=(f.description) maxlength="200"; }
                     label { "Rollout % " input type="number" name="rollout" min="0" max="100" value=(f.rollout); }

@@ -397,13 +397,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/flags",
         "read",
-        "Feature flags.",
+        "Feature flags, each with the `mark` of what it says now.",
     ),
     (
         "PUT",
         "/api/projects/{project}/flags/{key}",
         "write",
-        "Create or change a flag.",
+        "Create or replace a flag. `seen`: the `mark` of the flag you read (`none` for a new one); when it says something else by now, nothing is saved.",
     ),
     (
         "DELETE",
@@ -415,7 +415,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "PATCH",
         "/api/projects/{project}/flags/{key}",
         "write",
-        "Change the given fields of an existing flag (`enabled`, `rollout` 0-100, `description`, `roles`, `accounts`, `rules`); every field left out keeps its value.",
+        "Change the given fields of an existing flag (`enabled`, `rollout` 0-100, `description`, `roles`, `accounts`, `rules`); every field left out keeps its value. `seen`: the `mark` of the flag you read; when it changed since, nothing is saved.",
     ),
     (
         "DELETE",

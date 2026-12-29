@@ -377,7 +377,7 @@ mod tests {
                 serde_json::json!({ "key": key, "enabled": on, "rollout": 50 }),
             )
             .unwrap();
-            flags::save(&meta, &p, &f).unwrap();
+            flags::save(&meta, &p, &f, None).unwrap();
         }
         let cohort = |flag: &str| FlagCohort {
             flag: flag.into(),

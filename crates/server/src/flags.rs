@@ -27,7 +27,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use openlens_engine::commands::{Caller, Command};
+use openlens_engine::commands::flags::{self as cmd, Listed, UpdateInput};
+use openlens_engine::commands::{Caller, Command, Error};
 use openlens_flags::{Flag, Subject};
 use serde::Deserialize;
 use serde_json::json;
@@ -54,7 +55,7 @@ fn err(status: StatusCode, msg: &str) -> Response {
 pub(crate) async fn read(state: &AppState, project: &str) -> Result<Vec<Flag>, String> {
     let meta = state.meta.clone();
     let p = project.to_owned();
-    tokio::task::spawn_blocking(move || openlens_engine::commands::flags::read(&meta, &p))
+    tokio::task::spawn_blocking(move || cmd::read(&meta, &p))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
@@ -68,12 +69,19 @@ pub(crate) fn unread(err: &str) -> Response {
     )
 }
 
-pub(crate) async fn save(state: &AppState, project: &str, f: &Flag) -> Result<(), String> {
+/// Store `f`; `seen`: the mark of the flag it was made from (D-351).
+pub(crate) async fn save(
+    state: &AppState,
+    project: &str,
+    f: &Flag,
+    seen: Option<&str>,
+) -> Result<(), String> {
     let meta = state.meta.clone();
-    let (p, f) = (project.to_owned(), f.clone());
-    tokio::task::spawn_blocking(move || openlens_engine::commands::flags::save(&meta, &p, &f))
+    let (p, f, seen) = (project.to_owned(), f.clone(), seen.map(str::to_owned));
+    tokio::task::spawn_blocking(move || cmd::save(&meta, &p, &f, seen.as_deref()))
         .await
         .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 /// Properties for flag rules (#279), from `p.<key>=<value>` in the query
@@ -242,8 +250,8 @@ async fn admin_list(
         return r;
     }
     // `flags.list` (#525): the same rows as `read`.
-    let input = openlens_engine::commands::flags::ListInput { project };
-    match openlens_engine::commands::flags::List::run(&state, &Caller::default(), input).await {
+    let input = cmd::ListInput { project };
+    match cmd::List::run(&state, &Caller::default(), input).await {
         Ok(flags) => Json(json!({ "flags": flags })).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
@@ -263,17 +271,19 @@ struct FlagSwitch {
     accounts: Option<Vec<String>>,
     #[serde(default)]
     rules: Option<Vec<openlens_flags::Rule>>,
+    #[serde(default)]
+    seen: Option<String>,
 }
 
 /// `PATCH /api/projects/{id}/flags/{key}` (#525): `flags.update`, change
-/// the given fields of an existing flag, the rest unchanged (#665).
+/// the given fields of an existing flag, the rest unchanged (#665). With
+/// `seen`, refused when the flag changed since (D-351).
 async fn admin_switch(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((project, key)): Path<(String, String)>,
     Json(b): Json<FlagSwitch>,
 ) -> Response {
-    use openlens_engine::commands::flags::{Update, UpdateInput};
     if let Some(r) = guard(&state, &headers) {
         return r;
     }
@@ -295,21 +305,32 @@ async fn admin_switch(
         roles: b.roles,
         accounts: b.accounts,
         rules: b.rules,
+        seen: b.seen,
     };
-    match Update::run(&state, &Caller::default(), input).await {
+    match cmd::Update::run(&state, &Caller::default(), input).await {
         Ok(f) => {
             crate::privacy::audit(&state, &headers, Some(&id), "flag.save", &f.key);
-            Json(json!({ "flag": f })).into_response()
+            Json(json!({ "flag": Listed::from(f) })).into_response()
         }
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
+}
+
+/// The body of a `PUT`: the whole flag, and the mark of the one it was made
+/// from (`none` for a new one).
+#[derive(Deserialize)]
+struct FlagPut {
+    #[serde(flatten)]
+    flag: Flag,
+    #[serde(default)]
+    seen: Option<String>,
 }
 
 async fn admin_put(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((project, key)): Path<(String, String)>,
-    Json(mut f): Json<Flag>,
+    Json(FlagPut { flag: mut f, seen }): Json<FlagPut>,
 ) -> Response {
     if let Some(r) = guard(&state, &headers) {
         return r;
@@ -318,10 +339,10 @@ async fn admin_put(
         return err(StatusCode::NOT_FOUND, "unknown project");
     }
     f.key = key;
-    match save(&state, &project, &f).await {
+    match save(&state, &project, &f, seen.as_deref()).await {
         Ok(()) => {
             crate::privacy::audit(&state, &headers, Some(&project), "flag.save", &f.key);
-            Json(json!({ "flag": f })).into_response()
+            Json(json!({ "flag": Listed::from(f) })).into_response()
         }
         Err(e) => err(StatusCode::BAD_REQUEST, &e),
     }
@@ -415,8 +436,12 @@ async fn page(
 struct FlagForm {
     enabled: Option<String>,
     rollout: Option<u8>,
+    /// The mark of the flag the page showed (D-351).
+    #[serde(default)]
+    seen: String,
 }
 
+/// `POST /p/{id}/flags/{key}`: `flags.update`, from the list's two forms.
 async fn page_update(
     _: crate::access::Session,
     _: crate::access::ProjectWire,
@@ -425,24 +450,32 @@ async fn page_update(
     Path((id, key)): Path<(String, String)>,
     Form(form): Form<FlagForm>,
 ) -> Response {
-    let mut flags = match read(&state, &id).await {
-        Ok(f) => f,
-        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    let input = UpdateInput {
+        project: id.clone(),
+        key,
+        enabled: Some(form.enabled.as_deref() == Some("on")),
+        rollout: form.rollout.map(|r| r.min(100)),
+        seen: Some(form.seen),
+        ..UpdateInput::default()
     };
-    let Some(f) = flags.iter_mut().find(|f| f.key == key) else {
-        return err(StatusCode::NOT_FOUND, "no such flag");
-    };
-    f.enabled = form.enabled.as_deref() == Some("on");
-    if let Some(r) = form.rollout {
-        f.rollout = r.min(100);
-    }
-    let f = f.clone();
-    match save(&state, &id, &f).await {
-        Ok(()) => {
+    match cmd::Update::run(&state, &Caller::default(), input).await {
+        Ok(f) => {
             crate::privacy::audit(&state, &headers, Some(&id), "flag.save", &f.key);
             Redirect::to(&format!("/p/{id}/flags")).into_response()
         }
-        Err(e) => err(StatusCode::BAD_REQUEST, &e),
+        Err(e) => {
+            let body = maud::html! {
+                (e.to_string()) " " a href={ "/p/" (id) "/flags" } { "Back to Flags" }
+            };
+            let status = match e {
+                Error::Storage(_) => StatusCode::SERVICE_UNAVAILABLE,
+                _ => StatusCode::BAD_REQUEST,
+            };
+            crate::web::html_page(
+                status,
+                openlens_ui::message_html("Can't change the flag", body),
+            )
+        }
     }
 }
 

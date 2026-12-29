@@ -400,3 +400,41 @@ fn many_calls_at_once_are_all_answered() {
     let done = done.expect("the calls wait for each other");
     assert!(done.iter().all(|s| *s == StatusCode::OK), "{done:?}");
 }
+
+/// Both tools that change a flag send the mark the agent read (D-351).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_does_not_undo_a_change_of_a_flag_it_did_not_read() {
+    let h = harness();
+    let (_, write) = h
+        .state
+        .meta
+        .create_api_token("write", None, "agent", openlens_meta::OWNER)
+        .unwrap();
+    let call = |name: &'static str, args: serde_json::Value| {
+        let params = serde_json::json!({"name": name, "arguments": args});
+        rpc(&h, "/mcp", &write, None, msg(1, "tools/call", params))
+    };
+    let (_, v) = call(
+        "set_flag",
+        serde_json::json!({"key": "editor", "rollout": 10}),
+    )
+    .await;
+    assert_eq!(v["result"]["isError"], false, "{v}");
+    let (_, v) = call("flags", serde_json::json!({})).await;
+    let read = result_json(&v)["flags"][0]["mark"].clone();
+    assert!(read.is_string(), "{v}");
+    let (_, v) = call(
+        "update_flag",
+        serde_json::json!({"key": "editor", "rollout": 50}),
+    )
+    .await;
+    assert_eq!(v["result"]["isError"], false, "without a mark: {v}");
+    for name in ["set_flag", "update_flag"] {
+        let change = serde_json::json!({"key": "editor", "rollout": 20, "seen": read});
+        let (_, v) = call(name, change).await;
+        assert_eq!(v["result"]["isError"], true, "{name}: {v}");
+        assert!(v.to_string().contains("changed since you read it"), "{v}");
+    }
+    let stored = h.state.meta.flags("default").unwrap();
+    assert!(stored[0].contains("\"rollout\":50"), "{stored:?}");
+}

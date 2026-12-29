@@ -807,6 +807,11 @@ pub(super) enum FlagsCmd {
         /// The rules given replace those of the flag ("" for none).
         #[arg(long = "rule")]
         rules: Vec<String>,
+        /// The `mark` of the flag you read with `flags list`: when somebody
+        /// changed it since, nothing is saved. Without it, the flag is
+        /// changed as it is now.
+        #[arg(long)]
+        seen: Option<String>,
     },
     /// Delete a flag.
     Delete {

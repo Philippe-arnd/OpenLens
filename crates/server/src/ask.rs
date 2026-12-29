@@ -400,7 +400,7 @@ async fn run_tool(
                 let flags = flags_cmd::List::run(state, &caller, input)
                     .await
                     .unwrap_or_default();
-                let Some(old) = flags.iter().find(|x| x.key == key) else {
+                let Some(old) = flags.iter().map(|x| &x.flag).find(|x| x.key == key) else {
                     return (format!("no flag `{key}`"), None);
                 };
                 let enabled = c
