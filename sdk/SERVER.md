@@ -307,7 +307,7 @@ $ol->forget((string) $user->id); // or $ol->forget((string) $user->id, 'withdraw
 
 The id is the one you give to `identify` and `capture`. The two reasons do not erase the same thing (D-301):
 
-- **`leave`**, the default: the person closes their account. Everything about them goes, and whatever this id sends later is dropped, for ever.
+- **`leave`**, the default: the person closes their account. Their events, their profile, their recordings and the rest of [this list](../docs/privacy.md#rights-of-the-people-you-measure) go, and whatever this id sends later is dropped, for ever. What your team wrote about them, such as a ticket, stays: it is yours to check.
 - **`withdraw`**: the person takes back the detailed measurement, and may accept it again later. What they did up to the call goes; what they do after it is kept. **Change the mode first,** in the browser (`openlens.setMode("anonymous")`) and [on your server](#people-measured-anonymously), then call: otherwise both go on sending what they no longer want.
 
 **It returns only when it is done, and throws otherwise.** Nothing goes to `onError`. When OpenLens is busy, away or not finished (no answer, 429, 5xx), the SDK sends the same call again for up to 5 minutes, and waits as long as OpenLens asks. After that, or at once for a mistake such as a wrong token, it throws a `ForgetError` (in Go, it returns one) with:

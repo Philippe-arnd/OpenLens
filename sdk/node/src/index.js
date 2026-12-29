@@ -1092,7 +1092,9 @@ export class OpenLens {
   }
 
   /**
-   * Erase a person: everything OpenLens holds about them (D-300, D-301).
+   * Erase a person: what they did, their profile, their recordings, and the
+   * rest of the list in docs/privacy.md (D-300, D-301). What your team wrote
+   * about them, such as a ticket, stays.
    * `"leave"`: they close their account, and nothing about this id is ever
    * kept again. `"withdraw"`: they take back the detailed measurement, and may
    * accept again later; change the mode in the browser first.
