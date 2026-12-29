@@ -8,7 +8,7 @@
 
 use super::*;
 
-async fn put_map(h: &Harness, yaml: &'static str) {
+pub(super) async fn put_map(h: &Harness, yaml: &'static str) {
     let r = router(h.state.clone())
         .oneshot(
             Request::put("/api/projects/default/feature-map")
@@ -21,7 +21,7 @@ async fn put_map(h: &Harness, yaml: &'static str) {
     assert_eq!(r.status(), StatusCode::OK);
 }
 
-async fn capture(h: &Harness, events: Vec<serde_json::Value>) {
+pub(super) async fn capture(h: &Harness, events: Vec<serde_json::Value>) {
     let (status, _) = post(
         h,
         "/capture",
@@ -475,7 +475,7 @@ async fn an_account_whose_users_drop_says_by_how_much_and_small_ones_are_grouped
 
 /// A fake OpenAI-compatible model (#1127): it lists one model, keeps
 /// every body it is sent and answers what `reply` holds.
-async fn fake_model(seen: Arc<Mutex<Vec<String>>>, reply: Arc<Mutex<String>>) -> String {
+pub(super) async fn fake_model(seen: Arc<Mutex<Vec<String>>>, reply: Arc<Mutex<String>>) -> String {
     let app = axum::Router::new()
         .route(
             "/v1/chat/completions",

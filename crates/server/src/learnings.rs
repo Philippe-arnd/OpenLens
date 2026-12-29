@@ -74,8 +74,9 @@ pub(crate) fn may_write(state: &AppState, headers: &HeaderMap) -> bool {
     }
 }
 
-/// What a person expects, as the Approve form sends it: every field is
-/// optional, and nothing chosen is no prediction.
+/// What a person expects, as the Approve form sends it, with the mark of
+/// what they read (D-325): every field is optional, and nothing chosen is
+/// no prediction.
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct ExpectForm {
     #[serde(default)]
@@ -85,6 +86,8 @@ pub(crate) struct ExpectForm {
     /// Percent, 0 to 100.
     #[serde(default)]
     confidence: String,
+    #[serde(default)]
+    pub(crate) seen: String,
 }
 
 impl ExpectForm {
@@ -132,6 +135,7 @@ mod tests {
             direction: direction.into(),
             size: size.into(),
             confidence: confidence.into(),
+            seen: String::new(),
         }
     }
 

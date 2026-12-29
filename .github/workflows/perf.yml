@@ -1,14 +1,14 @@
 name: perf
 
-# Nightly benchmark (#314): the perf build on a demo data dir, one minute
-# of ingestion, then one minute of ingestion while two readers compute
-# the board (`xtask bench --with-board`). The JSON is kept as an artifact
-# and checked by scripts/perf/compare.py: a failed request, or a timing
-# target (fixed, from the footprint decision) missed two runs in a row,
-# fails the run; one missed night or a metric more than 20 % worse than
-# the last 7 runs on main is reported on one issue without failing. Every
-# night also measures the board at scale (4 M events, realistic profile,
-# 1 GiB cap) and warns when it misses the footprint targets (#748).
+# Nightly benchmark (#314, #1183): main and the last stable release, both in
+# the perf build, take turns on one runner: 20 s of ingestion, then 20 s of
+# ingestion while two readers open the board (`xtask bench --with-board`),
+# three times each. The board is also measured at scale (4 M events, realistic
+# profile, 1 GiB cap), with every page of the project.
+# scripts/perf/nightly_report.py checks the result: a failed request fails the
+# run, and so does an alarm level missed two runs in a row (D-317). It says
+# how main compares with the release (D-318), which only warns. An alarm on
+# main opens one issue, or comments on the open one.
 #
 # Weekly (#1194): the largest app a small server holds, the `small` job. Its
 # schedule runs nothing of the nightly, and the nightly nothing of it. The
@@ -19,6 +19,10 @@ on:
     - cron: "23 4 * * 0"
   workflow_dispatch:
     inputs:
+      same_binary:
+        description: "Nightly benchmark: run main on both sides, to see what the machine alone changes (#1183)"
+        type: boolean
+        default: false
       scale_events:
         description: "Also run the scale measurement (#321): event counts, comma-separated (0: skip)"
         default: "0"
@@ -75,16 +79,53 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  bench:
-    name: ingestion and board
-    if: github.event.schedule != '23 4 * * 0' && (inputs.small_server || '0') == '0'
-    needs: build
+  # The last stable release, built as main is: same profile, same packages
+  # (they decide the features of the dependencies), same compiler. The
+  # published binary has link-time optimisation and another build machine, so
+  # it does not compare. Kept in the cache: one build per release and compiler.
+  build-release:
+    name: perf build of the last release
+    if: github.event.schedule != '23 4 * * 0' && (inputs.small_server || '0') == '0' && !inputs.same_binary
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    permissions:
-      contents: read
-      actions: read
-      issues: write
+    outputs:
+      tag: ${{ steps.last.outputs.tag }}
+    steps:
+      - id: last
+        run: |
+          refs=$(git ls-remote --refs --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" 'refs/tags/v*')
+          tag=$(sed 's#.*refs/tags/##' <<< "$refs" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: ${{ steps.last.outputs.tag }}
+      - id: rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - id: cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: target/perf/openlens
+          key: perf-release-${{ steps.last.outputs.tag }}-${{ steps.rust.outputs.cachekey }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo build --profile perf -p openlens -p openlens-cli -p xtask
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: perf-release-bin
+          path: target/perf/openlens
+          if-no-files-found: error
+          retention-days: 1
+
+  bench:
+    name: ingestion and board
+    # Also without the last release, when it does not build: main is then
+    # measured alone, and the report says so.
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event.schedule != '23 4 * * 0' && (inputs.small_server || '0') == '0' }}
+    needs: [build, build-release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -93,20 +134,20 @@ jobs:
         with:
           name: perf-bin
           path: bin
+      - if: needs.build-release.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: perf-release-bin
+          path: release-bin
       # An artifact does not keep the exec bit.
-      - run: chmod +x bin/openlens bin/openlens-cli bin/xtask
-      - name: run
+      - run: chmod +x bin/* && if [ -d release-bin ]; then chmod +x release-bin/*; fi
+      - name: main beside the last release, in turn
+        env:
+          RELEASE: ${{ needs.build-release.outputs.tag }}
+          SAME_BINARY: ${{ inputs.same_binary || 'false' }}
         run: |
-          set -euo pipefail
-          D="$RUNNER_TEMP/data"; ./bin/xtask demo "$D"
-          OPENLENS_DATA_DIR="$D" OPENLENS_ADDR=127.0.0.1:18740 OPENLENS_ADMIN_TOKEN=perf_admin_token_of_at_least_32_chars ./bin/openlens > server.log 2>&1 &
-          for _ in $(seq 60); do curl -sf 127.0.0.1:18740/healthz > /dev/null && break; sleep 1; done
-          KEY=$(curl -sf -H "authorization: Bearer perf_admin_token_of_at_least_32_chars" 127.0.0.1:18740/api/projects | python3 -c 'import json,sys; d=json.load(sys.stdin); d=d.get("projects", d); print(next(p for p in d if p["id"]=="default")["key"])')
-          ./bin/xtask bench http://127.0.0.1:18740 "$KEY" 60 4 50 > ingest.json
-          export OPENLENS_BENCH_COOKIE=$(curl -si -XPOST 127.0.0.1:18740/login -d token=perf_admin_token_of_at_least_32_chars | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(ol_session=[^;]*\).*/\1/p')
-          ./bin/xtask bench http://127.0.0.1:18740 "$KEY" 60 4 50 --with-board default > with_board.json
-          python3 -c 'import json; print(json.dumps({"sha": "'"$GITHUB_SHA"'", "ingest": json.load(open("ingest.json")), "with_board": json.load(open("with_board.json"))}))' > perf.json
-          cat perf.json
+          [ -d release-bin ] || RELEASE=""
+          python3 scripts/perf/nightly.py out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         # Also when the bench fails: server.log is how a failed request is
         # explained.
@@ -114,30 +155,53 @@ jobs:
         with:
           name: perf
           path: |
-            perf.json
-            server.log
-      - name: compare with the last 7 runs
+            out/perf.json
+            out/server.log
+
+  # Both measurements against their alarm levels, once they are over. A run
+  # without the board at 4 M events checks the rest.
+  report:
+    name: alarms and comparison
+    if: ${{ !cancelled() && needs.bench.result != 'skipped' }}
+    needs: [bench, scale]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: this run and the last ones on main
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The last runs on main, failed or not: a run that failed (a
-          # missed target, a trend) still uploads perf.json, and leaving
-          # it out froze the average on the last green nights (#578).
-          # Branch runs stay out. Runs without perf.json are skipped.
-          mkdir -p earlier
+          # An alarm needs the run before; the table shows two weeks of
+          # nights, or a week with a run of the same binary beside each.
+          # Failed runs too: one that missed a level has its numbers (#578).
+          # Branch runs stay out, and runs without perf.json.
+          mkdir -p tonight earlier
+          get() { gh run download "$1" -R "$GITHUB_REPOSITORY" -n "$2" -D "$3/$2" > /dev/null 2>&1; }
+          get "$GITHUB_RUN_ID" perf tonight || echo "::warning::no ingestion measurement in this run"
+          get "$GITHUB_RUN_ID" scale-4000000-1G tonight || echo "no board at 4 M events in this run"
           n=0
-          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow perf.yml --branch main --limit 20 --json databaseId,status -q '.[] | select(.status == "completed") | .databaseId'); do
+          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow perf.yml --branch main --limit 40 --json databaseId,status -q '.[] | select(.status == "completed") | .databaseId'); do
             [ "$id" = "$GITHUB_RUN_ID" ] && continue
-            gh run download "$id" -R "$GITHUB_REPOSITORY" -n perf -D "earlier/$id" > /dev/null 2>&1 || continue
-            [ -f "earlier/$id/perf.json" ] || continue
-            n=$((n + 1)); [ "$n" -ge 7 ] && break
+            get "$id" perf "earlier/$id" || continue
+            get "$id" scale-4000000-1G "earlier/$id" || true
+            n=$((n + 1)); [ "$n" -ge 14 ] && break
           done
-          set +e; python3 scripts/perf/compare.py perf.json earlier > report.md; code=$?; set -e
+          echo "$n earlier runs"
+      - name: report
+        run: |
+          code=0; python3 scripts/perf/nightly_report.py tonight earlier > report.md || code=$?
           cat report.md >> "$GITHUB_STEP_SUMMARY"
-          echo "regressed=$code" >> "$GITHUB_ENV"
-      # 1: a target missed (the run fails); 2: a trend only (reported).
+          # 3: an alarm. Anything else is a report that failed.
+          case "$code" in 0 | 3) echo "alarm=$code" >> "$GITHUB_ENV" ;; *) exit "$code" ;; esac
       - name: open or update the issue
-        if: (env.regressed == '1' || env.regressed == '2') && github.ref == 'refs/heads/main'
+        if: env.alarm == '3' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -146,13 +210,14 @@ jobs:
           { cat report.md; echo; echo "Run: $RUN (${GITHUB_SHA::7})."; } > body.md
           open=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "$title in:title" --json number -q '.[0].number')
           if [ -n "$open" ]; then gh issue comment "$open" -R "$GITHUB_REPOSITORY" --body-file body.md; else gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body-file body.md; fi
-      - name: fail on a missed target
-        if: env.regressed == '1'
+      - name: fail on an alarm
+        if: env.alarm == '3'
         run: exit 1
 
-  # Board latency and memory at scale (#321), by hand only: a synthetic app
-  # written by `xtask bench-gen`, then the board computed cold and warm,
-  # with the server's peak memory. One job per event count: the app is
+  # Board latency and memory at scale (#321), every night at 4 M events and by
+  # hand at any size: a synthetic app written by `xtask bench-gen`, then the
+  # board computed cold and warm, with the server's peak memory, and every page
+  # of the project loaded twice (#1183). One job per event count: the app is
   # generated once (or restored from the cache), then each memory cap is
   # measured in turn on a fresh copy of it (.github/scripts/perf-scale-cap.sh).
   # The cap is a cgroup v2 limit, which the server reads for its query
@@ -256,11 +321,7 @@ jobs:
             out/${{ matrix.c0 }}/queries.txt
             out/${{ matrix.c0 }}/diag.txt
             out/${{ matrix.c0 }}/server.log
-      # The nightly 4 M / 1 GiB case is the one the footprint targets
-      # promise (D-097): compare it, as a warning until #748 is fixed.
-      - name: footprint targets (warning only)
-        if: ${{ always() && github.event_name == 'schedule' && matrix.c0 != '' }}
-        run: python3 scripts/perf/scale_targets.py "out/${{ matrix.c0 }}/scale.json" >> "$GITHUB_STEP_SUMMARY"
+            out/${{ matrix.c0 }}/server-pages.log
       - name: measure, cap ${{ matrix.c1 }}
         if: ${{ !cancelled() && matrix.c1 != '' && (steps.cache.outputs.cache-hit == 'true' || steps.gen.outcome == 'success') }}
         env:
@@ -275,6 +336,7 @@ jobs:
             out/${{ matrix.c1 }}/queries.txt
             out/${{ matrix.c1 }}/diag.txt
             out/${{ matrix.c1 }}/server.log
+            out/${{ matrix.c1 }}/server-pages.log
       - name: measure, cap ${{ matrix.c2 }}
         if: ${{ !cancelled() && matrix.c2 != '' && (steps.cache.outputs.cache-hit == 'true' || steps.gen.outcome == 'success') }}
         env:
@@ -289,6 +351,7 @@ jobs:
             out/${{ matrix.c2 }}/queries.txt
             out/${{ matrix.c2 }}/diag.txt
             out/${{ matrix.c2 }}/server.log
+            out/${{ matrix.c2 }}/server-pages.log
 
   # The largest app a small server holds (#1193, #1194): an app of each size
   # (persona profile), served on one processor and 1 GB of memory through its

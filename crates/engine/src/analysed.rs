@@ -298,11 +298,9 @@ impl Board {
             v.pages.clear();
         }
         if let Some(LatestRelease::Compared(r)) = &mut self.latest_release
-            && let Some(mut f) = r.finding.clone()
+            && let Some(f) = &mut r.finding
         {
-            redact(&mut f);
-            r.set_finding(Some(f));
-            r.reasons.clear();
+            redact(f);
         }
     }
 }

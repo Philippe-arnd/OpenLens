@@ -580,11 +580,11 @@ pub(super) fn compared(bad: i64) -> openlens_engine::board_verdict::LatestReleas
 pub(super) fn found(bad: i64, conclusion: &str) -> openlens_engine::board_verdict::LatestRelease {
     let mut l = compared(bad);
     if let openlens_engine::board_verdict::LatestRelease::Compared(r) = &mut l {
-        r.set_finding(Some(crate::release_verdict::finding(
+        r.finding = Some(crate::release_verdict::finding(
             "v2",
             conclusion,
             "One session in five hits <an> error.",
-        )));
+        ));
     }
     l
 }
