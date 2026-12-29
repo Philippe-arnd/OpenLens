@@ -182,10 +182,29 @@ pub(crate) fn trusted_proxy(ip: std::net::IpAddr) -> bool {
     crate::proxies::trusted(ip)
 }
 
+/// The address in one entry of `X-Forwarded-For`, or in `X-Real-IP`: some
+/// proxies add the port (`203.0.113.9:52100`, `[2001:db8::1]:443`).
+fn forwarded_ip(entry: &str) -> Option<std::net::IpAddr> {
+    let entry = entry.trim();
+    let bare = entry
+        .strip_prefix('[')
+        .and_then(|e| e.strip_suffix(']'))
+        .unwrap_or(entry);
+    bare.parse::<std::net::IpAddr>()
+        .ok()
+        .or_else(|| {
+            let with_port: std::net::SocketAddr = entry.parse().ok()?;
+            Some(with_port.ip())
+        })
+        .map(|ip| ip.to_canonical())
+}
+
 /// Who to rate-limit: the connection's address, or, behind a trusted
-/// proxy, the client it names (the last `X-Forwarded-For` entry is the one
-/// our proxy added; earlier ones come from the client). `None` for direct
-/// local traffic (server SDKs on the host, benchmarks, health checks).
+/// proxy, the client it names (the last entry of the last `X-Forwarded-For`
+/// line is the one our proxy added, on the client's line or on its own;
+/// the others come from the client). A name that is not an address counts
+/// as the proxy's own address. `None` for direct local traffic (server SDKs
+/// on the host, benchmarks, health checks).
 pub(crate) fn client_ip(peer: &Peer, headers: &HeaderMap) -> Option<String> {
     let peer = peer
         .as_ref()
@@ -195,15 +214,17 @@ pub(crate) fn client_ip(peer: &Peer, headers: &HeaderMap) -> Option<String> {
     {
         return Some(ip.to_string());
     }
-    let forwarded = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.rsplit(',').next())
-        .or_else(|| headers.get("x-real-ip").and_then(|v| v.to_str().ok()))
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty());
-    match (forwarded, peer) {
-        (Some(f), _) => Some(f),
+    let last = |name: &str| {
+        headers
+            .get_all(name)
+            .iter()
+            .next_back()
+            .map(|v| v.to_str().unwrap_or("not text"))
+            .and_then(|v| v.rsplit(',').next())
+            .filter(|v| !v.trim().is_empty())
+    };
+    match (last("x-forwarded-for").or_else(|| last("x-real-ip")), peer) {
+        (Some(f), _) => forwarded_ip(f).or(peer).map(|ip| ip.to_string()),
         (None, Some(ip)) if !ip.is_loopback() => Some(ip.to_string()),
         _ => None,
     }
@@ -540,6 +561,38 @@ mod tests {
             Some("203.0.113.9"),
             "a public peer's own address, not the header it sent"
         );
+    }
+
+    /// Behind a proxy, the client is the last address the proxy wrote,
+    /// without its port, whether the proxy adds to the client's line or
+    /// writes its own.
+    #[test]
+    fn the_client_is_the_last_address_the_proxy_wrote() {
+        use std::net::SocketAddr;
+        let peer = |a: &str| {
+            let a: SocketAddr = a.parse().unwrap();
+            Some(axum::Extension(axum::extract::ConnectInfo(a)))
+        };
+        let client = |lines: &[&str]| {
+            let mut h = axum::http::HeaderMap::new();
+            for l in lines {
+                h.append("x-forwarded-for", l.parse().unwrap());
+            }
+            super::client_ip(&peer("127.0.0.1:4000"), &h)
+        };
+        for lines in [
+            &["198.51.100.1, 203.0.113.9"][..],
+            &["198.51.100.1", "203.0.113.9"],
+            &["198.51.100.1", "203.0.113.9:52100"],
+        ] {
+            assert_eq!(client(lines).as_deref(), Some("203.0.113.9"), "{lines:?}");
+        }
+        for line in ["2001:db8::1", "[2001:db8::1]", "[2001:db8::1]:443"] {
+            assert_eq!(client(&[line]).as_deref(), Some("2001:db8::1"), "{line}");
+        }
+        // Not an address: the proxy's, so its clients share one budget.
+        assert_eq!(client(&["unknown"]).as_deref(), Some("127.0.0.1"));
+        assert_eq!(client(&[]), None, "direct local traffic");
     }
 
     #[test]
