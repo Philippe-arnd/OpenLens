@@ -17,6 +17,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The feedback themes say when they cannot be read** (#1277). The page showed them as off, with a button to turn them on, and the daily pass could take them for none and group every text again. The API and the `feedback` tool give `themes_unread`.
 - **Availability targets that cannot be read no longer drop an alert** (#1277). The upgrade from the alerts of before the rules (D-204) keeps the draft of the error budget, and the proposed rules hold it too and say that nothing watches the targets now.
 - **Approving a next action no longer says "Can't approve it" when it was approved** (#1277). When the product memory or the expected result cannot be kept, the page says that the decision is saved and what was not kept. Asking for more and dismissing do the same.
+- **A goal is refused when the limit of its guardrail is not a number** (#1277). `1,5` was taken for no limit, so the goal watched the suggested one without a word. An empty limit is still the suggested one.
 
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.

@@ -142,9 +142,31 @@ pub(crate) async fn create(
             .is_some_and(|c| c.share)
     };
     let raw = |k: &str, v: f64| if share_of(k) { v / 100.0 } else { v };
-    let guard = |k: &str, l: &str| NewGuardrail {
-        kpi: k.to_owned(),
-        limit: l.trim().parse::<f64>().ok().map(|v| raw(k, v)),
+    // Only an empty limit is the suggested one: another, taken for it, would
+    // watch what nobody chose.
+    let guard = |k: &str, l: &str| {
+        let limit = match (k, l.trim()) {
+            ("", _) | (_, "") => None,
+            (_, typed) => match typed.parse::<f64>() {
+                Ok(v) if v.is_finite() => Some(raw(k, v)),
+                _ => return Err(typed.to_owned()),
+            },
+        };
+        Ok(NewGuardrail {
+            kpi: k.to_owned(),
+            limit,
+        })
+    };
+    let guardrails = match (
+        guard(&f.guard1, &f.guard1_limit),
+        guard(&f.guard2, &f.guard2_limit),
+    ) {
+        (Ok(a), Ok(b)) => vec![a, b],
+        (Err(typed), _) | (_, Err(typed)) => {
+            return oops(&format!(
+                "The limit of a guardrail is a number, such as 2.5, and `{typed}` is not one. Leave it empty for the suggested limit."
+            ));
+        }
     };
     let input = NewGoal {
         target: raw(&f.kpi, f.target),
@@ -152,10 +174,7 @@ pub(crate) async fn create(
         deadline: Some(f.deadline.clone()),
         releases: f.releases.trim().parse().ok(),
         owner: f.owner.clone(),
-        guardrails: vec![
-            guard(&f.guard1, &f.guard1_limit),
-            guard(&f.guard2, &f.guard2_limit),
-        ],
+        guardrails,
     };
     match cmd::set_evaluated(&state.meta, &p.id, &ev, input) {
         Ok(_) => {

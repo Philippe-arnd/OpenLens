@@ -47,6 +47,7 @@ mod findings;
 mod flag_marks;
 mod followup;
 mod frictions;
+mod goal_guardrails;
 mod goto;
 mod handbook;
 mod hooks;
