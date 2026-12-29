@@ -10,6 +10,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
+use crate::keylist::among;
 use crate::whole::{ASK, cut};
 use crate::{Filters, Result, USER, int, lit, source, text};
 
@@ -117,11 +118,7 @@ pub async fn revenue(
     }
     let src = source(map);
     let w = f.clause(30)?;
-    let list = successes
-        .iter()
-        .map(|(_, s)| lit(s))
-        .collect::<Result<Vec<_>>>()?
-        .join(", ");
+    let success = among("event", successes.iter().map(|(_, s)| s.as_str()))?;
     let amount = AMOUNT;
     let cur = CURRENCY;
     let settings = m.revenue.as_ref();
@@ -131,7 +128,7 @@ pub async fn revenue(
     let paid = format!(
         "(SELECT * FROM (SELECT event, coalesce(role, '(none)') AS role, \
           coalesce(release, '(none)') AS release, distinct_id, {cur} AS cur, {amount} AS amt \
-          FROM {src} WHERE {w} AND event IN ({list})) r \
+          FROM {src} WHERE {w} AND {success}) r \
           WHERE amt BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308) AS paid"
     );
     // The features' rows first: they hold every payment once.

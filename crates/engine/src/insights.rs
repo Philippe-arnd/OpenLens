@@ -32,24 +32,6 @@ fn rows(
     Ok(r?.rows)
 }
 
-/// Events of the last 90 days and the cohort judged for retention:
-/// identified users first seen inside the window but before the churn
-/// window, `retained` = seen within it. "First seen" is the first
-/// `$identify` ever, so a returning user is not taken for a new one (their
-/// "first week" would be wrong); without identify, users already active on
-/// the window's first day are left out for the same reason.
-pub(crate) fn cohort_base(src: &str, w: &str, churn: i64) -> String {
-    format!(
-        "WITH ev AS (SELECT distinct_id, timestamp, feature, event, path, release, session_id FROM {src} WHERE {w} AND {USER}), \
-         users AS (SELECT ev.distinct_id, least(min(ev.timestamp), min(p.first_seen)) AS first_seen, max(ev.timestamp) AS last_seen \
-                   FROM ev LEFT JOIN persons p ON ev.distinct_id = p.person GROUP BY ev.distinct_id), \
-         cohort AS (SELECT distinct_id, first_seen, last_seen, \
-                    CASE WHEN last_seen >= now() - INTERVAL '{churn} days' THEN 1 ELSE 0 END AS retained \
-                    FROM users WHERE first_seen <= now() - INTERVAL '{churn} days' \
-                    AND first_seen > now() - INTERVAL '89 days')"
-    )
-}
-
 /// The tables the board's comparisons read (#452, D-059): the board's
 /// people rows (`person_day` for the closed days, the events for the rest,
 /// D-040) and its per-session-day rows (`session_day`, D-047), so none
@@ -65,9 +47,15 @@ pub(crate) struct ComparedRows {
     pub sessions90: String,
 }
 
-/// [`cohort_base`] on the board's people rows (#452, D-059): `ev` has one
+/// The people rows of the last 90 days and the cohort judged for retention:
+/// identified users first seen inside the window but before the churn
+/// window, `retained` = seen within it. "First seen" is the first
+/// `$identify` ever, so a returning user is not taken for a new one (their
+/// "first week" would be wrong); without identify, users already active on
+/// the window's first day are left out for the same reason. `ev` has one
 /// row per person, feature and UTC day (with `events`, `first_ts` and
-/// `last_ts`), and a person's first and last seen are those of its rows.
+/// `last_ts`), and a person's first and last seen are those of its rows
+/// (#452, D-059).
 pub(crate) fn rolled_cohort_base(people: &str, churn: i64) -> String {
     format!(
         "WITH ev AS (SELECT distinct_id, feature, events, first_ts, last_ts FROM {people} WHERE {USER}), \
@@ -285,7 +273,8 @@ async fn journeys_now(
         .map(|(_, e)| openlens_sqlgen::quote(e))
         .collect::<Vec<_>>()
         .join(", ");
-    let rows = firsts.rows_in(f, crate::Span::days(30), &events)?;
+    let wanted = format!("event IN ({events})");
+    let rows = firsts.rows_in(f, crate::Span::days(30), &wanted)?;
     let sql = format!(
         "WITH firsts AS (SELECT distinct_id, event, min(first_ts) AS t FROM {rows} WHERE {USER} GROUP BY distinct_id, event), \
          sf AS (SELECT session_id, distinct_id, feature, first_ts FROM {sf}), \

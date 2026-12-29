@@ -231,28 +231,14 @@ pub async fn board_reusing(
     let role = map.map_or_else(|| "role".to_owned(), |(m, _)| lookups(m).0);
     // Completed tasks are success events when the map declares them;
     // without a map, every feature use counts.
-    let successes: Vec<&str> = map
-        .map(|(m, _)| {
-            m.features
-                .iter()
-                .filter_map(|x| x.success.as_deref())
-                .collect()
-        })
-        .unwrap_or_default();
-    let success_list = successes
-        .iter()
-        .map(|e| lit(e))
-        .collect::<Result<Vec<_>>>()?
-        .join(", ");
-    let task = if successes.is_empty() {
-        "feature IS NOT NULL".to_owned()
-    } else {
-        format!("event IN ({success_list})")
-    };
+    let tasks = board_sessions::success_features(map.map(|(m, _)| m), None)?;
+    let task = tasks
+        .as_ref()
+        .map_or("feature IS NOT NULL", |(_, event)| event.as_str());
     let people = board_people::People {
         src: &src,
         role: role.clone(),
-        task: &task,
+        task,
         rolled: rolled_people,
         now,
     };
@@ -299,24 +285,16 @@ pub async fn board_reusing(
     });
     // Task completion (D-165) reads the features with a success event;
     // without them, the value is the share of sessions with a task.
-    let completion = map
-        .map(|(m, _)| {
-            m.features
-                .iter()
-                .filter(|x| x.success.is_some())
-                .map(|x| lit(&x.key))
-                .collect::<Result<Vec<_>>>()
-        })
-        .transpose()?
-        .filter(|keys| !keys.is_empty())
-        .map(|keys| board_sessions::Completion {
-            features: keys.join(", "),
+    let completion = tasks
+        .as_ref()
+        .map(|(features, _)| board_sessions::Completion {
+            features: features.clone(),
             rolled: rolled_features,
         });
     let sessions = board_sessions::SessionRows {
         src: &src,
         role,
-        task: &task,
+        task,
         rolled: rolled_sessions,
         now,
         completion,
@@ -387,7 +365,7 @@ pub async fn board_reusing(
     let life_reads = crate::lifecycle::Reads {
         src: &src,
         people: &people,
-        success_list: &success_list,
+        success_list: tasks.as_ref().map_or("", |(_, event)| event.as_str()),
         churn_days: map.map_or(14, |(m, _)| i64::from(m.churn_days())),
         plan_paid: map.and_then(|(m, _)| m.plan_paying_sql()),
     };
@@ -415,13 +393,12 @@ pub async fn board_reusing(
     // Success events: 30 days (or the board's window) of the declared
     // events only: `success_day` for the closed days, the events for the
     // rest (#502, D-062).
-    let success_sql = if successes.is_empty() {
-        "SELECT CAST(NULL AS VARCHAR) AS event, 0 AS n, 0 AS users WHERE false".to_owned()
-    } else {
-        format!(
+    let success_sql = match &tasks {
+        None => "SELECT CAST(NULL AS VARCHAR) AS event, 0 AS n, 0 AS users WHERE false".to_owned(),
+        Some((_, event)) => format!(
             "SELECT event, sum(events) AS n, {USERS} AS users FROM {} GROUP BY event",
-            success_reads.rows_in(f, span(30), &success_list)?
-        )
+            success_reads.rows_in(f, span(30), event)?
+        ),
     };
     // The window's comparison (D-055, D-161): users of the window and of
     // the same length before it, and the sessions block before it.

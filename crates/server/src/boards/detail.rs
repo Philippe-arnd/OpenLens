@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use openlens_engine::{Board, Detail, Filters, FullBoard};
+use openlens_engine::{Board, Detail, EngineError, Filters, FullBoard};
 use openlens_featuremap::FeatureMap;
 
 use super::{Entry, RevenueResult, cached, served};
@@ -39,7 +39,9 @@ impl Parts {
 }
 
 /// The whole board of `project` for these filters, from the cache when
-/// possible: [`super::board`] and its parts. It may lack a block too.
+/// possible: [`super::board`] and its parts. It may lack a block too, and
+/// all its parts (D-276): they are not kept then, and the next to ask
+/// computes them again.
 pub(crate) async fn full(
     state: &AppState,
     project: &str,
@@ -47,7 +49,13 @@ pub(crate) async fn full(
     map: Option<(&FeatureMap, i64)>,
 ) -> openlens_engine::Result<FullBoard> {
     let e = cached(state, project, f, map).await?;
-    with_parts(state, project, f, map, &e).await
+    match with_parts(state, project, f, map, &e).await {
+        Err(err) if !matches!(err, EngineError::InvalidFilter(_)) => {
+            let home = served(state, project, f, &e).await;
+            Ok(FullBoard::without_parts(home, &err))
+        }
+        whole => whole,
+    }
 }
 
 /// [`full`], for what decides something from it (D-269).

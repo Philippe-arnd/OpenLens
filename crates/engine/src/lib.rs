@@ -104,6 +104,7 @@ pub mod handbook;
 pub mod impact;
 pub mod inforce;
 mod insights;
+mod keylist;
 /// The lifecycle: visitor → account → activated → paid → retained (#708, D-111).
 pub mod lifecycle;
 mod long;
@@ -192,7 +193,7 @@ pub use board_detail::{
 pub use board_kept::PeriodBlocks;
 pub use board_unread::{BoardBlock, UnreadBeside, UnreadBlock, UnreadReason};
 pub use board_window::{BoardWindow, Period, ReleaseMarker};
-pub use churn::{ChurnLine, ChurnReport, QuietUser, churn};
+pub use churn::{ChurnLine, ChurnReport, QuietUser, churn, churned_sessions};
 pub use digest::{
     Delta, Digest, DigestSection, MapChange, MapStatus, RELEASE_LINES, digest, digest_markdown,
     digests_markdown, mark_map_changes, older_findings, release_lines, release_week,

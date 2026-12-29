@@ -304,21 +304,17 @@ pub async fn reach(
     }
     let bound = q.with_params(&f.params()?);
     let (src, w) = (crate::source(Some(map)), f.clause(DAYS)?);
-    let list = keys
-        .iter()
-        .map(|k| crate::lit(k))
-        .collect::<Result<Vec<_>>>()?
-        .join(", ");
+    let touched = crate::keylist::among("feature", keys.iter().map(String::as_str))?;
     let all = format!(
         "SELECT count(DISTINCT distinct_id) AS active, \
-         count(DISTINCT CASE WHEN feature IN ({list}) THEN distinct_id END) AS users, \
-         count(DISTINCT CASE WHEN feature IN ({list}) THEN nullif(account, '') END) AS accounts \
+         count(DISTINCT CASE WHEN {touched} THEN distinct_id END) AS users, \
+         count(DISTINCT CASE WHEN {touched} THEN nullif(account, '') END) AS accounts \
          FROM {src} WHERE {w} AND {USER}"
     );
     let each = format!(
         "SELECT feature, count(DISTINCT distinct_id) AS users, \
          count(DISTINCT nullif(account, '')) AS accounts \
-         FROM {src} WHERE {w} AND {USER} AND feature IN ({list}) GROUP BY feature"
+         FROM {src} WHERE {w} AND {USER} AND {touched} GROUP BY feature"
     );
     // Only the success events of the features touched.
     let mut paid = map.clone();

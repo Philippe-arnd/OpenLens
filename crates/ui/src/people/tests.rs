@@ -137,7 +137,7 @@ fn the_churn_chart_is_named_after_what_it_counts() {
         admin: false,
         churn_event: None,
         exit: Vec::new(),
-        audiences: Vec::new(),
+        audiences: Some(Vec::new()),
     };
     let html = render(churn(
         &project(),
@@ -188,6 +188,37 @@ fn win_back_flags_that_cannot_be_read_are_said() {
     let html = churn_with(Vec::new(), Some(vec![made]));
     assert!(!html.contains(unread) && html.contains("flags-edit?key=back"));
     assert!(!churn_page(Vec::new()).contains("in-back flags"));
+}
+
+/// With nobody new to follow, how long users stay is not known: it is not
+/// "over 90 days" (D-275).
+#[test]
+fn a_lifetime_nobody_was_followed_for_is_not_known() {
+    let page = |arrived, median_days| {
+        let c = ChurnReport {
+            users: 40,
+            arrived,
+            median_days,
+            ..ChurnReport::default()
+        };
+        let x = ChurnExtras {
+            admin: false,
+            churn_event: None,
+            exit: Vec::new(),
+            audiences: Some(Vec::new()),
+        };
+        let html = render(churn(
+            &project(),
+            &Board::default(),
+            &Filters::default(),
+            &c,
+            &x,
+        ));
+        ["not known", "over 90 days", "12 days"].map(|said| html.contains(said))
+    };
+    assert_eq!(page(0, None), [true, false, false]);
+    assert_eq!(page(9, None), [false, true, false]);
+    assert_eq!(page(9, Some(12)), [false, false, true]);
 }
 
 /// The reader's limits are said, and a list without one offers neither the

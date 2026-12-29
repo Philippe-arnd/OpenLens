@@ -10,7 +10,8 @@ use serde::Serialize;
 
 use crate::inforce::MapAt;
 
-use crate::{ERROR_COUNT, Filters, NOT_SERVER, Result, USER, int, lit, source, text};
+use crate::keylist::among;
+use crate::{ERROR_COUNT, Filters, NOT_SERVER, Result, USER, int, source, text};
 
 /// One number, this week and last week.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -363,15 +364,11 @@ pub async fn digest(
     let tasks_sql = if successes.is_empty() {
         None
     } else {
-        let list = successes
-            .iter()
-            .map(|(_, e)| lit(e))
-            .collect::<Result<Vec<_>>>()?
-            .join(", ");
+        let success = among("event", successes.iter().map(|(_, e)| e.as_str()))?;
         Some(format!(
             "SELECT event, sum(CASE WHEN {now} THEN 1 ELSE 0 END) AS n1, \
                     sum(CASE WHEN NOT ({now}) THEN 1 ELSE 0 END) AS n0 \
-             FROM {src} WHERE {w} AND event IN ({list}) GROUP BY event"
+             FROM {src} WHERE {w} AND {success} GROUP BY event"
         ))
     };
     let p75s = |rows: &[serde_json::Map<String, serde_json::Value>]| -> Vec<crate::Vital> {

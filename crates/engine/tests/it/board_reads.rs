@@ -32,7 +32,7 @@ const ALLOWED: &[(&str, &str)] = &[
         "is_user(distinct_id) LIMIT 3",
         "who uses the app: stops at the third user",
     ),
-    ("SELECT DISTINCT flags FROM", "flags: in no daily table"),
+    ("string_to_array(flags", "flags: in no daily table"),
     (
         "last_value(plan ORDER BY timestamp)",
         "each person's plan: in no daily table",

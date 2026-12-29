@@ -536,6 +536,12 @@ pub(crate) async fn retention(
     // Streamed when slow (#686, D-073).
     crate::streamed::page(shell, async move {
         let map = crate::load_map(&state, &p.id).await;
+        // 90 days of people, on a page that already shows it is working: as
+        // patient as a board (D-267).
+        let state = AppState {
+            query: state.query.patient(),
+            ..state
+        };
         let caller = Caller::default();
         let of = openlens_engine::commands::views::FilteredInput {
             project: p.id.clone(),

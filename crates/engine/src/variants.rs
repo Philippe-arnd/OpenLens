@@ -122,14 +122,7 @@ pub async fn variant_readout(
     let ok = if successes.is_empty() {
         "e.feature IS NOT NULL".to_owned()
     } else {
-        format!(
-            "e.event IN ({})",
-            successes
-                .iter()
-                .map(|s| lit(s))
-                .collect::<Result<Vec<_>>>()?
-                .join(", ")
-        )
+        crate::keylist::among("e.event", successes.iter().map(String::as_str))?
     };
     let sql = format!(
         "WITH v AS (SELECT distinct_id, min(variant) AS variant, min(timestamp) AS since FROM \

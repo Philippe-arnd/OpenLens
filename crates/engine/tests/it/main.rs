@@ -58,6 +58,7 @@ mod release_days;
 mod release_git;
 mod release_write;
 mod releases;
+mod returns;
 mod rhythm;
 mod sampled;
 mod server_errors;
