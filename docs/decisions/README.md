@@ -45,7 +45,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-028](D-028.md) | 2026-11-24 | Page rollups, and clicks lose their detail after 30 days | amended by [D-158](D-158.md) |
 | [D-029](D-029.md) | 2026-11-24 | One long query at a time; compacted days sorted for pruning | amended by [D-138](D-138.md) |
 | [D-030](D-030.md) | 2026-11-24 | The API contract: `/api/v1`, a typed route table, closed error codes | accepted |
-| [D-031](D-031.md) | 2026-11-24 | With S3 set, old event days live on S3 only | amended by [D-032](D-032.md), [D-270](D-270.md) and [D-285](D-285.md) |
+| [D-031](D-031.md) | 2026-11-24 | With S3 set, old event days live on S3 only | amended by [D-032](D-032.md), [D-270](D-270.md), [D-285](D-285.md) and [D-306](D-306.md) |
 | [D-032](D-032.md) | 2026-11-25 | The cold tier is an explicit opt-in, guarded by the bucket's lifecycle | accepted |
 | [D-033](D-033.md) | 2026-11-25 | The query budget follows the container, with no setting | amended by [D-097](D-097.md) and [D-133](D-133.md) |
 | [D-034](D-034.md) | 2026-11-25 | Environments: host rules on the server, and an unknown host is not production | accepted |
@@ -272,3 +272,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-293](D-293.md) | 2026-12-29 | A write-ahead log that the disk refused to write or sync is replaced by one with the same events, and nothing is acknowledged before; a flush writes every day it can and tries the others again alone; only their project's erasures and imports stop; the server starts all the same | accepted |
 | [D-295](D-295.md) | 2026-12-29 | Anonymous by default, detailed by choice: an anonymous person sends no id and no trait, only that they are signed in; figures of a day count anonymous and detailed users together, figures that follow people count detailed users only and say so; amends D-150, D-191 | accepted |
 | [D-305](D-305.md) | 2026-12-29 | The files that a new one replaces are listed beside it first, so a day being rewritten is read once and a crash in the middle is finished at the start; changes of files and queries that run again take turns; extends D-271 | accepted |
+| [D-306](D-306.md) | 2026-12-29 | The maintenance lock is not held while S3 answers: what was read before a transfer is looked at again after it, and a day that changed meanwhile waits for the next pass; amends D-031 | accepted |

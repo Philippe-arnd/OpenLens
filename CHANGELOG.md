@@ -531,6 +531,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A day that is being compacted counts its events once** (#1227, D-305). A query that started at that moment could count them twice, and so did every query after a crash at that moment, until the next compaction. What a crash cuts short is now finished at the start of the server.
 - **A page no longer fails while someone is erased from many days.** The erasure and the queries that lost a file to it take turns.
 - **Erasing someone from one project no longer delays the daily tables of the others** by ten minutes.
+- **Erasing someone, compaction and the daily counts no longer wait for the S3 copy** (#1227, D-306). They waited while the hourly pass downloaded and sent up to 20 old days. A day that changes on the disk during its transfer is done again at the next pass.
 
 ### Security
 - **Ask's SQL without person-level detail checks every part of a query** (D-292): people and sessions can only be counted, functions give numbers or times, and a `FILTER` that keeps 1 to 4 people leaves its row out. An error no longer quotes the value of a row.

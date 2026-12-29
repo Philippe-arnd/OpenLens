@@ -438,7 +438,7 @@ const MAX_PARTS: u64 = 10_000;
 /// v0.3.0). Above [`ONE_PUT`] it goes in parts.
 pub(crate) fn put_file(cfg: &Config, key: &str, path: &std::path::Path) -> Result<(), String> {
     use sha2::Digest;
-    use std::io::Read;
+    use std::io::{Read, Seek};
     let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
     let size = f.metadata().map_err(|e| e.to_string())?.len();
     if size > ONE_PUT {
@@ -455,13 +455,15 @@ pub(crate) fn put_file(cfg: &Config, key: &str, path: &std::path::Path) -> Resul
     }
     let hash = hex::encode(h.finalize());
     let (url, now, auth) = prepare(cfg, "PUT", key, &[], &hash);
-    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    // The same open file: a daily table can be replaced under its name since
+    // it was hashed.
+    f.rewind().map_err(|e| e.to_string())?;
     let mut r = agent(size)
         .put(&url)
         .header("x-amz-date", &now)
         .header("x-amz-content-sha256", &hash)
         .header("authorization", &auth)
-        .send(file)
+        .send(f)
         .map_err(|e| e.to_string())?;
     let status = r.status().as_u16();
     let body = r

@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-/// How often events of a project were erased or moved, since the server
-/// started. Read before a table is computed, and given to
+/// How often events of a project were erased or moved, or left the disk, since
+/// the server started. Read before a table is computed, and given to
 /// [`write`](super::write), which refuses the table when it changed. Each
 /// project has its own: someone erased from one does not hold back the
 /// tables of the others.
@@ -22,9 +22,9 @@ pub fn erasures(root: &Path, project: &str) -> Erasures {
     Erasures(so_far.copied().unwrap_or(0))
 }
 
-/// Events of `project` were erased or moved: a table computed before is not
-/// written any more.
-pub(crate) fn erased(root: &Path, project: &str) {
+/// Events of `project` were erased or moved, or left the disk: a table
+/// computed before is not written any more.
+pub fn erased(root: &Path, project: &str) {
     super::bump();
     let mut all = SO_FAR.lock().unwrap_or_else(PoisonError::into_inner);
     *all.entry((root.to_owned(), project.to_owned()))

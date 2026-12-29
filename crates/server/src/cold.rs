@@ -6,8 +6,8 @@
 //! a person's export brings the project's cold days back first. S3 objects
 //! of cold days older than the 400-day retention are deleted (D-015).
 //!
-//! Every function here runs in the background S3 job or an admin request,
-//! with the maintenance lock held by the caller.
+//! Every function here runs in the background S3 job or an admin request.
+//! No lock that others wait for is held during a transfer ([`turns`]).
 
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
@@ -16,6 +16,10 @@ use std::path::{Path, PathBuf};
 use chrono::NaiveDate;
 
 use crate::s3::{self, Config, MARK, SENT};
+
+mod turns;
+use turns::locked;
+pub(crate) use turns::{Turn, turn};
 
 /// Days kept on disk when S3 is set: past every window the dashboard
 /// reads raw events for (goals read 112 days).
@@ -96,8 +100,7 @@ pub(crate) fn offload_checked(
 }
 
 /// Days with more than one version of their events on S3 (left by a version
-/// before 0.19.1) put in order per pass: each one is downloaded, and the
-/// pass holds the maintenance lock.
+/// before 0.19.1) put in order per pass: each one is downloaded.
 const IN_ORDER_PER_PASS: usize = 20;
 
 /// Where files wait while they come back, inside the data directory.
@@ -254,8 +257,15 @@ pub(crate) fn authoritative_cold_days(
         if names.is_empty() {
             continue;
         }
-        write_marker(root, project, *day, &names, names.len() == 1)?;
-        tracing::info!(%project, %day, "cold day marker rebuilt from S3");
+        locked(root, project, || -> Result<(), String> {
+            // It came back, or got events, while S3 answered.
+            if is_cold(root, project, *day) || root.join(rel(project, *day)).is_dir() {
+                return Ok(());
+            }
+            write_marker(root, project, *day, &names, names.len() == 1)?;
+            tracing::info!(%project, %day, "cold day marker rebuilt from S3");
+            Ok(())
+        })?;
     }
     let mut days = cold_days(root);
     days.retain(|(p, _)| !deleted(p));
@@ -316,6 +326,7 @@ pub(crate) fn offload(
             {
                 continue;
             }
+            let _turn = turn();
             match offload_day(cfg, root, meta, (&project, day), &mut taken) {
                 Ok(true) => moved += 1,
                 Ok(false) => {}
@@ -354,7 +365,11 @@ fn offload_day(
         None => BTreeSet::new(),
     };
     let there = s3::objects(cfg, &base)?;
-    if !agrees(root, project, day, &there)? {
+    if !locked(root, project, || agrees(root, project, day, &there))? {
+        return Ok(false);
+    }
+    if !local.iter().all(|f| f.is_file()) {
+        // Rewritten while S3 answered.
         return Ok(false);
     }
     if !local.iter().all(|f| s3::holds(&there, f)) {
@@ -375,28 +390,34 @@ fn offload_day(
         let read = s3::sent_names(&dir);
         if *taken < IN_ORDER_PER_PASS && !extra.iter().all(|(n, _)| read.contains(n)) {
             *taken += 1;
-            let ids = forgotten(meta, project)?;
-            fetch(cfg, root, project, day, &extra)?;
-            openlens_storage::erase_day(root, project, day, &ids).map_err(|e| e.to_string())?;
-            sent_too(&dir, &extra)?;
-            remove_if_there(&dir.join(MARK))?;
+            let here = download(cfg, root, project, day, &extra)?;
+            locked(root, project, || {
+                join(root, meta, project, day, here)?;
+                if dir.is_dir() {
+                    sent_too(&dir, &extra)?;
+                }
+                remove_if_there(&dir.join(MARK))
+            })?;
         }
         return Ok(false);
     }
-    // An import takes the same lock. It deletes the daily tables of a day
-    // that is not cold, and nothing makes them again once it is (D-272).
-    let unchanged = openlens_query::replacing(|| -> Result<bool, String> {
-        let same = s3::day_files(&dir)? == local
+    // The day may have changed while S3 answered: rewritten, or without its
+    // tables. An import takes the second lock. It deletes the daily tables
+    // of a day that is not cold, and nothing makes them again once it is
+    // (D-272).
+    let leave = || -> Result<bool, String> {
+        let same = dir.is_dir()
+            && s3::day_files(&dir)? == local
             && openlens_storage::rollup::has(root, project, day).map_err(|e| e.to_string())?;
         if same {
             write_marker(root, project, day, &names, true)?;
+            // A table being made from these events may miss some of them.
+            openlens_storage::rollup::erased(root, project);
+            leave_disk(&dir, &local)?;
         }
         Ok(same)
-    })?;
-    if unchanged {
-        leave_disk(&dir, &local)?;
-    }
-    Ok(unchanged)
+    };
+    locked(root, project, || openlens_query::replacing(leave))
 }
 
 /// Everyone ever forgotten in `project`.
@@ -465,9 +486,6 @@ const DONE: &str = "cold_erased_at";
 /// and cold days past retention go. Returns whether a day was
 /// changed, moved or removed (#516).
 pub(crate) fn run(cfg: &Config, root: &Path, meta: &openlens_meta::Meta) -> bool {
-    let Ok(_guard) = crate::privacy::MAINTENANCE.lock() else {
-        return false;
-    };
     let mut changed = false;
     let now = chrono::Utc::now();
     let projects = match meta.projects() {
@@ -478,7 +496,8 @@ pub(crate) fn run(cfg: &Config, root: &Path, meta: &openlens_meta::Meta) -> bool
         }
     };
     // Someone forgotten just now may still be in the days on disk, where the
-    // erasure waits for this lock: those projects move no day this time.
+    // erasure is not over: those projects move no day this time. Whoever is
+    // forgotten from here on is erased from the cold days by the next pass.
     let mut hold = HashSet::new();
     for p in projects {
         let since = meta
@@ -546,7 +565,7 @@ fn erase_forgotten(
     let n = if ids?.is_empty() {
         0
     } else {
-        erase(cfg, root, project, &forgotten(meta, project)?)?
+        erase(cfg, root, meta, project)?
     };
     let _ = meta.set_project_setting(project, DONE, &now.to_string());
     Ok(n)
@@ -564,6 +583,7 @@ fn put_in_order(cfg: &Config, root: &Path, meta: &openlens_meta::Meta) -> Result
         if crate::purge::copy_pending(root, &p) {
             continue;
         }
+        let _turn = turn();
         match order_day(cfg, root, meta, &p, day) {
             Ok(done) => n += usize::from(done),
             Err(Failed { why, refused }) => {
@@ -616,43 +636,68 @@ fn order_day(
         && names.contains(only)
         && !root.join(&base).is_dir()
     {
-        write_marker(root, project, day, &names, true)?;
+        locked(root, project, || {
+            write_marker(root, project, day, &names, true)
+        })?;
         return Ok(false);
     }
-    rewrite(cfg, root, project, day, &forgotten(meta, project)?)?;
+    rewrite(cfg, root, meta, project, day)?;
     Ok(true)
 }
 
-/// Download `wanted`, objects of one day, and join them with the day on
-/// disk, one row per event. Nothing changes there until all are here.
-fn fetch(
+/// Files that came from S3, waiting to join their day. What is left of them
+/// goes with it.
+struct Stage {
+    dir: PathBuf,
+    files: Vec<PathBuf>,
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Download `wanted`, objects of one day, but for those that the disk has.
+fn download(
     cfg: &Config,
     root: &Path,
     project: &str,
     day: NaiveDate,
     wanted: &[(String, u64)],
-) -> Result<(), String> {
+) -> Result<Stage, String> {
     let base = rel(project, day);
-    let stage = root.join(STAGE);
-    let _ = fs::remove_dir_all(&stage);
-    fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
-    let bring = || -> Result<(), String> {
-        let mut here = Vec::new();
-        for (name, size) in wanted {
-            if s3::holds(wanted, &root.join(&base).join(name)) {
-                continue;
-            }
-            let to = stage.join(name);
-            s3::get_file(cfg, &format!("{base}/{name}"), &to, *size)?;
-            here.push(to);
-        }
-        openlens_storage::take_back(root, project, day, &here)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+    let mut stage = Stage {
+        dir: root.join(STAGE),
+        files: Vec::new(),
     };
-    let done = bring();
-    let _ = fs::remove_dir_all(&stage);
-    done
+    let _ = fs::remove_dir_all(&stage.dir);
+    fs::create_dir_all(&stage.dir).map_err(|e| e.to_string())?;
+    for (name, size) in wanted {
+        if s3::holds(wanted, &root.join(&base).join(name)) {
+            continue;
+        }
+        let to = stage.dir.join(name);
+        s3::get_file(cfg, &format!("{base}/{name}"), &to, *size)?;
+        stage.files.push(to);
+    }
+    Ok(stage)
+}
+
+/// Join what came from S3 with the day on disk, one row per event, without
+/// anyone forgotten in the project: read here, under the lock that an
+/// erasure waits for, so nobody forgotten during the download is missed.
+/// Returns the events erased.
+fn join(
+    root: &Path,
+    meta: &openlens_meta::Meta,
+    project: &str,
+    day: NaiveDate,
+    stage: Stage,
+) -> Result<usize, String> {
+    let ids = forgotten(meta, project)?;
+    openlens_storage::take_back(root, project, day, &stage.files).map_err(|e| e.to_string())?;
+    openlens_storage::erase_day(root, project, day, &ids).map_err(|e| e.to_string())
 }
 
 /// Whether S3 lists (`there`) every file the marker of a day names. When it
@@ -687,46 +732,48 @@ fn agrees(
     Ok(false)
 }
 
-/// The events of a cold day back on the disk; its marker stays, corrected
-/// when [`agrees`] finds it out of date. Returns what S3 lists of the day.
+/// Download the events of a cold day, whose marker is corrected when
+/// [`agrees`] finds it out of date. Returns what S3 lists of the day too.
 fn bring_back(
     cfg: &Config,
     root: &Path,
     project: &str,
     day: NaiveDate,
-) -> Result<Vec<(String, u64)>, String> {
+) -> Result<(Vec<(String, u64)>, Stage), String> {
     let there = s3::objects(cfg, &rel(project, day))?;
-    agrees(root, project, day, &there)?;
-    fetch(cfg, root, project, day, &there)?;
-    Ok(there)
+    locked(root, project, || agrees(root, project, day, &there))?;
+    let here = download(cfg, root, project, day, &there)?;
+    Ok((there, here))
 }
 
-/// Bring a cold day back to the disk, one row per event and without `ids`,
-/// everyone forgotten in the project. Its marker goes: the next copy sends
-/// what changed. Returns the events erased.
+/// Bring a cold day back to the disk, one row per event and without anyone
+/// forgotten in the project. Its marker goes: the next copy sends what
+/// changed. Returns the events erased.
 fn restore(
     cfg: &Config,
     root: &Path,
+    meta: &openlens_meta::Meta,
     project: &str,
     day: NaiveDate,
-    ids: &HashSet<String>,
 ) -> Result<usize, String> {
-    let there = bring_back(cfg, root, project, day)?;
-    let n = openlens_storage::erase_day(root, project, day, ids).map_err(|e| e.to_string())?;
-    let dir = root.join(rel(project, day));
-    if dir.is_dir() {
-        sent_too(&dir, &there)?;
-        let local = s3::day_files(&dir)?;
-        if local.len() == there.len() && local.iter().all(|f| s3::holds(&there, f)) {
-            // Uploaded as it is: the copy job need not send it again.
-            fs::write(dir.join(MARK), s3::mark(cfg, &s3::listing(&local)))
-                .map_err(|e| e.to_string())?;
-        } else {
-            remove_if_there(&dir.join(MARK))?;
+    let (there, here) = bring_back(cfg, root, project, day)?;
+    locked(root, project, || {
+        let n = join(root, meta, project, day, here)?;
+        let dir = root.join(rel(project, day));
+        if dir.is_dir() {
+            sent_too(&dir, &there)?;
+            let local = s3::day_files(&dir)?;
+            if local.len() == there.len() && local.iter().all(|f| s3::holds(&there, f)) {
+                // Uploaded as it is: the copy job need not send it again.
+                fs::write(dir.join(MARK), s3::mark(cfg, &s3::listing(&local)))
+                    .map_err(|e| e.to_string())?;
+            } else {
+                remove_if_there(&dir.join(MARK))?;
+            }
         }
-    }
-    remove_if_there(&marker(root, project, day))?;
-    Ok(n)
+        remove_if_there(&marker(root, project, day))?;
+        Ok(n)
+    })
 }
 
 /// The bytes the cold days of `project` hold on S3.
@@ -745,40 +792,45 @@ pub(crate) fn project_bytes(cfg: &Config, root: &Path, project: &str) -> Result<
 
 /// Every cold day of `project` back on disk (a person's export reads
 /// them), without the people forgotten since they left it. They go back to
-/// S3 at the next hourly pass.
+/// S3 at the next hourly pass, not before the turn returned ends. Returns
+/// the days too.
 pub(crate) fn restore_project(
     cfg: &Config,
     root: &Path,
     meta: &openlens_meta::Meta,
     project: &str,
-) -> Result<usize, String> {
-    let ids = forgotten(meta, project)?;
+) -> Result<(usize, Turn), String> {
+    let turn = turn();
     let mut n = 0;
     for (p, day) in authoritative_cold_days(cfg, root)? {
         if p == project {
-            restore(cfg, root, &p, day, &ids)?;
+            restore(cfg, root, meta, &p, day)?;
             n += 1;
         }
     }
-    Ok(n)
+    Ok((n, turn))
 }
 
-/// Erase `ids`, everyone forgotten there, from the cold days of `project`
-/// ([`rewrite`]). A day that fails does not stop the others, unless S3 does
-/// not delete: the first error is returned at the end. Returns the events
-/// removed.
+/// Erase everyone forgotten in `project` from its cold days ([`rewrite`]). A
+/// day that fails does not stop the others, unless S3 does not delete: the
+/// first error is returned at the end. Returns the events removed.
 pub(crate) fn erase(
     cfg: &Config,
     root: &Path,
+    meta: &openlens_meta::Meta,
     project: &str,
-    ids: &HashSet<String>,
 ) -> Result<usize, String> {
     let (mut removed, mut failed) = (0, None);
     for (p, day) in authoritative_cold_days(cfg, root)? {
         if p != project {
             continue;
         }
-        match rewrite(cfg, root, &p, day, ids) {
+        let _turn = turn();
+        // Back on the disk since they were listed, without the forgotten.
+        if !is_cold(root, &p, day) {
+            continue;
+        }
+        match rewrite(cfg, root, meta, &p, day) {
             Ok(n) => removed += n,
             Err(Failed { why, refused }) => {
                 tracing::warn!(project = %p, %day, err = %why, "a cold day was not rewritten");
@@ -792,16 +844,18 @@ pub(crate) fn erase(
     failed.map_or(Ok(removed), Err)
 }
 
-/// Rewrite one cold day without `ids`, everyone forgotten in the project: it
-/// comes back, one row per event, and goes up again. New files first; then
-/// the marker; then the local files go, since S3 lists them; then the
-/// objects they replace are deleted. Returns the events removed.
+/// Rewrite one cold day without anyone forgotten in the project: it comes
+/// back, one row per event, and goes up again. New files first; then the
+/// marker; then the local files go, since S3 lists them; then the objects
+/// they replace are deleted. When the day changes on the disk while it goes
+/// up, it stays there and the next pass starts from it. Returns the events
+/// removed.
 fn rewrite(
     cfg: &Config,
     root: &Path,
+    meta: &openlens_meta::Meta,
     project: &str,
     day: NaiveDate,
-    ids: &HashSet<String>,
 ) -> Result<usize, Failed> {
     let base = rel(project, day);
     let dir = root.join(&base);
@@ -811,37 +865,49 @@ fn rewrite(
     if dir.is_dir()
         && !openlens_storage::rollup::has(root, project, day).map_err(|e| e.to_string())?
     {
-        return restore(cfg, root, project, day, ids).map_err(Failed::from);
+        return restore(cfg, root, meta, project, day).map_err(Failed::from);
     }
-    let there = bring_back(cfg, root, project, day)?;
-    let n = openlens_storage::erase_day(root, project, day, ids).map_err(|e| e.to_string())?;
-    let local = if dir.is_dir() {
-        s3::day_files(&dir)?
-    } else {
-        Vec::new()
-    };
+    let (there, here) = bring_back(cfg, root, project, day)?;
+    let (n, local) = locked(root, project, || -> Result<_, String> {
+        let n = join(root, meta, project, day, here)?;
+        let local = if dir.is_dir() {
+            s3::day_files(&dir)?
+        } else {
+            Vec::new()
+        };
+        Ok((n, local))
+    })?;
+    let changed = || format!("{base}: the day changed while it went up");
     for f in local.iter().filter(|f| !s3::holds(&there, f)) {
-        s3::put_file(cfg, &format!("{base}/{}", s3::name_of(f)), f)?;
+        let sent = s3::put_file(cfg, &format!("{base}/{}", s3::name_of(f)), f);
+        sent.map_err(|why| if f.exists() { why } else { changed() })?;
     }
-    if !local.iter().all(|f| s3::holds(&there, f)) {
-        let now = s3::objects(cfg, &base)?;
-        if !local.iter().all(|f| s3::holds(&now, f)) {
-            return Err(format!("{base}: S3 does not list every file sent").into());
-        }
-    }
+    let now = s3::objects(cfg, &base)?;
     let names: BTreeSet<String> = local.iter().map(|f| s3::name_of(f)).collect();
-    // Not settled while an older version is still there.
-    write_marker(root, project, day, &names, false)?;
-    leave_disk(&dir, &local)?;
+    let leave = || -> Result<(), String> {
+        // A file keeps its content for as long as it has its name.
+        if !local.iter().all(|f| f.is_file()) {
+            return Err(changed());
+        }
+        if !local.iter().all(|f| s3::holds(&now, f)) {
+            return Err(format!("{base}: S3 does not list every file sent"));
+        }
+        // Not settled while an older version is still there.
+        write_marker(root, project, day, &names, false)?;
+        leave_disk(&dir, &local)
+    };
+    locked(root, project, || openlens_query::replacing(leave))?;
     for (name, _) in there.iter().filter(|(n, _)| !names.contains(n)) {
         s3::delete(cfg, &format!("{base}/{name}")).map_err(|why| Failed { why, refused: true })?;
     }
-    if names.is_empty() {
-        // No event is left in this day.
-        remove_if_there(&marker(root, project, day))?;
-    } else {
-        write_marker(root, project, day, &names, true)?;
-    }
+    locked(root, project, || {
+        if names.is_empty() {
+            // No event is left in this day.
+            remove_if_there(&marker(root, project, day))
+        } else {
+            write_marker(root, project, day, &names, true)
+        }
+    })?;
     Ok(n)
 }
 
@@ -854,6 +920,7 @@ pub(crate) fn expire(cfg: &Config, root: &Path, today: NaiveDate) -> Result<usiz
         if day >= cutoff {
             continue;
         }
+        let _turn = turn();
         for (key, _) in s3::list_sized(cfg, &format!("{}/", rel(&p, day)))? {
             s3::delete(cfg, &key)?;
         }

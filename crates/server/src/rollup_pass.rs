@@ -127,7 +127,8 @@ async fn make(state: &AppState, project: &str, day: NaiveDate, name: &'static st
     };
     let st = state.clone();
     rollup_write::table(state, project, day, name, move |root, id| {
-        if imports::last(&st, id, day) != imported {
+        // A part of a day that is on its way to or from S3 is no day.
+        if imports::last(&st, id, day) != imported || crate::cold::is_cold(root, id, day) {
             return Ok(false);
         }
         rollup::write(root, id, day, before, &batches)

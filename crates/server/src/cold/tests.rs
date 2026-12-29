@@ -4,7 +4,7 @@
 use super::*;
 
 mod store;
-use store::{Store, cfg, fake_store};
+use store::{During, Store, cfg, fake_store, fake_store_with};
 
 fn event(day: NaiveDate, who: &str, n: u32) -> openlens_event::Event {
     let t = day.and_hms_opt(10, 0, n).unwrap().and_utc();
@@ -189,10 +189,10 @@ fn old_days_move_to_s3_only_when_verified_and_stay_erasable() {
     );
 
     // Erasing bob reaches the cold day, which goes back to S3 without him.
-    let ids: HashSet<String> = ["bob".to_owned()].into();
-    assert_eq!(erase(&cfg, root, "p", &ids).unwrap(), 1);
+    meta.forget("p", &["bob".to_owned()]).unwrap();
+    assert_eq!(erase(&cfg, root, &meta, "p").unwrap(), 1);
     assert!(!old_dir.exists());
-    restore_project(&cfg, root, &meta, "p").unwrap();
+    assert_eq!(restore_project(&cfg, root, &meta, "p").unwrap().0, 1);
     assert_eq!(
         openlens_storage::count_rows(root, "p").unwrap(),
         2,
@@ -246,7 +246,8 @@ struct Tier {
     dir: tempfile::TempDir,
     cfg: Config,
     store: Store,
-    meta: openlens_meta::Meta,
+    during: During,
+    meta: std::sync::Arc<openlens_meta::Meta>,
     today: NaiveDate,
     /// A day old enough for the cold tier.
     old: NaiveDate,
@@ -254,13 +255,15 @@ struct Tier {
 
 impl Tier {
     fn new() -> Self {
-        let (url, store) = fake_store();
+        let during = During::default();
+        let (url, store) = fake_store_with(during.clone());
         let today = NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
         Self {
             dir: tempfile::tempdir().unwrap(),
             cfg: cfg(url),
             store,
-            meta: openlens_meta::Meta::in_memory().unwrap(),
+            during,
+            meta: openlens_meta::Meta::in_memory().unwrap().into(),
             today,
             old: today - chrono::Duration::days(COLD_AFTER_DAYS + 5),
         }
@@ -282,11 +285,37 @@ impl Tier {
         .unwrap()
     }
     fn restore(&self) -> Result<usize, String> {
-        restore_project(&self.cfg, self.root(), &self.meta, "p")
+        restore_project(&self.cfg, self.root(), &self.meta, "p").map(|(days, _)| days)
     }
     fn erase(&self, who: &str) -> Result<usize, String> {
-        let ids: HashSet<String> = [who.to_owned()].into();
-        erase(&self.cfg, self.root(), "p", &ids)
+        self.meta.forget("p", &[who.to_owned()]).unwrap();
+        erase(&self.cfg, self.root(), &self.meta, "p")
+    }
+    /// Run `meanwhile` while the next transfer of that method waits for S3,
+    /// under the maintenance lock: the transfer fails when it holds it.
+    fn during(&self, method: &'static str, meanwhile: impl FnOnce(&Path) + Send + 'static) {
+        let root = self.root().to_owned();
+        let work = move || {
+            let since = std::time::Instant::now();
+            let _guard = loop {
+                match crate::privacy::MAINTENANCE.try_lock() {
+                    Ok(guard) => break guard,
+                    Err(_) => assert!(since.elapsed().as_secs() < 20, "held by the transfer"),
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
+            meanwhile(&root);
+        };
+        *self.during.lock().unwrap() = Some((method, Box::new(work)));
+    }
+    /// Forget `who` as the server does, then erase them from the disk.
+    fn forget(&self, who: &'static str) -> Box<dyn FnOnce(&Path) + Send> {
+        let meta = self.meta.clone();
+        Box::new(move |root| {
+            meta.forget("p", &[who.to_owned()]).unwrap();
+            let ids: HashSet<String> = [who.to_owned()].into();
+            openlens_storage::erase(root, "p", &ids).unwrap();
+        })
     }
     /// The bucket refuses to delete, or does not any more.
     fn refuse_deletes(&self, on: bool) {
@@ -707,4 +736,85 @@ fn days_that_cannot_go_back_to_s3_are_few_on_the_disk() {
             .filter(|d| t.root().join(rel("p", **d)).is_dir());
         assert_eq!(back.count(), IN_ORDER_PER_PASS);
     }
+}
+
+/// D-306. An erasure does not wait for a download, and whoever it erases does
+/// not come back with it.
+#[test]
+fn someone_erased_during_a_download_does_not_come_back() {
+    let t = Tier::new();
+    t.cold();
+    t.during("GET", t.forget("bob"));
+    assert_eq!(t.restore().unwrap(), 1);
+    assert_eq!(t.rows(), 1, "ann");
+    assert!(cold_days(t.root()).is_empty());
+}
+
+/// D-306. The day comes back without bob, and ann is erased while it goes up:
+/// what went up still has her, so the day waits on the disk for the next
+/// pass, which starts from it.
+#[test]
+fn a_day_that_changes_while_it_goes_up_is_done_again() {
+    let t = Tier::new();
+    t.cold();
+    put_events(t.root(), &[event(t.old, "carl", 3)]);
+    t.during("PUT", t.forget("ann"));
+    let why = t.erase("bob").unwrap_err();
+    assert!(why.contains("changed while it went up"), "{why}");
+    assert_eq!(cold_days(t.root()), [("p".to_owned(), t.old)]);
+    // The erasure took the tables of the day: a pass makes them again.
+    put_rollup(t.root(), t.old);
+    assert!(erase(&t.cfg, t.root(), &t.meta, "p").unwrap() > 0);
+    assert_eq!(t.rows(), 0, "on S3 only again");
+    assert_eq!(on_s3(&t.store, t.old).len(), 1);
+    t.restore().unwrap();
+    assert_eq!(t.rows(), 1, "carl");
+}
+
+/// D-306. S3 answers about the files that were there: the day changed since,
+/// so it does not move.
+#[test]
+fn a_day_rewritten_while_s3_is_asked_does_not_move() {
+    let t = Tier::new();
+    put_events(t.root(), &[event(t.old, "ann", 1), event(t.old, "bob", 2)]);
+    put_rollup(t.root(), t.old);
+    t.sync().unwrap();
+    t.during("LIST", t.forget("bob"));
+    assert_eq!(t.offload(), 0);
+    assert!(cold_days(t.root()).is_empty());
+    assert_eq!(t.rows(), 1);
+    // Without its tables, which counted bob, it waits for new ones.
+    put_rollup(t.root(), t.old);
+    t.sync().unwrap();
+    assert_eq!(t.offload(), 1);
+}
+
+/// D-306. A project deleted during a transfer gets nothing back.
+#[test]
+fn a_project_deleted_during_a_download_stays_deleted() {
+    let t = Tier::new();
+    t.cold();
+    t.during("GET", |root| {
+        crate::purge::forget_copy(root, "p").unwrap();
+        fs::remove_dir_all(root.join("cold/project=p")).unwrap();
+        let _ = fs::remove_dir_all(root.join("events/project=p"));
+    });
+    assert!(t.restore().unwrap_err().contains("deleted"));
+    assert_eq!(t.rows(), 0);
+    assert!(!t.marker().exists());
+    assert!(!t.root().join(STAGE).exists());
+}
+
+/// D-306. The daily tables no longer wait for the hourly pass: one computed
+/// while its day leaves may be without some of its events.
+#[test]
+fn a_table_computed_while_its_day_leaves_is_not_written() {
+    use openlens_storage::rollup;
+    let t = Tier::new();
+    put_events(t.root(), &[event(t.old, "ann", 1)]);
+    put_rollup(t.root(), t.old);
+    t.sync().unwrap();
+    let before = rollup::erasures(t.root(), "p");
+    assert_eq!(t.offload(), 1);
+    assert!(!rollup::write(t.root(), "p", t.old, before, &rollup::empty()).unwrap());
 }

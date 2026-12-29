@@ -244,21 +244,31 @@ fn drop_replaced(
     day: (&str, chrono::NaiveDate),
     files: &[PathBuf],
 ) -> Result<(), String> {
-    let _guard = crate::privacy::MAINTENANCE
-        .lock()
-        .map_err(|_| "maintenance lock poisoned")?;
+    // Nobody reads the day from S3 meanwhile. The maintenance lock is held to
+    // look at the disk only: a name that was replaced never comes back.
+    let _turn = crate::cold::turn();
+    let now = objects(cfg, base)?;
+    let locked = || {
+        let lock = crate::privacy::MAINTENANCE.lock();
+        lock.map_err(|_| "maintenance lock poisoned")
+    };
+    let guard = locked()?;
     if !dir.is_dir() || day_files(dir)? != files {
         return Ok(());
     }
     let old = replaced(root, dir, day, files)?;
-    let now = objects(cfg, base)?;
     if !files.iter().all(|f| holds(&now, f)) {
         // The next copy sends the day again.
         let _ = fs::remove_file(dir.join(MARK));
         return Err(format!("{base}: S3 does not list every file sent"));
     }
+    drop(guard);
     for (name, _) in now.iter().filter(|(n, _)| old.contains(n)) {
         delete(cfg, &format!("{base}/{name}"))?;
+    }
+    let _guard = locked()?;
+    if !dir.is_dir() {
+        return Ok(());
     }
     let left = sent_names(dir).difference(&old).cloned().collect();
     write_sent(dir, &left)

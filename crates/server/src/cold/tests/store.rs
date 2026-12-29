@@ -24,6 +24,9 @@ fn decode(s: &str) -> String {
     String::from_utf8(out).unwrap()
 }
 
+/// What to run while a request waits for its answer.
+pub(super) type During = Arc<Mutex<Option<(&'static str, Box<dyn FnOnce() + Send>)>>>;
+
 /// Entries on one page of a listing, few enough for every test to turn pages.
 const PAGE: usize = 2;
 
@@ -50,6 +53,12 @@ fn page(items: &[(String, String)], query: &str) -> Vec<u8> {
 /// and list-type=2. It refuses to store a key that contains the text of the
 /// object `__refuse__`, and to delete while there is an object `__keep__`.
 pub(super) fn fake_store() -> (String, Store) {
+    fake_store_with(During::default())
+}
+
+/// [`fake_store`] that runs what `during` holds before it answers the next
+/// request of that method for an object, or for a list when it is `"LIST"`.
+pub(super) fn fake_store_with(during: During) -> (String, Store) {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     let store: Store = Arc::default();
@@ -78,6 +87,15 @@ pub(super) fn fake_store() -> (String, Store) {
             let (path, query) = target.split_once('?').unwrap_or((&target, ""));
             // `/bucket/key`.
             let key = decode(path.splitn(3, '/').nth(2).unwrap_or(""));
+            let what = if key.is_empty() {
+                "LIST"
+            } else {
+                method.as_str()
+            };
+            let meanwhile = during.lock().unwrap().take_if(|(m, _)| *m == what);
+            if let Some((_, meanwhile)) = meanwhile {
+                meanwhile();
+            }
             let mut store = st.lock().unwrap();
             let (code, out): (&str, Vec<u8>) = match method.as_str() {
                 "PUT"
