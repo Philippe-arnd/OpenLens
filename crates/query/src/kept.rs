@@ -1,0 +1,253 @@
+//! Results kept for longer than one board (#1199, D-266): what covers a
+//! month or more costs the most to read and moves the least, so it is not
+//! computed again with every board.
+//!
+//! One store per data root, shared by every copy of its engine: an erasure
+//! has one place to empty ([`Kept::forget`]).
+
+use std::any::Any;
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Utc};
+
+/// Results kept at most, all projects together. The least recently asked
+/// for goes first.
+const CAPACITY: usize = 1_024;
+
+/// A result, and when it was computed.
+#[derive(Debug, Clone)]
+pub struct Dated<T> {
+    /// The result.
+    pub value: T,
+    /// When its computation started: later events are not in it.
+    pub at: DateTime<Utc>,
+}
+
+/// A kept result, of the type its name stands for.
+struct Held {
+    value: Box<dyn Any + Send + Sync>,
+    at: DateTime<Utc>,
+    /// When it was put here, and for how long it is given.
+    since: Instant,
+    keep: Duration,
+}
+
+/// Locked while the result is computed: whoever asks for it meanwhile waits
+/// instead of computing it too.
+type Slot = Arc<tokio::sync::Mutex<Option<Held>>>;
+
+/// The project, the name of the result and what else it depends on.
+type Key = (String, &'static str, String);
+
+/// The results kept for one data root. Each slot goes with the time it was
+/// last asked for.
+#[derive(Default)]
+pub struct Kept(Mutex<HashMap<Key, (Instant, Slot)>>);
+
+impl std::fmt::Debug for Kept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Kept")
+            .field("results", &self.0.lock().map_or(0, |m| m.len()))
+            .finish()
+    }
+}
+
+impl Kept {
+    /// The result `what` of `project` for `key`: the kept one, else that of
+    /// `compute`, then kept for as long as `keep` says, given the time it
+    /// took. A failure is not kept.
+    ///
+    /// # Errors
+    /// Those of `compute`.
+    pub async fn get<T, E>(
+        &self,
+        project: &str,
+        what: &'static str,
+        key: String,
+        keep: impl FnOnce(Duration) -> Duration,
+        compute: impl Future<Output = Result<T, E>>,
+    ) -> Result<Dated<T>, E>
+    where
+        T: Clone + Send + Sync + 'static,
+    {
+        let slot = self.slot((project.to_owned(), what, key));
+        let mut held = slot.lock().await;
+        if let Some(h) = held.as_ref().filter(|h| h.since.elapsed() < h.keep)
+            && let Some(value) = h.value.downcast_ref::<T>()
+        {
+            return Ok(Dated {
+                value: value.clone(),
+                at: h.at,
+            });
+        }
+        let (at, started) = (Utc::now(), Instant::now());
+        let value = compute.await?;
+        *held = Some(Held {
+            value: Box::new(value.clone()),
+            at,
+            since: Instant::now(),
+            keep: keep(started.elapsed()),
+        });
+        Ok(Dated { value, at })
+    }
+
+    /// Events of `project` were erased, or moved to another environment:
+    /// nothing computed before now is given again, even by a computation
+    /// that ends later.
+    pub fn forget(&self, project: &str) {
+        // A computation under way holds a slot that nobody can find again.
+        self.retain(|(p, ..)| p != project);
+    }
+
+    /// Compute `what` again the next time it is asked for in `project`.
+    pub fn renew(&self, project: &str, what: &str) {
+        self.retain(|(p, w, _)| p != project || *w != what);
+    }
+
+    fn retain(&self, stays: impl Fn(&Key) -> bool) {
+        if let Ok(mut slots) = self.0.lock() {
+            slots.retain(|key, _| stays(key));
+        }
+    }
+
+    /// The slot of `key`, made when missing. A poisoned lock gives one of
+    /// its own: the result is computed again, and shared with nobody.
+    fn slot(&self, key: Key) -> Slot {
+        let Ok(mut slots) = self.0.lock() else {
+            return Slot::default();
+        };
+        if slots.len() >= CAPACITY
+            && !slots.contains_key(&key)
+            && let Some(oldest) = slots
+                .iter()
+                .min_by_key(|(_, (asked, _))| *asked)
+                .map(|(k, _)| k.clone())
+        {
+            slots.remove(&oldest);
+        }
+        let (asked, slot) = slots
+            .entry(key)
+            .or_insert_with(|| (Instant::now(), Slot::default()));
+        *asked = Instant::now();
+        slot.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOUR: Duration = Duration::from_secs(3_600);
+
+    /// `n` under one name in `project`, kept for `keep`: the kept number
+    /// when there is one.
+    async fn ask(kept: &Kept, project: &str, keep: Duration, n: i64) -> i64 {
+        kept.get(project, "n", String::new(), |_| keep, async {
+            Ok::<_, ()>(n)
+        })
+        .await
+        .unwrap()
+        .value
+    }
+
+    #[tokio::test]
+    async fn a_result_is_given_again_for_as_long_as_it_is_kept() {
+        let kept = Kept::default();
+        assert_eq!(ask(&kept, "p", HOUR, 1).await, 1);
+        assert_eq!(ask(&kept, "p", HOUR, 2).await, 1, "kept");
+        assert_eq!(ask(&kept, "q", HOUR, 3).await, 3, "another project's");
+        let other = kept
+            .get("p", "n", "role=admin".into(), |_| HOUR, async {
+                Ok::<_, ()>(4_i64)
+            })
+            .await
+            .unwrap();
+        assert_eq!(other.value, 4, "it depends on something else");
+
+        // One not worth keeping is computed each time.
+        assert_eq!(ask(&kept, "light", Duration::ZERO, 1).await, 1);
+        assert_eq!(ask(&kept, "light", Duration::ZERO, 2).await, 2);
+    }
+
+    #[tokio::test]
+    async fn a_result_says_when_it_was_computed_and_a_failure_is_not_kept() {
+        let kept = Kept::default();
+        let get = async |r: Result<i64, &'static str>| {
+            kept.get("p", "n", String::new(), |_| HOUR, async { r })
+                .await
+        };
+        assert_eq!(get(Err("no memory")).await.unwrap_err(), "no memory");
+        let first = get(Ok(1)).await.unwrap();
+        let again = get(Ok(2)).await.unwrap();
+        assert_eq!((again.value, again.at), (1, first.at));
+    }
+
+    /// Whoever asks for a result being computed waits for it.
+    #[tokio::test]
+    async fn a_result_is_computed_once_for_all_who_ask_at_the_same_time() {
+        let kept = Kept::default();
+        let runs = std::sync::atomic::AtomicU64::new(0);
+        let one = || {
+            kept.get("p", "n", String::new(), |_| HOUR, async {
+                runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                tokio::task::yield_now().await;
+                Ok::<_, ()>(1_i64)
+            })
+        };
+        let (a, b) = futures::join!(one(), one());
+        assert_eq!((a.unwrap().value, b.unwrap().value), (1, 1));
+        assert_eq!(runs.into_inner(), 1);
+    }
+
+    /// D-266: an erasure empties what is kept at once, and what was being
+    /// computed when it came is not kept.
+    #[tokio::test]
+    async fn an_erasure_leaves_nothing_computed_before_it() {
+        let kept = Kept::default();
+        ask(&kept, "p", HOUR, 1).await;
+        ask(&kept, "q", HOUR, 1).await;
+        kept.forget("p");
+        assert_eq!(ask(&kept, "p", HOUR, 2).await, 2);
+        assert_eq!(ask(&kept, "q", HOUR, 2).await, 1, "the other project's");
+
+        kept.forget("p");
+        let during = kept.get("p", "n", String::new(), |_| HOUR, async {
+            // It has read the events, then they are erased.
+            kept.forget("p");
+            Ok::<_, ()>(3_i64)
+        });
+        assert_eq!(during.await.unwrap().value, 3);
+        assert_eq!(ask(&kept, "p", HOUR, 4).await, 4);
+    }
+
+    #[tokio::test]
+    async fn one_result_is_renewed_without_the_others() {
+        let kept = Kept::default();
+        let get = async |what: &'static str, n: i64| {
+            kept.get("p", what, String::new(), |_| HOUR, async { Ok::<_, ()>(n) })
+                .await
+                .unwrap()
+                .value
+        };
+        assert_eq!((get("a", 1).await, get("b", 1).await), (1, 1));
+        kept.renew("p", "a");
+        assert_eq!((get("a", 2).await, get("b", 2).await), (2, 1));
+    }
+
+    #[tokio::test]
+    async fn the_least_recently_asked_for_makes_room() {
+        let kept = Kept::default();
+        for n in 0..CAPACITY {
+            ask(&kept, &format!("p{n}"), HOUR, 1).await;
+        }
+        // The oldest is asked for again: the second one goes instead.
+        ask(&kept, "p0", HOUR, 2).await;
+        ask(&kept, "new", HOUR, 1).await;
+        assert_eq!(kept.0.lock().unwrap().len(), CAPACITY);
+        assert_eq!(ask(&kept, "p0", HOUR, 3).await, 1);
+        assert_eq!(ask(&kept, "p1", HOUR, 3).await, 3);
+    }
+}
