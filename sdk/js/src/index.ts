@@ -181,9 +181,12 @@ function fresh(): State {
 }
 
 /** Pick up what another tab of the same app saved (login, logout, the
- * current session), so tabs share one visitor and one session. */
+ * current session), so tabs share one visitor and one session: the whole
+ * state, or a user who logged out there would come back here. An older one
+ * is what a full storage could not replace: this tab keeps its own. */
 function refresh(): void {
-  state = { ...state, ...kept<State>("") };
+  const s = kept<State>("");
+  if (s?.dims && s.last >= state.last) state = s;
 }
 
 /** The page's route. Hash routers (`#/notes`, `#!/notes`) count as paths. */
@@ -376,6 +379,10 @@ export function feedback(text: string, opts: { feature?: string; rating?: number
   flush();
 }
 
+/** `/flags` requests so far: only the answer to the last one counts, an
+ * earlier one may be another user's. */
+let flagsAsked = 0;
+
 /** Fetch the flags that are on for the current user. */
 function loadFlags(): void {
   if (!cfg || !origFetch) return;
@@ -384,10 +391,11 @@ function loadFlags(): void {
   for (const [k, v] of Object.entries(state.dims.properties ?? {}).slice(0, 20)) {
     if (v !== undefined && v !== null && v !== "") q.set(`p.${k.toLowerCase()}`, String(v).slice(0, 100));
   }
+  const n = ++flagsAsked;
   origFetch(`${cfg.host}/flags?${q}`)
     .then((r) => (r.ok ? r.json() : null))
     .then((j: { flags?: string[]; variants?: Record<string, string>; surveys?: SurveyDef[]; replay_rate?: unknown; sample_rate?: unknown; sister_hosts?: unknown; mood?: unknown } | null) => {
-      if (!j) return;
+      if (!j || n !== flagsAsked) return;
       if (Array.isArray(j.surveys)) {
         activeSurveys = j.surveys;
         // The page view may have gone before the answer (#1131).
@@ -435,8 +443,9 @@ export function identify(id: string, dims: Dimensions = {}): void {
   refresh();
   const anon = state.uid ? undefined : state.anon;
   const { created_at, seats, ...traits } = dims;
+  // Another user takes over nothing of the one before.
+  state.dims = state.uid === String(id) ? { ...state.dims, ...traits } : traits;
   state.uid = String(id);
-  state.dims = { ...state.dims, ...traits };
   const created = createdAt(created_at);
   const h = fnv(state.uid + JSON.stringify(state.dims) + (created ?? "") + (seats ?? ""));
   const day = new Date().toISOString().slice(0, 10);
@@ -460,8 +469,13 @@ export function identify(id: string, dims: Dimensions = {}): void {
 export function reset(): void {
   if (!cfg || !state.uid) return;
   flush();
-  state = { anon: uuid(), dims: {}, sid: uuid(), last: 0 };
+  state = { ...fresh(), last: Date.now() };
   save();
+  // The flags and the surveys were that user's.
+  keep("_flags", (activeFlags = []));
+  keep("_variants", (activeVariants = {}));
+  activeSurveys = [];
+  loadFlags();
 }
 
 /** Grant or withdraw consent at runtime. */
