@@ -36,6 +36,7 @@ test("an advert's click id is sent in the detailed mode only", async () => {
     const p = await open({ url: "https://app.example.com/?utm_term=sale&gclid=Cj0K-7" });
     p.sdk.init({ ...CONFIG, autocapture: true, ...options });
     const { $current_url, $gclid } = (await p.events())[0]!.properties;
+    p.sdk.shutdown();
     return [$current_url, $gclid];
   };
   const one = ["https://app.example.com/?utm_term=sale&gclid=1", "1"];
