@@ -33,6 +33,14 @@ pub fn ran_for(d: Duration) {
     let _ = RAN.try_with(|ran| ran.fetch_add(micros, Ordering::Relaxed));
 }
 
+/// `work`, and for how long its queries ran, without their wait for a slot
+/// nor the queries of the results it had computed to keep ([`Kept::get`]).
+pub async fn timed<F: Future>(work: F) -> (F::Output, Duration) {
+    let ran = Arc::<AtomicU64>::default();
+    let out = RAN.scope(ran.clone(), work).await;
+    (out, Duration::from_micros(ran.load(Ordering::Relaxed)))
+}
+
 /// `query`, to run on another task, counted for the result computed on this
 /// one.
 pub(crate) fn counted<F: Future>(query: F) -> impl Future<Output = F::Output> {

@@ -43,7 +43,7 @@ pub use identity::{IdentityFn, IdentityRows, IdentitySource, PersonRow};
 mod internal;
 mod json;
 mod kept;
-pub use kept::{Dated, Kept, ran_for};
+pub use kept::{Dated, Kept, ran_for, timed};
 mod offload;
 use offload::offload;
 mod reads;
