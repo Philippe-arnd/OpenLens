@@ -1,8 +1,10 @@
 // Package openlens is the OpenLens server SDK for Go: a thin client over the
 // HTTP API, with the standard library only.
 //
-// Events are queued and sent in batches from a background goroutine. Errors
-// never reach the app: they go to Config.OnError.
+// Events are queued and sent in batches from a background goroutine, which ends
+// with the program: call Flush or Shutdown before main returns or os.Exit, even
+// with FlushAt 1, or the last events are lost. Errors never reach the app: they
+// go to Config.OnError.
 //
 //	ol, err := openlens.New(openlens.Config{Host: "https://lens.example.com", Key: "pk_...", Release: "v1.4.2"})
 //	ol.Identify("42", openlens.Traits{Role: "owner", Account: "acme"})
@@ -29,10 +31,12 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // Version of this SDK.
@@ -48,16 +52,36 @@ const SessionHeader = "X-Openlens-Session"
 const maxSameError = 5
 
 const (
-	// maxQueue is how many events are kept while the server is away: past
-	// it, the oldest go.
-	maxQueue = 5000
+	// maxAway is how many events are kept while the server is away: past it,
+	// the oldest go.
+	maxAway = 5000
+	// maxQueue and maxQueueBytes are what may wait at all, in a burst: a
+	// bound on memory.
+	maxQueue      = 50_000
+	maxQueueBytes = 32_000_000
 	// maxBatch and maxBody bound one request: the server takes 1,000 events
 	// and 1 MiB.
 	maxBatch = 500
 	maxBody  = 900_000
-	// maxDepth is how deep a value may nest: the server refuses a whole body
-	// past 128.
-	maxDepth = 100
+	// maxDepth is the deepest value the server stores: 1 for a text or a
+	// number, and 1 more for each list or object around it.
+	maxDepth = 10
+	// maxProperties is the most bytes it stores of one event's properties.
+	maxProperties = 64 << 10
+)
+
+var (
+	// apart are the properties the server stores apart: they do not count in
+	// that size.
+	apart = map[string]bool{
+		"$current_url": true, "$pathname": true, "$feature": true, "$role": true, "$account": true,
+		"$plan": true, "$environment": true, "$release": true, "$flags": true,
+	}
+	// cutThere are the events whose long texts it cuts itself.
+	cutThere = map[string]bool{
+		"$feedback": true, "$mood": true, "$mood_shown": true, "$ai_outcome": true, "$search": true,
+		"invite_sent": true, "invite_accepted": true,
+	}
 )
 
 // commitVars are the variables hosts set to the deployed commit, in order of preference (#495).
@@ -117,7 +141,7 @@ type Config struct {
 	Environment   string        // default: $OPENLENS_ENVIRONMENT, else "production"
 	FlushAt       int           // default 50 events
 	FlushInterval time.Duration // default 5 s
-	Timeout       time.Duration // default 5 s
+	Timeout       time.Duration // default: HTTPClient.Timeout, else 5 s
 	OnError       func(error)
 	HTTPClient    *http.Client
 	// Token is an API token with the write scope on Project, for
@@ -142,14 +166,12 @@ type Traits struct {
 }
 
 type event struct {
-	Event      string         `json:"event"`
-	DistinctID string         `json:"distinct_id"`
-	UUID       string         `json:"uuid"`
-	Timestamp  string         `json:"timestamp"`
-	Properties map[string]any `json:"properties"`
-	SessionID  string         `json:"session_id,omitempty"`
-	// body is the event as JSON, written when it is captured.
-	body []byte
+	Event      string                     `json:"event"`
+	DistinctID string                     `json:"distinct_id"`
+	UUID       string                     `json:"uuid"`
+	Timestamp  string                     `json:"timestamp"`
+	Properties map[string]json.RawMessage `json:"properties"`
+	SessionID  string                     `json:"session_id,omitempty"`
 }
 
 // Client sends events and checks flags. It is safe for concurrent use.
@@ -164,11 +186,12 @@ type Client struct {
 	once sync.Once
 	// sending is held while a request is sent: one at a time.
 	sending sync.Mutex
-	// reporting: OnError is being told about a request.
-	reporting atomic.Bool
+	// reporting is above 0 while OnError is told about a request.
+	reporting atomic.Int32
 
 	mu    sync.Mutex // the fields below
-	queue []event
+	queue [][]byte   // each event as JSON
+	bytes int        // in the queue
 	// dropped by the full queue since the last report
 	dropped int
 	// failing: the last request failed and its events are queued again. The
@@ -176,6 +199,8 @@ type Client struct {
 	failing bool
 	// deadline is when Shutdown stops starting requests; zero: never.
 	deadline time.Time
+	// ended: Shutdown is over, only Flush sends.
+	ended bool
 	// errors sent per message in the current minute
 	seenMinute int64
 	seenErrors map[string]int
@@ -202,6 +227,10 @@ func New(cfg Config) (*Client, error) {
 	if cfg.FlushInterval <= 0 {
 		cfg.FlushInterval = 5 * time.Second
 	}
+	hc := cfg.HTTPClient
+	if cfg.Timeout <= 0 && hc != nil {
+		cfg.Timeout = hc.Timeout
+	}
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 5 * time.Second
 	}
@@ -214,7 +243,6 @@ func New(cfg Config) (*Client, error) {
 			onError(err)
 		}
 	}
-	hc := cfg.HTTPClient
 	if hc == nil {
 		hc = &http.Client{Timeout: cfg.Timeout}
 	}
@@ -245,24 +273,45 @@ func (c *Client) push(distinctID, name string, properties map[string]any, sessio
 	if distinctID == "" || name == "" {
 		return
 	}
-	props := map[string]any{"$lib": "go", "$environment": c.cfg.Environment}
+	own := map[string]any{"$lib": "go", "$environment": c.cfg.Environment}
 	if c.cfg.Release != "" {
-		props["$release"] = c.cfg.Release
+		own["$release"] = c.cfg.Release
 	}
-	for k, v := range properties {
-		props[k] = v
+	// Written now: the app may change its maps before they are sent.
+	props := map[string]json.RawMessage{}
+	for _, given := range []map[string]any{own, properties} {
+		for k, v := range given {
+			b, err := encode(v)
+			if err != nil {
+				c.cfg.OnError(fmt.Errorf("openlens: property %q of %q left out: it cannot be written as JSON, or nests too deep", k, name))
+				continue
+			}
+			props[k] = b
+		}
 	}
-	ev := event{Event: name, DistinctID: distinctID, UUID: newUUID(), Timestamp: now(), Properties: props, SessionID: session}
-	if err := c.encode(&ev); err != nil {
+	line, err := marshal(event{Event: name, DistinctID: distinctID, UUID: newUUID(), Timestamp: now(), Properties: props, SessionID: session})
+	if err != nil {
 		c.cfg.OnError(err)
 		return
 	}
+	if !fits(name, line, props) {
+		c.cfg.OnError(fmt.Errorf("openlens: event %q dropped: its properties pass 64 KB", name))
+		return
+	}
+	// Not for an OnError that captures: it would go on for ever.
+	asked := c.reporting.Load() > 0
 	c.mu.Lock()
-	c.queue = append(c.queue, ev)
+	c.queue = append(c.queue, line)
+	c.bytes += len(line)
 	c.bound()
 	full := len(c.queue) >= c.cfg.FlushAt && !c.failing
+	ended := c.ended
 	c.mu.Unlock()
-	if full {
+	switch {
+	case asked:
+	case ended:
+		c.report(fmt.Errorf("openlens: event %q captured after Shutdown: it waits for a Flush", name))
+	case full:
 		select {
 		case c.wake <- struct{}{}:
 		default: // already awake
@@ -270,76 +319,129 @@ func (c *Client) push(distinctID, name string, properties map[string]any, sessio
 	}
 }
 
-// encode writes ev as JSON, as it is now: the app may change its maps before
-// they are sent. A property that cannot be written (NaN, a channel, a value
-// that nests too deep) is left out and reported.
-func (c *Client) encode(ev *event) error {
-	var err error
-	if ev.body, err = marshal(ev); err == nil {
-		return nil
+// marshal is json.Marshal without its escapes for HTML: the server counts the
+// bytes of the text itself.
+func marshal(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
 	}
-	kept := map[string]any{}
-	for k, v := range ev.Properties {
-		b, err := marshal(v)
-		if err != nil {
-			c.cfg.OnError(fmt.Errorf("openlens: property %q of %q left out: it cannot be written as JSON", k, ev.Event))
-			continue
-		}
-		kept[k] = json.RawMessage(b)
-	}
-	ev.Properties = kept
-	ev.body, err = json.Marshal(ev)
-	return err
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
-// marshal is json.Marshal for values of the app: a MarshalJSON that panics is
-// an error, and so is what nests deeper than maxDepth.
-func marshal(v any) (b []byte, err error) {
+// encode writes a value of the app as JSON that the server reads and stores. A
+// MarshalJSON that panics is an error, and so are a number that no float holds
+// and what nests deeper than maxDepth.
+func encode(v any) (b []byte, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			b, err = nil, errors.New("openlens: MarshalJSON panicked")
 		}
 	}()
-	b, err = json.Marshal(v)
-	if err == nil && depthOf(b) > maxDepth {
+	if b, err = marshal(v); err != nil {
+		return nil, err
+	}
+	depth, surrogates, err := inspect(b)
+	if err != nil {
+		return nil, err
+	}
+	if depth > maxDepth {
 		return nil, errors.New("openlens: value nests too deep")
 	}
-	return b, err
+	if surrogates || !utf8.Valid(b) {
+		// JSON that the app wrote itself (json.RawMessage, a MarshalJSON):
+		// only its syntax was checked, and half of a character would make
+		// the server refuse the whole body. Read and written again, it is
+		// replaced.
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.UseNumber()
+		var again any
+		if err = dec.Decode(&again); err != nil {
+			return nil, err
+		}
+		return marshal(again)
+	}
+	return b, nil
 }
 
-// depthOf is how deep the lists and objects of a JSON text go.
-func depthOf(b []byte) int {
-	depth, most, quoted := 0, 0, false
+// inspect reads the JSON that marshal wrote: how deep it nests, as the server
+// counts, and whether half of a character is written as an escape in it. An
+// error for a number out of the range of a float.
+func inspect(b []byte) (depth int, surrogates bool, err error) {
+	depth = 1
+	at := 1
 	for i := 0; i < len(b); i++ {
-		switch ch := b[i]; {
-		case ch == '"':
-			quoted = !quoted
-		case quoted:
-			if ch == '\\' {
+		switch ch := b[i]; ch {
+		case '"':
+			for i++; b[i] != '"'; i++ {
+				if b[i] != '\\' {
+					continue
+				}
+				i++
+				if b[i] == 'u' && b[i+1]|0x20 == 'd' && b[i+2] >= '8' {
+					surrogates = true
+				}
+			}
+		case '{', '[':
+			at++
+			if b[i+1] != ch+2 { // an empty one holds nothing deeper
+				depth = max(depth, at)
+			}
+		case '}', ']':
+			at--
+		case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+			from := i
+			for i+1 < len(b) && strings.IndexByte("0123456789.eE+-", b[i+1]) >= 0 {
 				i++
 			}
-		case ch == '{' || ch == '[':
-			depth++
-			most = max(most, depth)
-		case ch == '}' || ch == ']':
-			depth--
+			if n := b[from : i+1]; len(n) > 300 || bytes.ContainsAny(n, "eE") {
+				if _, err := strconv.ParseFloat(string(n), 64); err != nil {
+					return 0, false, err
+				}
+			}
 		}
 	}
-	return most
+	return depth, surrogates, nil
 }
 
-// bound keeps the latest maxQueue events. Called with mu held.
-func (c *Client) bound() {
-	if over := len(c.queue) - maxQueue; over > 0 {
-		c.cut(over)
-		c.dropped += over
+// fits tells whether the server would store an event of this size.
+func fits(name string, line []byte, props map[string]json.RawMessage) bool {
+	if len(line) <= maxProperties || cutThere[name] {
+		return true
 	}
+	size := 1 // two braces, and one comma less than properties
+	for k, v := range props {
+		if apart[k] && v[0] != '{' && v[0] != '[' && v[0] != 'n' {
+			continue
+		}
+		key, _ := marshal(k)
+		size += len(key) + len(v) + 2
+	}
+	return size <= maxProperties
+}
+
+// bound keeps the latest events. Called with mu held.
+func (c *Client) bound() {
+	most := maxQueue
+	if c.failing {
+		most = maxAway
+	}
+	n, size := 0, c.bytes
+	for len(c.queue)-n > most || size > maxQueueBytes {
+		size -= len(c.queue[n])
+		n++
+	}
+	c.cut(n)
+	c.dropped += n
 }
 
 // cut removes the first n events of the queue. Called with mu held.
 func (c *Client) cut(n int) {
-	for i := range c.queue[:n] {
-		c.queue[i] = event{} // the array may live on: not what it held
+	for i, line := range c.queue[:n] {
+		c.bytes -= len(line)
+		c.queue[i] = nil // the array may live on: not what it held
 	}
 	if c.queue = c.queue[n:]; len(c.queue) == 0 {
 		c.queue = nil
@@ -740,7 +842,7 @@ func truncate(s string, n int) string {
 // Flush sends queued events now, once the request being sent has ended. It
 // does nothing while OnError is told about a request.
 func (c *Client) Flush() {
-	if c.reporting.Load() {
+	if c.reporting.Load() > 0 {
 		return // OnError may be the caller: it would wait for itself
 	}
 	c.send()
@@ -756,19 +858,25 @@ func (c *Client) send() {
 	left := len(c.queue)
 	c.mu.Unlock()
 	for left > 0 {
-		batch := c.take(min(left, maxBatch))
-		if len(batch) == 0 {
+		lines := c.take(min(left, maxBatch))
+		if len(lines) == 0 {
 			break
 		}
-		left -= len(batch)
-		away := !c.post(batch)
+		left -= len(lines)
+		away, err := c.post(lines)
 		c.mu.Lock()
 		c.failing = away
 		if away {
-			c.queue = append(batch, c.queue...)
+			for _, line := range lines {
+				c.bytes += len(line)
+			}
+			c.queue = append(lines, c.queue...)
 			c.bound()
 		}
 		c.mu.Unlock()
+		if err != nil {
+			c.report(err)
+		}
 		if away {
 			break
 		}
@@ -784,7 +892,7 @@ func (c *Client) send() {
 
 // take removes from the queue the events of one request, most at most; none
 // once Shutdown has run out of time.
-func (c *Client) take(most int) []event {
+func (c *Client) take(most int) [][]byte {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.deadline.IsZero() && time.Now().After(c.deadline) {
@@ -792,77 +900,85 @@ func (c *Client) take(most int) []event {
 	}
 	n, size := 0, 0
 	for n < len(c.queue) && n < most {
-		size += len(c.queue[n].body) + 1
+		size += len(c.queue[n]) + 1
 		if n > 0 && size > maxBody {
 			break
 		}
 		n++
 	}
-	batch := append([]event(nil), c.queue[:n]...)
+	lines := append([][]byte(nil), c.queue[:n]...)
 	c.cut(n)
-	return batch
+	return lines
 }
 
-// post sends one batch; false when the server is away and may take it later.
-func (c *Client) post(batch []event) bool {
+// post sends one batch; away: the server may take it later.
+func (c *Client) post(lines [][]byte) (away bool, err error) {
 	var body bytes.Buffer
 	body.WriteString(`{"sent_at":"` + now() + `","batch":[`)
-	for i, ev := range batch {
-		if i > 0 {
-			body.WriteByte(',')
-		}
-		body.Write(ev.body)
-	}
+	body.Write(bytes.Join(lines, []byte(",")))
 	body.WriteString(`]}`)
 	// The app's own HTTPClient may have no timeout.
 	ctx, cancel := context.WithTimeout(context.Background(), c.cfg.Timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.host+"/capture", &body)
 	if err != nil {
-		c.report(err)
-		return false
+		return true, err
 	}
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set("x-openlens-key", c.cfg.Key)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		c.report(err)
-		return false
+		return true, err
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-	resp.Body.Close()
+	defer resp.Body.Close()
+	answer, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 {
-		c.report(fmt.Errorf("openlens: capture returned %d", resp.StatusCode))
+		away = resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
+		return away, fmt.Errorf("openlens: capture returned %d", resp.StatusCode)
 	}
-	return resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500
+	// What the server took but could not store: a name or an id too long.
+	var refused struct {
+		Rejected []json.RawMessage `json:"rejected"`
+	}
+	if json.Unmarshal(answer, &refused) == nil && len(refused.Rejected) > 0 {
+		return false, fmt.Errorf("openlens: %d events refused by the server", len(refused.Rejected))
+	}
+	return false, nil
 }
 
-// report tells OnError about a request, from the goroutine that sends.
+// report tells OnError about a request, or about an event that none will send.
 func (c *Client) report(err error) {
-	c.reporting.Store(true)
-	defer c.reporting.Store(false)
+	c.reporting.Add(1)
+	defer c.reporting.Add(-1)
 	c.cfg.OnError(err)
 }
 
-// Shutdown sends what is left and stops the background goroutine (call on
-// exit). When the server does not answer, it gives up after about two
-// timeouts.
+// Shutdown sends what is left and stops the background goroutine: call it
+// before the program ends. It gives up after about two timeouts, and reports
+// the events it could not send. An event captured later waits for a Flush.
 func (c *Client) Shutdown() {
+	unsent := 0
 	c.once.Do(func() {
 		c.mu.Lock()
 		c.deadline = time.Now().Add(c.cfg.Timeout)
 		c.mu.Unlock()
 		close(c.stop)
-		<-c.done
-		c.send()
-		c.mu.Lock()
-		c.deadline = time.Time{}
-		left, failing := len(c.queue), c.failing
-		c.mu.Unlock()
-		if left > 0 && !failing {
-			c.report(fmt.Errorf("openlens: %d events not sent before the shutdown", left))
+		select {
+		case <-c.done:
+			c.send()
+		case <-time.After(2 * c.cfg.Timeout):
+			// OnError does not return, or it is what called Shutdown.
 		}
+		c.mu.Lock()
+		c.deadline, c.ended = time.Time{}, true
+		if !c.failing {
+			unsent = len(c.queue)
+		}
+		c.mu.Unlock()
 	})
+	if unsent > 0 {
+		c.report(fmt.Errorf("openlens: %d events not sent before the shutdown", unsent))
+	}
 }
 
 func (c *Client) loop() {
