@@ -251,7 +251,7 @@ mod tests {
             for (events_put_back, tables_put_back) in [(26, 25), (25, 26)] {
                 let dir = tempfile::tempdir().unwrap();
                 let root = dir.path();
-                rolled(root, ago(5), None, tables_put_back);
+                rolled(root, ago(5), None, 0);
                 let tables: Vec<_> = empty()
                     .into_iter()
                     .map(|(name, table)| (name, mark_start(table, hours_ago(made))))
