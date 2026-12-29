@@ -247,10 +247,9 @@ async fn against_target<H: Host>(
         "The feature map sets this target: {}.",
         rule.value.map(show).unwrap_or_default()
     );
-    let h = replay::history(host, p, map, rule, now)
-        .await
-        .ok()
-        .flatten();
+    let past = replay::history(host, p, map, rule, now).await;
+    let unread = past.is_err();
+    let h = past.ok().flatten();
     let last = h.as_ref().and_then(|h| h.got.last());
     told.push_str(&match last.and_then(|g| Some((g.value?, g.sample))) {
         Some((v, n)) => format!(
@@ -258,6 +257,7 @@ async fn against_target<H: Host>(
             rule.measure.read(v, rule.value, None),
             rule.measure.sample().unwrap_or_default()
         ),
+        None if unread => " The last 7 days could not be read.".to_owned(),
         None => " Not measured over the last 7 days.".to_owned(),
     });
     let r = match h {

@@ -219,6 +219,21 @@ async fn a_target_is_a_draft_then_a_rule_that_opens_once_and_closes_on_recovery(
     assert_eq!(open, 0);
 }
 
+/// A history that cannot be read is not a week without a measure.
+#[tokio::test]
+async fn a_target_whose_history_cannot_be_read_says_so() {
+    let (mut h, p) = TestHost::new();
+    h.set_map(map());
+    let now = Utc::now();
+    store(&h, &sessions(now - Duration::days(2), true));
+    h.fail_queries(&["AS part"]);
+    let key = "target-completion-checkout";
+    let d = propose(&h, &p, Some(key), chrono_tz::UTC, now).await;
+    let told = &d.drafts[0].evidence;
+    assert!(told.contains("could not be read"), "{told}");
+    assert!(!told.contains("Not measured"), "{told}");
+}
+
 /// A map that cannot be read for a moment says nothing of the feature: the
 /// incident stays open, and is not announced again after it.
 #[tokio::test]
