@@ -163,6 +163,39 @@ fn the_zone_is_sent_once() {
     assert_eq!(c.url("PUT", set), format!("http://localhost:1{set}"));
 }
 
+/// A time without a zone is given in that of `--tz`: the call that plans it
+/// says so.
+#[test]
+fn a_planned_time_goes_with_its_zone() {
+    let done = || Some((200, "{}".to_owned()));
+    let (mut c, seen) = scripted(vec![done(), done(), done(), done()]);
+    c.tz = Some("Europe/Paris".into());
+    let run = |line: &str| {
+        let line = line.split(' ').chain(["--start", "2026-12-30 22:00"]);
+        let cli = <super::Cli as clap::Parser>::parse_from(line);
+        match &cli.command {
+            super::Command::Maintenance { action } => super::maintenance::run(&c, action),
+            super::Command::Announce { action } => super::announce::run(&c, action),
+            _ => Err("another command".into()),
+        }
+    };
+    assert!(run("openlens-cli maintenance schedule --text deploy --minutes 60").unwrap());
+    assert!(run("openlens-cli announce post Deploying").unwrap());
+    assert!(run("openlens-cli announce edit 1").unwrap());
+    let action = super::maintenance::MaintenanceCmd::Extend {
+        id: 1,
+        minutes: None,
+        end: Some("2026-12-30 23:00".into()),
+        project: "p".into(),
+    };
+    assert!(super::maintenance::run(&c, &action).unwrap());
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 4);
+    for first in seen.iter() {
+        assert!(first.contains("?tz=Europe%2FParis "), "{first}");
+    }
+}
+
 /// The page of a proxy or of a sign-in is no answer of the API.
 #[test]
 fn a_page_instead_of_json_is_an_error() {

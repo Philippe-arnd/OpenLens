@@ -463,7 +463,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/maintenance/{window}/extend",
         "write",
-        "Extend a planned or running window: a new `end`, or `minutes` added to its end.",
+        "Extend a planned or running window: a new `end` (in `?tz=`, else UTC), or `minutes` added to its end.",
     ),
     (
         "POST",
@@ -542,7 +542,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "PATCH",
         "/api/projects/{project}/announcements/{id}",
         "write",
-        "Change an announcement: only the fields given change (`end: \"\"` removes the end).",
+        "Change an announcement: only the fields given change (`end: \"\"` removes the end; times in `?tz=`, else UTC).",
     ),
     (
         "DELETE",

@@ -3,7 +3,7 @@
 
 use openlens_engine::commands::alerts::Delivery;
 use openlens_engine::commands::tickets::GitHub;
-use openlens_engine::commands::{Caller, Change, Host};
+use openlens_engine::commands::{Caller, Change, Error, Host};
 use openlens_featuremap::FeatureMap;
 use openlens_meta::{Meta, Project};
 use openlens_query::QueryEngine;
@@ -173,6 +173,36 @@ impl Host for AppState {
         tz: Option<&str>,
     ) -> openlens_engine::commands::portfolio::CachedBoard {
         crate::boards::kept_default(self, project, tz).await
+    }
+}
+
+/// `?tz=`: the zone in which a request gives its times and reads those of
+/// the answer (#215; the `--tz` of the CLI), UTC when absent.
+#[derive(serde::Deserialize, Default)]
+pub(crate) struct ZoneQuery {
+    #[serde(default)]
+    tz: Option<String>,
+}
+
+impl ZoneQuery {
+    /// The caller of a command that reads times.
+    ///
+    /// # Errors
+    /// The name is no zone: read in UTC, the times would be hours away.
+    pub(crate) fn caller(self) -> Result<Caller, Error> {
+        let tz = self.tz.filter(|t| !t.is_empty());
+        if tz
+            .as_deref()
+            .is_some_and(|t| t.parse::<chrono_tz::Tz>().is_err())
+        {
+            return Err(Error::Invalid(
+                "tz is an IANA time zone, such as Europe/Paris".into(),
+            ));
+        }
+        Ok(Caller {
+            tz,
+            ..Caller::default()
+        })
     }
 }
 

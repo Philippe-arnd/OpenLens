@@ -127,21 +127,27 @@ impl Client {
         }
     }
 
-    /// The address of a call: a project read gets the zone of `--tz`,
-    /// unless its path names one already (the server refuses two).
+    /// The address of a call: a project read gets the zone of `--tz`.
     pub(crate) fn url(&self, method: &str, path: &str) -> String {
-        let mut url = format!("{}{path}", self.server);
-        let query = path.split_once('?').map(|(_, q)| q);
-        if let Some(tz) = &self.tz
-            && method == "GET"
-            && path.starts_with("/api/projects/")
-            && !query.is_some_and(|q| q.split('&').any(|p| p.starts_with("tz=")))
-        {
-            url.push(if query.is_some() { '&' } else { '?' });
-            url.push_str("tz=");
-            url.push_str(&query_value(tz));
+        if method == "GET" && path.starts_with("/api/projects/") {
+            format!("{}{}", self.server, self.in_zone(path))
+        } else {
+            format!("{}{path}", self.server)
         }
-        url
+    }
+
+    /// `path` with the zone of `--tz`, unless it names one already (the
+    /// server refuses two). For a write whose times are given in that zone;
+    /// [`Self::url`] does it for the reads.
+    pub(crate) fn in_zone(&self, path: &str) -> String {
+        let query = path.split_once('?').map(|(_, q)| q);
+        match &self.tz {
+            Some(tz) if !query.is_some_and(|q| q.split('&').any(|p| p.starts_with("tz="))) => {
+                let and = if query.is_some() { '&' } else { '?' };
+                format!("{path}{and}tz={}", query_value(tz))
+            }
+            _ => path.to_owned(),
+        }
     }
 
     pub(crate) fn call(
