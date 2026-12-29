@@ -31,14 +31,23 @@ final class OpenLens
     public const COMMIT_VARS = ['SOURCE_COMMIT', 'GITHUB_SHA', 'VERCEL_GIT_COMMIT_SHA', 'CF_PAGES_COMMIT_SHA', 'RENDER_GIT_COMMIT', 'HEROKU_SLUG_COMMIT'];
     /** At most this many errors with one message per minute. */
     private const MAX_SAME_ERROR = 5;
-    /** Events kept while the server is away: past it, the oldest go. */
+    /** Events and bytes kept while the server is away: past them, the oldest go. */
     private const MAX_QUEUE = 1000;
+    private const MAX_QUEUE_BYTES = 8_000_000;
     /** Most events and bytes in one request: the server takes 1,000 and 1 MiB. */
     private const MAX_BATCH = 500;
     private const MAX_BODY = 900_000;
-    /** How deep a value may nest: the server refuses a whole body past 128. */
-    private const MAX_DEPTH = 100;
-    private const JSON = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE;
+    /** The lists and objects that may be around a value: the server stores a
+     * depth of 10, and counts 1 for the value itself. */
+    private const MAX_DEPTH = 9;
+    /** Most bytes the server stores of one event's properties. */
+    private const MAX_PROPERTIES = 64 * 1024;
+    /** Properties it stores apart: they do not count in that size. */
+    private const APART = ['$current_url', '$pathname', '$feature', '$role', '$account', '$plan', '$environment', '$release', '$flags'];
+    /** Events whose long texts it cuts itself. */
+    private const CUT = ['$feedback', '$mood', '$mood_shown', '$ai_outcome', '$search', 'invite_sent', 'invite_accepted'];
+    /** The text itself, as the server counts its bytes, and not `\u00e9`. */
+    private const JSON = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_INVALID_UTF8_SUBSTITUTE;
     private const FATAL = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR;
 
     private string $host;
@@ -53,6 +62,8 @@ final class OpenLens
     private $onError;
     /** @var list<string> each event as JSON */
     private array $queue = [];
+    /** Bytes in the queue. */
+    private int $bytes = 0;
     /** Events queued since the last request: flushAt of them make a new one. */
     private int $fresh = 0;
     /** Events dropped by the full queue since the last report. */
@@ -94,12 +105,18 @@ final class OpenLens
         $this->timeout = $options['timeout'] ?? 5.0;
         $this->onError = $options['onError'] ?? static function (\Throwable $e): void {
         };
-        $this->pid = getmypid();
+        $this->pid = self::pid();
         register_shutdown_function(function (): void {
             $this->flush();
-            if ($this->queue !== [] && !$this->failing) {
-                $this->report(new \RuntimeException('OpenLens: ' . count($this->queue) . ' events not sent before the end of the script'));
-            }
+            // Again after those of the app, which may capture too.
+            register_shutdown_function(function (): void {
+                if ($this->fresh > 0) {
+                    $this->flush();
+                }
+                if ($this->queue !== [] && !$this->failing) {
+                    $this->report(new \RuntimeException('OpenLens: ' . count($this->queue) . ' events not sent before the end of the script'));
+                }
+            });
         });
     }
 
@@ -300,34 +317,46 @@ final class OpenLens
             $item['session_id'] = $sessionId;
         }
         try {
-            $this->queue[] = $this->encode($item, array_merge($props, $properties));
+            $line = $this->encode($item, array_merge($props, $properties));
         } catch (\Throwable $e) {
             $this->report($e);
             return;
         }
+        $this->queue[] = $line;
+        $this->bytes += strlen($line);
         $this->fresh++;
-        $this->bound();
-        if ($this->fresh >= min($this->flushAt, self::MAX_QUEUE)) {
+        if ($this->fresh >= min($this->flushAt, self::MAX_QUEUE) || ($this->bytes > self::MAX_QUEUE_BYTES && !$this->failing)) {
             $this->flush();
         }
+        $this->bound();
     }
 
     /**
      * One event as JSON. A property that cannot be written (NAN, a resource,
      * a value that contains itself or nests too deep) is left out and
-     * reported: it never costs the events sent with it.
+     * reported: it never costs the events sent with it. Throws for an event
+     * that the server would refuse for its size.
      * @param array<string, string> $item
      * @param array<array-key, mixed> $properties
      */
     private function encode(array $item, array $properties): string
     {
         $parts = [];
+        $size = 1; // two braces, and one comma less than properties
         foreach ($properties as $name => $value) {
             try {
-                $parts[] = json_encode((string) $name, self::JSON) . ':' . json_encode($value, self::JSON, self::MAX_DEPTH);
+                $part = json_encode((string) $name, self::JSON) . ':' . json_encode($value, self::JSON, self::MAX_DEPTH);
             } catch (\Throwable) {
-                $this->report(new \InvalidArgumentException("OpenLens: property \"{$name}\" of \"{$item['event']}\" left out: it cannot be written as JSON"));
+                $this->report(new \InvalidArgumentException("OpenLens: property \"{$name}\" of \"{$item['event']}\" left out: it cannot be written as JSON, or nests too deep"));
+                continue;
             }
+            $parts[] = $part;
+            if (!is_scalar($value) || !in_array($name, self::APART, true)) {
+                $size += strlen($part) + 1;
+            }
+        }
+        if ($size > self::MAX_PROPERTIES && !in_array($item['event'], self::CUT, true)) {
+            throw new \LengthException("OpenLens: event \"{$item['event']}\" dropped: its properties pass 64 KB");
         }
         return substr(json_encode($item, self::JSON), 0, -1) . ',"properties":{' . implode(',', $parts) . '}}';
     }
@@ -335,21 +364,32 @@ final class OpenLens
     /** Keep the latest events. */
     private function bound(): void
     {
-        $over = count($this->queue) - self::MAX_QUEUE;
+        $over = max(0, count($this->queue) - self::MAX_QUEUE);
+        $size = array_sum(array_map(strlen(...), array_slice($this->queue, 0, $over)));
+        while ($this->bytes - $size > self::MAX_QUEUE_BYTES) {
+            $size += strlen($this->queue[$over++]);
+        }
         if ($over > 0) {
             array_splice($this->queue, 0, $over);
+            $this->bytes -= $size;
             $this->dropped += $over;
         }
+    }
+
+    /** This process; false where the host disables getmypid(). */
+    private static function pid(): int|false
+    {
+        return function_exists('getmypid') ? getmypid() : false;
     }
 
     /** A forked process starts with an empty queue: its parent sends its own events. */
     private function ownQueue(): void
     {
-        $pid = getmypid();
+        $pid = self::pid();
         if ($pid !== $this->pid) {
             $this->pid = $pid;
             $this->queue = [];
-            $this->fresh = $this->dropped = 0;
+            $this->bytes = $this->fresh = $this->dropped = 0;
             $this->failing = false;
         }
     }
@@ -535,20 +575,22 @@ final class OpenLens
         do {
             [$n, $size] = [0, 0];
             foreach ($this->queue as $line) {
-                $size += strlen($line) + 1;
-                if ($n === min($left, self::MAX_BATCH) || ($n > 0 && $size > self::MAX_BODY)) {
+                if ($n === min($left, self::MAX_BATCH) || ($n > 0 && $size + strlen($line) + $n > self::MAX_BODY)) {
                     break;
                 }
+                $size += strlen($line);
                 $n++;
             }
             if ($n === 0) {
                 break;
             }
             $lines = array_splice($this->queue, 0, $n);
+            $this->bytes -= $size;
             $left -= $n;
             $this->failing = !$this->post($lines);
             if ($this->failing) {
                 $this->queue = [...$lines, ...$this->queue];
+                $this->bytes += $size;
                 $this->bound();
             }
         } while (!$this->failing && microtime(true) < $end);
@@ -565,7 +607,12 @@ final class OpenLens
     private function post(array $lines): bool
     {
         try {
-            $this->request('POST', '/capture', '{"sent_at":"' . self::now() . '","batch":[' . implode(',', $lines) . ']}');
+            $answer = json_decode($this->request('POST', '/capture', '{"sent_at":"' . self::now() . '","batch":[' . implode(',', $lines) . ']}'), true);
+            // What the server took but could not store: a name or an id too long.
+            $refused = is_array($answer) && is_array($answer['rejected'] ?? null) ? count($answer['rejected']) : 0;
+            if ($refused > 0) {
+                $this->report(new \RuntimeException("OpenLens: {$refused} events refused by the server"));
+            }
             return true;
         } catch (\Throwable $e) {
             $this->report($e);
@@ -611,8 +658,14 @@ final class OpenLens
         // PHP < 8.4 sets $http_response_header in this scope.
         $status = 0;
         $lines = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
-        if (isset($lines[0]) && preg_match('#^HTTP/\S+ (\d{3})#', $lines[0], $m) === 1) {
-            $status = (int) $m[1];
+        foreach ($lines as $line) {
+            // One for each redirect followed: the last is the answer.
+            if (preg_match('#^HTTP/\S+ (\d{3})#', $line, $m) === 1) {
+                $status = (int) $m[1];
+                if ($method === 'POST' && in_array($status, [301, 302, 303], true)) {
+                    break; // followed as a GET, without the body
+                }
+            }
         }
         if ($status < 200 || $status >= 300) {
             throw new \RuntimeException("OpenLens: {$method} {$shown} returned {$status}", $status);
