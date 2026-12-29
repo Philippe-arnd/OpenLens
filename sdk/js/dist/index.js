@@ -597,7 +597,7 @@ function touchSession(now) {
 }
 function cleanUrl(href) {
   const [base2, query] = href.split("#")[0].split("?");
-  const kept2 = (query || "").split("&").filter((kv) => /^(utm_|(ref|gclid)(=|$))/i.test(kv));
+  const kept2 = (query || "").split("&").filter((kv) => /^(utm_|(ref|gclid)(=|$))/i.test(kv)).map((kv) => bare() ? kv.replace(/^gclid=.*/i, "gclid=1") : kv);
   return kept2.length ? `${base2}?${kept2.join("&")}` : base2;
 }
 var DIMS = ["role", "account", "plan"];
@@ -987,6 +987,7 @@ function utm() {
   new URLSearchParams(location.search).forEach((v, k) => {
     if (/^(utm_(source|medium|campaign|term|content)|gclid|fbclid|msclkid)$/.test(k)) out["$" + k] = v.slice(0, 100);
   });
+  if (bare() && out.$gclid) out.$gclid = "1";
   return out;
 }
 function lineage(el2, path) {
