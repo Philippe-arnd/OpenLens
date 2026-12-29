@@ -254,11 +254,18 @@ pub(super) async fn replay_events(
                 (header::CONTENT_TYPE, "application/json"),
                 (header::CACHE_CONTROL, "no-store"),
             ],
-            format!("{{\"events\":{}}}", recording.events),
+            events_body(&recording.events, recording.cut),
         )
             .into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// What the player reads: the events, and whether they are only the
+/// beginning of a recording too large to be given whole.
+fn events_body(events: &str, cut: bool) -> String {
+    let cut = if cut { "\"truncated\":true," } else { "" };
+    format!("{{{cut}\"events\":{events}}}")
 }
 
 /// The session's OpenLens events (page views, clicks, submits, errors,
@@ -342,5 +349,20 @@ pub(super) async fn watch_churned(
                 "None of the sessions that churned there was recorded. Replays fill in as new sessions come in.",
             ),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    #[test]
+    fn the_player_is_told_when_it_has_only_the_beginning() {
+        let body = |cut| -> serde_json::Value {
+            serde_json::from_str(&super::events_body(r#"[{"type":4}]"#, cut)).unwrap()
+        };
+        assert_eq!(body(true)["truncated"], true);
+        assert!(body(false).get("truncated").is_none());
+        assert_eq!(body(true)["events"], body(false)["events"]);
     }
 }

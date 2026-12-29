@@ -39,7 +39,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
 
 async function main(): Promise<void> {
   if (!root || !src) return;
-  const data = await read<{ events?: unknown[] }>(src);
+  const data = await read<{ events?: unknown[]; truncated?: boolean }>(src);
   if (!data) {
     root.textContent = "This recording cannot be loaded.";
     return;
@@ -80,6 +80,8 @@ async function main(): Promise<void> {
   main.append(stage, bar, info, legend, help);
   root.replaceChildren(main, log);
   const say = (text: string) => main.prepend(el("p", { class: "ol-info", role: "status" }, text));
+
+  if (data.truncated) say("This recording is too large to be played whole: this is its beginning.");
 
   keepDrawn(events as unknown as Ev[]);
   const rep = new Replayer(events, { root: stage, skipInactive: true, mouseTail: false, showWarning: false });
