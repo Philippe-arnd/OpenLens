@@ -335,6 +335,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 - **Breaking:** `verdict` and `reasons` of a release are gone, as 0.19 announced ([stability](docs/stability.md)): from `releases`, `release_report` and the board's `latest_release`, in the API and in the MCP tools. Read `finding` instead: its `conclusion` is what `verdict` said, its `reason`, `author` and `at` are what `reasons` said. It is null, or not there, while nobody analysed the release.
+- **A decision on a next action is taken on what you read** (#1227, D-325). When the finding or the agent's proposal changed while the page was open, approving, asking for more or dismissing is refused, and the page asks you to read it again. It was taken on the new text before.
 
 ### Fixed
 - **A disk error loses no event and stores none twice** (D-293). A batch that a full disk refused could take the first event of the next one with it, and an event could be acknowledged although the disk had not kept it. The write-ahead log is now replaced after such an error, and nothing is acknowledged before the new one is on disk.

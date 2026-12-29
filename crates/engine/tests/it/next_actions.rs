@@ -227,6 +227,7 @@ async fn propose_approve_then_record_keeps_one_ticket_and_posts_nothing() {
         id: id.clone(),
         prediction: None,
         host: "https://analytics.example".into(),
+        seen: None,
     };
     for _ in 0..2 {
         let a = actions::Approve::run(&h, &Caller::default(), approve())

@@ -205,7 +205,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/next-actions",
         "read",
-        "Next actions: the open findings that call for an action and the missed goals, by the priority the author gave, each with its state (new, proposed, needs_evidence, approved, shipped, learned); `state` keeps one state. `last_analysis` says when the app was last analysed and by whom (null: never).",
+        "Next actions: the open findings that call for an action and the missed goals, by the priority the author gave, each with its state (new, proposed, needs_evidence, approved, shipped, learned) and a `mark` of what it says: the page sends it back with a decision, which is refused when the action changed in between (D-325); `state` keeps one state. `last_analysis` says when the app was last analysed and by whom (null: never).",
     ),
     (
         "POST",
