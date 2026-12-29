@@ -76,6 +76,11 @@ async fn a_member_is_unlinked_from_their_provider() {
         let (s, v) = api_as(&h, "PATCH", &api, "adm_test", body).await;
         assert_eq!((s, bound()), (StatusCode::OK, after), "{v}");
     }
+    let log = meta.audit_log(100).unwrap();
+    let said = log
+        .iter()
+        .filter(|e| e.4.contains("single sign-on unlinked"));
+    assert_eq!(said.count(), 1, "the log says it of that change alone");
 }
 
 #[tokio::test]
