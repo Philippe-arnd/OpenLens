@@ -271,11 +271,20 @@ function base(): Props {
 }
 
 /** Refresh the state from other tabs and extend the session. */
-function touch(): void {
+function touch(at = Date.now()): void {
   refresh();
-  touchSession(Date.now());
+  touchSession(at);
   save();
 }
+
+/** The last click or key in this page, in ms. */
+let input = 0;
+
+/** When someone last used the app, as far as this tab knows. */
+const used = () => Math.max(input, state.last);
+
+/** Nobody is there any more: what the page does on its own is no session. */
+const idle = () => Date.now() - used() > SESSION_GAP;
 
 /** `props` without what JSON cannot write (a BigInt, an object that holds
  * itself, a getter that throws): one bad property costs neither its event
@@ -293,8 +302,8 @@ function writable(props: Props): Props {
   return out;
 }
 
-/** Queue an event of session `sid`. */
-function enqueue(event: string, sid: string, props: Props): void {
+/** Queue an event of session `sid`, if it has one. */
+function enqueue(event: string, sid: string | undefined, props: Props): void {
   queue.push(
     JSON.stringify({
       event,
@@ -322,10 +331,16 @@ export function track(event: string, props?: Props): void {
   }
   const sent = sample(event, props, d);
   if (sent) enqueue(event, state.sid, sent);
+  after(event, props.$rage === true);
+}
+
+/** What follows an event: the flush of a full batch, the recorder, the
+ * surveys. */
+function after(event: string, rage?: boolean): void {
   if (queue.length >= 20) flush();
   // An error or a rage click: the recorder sends what it buffered and
   // records the rest of the session (#327).
-  if (event === "$error" || props.$rage === true) {
+  if (rage || (event === "$error" && !idle())) {
     state.rs = { sid: state.sid, on: true };
     save();
     window.__openlensReplay?.wake?.();
@@ -746,6 +761,9 @@ function autocapture(): void {
       pageview();
     }
   });
+  const seen = () => (input = Date.now());
+  on("pointerdown", seen);
+  on("keydown", seen);
   on("scroll", () => (maxScroll = Math.max(maxScroll, depth(0))));
   addEventListener("visibilitychange", () => document.visibilityState === "hidden" && reportScroll(), true);
 
@@ -941,8 +959,13 @@ function autocapture(): void {
  * too, `own` only on the first. */
 function once(event: string, key: string, props: Props, own: Props = {}): void {
   if (!cfg || consent === "denied") return;
-  touch();
-  if (repeats.first(event, key, state.sid, props)) track(event, { ...props, ...own });
+  refresh();
+  // A page fails without anyone there (a dashboard that polls all night):
+  // that never extends a session past the last click, key or page view.
+  const sid = idle() ? undefined : (touch(used()), state.sid);
+  if (!repeats.first(event, key, sid, props)) return;
+  enqueue(event, sid, { ...props, ...own });
+  after(event);
 }
 
 /** Should this request carry the session header? Same origin, or one the
@@ -963,7 +986,7 @@ function traced(rawUrl: string): boolean {
  * writes it: a `traceparent` of ours would decide the sampling of the
  * app's OpenTelemetry, and `baggage` is forwarded to other services (#601). */
 function linkHeaders(get: (k: string) => string | null, set: (k: string, v: string) => void): string | undefined {
-  if (!cfg!.cookieless && !get("x-openlens-session")) set("x-openlens-session", state.sid);
+  if (!cfg!.cookieless && !idle() && !get("x-openlens-session")) set("x-openlens-session", state.sid);
   const m = /^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/.exec((get("traceparent") || "").trim());
   return m && !/^0+$/.test(m[1]!) ? m[1] : undefined;
 }
