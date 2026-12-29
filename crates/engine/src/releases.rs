@@ -51,8 +51,9 @@ pub const PRODUCTION: &str = openlens_event::DEFAULT_ENVIRONMENT;
 /// public key, so half of the places go to the releases most people came
 /// with, and the other half to the latest of the others (D-315).
 const MAX_RELEASES: usize = 500;
-/// Releases kept per day, those with the most people, when the days of all
-/// of them are more rows than one query returns (D-315).
+/// Releases kept per day when the days of all of them are more rows than one
+/// query returns: half of the places go to those with the most people, and
+/// each environment in turn gives its next one for the others (D-315, D-343).
 const MAX_PER_DAY: usize = 100;
 
 /// Where a release stands in an environment.
@@ -171,6 +172,11 @@ pub struct Releases {
     /// states and shares rest on the days from it on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub read_from: Option<String>,
+    /// How many releases a day rests on at most, over all the environments,
+    /// when there are more releases and days than one read returns (D-343).
+    /// The states and shares rest on these alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept_per_day: Option<usize>,
     /// Per environment, the days the states rest on, the latest first. The
     /// delivery metrics count from them too ([`crate::delivery`]).
     #[serde(skip)]
@@ -411,6 +417,8 @@ pub struct Traffic {
     daily: HashMap<String, Vec<Daily>>,
     /// [`Releases::read_from`].
     read_from: Option<String>,
+    /// [`Releases::kept_per_day`].
+    kept_per_day: Option<usize>,
     /// Whether some releases have no row in `daily` on a day they were seen:
     /// the read was cut, or kept the [`MAX_PER_DAY`] of each day.
     partial: bool,
@@ -520,8 +528,15 @@ pub async fn traffic(
     let daily = format!(
         "SELECT * FROM (SELECT *, count(*) OVER () AS total, \
          row_number() OVER (PARTITION BY day ORDER BY everyone DESC, first DESC, \
-         environment, release) AS place FROM ({daily}) AS d) AS r \
-         WHERE total <= {ROWS} OR place <= {MAX_PER_DAY} ORDER BY day DESC LIMIT {ASK}"
+         environment, release) AS place, \
+         row_number() OVER (PARTITION BY day, environment ORDER BY everyone DESC, first DESC, \
+         release) AS in_environment FROM ({daily}) AS d) AS r"
+    );
+    let daily = format!(
+        "SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY day ORDER BY place > {}, \
+         in_environment, place) AS kept FROM ({daily}) AS d) AS r \
+         WHERE total <= {ROWS} OR kept <= {MAX_PER_DAY} ORDER BY day DESC LIMIT {ASK}",
+        MAX_PER_DAY / 2
     );
     let (totals, daily) = futures::try_join!(q.sql(project, &totals), q.sql(project, &daily))?;
     // The latest days first: a cut read lacks the oldest ones.
@@ -529,7 +544,8 @@ pub async fn traffic(
     let read_from = cut
         .then(|| rows.last().and_then(|r| text(r, "day")))
         .flatten();
-    let partial = cut || rows.first().is_some_and(|r| int(r, "total") > ROWS as i64);
+    let many = rows.first().is_some_and(|r| int(r, "total") > ROWS as i64);
+    let partial = cut || many;
     let visited = visited(&rows);
     let mut daily: HashMap<String, Vec<Daily>> = HashMap::new();
     for row in &rows {
@@ -567,6 +583,7 @@ pub async fn traffic(
         totals,
         daily,
         read_from,
+        kept_per_day: many.then_some(MAX_PER_DAY),
         partial,
     })
 }
@@ -670,6 +687,7 @@ impl Traffic {
             armed: Vec::new(),
             latest: None,
             read_from: self.read_from.clone(),
+            kept_per_day: self.kept_per_day,
             daily: self.daily.clone(),
         }
     }

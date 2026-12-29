@@ -141,6 +141,7 @@ pub fn releases(
                 h1 { "Releases" }
                 p.muted { "Last " (r.days) " days, times in " (r.timezone) ". The newest release is compared with the 7 days before it in its environment: production, unless one is picked. What a release did is a finding, written by you or your agent." }
                 @if let Some(day) = &r.read_from { p.muted.small { "The days before " (day) " were not read: there are more releases and days than one read returns. States and shares rest on the days since." } }
+                @if let Some(n) = r.kept_per_day { p.muted.small { "There are more releases and days than one read returns: states and shares rest on " (n) " releases a day at most, those with the most people first, with a part kept for every environment." } }
             } }
             @if r.releases.is_empty() {
                 (empty_state("release", "No release seen yet: pass one to the SDK or let the browser SDK name builds, and deploys from the hook below show up too.", None))
@@ -330,6 +331,7 @@ mod tests {
             armed: Vec::new(),
             latest: None,
             read_from: Some("2026-11-02".into()),
+            kept_per_day: Some(100),
             daily: Default::default(),
         };
         let hook = HookView {
@@ -339,6 +341,7 @@ mod tests {
         };
         let html = releases(&p, &r, None, &hook).into_string();
         assert!(html.contains("The days before 2026-11-02 were not read"));
+        assert!(html.contains("rest on 100 releases a day at most"));
         assert!(
             html.contains("/p/demo?env=production&amp;release=v2%20%3Cb%3E"),
             "{html}"
@@ -402,6 +405,7 @@ mod tests {
             armed: Vec::new(),
             latest: None,
             read_from: Some("2026-11-02".into()),
+            kept_per_day: None,
             daily: Default::default(),
         };
         let hook = HookView {
@@ -493,6 +497,7 @@ mod tests {
                 notes: Default::default(),
                 armed: Vec::new(),
                 read_from: None,
+                kept_per_day: None,
                 daily: Default::default(),
                 latest: Some(LatestCompared {
                     release: "v2".into(),

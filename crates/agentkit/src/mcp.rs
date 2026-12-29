@@ -214,7 +214,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "releases",
                 effect: Effect::ReadOnly,
-                description: "The app's releases per environment over 90 days: state (rolling out, live, superseded, rolled back), share of the latest day's visitors, first and last seen, users, all visitors, events, deploys and release notes. The newest release of production (or of env when given) comes compared with the days before it, and each release with the finding recorded on it. `release_report` gives one release's whole comparison. `read_from`, when present: the first day whose visitors were read; the older days did not fit in one read.",
+                description: "The app's releases per environment over 90 days: state (rolling out, live, superseded, rolled back), share of the latest day's visitors, first and last seen, users, all visitors, events, deploys and release notes. The newest release of production (or of env when given) comes compared with the days before it, and each release with the finding recorded on it. `release_report` gives one release's whole comparison. `read_from`, when present: the first day whose visitors were read; the older days did not fit in one read. `kept_per_day`, when present: there are more releases and days than one read returns, and states and shares rest on that many releases a day at most, those with the most people first, with a part for every environment.",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"description":"One environment's releases (default: every environment)","type":"string"}}))}),
             },
             ToolSpec {
