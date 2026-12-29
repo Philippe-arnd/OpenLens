@@ -6,6 +6,7 @@ use openlens_engine::rhythm::{Cadence, MIN_PEOPLE, Rhythm, read};
 use openlens_event::Event;
 use openlens_featuremap::{DEFAULT_CHURN_DAYS, parse};
 use openlens_query::{Limits, QueryEngine};
+use openlens_storage::{FlushPolicy, Writer};
 
 use super::churn_rollup::{drop_events, rolled_copy};
 use super::lifecycle::{ev, store};
@@ -112,6 +113,62 @@ async fn the_map_is_compared_and_its_churn_window_wins() {
     assert_eq!(report.differs, Some(true), "{report:?}");
     assert_eq!(r.windows.churn_after_days, 40);
     assert_eq!((r.churn_in_force.days, r.churn_in_force.set), (40, true));
+}
+
+/// The middle and the range are those of all the people in order, when many
+/// share an interval and when none is in the very middle; people without an
+/// interval count as users alone.
+#[tokio::test]
+async fn the_range_is_read_among_all_the_people_in_order() {
+    // People with each interval, in days.
+    let plans: [&[(i64, i64)]; 4] = [
+        &[(1, 5), (2, 9), (7, 16), (9, 1), (20, 9)],
+        &[(3, 4), (8, 4)],
+        &[(4, 11)],
+        &[(2, 3), (5, 3), (6, 1)],
+    ];
+    for plan in plans {
+        let mut evs = regulars("once", 7, 1, 1, "report");
+        let mut all: Vec<f64> = Vec::new();
+        for &(every, people) in plan {
+            evs.extend(regulars(&format!("e{every}"), people, every, 4, "report"));
+            all.extend((0..people).map(|_| every as f64));
+        }
+        let n = all.len();
+        let r = rhythm(&evs).await;
+        let lo = ((n as f64 / 2.0 - 0.98 * (n as f64).sqrt()).floor() as usize).max(1);
+        let middle = f64::midpoint(all[(n + 1) / 2 - 1], all[n / 2]);
+        let of = &r
+            .features
+            .iter()
+            .find(|f| f.key == "report")
+            .unwrap()
+            .interval;
+        for i in [&r.app, of] {
+            assert_eq!(i.used_by, n as i64 + 7, "{plan:?} {i:?}");
+            assert_eq!(i.sample, n as i64, "{plan:?} {i:?}");
+            assert_eq!(i.median_days, Some(middle), "{plan:?} {i:?}");
+            assert_eq!(i.low, Some(all[lo - 1]), "{plan:?} {i:?}");
+            assert_eq!(i.high, Some(all[n - lo]), "{plan:?} {i:?}");
+        }
+    }
+}
+
+/// The page and the shape of use beside it read the 90 days once; an
+/// erasure makes them read again, and only the server keeps the answer.
+#[tokio::test]
+async fn a_rhythm_is_shared_for_a_moment_on_the_server_alone() {
+    let (dir, q) = store(&regulars("w", 8, 7, 8, "report"));
+    let server = q.clone().keeping_long();
+    let f = Filters::default();
+    let people = async |q: &QueryEngine| read(q, "p", None, &f, true).await.unwrap().app.used_by;
+    assert_eq!((people(&server).await, people(&q).await), (8, 8));
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    w.append(&regulars("new", 1, 7, 8, "report")).unwrap();
+    w.flush().unwrap();
+    assert_eq!((people(&server).await, people(&q).await), (8, 9));
+    q.kept().forget("p");
+    assert_eq!(people(&server).await, 9);
 }
 
 /// The same numbers from the daily rollups, with the events gone.
