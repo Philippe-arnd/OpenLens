@@ -105,3 +105,33 @@ async fn the_share_of_a_release_is_the_same_in_every_zone() {
         assert!((v2.share - 0.6).abs() < 1e-9, "{zone}: {v2:?}");
     }
 }
+
+/// What someone used on another day is not known for an anonymous user: the
+/// finding on a feature that requires another one says that it is of one day.
+#[tokio::test]
+async fn a_required_feature_not_used_the_same_day_is_said_so() {
+    let evs = four_a_day(|_| Kind {
+        came: 4,
+        used: 4,
+        done: 0,
+    });
+    let in_the_mode = host(&evs).await;
+    let (_dir, without) = super::lifecycle::store(&evs);
+    let mut m = map();
+    m.features[0].requires = vec!["export".into()];
+    for (q, said) in [
+        (&in_the_mode.query, "on an average day, 4 of the 4 users"),
+        (&without, "40 of 40 users"),
+    ] {
+        let h = openlens_engine::map_health(q, "p", &m, &Filters::default())
+            .await
+            .unwrap();
+        let f = h.findings.iter().find(|f| f.kind == "requires").unwrap();
+        assert!(f.evidence.starts_with(said), "{f:?}");
+        assert_eq!(
+            f.evidence.ends_with("in the same 30 days"),
+            said.starts_with("40"),
+            "{f:?}"
+        );
+    }
+}
