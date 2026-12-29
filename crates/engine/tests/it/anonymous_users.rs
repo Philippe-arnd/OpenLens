@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use chrono::{Duration, Utc};
+use openlens_engine::commands::Host;
 use openlens_engine::{Filters, board, population};
 use openlens_event::Event;
 use openlens_query::{IdentityRows, IdentitySource, Limits, QueryEngine};
