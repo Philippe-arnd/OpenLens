@@ -334,13 +334,14 @@ pub(crate) async fn plan(
     headers: HeaderMap,
     Form(f): Form<PlanForm>,
 ) -> Response {
-    let p = crate::backups::Plan {
+    let mut p = crate::backups::Plan {
         schedule: f.schedule,
         hour: f.hour,
         weekday: f.weekday.unwrap_or(1),
         keep: f.keep,
         dir: f.dir.trim().to_owned(),
         to_s3: f.to_s3.as_deref() == Some("on"),
+        since: None,
     };
     if let Err(e) = p.validate() {
         // The plan's dialog comes back open with what was typed (v3 B6).
@@ -357,6 +358,7 @@ pub(crate) async fn plan(
         v.failed = Some(openlens_ui::StorageForm::Backups);
         return html_page(StatusCode::BAD_REQUEST, openlens_ui::storage(&v));
     }
+    p.start_from(&crate::backups::Plan::load(&state.meta), chrono::Utc::now());
     match serde_json::to_string(&p) {
         Ok(j) => {
             if let Err(e) = state.meta.set_setting("backup:plan", &j) {
@@ -390,29 +392,37 @@ pub(crate) async fn run_now(
 pub(crate) async fn latest(_: crate::access::Admin, State(state): State<AppState>) -> Response {
     let st = state.clone();
     let made = tokio::task::spawn_blocking(move || {
-        let dir = crate::backups::latest(&st).ok_or("no local backup yet")?;
+        let Some(dir) = crate::backups::latest(&st) else {
+            return Ok(None);
+        };
         let name = dir
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let out =
-            std::env::temp_dir().join(format!("openlens-{name}-{}.tar.gz", std::process::id()));
-        crate::backups::archive(&dir, &out)?;
-        Ok::<_, String>((out, name))
+        Ok::<_, String>(Some((crate::backups::packed(&dir)?, name)))
     })
-    .await;
-    let Ok(Ok((out, name))) = made else {
-        return html_page(
-            StatusCode::NOT_FOUND,
-            openlens_ui::message("No backup", "There is no local backup to download yet."),
-        );
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    let (file, name) = match made {
+        Ok(Some(made)) => made,
+        Ok(None) => {
+            return html_page(
+                StatusCode::NOT_FOUND,
+                openlens_ui::message("No backup", "There is no local backup to download yet."),
+            );
+        }
+        Err(e) => {
+            return html_page(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                openlens_ui::message(
+                    "No download",
+                    &format!("The latest backup could not be packed: {e}"),
+                ),
+            );
+        }
     };
-    let file = match tokio::fs::File::open(&out).await {
-        Ok(f) => f,
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    };
-    // Unlinked now; the open handle keeps streaming it.
-    let _ = std::fs::remove_file(&out);
+    let file = tokio::fs::File::from_std(file);
     let body = axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(file));
     let mut r = body.into_response();
     let h = r.headers_mut();

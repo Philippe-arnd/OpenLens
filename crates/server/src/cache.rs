@@ -170,6 +170,9 @@ pub struct Caches {
     pub(crate) network: crate::network::Network,
     /// When "disk almost full" was last logged.
     pub(crate) disk_logged: Mutex<Option<Instant>>,
+    /// The last try of the scheduled backup, also kept in the store: this
+    /// one holds when the store takes no write (a full disk).
+    pub(crate) backup_tried: Mutex<Option<chrono::DateTime<chrono::Utc>>>,
     /// Cookieless mode: visitor → (session id, last seen, Unix s).
     pub(crate) cookieless: Bounded<String, (String, i64)>,
     /// The keys of agents that sign their requests (#1094), per host of
@@ -260,6 +263,7 @@ impl Default for Caches {
             alert_passes: crate::alerts::Passes::default(),
             network: crate::network::Network::default(),
             disk_logged: Mutex::default(),
+            backup_tried: Mutex::default(),
             cookieless: Bounded::new(100_000, 30 * MIN),
             agent_keys: Bounded::new(256, 6 * 60 * MIN),
             agent_misses: Bounded::new(256, 5 * MIN),
