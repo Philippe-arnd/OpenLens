@@ -47,15 +47,17 @@ const FAILED_ON_A_ROW: &str = "the query failed on some of the rows: a conversio
 /// stopped at. What is about the plan, the memory or a file names no value,
 /// and says whether a second attempt can work ([`crate::retry`]).
 pub(crate) fn without_values(e: QueryError) -> QueryError {
-    const NAMES_NO_VALUE: [&str; 5] = [
+    const NAMES_NO_VALUE: [&str; 4] = [
         "Error during planning: ",
         "This feature is not implemented: ",
-        "Resources exhausted: ",
         "Parquet error: ",
         "Object Store error: ",
     ];
     match e {
-        QueryError::Rejected(m) if !NAMES_NO_VALUE.iter().any(|a| m.starts_with(a)) => {
+        QueryError::Rejected(m)
+            if !m.contains("Resources exhausted")
+                && !NAMES_NO_VALUE.iter().any(|a| m.starts_with(a)) =>
+        {
             QueryError::Rejected(FAILED_ON_A_ROW.into())
         }
         e => e,
