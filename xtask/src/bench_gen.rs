@@ -236,13 +236,13 @@ fn roll_up(
     let started = Instant::now();
     let mut written = 0;
     for (i, day) in days.iter().enumerate() {
-        let generation = rollup::generation();
+        let before = rollup::erasures(root, project);
         let label = day.format("%Y-%m-%d").to_string();
         let lacking = rollup::lacking(root, project, *day);
         let batches = rt
             .block_on(query.rollup_day(project, &label, Some(&lacking), &features))
             .map_err(|e| format!("rollup of {label}: {e}"))?;
-        if rollup::write(root, project, *day, generation, &batches).map_err(|e| e.to_string())? {
+        if rollup::write(root, project, *day, before, &batches).map_err(|e| e.to_string())? {
             written += 1;
         }
         if (i + 1) % 10 == 0 || i + 1 == days.len() {

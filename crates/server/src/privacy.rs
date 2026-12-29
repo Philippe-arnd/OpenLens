@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 use std::hash::Hash;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use axum::Json;
 use axum::extract::{Form, Path, Query, State};
@@ -455,11 +455,8 @@ pub(crate) async fn api_forget(
 
 /// Bring the cold days of `project` back to the disk for an export, which
 /// covers everything kept about the person (#326). They return to S3 at the
-/// next pass, which waits for the guard returned. Blocking.
-fn bring_back(
-    state: &AppState,
-    project: &str,
-) -> Result<Option<MutexGuard<'static, ()>>, &'static str> {
+/// next pass, which waits for the turn returned. Blocking.
+fn bring_back(state: &AppState, project: &str) -> Result<Option<crate::cold::Turn>, &'static str> {
     let root = &state.data_dir;
     let Some((cfg, _)) = crate::s3::configured(&state.meta, root) else {
         if crate::cold::cold_days(root)
@@ -472,20 +469,11 @@ fn bring_back(
         }
         return Ok(None);
     };
-    let restore = || -> Result<MutexGuard<'static, ()>, String> {
-        // Room for the cold days twice over, or nothing is fetched
-        // (review of v0.3.0): an export must not fill the disk.
-        let need = crate::cold::project_bytes(&cfg, root, project)?;
-        if let Some((free, _)) = (state.disk_space)(root)
-            && free < need.saturating_mul(2)
-        {
-            return Err(format!("{need} bytes on S3 do not fit on this disk"));
-        }
-        let guard = MAINTENANCE
-            .lock()
-            .map_err(|_| "maintenance lock poisoned".to_owned())?;
-        crate::cold::restore_project(&cfg, root, &state.meta, project)?;
-        Ok(guard)
+    let restore = || -> Result<crate::cold::Turn, String> {
+        let (_, need) = crate::cold::cold_size(&cfg, root, &state.meta, Some(project))?;
+        crate::s3_asked::room(state, need)?;
+        let (_, turn) = crate::cold::restore_project(&cfg, root, &state.meta, project)?;
+        Ok(turn)
     };
     let back = restore();
     // Cold days are back on the disk until the next pass (#516).
@@ -579,7 +567,7 @@ pub(crate) async fn export(
     let read = tokio::task::spawn_blocking(move || {
         // Held until the events are read: the hourly pass would move the
         // days away again.
-        let _guard =
+        let _turn =
             bring_back(&st, &p).map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e.to_owned()))?;
         let (ids, events) = runtime.block_on(events_of(&st, &p, &w))?;
         let rest = kept(&st, &p, &w, &ids).map_err(|what| {

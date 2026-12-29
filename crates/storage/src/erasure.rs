@@ -41,7 +41,7 @@ pub fn erase(root: &Path, project: &str, people: &People) -> Result<usize> {
     // Also when it stopped half-way: a table computed before, with what is
     // gone now, must not be written.
     if !matches!(done, Ok((0, 0))) {
-        rollup::bump();
+        rollup::erased(root, project);
     }
     done.map(|(events, _)| events)
 }
@@ -97,7 +97,7 @@ pub fn erase_day(
         without_people(b, people)
     });
     if !matches!(removed, Ok(0)) {
-        rollup::bump();
+        rollup::erased(root, project);
     }
     removed
 }
@@ -190,7 +190,7 @@ pub fn clean_urls(root: &Path, project: &str) -> Result<usize> {
     count(rollup::clean_paths(root, project));
     if changed > 0 || failed.is_some() {
         // A table computed with the addresses of before must not be written.
-        rollup::bump();
+        rollup::erased(root, project);
     }
     failed.map_or(Ok(changed), Err)
 }

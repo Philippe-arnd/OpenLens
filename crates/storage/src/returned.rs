@@ -11,6 +11,7 @@ use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::arrow::{ArrowWriter, ProjectionMask};
 
 use crate::recent::uuid_key;
+use crate::replaced::settle;
 use crate::{Result, event_schema, project_dir, sync_dir, typed, writer_props};
 
 /// Move `files` into the day `day` of `project`, without the events the day
@@ -24,13 +25,8 @@ pub fn take_back(root: &Path, project: &str, day: NaiveDate, files: &[PathBuf]) 
     let pdir = project_dir(root, project)?;
     let dir = pdir.join(format!("date={}", day.format("%Y-%m-%d")));
     let mut seen = HashSet::new();
-    if dir.is_dir() {
-        for entry in fs::read_dir(&dir)? {
-            let file = entry?.path();
-            if file.extension().is_some_and(|x| x == "parquet") {
-                read_uuids(&file, &mut seen)?;
-            }
-        }
+    for file in settle(&dir)? {
+        read_uuids(&file, &mut seen)?;
     }
     let mut newest_first = files.to_vec();
     newest_first.sort_by(|a, b| b.file_name().cmp(&a.file_name()));

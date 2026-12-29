@@ -266,7 +266,16 @@ async fn closed_days_read_from_their_sessions_count_as_their_events() {
             )
             .await
             .unwrap();
-        assert!(rollup::write(dir.path(), "p", *d, rollup::generation(), &tables).unwrap());
+        assert!(
+            rollup::write(
+                dir.path(),
+                "p",
+                *d,
+                rollup::erasures(dir.path(), "p"),
+                &tables
+            )
+            .unwrap()
+        );
     }
     let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
     w.append(&today()).unwrap();

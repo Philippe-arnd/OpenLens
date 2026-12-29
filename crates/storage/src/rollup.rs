@@ -27,12 +27,17 @@ use crate::{
     EVENT_RETENTION_DAYS, People, Result, project_dir, sync_dir, valid_project, write_parquet_as,
 };
 
+mod erasures;
 mod late;
 mod made_with;
 mod paths;
+mod turns;
+pub use erasures::{Erasures, erased, erasures};
 pub use late::forget_for_import;
 pub use made_with::{mark, outdated};
 pub(crate) use paths::clean_paths;
+pub(crate) use turns::changing;
+pub use turns::{changes, replacing, unchanged};
 
 /// The rollup tree's version (see the module docs before changing it).
 pub const ROLLUP_VERSION: u32 = 1;
@@ -45,12 +50,12 @@ pub const BUCKET_MINUTES: i64 = 15;
 /// the SDKs land before it is rolled up.
 pub const GRACE_DAYS: i64 = 1;
 
-/// Changes each time stored events are erased, so a rollup computed
-/// before an erasure is not written after it, and each time a table is
-/// replaced without someone's rows ([`replace`]).
+/// Changes each time stored events are erased, in any project, and each time
+/// a table is replaced without someone's rows ([`replace`]).
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// The current erasure generation (see [`write`]).
+/// Whether anything was erased since: it is another number then. What keeps
+/// a table computed before an erasure out is [`Erasures`].
 pub fn generation() -> u64 {
     GENERATION.load(Ordering::SeqCst)
 }
@@ -423,19 +428,19 @@ pub fn missing(root: &Path, project: &str, now: DateTime<Utc>) -> Result<Vec<Nai
     Ok(days)
 }
 
-/// Write one day's rollup tables, unless events were erased since
-/// `generation` was read (the caller computed the batches before that,
-/// and the day will be rolled up again on the next pass). Each table is
+/// Write one day's rollup tables, unless events of the project were erased
+/// since `before` was read ([`erasures`]; the caller computed the batches
+/// after that, and the next pass rolls the day up again). Each table is
 /// replaced atomically. Returns whether the files were written. The caller
 /// holds the maintenance lock.
 pub fn write(
     root: &Path,
     project: &str,
     day: NaiveDate,
-    generation: u64,
+    before: Erasures,
     batches: &[(&str, RecordBatch)],
 ) -> Result<bool> {
-    if generation != self::generation() {
+    if before != erasures(root, project) {
         return Ok(false);
     }
     let dir = day_dir(root, project, day)?;
@@ -463,7 +468,7 @@ pub fn drop_project(root: &Path, project: &str) -> Result<()> {
 pub(crate) fn forget_day(root: &Path, project: &str, day: NaiveDate) -> Result<()> {
     let dir = day_dir(root, project, day)?;
     if dir.is_dir() {
-        fs::remove_dir_all(&dir)?;
+        changing(|| fs::remove_dir_all(&dir))?;
         if let Some(parent) = dir.parent() {
             sync_dir(parent)?;
         }
@@ -502,7 +507,7 @@ pub(crate) fn erase(root: &Path, project: &str, people: &People) -> Result<usize
         changed += 1;
         let name = day.file_name().unwrap_or_default();
         if events.join(name).is_dir() {
-            fs::remove_dir_all(&day)?;
+            changing(|| fs::remove_dir_all(&day))?;
             sync_dir(&dir)?;
         } else {
             for (name, batch) in trimmed {
@@ -568,13 +573,10 @@ fn without_starts(day: &Path) -> Result<bool> {
 
 /// Write the table `name` of a day's directory over the one that queries may
 /// be reading. One of them then reads the new file with the size of the old
-/// one, and fails. The generation moves before and after, so that a query
-/// that started with the old table knows why, and runs again.
+/// one, and fails: it runs again ([`changing`]).
 fn replace(day: &Path, name: &str, batch: &RecordBatch) -> Result<()> {
     bump();
-    let done = write_parquet_as(day, name, batch);
-    bump();
-    done.map(|_| ())
+    changing(|| write_parquet_as(day, name, batch)).map(|_| ())
 }
 
 /// The columns that hold someone's id: whom a row counts for and, in
@@ -656,11 +658,16 @@ mod tests {
             missing(dir.path(), "p", now).unwrap(),
             [day("2026-03-08"), day("2026-03-01")]
         );
-        let g = generation();
+        let g = erasures(dir.path(), "p");
         assert!(write(dir.path(), "p", day("2026-03-01"), g, &all(None)).unwrap());
         assert_eq!(missing(dir.path(), "p", now).unwrap(), [day("2026-03-08")]);
+        // An erasure in another project, or in another server of the same
+        // process, says nothing of this one.
+        erased(dir.path(), "q");
+        erased(&dir.path().join("other"), "p");
+        assert_eq!(erasures(dir.path(), "p"), g);
         // An erasure in between: the stale rollup is not written.
-        bump();
+        erased(dir.path(), "p");
         assert!(!write(dir.path(), "p", day("2026-03-08"), g, &all(None)).unwrap());
         assert!(!has(dir.path(), "p", day("2026-03-08")).unwrap());
     }
@@ -689,7 +696,7 @@ mod tests {
         let root = dir.path();
         let now: DateTime<Utc> = "2026-03-20T12:00:00Z".parse().unwrap();
         let old = now.date_naive() - chrono::Duration::days(EVENT_RETENTION_DAYS + 10);
-        assert!(write(root, "p", old, generation(), &all(None)).unwrap());
+        assert!(write(root, "p", old, erasures(root, "p"), &all(None)).unwrap());
         assert_eq!(forget_starts(root, "p", now.date_naive()).unwrap(), 1);
         assert_eq!(lacking(root, "p", old), ["session_day"]);
         fs::create_dir_all(root.join(format!("events/project=p/date={old}"))).unwrap();
@@ -725,7 +732,7 @@ mod tests {
         fs::create_dir_all(root.join("events/project=p/date=2026-01-02")).unwrap();
         for d in ["2026-01-01", "2026-01-02"] {
             let tables = all(Some(batch(&["bob", "ann"])));
-            assert!(write(root, "p", day(d), generation(), &tables).unwrap());
+            assert!(write(root, "p", day(d), erasures(root, "p"), &tables).unwrap());
         }
         let ids = People::from([("bob".to_owned(), i64::MAX)]);
         let before = generation();
@@ -797,10 +804,10 @@ mod tests {
         w.append(&[view("bob", whole)]).unwrap();
         w.flush().unwrap();
         // Every table of that day, and no row under bob's id.
-        assert!(write(root, "p", whole, generation(), &all(None)).unwrap());
+        assert!(write(root, "p", whole, erasures(root, "p"), &all(None)).unwrap());
         let counts = [("metric_q", RecordBatch::new_empty(metric_schema()))];
         for d in [bobs, anns] {
-            assert!(write(root, "p", d, generation(), &counts).unwrap());
+            assert!(write(root, "p", d, erasures(root, "p"), &counts).unwrap());
         }
         let ids = People::from([("bob".to_owned(), i64::MAX)]);
         assert_eq!(crate::erase(root, "p", &ids).unwrap(), 2);
@@ -833,7 +840,7 @@ mod tests {
         let sessions = RecordBatch::try_new(schema.clone(), columns.collect()).unwrap();
         let old = day("2026-01-01");
         let tables = [("session_day", sessions)];
-        assert!(write(root, "p", old, generation(), &tables).unwrap());
+        assert!(write(root, "p", old, erasures(root, "p"), &tables).unwrap());
         let ids = People::from(["zoe", "anon"].map(|id| (id.to_owned(), i64::MAX)));
         assert_eq!(erase(root, "p", &ids).unwrap(), 1);
         let file = day_dir(root, "p", old).unwrap().join("session_day.parquet");
@@ -889,7 +896,7 @@ mod tests {
                     t.1 = narrow_day.clone();
                 }
             }
-            assert!(write(root, "p", day(d), generation(), &tables).unwrap());
+            assert!(write(root, "p", day(d), erasures(root, "p"), &tables).unwrap());
         }
         // Every table is there, but the stored day lacks the new columns.
         assert!(has(root, "p", day("2026-01-02")).unwrap());
@@ -911,7 +918,7 @@ mod tests {
         assert_eq!(rows, 1);
         // Rolled with the new columns, the day lacks nothing.
         let tables = all(None);
-        assert!(write(root, "p", day("2026-01-02"), generation(), &tables).unwrap());
+        assert!(write(root, "p", day("2026-01-02"), erasures(root, "p"), &tables).unwrap());
         assert!(lacking(root, "p", day("2026-01-02")).is_empty());
         assert!(missing(root, "p", now).unwrap().is_empty());
     }

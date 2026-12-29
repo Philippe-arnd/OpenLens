@@ -62,6 +62,7 @@ pub mod runtime;
 pub mod searches;
 pub mod setup;
 pub mod status_page;
+pub mod storage;
 pub mod subscriptions;
 pub mod tickets;
 pub mod tokens;
@@ -269,6 +270,10 @@ pub const REGISTRY: &[Spec] = &[
     spec::<jobs::SetAvailability>(),
     // Capacity follows the host (#606).
     spec::<capacity::Get>(),
+    // The S3 destination (#1227).
+    spec::<storage::Get>(),
+    spec::<storage::DeleteLeftovers>(),
+    spec::<storage::BringBack>(),
     // The portfolio across projects (#717).
     spec::<portfolio::Get>(),
     // What users say (#718).
@@ -389,6 +394,9 @@ pub enum Error {
     #[error("{0}")]
     Storage(String),
 }
+
+/// Why the commands on the S3 destination do nothing without one.
+pub const NO_S3: &str = "no S3 destination is set";
 
 /// What a command needs from the process it runs in: the stores, and the
 /// cached board and timeline the server keeps.
@@ -511,6 +519,27 @@ pub trait Host: Sync {
     ) -> impl Future<Output = Result<(), String>> + Send {
         let _ = events;
         async { Err("this host stores no events".to_owned()) }
+    }
+    /// What the S3 destination holds, read from it now (#1227). A host
+    /// without one says so.
+    fn s3_holdings(&self) -> impl Future<Output = Result<storage::Holdings, Error>> + Send {
+        async { Err(Error::Invalid(NO_S3.to_owned())) }
+    }
+    /// Start deleting what S3 holds under this project id that no project
+    /// here reads (#1227): what it is.
+    fn delete_s3_leftovers(
+        &self,
+        project: &str,
+    ) -> impl Future<Output = Result<storage::Leftover, Error>> + Send {
+        let _ = project;
+        async { Err(Error::Invalid(NO_S3.to_owned())) }
+    }
+    /// Start bringing the days that are on S3 only back to the disk
+    /// (#1227): how many.
+    fn bring_cold_days_back(
+        &self,
+    ) -> impl Future<Output = Result<storage::ColdDays, Error>> + Send {
+        async { Err(Error::Invalid(NO_S3.to_owned())) }
     }
     /// Who receives the weekly digest by email (#1113): the handbook says
     /// which owners do. Nobody by default.

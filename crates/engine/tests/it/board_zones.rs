@@ -238,7 +238,7 @@ async fn the_board_counts_as_the_events_do(zone: Tz, middle: NaiveDate) {
             )
             .await
             .unwrap();
-        assert!(rollup::write(root, "p", d, rollup::generation(), &tables).unwrap());
+        assert!(rollup::write(root, "p", d, rollup::erasures(root, "p"), &tables).unwrap());
     }
     // The days left are those where a span starts or ends, in a zone ahead
     // of UTC or behind it: cut by time, they are read from the events.
