@@ -37,7 +37,7 @@ Framework recipes (Next.js, Nuxt, SvelteKit, Astro, Remix), strict CSP and ad-bl
 
 - **Page views**, including SPA route changes (History API and `#/` hash routes) and back/forward-cache restores. Prerendered pages count only once they are shown.
 - **Clicks** on interactive elements, including inside web components (open shadow roots). `$feature` comes from the nearest `data-feature` attribute, inside or around the component, and 3 quick clicks set a `$rage` flag.
-- **Form submits**, also inside web components. Input values are never captured.
+- **Form submits**, also inside web components, with the form's name and never its text. Input values are never captured, nor is the text of an element that holds a text area, a list or an editable part.
 - **Sessions:** a new one after 30 minutes of inactivity or a UTC day change. Tabs of the same app share the visitor and the session.
 - **Errors** (`$error`): uncaught errors and unhandled rejections, one per session and fingerprint (message and first stack frame). The same error again in the session is only counted: the count goes out with the next batch, or on page hide, as one more `$error` with `$repeat: true` and `$repeats` (#703).
 - **Web Vitals** (`$vital`): LCP, INP, CLS, FCP and TTFB, each rated good, needs-improvement or poor. Each also says where it comes from, without any text: the element (a short CSS selector, `$el`), LCP's element type, resource path and four parts (`$el_type`, `$res`, `$ttfb`, `$load_delay`, `$load_time`, `$render_delay`), INP's interaction type and three parts (`$input`, `$input_delay`, `$processing`, `$presentation`), and the device class (`$device`). Elements under `data-openlens-ignore` are not named; under `data-openlens-mask`, only their tag names are sent.
@@ -76,6 +76,7 @@ Flags are fetched at init, after an `identify` that sends `$identify` and after 
 
 - Do Not Track and Global Privacy Control are respected: nothing is sent, even after `setConsent(true)`.
 - Page URLs are sent without their query string and fragment, except `utm_*`, `ref` and `gclid`.
+- A click on a link says where it leads (`$href`) without query string and fragment, and only for a page: the target of a `mailto:` or `tel:` link is not sent. The first page view says which site the visitor comes from, never the page.
 - `consent: "pending"` holds events in the page until `setConsent(true)` is called: nothing is written to the browser, and the server is asked for nothing, not even the flags.
 - `setConsent(false)` removes what the SDK kept in the browser: the ids, the traits, the flags, the surveys answered and the unsent requests. If the visitor accepts later, it is as a new visitor.
 - A link from one of the project's hosts to another (landing page to app, both in the host rules) carries the anonymous id as `_ol=<id>`, added at the click only, for an anonymous visitor with consent; the other host adopts it when it has no history of that visitor and removes it from the address bar. No cookie; never in cookieless mode.

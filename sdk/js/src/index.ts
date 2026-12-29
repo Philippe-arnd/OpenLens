@@ -8,7 +8,7 @@
  */
 
 import { buildFingerprint, detectEnvironment, detectRelease, fnv, pageAssets } from "./env";
-import { type At, authorLabel, failFacts, netFacts, personal, selector, unnamed } from "./attribution";
+import { type At, authorLabel, failFacts, netFacts, personal, resourcePath, selector, unnamed } from "./attribution";
 import { trackVitals } from "./vitals";
 import type { Bridge } from "./replay";
 import { Rage } from "./rage";
@@ -640,7 +640,7 @@ function pageview(): void {
   track(
     "$pageview",
     first
-      ? { ...(document.referrer ? { $referrer: document.referrer } : {}), ...utm(), $lang: navigator.language, $sw: screen.width }
+      ? { $referrer: document.referrer.split("/", 3).join("/") || undefined, ...utm(), $lang: navigator.language, $sw: screen.width }
       : {},
   );
 }
@@ -676,32 +676,40 @@ function describe(el: Element, path?: EventTarget[]): Props {
   const f = up.find((x) => x.hasAttribute("data-feature"));
   if (f) p.$feature = f.getAttribute("data-feature");
   if (marked(up, "help")) p.$help = true;
-  if (el.id) p.$id = el.id;
-  const isInput = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+  const id = el.getAttribute("id");
+  if (id) p.$id = id;
+  // What people write or choose may be in there: never read as a label.
+  const typed = el.matches(`input,form,${TYPED}`) || el.querySelector(TYPED);
   // Text under data-openlens-mask is private (e.g. decrypted user content): never sent.
   const masked = marked(up, "mask");
   const text = (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
-  if (!isInput && !masked) {
-    // Under data-feature the text is the app's own label; elsewhere it may
-    // be data shown to the user, kept only when it names nobody.
-    if (text && (f || !personal(text))) p.$text = text;
-  }
+  // Under data-feature the text is the app's own label; elsewhere it may
+  // be data shown to the user, kept only when it names nobody.
+  if (!typed && !masked && text && (f || !personal(text))) p.$text = text;
   // The authors' own label (aria-label, title) names the element even
   // under a bare data-openlens-mask; mask="all" drops it too (D-158).
   const label = authorLabel(up);
   if (label) p.$label = label;
   // No accessible name: where it is, never what it holds (D-233).
-  if (!isInput && unnamed(el, text + label)) p.$unnamed = selector(el);
-  const href = masked ? null : el.getAttribute("href");
-  if (href) p.$href = href.split("?")[0]?.slice(0, 200);
+  if (!typed && unnamed(el, text + label)) p.$unnamed = selector(el);
+  // Where a link leads in the web: a mail or phone link names a person.
+  const href = (!masked && el.getAttribute("href")) || "";
+  const to = href.split(/[?#]/)[0]!.slice(0, 200);
+  if (to && resourcePath(href, "http://a").includes("/")) p.$href = to;
   return p;
 }
 
 /** Hear `type` before the page does; never stops or delays it. */
 const on = (type: string, f: (e: Event) => void) => addEventListener(type, f, { capture: true, passive: true });
 
+/** What holds text a person typed, or the choices of a list. */
+const TYPED = "textarea,select,[contenteditable]";
+
 const CLICKABLE = "a,button,[role=button],input[type=submit],input[type=button],summary,label,[data-feature],[data-openlens-help]";
 const rage = new Rage<Element>();
+
+/** From the attributes: `form.id` is the field named `id` when there is one. */
+const formName = (form: Element) => form.getAttribute("name") || form.getAttribute("id") || undefined;
 
 function autocapture(): void {
   pageview();
@@ -747,7 +755,7 @@ function autocapture(): void {
   const onSubmit = (e: Event) => {
     const form = e.target instanceof HTMLFormElement ? e.target : null;
     if (!form || marked(lineage(form), "ignore")) return;
-    track("$submit", { ...describe(form), $form: form.getAttribute("name") || form.id || undefined });
+    track("$submit", { ...describe(form), $form: formName(form) });
   };
   document.addEventListener("submit", onSubmit, true);
   // Form fields (#232): one `$field` event when a field is left, with the
@@ -780,7 +788,7 @@ function autocapture(): void {
       const label = f.el.labels?.[0]?.textContent?.trim();
       const name = (f.el.getAttribute("name") || f.el.id || f.el.getAttribute("aria-label") || label || f.el.type || "field").slice(0, 60);
       track("$field", {
-        $form: f.form.getAttribute("name") || f.form.id || undefined,
+        $form: formName(f.form),
         $field: name,
         $ms: Math.min(Date.now() - start.t, 3_600_000),
         $changed: f.el.value !== start.v,
