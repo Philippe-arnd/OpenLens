@@ -15,7 +15,7 @@ use super::{
     slow_cause,
 };
 use crate::maphealth::ROUTE_SQL;
-use crate::population::{people_over, per_day, user_days};
+use crate::population::{people_days, user_days};
 use crate::ttfb::{Sample, TtfbBreakdown};
 use crate::vital_parts::PHASES;
 use crate::{Filters, Result, Span, USER, float, int, text};
@@ -73,6 +73,11 @@ pub(crate) async fn pages(
         .collect())
 }
 
+/// `n` out of `of`; none out of nobody.
+fn part_of(n: i64, of: i64) -> Option<f64> {
+    (of > 0).then(|| n as f64 / of as f64)
+}
+
 /// Its users and those of the app, and who reached `success`, now and
 /// before ([`USER`], #1167); its uses, visitors' included.
 pub(crate) async fn usage(
@@ -93,14 +98,8 @@ pub(crate) async fn usage(
         start: 2 * DAYS * 86_400,
         end: DAYS * 86_400,
     };
-    let now = |and: &str| {
-        let only = format!("timestamp >= {cut}{and}");
-        per_day(&user_days("timestamp", &only), Span::days(DAYS))
-    };
-    let prev = |and: &str| {
-        let only = format!("timestamp < {cut}{and}");
-        per_day(&user_days("timestamp", &only), before)
-    };
+    let now = |and: &str| user_days("timestamp", &format!("timestamp >= {cut}{and}"));
+    let prev = |and: &str| user_days("timestamp", &format!("timestamp < {cut}{and}"));
     let (used, reached) = (format!(" AND feature = {k}"), format!(" AND event = {ok}"));
     let sql = format!(
         "SELECT {active} AS active, {prev_active} AS prev_active, \
@@ -117,13 +116,20 @@ pub(crate) async fn usage(
     );
     let r = q.sql(project, &sql).await?;
     let row = r.rows.first().cloned().unwrap_or_default();
+    // With anonymous users, the numbers shown are the average of the days,
+    // and a share is made from the days themselves (D-322).
+    let daily = q.daily(project).await?;
+    let now = |n: &str| Span::days(DAYS).mean(daily, int(&row, n));
+    let prev = |n: &str| before.mean(daily, int(&row, n));
     Ok(Use {
-        users: int(&row, "users"),
-        prev_users: int(&row, "prev_users"),
-        active: int(&row, "active"),
-        prev_active: int(&row, "prev_active"),
+        users: now("users"),
+        prev_users: prev("prev_users"),
+        active: now("active"),
+        prev_active: prev("prev_active"),
+        share: part_of(int(&row, "users"), int(&row, "active")),
+        prev_share: part_of(int(&row, "prev_users"), int(&row, "prev_active")),
         uses: int(&row, "uses"),
-        success: success.map(|_| (int(&row, "success"), int(&row, "prev_success"))),
+        success: success.map(|_| (now("success"), prev("prev_success"))),
     })
 }
 
@@ -222,21 +228,21 @@ pub(crate) async fn roles(
         "SELECT role, {active} AS active, {users} AS users \
          FROM {src} WHERE {w} AND {USER} AND role IS NOT NULL GROUP BY role \
          ORDER BY users DESC, active DESC, role LIMIT {MAX_ROLES}",
-        active = people_over("timestamp", Span::days(DAYS)),
-        users = per_day(
-            &user_days("timestamp", &format!("feature = {k}")),
-            Span::days(DAYS)
-        ),
+        active = people_days("timestamp"),
+        users = user_days("timestamp", &format!("feature = {k}")),
     );
-    Ok(q.sql(project, &sql)
-        .await?
-        .rows
+    let rows = q.sql(project, &sql).await?.rows;
+    let daily = q.daily(project).await?;
+    let shown = |n: i64| Span::days(DAYS).mean(daily, n);
+    Ok(rows
         .iter()
         .filter_map(|r| {
+            let (users, active) = (int(r, "users"), int(r, "active"));
             Some(RoleUse {
                 role: text(r, "role")?,
-                users: int(r, "users"),
-                active: int(r, "active"),
+                users: shown(users),
+                active: shown(active),
+                share: part_of(users, active),
             })
         })
         .filter(|r| r.users > 0)

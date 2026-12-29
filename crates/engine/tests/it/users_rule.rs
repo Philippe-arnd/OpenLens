@@ -328,7 +328,7 @@ impl Host for Mixed {
 }
 
 /// The health of *search*, as the API and the MCP tool give it.
-async fn search_health(host: &Mixed) -> openlens_engine::feature_health::FeatureHealth {
+pub(super) async fn search_health(host: &Mixed) -> openlens_engine::feature_health::FeatureHealth {
     let input = HealthInput {
         project: "p".into(),
         key: "search".into(),

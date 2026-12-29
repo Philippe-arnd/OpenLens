@@ -660,6 +660,8 @@ mod tests {
                 prev_users: 30,
                 active: 42,
                 prev_active: 42,
+                share: Some(34.0 / 42.0),
+                prev_share: Some(30.0 / 42.0),
                 uses: 300,
                 success: None,
             },
@@ -684,6 +686,7 @@ mod tests {
                 role: "member".into(),
                 users: 30,
                 active: 34,
+                share: Some(30.0 / 34.0),
             }],
             targets: openlens_featuremap::Targets {
                 error_free_sessions: Some(0.99),

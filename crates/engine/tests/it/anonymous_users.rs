@@ -15,7 +15,9 @@ use super::alert_rules::{set, tick, view};
 use super::churn_rollup::rolled_copy;
 use super::lifecycle::store;
 use super::maintenance::TestHost;
-use super::users_rule::{Kind, Mixed, in_an_experiment, map, mixed, people, surfaces};
+use super::users_rule::{
+    Kind, Mixed, in_an_experiment, map, mixed, people, search_health, surfaces,
+};
 
 const VISITOR: &str = "ck_";
 const USER: &str = "cku_";
@@ -204,6 +206,35 @@ async fn several_days_are_the_average_of_the_days() {
         assert_eq!(b.population.as_ref(), Some(&p), "the board says the same");
         assert_eq!(d.population.as_ref(), Some(&p), "and the digest");
     }
+}
+
+/// A share is made from the days, before their average is rounded to whole
+/// people: a feature that one of 4 people used on one day of ten has 1 user
+/// in 40 of a day, not 1 in 4.
+#[tokio::test]
+async fn a_feature_used_once_in_ten_days_keeps_its_small_share() {
+    let mut evs = Vec::new();
+    for day in 0..10_i64 {
+        let four = Kind {
+            came: 4,
+            used: usize::from(day == 0),
+            done: 0,
+        };
+        let mut today = in_browsers(USER, four, day * 1_000);
+        within_a_second(&mut today, day);
+        for e in &mut today {
+            e.uuid = format!("{}-{day}", e.uuid);
+            e.session_id = e.session_id.as_ref().map(|s| format!("{s}-{day}"));
+        }
+        evs.extend(today);
+    }
+    let h = search_health(&host(&evs).await).await;
+    let u = &h.measures.use_;
+    assert_eq!((u.users, u.active), (1, 4), "of an average day");
+    assert_eq!(u.share, Some(0.025));
+    let role = &h.roles[0];
+    assert_eq!((role.users, role.active), (1, 4));
+    assert_eq!(role.share, Some(0.025));
 }
 
 /// An alert rule on active users reads the average too: a rule under 5

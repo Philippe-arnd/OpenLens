@@ -252,7 +252,7 @@ pub(crate) fn people_and_changes(pid: &str, h: &FeatureHealth, ctx: &FeatureCont
                 } @else {
                     table.share-bars aria-label="Share of each role's active users who used it" { tbody {
                         @for r in &h.roles {
-                            @let share = r.users as f64 / r.active.max(1) as f64;
+                            @let share = r.share.unwrap_or(0.0);
                             tr {
                                 th scope="row" { (r.role) }
                                 td.bar { (crate::board::bar_with(share, &pct(share))) }

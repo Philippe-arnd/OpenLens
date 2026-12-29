@@ -50,6 +50,12 @@ pub struct Use {
     pub active: i64,
     /// The days before.
     pub prev_active: i64,
+    /// The share of the app's users who used it, 0 to 1; none without a
+    /// user. With anonymous users, of the users of each day: `users` and
+    /// `active` are averages in whole people, too rounded to divide (D-322).
+    pub share: Option<f64>,
+    /// The days before.
+    pub prev_share: Option<f64>,
     /// Its events, visitors' included: a feature only visitors use has 0
     /// users and some uses.
     pub uses: i64,
@@ -214,6 +220,8 @@ pub struct RoleUse {
     pub users: i64,
     /// People of the role who used the app.
     pub active: i64,
+    /// The share of them who used it, as [`Use::share`].
+    pub share: Option<f64>,
 }
 
 /// What its users said.
@@ -464,11 +472,9 @@ fn adoption(m: &Measures) -> String {
         };
         return format!("{who} used it in the last {DAYS} days{retiring}");
     }
-    let share = if u.active > 0 {
-        format!(" ({})", words(u.users as f64 / u.active as f64))
-    } else {
-        String::new()
-    };
+    let share = u
+        .share
+        .map_or_else(String::new, |s| format!(" ({})", words(s)));
     format!(
         "{} of {} used it in the last {DAYS} days{share}{retiring}",
         u.users,
