@@ -232,7 +232,7 @@ func TestSubscription(t *testing.T) {
 	}
 }
 
-func TestSubscriptionFollowsNoRedirect(t *testing.T) {
+func TestWhatIsSentFollowsNoRedirect(t *testing.T) {
 	// The same host name, where the HTTP client would keep the token.
 	var asked atomic.Int32
 	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
@@ -250,10 +250,15 @@ func TestSubscriptionFollowsNoRedirect(t *testing.T) {
 	if ol.Subscription(context.Background(), SubscriptionChange{Account: "acme", Amount: 1, Currency: "EUR", Status: "active"}) {
 		t.Fatal("a redirect is not an answer")
 	}
+	ol.Capture("u1", "a", nil)
+	ol.Flush()
+	if ol.CheckIn(context.Background(), "nightly-export", CheckInOptions{}) {
+		t.Fatal("a redirect is not an answer to a check-in")
+	}
 	if asked.Load() != 0 {
 		t.Fatal("the redirect was followed")
 	}
-	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "307") {
+	if len(errs) != 3 || !strings.Contains(errs[0].Error(), "307") {
 		t.Fatalf("reported %v", errs)
 	}
 }
@@ -292,6 +297,7 @@ func TestCaptureException(t *testing.T) {
 			}
 		}
 		mu.Unlock()
+		_, _ = w.Write([]byte(`{"accepted":1}`))
 	}))
 	defer srv.Close()
 	ol, _ := New(Config{Host: srv.URL, Key: "pk_t", FlushInterval: time.Minute})
