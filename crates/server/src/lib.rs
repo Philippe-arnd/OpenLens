@@ -518,36 +518,56 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
 }
 
 fn flush(state: &AppState) -> Result<(), String> {
-    {
-        // Only the hand-over runs under the writer lock: captures keep
-        // appending while the segments are written (#293).
-        let _flushing = state.flushing.lock().map_err(|_| "flush lock poisoned")?;
-        let pending = {
-            let mut w = state.writer.lock().map_err(|_| "writer lock poisoned")?;
-            if w.should_flush() {
-                w.take().map_err(|e| e.to_string())?
-            } else {
-                None
-            }
-        };
-        if let Some(mut pending) = pending {
-            let started = std::time::Instant::now();
-            let (written, done) = pending.write();
-            let n = written.count();
-            if n > 0 {
-                state.metrics.flushed(n, started.elapsed().as_millis());
-                tracing::debug!(n, "flushed events to parquet");
-                landed(state, &written);
-            }
-            if let Err(e) = done {
-                if let Ok(mut w) = state.writer.lock() {
-                    w.restore(pending);
-                }
-                return Err(e.to_string());
-            }
+    write_out(state, openlens_storage::Writer::should_flush, |_| true).map(|_| ())
+}
+
+/// Flush everything still buffered (used on shutdown).
+pub fn flush_now(state: &AppState) -> Result<usize, String> {
+    write_out(state, |_| true, |_| true)
+}
+
+/// Flush before the files of `project` change. The events of another one that
+/// cannot be written are no reason to stop (D-293).
+pub(crate) fn flush_for(state: &AppState, project: &str) -> Result<(), String> {
+    write_out(state, |_| true, |left| left.may_hold(project)).map(|_| ())
+}
+
+/// Write the buffered events to Parquet, if it is `due`: how many. An error
+/// when some cannot be, and what is left `matters`.
+fn write_out(
+    state: &AppState,
+    due: impl FnOnce(&openlens_storage::Writer) -> bool,
+    matters: impl FnOnce(&openlens_storage::Pending) -> bool,
+) -> Result<usize, String> {
+    // Only the hand-over runs under the writer lock: captures keep
+    // appending while the segments are written (#293).
+    let _flushing = state.flushing.lock().map_err(|_| "flush lock poisoned")?;
+    let taken = {
+        let mut w = state.writer.lock().map_err(|_| "writer lock poisoned")?;
+        if due(&w) {
+            w.take().map_err(|e| e.to_string())?
+        } else {
+            None
         }
+    };
+    let Some(mut pending) = taken else {
+        return Ok(0);
+    };
+    let started = std::time::Instant::now();
+    let (written, done) = pending.write();
+    let n = written.count();
+    if n > 0 {
+        state.metrics.flushed(n, started.elapsed().as_millis());
+        tracing::debug!(n, "flushed events to parquet");
+        landed(state, &written);
     }
-    Ok(())
+    let Err(err) = done else {
+        return Ok(n);
+    };
+    let stop = matters(&pending);
+    let mut w = state.writer.lock().map_err(|_| "writer lock poisoned")?;
+    w.restore(pending);
+    if stop { Err(err.to_string()) } else { Ok(n) }
 }
 
 /// The events of `written` are in Parquet now, also when others could not be
@@ -618,37 +638,6 @@ async fn roll_up(
         }
     }
     complete
-}
-
-/// Flush everything still buffered (used on shutdown).
-pub fn flush_now(state: &AppState) -> Result<usize, String> {
-    flush_all(state, None)
-}
-
-/// Flush before the files of `project` change. The events of another one that
-/// cannot be written are no reason to stop (D-293).
-pub(crate) fn flush_for(state: &AppState, project: &str) -> Result<(), String> {
-    flush_all(state, Some(project)).map(|_| ())
-}
-
-/// Flush everything still buffered. An error when some of it cannot be
-/// written: anything, or what `project` may have there.
-fn flush_all(state: &AppState, project: Option<&str>) -> Result<usize, String> {
-    let _flushing = state.flushing.lock().map_err(|_| "flush lock poisoned")?;
-    let mut w = state.writer.lock().map_err(|_| "writer lock poisoned")?;
-    let Some(mut pending) = w.take().map_err(|e| e.to_string())? else {
-        return Ok(0);
-    };
-    let (written, done) = pending.write();
-    landed(state, &written);
-    if let Err(e) = done {
-        let concerned = project.is_none_or(|p| pending.may_hold(p));
-        w.restore(pending);
-        if concerned {
-            return Err(e.to_string());
-        }
-    }
-    Ok(written.count())
 }
 
 /// Whether `given` is the admin token (hashes compared in constant time).

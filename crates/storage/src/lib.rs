@@ -208,7 +208,7 @@ impl Writer {
             kept: count,
             kept_logs: Logs {
                 paths: old_files,
-                mixed: false,
+                untidy: false,
             },
             logs: Logs::default(),
         };
@@ -316,7 +316,7 @@ impl Writer {
             // The next flush does it.
             self.kept_logs.add(Logs {
                 paths: vec![old],
-                mixed: true,
+                untidy: true,
             });
         }
         Ok(())
@@ -368,11 +368,11 @@ impl Writer {
         self.kept += events.len();
         events.append(&mut self.buffer);
         self.buffer = events;
-        if !self.buffer.is_empty() {
-            self.oldest.get_or_insert_with(Instant::now);
-        }
         self.kept_logs.add(pending.kept_logs);
         self.kept_logs.add(pending.logs);
+        if !self.buffer.is_empty() || self.kept_logs.untidy {
+            self.oldest.get_or_insert_with(Instant::now);
+        }
     }
 
     /// The first half of a flush, cheap enough to hold the writer's lock
@@ -381,29 +381,31 @@ impl Writer {
     /// process dies in between, the old WAL is still there and is replayed
     /// at the next start.
     pub fn take(&mut self) -> Result<Option<Pending>> {
-        if self.buffer.is_empty() {
+        if self.buffer.is_empty() && !self.kept_logs.untidy {
             return Ok(None);
         }
         if self.durable.is_lost()? {
             self.renew()?;
         }
-        // Every write so far goes to disk with the old WAL, so the tickets
-        // that point to it are covered before syncs move to the new one.
-        self.durable.wait(self.durable.last()?)?;
-        let (wal, path) = wal::start(&self.root.join("wal"), self.wal_seq + 1)?;
-        self.durable.move_to(&wal)?;
-        self.wal_seq += 1;
-        (self.wal, self.wal_len) = (wal, 0);
+        let mut logs = Logs::default();
+        // An empty one goes on: only events that wait are tried again.
+        if self.wal_len > 0 {
+            // Every write so far goes to disk with the old WAL, so the tickets
+            // that point to it are covered before syncs move to the new one.
+            self.durable.wait(self.durable.last()?)?;
+            let (wal, path) = wal::start(&self.root.join("wal"), self.wal_seq + 1)?;
+            self.durable.move_to(&wal)?;
+            self.wal_seq += 1;
+            (self.wal, self.wal_len) = (wal, 0);
+            logs.paths = vec![std::mem::replace(&mut self.wal_path, path)];
+        }
         self.oldest = None;
         Ok(Some(Pending {
             root: self.root.clone(),
             events: std::mem::take(&mut self.buffer),
             kept: std::mem::take(&mut self.kept),
             kept_logs: std::mem::take(&mut self.kept_logs),
-            logs: Logs {
-                paths: vec![std::mem::replace(&mut self.wal_path, path)],
-                mixed: false,
-            },
+            logs,
         }))
     }
 }

@@ -164,7 +164,9 @@ pub(crate) fn rewrite(path: &Path, events: &[Event]) -> Result<()> {
         write_lines(&mut out, events)?;
         out.flush()?;
         out.get_ref().sync_all()?;
-        Ok(fs::rename(&tmp, path)?)
+        fs::rename(&tmp, path)?;
+        // Before another log is deleted because this one has its events.
+        path.parent().map_or(Ok(()), sync_dir)
     };
     write().inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
@@ -248,8 +250,9 @@ mod tests {
     }
 
     /// The logs of `root` now.
-    fn logs(root: &Path) -> usize {
-        fs::read_dir(root.join("wal")).unwrap().count()
+    fn logs(root: &Path) -> std::collections::BTreeSet<PathBuf> {
+        let files = fs::read_dir(root.join("wal")).unwrap();
+        files.map(|f| f.unwrap().path()).collect()
     }
 
     /// A crash can cut the last line inside a character. The server starts,
@@ -315,7 +318,7 @@ mod tests {
         let refused = [view("p")];
         assert!(w.append(&refused).is_err());
         w.append(&refused).unwrap();
-        assert_eq!(logs(dir.path()), 1, "the one before is gone");
+        assert_eq!(logs(dir.path()).len(), 1, "the one before is gone");
         drop(w);
         assert_eq!(open(dir.path()).1, 2);
         assert_eq!(count_rows(dir.path(), "p").unwrap(), 2);
@@ -346,8 +349,62 @@ mod tests {
         assert_eq!(open(dir.path()).1, 2, "both events, once each");
     }
 
+    /// The events that wait for their day are in a log of their own: that of
+    /// the others can be replaced without them.
+    #[test]
+    fn a_log_replaced_while_events_wait_loses_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut w, _) = open(dir.path());
+        fs::write(dir.path().join("events/project=m"), "").unwrap();
+        w.append(&[view("m")]).unwrap();
+        assert!(w.flush().is_err());
+        w.append(&[view("a")]).unwrap();
+        w.durable.lose().unwrap();
+        w.append(&[view("a")]).unwrap();
+        drop(w);
+        assert_eq!(open(dir.path()).1, 3);
+        assert_eq!(count_rows(dir.path(), "a").unwrap(), 2);
+    }
+
+    /// A log that cannot be deleted still has events that an erasure is about
+    /// to remove from Parquet: every flush says so until it is gone.
+    #[test]
+    fn a_log_that_cannot_be_deleted_is_an_error_until_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut w, _) = open(dir.path());
+        w.append(&[view("p")]).unwrap();
+        // A directory of the same name.
+        let log = w.wal_path.clone();
+        fs::remove_file(&log).unwrap();
+        fs::create_dir(&log).unwrap();
+        for _ in 0..2 {
+            assert!(w.flush().is_err());
+            assert_eq!(w.buffered(), 0);
+        }
+        fs::remove_dir(&log).unwrap();
+        assert_eq!(w.flush().unwrap(), 0);
+        assert_eq!(logs(dir.path()).len(), 1);
+    }
+
+    /// A project that cannot be written for a long time leaves a log at each
+    /// flush that has new events of it: many are put in one.
+    #[test]
+    fn many_logs_of_events_that_wait_become_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut w, _) = open(dir.path());
+        fs::write(dir.path().join("events/project=m"), "").unwrap();
+        let flushes = crate::pending::MANY + 2;
+        for _ in 0..flushes {
+            w.append(&[view("m")]).unwrap();
+            assert!(w.flush().is_err());
+        }
+        assert!(logs(dir.path()).len() < 5);
+        drop(w);
+        assert_eq!(open(dir.path()).1, flushes);
+    }
+
     /// Events that wait for their day do not make every flush due at once:
-    /// they are tried again with the next one.
+    /// they are tried again with the next one, which touches no log.
     #[test]
     fn events_that_wait_for_their_day_do_not_hurry_the_flushes() {
         let dir = tempfile::tempdir().unwrap();
@@ -361,6 +418,9 @@ mod tests {
         assert!(w.should_flush());
         assert!(w.flush().is_err());
         assert_eq!((w.buffered(), w.should_flush()), (1, false));
+        let before = logs(dir.path());
+        assert!(w.flush().is_err());
+        assert_eq!(logs(dir.path()), before);
         w.append(&[view("a")]).unwrap();
         assert!(w.should_flush());
     }

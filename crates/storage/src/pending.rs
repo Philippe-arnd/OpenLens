@@ -7,6 +7,9 @@ use openlens_event::{Event, names::SERVER_ID};
 
 use crate::{Result, partition_of, sync_dir, wal, write_segments};
 
+/// More logs than this of events that wait are put in one.
+pub(crate) const MANY: usize = 100;
+
 /// Events taken by [`Writer::take`], not yet in Parquet.
 ///
 /// [`Writer::take`]: crate::Writer::take
@@ -18,7 +21,7 @@ pub struct Pending {
     pub(crate) kept: usize,
     /// The logs of these.
     pub(crate) kept_logs: Logs,
-    /// The log of the new ones.
+    /// The log of the new ones, if there are any.
     pub(crate) logs: Logs,
 }
 
@@ -26,16 +29,16 @@ pub struct Pending {
 #[derive(Default)]
 pub(crate) struct Logs {
     pub(crate) paths: Vec<PathBuf>,
-    /// Whether they also hold events that are in Parquet: a crash would have
-    /// these stored a second time.
-    pub(crate) mixed: bool,
+    /// To put in order: they also hold events that are in Parquet, which a
+    /// crash would have stored a second time, or they are many.
+    pub(crate) untidy: bool,
 }
 
 impl Logs {
     /// Hold `left` from now on, and nothing else. On an error, the logs still
     /// hold all of `left`, and the next call tries again.
     fn hold(&mut self, left: &[Event]) -> Result<()> {
-        if !left.is_empty() && !self.mixed {
+        if !left.is_empty() && !self.untidy {
             return Ok(());
         }
         let keep = usize::from(!left.is_empty());
@@ -45,15 +48,18 @@ impl Logs {
         for path in self.paths.iter().skip(keep) {
             wal::delete(path)?;
         }
+        if let Some(dir) = self.paths.first().and_then(|path| path.parent()) {
+            sync_dir(dir)?;
+        }
         self.paths.truncate(keep);
-        self.mixed = false;
+        self.untidy = false;
         Ok(())
     }
 
     /// Hold what `other` holds too.
     pub(crate) fn add(&mut self, other: Self) {
         self.paths.extend(other.paths);
-        self.mixed |= other.mixed;
+        self.untidy |= other.untidy || self.paths.len() > MANY;
     }
 }
 
@@ -113,7 +119,7 @@ impl Pending {
         let waits = |ev: &Event| !blocked.is_empty() && blocked.contains(&partition_of(ev));
         let part = |events: Vec<Event>, logs: &mut Logs| {
             let (left, written): (Vec<_>, Vec<_>) = events.into_iter().partition(waits);
-            logs.mixed |= !written.is_empty();
+            logs.untidy |= !written.is_empty();
             let tidy = logs.hold(&left);
             (left, written, tidy)
         };
@@ -124,16 +130,14 @@ impl Pending {
         left.extend(new_left);
         written.extend(new_written);
         self.events = left;
-        let tidy = tidy_kept.and(tidy);
-        let tidy = tidy.and_then(|()| sync_dir(&self.root.join("wal")));
-        (Written(written), done.and(tidy))
+        (Written(written), done.and(tidy_kept).and(tidy))
     }
 
     /// Whether the logs may still hold an event of `project`: it is not in
     /// Parquet, or a log could not be put in order.
     pub fn may_hold(&self, project: &str) -> bool {
-        self.kept_logs.mixed
-            || self.logs.mixed
+        self.kept_logs.untidy
+            || self.logs.untidy
             || self.events.iter().any(|ev| ev.project == project)
     }
 }
