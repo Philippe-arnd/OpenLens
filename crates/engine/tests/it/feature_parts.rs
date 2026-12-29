@@ -2,8 +2,9 @@
 //! still answer, and the page says which one is missing and why. One of
 //! them kept the whole page from showing on a small server.
 
-use openlens_engine::maphealth::UnreadPart;
+use openlens_engine::maphealth::{PARTS, UnreadPart, feature_context_of};
 use openlens_engine::{FeatureContext, Filters, History, UnreadReason, feature_context};
+use openlens_event::Event;
 use openlens_query::QueryEngine;
 use serde_json::{Value, to_value};
 
@@ -26,8 +27,8 @@ fn without(ctx: &FeatureContext, lost: &[&str]) -> Value {
     v
 }
 
-#[tokio::test]
-async fn a_part_that_cannot_be_read_leaves_the_others() {
+/// Four people, three of whom used *search* with a flag on, and an error.
+fn seed() -> Vec<Event> {
     let who = Kind {
         came: 4,
         used: 3,
@@ -39,7 +40,65 @@ async fn a_part_that_cannot_be_read_leaves_the_others() {
         e.flags = Some("beta".into());
         e.role = Some("member".into());
     }
-    let (_dir, q) = store(&evs);
+    evs
+}
+
+/// A tab of the page asks for what it shows: the rest is not read, and is
+/// not said to be missing.
+#[tokio::test]
+async fn only_the_parts_asked_for_are_read() {
+    // Each part, a piece of its query, and the fields that come from it.
+    let parts: [(&str, &str, &[&str]); 7] = [
+        (
+            "map",
+            "SELECT feature, cur, sum(events)",
+            &[
+                "health",
+                "findings",
+                "candidates",
+                "partial",
+                "ladder",
+                "relations",
+            ],
+        ),
+        ("roles", "'(no role)'", &["roles"]),
+        ("pages", "SELECT path, count(*) AS n", &["pages"]),
+        ("releases", "'untagged'", &["releases"]),
+        ("errors", "'(no message)'", &["errors"]),
+        ("sessions", "AS at, ", &["sessions"]),
+        ("flags", "string_to_array(flags", &["flags"]),
+    ];
+    assert_eq!(parts.map(|x| x.0), PARTS);
+    let (_dir, q) = store(&seed());
+    let whole = to_value(page(&q, &[]).await).unwrap();
+    let empty = to_value(FeatureContext::default()).unwrap();
+    let (map, f, h) = (map(), Filters::default(), History::default());
+    for (part, ..) in parts {
+        // The share of a flag is taken of the users that the map counts.
+        let asked = match part {
+            "flags" => vec!["map", "flags"],
+            part => vec![part],
+        };
+        let is_asked = |x: &str| asked.contains(&x);
+        let others = parts.iter().filter(|x| !is_asked(x.0));
+        let failing: Vec<&str> = others.map(|x| x.1).collect();
+        let q = q.failing_for_tests(&failing);
+        let ctx = feature_context_of(&q, "p", &map, &h, &f, "search", &asked).await;
+        let ctx = ctx.unwrap().unwrap();
+        assert!(ctx.unread.is_empty(), "{part}: {:?}", ctx.unread);
+        let ctx = to_value(&ctx).unwrap();
+        for (x, _, fields) in &parts {
+            let expected = if is_asked(x) { &whole } else { &empty };
+            for field in *fields {
+                assert_eq!(ctx[field], expected[field], "{field}, for {part}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_part_that_cannot_be_read_leaves_the_others() {
+    let (_dir, q) = store(&seed());
     let whole = page(&q, &[]).await;
     assert!(whole.unread.is_empty(), "{:?}", whole.unread);
     let read = to_value(&whole).unwrap();

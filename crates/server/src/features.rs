@@ -349,7 +349,16 @@ pub(crate) async fn feature_or_download(
         }
     };
     let (ctx, paths, task_time, said, health, searches) = tokio::join!(
-        openlens_engine::feature_context(&state.query, &p.id, &m, &history, &f, &current),
+        // What the tab shows, and no more: the rest is not read.
+        openlens_engine::maphealth::feature_context_of(
+            &state.query,
+            &p.id,
+            &m,
+            &history,
+            &f,
+            &current,
+            openlens_ui::tab_parts(tab)
+        ),
         paths,
         task_time,
         said,

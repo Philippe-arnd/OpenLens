@@ -5,9 +5,10 @@
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
+use serde_json::{Map, Value};
 
 use super::unread::take;
-use super::{FeatureHealth, Finding, Rung, UnreadPart, measure};
+use super::{FeatureHealth, Finding, MapHealth, Rung, UnreadPart, measure};
 use crate::errors::SERVER_ID;
 use crate::inforce::{FeatureRelease, rate};
 use crate::population::{all_per_day_between, per_day};
@@ -107,11 +108,15 @@ pub struct FeatureFlag {
     pub success_rate: Option<f64>,
 }
 
-/// [`FeatureContext`] for `key` (its current key or a former one).
-/// `history` holds the stored map versions and the recorded releases, for
-/// the releases (#283, D-070); record what they derived with
-/// [`crate::inforce::record`]. A part that cannot be read leaves the
-/// others: [`FeatureContext::unread`] names it.
+/// The parts of a [`FeatureContext`] that are read apart, by the names of
+/// [`UnreadPart::part`]. `map` is everything that comes from the health of
+/// the map, and the share of the feature's users who had a flag on.
+pub const PARTS: [&str; 7] = [
+    "map", "roles", "pages", "releases", "errors", "sessions", "flags",
+];
+
+/// The whole [`FeatureContext`] of `key`: [`feature_context_of`] with every
+/// part.
 pub async fn feature_context(
     q: &QueryEngine,
     project: &str,
@@ -119,6 +124,39 @@ pub async fn feature_context(
     history: &crate::inforce::History,
     f: &Filters,
     key: &str,
+) -> Result<Option<FeatureContext>> {
+    feature_context_of(q, project, m, history, f, key, &PARTS).await
+}
+
+/// The rows of `sql`; none, and nothing read, when they are not `asked`.
+async fn rows(
+    q: &QueryEngine,
+    project: &str,
+    sql: &str,
+    asked: bool,
+) -> Result<Vec<Map<String, Value>>> {
+    if asked {
+        Ok(q.sql(project, sql).await?.rows)
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+/// [`FeatureContext`] for `key` (its current key or a former one), with
+/// these `parts` of [`PARTS`] only: the others are not read and stay empty,
+/// so who asks must not show them.
+/// `history` holds the stored map versions and the recorded releases, for
+/// the releases (#283, D-070); record what they derived with
+/// [`crate::inforce::record`]. A part that cannot be read leaves the
+/// others: [`FeatureContext::unread`] names it.
+pub async fn feature_context_of(
+    q: &QueryEngine,
+    project: &str,
+    m: &FeatureMap,
+    history: &crate::inforce::History,
+    f: &Filters,
+    key: &str,
+    parts: &[&str],
 ) -> Result<Option<FeatureContext>> {
     let q = &q.with_params(&f.params()?);
     let Some(key) = m.current_key(key).map(str::to_owned) else {
@@ -135,7 +173,12 @@ pub async fn feature_context(
         .max();
     let days = crate::mapdays::MapDays::load(q, project, version).await?;
     let mut unread = Vec::new();
-    let mut health = take(&mut unread, "map", measure(q, project, m, &days, f).await)?;
+    let asked = |part: &str| parts.contains(&part);
+    let mut health = if asked("map") {
+        take(&mut unread, "map", measure(q, project, m, &days, f).await)?
+    } else {
+        MapHealth::default()
+    };
     unread.append(&mut health.unread);
     let src = source(Some(m));
     let w30 = f.clause(30)?;
@@ -178,23 +221,30 @@ pub async fn feature_context(
         u = per_day("count(DISTINCT who)", crate::Span::days(30)),
         s = per_day(&who_succeeded, crate::Span::days(30)),
     );
+    let releases = async {
+        if asked("releases") {
+            crate::inforce::releases(q, project, m, history, f, &key).await
+        } else {
+            Ok(Vec::new())
+        }
+    };
     let (r, p, rel, err, ses, fl) = futures::join!(
-        q.sql(project, &roles),
-        q.sql(project, &pages),
-        crate::inforce::releases(q, project, m, history, f, &key),
-        q.sql(project, &errors),
-        q.sql(project, &sessions),
-        q.sql(project, &flags)
+        rows(q, project, &roles, asked("roles")),
+        rows(q, project, &pages, asked("pages")),
+        releases,
+        rows(q, project, &errors, asked("errors")),
+        rows(q, project, &sessions, asked("sessions")),
+        rows(q, project, &flags, asked("flags"))
     );
     let releases = take(&mut unread, "releases", rel)?;
-    let mut rows = |part, read: std::result::Result<openlens_query::QueryResult, _>| {
-        take(&mut unread, part, read.map(|x| x.rows))
-    };
-    let (r, p) = (rows("roles", r)?, rows("pages", p)?);
+    let (r, p) = (
+        take(&mut unread, "roles", r)?,
+        take(&mut unread, "pages", p)?,
+    );
     let (err, ses, fl) = (
-        rows("errors", err)?,
-        rows("sessions", ses)?,
-        rows("flags", fl)?,
+        take(&mut unread, "errors", err)?,
+        take(&mut unread, "sessions", ses)?,
+        take(&mut unread, "flags", fl)?,
     );
     let area = def.as_ref().and_then(|d| d.area.clone());
     let own = health.features.iter().find(|x| x.key == key).cloned();

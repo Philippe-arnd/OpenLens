@@ -966,7 +966,10 @@ async fn measure(
 }
 
 pub use crate::inforce::FeatureRelease;
-pub use context::{FeatureContext, FeatureError, FeatureFlag, FeatureSession, feature_context};
+pub use context::{
+    FeatureContext, FeatureError, FeatureFlag, FeatureSession, PARTS, feature_context,
+    feature_context_of,
+};
 pub use unread::UnreadPart;
 
 /// One feature's clicks that fell back to it from the route (#988): all of

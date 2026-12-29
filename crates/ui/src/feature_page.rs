@@ -48,6 +48,21 @@ pub const TABS: &[&str] = &[
     "overview", "errors", "replays", "flags", "releases", "history",
 ];
 
+/// The parts of [`FeaturePage::ctx`] that `tab` shows, by the names of
+/// [`openlens_engine::maphealth::PARTS`]: the only ones that the server
+/// reads for it. A tab that shows more has to name it here.
+#[must_use]
+pub fn tab_parts(tab: &str) -> &'static [&'static str] {
+    match tab {
+        "errors" => &["errors"],
+        "replays" => &["sessions"],
+        "flags" => &["map", "flags"],
+        "releases" => &["releases"],
+        "history" => &[],
+        _ => &["map", "flags"],
+    }
+}
+
 /// The feature page.
 pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
     let f = v.feature;
@@ -174,6 +189,9 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                                      td.num { (compact(x.users)) @if let Some(share) = x.share { br; span.muted.small { (pct(share)) " of its users" } } }
                                      td.num { @if f.success.is_some() { (pct(x.success_rate.unwrap_or(0.0))) } @else { span.muted { "—" } } } }
                             } }
+                        }
+                        @if let Some(x) = v.ctx.unread.iter().find(|x| x.part == "map") {
+                            p.muted.small { "The share of its users who had each flag on could not be read: " (x.reason.words()) "." }
                         }
                         p.muted.small { "From the flags the SDK reports on each event. Compare with the feature's overall success on the Overview tab." }
                     }
@@ -538,6 +556,23 @@ mod tests {
             );
             assert!(!html.contains(nothing), "{html}");
         }
+        // Without the health of the map, a flag has no share: said too.
+        let mut ctx = openlens_engine::FeatureContext {
+            flags: vec![openlens_engine::maphealth::FeatureFlag {
+                flag: "beta".into(),
+                users: 3,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let missing = "had each flag on could not be read: it took too long.";
+        assert!(!render(&ctx, "flags").contains(missing));
+        ctx.unread = vec![openlens_engine::maphealth::UnreadPart {
+            part: "map",
+            reason: openlens_engine::UnreadReason::TimeLimit,
+            error: String::new(),
+        }];
+        assert!(render(&ctx, "flags").contains(missing));
     }
 
     #[test]
