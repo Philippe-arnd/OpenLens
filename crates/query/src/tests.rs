@@ -274,3 +274,18 @@ async fn a_query_nobody_waits_for_stops() {
         "the query task was dropped, not left running"
     );
 }
+
+/// A query too big for its memory writes rows in files. They are in the data
+/// directory, where the next start deletes the ones a crash left (#1227).
+#[test]
+fn the_temporary_files_of_queries_do_not_outlive_a_crash() {
+    let dir = tempfile::tempdir().unwrap();
+    let place = dir.path().join(SPILLED);
+    let left = place.join("datafusion-1").join("rows");
+    std::fs::create_dir_all(left.parent().unwrap()).unwrap();
+    std::fs::write(&left, "someone's").unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    assert!(!left.exists());
+    let now = q.runtime.as_ref().unwrap().disk_manager.temp_dir_paths();
+    assert!(!now.is_empty() && now.iter().all(|p| p.starts_with(&place)));
+}
