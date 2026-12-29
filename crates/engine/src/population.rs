@@ -238,7 +238,7 @@ impl Population {
                 "{A_DAY} Numbers that \
                  follow people from one day to another (known, returning and new users, \
                  stickiness, active days, retention, churn, growth, lifecycle, rhythm, accounts, \
-                 cohorts, payers, revenue per user) are based on {who}."
+                 cohorts, adoption ladder, payers, revenue per user) are based on {who}."
             ),
         }
     }

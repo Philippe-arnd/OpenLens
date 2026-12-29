@@ -286,6 +286,58 @@ async fn a_success_reached_once_in_ten_days_keeps_its_small_rate() {
     assert_eq!(ctx.releases[0].success_rate, Some(0.025), "per release");
 }
 
+/// A setup is done once and the feature after it is used for days: who went
+/// on, and who skipped the setup, are read among the people measured in
+/// detail, over the 30 days (D-340). Somebody anonymous is in neither, and
+/// one day alone would say that everyone skipped it.
+#[tokio::test]
+async fn a_step_done_once_is_not_skipped_by_who_came_back() {
+    let mut evs = Vec::new();
+    for day in 0..6 {
+        let anonymous = id(USER, day * 1_000);
+        let mut today: Vec<Event> = ["set-up", "skipped", anonymous.as_str()]
+            .into_iter()
+            .map(|who| ev(who, "$click", &format!("s-{who}-{day}"), 1, "/write", "{}"))
+            .collect();
+        if day == 5 {
+            for who in ["set-up", "left"] {
+                today.push(ev(who, "$click", &format!("s-{who}"), 2, "/setup", "{}"));
+            }
+        }
+        within_a_second(&mut today, day);
+        for e in &mut today {
+            e.uuid = format!("{}-{day}", e.uuid);
+        }
+        evs.extend(today);
+    }
+    for who in ["set-up", "skipped", "left"] {
+        evs.push(ev(who, "$identify", &format!("s-{who}"), 1, "/", "{}"));
+    }
+    let m = openlens_featuremap::parse(
+        "features:\n  - key: setup\n    name: Setup\n    entry: {routes: ['/setup']}\n  \
+         - key: write\n    name: Write\n    requires: [setup]\n    entry: {routes: ['/write']}\n",
+    );
+    let (m, f) = (m.map.unwrap(), Filters::default());
+    let (dir, _) = store(&evs);
+    let features = openlens_engine::rollups::day_features(Some((&m, 1)));
+    let (rolled, _) = super::churn_rollup::rolled_with(dir.path(), None, &features).await;
+    for (from, dir) in [("events", dir), ("daily tables", rolled)] {
+        let host = host_on(dir, &evs).await;
+        let h = openlens_engine::map_health_in(&host.query, "p", &m, Some(1), &f)
+            .await
+            .unwrap();
+        let rung = &h.ladder[0];
+        assert_eq!(
+            (rung.from_users, rung.reached, rung.skipped),
+            (2, 1, 1),
+            "{from}"
+        );
+        let finding = h.findings.iter().find(|x| x.kind == "requires").unwrap();
+        assert!(finding.evidence.starts_with("1 of 2 users"), "{finding:?}");
+        assert!(finding.evidence.contains("share detailed usage"));
+    }
+}
+
 /// Two releases. `v1` had 4 people on each of two days. `v2` had 6 on its
 /// first day, nobody on the next and 1 today, each with the same error.
 fn uneven_days() -> Vec<Event> {

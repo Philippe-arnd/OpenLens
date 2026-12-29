@@ -22,7 +22,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::{Daily, QueryEngine};
 
 use crate::keylist::{among, recoded};
-use crate::population::per_day;
+use crate::population::{FOLLOWED, per_day};
 use crate::relations::{Counts, MAX_PAIRS, MAX_PER_SESSION, Pair, Relation};
 use crate::unavailable::Table;
 use crate::whole::MAX_KEYS;
@@ -156,7 +156,9 @@ impl MapDays {
     /// users of a feature and of one it `requires` (`both`), and the users
     /// per area (`areas`). Every count is made in SQL: the rows follow the
     /// map, not the people (#1184). With anonymous users a person counts
-    /// once a day: `daily` turns that into the average that is shown.
+    /// once a day: `daily` turns that into the average that is shown. `both`
+    /// is then about the people measured in detail, once each over the 30
+    /// days, and `followed` gives how many of them used each feature (D-340).
     pub(crate) async fn usage(
         &self,
         q: &QueryEngine,
@@ -167,9 +169,19 @@ impl MapDays {
     ) -> Result<()> {
         u.daily = self.daily;
         let people = self.people(m, f)?;
+        // Two features of one person: of somebody anonymous, they are known on
+        // the same day only.
+        let (followed, person, known) = if self.daily.on() {
+            let n = format!(
+                ", count(DISTINCT CASE WHEN cur AND {FOLLOWED} THEN distinct_id END) AS followed"
+            );
+            (n, "distinct_id", FOLLOWED)
+        } else {
+            (String::new(), "who", USER)
+        };
         let by_feature = format!(
             "SELECT feature, cur, sum(events) AS n, \
-             count(DISTINCT CASE WHEN {USER} THEN who END) AS u \
+             count(DISTINCT CASE WHEN {USER} THEN who END) AS u{followed} \
              FROM {people} GROUP BY feature, cur"
         );
         let with_success: Vec<&str> = m
@@ -186,8 +198,8 @@ impl MapDays {
         );
         let both = |pairs: String| {
             format!(
-                "WITH p AS (SELECT DISTINCT who, feature FROM {people} \
-                 WHERE cur AND {USER} AND feature IS NOT NULL) \
+                "WITH p AS (SELECT DISTINCT {person} AS who, feature FROM {people} \
+                 WHERE cur AND {known} AND feature IS NOT NULL) \
                  SELECT e.f, e.r, count(*) AS n FROM (VALUES {pairs}) AS e(f, r) \
                  JOIN p a ON a.feature = e.f \
                  JOIN p b ON b.feature = e.r AND b.who = a.who \
@@ -215,8 +227,15 @@ impl MapDays {
                 .unwrap_or(false)
         };
         for r in &a? {
+            let feature = text(r, "feature");
+            if self.daily.on()
+                && cur(r)
+                && let Some(k) = feature.clone()
+            {
+                u.followed.insert(k, int(r, "followed"));
+            }
             u.by_feature
-                .push((text(r, "feature"), cur(r), int(r, "n"), int(r, "u")));
+                .push((feature, cur(r), int(r, "n"), int(r, "u")));
         }
         for r in &b? {
             if let Some(k) = text(r, "feature") {

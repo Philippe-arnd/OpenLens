@@ -60,7 +60,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         &[
             RANGES,
             UNREAD_PARTS,
-            "`success_rate`: users who reached the feature's success event over its users, null without a success event. In `ladder`, `reached_rate`: of the users of `from`, the share who went on to `to`.",
+            "`success_rate`: users who reached the feature's success event over its users, null without a success event. In `ladder`, `reached_rate`: of the users of `from`, the share who also used `to` in the last 30 days; when some users are measured anonymously, of the people who share detailed usage alone.",
         ],
     ),
     (

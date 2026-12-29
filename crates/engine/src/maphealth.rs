@@ -165,7 +165,8 @@ pub struct AreaHealth {
 }
 
 /// One rung of the adoption ladder: of the users of `from` (the
-/// prerequisite), how many went on to `to` (#240).
+/// prerequisite), how many went on to `to` (#240). With anonymous users, of
+/// the people measured in detail alone (D-340).
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Rung {
     /// The feature required first.
@@ -292,8 +293,12 @@ pub struct Usage {
     pub interactions: Option<(i64, i64)>,
     /// Raw `feature` values sent by the app (`data-feature`), with events.
     pub tagged: Vec<(String, i64)>,
-    /// (feature, one it `requires`, users of both), last 30 days.
+    /// (feature, one it `requires`, users of both), last 30 days: with
+    /// anonymous users, of the people measured in detail (D-340).
     pub both: Vec<(String, String, i64)>,
+    /// With anonymous users, the people measured in detail who used each
+    /// feature in the last 30 days.
+    pub followed: HashMap<String, i64>,
     /// Users per area, last 30 days.
     pub areas: HashMap<String, i64>,
     /// What was read in part, in words (#1184).
@@ -720,7 +725,8 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
         ));
     }
     // Ladder and `requires` contradicted by usage.
-    let users_of = |k: &str| pos.get(k).map_or(0, |i| rows[*i].users);
+    let all = |k: &str| pos.get(k).map_or(0, |i| rows[*i].users);
+    let users_of = |k: &str| averages::followed(u, k).unwrap_or_else(|| all(k));
     let both: HashMap<(&str, &str), i64> = u
         .both
         .iter()
@@ -745,25 +751,18 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
                 skipped,
             };
             if skipped > 0 {
-                let (skipped, to) = (averages::of(u, skipped), averages::of(u, to));
-                // With anonymous users, two features of one person are only
-                // known on the same day (D-322).
-                let (that_day, evidence) = if u.daily.on() {
-                    let of = format!("{skipped} of the {to} users of `{}`", f.key);
-                    let text = format!("on an average day, {of} did not use `{r}` that day");
-                    (" on the same day", text)
-                } else {
-                    let of = format!("{skipped} of {to} users of `{}`", f.key);
-                    ("", format!("{of} did not use `{r}` in the same 30 days"))
-                };
                 findings.push(finding(
                     ("requires", "info"),
                     Some(&f.key),
                     format!(
-                        "some users of `{}` did not use `{r}`{that_day}, which it requires",
+                        "some users of `{}` did not use `{r}`, which it requires",
                         f.key
                     ),
-                    evidence,
+                    format!(
+                        "{skipped} of {to} users of `{}`{} did not use `{r}` in the same 30 days",
+                        f.key,
+                        averages::who(u)
+                    ),
                     Numbers::share(skipped, to),
                     Some(format!(
                         "# If `{r}` is not a step before `{}`:\n- key: {}\n  requires: []   # drop `{r}`",
