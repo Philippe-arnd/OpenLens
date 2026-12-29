@@ -49,6 +49,13 @@ impl QueryEngine {
         }
     }
 
+    /// Whether this engine is one of [`Self::behind_pages`]. What it computes
+    /// can wait long for a turn: a page must not wait for the same result.
+    #[must_use]
+    pub fn is_behind_pages(&self) -> bool {
+        self.background
+    }
+
     /// This engine, for the second attempt at a query that ran out of
     /// memory (D-267): on one thread, once the other hot queries are done
     /// and before any new one starts.

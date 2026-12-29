@@ -210,6 +210,10 @@ pub(crate) struct Features {
 
 /// What `now` counts, or the same counted less than a minute ago ([`SHARED`])
 /// for the same `key`. Only the server keeps it.
+///
+/// Who asks for what is being counted waits for it. The pages and the
+/// server's own work do not share it: a count of the latter first waits for a
+/// turn, behind work that can take minutes (D-310).
 async fn shared<T: Send + Sync + 'static>(
     q: &QueryEngine,
     project: &str,
@@ -223,7 +227,7 @@ async fn shared<T: Send + Sync + 'static>(
     }
     // The first person identified changes who is a user (D-191).
     let anyone = crate::any_person(q, project).await?;
-    let key = format!("{key} {anyone}");
+    let key = format!("{key} {anyone} {}", q.is_behind_pages());
     let kept = q.kept().get(project, what, key, |_| SHARED, now);
     Ok(kept.await?.value)
 }
@@ -514,7 +518,32 @@ fn life(recent: u128, first: Option<i64>, cancelled: bool) -> Option<Life> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// D-310: a page does not wait for the same count in the background,
+    /// which may wait itself for as long as other work runs.
+    #[tokio::test]
+    async fn a_count_in_the_background_never_holds_back_a_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let q = QueryEngine::new(dir.path(), openlens_query::Limits::default()).keeping_long();
+        let jobs = q.behind_pages();
+        let (page_done, turn) = tokio::sync::oneshot::channel::<()>();
+        let job = shared(&jobs, "p", "n", String::new(), async {
+            let _ = turn.await;
+            Ok(1_i64)
+        });
+        let page = async {
+            let n = shared(&q, "p", "n", String::new(), async { Ok(2_i64) }).await;
+            let _ = page_done.send(());
+            n
+        };
+        let both = async { futures::join!(job, page) };
+        let (job, page) = tokio::time::timeout(Duration::from_secs(30), both)
+            .await
+            .unwrap();
+        assert_eq!((*job.unwrap(), *page.unwrap()), (1, 2));
+    }
 
     /// The scan of the people covers what a daily and a weekly app need, and
     /// the bits hold the days of a monthly one.

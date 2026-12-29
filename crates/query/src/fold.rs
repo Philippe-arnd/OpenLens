@@ -69,9 +69,13 @@ impl QueryEngine {
     /// one batch of rows are held. Whole numbers and text only.
     ///
     /// It has the slot, the time limit and the second attempt of
-    /// [`QueryEngine::sql`]; a second attempt starts from nothing again. One
-    /// runs at a time: it is made for the queries that group everyone. Who
-    /// waits for its turn holds no slot, so the turn always comes back.
+    /// [`QueryEngine::sql`]; a second attempt starts from nothing again.
+    ///
+    /// The pages run one at a time: it is made for the queries that group
+    /// everyone. Who waits for the one before holds no slot, so it always
+    /// ends. The server's own work ([`QueryEngine::behind_pages`]) stays out
+    /// of this order, or a page would wait for the turn of a background query
+    /// (D-310). Its turns are its limit.
     ///
     /// # Errors
     /// Those of [`QueryEngine::sql`].
@@ -83,7 +87,11 @@ impl QueryEngine {
         let this = self.clone();
         let (project, sql) = (project.to_owned(), sql.to_owned());
         offload(async move {
-            let _turn = this.folds.acquire().await.ok();
+            let _alone = if this.background {
+                None
+            } else {
+                this.folds.acquire().await.ok()
+            };
             let (project, sql, add) = (&project, &sql, &add);
             this.attempts(|q| async move { q.fold_here(project, sql, add).await })
                 .await
@@ -125,6 +133,9 @@ impl QueryEngine {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
+    use std::time::Duration;
+
+    use crate::slots::background_turns;
     use crate::{Limits, QueryEngine, QueryError, Row};
 
     #[derive(Debug, Default, PartialEq)]
@@ -133,6 +144,10 @@ mod tests {
         sum: i64,
         named: Vec<String>,
         nulls: i64,
+    }
+
+    fn count(n: &mut i64, _: &Row<'_>) {
+        *n += 1;
     }
 
     /// Every row is counted, past the cap on the rows of an answer, with its
@@ -170,9 +185,6 @@ mod tests {
     /// one that fails gives its turn back.
     #[tokio::test]
     async fn a_fold_only_reads_and_gives_its_turn_back() {
-        fn count(n: &mut i64, _: &Row<'_>) {
-            *n += 1;
-        }
         let dir = tempfile::tempdir().unwrap();
         let q = QueryEngine::new(dir.path(), Limits::default());
         for refused in ["CREATE TABLE t (a INT)", "SELECT nothing FROM nowhere"] {
@@ -183,5 +195,24 @@ mod tests {
         let two = q.fold("p", "SELECT 1 UNION ALL SELECT 2", count);
         let (one, two) = futures::join!(one, two);
         assert_eq!((one.unwrap(), two.unwrap()), (1, 2));
+    }
+
+    /// D-310: with every background turn taken and a background fold that
+    /// waits for one, a page's fold ends.
+    #[tokio::test]
+    async fn a_background_fold_never_holds_back_a_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let q = QueryEngine::new(dir.path(), Limits::default());
+        let turns = background_turns(q.hot_slots);
+        let held = q.turns.acquire_many(turns).await.unwrap();
+        let jobs = q.behind_pages();
+        let job = tokio::spawn(async move { jobs.fold("p", "SELECT 1", count).await });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!job.is_finished(), "no turn left");
+        let page = q.fold("p", "SELECT 1", count);
+        let page = tokio::time::timeout(Duration::from_secs(30), page).await;
+        assert_eq!(page.unwrap().unwrap(), 1);
+        drop(held);
+        assert_eq!(job.await.unwrap().unwrap(), 1);
     }
 }

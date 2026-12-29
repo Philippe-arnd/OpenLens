@@ -303,8 +303,8 @@ pub struct QueryEngine {
     /// The turns of the background queries (D-310), one less than the slots.
     /// Shared by every copy of the engine, as the slots are.
     turns: Arc<tokio::sync::Semaphore>,
-    /// One [`QueryEngine::fold`] at a time (D-328): each groups everyone.
-    /// Shared by every copy of the engine, as the slots are.
+    /// One [`QueryEngine::fold`] of the pages at a time (D-328): each groups
+    /// everyone. Shared by every copy of the engine, as the slots are.
     folds: Arc<tokio::sync::Semaphore>,
     /// Queries stopped at the time limit, shared by every copy (#346).
     timeouts: Arc<std::sync::atomic::AtomicU64>,
