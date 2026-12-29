@@ -8,21 +8,35 @@
 //!   `/check-in/{slug}` carries none and is logged as it is;
 //! - `/l/{token}`, a single-use sign-in link, the owner link included;
 //! - `/s/{token}`, a share link.
+//!
+//! The routes about one person (`/…/people/{id}`) are written without the
+//! id, which is what the app calls them.
 
-/// The path as logged: no secret in the path is ever written.
-pub(crate) fn redact(path: &str) -> &str {
+use std::borrow::Cow;
+
+/// The path as logged: no secret in the path is ever written, nor whom it
+/// is about.
+pub(crate) fn redact(path: &str) -> Cow<'_, str> {
     if path.starts_with("/hooks/deploy/") {
-        return "/hooks/deploy/<secret>";
+        return "/hooks/deploy/<secret>".into();
     }
     if path.starts_with("/l/") {
-        return "/l/<token>";
+        return "/l/<token>".into();
     }
     if path.starts_with("/s/") {
-        return "/s/<token>";
+        return "/s/<token>".into();
+    }
+    if let Some((before, who)) = path.split_once("/people/") {
+        // Only what a route has after the id: an id may hold a `/`.
+        let action = ["/forget", "/export.json"]
+            .into_iter()
+            .find(|a| who.ends_with(a))
+            .unwrap_or_default();
+        return format!("{before}/people/<person>{action}").into();
     }
     match path.strip_prefix("/check-in/") {
-        Some(rest) if rest.contains('/') => "/check-in/<key>/<slug>",
-        _ => path,
+        Some(rest) if rest.contains('/') => "/check-in/<key>/<slug>".into(),
+        _ => path.into(),
     }
 }
 
@@ -57,8 +71,35 @@ mod tests {
     }
 
     #[test]
+    fn a_person_is_never_named() {
+        for (path, logged) in [
+            ("/p/demo/people/u-42", "/p/demo/people/<person>"),
+            (
+                "/p/demo/people/u-42/export.json",
+                "/p/demo/people/<person>/export.json",
+            ),
+            (
+                "/api/v1/projects/demo/people/u%2F42/forget",
+                "/api/v1/projects/demo/people/<person>/forget",
+            ),
+            (
+                "/api/projects/demo/people/a/u-42",
+                "/api/projects/demo/people/<person>",
+            ),
+        ] {
+            assert_eq!(redact(path), logged);
+        }
+    }
+
+    #[test]
     fn other_paths_are_logged_as_they_are() {
-        for p in ["/p/demo/uptime", "/sdk/s/openlens.js", "/settings", "/"] {
+        for p in [
+            "/p/demo/people",
+            "/p/demo/uptime",
+            "/sdk/s/openlens.js",
+            "/settings",
+            "/",
+        ] {
             assert_eq!(redact(p), p);
         }
     }
