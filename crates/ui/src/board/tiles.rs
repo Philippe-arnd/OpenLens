@@ -483,7 +483,9 @@ pub(super) fn outcomes(
             more: None,
         },
     };
-    // Revenue: a sixth tile only when there is revenue.
+    // Revenue: a sixth tile only when there is revenue, or when nobody can
+    // say that there is none.
+    let beside = super::unread_beside(b);
     let money_tile = revenue.and_then(|r| {
         let m = r.totals.first()?;
         let mut sub = format!(
@@ -549,10 +551,14 @@ pub(super) fn outcomes(
                 (kpi_to(&detail_url(pid, "/audience", f), "Active users", reach, tile_curve(b, |d| Some(d.users as f64))))
                 (kpi_to(&detail_url(pid, "/features", f), if v.completion { "Task completion" } else { "Sessions with a completed task" }, value, tile_curve(b, |d| d.value.rate)))
                 // Active accounts in the third place when the app sends
-                // accounts (#1060, the v3 mockup), else the churn rate.
+                // accounts (#1060, the v3 mockup), else the churn rate; both
+                // when the accounts could not be read (D-281).
                 @if let Some(a) = &b.accounts {
                     (kpi_to(&accounts_href, "Active accounts", accounts_tile(a), html! {}))
                 } @else {
+                    @if beside.accounts {
+                        (kpi_to(&accounts_href, "Active accounts", unread_tile(), html! {}))
+                    }
                     (kpi_to(&detail_url(pid, "/churn", f), "Churn rate", retention, html! {}))
                 }
                 (kpi_to(&detail_url(pid, "/errors", f), "Sessions with errors", quality, tile_curve(b, openlens_engine::CurveDay::error_rate)))
@@ -561,7 +567,7 @@ pub(super) fn outcomes(
                     // no_detail: no page of the answers yet; the tile says it all.
                     (kpi_card(None, "How people feel", k, tile_curve(b, openlens_engine::CurveDay::mood_net)))
                 }
-                @if let Some(k) = money_tile {
+                @if let Some(k) = money_tile.or_else(|| beside.revenue.then(unread_tile)) {
                     (kpi_to(&detail_url(pid, "/revenue", f), "Revenue", k, html! {}))
                 }
                 @if let Some(k) = plans_tile {

@@ -102,6 +102,17 @@ pub struct UnreadBlock {
     pub error: String,
 }
 
+/// What is read beside a board and could not be: the place of its tile says
+/// so (D-281). Apart from [`Board::unread`], since nothing that decides
+/// something from a board reads them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UnreadBeside {
+    /// The revenue shown with the board.
+    pub revenue: bool,
+    /// [`Board::accounts`].
+    pub accounts: bool,
+}
+
 /// The blocks of one board that failed so far.
 #[derive(Default)]
 pub(crate) struct Unread(Vec<UnreadBlock>);

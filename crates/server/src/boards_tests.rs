@@ -568,6 +568,41 @@ async fn a_board_that_lacks_a_block_is_never_kept_as_a_whole_one() {
     assert_eq!(state.boards.computed(), 2, "whole, it is up to date");
 }
 
+/// D-281: the revenue and the accounts are read beside the board. One that
+/// could not be read is said on it, and the board still decides.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_board_says_when_its_revenue_or_its_accounts_could_not_be_read() {
+    use openlens_engine::commands::Host;
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Beside", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let map = "features:\n  - key: buy\n    name: Buy\n    success: order_paid\n    entry: { routes: ['/buy'] }\n";
+    let map = openlens_featuremap::parse(map).map.unwrap();
+    let map = Some((&map, 1));
+    let f = crate::board_query::BoardQuery::default()
+        .filters("UTC")
+        .unwrap();
+    let b = super::board(&state, &p.id, &f, map).await.unwrap();
+    assert_eq!(b.unread_beside, openlens_engine::UnreadBeside::default());
+    // A piece of the SQL of each.
+    let revenue = "GROUPING SETS ((cur, event), (cur, role), (cur, release))";
+    let accounts = "count(*) AS seen, sum(a) AS active, sum(b) AS before_n";
+    for (sql, revenue, accounts) in [(revenue, true, false), (accounts, false, true)] {
+        // Nothing kept from the board before.
+        crate::privacy::erased(&state, &p.id);
+        let failing = crate::AppState {
+            query: state.query.failing_for_tests(&[sql]),
+            ..state.clone()
+        };
+        let b = super::board(&failing, &p.id, &f, map).await.unwrap();
+        let unread = openlens_engine::UnreadBeside { revenue, accounts };
+        assert_eq!(b.unread_beside, unread);
+        assert!(b.unread.is_empty(), "{:?}", b.unread);
+        Host::board(&failing, &p.id, &f, map).await.unwrap();
+    }
+}
+
 /// D-269: the numbers of a past range are not kept from a board that lacks
 /// some of them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

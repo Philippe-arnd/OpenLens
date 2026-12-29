@@ -149,10 +149,20 @@ pub fn board(
     )
 }
 
+/// What is read beside the board and could not be (D-281). A share link's
+/// board shows neither, so it does not say it either.
+fn unread_beside(b: &Board) -> openlens_engine::UnreadBeside {
+    if shared() {
+        openlens_engine::UnreadBeside::default()
+    } else {
+        b.unread_beside
+    }
+}
+
 /// The blocks that could not be read (D-269), by the names the board gives
 /// them, and why: never to someone without an account.
 fn unread_note(b: &Board) -> Markup {
-    let named: Vec<String> = b
+    let mut named: Vec<String> = b
         .unread
         .iter()
         .map(|u| {
@@ -164,6 +174,16 @@ fn unread_note(b: &Board) -> Markup {
             }
         })
         .collect();
+    let beside = unread_beside(b);
+    for (name, unread) in [
+        ("active accounts", beside.accounts),
+        ("revenue", beside.revenue),
+    ] {
+        if unread {
+            let why = openlens_engine::UnreadReason::Error.words();
+            named.push(format!("{name} ({why})"));
+        }
+    }
     html! {
         @if !named.is_empty() {
             p.notice role="status" {

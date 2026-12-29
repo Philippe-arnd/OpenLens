@@ -4,7 +4,7 @@
 use openlens_engine::commands::in_flight::Running;
 use openlens_engine::{UnreadBlock, UnreadReason};
 
-use super::tests::{full, page, shared_page};
+use super::tests::{between, full, page, shared_page};
 use super::*;
 
 /// What the board says of a block that was read and holds nothing.
@@ -14,6 +14,48 @@ const NOTHING: [&str; 4] = [
     "No daily curve for this board yet",
     "No session carried it",
 ];
+
+/// The tile labelled `label` among the outcomes, or nothing.
+fn tile<'a>(html: &'a str, label: &str) -> Option<&'a str> {
+    let tiles = between(html, r#"id="out-h""#, "</section>");
+    let mut slots = tiles.split(r#"class="kpi-slot""#).skip(1);
+    slots.find(|t| t.contains(&format!("Definition: {label}\"")))
+}
+
+/// D-281: the revenue and the active accounts are read beside the board.
+/// One that could not be read has its tile, which says so, as the note
+/// does: a missing tile says that the app has none.
+#[test]
+fn revenue_or_accounts_that_could_not_be_read_have_a_tile_that_says_so() {
+    let b = Board {
+        accounts: None,
+        ..full()
+    };
+    let html = page(&b);
+    assert!(tile(&html, "Active accounts").is_none() && tile(&html, "Revenue").is_none());
+    let failed = Board {
+        unread_beside: openlens_engine::UnreadBeside {
+            revenue: true,
+            accounts: true,
+        },
+        ..b.clone()
+    };
+    let html = page(&failed);
+    for label in ["Active accounts", "Revenue"] {
+        let tile = tile(&html, label).unwrap();
+        assert!(tile.contains("could not be read now"), "{label}: {tile}");
+    }
+    // The churn rate keeps its place: it was read.
+    let churn = tile(&html, "Churn rate").unwrap();
+    assert!(!churn.contains("could not be read now"), "{churn}");
+    let note = between(&html, "Could not be read now: ", "</p>");
+    assert!(
+        note.contains("active accounts (") && note.contains("revenue ("),
+        "{note}"
+    );
+    // A share link shows neither, and does not say that there is one.
+    assert_eq!(shared_page(&failed), shared_page(&b));
+}
 
 /// A board with nothing in the blocks of [`NOTHING`].
 fn quiet() -> Board {
