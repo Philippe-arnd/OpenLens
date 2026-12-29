@@ -434,6 +434,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **`shutdown()` sends what is left**, requests already running included, and gives up after about two timeouts. It says how many events it could not send, and it works in a Ruby `trap`. Except in Go, a program that ends normally no longer needs it.
 - **Node SDK**: `capture()` works on Node 18, the types know `properties` and `route`, and requests the client gave up on are counted.
 - **PHP SDK**: an exception reported and then thrown again counts once.
+- **PHP SDK**: `'token' => getenv('OPENLENS_BILLING_TOKEN')` without that variable no longer stops the app. Only `subscription()` needs the token, and says so to `onError`.
 - **Python and Ruby SDKs**: an account's creation date without a time zone is read as UTC instead of being ignored.
 - **Go SDK**: an `OnError` that calls `Shutdown` no longer blocks for ever when the last request of `Shutdown`, or one of `Flush`, is what it is told about (#1227).
 - **The server SDKs no longer lose events behind a redirect or a sign-in page** (#1227, D-319): a redirect turned the request into one without the events, and any page that answered 200 counted as success. The events now wait, as for a server that is away, and the error handler is told once, or your app's logs without one.

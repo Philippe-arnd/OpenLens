@@ -79,7 +79,7 @@ $closed = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts + ['token' => 
 check(!$closed->subscription($change) && count($subErrors) === 1, 'a refused subscription is false and reaches onError');
 $bare = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts);
 check(!$bare->subscription($change) && count($subErrors) === 2, 'no token, nothing sent');
-foreach (["olt_a\r\nx-other: olt_b", 'olt_a olt_b', 'olt_é', " \n"] as $token) {
+foreach (["olt_a\r\nx-other: olt_b", 'olt_a olt_b', 'olt_é', " \n", false] as $token) { // false: getenv() without the variable
     $told = [];
     $odd = new OpenLens("http://127.0.0.1:$port", 'pk_t', ['token' => $token, 'onError' => function (\Throwable $e) use (&$told): void {
         $told[] = $e->getMessage();
