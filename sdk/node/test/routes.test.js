@@ -18,7 +18,8 @@ function client() {
 
 /** One request through routers mounted in each other, to a route that
  * answers or, with `fails`, to `next(err)`. `routers`: the text of the URL
- * and the parameters of each mount; `route`: the path as the app declared it. */
+ * and the parameters of each mount, and `param`, what the app's own
+ * `app.param` does to them; `route`: the path as the app declared it. */
 function dispatch(ol, { routers = [], route, url = "/", fails = false, mergeParams = false }) {
   const res = Object.assign(new EventEmitter(), { statusCode: 200, headersSent: false });
   const text = routers.map((r) => r.url).join("");
@@ -35,7 +36,10 @@ function dispatch(ol, { routers = [], route, url = "/", fails = false, mergePara
       req.params = mergeParams ? { ...parent.params } : {};
     } else {
       const [first, ...inner] = rest;
-      req.params = mergeParams ? { ...parent.params, ...first.params } : first.params || {};
+      req.params = mergeParams ? { ...parent.params, ...first.params } : { ...first.params };
+      // Express runs `app.param` after it set the parameters, and before the
+      // router is entered.
+      first.param?.(req.params);
       req.baseUrl = parent.baseUrl + first.url;
       enter(inner);
     }
@@ -159,6 +163,33 @@ test("a request that cannot be followed is counted all the same", async () => {
   res.emit("finish");
   await ol.shutdown();
   assert.deepEqual(routesOf(got), ["/orgs/:orgId/users/:id"]);
+});
+
+test("app.param may change the parameters of a router: no error in the app, no id in the name", async () => {
+  const { got, ol } = client();
+  const row = (id) => Object.assign(Object.create(null), { id }); // as `node:sqlite` gives them
+  const changes = {
+    "a row without a prototype": (p) => (p.slug = row("acme")),
+    "an object": (p) => (p.slug = { id: 1, name: "acme" }),
+    "a list of rows": (p) => (p.slug = [row("acme")]),
+    "another text": (p) => (p.slug = p.slug.toUpperCase()),
+    "nothing": (p) => (p.slug = null),
+    "a number that is in the fixed part": (p) => (p.slug = 2),
+    "a value that throws when read": (p) => Object.defineProperty(p, "slug", { enumerable: true, get: () => { throw new Error("read"); } }),
+  };
+  for (const param of Object.values(changes)) {
+    const req = dispatch(ol, { routers: [{ url: "/v2/acme", params: { slug: "acme" }, param }], route: "/users/:id", url: "/users/7" });
+    assert.equal(req.baseUrl, "/v2/acme", "the app reads what Express set");
+  }
+  // The number that the URL has, and an object of the router in front.
+  dispatch(ol, { routers: [{ url: "/orgs/7", params: { org: "7" }, param: (p) => (p.org = Number(p.org)) }], route: "/users" });
+  dispatch(ol, {
+    routers: [{ url: "/s/acme", params: { slug: "acme" }, param: (p) => (p.slug = row("acme")) }, { url: "/teams/red", params: { team: "red" } }],
+    route: "/users",
+    mergeParams: true,
+  });
+  await ol.shutdown();
+  assert.deepEqual(routesOf(got).sort(), ["/*/teams/:team/users", "/*/users/:id", "/orgs/:org/users"]);
 });
 
 test("a request that the client gave up on counts once, with its time", async () => {
