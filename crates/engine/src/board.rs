@@ -340,32 +340,42 @@ pub(crate) async fn board_of(
             ),
         )
     };
-    let month = long.read("users", async {
-        let (mau, known, anonymous) = futures::join!(
+    let counted = async {
+        let (people, known, visits) = futures::join!(
             q.sql(project, &mau_sql),
             q.sql(project, &known_sql),
             q.sql(project, &anonymous_sql),
         );
         let n = |r: &openlens_query::QueryResult, col| r.rows.first().map_or(0, |r| int(r, col));
-        let (mau, known, visits) = (n(&mau?, "n"), n(&known?, "n"), anonymous?);
-        let mean = |n: i64| Span::days(30).mean(daily, n);
-        let (followed, users) = (mau, n(&visits, "users"));
+        let (people, known, visits) = (people?, known?, visits?);
+        let (visitors, users) = (n(&visits, "n"), n(&visits, "users"));
+        Ok::<_, EngineError>((n(&people, "n"), n(&known, "n"), visitors, users))
+    };
+    let month = async {
         Ok::<_, EngineError>(if daily.on() {
+            let (followed, known, everyone, users) =
+                long.read("users of the days", counted).await?;
+            let mean = |n: i64| Span::days(30).mean(daily, n);
             Month {
                 mau: mean(users),
                 known,
-                anonymous: mean(n(&visits, "n") - users),
+                anonymous: mean(everyone - users),
                 followed,
             }
         } else {
+            let once = async {
+                let (mau, known, anonymous, _) = counted.await?;
+                Ok::<_, EngineError>((mau, known, anonymous))
+            };
+            let (mau, known, anonymous) = long.read("users", once).await?;
             Month {
                 mau,
                 known,
-                anonymous: n(&visits, "n"),
-                followed,
+                anonymous,
+                followed: mau,
             }
         })
-    });
+    };
     let sessions = board_sessions::SessionRows::of(
         &src,
         role,
@@ -802,7 +812,7 @@ pub(crate) async fn board_of(
 }
 
 /// The numbers of people that take long to count (D-266).
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Month {
     mau: i64,
     known: i64,
