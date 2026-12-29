@@ -25,7 +25,7 @@ use super::*;
 /// Reads of a few named events are not concerned (`openlens_query::Reads`).
 const ALLOWED: &[(&str, &str)] = &[
     (
-        "SELECT DISTINCT distinct_id FROM raw_events",
+        "SELECT DISTINCT distinct_id, date FROM raw_events",
         "linked visits: held to the ids of `person_aliases`, sessions or not",
     ),
     (
