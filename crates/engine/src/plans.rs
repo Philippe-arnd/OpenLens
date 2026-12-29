@@ -86,24 +86,24 @@ impl Conversion {
     }
 }
 
-/// The board's plan blocks: the moves, and the comparisons of who
-/// converts; nothing without plans in the map.
+/// The board's plan block: the moves and the conversion; none without
+/// plans in the map.
 pub(crate) async fn read(
     q: &QueryEngine,
     project: &str,
     f: &Filters,
     map: Option<&FeatureMap>,
     people90: &str,
-) -> Result<(Option<PlanMoves>, Vec<Candidate>)> {
+) -> Result<Option<PlanMoves>> {
     let Some(m) = map.filter(|m| !m.plans.is_empty()) else {
-        return Ok((None, Vec::new()));
+        return Ok(None);
     };
-    let (mut moved, (conversion, compared)) = futures::try_join!(
+    let (mut moved, conversion) = futures::try_join!(
         moves(q, project, f, m),
         conversion(q, project, f, m, people90)
     )?;
     moved.conversion = conversion;
-    Ok((Some(moved), compared))
+    Ok(Some(moved))
 }
 
 /// Upgrades and downgrades over the last 90 days, from each user's
@@ -194,23 +194,15 @@ pub(crate) async fn moves(
     Ok(out)
 }
 
-/// Conversion (#713): of the free users, how many move to a paid plan
-/// within 30 days of their first visit, per week of first visit (#714),
-/// and the same for those who used each feature in their first week
-/// against the others (#1149). Only when the map tells free from paid
-/// plans.
-pub(crate) async fn conversion(
-    q: &QueryEngine,
-    project: &str,
-    f: &Filters,
-    m: &FeatureMap,
-    people90: &str,
-) -> Result<(Option<Conversion>, Vec<Candidate>)> {
+/// The free users first seen 30 to 89 days ago (`free_users`: `wk`, the
+/// week of their first visit, and `converted`, 1 when they moved to a paid
+/// plan within 30 days), as the start of a query. None unless the map tells
+/// free from paid plans.
+fn free_users(f: &Filters, m: &FeatureMap, people90: &str) -> Result<Option<String>> {
     let Some(paid) = m.plan_paid_sql() else {
-        return Ok((None, Vec::new()));
+        return Ok(None);
     };
     let first_week = f.local("c.first_seen")?;
-    let q = &q.with_params(&f.params()?);
     let w = Filters {
         role: None,
         release: None,
@@ -219,7 +211,7 @@ pub(crate) async fn conversion(
     .clause(90)?;
     // Users first seen 30 to 89 days ago: their 30 days are over.
     let base = crate::insights::rolled_cohort_base(people90, CONVERSION_DAYS);
-    let free = format!(
+    Ok(Some(format!(
         "{base}, plan_marks AS (SELECT distinct_id, timestamp, {paid} AS paid FROM events \
                                 WHERE {w} AND event = '$identify' AND plan IS NOT NULL), \
          plan_times AS (SELECT distinct_id, min(CASE WHEN paid = 0 THEN timestamp END) AS free_at, \
@@ -233,21 +225,28 @@ pub(crate) async fn conversion(
                         FROM cohort c JOIN plan_times p ON c.distinct_id = p.distinct_id \
                         WHERE p.free_at IS NOT NULL AND p.free_at <= c.first_seen + INTERVAL '7 days' \
                         AND (p.paid_at IS NULL OR p.paid_at > p.free_at))"
-    );
+    )))
+}
+
+/// Conversion (#713): of the free users, how many move to a paid plan
+/// within 30 days of their first visit, per week of first visit (#714).
+/// Only when the map tells free from paid plans.
+async fn conversion(
+    q: &QueryEngine,
+    project: &str,
+    f: &Filters,
+    m: &FeatureMap,
+    people90: &str,
+) -> Result<Option<Conversion>> {
+    let Some(free) = free_users(f, m, people90)? else {
+        return Ok(None);
+    };
+    let q = &q.with_params(&f.params()?);
     let totals = format!(
         "{free} SELECT wk, count(*) AS n, sum(converted) AS conv FROM free_users GROUP BY wk ORDER BY wk"
     );
-    let early = format!(
-        "{free}, early AS (SELECT e.distinct_id, e.feature FROM ev e JOIN cohort c ON e.distinct_id = c.distinct_id \
-           WHERE e.feature IS NOT NULL AND e.first_ts <= c.first_seen + INTERVAL '7 days' \
-           GROUP BY e.distinct_id, e.feature) \
-         SELECT early.feature AS feature, count(*) AS users, sum(fu.converted) AS conv \
-         FROM early JOIN free_users fu ON early.distinct_id = fu.distinct_id GROUP BY early.feature"
-    );
-    let (totals, early) = futures::join!(q.sql(project, &totals), q.sql(project, &early));
-    let t = totals?.rows;
     let mut conversion = Conversion::default();
-    for r in &t {
+    for r in &q.sql(project, &totals).await?.rows {
         let (n, conv) = (int(r, "n"), int(r, "conv"));
         conversion.free_users += n;
         conversion.converted += conv;
@@ -255,12 +254,44 @@ pub(crate) async fn conversion(
             conversion.weekly.push((wk, conv as f64 / n as f64));
         }
     }
-    let (n_all, conv_all) = (conversion.free_users, conversion.converted);
-    let early: Vec<(String, i64, i64)> = early?
+    Ok((conversion.free_users > 0).then_some(conversion))
+}
+
+/// The conversion of those who used each feature in their first week
+/// against the others (#1149); `all` is the board's conversion, none when
+/// nobody is judged.
+pub(crate) async fn converted(
+    q: &QueryEngine,
+    project: &str,
+    f: &Filters,
+    map: Option<&FeatureMap>,
+    people90: &str,
+    all: Option<&Conversion>,
+) -> Result<Vec<Candidate>> {
+    let (Some(m), Some(all)) = (map, all) else {
+        return Ok(Vec::new());
+    };
+    let Some(free) = free_users(f, m, people90)? else {
+        return Ok(Vec::new());
+    };
+    let q = &q.with_params(&f.params()?);
+    let early = format!(
+        "{free}, early AS (SELECT e.distinct_id, e.feature FROM ev e JOIN cohort c ON e.distinct_id = c.distinct_id \
+           WHERE e.feature IS NOT NULL AND e.first_ts <= c.first_seen + INTERVAL '7 days' \
+           GROUP BY e.distinct_id, e.feature) \
+         SELECT early.feature AS feature, count(*) AS users, sum(fu.converted) AS conv \
+         FROM early JOIN free_users fu ON early.distinct_id = fu.distinct_id GROUP BY early.feature"
+    );
+    let early: Vec<(String, i64, i64)> = q
+        .sql(project, &early)
+        .await?
         .rows
         .iter()
         .filter_map(|r| Some((text(r, "feature")?, int(r, "users"), int(r, "conv"))))
         .collect();
-    let compared = crate::insights::found::conversion(n_all, conv_all, &early);
-    Ok(((n_all > 0).then_some(conversion), compared))
+    Ok(crate::insights::found::conversion(
+        all.free_users,
+        all.converted,
+        &early,
+    ))
 }

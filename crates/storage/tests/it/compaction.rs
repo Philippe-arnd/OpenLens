@@ -117,6 +117,42 @@ fn a_day_of_mixed_segments_compacts_sorted_once_per_uuid() {
     assert!(keys.windows(2).all(|k| k[0] <= k[1]));
 }
 
+/// Each send corrects the client's clock again, so a resent event can come
+/// back with another time, and other events of its name in between: it is
+/// still stored once (#1195).
+#[test]
+fn an_event_sent_twice_with_another_time_is_stored_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = Utc.with_ymd_and_hms(2026, 11, 20, 9, 0, 0).unwrap();
+    let mut sent = Vec::new();
+    for name in ["$click", "$pageview", "signup"] {
+        for i in 0..5 {
+            let mut e = ev("p", t + Duration::minutes(i));
+            e.event = name.into();
+            sent.push(e);
+        }
+    }
+    let mut again = sent.clone();
+    for e in &mut again {
+        e.timestamp += Duration::seconds(90);
+    }
+    for batch in [&sent, &again] {
+        // Opened again each time: a restart forgets the uuids seen lately.
+        let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+        w.append(batch).unwrap();
+        w.flush().unwrap();
+    }
+    assert_eq!(count_rows(dir.path(), "p").unwrap(), 2 * sent.len());
+    assert_eq!(compact(dir.path(), "p", Utc::now()).unwrap(), 1);
+    let mut stored = uuids(&read_day(
+        &dir.path().join("events/project=p/date=2026-11-20"),
+    ));
+    let mut expected: Vec<String> = sent.into_iter().map(|e| e.uuid).collect();
+    stored.sort();
+    expected.sort();
+    assert_eq!(stored, expected);
+}
+
 /// A segment written before the typed columns (#449, #482) has none: compaction
 /// merges it with new segments and fills them in from `properties`, the
 /// same values a new segment gets at write time.

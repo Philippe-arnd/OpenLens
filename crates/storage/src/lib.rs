@@ -23,6 +23,7 @@ mod pending;
 mod recent;
 pub mod relabel;
 mod returned;
+mod rewrite;
 mod segments;
 mod typed;
 pub use disk::{COST_DAYS, DiskUse, disk_use, tree_bytes};
@@ -30,6 +31,7 @@ pub use pending::Pending;
 use pending::projects_of;
 use recent::{Recent, uuid_key};
 pub use returned::take_back;
+use rewrite::rewrite_day;
 pub use segments::{
     DaySize, SegmentFacts, count_rows, day_sizes, days_without_events, segment_facts, segment_files,
 };
@@ -46,7 +48,6 @@ use arrow::datatypes::{DataType, Field, Schema, SchemaRef, TimeUnit};
 use chrono::{DateTime, Utc};
 use openlens_event::Event;
 use parquet::arrow::ArrowWriter;
-use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::basic::{Compression, ZstdLevel};
 use parquet::file::properties::WriterProperties;
 
@@ -367,6 +368,14 @@ impl Writer {
         pending::days_of(&self.buffer)
     }
 
+    /// The releases of the events buffered now, as [`Pending::releases`]
+    /// gives them (#1199).
+    pub fn buffered_releases(
+        &self,
+    ) -> std::collections::BTreeMap<String, std::collections::BTreeSet<u64>> {
+        pending::releases_of(&self.buffer)
+    }
+
     /// Write buffered events to Parquet and start a fresh WAL. Returns the
     /// number of events flushed.
     pub fn flush(&mut self) -> Result<usize> {
@@ -636,19 +645,28 @@ pub fn erase(root: &Path, project: &str, ids: &HashSet<String>) -> Result<usize>
     if ids.is_empty() {
         return Ok(0);
     }
-    let removed = rewrite_files(root, project, |b| {
-        let Some(col) = b
-            .column_by_name("distinct_id")
-            .and_then(|c| c.as_any().downcast_ref::<arrow::array::StringArray>())
-        else {
-            return Ok((b.clone(), 0));
-        };
-        let keep: arrow::array::BooleanArray = (0..col.len())
-            .map(|i| Some(col.is_null(i) || !ids.contains(col.value(i))))
-            .collect();
-        let gone = b.num_rows() - keep.true_count();
-        Ok((arrow::compute::filter_record_batch(b, &keep)?, gone))
-    })?;
+    let pdir = project_dir(root, project)?;
+    let mut removed = 0;
+    if pdir.is_dir() {
+        for date in fs::read_dir(&pdir)? {
+            let date = date?.path();
+            if !date.is_dir() {
+                continue;
+            }
+            let day = segments::day_of(&date);
+            removed += rewrite_day(&date, &mut |b: &RecordBatch| {
+                let (kept, gone) = without_people(b, ids)?;
+                // Before the events: a crash in between leaves no count of
+                // them.
+                if gone > 0
+                    && let Some(day) = day
+                {
+                    rollup::forget_partial(root, project, day)?;
+                }
+                Ok((kept, gone))
+            })?;
+        }
+    }
     // The rollups hold these people too, also past retention (D-026).
     let days = rollup::erase(root, project, ids)?;
     if removed > 0 || days > 0 {
@@ -669,23 +687,26 @@ pub fn erase_day(
     if ids.is_empty() || !dir.is_dir() {
         return Ok(0);
     }
-    let removed = rewrite_day(&dir, &mut |b: &RecordBatch| {
-        let Some(col) = b
-            .column_by_name("distinct_id")
-            .and_then(|c| c.as_any().downcast_ref::<arrow::array::StringArray>())
-        else {
-            return Ok((b.clone(), 0));
-        };
-        let keep: arrow::array::BooleanArray = (0..col.len())
-            .map(|i| Some(col.is_null(i) || !ids.contains(col.value(i))))
-            .collect();
-        let gone = b.num_rows() - keep.true_count();
-        Ok((arrow::compute::filter_record_batch(b, &keep)?, gone))
-    })?;
+    let removed = rewrite_day(&dir, &mut |b: &RecordBatch| without_people(b, ids))?;
     if removed > 0 {
         rollup::bump();
     }
     Ok(removed)
+}
+
+/// `b` without the events of `ids`, and how many they were.
+fn without_people(b: &RecordBatch, ids: &HashSet<String>) -> Result<(RecordBatch, usize)> {
+    let Some(col) = b
+        .column_by_name("distinct_id")
+        .and_then(|c| c.as_any().downcast_ref::<arrow::array::StringArray>())
+    else {
+        return Ok((b.clone(), 0));
+    };
+    let keep: arrow::array::BooleanArray = (0..col.len())
+        .map(|i| Some(col.is_null(i) || !ids.contains(col.value(i))))
+        .collect();
+    let gone = b.num_rows() - keep.true_count();
+    Ok((arrow::compute::filter_record_batch(b, &keep)?, gone))
 }
 
 /// Clean the page URL of every stored event with
@@ -742,41 +763,6 @@ fn rewrite_files(
         if date.is_dir() {
             total += rewrite_day(&date, &mut f)?;
         }
-    }
-    Ok(total)
-}
-
-/// [`rewrite_files`] for one day directory.
-fn rewrite_day(
-    date: &Path,
-    f: &mut impl FnMut(&RecordBatch) -> Result<(RecordBatch, usize)>,
-) -> Result<usize> {
-    let mut total = 0;
-    let files: Vec<PathBuf> = fs::read_dir(date)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "parquet"))
-        .collect();
-    for file in files {
-        let reader = ParquetRecordBatchReaderBuilder::try_new(File::open(&file)?)?.build()?;
-        let mut out = Vec::new();
-        let mut changed = 0;
-        for b in reader {
-            let (nb, n) = f(&b?)?;
-            changed += n;
-            out.push(nb);
-        }
-        if changed == 0 {
-            continue;
-        }
-        total += changed;
-        // A file written before the typed columns gets them (#449).
-        let out = out.iter().map(typed::conform).collect::<Result<Vec<_>>>()?;
-        let merged = arrow::compute::concat_batches(&event_schema(), &out)?;
-        if merged.num_rows() > 0 {
-            write_parquet(date, &merged)?;
-        }
-        fs::remove_file(&file)?;
-        sync_dir(date)?;
     }
     Ok(total)
 }
@@ -908,30 +894,33 @@ fn sorted(batch: &RecordBatch) -> Result<RecordBatch> {
 /// compared with the same month a year earlier. Fixed by design (D-015).
 pub const EVENT_RETENTION_DAYS: i64 = 400;
 
-/// Delete a project's day partitions older than [`EVENT_RETENTION_DAYS`].
-/// Returns the number of days removed.
+/// Delete a project's day partitions older than [`EVENT_RETENTION_DAYS`],
+/// and what their rollups say of how each session started. Returns the
+/// number of days removed. The caller holds the maintenance lock.
 pub fn prune(root: &Path, project: &str, now: DateTime<Utc>) -> Result<usize> {
     let pdir = project_dir(root, project)?;
-    let cutoff = format!(
-        "date={}",
-        (now - chrono::Duration::days(EVENT_RETENTION_DAYS)).format("%Y-%m-%d")
-    );
-    // Rollups stay: they hold counts for looking further back (D-026).
-    if !pdir.is_dir() {
-        return Ok(0);
-    }
+    let first = (now - chrono::Duration::days(EVENT_RETENTION_DAYS)).date_naive();
+    let cutoff = format!("date={}", first.format("%Y-%m-%d"));
     let mut removed = 0;
-    for entry in fs::read_dir(&pdir)? {
-        let path = entry?.path();
-        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        // `date=YYYY-MM-DD` sorts like the date it names.
-        if path.is_dir() && name.starts_with("date=") && name.len() == 15 && name < cutoff.as_str()
-        {
-            fs::remove_dir_all(&path)?;
-            removed += 1;
+    if pdir.is_dir() {
+        for entry in fs::read_dir(&pdir)? {
+            let path = entry?.path();
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            // `date=YYYY-MM-DD` sorts like the date it names.
+            if path.is_dir()
+                && name.starts_with("date=")
+                && name.len() == 15
+                && name < cutoff.as_str()
+            {
+                fs::remove_dir_all(&path)?;
+                removed += 1;
+            }
         }
     }
+    // Rollups stay: they hold counts for looking further back (D-026). The
+    // days in the cold tier have no events here, and the same limit.
+    rollup::forget_starts(root, project, first)?;
     Ok(removed)
 }

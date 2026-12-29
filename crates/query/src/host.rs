@@ -26,7 +26,7 @@ const FLOOR: u64 = 128 * MIB;
 /// known: with the rest of the process, measured at 1.2-1.4 GB under a
 /// 2 GiB cap at 4 M events (D-133), it keeps OpenLens between 1 and 2 GiB.
 /// A query that needs more spills to disk or answers
-/// *narrow the dates* (D-071, D-074) instead of growing with the machine.
+/// *narrow the dates* (D-071, D-267) instead of growing with the machine.
 const CEILING: u64 = 768 * MIB;
 
 /// The memory this process may use, in bytes: the cgroup limit (v2, then

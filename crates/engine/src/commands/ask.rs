@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
-use crate::{Board as BoardData, ErrorGroup, FeatureContext, Filters, VitalReport};
+use crate::{ErrorGroup, FeatureContext, Filters, FullBoard, VitalReport};
 
 /// Longest role name the board is filtered by; a longer one is ignored.
 const MAX_ROLE: usize = 64;
@@ -58,18 +58,18 @@ impl Command for Board {
     const NAME: &'static str = "ask.board";
     const ACCESS: Access = Access::Read;
     type Input = BoardInput;
-    type Output = BoardData;
+    type Output = FullBoard;
 
     async fn run<H: Host>(
         host: &H,
         caller: &Caller,
         input: BoardInput,
-    ) -> Result<BoardData, Error> {
+    ) -> Result<FullBoard, Error> {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         let mut f = filters(caller, "UTC");
         f.role = input.role.filter(|r| r.len() <= MAX_ROLE);
         let map = host.feature_map(&p.id).await;
-        host.board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
+        host.full_board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
             .await
             .map_err(unavailable)
     }

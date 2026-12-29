@@ -277,7 +277,7 @@ async fn requests_that_never_reached_the_server_are_no_regression() {
             .filter(|c| c.kind == "release_errors")
             .all(|c| c.difference.is_some_and(|d| d.abs() < f64::EPSILON)),
         "{:?}",
-        b.compared
+        b.detail.compared
     );
     assert!(b.sessions.error_rate.abs() < f64::EPSILON, "not errors");
 }

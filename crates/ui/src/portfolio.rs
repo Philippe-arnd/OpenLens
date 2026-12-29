@@ -106,7 +106,10 @@ fn row(r: &Row) -> Markup {
             @match &r.outcomes {
                 Some(o) => {
                     td.num { (compact(o.reach)) }
-                    td.num { (compact(o.visitors)) }
+                    td.num {
+                        (compact(o.visitors))
+                        @if let Some(s) = r.visitors_age_secs { br; span.muted.small { (age(s)) } }
+                    }
                     td.num { (rate(o.value.map(|v| html! { (pct(v)) }), o.not_enough_data.as_deref())) }
                     td.num { (share(o.retention)) }
                     td.num { (rate(o.quality.map(|v| html! { (pct(v)) }), o.not_enough_data.as_deref())) }
@@ -178,6 +181,7 @@ mod tests {
             board_url: format!("/p/{name}"),
             computing: !kept,
             board_age_secs: kept.then_some(120),
+            visitors_age_secs: None,
             last_compute_secs: Some(3),
             outcomes: kept.then(|| Outcomes {
                 reach: 42,
@@ -268,6 +272,15 @@ mod tests {
         assert!(blog.contains("Computing") && blog.contains("about 3 s"));
         let shop = &html[html.find("/p/shop").unwrap()..html.find("/p/blog").unwrap()];
         assert!(!shop.contains("Computing") && shop.contains("Not analysed yet"));
+    }
+
+    /// D-266: visitors counted before the board say how long ago.
+    #[test]
+    fn a_row_dates_visitors_older_than_its_board() {
+        let mut shop = r("shop", true);
+        assert!(!row(&shop).into_string().contains("25 min ago"));
+        shop.visitors_age_secs = Some(1_500);
+        assert!(row(&shop).into_string().contains("25 min ago"));
     }
 
     /// #1148: the author's words and when, even while the board computes.

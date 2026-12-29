@@ -155,6 +155,7 @@ fn tools() -> Vec<Tool> {
 /// The project brief (about 1.5k tokens), rebuilt daily and when the map
 /// changes: it sits in the cached prefix.
 async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
+    let generation = state.boards.generation(&p.id);
     let map = crate::load_map(state, &p.id).await;
     let version = map.as_ref().map_or(0, |(_, v)| *v);
     if let Some((v, b)) = state.caches.ask_briefs.get(&p.id)
@@ -176,9 +177,9 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
             b.users.dau, b.users.wau, b.users.mau, b.users.stickiness, b.sessions.count,
             words(b.sessions.bounce_rate), words(b.sessions.error_rate)
         ));
-        if !b.releases.is_empty() {
+        if !b.detail.releases.is_empty() {
             s.push_str("releases (newest first): release\tusers\tsessions\terror rate\tbounce\n");
-            for r in b.releases.iter().take(3) {
+            for r in b.detail.releases.iter().take(3) {
                 s.push_str(&format!(
                     "{}\t{}\t{}\t{:.3}\t{:.3}\n",
                     r.release, r.users, r.sessions, r.error_rate, r.bounce_rate
@@ -196,10 +197,8 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
             return s;
         }
     }
-    state
-        .caches
-        .ask_briefs
-        .insert(p.id.clone(), (version, s.clone()));
+    let (briefs, kept) = (&state.caches.ask_briefs, (version, s.clone()));
+    crate::privacy::keep(state, &p.id, generation, briefs, p.id.clone(), kept);
     s
 }
 
@@ -250,7 +249,7 @@ async fn run_tool(
                         value_cell(&b.sessions.value),
                         value_name(&b.sessions.value)
                     );
-                    for r in b.releases.iter().take(MAX_ROWS) {
+                    for r in b.detail.releases.iter().take(MAX_ROWS) {
                         t.push_str(&format!(
                             "\n{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{:.2}\t{}",
                             r.release,
@@ -487,6 +486,7 @@ pub(crate) async fn answer(
     if !rate_ok(state, user) {
         return Err(format!("At most {PER_HOUR} questions an hour."));
     }
+    let generation = state.boards.generation(&p.id);
     let brief = brief(state, p).await;
     let tools = tools();
     let lower = question.to_lowercase();
@@ -531,10 +531,8 @@ pub(crate) async fn answer(
         if last {
             llm::no_more_calls(&cfg, &mut body);
         }
-        state
-            .caches
-            .ask_last_sent
-            .insert(p.id.clone(), body.clone());
+        let (sent, kept) = (&state.caches.ask_last_sent, body.clone());
+        crate::privacy::keep(state, &p.id, generation, sent, p.id.clone(), kept);
         let c2 = cfg.clone();
         let sent = tokio::task::spawn_blocking(move || llm::send(&c2, &body))
             .await

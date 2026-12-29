@@ -322,7 +322,9 @@ impl Command for Subtraction {
             .await
             .map_err(|e| match e {
                 crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
-                crate::EngineError::Query(_) => Error::Unavailable(e.to_string()),
+                crate::EngineError::Query(_) | crate::EngineError::Unread(_) => {
+                    Error::Unavailable(e.to_string())
+                }
             })
     }
 }

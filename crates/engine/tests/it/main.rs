@@ -22,7 +22,10 @@ mod announcements;
 mod board_cohorts;
 mod board_curves;
 mod board_people;
+mod board_reads;
+mod board_unread;
 mod board_window;
+mod board_zones;
 mod capture_coverage;
 mod churn_rollup;
 mod click_labels;
@@ -37,6 +40,7 @@ mod jobs;
 mod journeys;
 mod learnings;
 mod lifecycle;
+mod long_numbers;
 mod maintenance;
 mod map_lookups;
 mod map_shape;
@@ -48,6 +52,7 @@ mod plans;
 mod reach;
 mod reader_scope;
 mod real_journeys;
+mod release_days;
 mod release_git;
 mod release_write;
 mod releases;
@@ -59,6 +64,7 @@ mod sql_quote;
 mod stats_windows;
 mod status_page;
 mod stored_totals;
+mod task_times;
 mod typed_facts;
 mod uptime_days;
 mod uptime_one_definition;
@@ -155,7 +161,7 @@ async fn board_numbers_follow_the_kpi_definitions() {
     );
     assert_eq!(b.features[0].key, "search", "ranked by users first");
     assert!(b.roles.iter().any(|r| r.role.as_deref() == Some("member")));
-    assert_eq!(b.releases[0].release, "v2", "newest release first");
+    assert_eq!(b.detail.releases[0].release, "v2", "newest release first");
     let lcp = b.vitals.iter().find(|v| v.name == "LCP").unwrap();
     assert_eq!(lcp.samples, 2);
     assert!(lcp.p75 > 1800.0);
@@ -410,17 +416,18 @@ async fn insights_find_every_planted_pattern() {
     );
     // Who uses what: the blind role barely touches the blind feature.
     let used = |role: &str, feat: &str| {
-        b.role_features
+        b.detail
+            .role_features
             .iter()
             .find(|(r, f, _)| r == role && f == feat)
             .map_or(0, |x| x.2)
     };
-    assert!(!b.role_features.is_empty());
+    assert!(!b.detail.role_features.is_empty());
     assert!(
         used(planted::BLIND_ROLE, planted::BLIND_FEATURE) * 5
             < used("member", planted::BLIND_FEATURE).max(1),
         "{:?}",
-        b.role_features
+        b.detail.role_features
     );
     // The place people left leads to the sessions where those users left.
     let left =
@@ -428,7 +435,7 @@ async fn insights_find_every_planted_pattern() {
             .await
             .unwrap();
     assert!(left.len() >= 8, "{}", left.len());
-    assert!(b.readiness.judged_users > 100);
+    assert!(b.detail.readiness.judged_users > 100);
 }
 
 /// The comparisons of `kind` worth a look: 8 people or sessions a side, a
@@ -466,7 +473,11 @@ async fn insights_find_almost_nothing_where_nothing_is_planted() {
     let q = QueryEngine::new(dir.path(), Limits::default());
     let b = board(&q, "p", &Filters::default(), None).await.unwrap();
     // Every family had candidates to test.
-    assert!(b.readiness.judged_users > 100, "{:?}", b.readiness);
+    assert!(
+        b.detail.readiness.judged_users > 100,
+        "{:?}",
+        b.detail.readiness
+    );
     assert!(
         b.flag_cohorts
             .iter()
@@ -474,7 +485,7 @@ async fn insights_find_almost_nothing_where_nothing_is_planted() {
         "{:?}",
         b.flag_cohorts
     );
-    assert!(b.role_features.len() >= openlens_testkit::UNPLANTED_FEATURES.len());
+    assert!(b.detail.role_features.len() >= openlens_testkit::UNPLANTED_FEATURES.len());
     // Five features, two roles and a flag, each kind held to a 5% false
     // discovery rate (D-109): a subject by chance at most.
     let all = b.comparisons();
@@ -497,8 +508,8 @@ async fn insights_find_almost_nothing_where_nothing_is_planted() {
 async fn a_solo_audience_compares_no_people() {
     let (_d, q) = dataset();
     let mut b = board(&q, "p", &Filters::default(), None).await.unwrap();
-    assert!(b.readiness.judged_users < 16);
-    b.audience = openlens_engine::audience::Audience::Solo;
+    assert!(b.detail.readiness.judged_users < 16);
+    b.home.audience = openlens_engine::audience::Audience::Solo;
     let people = ["retention", "last_place", "role_use", "finish"];
     assert!(b.comparisons().iter().all(|c| !people.contains(&c.kind)));
 }
@@ -608,7 +619,7 @@ async fn funnels_follow_declared_steps_in_order_and_flag_the_big_drop() {
     let b = board(&q, "p", &Filters::default(), Some((&map, 1)))
         .await
         .unwrap();
-    let f = &b.funnels[0];
+    let f = &b.detail.funnels[0];
     let users: Vec<i64> = f.steps.iter().map(|s| s.users).collect();
     assert_eq!(
         users,
@@ -787,6 +798,7 @@ async fn task_times_and_resurrected_users_follow_the_kpi_definitions() {
         .await
         .unwrap();
     let t = b
+        .detail
         .task_times
         .iter()
         .find(|t| t.feature == "export")
@@ -794,7 +806,7 @@ async fn task_times_and_resurrected_users_follow_the_kpi_definitions() {
     assert_eq!(t.tasks, 2, "the abandoned attempt is not a task: {t:?}");
     assert!((50.0..=310.0).contains(&t.median_secs), "{t:?}");
     assert!(t.p90_secs >= 240.0 && t.p90_secs <= 310.0, "{t:?}");
-    assert_eq!(b.users.resurrected, 1);
+    assert_eq!(b.users.resurrected, Some(1));
 }
 
 #[tokio::test]
@@ -847,11 +859,12 @@ async fn weekly_retention_cohorts_count_returning_users() {
     let q = QueryEngine::new(dir.path(), Limits::default());
     let b = board(&q, "p", &Filters::default(), None).await.unwrap();
     let c = b
+        .detail
         .retention
         .iter()
         .find(|r| r.week == start.to_string())
         .expect("the cohort");
-    assert_eq!(c.users, 10, "{:?}", b.retention);
+    assert_eq!(c.users, 10, "{:?}", b.detail.retention);
     assert_eq!(c.weeks.len(), 3, "three full weeks have started since");
     assert!(
         (c.weeks[0] - 0.5).abs() < 1e-9 && (c.weeks[1] - 0.2).abs() < 1e-9,
@@ -909,6 +922,6 @@ async fn users_bounces_and_cohorts_are_counted_as_documented() {
         "bob's and the visitor's sessions bounce: {}",
         b.sessions.bounce_rate
     );
-    let newest = b.retention.last().unwrap();
+    let newest = b.detail.retention.last().unwrap();
     assert_eq!(newest.users, 1, "only bob is new this week, not alice");
 }

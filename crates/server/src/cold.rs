@@ -271,6 +271,12 @@ pub(crate) fn rel(project: &str, day: NaiveDate) -> String {
     format!("events/project={project}/date={}", day.format("%Y-%m-%d"))
 }
 
+/// Whether the events of `day` are on S3 only, or on their way back from
+/// it: [`restore`] brings them one file at a time.
+pub(crate) fn is_cold(root: &Path, project: &str, day: NaiveDate) -> bool {
+    marker(root, project, day).is_file()
+}
+
 fn marker(root: &Path, project: &str, day: NaiveDate) -> PathBuf {
     markers(root)
         .join(format!("project={project}"))

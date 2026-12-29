@@ -109,7 +109,7 @@ pub(crate) fn purge_project(st: &AppState, project: &str) -> Result<bool, String
             .map_err(|_| "maintenance lock poisoned")?;
         crate::flush_now(st)?;
         remove_dirs(&project_dirs(st, project))?;
-        st.boards.bump(project);
+        crate::privacy::erased(st, project);
         st.boards.closed().project_changed(project);
         copy.map_err(|e| format!("the project is deleted, but not its S3 copy: {e}"))?;
     }

@@ -6,7 +6,7 @@
 //! another feature map is read from its events.
 
 use chrono::{Duration, Utc};
-use openlens_engine::{Board, Filters, board, rollups::day_features};
+use openlens_engine::{Filters, FullBoard, board, rollups::day_features};
 use openlens_event::Event;
 use openlens_featuremap::{FeatureMap, parse};
 use openlens_query::{Limits, QueryEngine};
@@ -149,11 +149,13 @@ fn seed() -> tempfile::TempDir {
 }
 
 /// Roll up every closed day with the map `version`, as the server does.
+/// Returns them, oldest first.
 async fn roll_up(root: &std::path::Path, version: i64) -> Vec<chrono::NaiveDate> {
     let q = QueryEngine::new(root, Limits::default());
     let m = map(version);
     let features = day_features(Some((&m, version)));
-    let days = rollup::missing(root, "p", Utc::now()).unwrap();
+    let mut days = rollup::missing(root, "p", Utc::now()).unwrap();
+    days.sort();
     assert!(days.len() >= 10, "most of the data is on closed days");
     for d in &days {
         let label = d.format("%Y-%m-%d").to_string();
@@ -165,13 +167,13 @@ async fn roll_up(root: &std::path::Path, version: i64) -> Vec<chrono::NaiveDate>
 
 /// The people blocks, the sessions block and the releases table of a
 /// board, in a stable order.
-fn people(b: &Board) -> String {
+fn people(b: &FullBoard) -> String {
     format!("{}\n{}", people_only(b), sessions(b))
 }
 
 /// The sessions block and the releases table of a board (averages
 /// rounded: the order of a parallel sum may change their last bits).
-fn sessions(b: &Board) -> String {
+fn sessions(b: &FullBoard) -> String {
     let s = &b.sessions;
     let sessions = format!(
         "sessions {} {:.3} {:.6} {:.6} {:.6} value {} {} {}",
@@ -185,6 +187,7 @@ fn sessions(b: &Board) -> String {
         s.value.completion
     );
     let releases: Vec<String> = b
+        .detail
         .releases
         .iter()
         .map(|r| {
@@ -207,7 +210,7 @@ fn sessions(b: &Board) -> String {
 }
 
 /// The people blocks of a board, in a stable order.
-fn people_only(b: &Board) -> String {
+fn people_only(b: &FullBoard) -> String {
     let mut features: Vec<_> = b
         .features
         .iter()
@@ -218,11 +221,20 @@ fn people_only(b: &Board) -> String {
     roles.sort();
     let mut gaps = b.role_gaps.clone();
     gaps.sort();
-    let mut role_features = b.role_features.clone();
+    let mut role_features = b.detail.role_features.clone();
     role_features.sort();
+    // The daily curves of the users and of the features.
+    let curves = b.curves.as_ref().unwrap();
+    let daily: Vec<i64> = curves.series.iter().map(|d| d.users).collect();
+    let mut by_feature: Vec<_> = curves
+        .features
+        .iter()
+        .map(|c| (c.key.clone(), c.daily.clone()))
+        .collect();
+    by_feature.sort();
     let u = &b.users;
     format!(
-        "users {} {} {} known {} anonymous {}\nseries {:?}\nfeatures {features:?}\nroles {roles:?} {gaps:?}\nrole x feature {role_features:?}",
+        "users {} {} {} known {} anonymous {}\nseries {:?}\nfeatures {features:?}\nroles {roles:?} {gaps:?}\nrole x feature {role_features:?}\ncurves {daily:?} {by_feature:?}",
         u.dau, u.wau, u.mau, u.known, u.anonymous, b.dau_series
     )
 }
@@ -253,11 +265,9 @@ async fn boards_with(root: &std::path::Path, version: i64, all: bool) -> Vec<Str
             environment: "staging".into(),
             ..Filters::default()
         },
-        // Sessions count user-days on the project's days, which are not the
-        // rollup's UTC days here (the crossing session starts on Paris's
-        // next day). Only sessions and releases are compared: the daily
-        // series and features of such a zone stay on the events (D-040),
-        // so a day without its events shows there.
+        // The reader's days are not the rollup's UTC days here: the crossing
+        // session starts on Paris's next day, and the people of a UTC day
+        // may be on two of Paris's (D-262).
         Filters {
             tz: "Europe/Paris".into(),
             ..Filters::default()
@@ -265,9 +275,8 @@ async fn boards_with(root: &std::path::Path, version: i64, all: bool) -> Vec<Str
     ];
     let n = if all { filters.len() } else { 1 };
     for f in filters.into_iter().take(n) {
-        let utc = f.tz == "UTC";
         let b = board(&q, "p", &f, Some((&m, version))).await.unwrap();
-        out.push(if utc { people(&b) } else { sessions(&b) });
+        out.push(people(&b));
     }
     out
 }
@@ -347,6 +356,52 @@ async fn a_day_rolled_with_an_older_map_is_read_from_its_events() {
     assert!(b1.unavailable_days.is_empty());
 }
 
+/// What the board shows from each of the tables it reads closed days from.
+async fn from_every_table(root: &std::path::Path) -> String {
+    let (q, m) = (QueryEngine::new(root, Limits::default()), map(1));
+    let b = board(&q, "p", &Filters::default(), Some((&m, 1)))
+        .await
+        .unwrap();
+    let mut completed: Vec<_> = b
+        .features
+        .iter()
+        .map(|f| (f.key.clone(), f.completed, f.completed_users))
+        .collect();
+    completed.sort();
+    format!("{}\ncompleted {completed:?}", people(&b))
+}
+
+/// The tables of a day are written one by one, and boards are computed in
+/// between (#1196, D-261). Each block takes a day from its own table when
+/// that table has it, whatever the other tables have, so the numbers stay
+/// the same. Here every closed day has one of the board's tables only.
+#[tokio::test]
+async fn a_board_computed_between_two_tables_of_a_day_has_the_same_numbers() {
+    let dir = seed();
+    let root = dir.path();
+    let events_only = from_every_table(root).await;
+    let tables = [
+        "person_day",
+        "session_day",
+        "session_feature_day",
+        "success_day",
+    ];
+    let q = QueryEngine::new(root, Limits::default());
+    let m = map(1);
+    let features = day_features(Some((&m, 1)));
+    let days = rollup::missing(root, "p", Utc::now()).unwrap();
+    assert!(days.len() > tables.len(), "every table has a day");
+    for (day, table) in days.iter().zip(tables.iter().cycle()) {
+        let label = day.format("%Y-%m-%d").to_string();
+        let batches = q
+            .rollup_day("p", &label, Some(&[*table]), &features)
+            .await
+            .unwrap();
+        assert!(rollup::write(root, "p", *day, rollup::generation(), &batches).unwrap());
+    }
+    assert_eq!(from_every_table(root).await, events_only);
+}
+
 /// The value number (#1034, D-165): with a success event, task
 /// completion counts one task per session and feature with a success
 /// event, and only some complete; without one, it is the share of
@@ -365,7 +420,8 @@ async fn the_value_is_task_completion_with_a_success_event_else_the_share_of_ses
     // success event.
     assert!(v.started <= b.sessions.count, "{v:?}");
     assert!(
-        b.releases
+        b.detail
+            .releases
             .iter()
             .any(|r| r.value.completion && r.value.started > 0)
     );
@@ -480,45 +536,58 @@ async fn the_release_lifecycle_reads_closed_days_from_person_day_with_the_same_n
     assert_eq!(lifecycle(root, "UTC").await, utc);
     assert_eq!(lifecycle(root, "Europe/Paris").await, paris);
     // A rolled day whose events are gone still counts: the totals read the
-    // rollup (#729), and so does the UTC daily share.
+    // rollup (#729), and so do the daily shares, in every zone (D-267).
     drop_events(root, rolled[rolled.len() - 5]);
     assert_eq!(lifecycle(root, "UTC").await, utc);
+    assert_eq!(lifecycle(root, "Europe/Paris").await, paris);
 }
 
-/// The filter bar's latest releases (Errors, Pages, Events), in a stable
-/// form.
-async fn filter_releases(root: &std::path::Path, f: &Filters) -> String {
+/// The filter bar (Errors, Pages, Events): its latest releases, newest
+/// first, then its roles.
+async fn filter_bar(root: &std::path::Path, f: &Filters) -> String {
     let q = QueryEngine::new(root, Limits::default());
     let b = openlens_engine::filter_options(&q, "p", f, None)
         .await
         .unwrap();
-    let mut rows: Vec<String> = b
-        .releases
+    let releases = b.newest_releases.iter();
+    let mut roles: Vec<String> = b
+        .roles
         .iter()
-        .map(|r| format!("{} {} {}", r.release, r.first_seen, r.users))
+        .map(|r| format!("{:?} {}", r.role, r.users))
         .collect();
-    rows.sort();
+    // Roles with as many people come in any order.
+    roles.sort();
+    let mut rows: Vec<String> = releases
+        .map(|r| format!("{} {}", r.release, r.first_seen))
+        .collect();
+    rows.append(&mut roles);
     rows.join("\n")
 }
 
 #[tokio::test]
 #[ignore = "heavy: rolls up every closed day; run by `cargo xtask ci --heavy` (nightly, release tags)"]
-async fn the_filter_bar_releases_read_closed_days_from_person_day_with_the_same_numbers() {
+async fn the_filter_bar_reads_closed_days_from_person_day_with_the_same_numbers() {
     let dir = seed();
     let root = dir.path();
     let staging = Filters {
         environment: "staging".into(),
         ..Filters::default()
     };
-    let (all, stage) = (
-        filter_releases(root, &Filters::default()).await,
-        filter_releases(root, &staging).await,
+    let members = Filters {
+        role: Some("member".into()),
+        ..Filters::default()
+    };
+    let (all, stage, of_members) = (
+        filter_bar(root, &Filters::default()).await,
+        filter_bar(root, &staging).await,
+        filter_bar(root, &members).await,
     );
-    assert!(all.contains('v'), "{all}");
+    assert!(all.contains('v') && all.contains("member"), "{all}");
     let rolled = roll_up(root, 1).await;
     // A rolled day without its events still counts: it is read from the
-    // rollup (#748).
+    // rollup (#748), for one role too (D-267).
     drop_events(root, rolled[rolled.len() - 5]);
-    assert_eq!(filter_releases(root, &Filters::default()).await, all);
-    assert_eq!(filter_releases(root, &staging).await, stage);
+    assert_eq!(filter_bar(root, &Filters::default()).await, all);
+    assert_eq!(filter_bar(root, &staging).await, stage);
+    assert_eq!(filter_bar(root, &members).await, of_members);
 }

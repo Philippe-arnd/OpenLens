@@ -21,7 +21,8 @@ async fn line_and_page(q: &QueryEngine) -> (Line, Line) {
     let page = openlens_engine::churn(q, "p", None, &f, openlens_engine::churn::Quiet::default())
         .await
         .unwrap();
-    let l = board(q, "p", &f, None).await.unwrap().churn.unwrap();
+    let b = board(q, "p", &f, None).await.unwrap();
+    let l = b.home.churn.unwrap();
     (
         (l.active_at_start, l.churned_recent, l.median_days),
         (page.active_at_start, page.churned_recent, page.median_days),
@@ -161,4 +162,84 @@ async fn vitals_and_errors_alone_on_a_rolled_day_are_no_activity() {
     let (_base, base) = seed();
     let (_, without) = line_and_page(&base).await;
     assert_eq!(page.1, without.1 + 1, "quiet has left");
+}
+
+/// People › Retention draws the survival curve of the churn report (#619)
+/// from the daily tables (D-267), but for who cancelled: that is read from
+/// the events of the map's `churn_event`.
+#[tokio::test]
+async fn the_retention_curve_is_the_churn_reports_on_rolled_days() {
+    use openlens_engine::churn::{Quiet, Stay, churn, stay};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let evs: Vec<Event> = [
+        ("stays", "admin", "$pageview", vec![40, 20, 3]),
+        ("left", "member", "$pageview", vec![60, 41, 30]),
+        ("left-at-once", "member", "$pageview", vec![50]),
+        // Errors alone are no visit: gone since day 45.
+        ("only-errors", "member", "$pageview", vec![45]),
+        ("only-errors", "member", "$error", vec![2]),
+        // Here today, to cancel.
+        ("cancels", "admin", "$pageview", vec![25]),
+        ("cancels", "admin", "bye", vec![0]),
+    ]
+    .into_iter()
+    .flat_map(|(user, role, event, days)| days.into_iter().map(move |d| (user, role, event, d)))
+    .enumerate()
+    .map(|(n, (user, role, event, days_ago))| {
+        let e = E {
+            user,
+            role,
+            session: user,
+            event,
+            mins_ago: days_ago * 24 * 60,
+            feature: None,
+            release: "v1",
+            props: "{}",
+        };
+        mk(&e, n)
+    })
+    .collect();
+    w.append(&evs).unwrap();
+    w.flush().unwrap();
+
+    let map = parse("churn_event: bye\nfeatures:\n  - key: home\n    name: Home\n    entry: { routes: ['/'] }\n")
+        .map
+        .unwrap();
+    let everyone = Filters::default();
+    let members = Filters {
+        role: Some("member".into()),
+        ..Filters::default()
+    };
+    let asked = [
+        (None, &everyone),
+        (Some(&map), &everyone),
+        (Some(&map), &members),
+    ];
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let mut told = Vec::new();
+    for (map, f) in asked {
+        let r = churn(&q, "p", map, f, Quiet::default()).await.unwrap();
+        told.push(Stay {
+            window: r.window,
+            users: r.users,
+            survival: r.survival,
+            median_days: r.median_days,
+        });
+    }
+    assert_eq!(told[0].users, 5);
+    assert_ne!(told[0].survival, told[1].survival, "someone cancelled");
+    assert_eq!(told[2].users, 3);
+
+    // From the events, then from the tables of the days that are over, whose
+    // events are gone.
+    let (rolled, days) = rolled_copy(dir.path()).await;
+    drop_events(rolled.path(), &days);
+    for root in [dir.path(), rolled.path()] {
+        let q = QueryEngine::new(root, Limits::default());
+        for ((map, f), told) in asked.into_iter().zip(&told) {
+            assert_eq!(&stay(&q, "p", map, f).await.unwrap(), told, "{f:?}");
+        }
+    }
 }

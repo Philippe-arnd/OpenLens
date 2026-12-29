@@ -71,9 +71,14 @@ async fn vitals_rank_the_worst_page_and_lead_with_its_cause() {
 
     // The board explains the same vital, with the same first action.
     let b = board(&q, "p", &Filters::default(), None).await.unwrap();
-    let why = b.vitals_why.iter().find(|r| r.name == "LCP").unwrap();
+    let why = b
+        .detail
+        .vitals_why
+        .iter()
+        .find(|r| r.name == "LCP")
+        .unwrap();
     assert_eq!(why.first_action(), lcp.first_action());
-    assert!(b.vitals_why.iter().all(|r| r.rating != "good"));
+    assert!(b.detail.vitals_why.iter().all(|r| r.rating != "good"));
     // Its p75 is compared with the public limit of poor.
     let on = b.comparisons();
     let c = on
@@ -96,7 +101,12 @@ async fn a_late_hero_image_is_named_with_preload_first() {
         ("/docs", &[("LCP", 1200.0, fine), ("TTFB", 200.0, "")]),
     ]);
     let b = board(&q, "p", &Filters::default(), None).await.unwrap();
-    let lcp = b.vitals_why.iter().find(|r| r.name == "LCP").unwrap();
+    let lcp = b
+        .detail
+        .vitals_why
+        .iter()
+        .find(|r| r.name == "LCP")
+        .unwrap();
     assert_eq!(lcp.worst_pages[0].path, "/pricing");
     let top = &lcp.elements[0];
     assert_eq!(
@@ -203,7 +213,12 @@ async fn a_slow_first_byte_on_cold_connections_is_not_blamed_on_the_app() {
     assert_eq!(b.networks[0].network, "4g");
     assert_eq!(b.median_rtt_ms, Some(50.0));
     let b = board(&q, "p", &Filters::default(), None).await.unwrap();
-    let why = b.vitals_why.iter().find(|r| r.name == "TTFB").unwrap();
+    let why = b
+        .detail
+        .vitals_why
+        .iter()
+        .find(|r| r.name == "TTFB")
+        .unwrap();
     let said = why.ttfb.as_ref().unwrap().sentence();
     assert!(said.contains("connection setup"), "{said}");
 
@@ -356,7 +371,7 @@ async fn told(q: &QueryEngine) -> String {
     let page = openlens_engine::vitals(q, "p", &Filters::default(), None)
         .await
         .unwrap();
-    serde_json::to_string(&(&b.vitals, &b.vitals_why, &page)).unwrap()
+    serde_json::to_string(&(&b.vitals, &b.detail.vitals_why, &page)).unwrap()
 }
 
 /// Files written before the typed columns (#449) have none: the board and

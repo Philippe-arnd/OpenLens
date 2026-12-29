@@ -767,6 +767,13 @@ mod tests {
         assert_eq!(sync(&cfg, d.path(), &meta, "2026-11-22").unwrap(), 0);
         fs::write(r.join("person_q.parquet"), b"r2-trimmed").unwrap();
         assert_eq!(sync(&cfg, d.path(), &meta, "2026-11-22").unwrap(), 1);
+        // A table deleted since it was listed does not stop the copy (#1215).
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(r.join("gone"), r.join("click_q.parquet")).unwrap();
+            fs::write(r.join("person_q.parquet"), b"r3").unwrap();
+            assert_eq!(sync(&cfg, d.path(), &meta, "2026-11-22").unwrap(), 1);
+        }
     }
 
     /// The worked "PUT Object" example of the AWS SigV4 documentation.

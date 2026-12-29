@@ -52,6 +52,7 @@ mod handbook;
 mod hooks;
 mod icon;
 pub mod identity;
+mod imports;
 mod learnings;
 mod llm;
 mod llm_presets;
@@ -77,6 +78,7 @@ pub use purge::sweep_deleted_projects;
 mod instance_status_page;
 mod releases;
 mod replay;
+mod rollup_pass;
 mod rollup_write;
 mod rounds;
 mod routes_api;
@@ -355,6 +357,11 @@ type Job = fn(AppState) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()
 async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
     use rounds::caught;
     use tokio::time::{MissedTickBehavior, interval_at};
+    // A board that a job asks for is nobody looking at it (D-264).
+    let state = AppState {
+        boards: state.boards.for_jobs(),
+        ..state
+    };
     tokio::spawn(update::update_check());
     let heavy = Arc::new(tokio::sync::Mutex::new(()));
     // Identity tables filled from the files once, after an upgrade (#450).
@@ -388,6 +395,7 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
     let (st, lock) = (state.clone(), heavy.clone());
     let mut t = every(Duration::ZERO, Duration::from_secs(600));
     tokio::spawn(async move {
+        let mut retries = rollup_pass::Retries::default();
         loop {
             t.tick().await;
             let _turn = lock.lock().await;
@@ -401,7 +409,7 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
             }
             // The route-stats window, after a disk measurement (#628).
             caught("route-stats window", capacity::refresh_window(&st)).await;
-            caught("rollups", roll_up(&st, chrono::Utc::now())).await;
+            caught("rollups", roll_up(&st, chrono::Utc::now(), &mut retries)).await;
             started.send_replace(true);
         }
     });
@@ -527,6 +535,7 @@ fn flush(state: &AppState) -> Result<(), String> {
                 Ok(n) => {
                     state.metrics.flushed(n, started.elapsed().as_millis());
                     tracing::debug!(n, "flushed events to parquet");
+                    capture::releases::note_landed(state, pending.releases());
                     for project in pending.projects() {
                         state.boards.bump(&project);
                     }
@@ -574,7 +583,10 @@ fn compact(state: &AppState) -> Result<(), String> {
             let ids: std::collections::HashSet<String> = recent.into_iter().collect();
             match openlens_storage::erase(&state.data_dir, &p.id, &ids) {
                 Ok(0) => {}
-                Ok(_) => state.boards.closed().project_changed(&p.id),
+                Ok(_) => {
+                    privacy::erased(state, &p.id);
+                    state.boards.closed().project_changed(&p.id);
+                }
                 Err(err) => tracing::warn!(project = %p.id, %err, "erasure re-apply failed"),
             }
         }
@@ -608,13 +620,30 @@ fn compact(state: &AppState) -> Result<(), String> {
 }
 
 /// Closed days rolled up per project and pass, so a first pass over a
-/// long history does not hold the heavy lock for long (#322).
+/// long history does not hold the heavy lock for long (#322). Counted in
+/// tables, whatever the days they belong to.
 const ROLLUPS_PER_PASS: usize = 7;
 
-/// Roll up the closed days lacking a rollup table (#322, #451), a few per
-/// pass, computing only the tables a day lacks. A day erased meanwhile is
-/// skipped and done on the next pass.
-async fn roll_up(state: &AppState, now: chrono::DateTime<chrono::Utc>) -> usize {
+/// How long a pass goes on starting tables of one project (#1196, D-261).
+/// A protection, not a setting (rule 17): a table may take two minutes and
+/// waits for the boards under way, so their number alone does not bound how
+/// long a pass holds the heavy lock. One table that never ends leaves time
+/// for others, and a project's pass is over before the next one is due.
+const PASS_LIMIT: Duration = Duration::from_secs(300);
+
+/// Roll up closed days, a few tables per pass, one by one (#1196, D-261):
+/// the tables a day lacks (#322, #451), then those made with another feature
+/// map than the one in force (#1212, D-271) or before some of their events
+/// came (#1215, D-272). A table that fails is left to a later pass (`retries`)
+/// and stops nothing else; one whose events were erased or imported meanwhile
+/// is done on the next pass. Returns the days that got their last table.
+async fn roll_up(
+    state: &AppState,
+    now: chrono::DateTime<chrono::Utc>,
+    retries: &mut rollup_pass::Retries,
+) -> usize {
+    use openlens_storage::rollup;
+    use rollup_write::Outcome;
     let projects = match state.meta.projects() {
         Ok(p) => p,
         Err(err) => {
@@ -622,45 +651,29 @@ async fn roll_up(state: &AppState, now: chrono::DateTime<chrono::Utc>) -> usize 
             return 0;
         }
     };
-    let mut written = 0;
+    retries.start_pass(&projects);
+    let most = ROLLUPS_PER_PASS * rollup::tables().len();
+    let mut complete = 0;
     for p in projects {
-        let days = match openlens_storage::rollup::missing(&state.data_dir, &p.id, now) {
-            Ok(d) => d,
-            Err(err) => {
-                tracing::warn!(project = %p.id, %err, "rollups: cannot list days");
-                continue;
-            }
-        };
-        if days.is_empty() {
+        let Some(tables) = rollup_pass::to_do(state, &p.id, now).await else {
             continue;
-        }
-        let map = load_map(state, &p.id).await;
-        let feat = openlens_engine::rollups::day_features(map.as_ref().map(|(m, v)| (m, *v)));
-        for day in days.into_iter().take(ROLLUPS_PER_PASS) {
-            let generation = openlens_storage::rollup::generation();
-            let label = day.format("%Y-%m-%d").to_string();
-            let w = openlens_storage::rollup::lacking(&state.data_dir, &p.id, day);
-            // One day at a time, never beside a board (#444).
-            let quiet = state.boards.exclusive().await;
-            let batches = match state.query.rollup_day(&p.id, &label, Some(&w), &feat).await {
-                Ok(b) => b,
-                Err(err) => {
-                    tracing::warn!(project = %p.id, day = %label, %err, "rollup failed");
-                    continue;
-                }
-            };
-            drop(quiet);
-            let write = rollup_write::day(state, &p.id, day, move |root, id| {
-                openlens_storage::rollup::write(root, id, day, generation, &batches)
-            });
-            match write.await {
-                Some(true) => written += 1,
-                Some(false) => {}
-                None => return written,
+        };
+        let whole = |day| rollup::lacking(&state.data_dir, &p.id, day).is_empty();
+        let started = std::time::Instant::now();
+        for (day, table) in retries.due(&p.id, tables).into_iter().take(most) {
+            if started.elapsed() >= PASS_LIMIT {
+                break;
+            }
+            let was_whole = whole(day);
+            match rollup_pass::table(state, &p.id, day, table).await {
+                Outcome::Written => complete += usize::from(!was_whole && whole(day)),
+                Outcome::Refused => {}
+                Outcome::Failed => retries.failed(&p.id, (day, table)),
+                Outcome::Stop => return complete,
             }
         }
     }
-    written
+    complete
 }
 
 /// Flush everything still buffered (used on shutdown).
@@ -669,7 +682,9 @@ pub fn flush_now(state: &AppState) -> Result<usize, String> {
     let mut w = state.writer.lock().map_err(|_| "writer lock poisoned")?;
     let projects = w.buffered_projects();
     let days = w.buffered_days();
+    let releases = w.buffered_releases();
     let n = w.flush().map_err(|e| e.to_string())?;
+    capture::releases::note_landed(state, releases);
     for project in projects {
         state.boards.bump(&project);
     }

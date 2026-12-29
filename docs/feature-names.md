@@ -44,7 +44,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Board job | A long period of the board computed in the background after *Run it*: its own page, progress and Cancel, kept an hour for whoever started it |
 | Features (board) | One row per feature: adoption, users, completion, uses per user, a mini bar per role and its signals; the unused features too (#618) |
 | Signals | On a feature's row of the board: what the finding on it concludes, else "not used" |
-| Do they come back? | Weekly retention cohorts |
+| Do they come back? | On People › Retention, linked from the board: the weekly retention cohorts, under a line that compares the oldest complete cohort with the newest |
 | Came back | Resurrected users: active again after a gap longer than the churn window |
 | Why and what to do | Under a Web Vital that is not good: its worst pages, where the time goes and what to check first |
 | Planned maintenance | A window declared ahead when components are expected down: shown as *under maintenance*, its incidents not announced, its time not counted in availability |

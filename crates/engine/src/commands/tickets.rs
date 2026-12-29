@@ -230,11 +230,12 @@ pub async fn draft<H: Host>(
     let f = Filters::default();
     let map = host.feature_map(&p.id).await;
     let b = host
-        .board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
+        .full_board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
         .await
         .map_err(|e| e.to_string())?;
     let base = format!("{host_url}/p/{}", p.id);
     let release = b
+        .detail
         .releases
         .first()
         .map_or("—".to_owned(), |r| r.release.clone());

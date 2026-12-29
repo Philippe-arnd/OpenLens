@@ -36,7 +36,7 @@ fn business_goals_without_their_data_are_refused_with_the_reason() {
     .map
     .unwrap();
     assert!(map.plans.is_empty());
-    let (b, w) = (crate::Board::default(), goals::Weekly::default());
+    let (b, w) = (crate::FullBoard::default(), goals::Weekly::default());
     let ev = evaluated(Vec::new(), unavailable(Some(&map), &b, &w));
     let err = build_goal(&ev, 0, new_goal("paid_conversion", 0.2)).unwrap_err();
     assert!(err.contains("plans:"), "{err}");
@@ -66,7 +66,7 @@ fn a_revenue_goal_is_set_from_its_value_now() {
         revenue: goals::fold_revenue(&rows, None, today),
         ..goals::Weekly::default()
     };
-    let b = crate::Board::default();
+    let b = crate::FullBoard::default();
     let (current, series) = goals::kpi_values_with(&b, &w, "revenue");
     let current = current.unwrap();
     let (label, up, share) = goals::kpi_info("revenue");

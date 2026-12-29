@@ -152,7 +152,7 @@ pub fn day_sizes(
 }
 
 /// The `date=` day of a partition directory's name.
-fn day_of(dir: &Path) -> Option<chrono::NaiveDate> {
+pub(crate) fn day_of(dir: &Path) -> Option<chrono::NaiveDate> {
     dir.file_name()
         .and_then(|s| s.to_str())
         .and_then(|n| n.strip_prefix("date="))
@@ -160,12 +160,22 @@ fn day_of(dir: &Path) -> Option<chrono::NaiveDate> {
 }
 
 /// Whether `dir` holds a Parquet file.
-fn has_parquet(dir: &Path) -> bool {
+pub(crate) fn has_parquet(dir: &Path) -> bool {
     fs::read_dir(dir).is_ok_and(|entries| {
         entries
             .filter_map(|e| e.ok())
             .any(|e| e.path().extension().is_some_and(|x| x == "parquet"))
     })
+}
+
+/// When the Parquet files of `dir` were last written; `None` without one.
+pub(crate) fn last_written(dir: &Path) -> Option<std::time::SystemTime> {
+    fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().extension().is_some_and(|x| x == "parquet"))
+        .filter_map(|e| e.metadata().ok()?.modified().ok())
+        .max()
 }
 
 /// The UTC days of `project` from `from` to `to` (both included) that have

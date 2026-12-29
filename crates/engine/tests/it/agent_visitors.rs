@@ -88,10 +88,10 @@ async fn agents_are_counted_apart_and_change_no_number_about_people() {
     );
     assert_eq!(a.sessions.count, b.sessions.count);
     assert_eq!(a.sessions.value, b.sessions.value);
-    assert_eq!(a.releases[0].sessions, b.releases[0].sessions);
+    assert_eq!(a.detail.releases[0].sessions, b.detail.releases[0].sessions);
     assert!(a.agent_visitors.is_none(), "no block without an agent");
 
-    let v = b.agent_visitors.expect("the board shows the agents");
+    let v = b.home.agent_visitors.expect("the board shows the agents");
     assert_eq!(v.sessions, 4);
     let row = |name: &str, by: &str| {
         v.agents

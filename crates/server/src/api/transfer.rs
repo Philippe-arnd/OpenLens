@@ -27,7 +27,9 @@ use super::*;
 /// Lines of one request that are the same are as many events; `repeat` says
 /// how many times a line came in the requests before. A chunk whose SHA-256
 /// was already imported is refused with 409. A chunk that gave no event and
-/// no person is not kept as imported (#1187).
+/// no person is not kept as imported (#1187). The days of
+/// its events are read from them until they are rolled up again (#1215,
+/// D-272).
 pub(super) async fn import(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -262,13 +264,7 @@ fn take(st: &AppState, project: &str, body: &str) -> Result<Option<Value>, Strin
         })
         .collect();
     crate::identity::record(st, project, &events, &seen)?;
-    st.writer
-        .lock()
-        .map_err(|_| "writer lock poisoned".to_owned())?
-        .append(&events)
-        .map_err(|e| e.to_string())?;
-    // Backfilled rows land in old partitions: write them now.
-    crate::flush_now(st)?;
+    crate::imports::store(st, project, &events)??;
     let rows = i64::try_from(given(body).count()).unwrap_or(i64::MAX);
     st.meta
         .record_import(project, &sha, rows)

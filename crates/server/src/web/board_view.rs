@@ -223,7 +223,7 @@ pub(crate) fn render_board(
         }
     }
     // The releases marked on the chart: those of the board's environment
-    // that went out in its window (D-161), else the releases table's.
+    // that went out in its window (D-161), else the newest ones.
     let releases: Vec<(String, String)> = board
         .as_ref()
         .map(|b| match &b.window {
@@ -233,7 +233,7 @@ pub(crate) fn render_board(
                 .map(|r| (r.release.clone(), r.first_seen.clone()))
                 .collect(),
             None => b
-                .releases
+                .newest_releases
                 .iter()
                 .map(|r| (r.release.clone(), r.first_seen.clone()))
                 .collect(),

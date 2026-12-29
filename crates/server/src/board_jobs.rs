@@ -15,20 +15,22 @@
 //!   dropped query stops on the query runtime (`openlens_query`).
 //!
 //! The board itself is computed through the board cache
-//! ([`crate::boards::with_revenue`]), so a job and a request for the same
+//! ([`crate::boards::for_job`]), so a job and a request for the same
 //! filters share one computation, and a rollup pass still waits for both.
+//! A job started by the API computes the whole board; one started from the
+//! page, what the page shows (#1198).
 //! The registry lives in [`crate::cache::Caches`], not in a static.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use openlens_engine::{Board, Filters};
+use openlens_engine::{Board, Filters, FullBoard};
 use openlens_featuremap::FeatureMap;
 use serde::Serialize;
 
 use crate::AppState;
-use crate::boards::RevenueResult;
+use crate::boards::{Parts, RevenueResult};
 
 mod http;
 
@@ -105,12 +107,25 @@ pub(crate) struct Job {
     pub(crate) estimate_secs: f64,
     started: Option<Instant>,
     ended: Option<Instant>,
-    pub(crate) result: Option<Arc<(Board, RevenueResult)>>,
+    pub(crate) result: Option<Arc<Done>>,
     pub(crate) error: Option<String>,
     abort: Option<tokio::task::AbortHandle>,
 }
 
 impl Job {
+    /// Abort it while it is queued or running, which stops its queries. A
+    /// finished job stays as it was.
+    fn stop(&mut self) {
+        if !self.state.active() {
+            return;
+        }
+        if let Some(a) = self.abort.take() {
+            a.abort();
+        }
+        self.state = JobState::Cancelled;
+        self.ended = Some(Instant::now());
+    }
+
     /// Seconds spent computing (0 while queued).
     pub(crate) fn elapsed_secs(&self) -> f64 {
         self.started.map_or(0.0, |s| {
@@ -136,6 +151,33 @@ impl Job {
     }
 }
 
+/// What a finished job computed.
+pub(crate) struct Done {
+    /// What the board page shows.
+    pub(crate) board: Board,
+    pub(crate) revenue: RevenueResult,
+    /// The rest of the board, and the map it is computed with.
+    parts: Parts,
+    map: Option<(FeatureMap, i64)>,
+}
+
+impl Done {
+    /// The whole board of `j`, the job it belongs to: a job started from
+    /// the page left out what the page does not show, which is computed now.
+    pub(crate) async fn whole(
+        &self,
+        state: &AppState,
+        j: &Job,
+    ) -> openlens_engine::Result<FullBoard> {
+        let map = self.map.as_ref().map(|(m, v)| (m, *v));
+        let detail = self
+            .parts
+            .of(state, &j.project, &j.filters, map, &self.board)
+            .await?;
+        Ok(FullBoard::of(self.board.clone(), detail.clone()))
+    }
+}
+
 /// Why a job was not started.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Refused {
@@ -154,6 +196,8 @@ pub(crate) struct NewJob {
     pub(crate) params: Vec<(&'static str, String)>,
     pub(crate) label: String,
     pub(crate) estimate_secs: f64,
+    /// Compute the whole board, not only what its page shows.
+    pub(crate) whole: bool,
 }
 
 /// Every board job of the instance.
@@ -191,14 +235,20 @@ impl BoardJobs {
     pub(crate) fn cancel(&self, owner: &str, id: &str) -> Option<JobState> {
         let mut m = self.jobs.lock().ok()?;
         let j = m.get_mut(id).filter(|j| j.owner == owner)?;
-        if j.state.active() {
-            if let Some(a) = j.abort.take() {
-                a.abort();
-            }
-            j.state = JobState::Cancelled;
-            j.ended = Some(Instant::now());
-        }
+        j.stop();
         Some(j.state)
+    }
+
+    /// Events of `project` were erased (D-264): its finished boards go, and
+    /// those being computed stop, since they may have read them.
+    pub(crate) fn forget(&self, project: &str) {
+        let Ok(mut m) = self.jobs.lock() else {
+            return;
+        };
+        m.retain(|_, j| j.project != project || j.state.active());
+        for j in m.values_mut().filter(|j| j.project == project) {
+            j.stop();
+        }
     }
 
     fn update(&self, id: &str, f: impl FnOnce(&mut Job)) {
@@ -278,10 +328,20 @@ pub(crate) fn start(state: &AppState, new: NewJob) -> Result<String, Refused> {
     let task = {
         let (state, id) = (state.clone(), id.clone());
         let (project, filters, map) = (new.project, new.filters, new.map);
+        let whole = new.whole;
         async move {
-            let map = map.as_ref().map(|(m, v)| (m, *v));
-            let board = crate::boards::with_revenue(&state, &project, &filters, map);
-            run(&state.caches.board_jobs, &id, board).await;
+            let jobs = &state.caches.board_jobs;
+            let board = async {
+                let m = map.as_ref().map(|(m, v)| (m, *v));
+                let r = crate::boards::for_job(&state, &project, &filters, m, whole).await;
+                r.map(|(board, revenue, parts)| Done {
+                    board,
+                    revenue,
+                    parts,
+                    map,
+                })
+            };
+            run(jobs, &id, board).await;
         }
     };
     let handle = tokio::spawn(task);
@@ -300,7 +360,7 @@ pub(crate) fn start(state: &AppState, new: NewJob) -> Result<String, Refused> {
 async fn run<E: std::fmt::Display>(
     jobs: &BoardJobs,
     id: &str,
-    board: impl Future<Output = Result<(Board, RevenueResult), E>>,
+    board: impl Future<Output = Result<Done, E>>,
 ) {
     let Ok(_turn) = jobs.slots.acquire().await else {
         return;
@@ -388,7 +448,7 @@ mod tests {
             if jobs.len() == 1 {
                 panic!("a computation that crashes");
             }
-            Err::<(Board, RevenueResult), _>("not reached")
+            Err::<Done, _>("not reached")
         })
         .await;
         let j = jobs.get("u", "j").unwrap();
@@ -410,6 +470,29 @@ mod tests {
         }
         purge(&mut m, now);
         assert!(m.len() < CAPACITY);
+    }
+
+    /// D-264: an erasure leaves no board of its project behind, finished or
+    /// about to be.
+    #[test]
+    fn an_erasure_drops_the_boards_of_its_project() {
+        let jobs = BoardJobs::default();
+        {
+            let mut m = jobs.jobs.lock().unwrap();
+            let mut other = job("other", JobState::Done, Some(Instant::now()));
+            other.project = "q".into();
+            for j in [
+                job("done", JobState::Done, Some(Instant::now())),
+                job("run", JobState::Running, None),
+                other,
+            ] {
+                m.insert(j.id.clone(), j);
+            }
+        }
+        jobs.forget("p");
+        assert!(jobs.get("u", "done").is_none());
+        assert_eq!(jobs.get("u", "run").unwrap().state, JobState::Cancelled);
+        assert_eq!(jobs.get("u", "other").unwrap().state, JobState::Done);
     }
 
     #[test]

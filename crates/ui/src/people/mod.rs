@@ -338,6 +338,11 @@ pub fn revenue(
             };
             card(id, title, html! {}, body)
         };
+    // The amounts may be older than the rest of the page (D-266): a first
+    // payment may have come since.
+    let counted = html! {
+        @if let Some(at) = b.long_computed_at { (crate::board::long_line(at, &[], &f.tz)) }
+    };
     layout_in(
         "Revenue",
         Some(p),
@@ -349,17 +354,21 @@ pub fn revenue(
                 @match r {
                     None if subscriptions.is_some() => {}
                     // One explained empty state (#544): which event, with the snippet.
-                    None => section.card.empty aria-labelledby="no-revenue" {
-                        (crate::tables::empty_art())
-                        div {
-                            h2 id="no-revenue" { "No payment recorded yet" }
-                            p { "Revenue comes from a feature's success event that carries an amount in " code { "revenue" } " (or " code { "value" } "), with an optional " code { "currency" } ". Send it from the app when the payment succeeds:" }
-                            pre.copy { code { "openlens.track(\"order_paid\", { revenue: 49, currency: \"EUR\" });" } }
-                            p { "Then declare " code { "order_paid" } " as that feature's success event in the feature map." }
-                            div.actions { a.btn.primary href={ "/p/" (p.id) "/features" } { "Open the feature map" } }
+                    None => {
+                        (counted)
+                        section.card.empty aria-labelledby="no-revenue" {
+                            (crate::tables::empty_art())
+                            div {
+                                h2 id="no-revenue" { "No payment recorded yet" }
+                                p { "Revenue comes from a feature's success event that carries an amount in " code { "revenue" } " (or " code { "value" } "), with an optional " code { "currency" } ". Send it from the app when the payment succeeds:" }
+                                pre.copy { code { "openlens.track(\"order_paid\", { revenue: 49, currency: \"EUR\" });" } }
+                                p { "Then declare " code { "order_paid" } " as that feature's success event in the feature map." }
+                                div.actions { a.btn.primary href={ "/p/" (p.id) "/features" } { "Open the feature map" } }
+                            }
                         }
                     },
                     Some(r) => {
+                        (counted)
                         (key_numbers(html! {
                             @for m in &r.totals {
                                 (plain_tile(&format!("Revenue ({})", m.currency), html! { (money(m.total, &m.currency)) },

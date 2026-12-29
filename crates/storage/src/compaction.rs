@@ -7,19 +7,24 @@
 //! of sorted inputs, written through one Parquet writer in row groups: about
 //! one batch per input stays in memory, whatever the size of the day.
 //!
-//! The output is the same as before: every row, sorted by (event,
-//! timestamp), one per uuid (a resent event is stored once).
+//! The output is every row, sorted by (event, timestamp), one per event name
+//! and uuid. A resent event keeps its name, so it is stored once, and the
+//! uuids seen are forgotten when the name changes (#1195): what stays in
+//! memory is the uuids of one event name, not those of the day.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use arrow::array::{Array, RecordBatch, StringArray, TimestampMicrosecondArray};
 use parquet::arrow::ArrowWriter;
 use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::{ParquetRecordBatchReader, ParquetRecordBatchReaderBuilder};
 
+use crate::recent::uuid_key;
+use crate::rewrite::replace;
 use crate::{Result, StorageError, event_schema, sorted, sync_dir, write_parquet, writer_props};
 
 /// Rows read from each input at a time.
@@ -58,13 +63,7 @@ pub(crate) fn compact_dir(dir: &Path, min_files: usize) -> Result<bool> {
         let _ = fs::remove_file(&tmp);
         return Err(e);
     }
-    // The merged segment is durable before the old ones go.
-    fs::rename(&tmp, &dst)?;
-    sync_dir(dir)?;
-    for f in inputs {
-        fs::remove_file(f)?;
-    }
-    sync_dir(dir)?;
+    replace(dir, &tmp, &dst, &inputs)?;
     Ok(true)
 }
 
@@ -127,20 +126,9 @@ struct Cursor {
     held: usize,
     row: usize,
     rows: usize,
-}
-
-/// A uuid, as 16 bytes when it parses, else as its text.
-#[derive(Hash, PartialEq, Eq)]
-enum Seen {
-    Id(u128),
-    Text(String),
-}
-
-fn seen_key(s: &str) -> Seen {
-    match uuid::Uuid::parse_str(s) {
-        Ok(u) => Seen::Id(u.as_u128()),
-        Err(_) => Seen::Text(s.to_owned()),
-    }
+    /// The event name of the current row, shared with the rows before it
+    /// that have the same one.
+    event: Rc<str>,
 }
 
 /// Merge sorted `inputs` into the Parquet file `out`.
@@ -151,7 +139,7 @@ fn merge(inputs: &[PathBuf], out: &Path) -> Result<()> {
     // Batches still referenced by a cursor or by rows waiting to be written.
     let mut held: Vec<RecordBatch> = Vec::new();
     let mut cursors: Vec<Cursor> = Vec::new();
-    let mut heap: BinaryHeap<Reverse<(String, i64, usize)>> = BinaryHeap::new();
+    let mut heap: BinaryHeap<Reverse<(Rc<str>, i64, usize)>> = BinaryHeap::new();
     for path in inputs {
         let reader = ParquetRecordBatchReaderBuilder::try_new(File::open(path)?)?
             .with_batch_size(READ_ROWS)
@@ -161,16 +149,24 @@ fn merge(inputs: &[PathBuf], out: &Path) -> Result<()> {
             held: 0,
             row: 0,
             rows: 0,
+            event: Rc::from(""),
         };
         if advance(&mut c, &mut held)? {
-            let (e, t) = key(&held, c.held, 0)?;
+            let (e, t) = key(&held, &mut c)?;
             heap.push(Reverse((e, t, cursors.len())));
             cursors.push(c);
         }
     }
-    let mut seen: HashSet<Seen> = HashSet::new();
+    // The uuids written under the event name `name`. Two copies of an event
+    // may be far apart there: each send corrects the client's clock again.
+    let mut seen: HashSet<u128> = HashSet::new();
+    let mut name: Rc<str> = Rc::from("");
     let mut pending: Vec<(usize, usize)> = Vec::with_capacity(WRITE_ROWS);
-    while let Some(Reverse((_, _, i))) = heap.pop() {
+    while let Some(Reverse((event, _, i))) = heap.pop() {
+        if event != name {
+            seen.clear();
+            name = event;
+        }
         let Some(c) = cursors.get_mut(i) else {
             return Err(StorageError::Io(std::io::Error::other("merge cursor")));
         };
@@ -179,7 +175,7 @@ fn merge(inputs: &[PathBuf], out: &Path) -> Result<()> {
             .and_then(|b| strings(b, "uuid"))
             .map(|u| (u.is_null(c.row), u.value(c.row)));
         let keep = match uuid {
-            Some((false, u)) => seen.insert(seen_key(u)),
+            Some((false, u)) => seen.insert(uuid_key(u)),
             _ => true,
         };
         if keep {
@@ -188,7 +184,7 @@ fn merge(inputs: &[PathBuf], out: &Path) -> Result<()> {
         c.row += 1;
         let more = c.row < c.rows || advance(c, &mut held)?;
         if more {
-            let (e, t) = key(&held, c.held, c.row)?;
+            let (e, t) = key(&held, c)?;
             heap.push(Reverse((e, t, i)));
         }
         if pending.len() >= WRITE_ROWS {
@@ -217,13 +213,19 @@ fn advance(c: &mut Cursor, held: &mut Vec<RecordBatch>) -> Result<bool> {
     Ok(false)
 }
 
-/// The sort key of row `i` of held batch `at`.
-fn key(held: &[RecordBatch], at: usize, i: usize) -> Result<(String, i64)> {
-    let Some(b) = held.get(at) else {
+/// The sort key of the row the cursor is at.
+fn key(held: &[RecordBatch], c: &mut Cursor) -> Result<(Rc<str>, i64)> {
+    let Some(b) = held.get(c.held) else {
         return Err(StorageError::Io(std::io::Error::other("merge batch")));
     };
     match (strings(b, "event"), times(b, "timestamp")) {
-        (Some(e), Some(t)) => Ok((e.value(i).to_owned(), t.value(i))),
+        (Some(e), Some(t)) => {
+            let name = e.value(c.row);
+            if *c.event != *name {
+                c.event = Rc::from(name);
+            }
+            Ok((c.event.clone(), t.value(c.row)))
+        }
         _ => Err(StorageError::Io(std::io::Error::other(
             "segment without event or timestamp",
         ))),

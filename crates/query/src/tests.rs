@@ -95,6 +95,93 @@ async fn hot_queries_wait_for_a_free_slot() {
     assert_eq!(waiting.await.unwrap().unwrap().rows[0]["n"], 1);
 }
 
+/// D-267: a query that runs alone starts once the hot ones before it are
+/// done, and those that come after it wait, even for a slot that is free.
+#[tokio::test]
+async fn a_query_alone_runs_with_no_other_hot_query() {
+    let dir = tempfile::tempdir().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let config = |q: &QueryEngine| q.session().unwrap().copied_config();
+    assert_eq!(config(&q.alone()).target_partitions(), 1);
+    assert_eq!(config(&q).target_partitions(), host::query_threads());
+
+    let running = q.slots.clone().acquire_owned().await.unwrap();
+    let alone = {
+        let q = q.alone();
+        tokio::spawn(async move { q.sql_here("a", "SELECT 1 AS n").await })
+    };
+    let pause = || tokio::time::sleep(std::time::Duration::from_millis(200));
+    pause().await;
+    let next = {
+        let q = q.clone();
+        tokio::spawn(async move { q.sql("a", "SELECT 2 AS n").await })
+    };
+    pause().await;
+    assert!(!alone.is_finished(), "a hot query still runs");
+    assert!(!next.is_finished(), "its turn comes after the one alone");
+    drop(running);
+    assert_eq!(alone.await.unwrap().unwrap().rows[0]["n"], 1);
+    assert_eq!(next.await.unwrap().unwrap().rows[0]["n"], 2);
+}
+
+/// D-267: the pool is shared out between the steps of the queries, and a
+/// query has each step once per thread. So a query fits a smaller pool on
+/// one thread than on several, and one that ran out of memory gets there by
+/// its second attempt.
+#[tokio::test]
+async fn a_query_too_big_on_several_threads_is_answered_alone() {
+    if host::query_threads() == 1 {
+        return; // nothing to compare
+    }
+    // The values of a group are held until its count is known.
+    const SQL: &str = "SELECT value % 3 AS k, count(DISTINCT value) AS a, \
+        count(DISTINCT -value) AS b FROM generate_series(1, 60000) GROUP BY value % 3";
+    let dir = tempfile::tempdir().unwrap();
+    let engine = |memory| {
+        let limits = Limits {
+            memory,
+            ..Limits::default()
+        };
+        QueryEngine::new(dir.path(), limits)
+    };
+    // From 512 KiB up, a quarter more each time: the smallest pool that is
+    // enough for one thread, and the largest that is too small for several.
+    let sizes = std::iter::successors(Some(512 * 1024_usize), |m| Some(m + m / 4)).take(32);
+    let (mut alone, mut too_small) = (None, 0);
+    for memory in sizes {
+        let q = engine(memory);
+        if alone.is_none() && q.alone().sql_here("a", SQL).await.is_ok() {
+            alone = Some(memory);
+        }
+        if q.sql_here("a", SQL).await.is_ok() {
+            break;
+        }
+        too_small = memory;
+    }
+    let alone = alone.unwrap();
+    assert!(alone < too_small, "{alone} and {too_small} bytes");
+    let rows = engine(too_small).sql("a", SQL).await.unwrap().rows;
+    assert_eq!(rows.len(), 3);
+}
+
+/// D-267: what the server computes once and keeps may take longer than what
+/// someone waits for each time, with the same memory.
+#[test]
+fn a_patient_engine_only_waits_longer() {
+    let dir = tempfile::tempdir().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let patient = q.patient();
+    assert!(patient.limits.timeout > q.limits.timeout);
+    assert_eq!(patient.limits.memory, q.limits.memory);
+    assert_eq!(patient.limits.max_rows, q.limits.max_rows);
+    let long = Limits {
+        timeout: 2 * patient.limits.timeout,
+        ..Limits::default()
+    };
+    let q = QueryEngine::new(dir.path(), long);
+    assert_eq!(q.patient().limits.timeout, long.timeout, "never shorter");
+}
+
 #[test]
 fn running_out_of_memory_is_said_plainly() {
     let e = friendly(QueryError::Rejected(

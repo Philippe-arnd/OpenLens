@@ -225,6 +225,10 @@ pub struct Caches {
     /// Projects known to have a release in their events (#834): what
     /// spares ingestion a metadata read per batch.
     pub(crate) release_seen: Bounded<String, ()>,
+    /// The releases whose events reached the files, by a key of their
+    /// project, environment and name (a day): one that is not here is new
+    /// (#1199, D-266).
+    pub(crate) releases_landed: Bounded<u64, ()>,
     /// Long boards computed in the background (#515), each private to
     /// whoever started it; finished ones kept an hour.
     pub(crate) board_jobs: crate::board_jobs::BoardJobs,
@@ -252,6 +256,9 @@ pub struct Caches {
     /// The MCP messages being answered now, at most
     /// [`crate::mcp_http::MAX_CALLS`].
     pub(crate) mcp_calls: std::sync::Arc<tokio::sync::Semaphore>,
+    /// When an import last stored events in a day of a project (#1215,
+    /// D-272), for the rollup passes. An hour is longer than any table takes.
+    pub(crate) imported: Bounded<(String, chrono::NaiveDate), chrono::DateTime<chrono::Utc>>,
 }
 
 impl Default for Caches {
@@ -295,6 +302,7 @@ impl Default for Caches {
             release_builds: Bounded::new(10_000, 60 * MIN),
             release_days_full: Bounded::new(10_000, 10 * MIN),
             release_seen: Bounded::new(10_000, 60 * MIN),
+            releases_landed: Bounded::new(10_000, 24 * 60 * MIN),
             board_jobs: crate::board_jobs::BoardJobs::default(),
             otlp_series: Bounded::new(crate::otlp::SERIES_CAP, crate::otlp::SERIES_TTL),
             otlp_forgot: std::sync::atomic::AtomicU64::new(crate::otlp::now_ns()),
@@ -306,6 +314,7 @@ impl Default for Caches {
             handbook_reading: Bounded::new(1_000, 30 * MIN),
             exports: std::sync::Arc::default(),
             mcp_calls: std::sync::Arc::new(tokio::sync::Semaphore::new(crate::mcp_http::MAX_CALLS)),
+            imported: Bounded::new(10_000, 60 * MIN),
         }
     }
 }
@@ -333,6 +342,7 @@ impl Caches {
         self.release_days_full.remove_where(its);
         self.release_seen.remove_where(its);
         self.handbook.remove_where(its);
+        self.imported.remove_where(|(p, _)| p == project);
     }
 
     /// Entries per cache, for `/metrics`.
@@ -367,10 +377,12 @@ impl Caches {
             ("replay_rates", n(self.replay_rates.len())),
             ("release_builds", n(self.release_builds.len())),
             ("release_seen", n(self.release_seen.len())),
+            ("releases_landed", n(self.releases_landed.len())),
             ("board_jobs", n(self.board_jobs.len())),
             ("otlp_series", n(self.otlp_series.len())),
             ("handbook", n(self.handbook.len())),
             ("handbook_reading", n(self.handbook_reading.len())),
+            ("imported", n(self.imported.len())),
         ]
     }
 }

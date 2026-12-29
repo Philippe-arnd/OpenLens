@@ -19,7 +19,7 @@ use serde_json::json;
 
 use crate::{AppState, MAX_INFLATED};
 
-mod releases;
+pub(crate) mod releases;
 
 pub(crate) fn error(status: StatusCode, msg: &str) -> Response {
     (status, Json(json!({ "error": msg }))).into_response()

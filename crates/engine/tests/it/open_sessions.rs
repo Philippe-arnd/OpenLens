@@ -6,7 +6,7 @@
 use openlens_engine::agent_visitors::AGENT_ENVIRONMENT;
 use openlens_engine::commands::portfolio::Outcomes;
 use openlens_engine::goals::kpi_values;
-use openlens_engine::{Board, Filters, TaskValue, board};
+use openlens_engine::{Filters, FullBoard, TaskValue, board};
 use openlens_event::Event;
 use openlens_featuremap::parse;
 
@@ -49,7 +49,7 @@ fn events() -> Vec<Event> {
 }
 
 /// The value everywhere the board gives one, by name.
-fn values(b: &Board) -> Vec<(&'static str, i64, i64)> {
+fn values(b: &FullBoard) -> Vec<(&'static str, i64, i64)> {
     let of = |name, v: TaskValue| (name, v.started, v.completed);
     let days = &b.curves.as_ref().unwrap().series;
     let agents = b.agent_visitors.as_ref().unwrap();
@@ -60,21 +60,21 @@ fn values(b: &Board) -> Vec<(&'static str, i64, i64)> {
             days.iter().map(|d| d.value.started).sum(),
             days.iter().map(|d| d.value.completed).sum(),
         ),
-        of("release", b.releases[0].value),
+        of("release", b.detail.releases[0].value),
         of("flag", b.flag_cohorts[0].with.value),
         of("agents", agents.value),
     ]
 }
 
 /// Every session is still counted where no task is asked about.
-fn all_sessions(b: &Board) {
+fn all_sessions(b: &FullBoard) {
     assert_eq!(b.sessions.count, 7);
-    assert_eq!(b.releases[0].sessions, 7);
+    assert_eq!(b.detail.releases[0].sessions, 7);
     assert_eq!(b.flag_cohorts[0].with.sessions, 7);
     assert_eq!(b.agent_visitors.as_ref().unwrap().sessions, 7);
     for rate in [
         b.sessions.error_rate,
-        b.releases[0].error_rate,
+        b.detail.releases[0].error_rate,
         b.flag_cohorts[0].with.error_rate,
     ] {
         assert!((rate - 1.0 / 7.0).abs() < 1e-9, "{rate}");

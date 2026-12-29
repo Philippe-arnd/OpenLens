@@ -145,7 +145,7 @@ pub(crate) async fn page(
         crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
             .await
             .map(|b| {
-                b.releases
+                b.newest_releases
                     .iter()
                     .map(|r| (r.release.clone(), r.first_seen.clone()))
                     .collect()

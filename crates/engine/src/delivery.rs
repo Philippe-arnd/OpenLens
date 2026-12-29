@@ -22,15 +22,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::Utc;
 use openlens_meta::deploys::Deploy;
-use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use crate::deploys::{self, Seen, Status};
-use crate::releases::{
-    LIVE_SHARE, PRODUCTION, Release, STAGING, VISITORS, WINDOW_DAYS, visited, visitors_of,
-};
-use crate::whole::{ASK, whole};
-use crate::{EngineError, Filters, Result, float, text};
+use crate::releases::{Daily, LIVE_SHARE, PRODUCTION, Release, Releases, STAGING, WINDOW_DAYS};
 
 /// The default period, in days, and the longest: release traffic is read
 /// over [`WINDOW_DAYS`].
@@ -131,23 +126,8 @@ pub struct Delivery {
     pub read_from: Option<String>,
 }
 
-/// Visitors of one release on one day of one environment, with its first
-/// event that day.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Day {
-    /// Day (`YYYY-MM-DD`).
-    pub day: String,
-    /// Release.
-    pub release: String,
-    /// Distinct visitors, logged in or not, the team left out as in
-    /// `releases.list` (#1169, D-194).
-    pub visitors: i64,
-    /// First event that day (Unix seconds).
-    pub first: i64,
-}
-
 /// The first event of each release in `daily`.
-fn firsts(daily: &[Day]) -> HashMap<&str, i64> {
+fn firsts(daily: &[Daily]) -> HashMap<&str, i64> {
     let mut first: HashMap<&str, i64> = HashMap::new();
     for d in daily {
         let e = first.entry(d.release.as_str()).or_insert(d.first);
@@ -159,10 +139,10 @@ fn firsts(daily: &[Day]) -> HashMap<&str, i64> {
 /// The changes of one environment from its traffic: each release that
 /// reached live or was rolled back, oldest first.
 #[must_use]
-pub fn from_traffic(daily: &[Day]) -> Vec<Change> {
+pub fn from_traffic(daily: &[Daily]) -> Vec<Change> {
     let first = firsts(daily);
     let rank = |r: &str| (first.get(r).copied().unwrap_or(i64::MAX), r.to_owned());
-    let mut days: BTreeMap<&str, Vec<&Day>> = BTreeMap::new();
+    let mut days: BTreeMap<&str, Vec<&Daily>> = BTreeMap::new();
     for d in daily.iter().filter(|d| d.visitors > 0) {
         days.entry(d.day.as_str()).or_default().push(d);
     }
@@ -369,75 +349,34 @@ fn env_rank(e: &str) -> (u8, &str) {
     }
 }
 
-/// The delivery metrics of `project` over the last `days` days (1 to
-/// [`WINDOW_DAYS`]), days counted in `tz`, in every environment or in
-/// `environment` only (engine command `releases.delivery`). `deploys` are
-/// the hook's ([`openlens_meta::Meta::deploys`]), oldest first; `known`
-/// what the commit ranges and findings say.
-///
-/// # Errors
-/// An invalid time zone or environment, or a failed query.
-pub async fn delivery(
-    q: &QueryEngine,
-    project: &str,
-    tz: &str,
+/// The delivery metrics over the last `days` days (1 to [`WINDOW_DAYS`]) of
+/// the project whose releases are `listed` ([`crate::releases::releases`]),
+/// in every environment listed or in `environment` only (engine command
+/// `releases.delivery`). They count from the days the list was read from:
+/// nothing more is read (D-267). `deploys` are the hook's
+/// ([`openlens_meta::Meta::deploys`]), oldest first; `known` what the commit
+/// ranges and findings say.
+#[must_use]
+pub fn delivery(
+    listed: &Releases,
     environment: Option<&str>,
     days: i64,
     deploys: &[Deploy],
     known: &Known,
-) -> Result<Delivery> {
+) -> Delivery {
     let days = days.clamp(1, WINDOW_DAYS);
-    let f = Filters {
-        tz: tz.to_owned(),
-        ..Filters::default()
-    };
-    let day = f.day()?;
-    let mut params = openlens_sqlgen::Params::new();
-    let mut w = format!(
-        "date >= '{}' AND timestamp >= now() - INTERVAL '{WINDOW_DAYS} days' \
-         AND release IS NOT NULL AND release <> '' AND environment NOT IN ('bot', 'agent') \
-         AND distinct_id <> '$server'",
-        (Utc::now() - chrono::Duration::days(WINDOW_DAYS + 1)).format("%Y-%m-%d")
-    );
-    if let Some(e) = environment {
-        let p = params
-            .set("env", e)
-            .map_err(|_| EngineError::InvalidFilter("environment"))?;
-        w.push_str(&format!(" AND environment = {p}"));
-    }
-    let sql = format!(
-        "SELECT environment, release, {day} AS day, {VISITORS}, count(DISTINCT distinct_id) AS everyone, \
-         date_part('epoch', min(timestamp)) AS first \
-         FROM events WHERE {w} GROUP BY 1, 2, 3 ORDER BY day DESC LIMIT {ASK}"
-    );
-    // The latest days first: a cut read lacks the oldest ones.
-    let (rows, cut) = whole(q.with_params(&params).sql(project, &sql).await?, "day");
-    let read_from = cut
-        .then(|| rows.last().and_then(|r| text(r, "day")))
-        .flatten();
-    let mut per_env: HashMap<String, Vec<Day>> = HashMap::new();
-    let visited = visited(&rows);
-    for row in &rows {
-        let env = text(row, "environment").unwrap_or_default();
-        let visitors = visitors_of(row, &env, &visited);
-        per_env.entry(env).or_default().push(Day {
-            day: text(row, "day").unwrap_or_default(),
-            release: text(row, "release").unwrap_or_default(),
-            visitors,
-            first: float(row, "first") as i64,
-        });
-    }
     let since = Utc::now().timestamp() - days * 86_400;
-    Ok(Delivery {
-        read_from,
-        ..assemble(&per_env, deploys, environment, (since, days), tz, known)
-    })
+    let (per_env, tz) = (&listed.daily, listed.timezone.as_str());
+    Delivery {
+        read_from: listed.read_from.clone(),
+        ..assemble(per_env, deploys, environment, (since, days), tz, known)
+    }
 }
 
 /// The metrics of every environment with traffic or deploys; `period` is
 /// its start (Unix seconds) and its length in days.
 fn assemble(
-    per_env: &HashMap<String, Vec<Day>>,
+    per_env: &HashMap<String, Vec<Daily>>,
     deploys: &[Deploy],
     environment: Option<&str>,
     period: (i64, i64),
@@ -445,14 +384,16 @@ fn assemble(
     known: &Known,
 ) -> Delivery {
     let (since, days) = period;
+    let asked = |env: &str| environment.is_none_or(|e| e == env);
     let ds: Vec<Deploy> = deploys
         .iter()
-        .filter(|d| environment.is_none_or(|e| d.environment == e))
+        .filter(|d| asked(&d.environment))
         .cloned()
         .collect();
     // The releases seen, to tie deploys to them as `releases.list` does.
     let seen: Vec<Seen> = per_env
         .iter()
+        .filter(|(env, _)| asked(env))
         .flat_map(|(env, rows)| {
             firsts(rows).into_iter().map(move |(r, t)| Seen {
                 environment: env.clone(),
@@ -462,7 +403,7 @@ fn assemble(
         })
         .collect();
     let tied = deploys::link(&ds, &seen);
-    let mut envs: Vec<String> = per_env.keys().cloned().collect();
+    let mut envs: Vec<String> = per_env.keys().filter(|e| asked(e)).cloned().collect();
     envs.extend(ds.iter().map(|d| d.environment.clone()));
     envs.sort_by(|a, b| env_rank(a).cmp(&env_rank(b)));
     envs.dedup();
@@ -518,11 +459,11 @@ mod tests {
     use super::*;
 
     /// Days `1..` of `(release, visitors)`, a day apart.
-    fn days(rows: &[&[(&str, i64)]]) -> Vec<Day> {
+    fn days(rows: &[&[(&str, i64)]]) -> Vec<Daily> {
         rows.iter()
             .enumerate()
             .flat_map(|(i, rs)| {
-                rs.iter().map(move |(r, n)| Day {
+                rs.iter().map(move |(r, n)| Daily {
                     day: format!("2026-11-{:02}", i + 1),
                     release: (*r).to_owned(),
                     visitors: *n,
@@ -704,16 +645,13 @@ mod tests {
         // Five rows: two whole days, and half of the third.
         for (max_rows, from) in [(100, None), (5, Some(day(2)))] {
             let (_dir, q) = engine(&all, max_rows);
-            let known = Known::default();
-            let d = delivery(&q, "p", "UTC", None, 90, &[], &known)
-                .await
-                .unwrap();
-            assert_eq!(d.read_from, from);
             let r = crate::releases::releases(&q, "p", "UTC", None, &[], &[])
                 .await
                 .unwrap();
             assert_eq!(r.read_from, from);
             assert_eq!(r.releases.len(), 2);
+            let d = delivery(&r, None, 90, &[], &Known::default());
+            assert_eq!(d.read_from, from);
         }
     }
 }

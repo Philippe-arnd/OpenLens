@@ -458,11 +458,11 @@ pub async fn read<H: Host>(
     let health = crate::map_health_in(q, project, m, Some(version), &f).await?;
     let (value, board, revenue) = futures::join!(
         value(host, project, m, &f),
-        host.board(project, &f, Some((m, version))),
+        host.full_board(project, &f, Some((m, version))),
         crate::revenue::revenue(q, project, Some(m), &f)
     );
     let mut v = value?;
-    v.compared = board.ok().map(|b| b.compared.list.clone());
+    v.compared = board.ok().map(|b| b.detail.compared.list);
     v.findings = crate::analysed::on_features(host.meta(), project, now);
     v.revenue = revenue
         .ok()

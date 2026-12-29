@@ -179,35 +179,121 @@ impl SessionRows<'_> {
         })
     }
 
-    /// The releases table over 90 days, whatever the release filter: per
-    /// release and session: users as the release verdict counts them, and
-    /// every visitor beside them (#1169, D-194).
-    pub(crate) fn releases_sql(&self, f: &Filters) -> Result<String> {
-        let any_release = Filters {
+    /// The releases table: the 5 latest releases over 90 days, whatever the
+    /// release filter, latest first. Per release and session: users as the
+    /// release verdict counts them, and every visitor beside them (#1169,
+    /// D-194).
+    ///
+    /// Which releases they are is read first, from one column. The table then
+    /// reads the days since the oldest of them, not 90 days of sessions
+    /// (D-267).
+    pub(crate) async fn releases(
+        &self,
+        q: &QueryEngine,
+        project: &str,
+        f: &Filters,
+    ) -> Result<Vec<Map<String, Value>>> {
+        let f = Filters {
             release: None,
             ..f.clone()
         };
-        let releases = format!(
-            "SELECT release, CAST(min(first) AS VARCHAR) AS first_seen, min(first) AS first_at, \
-             count(DISTINCT uid) AS users, count(DISTINCT vid) AS visitors, \
-             count(*) AS sessions, avg(CASE WHEN n > 1 THEN secs END) AS avg_secs, \
-             avg(CASE WHEN n <= 1 THEN 1.0 ELSE 0.0 END) AS bounce_rate, \
-             avg(CASE WHEN errors > 0 THEN 1.0 ELSE 0.0 END) AS error_rate, \
-             avg(CAST(tasks AS DOUBLE)) AS tasks_per_session, \
-             sum(CASE WHEN still = 0 THEN 1 ELSE 0 END) AS ended, \
-             sum(CASE WHEN tasks > 0 AND still = 0 THEN 1 ELSE 0 END) AS with_task \
-             FROM (SELECT release, session_id, {SESSION_USER} AS uid, \
-                   min(CASE WHEN {NOT_SERVER} THEN distinct_id END) AS vid, min(first_ts) AS first, \
-                   sum(n) AS n, \
-                   date_part('epoch', max(last_ts)) - date_part('epoch', min(first_ts)) AS secs, \
-                   sum(errors) AS errors, sum(tasks) AS tasks, {still} AS still \
-                   FROM {rows} WHERE release IS NOT NULL GROUP BY release, session_id) s \
-             GROUP BY release ORDER BY min(first) DESC LIMIT 5",
-            rows = self.rows(&any_release, Span::days(90))?,
+        let all = Span::days(90);
+        let latest = q.sql(project, &self.latest_sql(&f, all)?).await?.rows;
+        let Some(oldest) = latest.last() else {
+            return Ok(Vec::new());
+        };
+        // From the midnight before its first session: that day comes from
+        // the rollup as well.
+        let since = DateTime::<Utc>::from_timestamp(float(oldest, "first") as i64, 0)
+            .map(|t| t.date_naive().and_time(chrono::NaiveTime::MIN).and_utc());
+        let start = since.map_or(all.start, |t| {
+            crate::board_window::whole_seconds_up(self.now - t).clamp(0, all.start)
+        });
+        let table = self.releases_sql(&f, Span { start, end: 0 })?;
+        let mut rows = q.sql(project, &table).await?.rows;
+        // Older releases still in use on these days are not in the table.
+        rows.retain(|r| latest.iter().any(|l| l.get("release") == r.get("release")));
+        Ok(rows)
+    }
+
+    /// The 5 latest releases with a session over `span`, latest first:
+    /// `release` and `first`, its first event in seconds since 1970.
+    fn latest_sql(&self, f: &Filters, span: Span) -> Result<String> {
+        let (skip, rolled) = board_people::split_span(&self.rolled, self.now, span, f, &self.role);
+        let mut seen = format!(
+            "SELECT release, min(timestamp) AS first_ts FROM {src} \
+             WHERE {w}{skip} AND session_id IS NOT NULL AND release IS NOT NULL GROUP BY release",
+            src = self.src,
+            w = f.clause_span(span, self.now)?,
+        );
+        if let Some(w) = rolled {
+            seen.push_str(&format!(
+                " UNION ALL SELECT release, min(first_ts) AS first_ts FROM session_day \
+                 WHERE {w} AND release IS NOT NULL GROUP BY release"
+            ));
+        }
+        Ok(format!(
+            "SELECT release, date_part('epoch', min(first_ts)) AS first FROM ({seen}) AS seen \
+             GROUP BY release ORDER BY min(first_ts) DESC, release LIMIT 5"
+        ))
+    }
+
+    /// The numbers of every release with a session over `span`, latest
+    /// first.
+    ///
+    /// A session is put on one row, then the sessions of each person on one
+    /// row, before anything is counted per release: these groupings go to
+    /// disk when memory runs short. The people that a `count(DISTINCT …)`
+    /// holds for one release have to fit in it, and those of a large app did
+    /// not (D-267). A session has a user and a visitor, who may differ, so it
+    /// goes through twice: once for each, and the numbers that are not
+    /// people are taken from the visitor's side.
+    fn releases_sql(&self, f: &Filters, span: Span) -> Result<String> {
+        let sessions = format!(
+            "SELECT release, {SESSION_USER} AS uid, \
+             min(CASE WHEN {NOT_SERVER} THEN distinct_id END) AS vid, min(first_ts) AS first, \
+             sum(n) AS n, \
+             date_part('epoch', max(last_ts)) - date_part('epoch', min(first_ts)) AS secs, \
+             sum(errors) AS errors, sum(tasks) AS tasks, {still} AS still \
+             FROM {rows} WHERE release IS NOT NULL GROUP BY release, session_id",
+            rows = self.rows(f, span)?,
             still = still("last_ts", self.now),
         );
-        // Task completion per release (D-165), over the same 90 days.
-        Ok(match self.completion_rows(&any_release, Span::days(90))? {
+        let people = format!(
+            "SELECT release, as_user, person, min(first) AS first, count(*) AS sessions, \
+             sum(CASE WHEN n > 1 THEN secs END) AS secs, \
+             sum(CASE WHEN n > 1 THEN 1 ELSE 0 END) AS stayed, \
+             sum(CASE WHEN n <= 1 THEN 1 ELSE 0 END) AS bounced, \
+             sum(CASE WHEN errors > 0 THEN 1 ELSE 0 END) AS errored, sum(tasks) AS tasks, \
+             sum(CASE WHEN still = 0 THEN 1 ELSE 0 END) AS ended, \
+             sum(CASE WHEN tasks > 0 AND still = 0 THEN 1 ELSE 0 END) AS with_task FROM \
+             (SELECT release, as_user, CASE WHEN as_user = 1 THEN uid ELSE vid END AS person, \
+              first, n, secs, errors, tasks, still FROM \
+              (SELECT release, uid, vid, first, n, secs, errors, tasks, still, \
+               unnest(make_array(0, 1)) AS as_user FROM ({sessions}) AS s) AS twice) AS p \
+             GROUP BY release, as_user, person"
+        );
+        let once = |x: &str| format!("sum(CASE WHEN as_user = 0 THEN {x} END)");
+        let share = |x: &str| format!("CAST({} AS DOUBLE) / {}", once(x), once("sessions"));
+        let releases = format!(
+            "SELECT release, CAST(min(first) AS VARCHAR) AS first_seen, min(first) AS first_at, \
+             count(CASE WHEN as_user = 1 THEN person END) AS users, \
+             count(CASE WHEN as_user = 0 THEN person END) AS visitors, {sessions} AS sessions, \
+             {secs} / nullif({stayed}, 0) AS avg_secs, {bounced} AS bounce_rate, \
+             {errored} AS error_rate, {tasks} AS tasks_per_session, {ended} AS ended, \
+             {with_task} AS with_task FROM ({people}) AS p \
+             GROUP BY release ORDER BY min(first) DESC, release",
+            sessions = once("sessions"),
+            secs = once("secs"),
+            stayed = once("stayed"),
+            bounced = share("bounced"),
+            errored = share("errored"),
+            tasks = share("tasks"),
+            ended = once("ended"),
+            with_task = once("with_task"),
+        );
+        // Task completion per release (D-165), over the same days.
+        Ok(match self.completion_rows(f, span)? {
             None => releases,
             Some(fr) => format!(
                 "SELECT a.*, coalesce(c.started, 0) AS started, coalesce(c.completed, 0) AS completed \
@@ -218,7 +304,7 @@ impl SessionRows<'_> {
                         WHERE release IS NOT NULL GROUP BY release, session_id, feature \
                         HAVING max(still) = 0) t \
                   GROUP BY release) c ON a.release = c.release \
-                 ORDER BY a.first_at DESC"
+                 ORDER BY a.first_at DESC, a.release"
             ),
         })
     }

@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
+use crate::Long;
 use crate::board_verdict::LatestRelease;
 use crate::findings::{self, Finding, Kind};
 use crate::releases::{self, Releases};
@@ -373,21 +374,23 @@ pub(crate) async fn concluded<H: Host>(
 
 /// The newest release of `environment` with traffic compared with the days
 /// before it (#614): what the board's status strip and lead read. The
-/// server reads it next to the board and caches it with it; its finding is
-/// put on when the board is served ([`attach_finding`]). A failure is
-/// said, not hidden.
-pub async fn latest<H: Host>(host: &H, project: &str, environment: &str) -> LatestRelease {
+/// server reads it next to the board, with the releases that `long` keeps
+/// (D-266), and caches it with it; its finding is put on when the board is
+/// served ([`attach_finding`]). A failure is said, not hidden.
+pub async fn latest<H: Host>(
+    host: &H,
+    project: &str,
+    environment: &str,
+    long: &Long<'_>,
+) -> LatestRelease {
     let env = Some(environment.trim())
         .filter(|e| !e.is_empty())
-        .unwrap_or(releases::PRODUCTION)
-        .to_owned();
-    let input = ListInput {
-        project: project.to_owned(),
-        environment: Some(env.clone()),
-    };
+        .unwrap_or(releases::PRODUCTION);
     let compared = async {
-        let (r, p) = list(host, &Caller::default(), &input).await?;
-        compare(host, &p.id, &env, &r, None).await
+        let p = host.project(project).await.ok_or(Error::NotFound)?;
+        // The comparison reads nothing of their builds and deploys.
+        let r = long.releases(env, "UTC").await.map_err(engine_err)?;
+        compare(host, &p.id, env, &r.releases(&[], &[]), None).await
     }
     .await;
     match compared {

@@ -200,8 +200,13 @@ fn copy_day(
             Vec::new()
         };
         for f in files.iter().filter(|f| !holds(&there, f)) {
-            put_file(cfg, &format!("{base}/{}", name_of(f)), f)?;
-            sent += 1;
+            match put_file(cfg, &format!("{base}/{}", name_of(f)), f) {
+                Ok(()) => sent += 1,
+                // Deleted since the listing, as an import does with the
+                // tables of its days (D-272). The next copy sees it.
+                Err(_) if !f.exists() => {}
+                Err(e) => return Err(e),
+            }
         }
         fs::write(dir.join(MARK), want).map_err(|e| e.to_string())?;
     }
