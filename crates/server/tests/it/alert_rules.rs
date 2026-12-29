@@ -200,6 +200,17 @@ async fn the_page_changes_rules_with_the_same_commands_as_the_agent() {
         let (_, v) = call(&h, "GET", RULES, "adm_test", none.clone()).await;
         assert_eq!(v["rules"][0]["state"].as_str(), state, "{action}");
     }
+    // A change that cannot be read is not the latest one.
+    let undo = format!("{PAGE}/silence/restore");
+    let (s, html) = post_form_body(&h, &undo, &owner, "change=last").await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("There is no such change"), "{html}");
+    // Nor is a name free when the rules cannot be read.
+    h.state.meta.lose_table_for_tests("alert_rules").unwrap();
+    let (s, html) = post_form_body(&h, PAGE, &owner, form).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("so nothing was saved"), "{html}");
+    h.state.meta.find_table_for_tests("alert_rules").unwrap();
     // A viewer reads the rules and changes none.
     let who = serde_json::json!({"email": format!("reader{}example.org", '@'), "role": "viewer", "projects": ["default"]});
     let viewer = invite(&h, who).await;

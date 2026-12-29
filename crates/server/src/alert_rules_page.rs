@@ -302,10 +302,15 @@ async fn save(
     };
     if !form.known {
         // A name already taken would change that rule without a word.
-        let taken = state
-            .meta
-            .alert_rules(&p.id)
-            .is_ok_and(|all| all.iter().any(|r| r.key == form.key.trim()));
+        let taken = match state.meta.alert_rules(&p.id) {
+            Ok(all) => all.iter().any(|r| r.key == form.key.trim()),
+            Err(err) => {
+                let e = Error::Unavailable(format!(
+                    "The rules could not be read now, so nothing was saved: {err}"
+                ));
+                return refused(&p, form, &e);
+            }
+        };
         if taken {
             let e =
                 Error::Invalid("A rule already has this short name: choose another one.".into());
@@ -459,10 +464,18 @@ async fn change(
                 "dismissed"
             }),
         "restore" => {
+            // Only an empty one is the latest change.
+            let undone = match given("change").map(|c| c.parse()) {
+                None => None,
+                Some(Ok(c)) => Some(c),
+                Some(Err(_)) => {
+                    return oops(&Error::Invalid("There is no such change.".into()));
+                }
+            };
             let input = RestoreInput {
                 project: p.id.clone(),
                 key: key.clone(),
-                change: given("change").and_then(|c| c.parse().ok()),
+                change: undone,
                 reason: reason("undo"),
                 by,
             };
