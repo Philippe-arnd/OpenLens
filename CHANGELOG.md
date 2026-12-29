@@ -65,6 +65,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The links of the *Replays* list** (#1277), to the recordings of one person and back to everyone, keep its order and its shortest active time.
 - **The click map over a recorded page** (#1277) no longer shows the controls of the player, and the keys scroll the page again. Space and the arrows played the recording under the map.
 - **The recording player with a screen reader or the keyboard** (#1277): the position is read as a time, not as milliseconds, the frame of the recorded page has a name, and Tab no longer goes through the links and fields of that page.
+- **A recording that cannot be played says so** (#1277). A failed read or a broken recording left *Loading the recording…* for ever, and events or clicks that could not be read were left out without a word.
 <!-- 0.21 end -->
 
 ### Added

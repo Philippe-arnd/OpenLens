@@ -39,12 +39,11 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
 
 async function main(): Promise<void> {
   if (!root || !src) return;
-  const r = await fetch(src, { credentials: "same-origin" });
-  if (!r.ok) {
+  const data = await read<{ events?: unknown[] }>(src);
+  if (!data) {
     root.textContent = "This recording cannot be loaded.";
     return;
   }
-  const data = (await r.json()) as { events?: unknown[] };
   const events = (data.events ?? []) as ConstructorParameters<typeof Replayer>[0];
   if (events.length < 2) {
     root.textContent = "This recording is still empty: it fills in as the session goes on.";
@@ -80,6 +79,7 @@ async function main(): Promise<void> {
   const main = el("div", { class: "ol-main" });
   main.append(stage, bar, info, legend, help);
   root.replaceChildren(main, log);
+  const say = (text: string) => main.prepend(el("p", { class: "ol-info", role: "status" }, text));
 
   keepDrawn(events as unknown as Ev[]);
   const rep = new Replayer(events, { root: stage, skipInactive: true, mouseTail: false, showWarning: false });
@@ -219,14 +219,16 @@ async function main(): Promise<void> {
   // data-at is a UTC timestamp ("2026-11-22 01:22:01.1"): start 3 s before it.
   if (root.dataset.heatmap) {
     help.hidden = true;
-    await heatmapMode(rep, stage, bar, picture, root.dataset.heatmap, fit);
+    await heatmapMode(rep, stage, bar, picture, root.dataset.heatmap, fit, say);
     return;
   }
 
   const first0 = (events[0] as { timestamp: number }).timestamp;
   const sc: Scale = { total, span, pos };
   if (root.dataset.timeline) {
-    items = await timeline(root.dataset.timeline, first0, sc, marks, legend, log, (t) => go(t - 1000));
+    const told = await timeline(root.dataset.timeline, first0, sc, marks, legend, log, (t) => go(t - 1000));
+    if (!told) say("The events of this session cannot be read now: the bar and the list do not show them.");
+    items = told ?? [];
   }
   frictions(root.dataset.frictions, sc, marks, legend, (t) => go(t - 1000));
   for (const x of steps) {
@@ -346,7 +348,18 @@ function idleMarks(gs: readonly Gap[], sc: Scale, marks: HTMLElement, jump: (t: 
 /** Session events this long before the recording are not in it. */
 const EARLIER_MS = 10_000;
 
-/** Markers on the seek bar, a legend, and the list of events. */
+/** The JSON at `url`; undefined when it cannot be read. */
+async function read<T>(url: string): Promise<T | undefined> {
+  try {
+    const r = await fetch(url, { credentials: "same-origin" });
+    return r.ok ? ((await r.json()) as T) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Markers on the seek bar, a legend, and the list of events; undefined
+ * when the events cannot be read. */
 async function timeline(
   url: string,
   first: number,
@@ -355,10 +368,9 @@ async function timeline(
   legend: HTMLElement,
   log: HTMLElement,
   jump: (t: number) => void,
-): Promise<{ t: number; li: HTMLLIElement }[]> {
-  const r = await fetch(url, { credentials: "same-origin" }).catch(() => null);
-  if (!r?.ok) return [];
-  const data = (await r.json()) as { events?: Mark[] };
+): Promise<{ t: number; li: HTMLLIElement }[] | undefined> {
+  const data = await read<{ events?: Mark[] }>(url);
+  if (!data) return undefined;
   const seen = new Set<string>();
   const out: { t: number; li: HTMLLIElement }[] = [];
   for (const m of data.events ?? []) {
@@ -475,12 +487,15 @@ async function heatmapMode(
   picture: number,
   url: string,
   fit: () => void,
+  say: (text: string) => void,
 ): Promise<void> {
   bar.hidden = true;
   rep.pause(picture);
-  const r = await fetch(url, { credentials: "same-origin" });
-  if (!r.ok) return;
-  const data = (await r.json()) as ClickMapJson;
+  const data = await read<ClickMapJson>(url);
+  if (!data) {
+    say("The clicks of this page cannot be read now.");
+    return;
+  }
   await new Promise((done) => setTimeout(done, 300));
   const frame = stage.querySelector("iframe");
   const wrapper = stage.querySelector<HTMLElement>(".replayer-wrapper");
@@ -512,4 +527,7 @@ async function heatmapMode(
   fit();
 }
 
-void main();
+// A recording that rrweb cannot play says so, instead of loading for ever.
+main().catch(() => {
+  if (root) root.textContent = "This recording cannot be played.";
+});
