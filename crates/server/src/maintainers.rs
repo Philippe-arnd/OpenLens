@@ -57,27 +57,28 @@ pub(crate) fn needs_agent(state: &AppState, viewer: &Viewer) -> bool {
 }
 
 /// The projects `viewer` was given, each with its setup (at most
-/// [`MAX_SHARED`], in the store's order).
-fn shared(state: &AppState, viewer: &Viewer) -> Vec<openlens_ui::SharedProject> {
+/// [`MAX_SHARED`], in the store's order), or why they cannot be read.
+fn shared(state: &AppState, viewer: &Viewer) -> Result<Vec<openlens_ui::SharedProject>, String> {
     state
         .meta
         .projects()
-        .unwrap_or_default()
+        .map_err(|e| e.to_string())?
         .into_iter()
         .filter(|p| viewer.can_see(&p.id))
         .take(MAX_SHARED)
         .filter_map(|p| {
-            let s = openlens_engine::commands::setup::project_setup(state, &p.id)
-                .ok()
-                .flatten()?;
+            let s = match openlens_engine::commands::setup::project_setup(state, &p.id) {
+                Ok(s) => s?,
+                Err(e) => return Some(Err(e.to_string())),
+            };
             let events = s.steps.iter().any(|st| st.key == "events" && st.done);
-            Some(openlens_ui::SharedProject {
+            Some(Ok(openlens_ui::SharedProject {
                 id: s.id,
                 name: s.name,
                 done: s.done,
                 total: s.total,
                 events,
-            })
+            }))
         })
         .collect()
 }
@@ -96,7 +97,17 @@ pub(crate) async fn page(state: &AppState, viewer: &Viewer) -> Response {
     let (st, v) = (state.clone(), viewer.clone());
     let projects = tokio::task::spawn_blocking(move || shared(&st, &v))
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(|e| Err(e.to_string()));
+    // Not "no project shared with you".
+    let projects = match projects {
+        Ok(p) => p,
+        Err(e) => {
+            return html_page(
+                StatusCode::SERVICE_UNAVAILABLE,
+                openlens_ui::message("Your projects could not be read now", &e),
+            );
+        }
+    };
     html_page(
         StatusCode::OK,
         openlens_ui::member_start_page(&openlens_ui::MemberStart {

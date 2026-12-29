@@ -448,3 +448,22 @@ async fn a_deploy_hook_that_cannot_be_read_is_not_rotated() {
         "{html}"
     );
 }
+
+/// The projects shared with someone, when they cannot be read, are not
+/// none: *Get started* said to ask an admin for one.
+#[tokio::test]
+async fn shared_projects_that_cannot_be_read_are_an_error() {
+    let h = harness();
+    let who = serde_json::json!({"email": format!("reader{}example.org", '@'), "role": "viewer", "projects": ["default"]});
+    let viewer = invite(&h, who).await;
+    let start = async |h: &Harness| get(h, "/setup", Some(&viewer), false).await;
+    assert_eq!(start(&h).await.status(), StatusCode::OK);
+    h.state.meta.lose_table_for_tests("projects").unwrap();
+    let r = start(&h).await;
+    assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        body_text(r)
+            .await
+            .contains("Your projects could not be read now")
+    );
+}
