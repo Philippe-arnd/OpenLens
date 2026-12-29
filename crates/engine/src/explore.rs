@@ -8,6 +8,7 @@ pub struct EventRow {
     /// When.
     pub timestamp: String,
     /// Its id: where the next page starts ([`EventQuery::before_id`]).
+    /// Empty in [`person_events`], which has no pages.
     #[serde(skip)]
     pub uuid: String,
     /// Event name.
