@@ -375,6 +375,7 @@ fn origin_of(url: &str) -> Option<&str> {
 async fn page(
     _: crate::access::Session,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
     let Some(p) = project_exists(&state, &id).await else {
@@ -392,7 +393,11 @@ async fn page(
         name: &p.name,
         key: &p.api_key,
     };
-    crate::web::html_page(StatusCode::OK, openlens_ui::flags(&info, &flags))
+    let may_change = auth::viewer(&state, &headers).is_some_and(|v| v.can_wire());
+    crate::web::html_page(
+        StatusCode::OK,
+        openlens_ui::flags(&info, &flags, may_change),
+    )
 }
 
 #[derive(Deserialize)]

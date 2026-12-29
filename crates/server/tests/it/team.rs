@@ -35,6 +35,21 @@ async fn viewers_see_their_projects_only_and_change_nothing() {
         .await,
         StatusCode::FORBIDDEN
     );
+    // They read the same pages without the forms refused to them.
+    let owner = login_cookie(&h).await;
+    for (path, form) in [
+        ("/p/default/flags", "/p/default/flags-edit"),
+        ("/p/default/surveys", "/p/default/surveys-edit"),
+        ("/p/default/flags-edit", "action=\"/p/default/flags-edit\""),
+        ("/p/default/settings/data", "action=\"/p/default/export\""),
+    ] {
+        let page = body_text(get(&h, path, Some(&owner), false).await).await;
+        assert!(page.contains(form), "{path}: {page}");
+        let r = get(&h, path, Some(&viewer), false).await;
+        assert_eq!(r.status(), StatusCode::OK, "{path}");
+        let page = body_text(r).await;
+        assert!(!page.contains(form), "{path}: {page}");
+    }
     assert_eq!(
         get(&h, "/users", Some(&viewer), false).await.status(),
         StatusCode::FORBIDDEN

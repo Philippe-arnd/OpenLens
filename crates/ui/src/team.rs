@@ -288,7 +288,7 @@ pub fn heatmap_overlay(p: &ProjectInfo<'_>, path: &str, session: &str) -> Markup
             link rel="stylesheet" href=(crate::player_css_href());
             section.card.wide {
                 div #ol-player
-                    data-src={ "/p/" (p.id) "/replays/" (session) "/events.json" }
+                    data-src={ "/p/" (p.id) "/replays/" (url_enc(session)) "/events.json" }
                     data-heatmap={ "/p/" (p.id) "/heatmap.json?path=" (url_enc(path)) }
                     data-path=(path) {
                     p.muted { "Loading the page…" }
@@ -730,13 +730,15 @@ fn asks(t: &openlens_flags::survey::Target) -> Markup {
 
 /// Micro-surveys and their answers. A follow-up question (#1131, D-186)
 /// says who it asks and how many people that is now (`sizes`); only an
-/// admin switches one on.
+/// admin switches one on. `may_change`: an admin or an App maintainer;
+/// anyone else reads the page without its forms.
 pub fn surveys(
     p: &ProjectInfo<'_>,
     list: &[openlens_flags::survey::Survey],
     results: &[openlens_engine::SurveyResults],
     sizes: &std::collections::BTreeMap<String, openlens_engine::cohorts::Size>,
     admin: bool,
+    may_change: bool,
 ) -> Markup {
     layout(
         "Surveys",
@@ -747,7 +749,7 @@ pub fn surveys(
                     h1 { "Micro-surveys" }
                     p.muted { "One question, right after a moment of value, to a sample of users, once each. Create them here or let agents do it (" code { "set_survey" } "); answers are " code { "$survey" } " events." }
                 }
-                a.btn href={ "/p/" (p.id) "/surveys-edit" } { (icon("plus")) "New survey" }
+                @if may_change { a.btn href={ "/p/" (p.id) "/surveys-edit" } { (icon("plus")) "New survey" } }
             }
             @if list.is_empty() {
                 section.card.empty aria-labelledby="no-surveys" {
@@ -757,7 +759,7 @@ pub fn surveys(
                         p { "Ask your agent, in plain words, for example:" }
                         pre.snippet { code { "After entry_saved, ask 10% of users how useful writing felt, 1 to 5." } }
                         p { "It sets the survey up with " code { "set_survey" } ". Answers then arrive here, and in Events as " code { "$survey" } "." }
-                        div.actions { a.btn.primary href={ "/p/" (p.id) "/surveys-edit" } { (icon("plus")) "New survey" } }
+                        @if may_change { div.actions { a.btn.primary href={ "/p/" (p.id) "/surveys-edit" } { (icon("plus")) "New survey" } } }
                     }
                 }
             }
@@ -768,7 +770,7 @@ pub fn surveys(
                 section.card.wide.survey {
                     div.section-head {
                         h2 { (icon("idea")) (s.question) }
-                        a href={ "/p/" (p.id) "/surveys-edit?key=" (s.key) } { "Edit" }
+                        @if may_change { a href={ "/p/" (p.id) "/surveys-edit?key=" (url_enc(&s.key)) } { "Edit" } }
                     }
                     p.meta {
                         @if s.enabled { span.tag.tone-good { (icon("task")) "on" } } @else { span.tag { (icon("ban")) "off" } }
@@ -792,11 +794,11 @@ pub fn surveys(
                         @if !admin && !s.enabled { p.small.muted { "Only an admin switches a follow-up question on." } }
                     }
                     @let locked = s.target.is_some() && !s.enabled && !admin;
-                    form.inline method="post" action={ "/p/" (p.id) "/surveys/" (s.key) } {
+                    @if may_change { form.inline method="post" action={ "/p/" (p.id) "/surveys/" (url_enc(&s.key)) } {
                         label { input type="checkbox" role="switch" name="enabled" checked[s.enabled] disabled[locked]; " on" }
                         label { "sample " input type="number" name="sample" min="0" max="100" value=(s.sample); "%" }
                         button.soft type="submit" { "Save" }
-                    }
+                    } }
                     @if let Some(r) = r {
                         @if let Some(m) = r.mean { p { "Mean " strong { (format!("{m:.1}")) } " / 5" } }
                         @if s.kind != "text" && !r.answers.is_empty() {

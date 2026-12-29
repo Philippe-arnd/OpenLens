@@ -336,6 +336,18 @@ fn the_settings_tabs_need_no_inline_style_or_script() {
 }
 
 #[test]
+fn the_export_form_shows_to_admins_only() {
+    let export = r#"action="/p/p1/export""#;
+    let mut v = view(SettingsTab::Data);
+    let html = project_settings(&P, &v).into_string();
+    assert!(html.contains(export), "{html}");
+    v.admin = false;
+    let html = project_settings(&P, &v).into_string();
+    assert!(!html.contains(export), "{html}");
+    assert!(html.contains("Admins explore and export the data."));
+}
+
+#[test]
 fn the_two_option_choices_keep_one_checked_radio() {
     // Sharing's "What" and an environment check's alert level.
     for (tab, name) in [
