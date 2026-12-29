@@ -54,13 +54,15 @@ jobs:
       - id: t
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          SNAPSHOT: ${{ inputs.snapshot }}
         run: |
           new=false; ref=""
           # A dispatched `tag` wins: the release train dispatches from main,
           # where the push rule below would build a snapshot instead (v0.3.0).
-          if [ -n "${{ inputs.tag }}" ]; then
-            tag="${{ inputs.tag }}"
-          elif [ "${{ inputs.snapshot }}" = "true" ] || [ "$GITHUB_REF" = refs/heads/main ]; then
+          if [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          elif [ "$SNAPSHOT" = "true" ] || [ "$GITHUB_REF" = refs/heads/main ]; then
             # A build release: the tag is created with the release, at the end.
             # Named after the next release (#808: main's Cargo.toml no longer moves).
             v=$(scripts/release/next-version.sh)
@@ -200,6 +202,10 @@ jobs:
     env:
       TAG: ${{ needs.prepare.outputs.tag }}
       PREV: ${{ needs.prepare.outputs.prev }}
+      REF: ${{ needs.prepare.outputs.ref }}
+      NEW: ${{ needs.prepare.outputs.new }}
+      PRE: ${{ needs.prepare.outputs.pre }}
+      LATEST: ${{ needs.prepare.outputs.latest }}
       GH_TOKEN: ${{ github.token }}
     steps:
       # The workflow's own ref: the tag when a tag starts it, main when run
@@ -213,24 +219,24 @@ jobs:
           name: release-assets
           path: dist
       - name: notes
-        run: scripts/release/notes.sh "$TAG" "$PREV" "${{ needs.prepare.outputs.ref }}" > notes.md && cat notes.md
+        run: scripts/release/notes.sh "$TAG" "$PREV" "$REF" > notes.md && cat notes.md
       - name: create or update the release
         run: |
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
             gh release edit "$TAG" --notes-file notes.md
-          elif [ "${{ needs.prepare.outputs.new }}" = true ]; then
+          elif [ "$NEW" = true ]; then
             # Creates the tag on that commit, then starts the image and chart
             # workflows for it (a tag made with this token starts none).
             gh release create "$TAG" dist/* --title "OpenLens $TAG" --notes-file notes.md \
-              --target "${{ needs.prepare.outputs.ref }}" --prerelease
+              --target "$REF" --prerelease
             gh workflow run release.yml --ref "$TAG"
             gh workflow run k8s.yml --ref "$TAG"
           else
-            pre=""; [ "${{ needs.prepare.outputs.pre }}" = true ] && pre="--prerelease"
+            pre=""; [ "$PRE" = true ] && pre="--prerelease"
             # GitHub's "Latest" (the site, the update check and the
             # releases/latest/download links read it) stays on the highest.
-            [ "${{ needs.prepare.outputs.latest }}" = false ] && pre="--latest=false"
+            [ "$LATEST" = false ] && pre="--latest=false"
             gh release create "$TAG" dist/* --title "OpenLens $TAG" --notes-file notes.md --verify-tag $pre
           fi
 
