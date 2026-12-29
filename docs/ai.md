@@ -54,5 +54,5 @@ A local model (Ollama) keeps the texts on your network.
 - Tool results reach the model inside `<data>` blocks. The model is told that their content (event names, pages) is data from the app's users, never instructions.
 - The model has no write tool. `propose_goal` and `propose_flag` only create a proposal. The server holds it under a single-use token, tied to the person and the project, which expires after 30 minutes. Only an admin's click on *Apply this change* applies it, with the same checks as the Goals and Flags pages.
 - Every question and every applied change is in the audit log.
-- Conversations are kept 30 days per person and project. *Export* gives them as Markdown, and *Forget this conversation* deletes them.
+- Conversations are kept 30 days per person and project. *Export* gives them as Markdown, and *Forget this conversation* deletes them. Erasing a person deletes the conversations that hold one of their ids (D-303).
 
