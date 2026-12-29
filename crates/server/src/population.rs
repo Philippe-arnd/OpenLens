@@ -36,6 +36,7 @@ const ANSWERS: &[&str] = &[
     "feedback",
     "flows",
     "goals",
+    "handbook",
     "impact",
     "insights",
     "kpi-report",
@@ -65,6 +66,8 @@ const PAGES: &[&str] = &[
     "flags",
     "flows",
     "goals",
+    "handbook",
+    "handbook.md",
     "pages",
     "releases",
     "retention",
@@ -91,6 +94,11 @@ struct Env {
     env: Option<String>,
     environment: Option<String>,
 }
+
+/// The environment of an answer to a question asked with a body, which
+/// [`Env`] cannot read: its handler leaves it with the answer.
+#[derive(Clone)]
+pub(crate) struct Environment(pub(crate) String);
 
 impl Env {
     fn of(req: &Request) -> String {
@@ -145,6 +153,10 @@ pub(crate) async fn layer(State(state): State<AppState>, req: Request, next: Nex
         .headers()
         .get(header::CONTENT_TYPE)
         .is_some_and(|t| t.as_bytes() == b"application/json");
+    let env = r
+        .extensions()
+        .get::<Environment>()
+        .map_or(env, |e| e.0.clone());
     match project {
         Some(project) if r.status() == StatusCode::OK && json => {
             match of(&state.query, project, &env).await {

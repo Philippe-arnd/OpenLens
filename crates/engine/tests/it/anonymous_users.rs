@@ -6,9 +6,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use chrono::{Datelike, Duration, Utc};
-use openlens_engine::commands::Host;
+use openlens_engine::commands::releases::{ReleaseReport, ReportInput};
+use openlens_engine::commands::{Caller, Command, Host, tickets};
 use openlens_engine::rules::replay::replay;
-use openlens_engine::{Filters, board, population};
+use openlens_engine::{Filters, History, board, feature_context, goals, population};
 use openlens_event::Event;
 use openlens_query::{IdentityRows, IdentitySource, Limits, QueryEngine};
 
@@ -17,7 +18,9 @@ use super::churn_rollup::rolled_copy;
 use super::lifecycle::{ev, store};
 use super::maintenance::TestHost;
 use super::reach::{Server, USERS, events};
-use super::users_rule::{Kind, Mixed, in_an_experiment, map, mixed, people, surfaces};
+use super::users_rule::{
+    Kind, Mixed, in_an_experiment, map, mixed, people, search_health, surfaces,
+};
 
 const VISITOR: &str = "ck_";
 const USER: &str = "cku_";
@@ -206,6 +209,219 @@ async fn several_days_are_the_average_of_the_days() {
         assert_eq!(b.population.as_ref(), Some(&p), "the board says the same");
         assert_eq!(d.population.as_ref(), Some(&p), "and the digest");
     }
+}
+
+/// 4 new anonymous users a day for ten days; `kind` says what those of a day
+/// did, today being 0.
+fn four_a_day(kind: impl Fn(i64) -> Kind) -> Vec<Event> {
+    let mut evs = Vec::new();
+    for day in 0..10 {
+        let mut today = in_browsers(USER, kind(day), day * 1_000);
+        within_a_second(&mut today, day);
+        for e in &mut today {
+            e.uuid = format!("{}-{day}", e.uuid);
+            e.session_id = e.session_id.as_ref().map(|s| format!("{s}-{day}"));
+        }
+        evs.extend(today);
+    }
+    evs
+}
+
+/// A share is made from the days, before their average is rounded to whole
+/// people: a feature that one of 4 people used on one day of ten has 1 user
+/// in 40 of a day, not 1 in 4. The same on its page and on the board.
+#[tokio::test]
+async fn a_feature_used_once_in_ten_days_keeps_its_small_share() {
+    let evs = four_a_day(|day| Kind {
+        came: 4,
+        used: usize::from(day == 0),
+        done: 0,
+    });
+    let host = host(&evs).await;
+    let h = search_health(&host).await;
+    let u = &h.measures.use_;
+    assert_eq!((u.users, u.active), (1, 4), "of an average day");
+    assert_eq!(u.share, Some(0.025));
+    let role = &h.roles[0];
+    assert_eq!((role.users, role.active), (1, 4));
+    assert_eq!(role.share, Some(0.025));
+
+    let (m, f) = (map(), Filters::default());
+    let b = board(&host.query, "p", &f, Some((&m, 1))).await.unwrap();
+    let search = b.features.iter().find(|x| x.key == "search").unwrap();
+    assert_eq!((search.users, b.users.mau), (1, 4));
+    assert_eq!(search.share, Some(0.025));
+}
+
+/// The same for the success of a feature: on the board, in map health, in
+/// the value that says whether a goal is reached, and on the feature's page
+/// per flag and per release.
+#[tokio::test]
+async fn a_success_reached_once_in_ten_days_keeps_its_small_rate() {
+    let mut evs = four_a_day(|day| Kind {
+        came: 4,
+        used: 4,
+        done: usize::from(day == 0),
+    });
+    in_an_experiment(&mut evs);
+    let host = host(&evs).await;
+    let (m, f) = (map(), Filters::default());
+    let b = board(&host.query, "p", &f, Some((&m, 1))).await.unwrap();
+    let search = b.features.iter().find(|x| x.key == "search").unwrap();
+    assert_eq!((search.users, search.completed_users), (4, 1));
+    assert_eq!(search.success_rate, Some(0.025));
+    let (goal, _) = goals::kpi_values(&b, "success:search");
+    assert_eq!(goal, search.success_rate, "a goal reads the same");
+    let h = openlens_engine::map_health(&host.query, "p", &m, &f)
+        .await
+        .unwrap();
+    let row = h.features.iter().find(|x| x.key == "search").unwrap();
+    assert_eq!(row.success_rate, search.success_rate, "and map health");
+    let ctx = feature_context(&host.query, "p", &m, &History::default(), &f, "search")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((ctx.flags[0].users, ctx.flags[0].success_users), (4, 1));
+    assert_eq!(ctx.flags[0].success_rate, Some(0.025), "per flag");
+    assert_eq!(ctx.releases[0].success_rate, Some(0.025), "per release");
+}
+
+/// Two releases. `v1` had 4 people on each of two days. `v2` had 6 on its
+/// first day, nobody on the next and 1 today, each with the same error.
+fn uneven_days() -> Vec<Event> {
+    let mut evs = Vec::new();
+    for (day, came, release) in [(9, 4, "v1"), (8, 4, "v1"), (2, 6, "v2"), (0, 1, "v2")] {
+        let all = Kind {
+            came,
+            used: came,
+            done: came,
+        };
+        let mut today = in_browsers(USER, all, day * 1_000);
+        if release == "v2" {
+            let mut errors = today.clone();
+            errors.retain(|e| e.event == "$click");
+            for e in &mut errors {
+                e.uuid.push_str("-error");
+                e.event = "$error".into();
+                e.properties = r#"{"$message":"boom"}"#.into();
+            }
+            today.extend(errors);
+        }
+        within_a_second(&mut today, day);
+        for e in &mut today {
+            e.uuid = format!("{}-{day}", e.uuid);
+            e.session_id = e.session_id.as_ref().map(|s| format!("{s}-{day}"));
+            e.release = Some(release.into());
+        }
+        evs.extend(today);
+    }
+    evs
+}
+
+/// A release and an error are divided by the UTC days from their first to
+/// their last event, both counted whole, a day without anybody included: 7
+/// people over 3 days are 2, not 7 over the 10 days of the project, nor over
+/// the 2 days when somebody came. The same on every surface.
+#[tokio::test]
+async fn a_release_and_an_error_are_averaged_over_their_own_days() {
+    let host = host(&uneven_days()).await;
+    let (q, m, f) = (&host.query, map(), Filters::default());
+
+    let list = openlens_engine::releases::releases(q, "p", "UTC", None, &[], &[])
+        .await
+        .unwrap();
+    let rows = openlens_engine::breakdown(q, "p", Some(&m), &f, "release")
+        .await
+        .unwrap();
+    for (release, users) in [("v1", 4), ("v2", 2)] {
+        let r = list.releases.iter().find(|r| r.release == release).unwrap();
+        assert_eq!((r.users, r.all_visitors), (users, users), "{release}");
+        let r = rows.iter().find(|r| r.value.as_deref() == Some(release));
+        let r = r.unwrap();
+        assert_eq!((r.users, r.all_visitors), (users, users), "{release}");
+    }
+
+    let b = board(q, "p", &f, Some((&m, 1))).await.unwrap();
+    let v2 = b
+        .detail
+        .releases
+        .iter()
+        .find(|r| r.release == "v2")
+        .unwrap();
+    assert_eq!((v2.users, v2.all_visitors), (2, 2), "the board");
+    let input = ReportInput {
+        project: "p".into(),
+        release: "v2".into(),
+        ..ReportInput::default()
+    };
+    let report = ReleaseReport::run(&host, &Caller::default(), input)
+        .await
+        .unwrap();
+    assert_eq!(report.current.users, 2, "the release report");
+
+    let src = openlens_engine::source(Some(&m));
+    let groups = openlens_engine::error_groups(q, "p", &src, &f)
+        .await
+        .unwrap();
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!((groups[0].users, groups[0].sessions), (2, 7));
+    assert_eq!(groups[0].releases, [("v2".to_owned(), 2)]);
+}
+
+/// A ticket is read away from the pages, so it says itself that its number
+/// of people is an average, in the same words. Without anybody anonymous it
+/// says nothing of it.
+#[tokio::test]
+async fn a_ticket_says_that_its_people_are_those_of_an_average_day() {
+    let evs = uneven_days();
+    let in_the_mode = host(&evs).await;
+    let (dir, q) = store(&evs);
+    let without = Mixed::of(dir, q);
+    let src = openlens_engine::source(Some(&map()));
+    for (host, users) in [(in_the_mode, 2), (without, 7)] {
+        let f = Filters::default();
+        let groups = openlens_engine::error_groups(&host.query, "p", &src, &f)
+            .await
+            .unwrap();
+        let p = host.project("p").await.unwrap();
+        let subject = &groups[0].fingerprint;
+        let d = tickets::draft(&host, &p, "error", subject, "", None)
+            .await
+            .unwrap();
+        let line = format!("- {users} users, 7 sessions, 7 times in 30 days\n");
+        assert!(d.markdown.contains(&line), "{}", d.markdown);
+        let note = population::of(&host.query, "p", "production").await;
+        match note {
+            Some(p) => assert!(d.markdown.contains(&p.note), "{}", d.markdown),
+            None => assert!(!d.markdown.contains("anonymous"), "{}", d.markdown),
+        }
+        assert_eq!(users == 2, d.markdown.contains("the average of its days"));
+    }
+}
+
+/// What somebody anonymous pays is in the totals. The numbers of a person
+/// (payers, revenue per user) take the people measured in detail and what
+/// they paid: 1 payer and not 21 or 51, 100 a person and not 600.
+#[tokio::test]
+async fn an_anonymous_payment_is_in_the_total_and_in_no_number_of_a_person() {
+    let mut evs = ten_days();
+    for e in &mut evs {
+        if e.event == "search_done" {
+            e.properties = r#"{"revenue":10,"currency":"EUR"}"#.into();
+        }
+    }
+    let host = host(&evs).await;
+    let r = openlens_engine::revenue(&host.query, "p", Some(&map()), &Filters::default())
+        .await
+        .unwrap()
+        .unwrap();
+    let eur = &r.totals[0];
+    assert_eq!(
+        (eur.currency.as_str(), eur.orders, eur.payers),
+        ("EUR", 60, 1)
+    );
+    assert!((eur.total - 600.0).abs() < 1e-9, "{eur:?}");
+    assert!((eur.per_active_user - 100.0).abs() < 1e-9, "{eur:?}");
 }
 
 /// An alert rule on active users reads the average too: a rule under 5

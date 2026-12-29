@@ -192,6 +192,8 @@ SELECT json_get_str(properties, '$utm_medium') AS medium, count(*) FROM events W
 
 For an app that measures everybody anonymously, and in detail only the people who choose it. What changes in the steps above:
 
+**Try it in a project of its own.** One person signed in and anonymous changes the weekly and monthly users of a project into averages of days, until no event of the last 16 weeks is of such a person (D-323).
+
 1. **Start anonymous** (step 2): `init({ …, mode: "anonymous" })`, or `data-mode="anonymous"` on the script tag. Keep `identify` as in step 3, with the real id and role: the SDK then sends neither, only that somebody is signed in.
 2. **Keep the choice with the account,** in the app's database: a field that is off by default and that only the person changes. The browser keeps nothing, so give the mode on every page: `mode: user?.sharesUsage ? "detailed" : "anonymous"`. If the app knows the user only later, call `openlens.setMode("detailed")` then.
 3. **Add the setting** where people manage their account. There is [wording to reuse](../privacy.md#wording-for-your-app) for it and for the app's privacy page.

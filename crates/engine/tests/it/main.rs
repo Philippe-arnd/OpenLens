@@ -698,6 +698,49 @@ async fn errors_group_by_normalised_message_and_source() {
     assert_eq!(groups[0].releases[0].0, "v2");
 }
 
+/// An error stored with the query of an address in its message is in the
+/// group of those captured since, whose addresses are cut: an update makes
+/// no new error.
+#[tokio::test]
+async fn an_error_stays_in_its_group_once_its_addresses_are_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let mut evs = Vec::new();
+    let messages = [
+        "{\"u\":\"https://api.test/u?mail=x\"} two\nGET https://api.test/v?x=1&n=(a): 500",
+        "at https://app.test/n?id=marie:9:121)",
+    ];
+    for (n, before) in messages.iter().enumerate() {
+        let after = openlens_event::address::without_queries(before);
+        assert_ne!(&after, before);
+        for (u, msg) in [*before, &*after].into_iter().enumerate() {
+            let user = format!("g{n}-{u}");
+            let props =
+                serde_json::json!({"$message": msg, "$source": "https://app.test/a.js:3:1"});
+            let e = E {
+                user: &user,
+                role: "member",
+                session: &user,
+                event: "$error",
+                mins_ago: 10,
+                feature: None,
+                release: "v2",
+                props: &props.to_string(),
+            };
+            evs.push(mk(&e, n * 2 + u));
+        }
+    }
+    w.append(&evs).unwrap();
+    w.flush().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let groups =
+        openlens_engine::error_groups(&q, "p", &openlens_engine::source(None), &Filters::default())
+            .await
+            .unwrap();
+    assert_eq!(groups.len(), messages.len(), "{groups:#?}");
+    assert!(groups.iter().all(|g| g.users == 2), "{groups:#?}");
+}
+
 #[tokio::test]
 async fn pages_show_scroll_depth_hotspots_and_rage_clicks() {
     let dir = tempfile::tempdir().unwrap();

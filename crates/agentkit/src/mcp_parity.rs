@@ -419,6 +419,13 @@ fn every_reading_note_belongs_to_a_tool() {
     }
 }
 
+/// D-322: an agent that counts people in SQL counts them as the tools do.
+#[test]
+fn a_count_of_people_in_sql_comes_with_the_ids_that_last_a_day() {
+    let note = crate::mcp_reading::note("sql").unwrap();
+    assert!(note.contains("`cku_`") && note.contains("per `date`"));
+}
+
 /// `tools/list` as an agent reads it.
 fn listed_tools() -> Vec<serde_json::Value> {
     let dir = tempfile::tempdir().unwrap();

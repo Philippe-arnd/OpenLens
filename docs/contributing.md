@@ -25,7 +25,7 @@ The workspace pulls in DataFusion and Arrow, so the first build is the slow one.
 |---|---|---|
 | Cold debug build (`cargo build -p openlens -p xtask`), 4 vCPU, `jobs = 2` | about 6 min | about 2.5 GB in `target/` |
 | Full gate after that (`cargo xtask ci`) | a few more minutes | about 6.5 GB, up to 13 GB over many rebuilds |
-| CI PR gate (warm cache) | about 3 min | n/a |
+| CI PR gate (warm cache) | 4 to 5 min | n/a |
 
 - On a small machine, cap the parallel jobs (`CARGO_BUILD_JOBS=2`, or `[build] jobs = 2` in `~/.cargo/config.toml`). A full-width DataFusion build can use more than 1 GB of RAM per job.
 - `target/` only grows: stale artifacts pile up across rebuilds. Run `cargo clean` once it passes about 6 GB.

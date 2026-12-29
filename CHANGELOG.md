@@ -17,6 +17,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - In an app with such people, a number of people over several days (weekly and monthly users, reach, the users of a feature, of a release or of an error) is the average of its days. So it falls once, when the first anonymous user arrives. An alert rule over 24 hours or less takes the fuller of the two UTC days it holds.
   - What follows people from one day to another (retention, churn, lifecycle, rhythm, accounts, stickiness, revenue per user) counts the people measured in detail.
   - The pages, the API and the agent tools say so with the same words, in `population`: how many people share detailed usage, and their share of the users of a day.
+  - Shares and rates are made from the days, before the averages are rounded to whole people, and the API gives them: `share` and `success_rate` for each feature of the board, `share` in a feature's health, `success_rate` per flag and per release of a feature.
+  - A ticket says it too, under its evidence: *2 users* there are those of an average day.
+  - It lasts while the last 16 weeks hold somebody signed in and anonymous (D-323). OpenLens looks every hour: an app that stops the mode, or an admin who erases the person of a trial, gets the totals back.
   - Nothing changes for an app without anonymous users.
 - **What OpenLens sees** (#1099, D-241): of the pages the server served, the share a browser reported, overall, per page and per day, with its range and its change. A blocked script no longer reads as a drop.
   - It is `capture_coverage` in `board`, `kpi_report` and `verify`, and a line under the board's tiles. It needs a server SDK; without one it is unknown and says why.
@@ -373,6 +376,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The temporary files of large queries are in the data directory** (#1227), under `query-tmp`, and are deleted at each start. They take 8 GB at most. They were in the temporary directory of the system, where a crash left them.
 
 ### Fixed
+- **An error's addresses are kept without what follows `?` or `#`,** in its message, its stack and its source, whatever SDK sent it. The line and the column stay, so source maps read them as before. The groups of errors do not split: one whose message holds such an address is named without it from now on, so a ticket recorded on it may have to be recorded again.
+- A clicked link keeps its page only, also from a browser SDK older than 0.19.1, and none for `mailto:` and `tel:`. Of an `fbclid` or a `msclkid`, only the channel is kept.
 - **`verify` no longer takes its own test person for a user** (#1236): in an app that never calls `identify`, the second run said that users were identified.
 - **A page no longer waits for a number that the server is counting in the background** (#1193, D-310). That count could wait minutes behind other work, and the page with it. The page now counts the number itself.
 - **People › Retention no longer misses the oldest of its 90 days** (#1193, D-328). When the events of that day were gone, it was left out of the rhythm, and the page said that one older day could not be counted. The daily tables have it.

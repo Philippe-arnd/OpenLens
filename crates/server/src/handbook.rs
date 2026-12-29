@@ -116,18 +116,24 @@ pub(crate) async fn markdown(
     Query(q): Query<EnvQuery>,
 ) -> Response {
     match run(&state, &headers, &id, q.env).await {
-        Ok(h) => (
-            StatusCode::OK,
-            [
-                (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
-                (
-                    header::CONTENT_DISPOSITION,
-                    "inline; filename=\"handbook.md\"",
-                ),
-            ],
-            h.markdown,
-        )
-            .into_response(),
+        Ok(mut h) => {
+            // The words that the page has in its frame.
+            if let Some(note) = crate::population::current_words() {
+                h.markdown.push_str(&format!("\n{note}\n"));
+            }
+            (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        "inline; filename=\"handbook.md\"",
+                    ),
+                ],
+                h.markdown,
+            )
+                .into_response()
+        }
         Err(e) => (StatusCode::NOT_FOUND, e.to_string()).into_response(),
     }
 }
