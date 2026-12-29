@@ -18,7 +18,8 @@ use serde::Serialize;
 
 use crate::accounts::{Accounts, DAYS};
 use crate::keylist::among;
-use crate::{Filters, Result, USER, before, int, text};
+use crate::population::FOLLOWED;
+use crate::{Filters, Result, before, int, text};
 
 /// Days read back to link an acceptance to its invitation, and to find
 /// the last `seats` an app sent.
@@ -229,7 +230,7 @@ pub async fn read(
     if !out.is_empty() && !successes.is_empty() {
         let reached = format!(
             "SELECT account, count(DISTINCT distinct_id) AS n FROM events \
-             WHERE {w30} AND account IS NOT NULL AND account <> '' AND {USER} \
+             WHERE {w30} AND account IS NOT NULL AND account <> '' AND {FOLLOWED} \
              AND {success} GROUP BY account",
             w30 = f.clause_at(DAYS, now)?,
             success = among("event", successes)?,

@@ -804,6 +804,7 @@ function sign(internal) {
   state.user = true;
   state.dims = { internal };
   state.anon = COOKIELESS + (internal ? "" : "_user");
+  queue = queue.map((e) => e.replace(`"distinct_id":"${COOKIELESS}"`, `"distinct_id":"${state.anon}"`));
 }
 function reset() {
   who = void 0;

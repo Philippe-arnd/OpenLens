@@ -103,7 +103,11 @@ pub fn source(meta: Arc<Meta>) -> openlens_query::IdentitySource {
         let Some(t) = meta.identities(project).map_err(|e| e.to_string())? else {
             return Ok(None);
         };
+        let anonymous_since = meta
+            .anonymous_users_since(project)
+            .map_err(|e| e.to_string())?;
         Ok(Some(openlens_query::IdentityRows {
+            anonymous_since,
             aliases: t.aliases,
             persons: t
                 .persons

@@ -32,8 +32,13 @@ pub async fn map_live(q: &QueryEngine, project: &str, map: Option<&FeatureMap>) 
     let src = source(Some(m));
     let uses = format!(
         "SELECT feature, count(*) AS n, \
-         count(DISTINCT CASE WHEN {USER} AND NOT is_internal(distinct_id) THEN distinct_id END) AS u FROM {src} \
-         WHERE date >= '{since}' AND feature IS NOT NULL GROUP BY feature"
+         {users} AS u FROM {src} \
+         WHERE date >= '{since}' AND feature IS NOT NULL GROUP BY feature",
+        users = population::per_day(
+            &population::user_days("timestamp", "NOT is_internal(distinct_id)"),
+            // Today and the 7 days before it.
+            Span::days(8)
+        ),
     );
     let roles = format!(
         "SELECT DISTINCT role FROM raw_events WHERE date >= '{since}' AND role IS NOT NULL LIMIT 200"

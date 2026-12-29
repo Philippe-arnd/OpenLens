@@ -101,6 +101,7 @@ pub fn board(
                         }
                         (crate::cost::unavailable_note(&b.unavailable_days))
                         (unread_note(b))
+                        @if let Some(p) = &b.population { (crate::population_note(&p.note)) }
                         (behind_lines(b, &f.tz))
                         @let which = long_numbers(b, revenue.is_some());
                         @if let Some(at) = b.long_computed_at.filter(|_| !which.is_empty()) {
