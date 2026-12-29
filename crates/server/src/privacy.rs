@@ -219,11 +219,62 @@ async fn linked_ids(state: &AppState, project: &str, who: &str) -> Result<Vec<St
     Ok(ids)
 }
 
-/// Said when [`linked_ids`] fails before an erasure.
-fn not_erased(err: &str) -> String {
+/// When [`linked_ids`] failed before an erasure: what `who` sends from now on
+/// is dropped, and the text says what is left to do. Nothing is erased: the
+/// events of `who` may be all that says which anonymous ids are theirs, and
+/// the next try has to find them.
+fn not_erased_yet(
+    state: &AppState,
+    headers: &HeaderMap,
+    project: &str,
+    who: &str,
+    err: &str,
+) -> String {
     tracing::warn!(%err, "erasure: the linked ids could not be read");
-    "the anonymous ids linked to this person could not be read, so nothing was erased; try again"
+    if let Err(err) = state.meta.mark_forgotten(project, who) {
+        tracing::warn!(%err, "erasure: the id could not be marked as forgotten");
+        return "the anonymous ids linked to this person could not be read, so nothing was erased; try again"
+            .to_owned();
+    }
+    audit(
+        state,
+        headers,
+        Some(project),
+        "person.forget",
+        "nothing erased yet, new events are dropped",
+    );
+    "the anonymous ids linked to this person could not be read, so nothing is erased yet; what this id sends from now on is dropped; run the erasure again to finish it"
         .to_owned()
+}
+
+/// Forget `who`, for [`forget`] and [`api_forget`]: the ids forgotten, the
+/// events and the recordings removed, or the status and the text that say
+/// what was not done.
+async fn forget_person(
+    state: &AppState,
+    headers: &HeaderMap,
+    project: &str,
+    who: &str,
+) -> Result<(usize, usize, usize), (StatusCode, String)> {
+    let linked = linked_ids(state, project, who).await.map_err(|err| {
+        let text = not_erased_yet(state, headers, project, who, &err);
+        (StatusCode::SERVICE_UNAVAILABLE, text)
+    })?;
+    let (st, p, w) = (state.clone(), project.to_owned(), who.to_owned());
+    let (ids, events, replays) =
+        tokio::task::spawn_blocking(move || forget_blocking(&st, &p, &w, linked))
+            .await
+            .map_err(|_| "the erasure stopped before its end; run it again".to_owned())
+            .and_then(|done| done)
+            .map_err(|why| (StatusCode::INTERNAL_SERVER_ERROR, why))?;
+    audit(
+        state,
+        headers,
+        Some(project),
+        "person.forget",
+        &format!("{ids} ids, {events} events, {replays} recordings"),
+    );
+    Ok((ids, events, replays))
 }
 
 #[derive(Deserialize, Default)]
@@ -249,40 +300,17 @@ pub(crate) async fn forget(
             ),
         );
     }
-    let linked = match linked_ids(&state, &project, &who).await {
-        Ok(ids) => ids,
-        Err(e) => {
-            return html_page(
-                StatusCode::SERVICE_UNAVAILABLE,
-                openlens_ui::message("Not done", &not_erased(&e)),
-            );
-        }
-    };
-    let (st, p, w) = (state.clone(), project.clone(), who.clone());
-    match tokio::task::spawn_blocking(move || forget_blocking(&st, &p, &w, linked)).await {
-        Ok(Ok((ids, events, replays))) => {
-            audit(
-                &state,
-                &headers,
-                Some(&project),
-                "person.forget",
-                &format!("{} ids, {events} events, {replays} recordings", ids),
-            );
-            html_page(
-                StatusCode::OK,
-                openlens_ui::message(
-                    "Forgotten",
-                    &format!(
-                        "Removed {events} events and {replays} recordings ({ids} ids, the person and the anonymous ids linked to them). New events from them are dropped."
-                    ),
+    match forget_person(&state, &headers, &project, &who).await {
+        Ok((ids, events, replays)) => html_page(
+            StatusCode::OK,
+            openlens_ui::message(
+                "Forgotten",
+                &format!(
+                    "Removed {events} events and {replays} recordings ({ids} ids, the person and the anonymous ids linked to them). New events from them are dropped."
                 ),
-            )
-        }
-        Ok(Err(e)) => html_page(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            openlens_ui::message("Not done", &e),
+            ),
         ),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Err((status, why)) => html_page(status, openlens_ui::message("Not done", &why)),
     }
 }
 
@@ -295,26 +323,12 @@ pub(crate) async fn api_forget(
     if !auth::has_bearer(&state, &headers) {
         return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
-    let linked = match linked_ids(&state, &project, &who).await {
-        Ok(ids) => ids,
-        Err(e) => {
-            return crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, not_erased(&e));
-        }
-    };
-    let (st, p, w) = (state.clone(), project.clone(), who.clone());
-    match tokio::task::spawn_blocking(move || forget_blocking(&st, &p, &w, linked)).await {
-        Ok(Ok((ids, events, replays))) => {
-            audit(
-                &state,
-                &headers,
-                Some(&project),
-                "person.forget",
-                &format!("{ids} ids, {events} events, {replays} recordings"),
-            );
-            Json(json!({ "forgotten": ids, "events_removed": events, "recordings_removed": replays })).into_response()
-        }
-        Ok(Err(e)) => crate::apierr::json(StatusCode::INTERNAL_SERVER_ERROR, e),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    match forget_person(&state, &headers, &project, &who).await {
+        Ok((ids, events, replays)) => Json(
+            json!({ "forgotten": ids, "events_removed": events, "recordings_removed": replays }),
+        )
+        .into_response(),
+        Err((status, why)) => crate::apierr::json(status, why),
     }
 }
 

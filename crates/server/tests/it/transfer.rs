@@ -316,27 +316,66 @@ async fn a_persons_export_says_what_it_could_not_read() {
     assert_eq!(r.status(), StatusCode::OK);
 }
 
-/// An erasure that cannot find the linked ids does nothing and says so.
+/// An erasure that cannot find the linked ids drops what the person sends
+/// from then on and keeps what links them, so that the next one is complete.
 #[tokio::test]
-async fn an_erasure_that_cannot_read_the_linked_ids_is_refused() {
+async fn an_erasure_that_cannot_read_the_linked_ids_is_finished_by_the_next_one() {
     let h = harness();
-    post(&h, "/capture", batch(&h.key), false).await;
+    let send = async |events: serde_json::Value| {
+        let body = serde_json::json!({ "key": h.key, "batch": events }).to_string();
+        let (s, _) = post(&h, "/capture", body.into_bytes(), false).await;
+        assert_eq!(s, StatusCode::OK);
+    };
+    // A shared browser: the store keeps its id for `ana` only, so that only
+    // the events of `bo` say that it was theirs too.
+    let on_anon = serde_json::json!({ "$anon_distinct_id": "anon-1" });
+    send(serde_json::json!([
+        { "event": "$pageview", "distinct_id": "anon-1" },
+        { "event": "$identify", "distinct_id": "bo", "properties": on_anon },
+        { "event": "$identify", "distinct_id": "ana", "properties": on_anon },
+        { "event": "note_saved", "distinct_id": "cy" }
+    ]))
+    .await;
     openlens_server::flush_now(&h.state).unwrap();
-    let forget = || {
-        let req = Request::delete("/api/projects/default/people/u1/forget")
+    assert!(h.state.meta.aliases_of("default", "bo").unwrap().is_empty());
+    let forget = async |who: &str| {
+        let req = Request::delete(format!("/api/projects/default/people/{who}/forget"))
             .header("authorization", "Bearer adm_test")
             .body(Body::empty())
             .unwrap();
-        router(h.state.clone()).oneshot(req)
+        let r = router(h.state.clone()).oneshot(req).await.unwrap();
+        let status = r.status();
+        let said: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+        (status, said)
+    };
+    let stored = async |ids: &str| {
+        let sql = format!("SELECT count(*) AS n FROM raw_events WHERE distinct_id IN ({ids})");
+        let r = h.state.query.sql("default", &sql).await.unwrap();
+        r.rows[0]["n"].as_i64().unwrap()
     };
     let today = chrono::Utc::now().format("%Y-%m-%d");
     let day = format!("events/project=default/date={today}/broken.parquet");
     let broken = h.state.data_dir.join(day);
     std::fs::write(&broken, "not parquet").unwrap();
-    let r = forget().await.unwrap();
-    assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert!(!h.state.meta.is_forgotten("default", "u1").unwrap());
+    let (s, said) = forget("bo").await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+    let text = said["message"].as_str().unwrap();
+    assert!(text.contains("nothing is erased yet"), "{text}");
     std::fs::remove_file(&broken).unwrap();
-    assert_eq!(forget().await.unwrap().status(), StatusCode::OK);
-    assert!(h.state.meta.is_forgotten("default", "u1").unwrap());
+
+    // What they send now is dropped.
+    assert!(h.state.meta.is_forgotten("default", "bo").unwrap());
+    let before = stored("'bo'").await;
+    send(serde_json::json!([{ "event": "note_saved", "distinct_id": "bo" }])).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    assert_eq!(stored("'bo'").await, before);
+
+    // The erasure of someone else takes out again everyone who was erased:
+    // not `bo`, whose link would go with their events.
+    assert_eq!(forget("cy").await.0, StatusCode::OK);
+    assert_eq!(stored("'cy'").await, 0);
+    let (s, said) = forget("bo").await;
+    assert_eq!(s, StatusCode::OK, "{said}");
+    assert_eq!(said["forgotten"], 2, "{said}");
+    assert_eq!(stored("'bo', 'anon-1'").await, 0);
 }
