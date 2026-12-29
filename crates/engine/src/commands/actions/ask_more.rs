@@ -69,7 +69,7 @@ impl Command for AskMore {
             });
             Ok(())
         })?;
-        let out = action(
+        let mut out = action(
             a.id.clone(),
             a.finding.clone(),
             a.current,
@@ -77,7 +77,8 @@ impl Command for AskMore {
             None,
             today(),
         );
-        learnings::journal(host, &p, &was, &out, Choice::AskedMore, &note).await?;
+        let memory = learnings::journal(host, &p, &was, &out, Choice::AskedMore, &note).await;
+        out.unkept = unkept(memory, Ok(()));
         Ok(out)
     }
 }
