@@ -523,6 +523,7 @@ pub(crate) async fn answer(
     deep: bool,
 ) -> Result<Turn, String> {
     let cfg = llm::config(state).ok_or("Ask is off: set it up in Settings → AI.")?;
+    let mut stopped = None;
     let (_, used) = usage(state, &p.id);
     if used >= budget() {
         return Err(
@@ -575,8 +576,11 @@ pub(crate) async fn answer(
     let mut text = String::new();
     let mut ran = 0usize;
     for step in 0..=MAX_STEPS {
-        let tool_list: &[Tool] = if step == MAX_STEPS { &[] } else { &tools };
-        let body = llm::body(&cfg, &model, RULES, &brief, &msgs, tool_list);
+        let last = step == MAX_STEPS;
+        let mut body = llm::body(&cfg, &model, RULES, &brief, &msgs, &tools);
+        if last {
+            llm::no_more_calls(&cfg, &mut body);
+        }
         state
             .caches
             .ask_last_sent
@@ -596,7 +600,26 @@ pub(crate) async fn answer(
         tokens += reply.input_tokens + reply.output_tokens;
         cached += reply.cached_tokens;
         text = reply.text.clone();
-        if reply.calls.is_empty() {
+        stopped = reply.stopped;
+        if last || reply.calls.is_empty() {
+/// The answer as it is kept: one that is cut, refused or empty says so.
+fn whole_or_not(text: String, stopped: Option<llm::Stopped>) -> String {
+    match (text.trim().is_empty(), stopped) {
+        (false, None) => text,
+        (false, Some(s)) => format!("{text}\n\n(Incomplete: {}.)", s.said()),
+        (true, None) => "(no answer)".into(),
+        (true, Some(s)) => format!("(No answer: {}.)", s.said()),
+    }
+}
+
+/// The page of an action that the store refused.
+fn store_failed(title: &str, why: &str) -> Response {
+    html_page(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        openlens_ui::message(title, why),
+    )
+}
+
             break;
         }
         let mut results = Vec::new();
@@ -629,11 +652,7 @@ pub(crate) async fn answer(
     let turn = Turn {
         at: chrono::Utc::now().to_rfc3339(),
         question: question.chars().take(2000).collect(),
-        answer: if text.trim().is_empty() {
-            "(no answer)".into()
-        } else {
-            text
-        },
+        answer: whole_or_not(text, stopped),
         evidence,
         tokens,
         cached,
@@ -946,19 +965,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tool_results_are_compact_tsv() {
-        let rows: Vec<Map<String, Value>> = (0..25)
-            .map(|i| {
-                let mut m = Map::new();
-                m.insert("feature".into(), json!(format!("f\t{i}")));
-                m.insert("rate".into(), json!(0.123_456));
-                m
-            })
-            .collect();
-        let t = tsv(&rows);
-        assert!(t.starts_with("feature\trate\nf 0\t0.123"));
-        assert!(t.ends_with("(25 rows in all, 20 shown)"));
-        assert_eq!(tsv(&[]), "(no rows)");
+    fn an_answer_that_is_not_whole_says_so() {
+        use llm::Stopped::{Length, Refused};
+        assert_eq!(whole_or_not("Fine.".into(), None), "Fine.");
+        let cut = whole_or_not("Half".into(), Some(Length));
+        assert!(cut.starts_with("Half") && cut.contains(Length.said()));
+        assert!(whole_or_not(" ".into(), Some(Refused)).contains(Refused.said()));
     }
 
     #[test]

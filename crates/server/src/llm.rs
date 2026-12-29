@@ -59,10 +59,60 @@ impl Config {
     pub(crate) fn has_key(&self) -> bool {
         self.key.is_some()
     }
+
+    /// Is this OpenAI itself (or one of its regions)? Its newer models want
+    /// parameters that other compatible servers may not know.
+    fn is_openai(&self) -> bool {
+        let host = self
+            .base_url
+            .split_once("://")
+            .map_or("", |(_, rest)| rest)
+            .split(['/', ':'])
+            .next()
+            .unwrap_or("");
+        self.provider == Provider::OpenAi
+            && (host == "api.openai.com" || host.ends_with(".api.openai.com"))
+    }
+
+    /// Is this a hosted provider with a preset, not a local or custom
+    /// server?
+    fn is_hosted(&self) -> bool {
+        self.provider == Provider::Anthropic
+            || self.is_openai()
+            || crate::llm_presets::PRESETS
+                .iter()
+                .any(|p| p.id != "ollama" && p.base == self.base_url)
+    }
+
+    fn max_output(&self) -> u32 {
+        if self.is_hosted() {
+            MAX_OUTPUT
+        } else {
+            MAX_OUTPUT_UNKNOWN
+        }
+    }
 }
 
-const ANTHROPIC: &str = "https://api.anthropic.com";
+/// From GPT-5.4 on, OpenAI's chat completions take tools only with the
+/// reasoning effort `none`; earlier models refuse that value.
+fn tools_need_no_effort(model: &str) -> bool {
+    let Some(version) = model.strip_prefix("gpt-").and_then(|m| m.split('-').next()) else {
+        return false;
+    };
+    let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
+    match (major.parse::<u32>(), minor.parse::<u32>()) {
+        (Ok(major), Ok(minor)) => (major, minor) >= (5, 4),
+        _ => false,
+    }
+}
+
+pub(crate) const ANTHROPIC: &str = "https://api.anthropic.com";
 const DEFAULT_MODEL: &str = "claude-opus-5-5";
+/// Tokens of one answer, thinking included, at most.
+const MAX_OUTPUT: u32 = 8000;
+/// The same on a server we do not know: some refuse a limit that does not
+/// fit the model's window beside the prompt.
+const MAX_OUTPUT_UNKNOWN: u32 = 2000;
 
 fn env(k: &str) -> Option<String> {
     std::env::var(k)
@@ -169,11 +219,33 @@ pub(crate) struct Call {
     pub args: Value,
 }
 
+/// Why an answer is not a whole one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stopped {
+    /// It reached the token limit.
+    Length,
+    /// The model or the provider declined.
+    Refused,
+}
+
+impl Stopped {
+    pub(crate) fn said(self) -> &'static str {
+        match self {
+            Self::Length => "the answer was cut at its length limit",
+            Self::Refused => "the model refused to answer",
+        }
+    }
+}
+
 /// The model's reply.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Reply {
     pub text: String,
+    /// Empty when the answer was stopped: a cut call may have wrong
+    /// arguments.
     pub calls: Vec<Call>,
+    /// Set when the answer is not a whole one.
+    pub stopped: Option<Stopped>,
     pub input_tokens: i64,
     pub cached_tokens: i64,
     pub output_tokens: i64,
@@ -222,20 +294,26 @@ pub(crate) fn body(
                     }),
                 })
                 .collect();
-            json!({
+            let mut blocks = vec![json!({ "type": "text", "text": system })];
+            // The API refuses an empty text block.
+            if !brief.is_empty() {
+                blocks.push(json!({ "type": "text", "text": brief, "cache_control": { "type": "ephemeral" } }));
+            }
+            let mut v = json!({
                 "model": model,
-                "max_tokens": 2000,
-                "system": [
-                    { "type": "text", "text": system },
-                    { "type": "text", "text": brief, "cache_control": { "type": "ephemeral" } }
-                ],
-                "tools": tools,
+                "max_tokens": cfg.max_output(),
+                "system": blocks,
                 "messages": messages,
-            })
+            });
+            if !tools.is_empty() {
+                v["tools"] = json!(tools);
+            }
+            v
         }
         Provider::OpenAi => {
-            let mut messages =
-                vec![json!({ "role": "system", "content": format!("{system}\n\n{brief}") })];
+            let mut messages = vec![
+                json!({ "role": "system", "content": format!("{system}\n\n{brief}").trim_end() }),
+            ];
             for m in msgs {
                 match m {
                     Msg::User(t) => messages.push(json!({ "role": "user", "content": t })),
@@ -257,20 +335,52 @@ pub(crate) fn body(
                     }
                 }
             }
-            json!({
-                "model": model,
-                "max_tokens": 2000,
-                "messages": messages,
-                "tools": tools.iter().map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.description, "parameters": t.schema } })).collect::<Vec<_>>(),
-            })
+            let mut v = json!({ "model": model, "messages": messages });
+            // OpenAI's reasoning models refuse `max_tokens`; the other
+            // compatible servers may only know that one.
+            let limit = if cfg.is_openai() {
+                "max_completion_tokens"
+            } else {
+                "max_tokens"
+            };
+            v[limit] = json!(cfg.max_output());
+            // OpenAI refuses an empty list.
+            if !tools.is_empty() {
+                v["tools"] = tools
+                    .iter()
+                    .map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.description, "parameters": t.schema } }))
+                    .collect();
+                if cfg.is_openai() && tools_need_no_effort(model) {
+                    v["reasoning_effort"] = json!("none");
+                }
+            }
+            v
         }
+    }
+}
+
+/// Make `body` the last request of a tool loop: the model must answer in
+/// text. A hosted provider keeps the tools, which the conversation used
+/// and its cache holds; another server may not know `tool_choice`, so it
+/// gets no tools.
+pub(crate) fn no_more_calls(cfg: &Config, body: &mut Value) {
+    if body.get("tools").is_none() {
+        return;
+    }
+    if cfg.is_hosted() {
+        body["tool_choice"] = match cfg.provider {
+            Provider::Anthropic => json!({ "type": "none" }),
+            Provider::OpenAi => json!("none"),
+        };
+    } else if let Some(o) = body.as_object_mut() {
+        o.remove("tools");
     }
 }
 
 /// Send a request body (blocking: run it on `spawn_blocking`).
 pub(crate) fn send(cfg: &Config, body: &Value) -> Result<Reply, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(120)))
+        .timeout_global(Some(Duration::from_secs(240)))
         .http_status_as_error(false)
         .build()
         .into();
@@ -327,6 +437,11 @@ pub(crate) fn parse(p: Provider, v: &Value) -> Reply {
                     _ => {}
                 }
             }
+            r.stopped = match v["stop_reason"].as_str() {
+                Some("max_tokens" | "model_context_window_exceeded") => Some(Stopped::Length),
+                Some("refusal") => Some(Stopped::Refused),
+                _ => None,
+            };
             let u = &v["usage"];
             r.cached_tokens = u["cache_read_input_tokens"].as_i64().unwrap_or(0);
             r.input_tokens = u["input_tokens"].as_i64().unwrap_or(0)
@@ -336,7 +451,18 @@ pub(crate) fn parse(p: Provider, v: &Value) -> Reply {
         }
         Provider::OpenAi => {
             let m = &v["choices"][0]["message"];
-            r.text = m["content"].as_str().unwrap_or("").to_owned();
+            let refusal = m["refusal"].as_str().filter(|t| !t.is_empty());
+            r.text = m["content"]
+                .as_str()
+                .filter(|t| !t.is_empty())
+                .or(refusal)
+                .unwrap_or("")
+                .to_owned();
+            r.stopped = match v["choices"][0]["finish_reason"].as_str() {
+                Some("length") => Some(Stopped::Length),
+                Some("content_filter") => Some(Stopped::Refused),
+                _ => refusal.map(|_| Stopped::Refused),
+            };
             for (i, c) in m["tool_calls"].as_array().into_iter().flatten().enumerate() {
                 let args = c["function"]["arguments"]
                     .as_str()
@@ -357,6 +483,9 @@ pub(crate) fn parse(p: Provider, v: &Value) -> Reply {
                 .unwrap_or(0);
             r.output_tokens = u["completion_tokens"].as_i64().unwrap_or(0);
         }
+    }
+    if r.stopped.is_some() {
+        r.calls.clear();
     }
     r
 }
@@ -414,6 +543,115 @@ mod tests {
             assert!(!b.to_string().contains("sk-secret"));
         }
         assert!(!format!("{:?}", cfg(Provider::OpenAi)).contains("sk-secret"));
+    }
+
+    fn at(provider: Provider, base: &str) -> Config {
+        Config {
+            base_url: base.into(),
+            ..cfg(provider)
+        }
+    }
+
+    const OPENAI: &str = "https://api.openai.com/v1";
+
+    fn one_tool() -> [Tool; 1] {
+        [Tool {
+            name: "kpi",
+            description: "d",
+            schema: json!({"type":"object"}),
+        }]
+    }
+
+    #[test]
+    fn a_request_without_tools_or_brief_sends_neither_empty() {
+        let msgs = [Msg::User("Test".into())];
+        for c in [
+            at(Provider::Anthropic, ANTHROPIC),
+            at(Provider::OpenAi, OPENAI),
+            cfg(Provider::OpenAi),
+        ] {
+            let b = body(&c, "m", "rules", "", &msgs, &[]);
+            assert!(b.get("tools").is_none(), "{b}");
+            if c.provider == Provider::Anthropic {
+                assert_eq!(b["system"].as_array().unwrap().len(), 1, "{b}");
+            }
+        }
+    }
+
+    #[test]
+    fn openai_gets_its_own_parameters_and_other_servers_do_not() {
+        let msgs = [Msg::User("why?".into())];
+        let sent = |c: &Config, model: &str| body(c, model, "rules", "brief", &msgs, &one_tool());
+        let openai = at(Provider::OpenAi, OPENAI);
+        let b = sent(&openai, "gpt-5.6-sol");
+        assert!(b["max_completion_tokens"].is_u64() && b.get("max_tokens").is_none());
+        assert_eq!(b["reasoning_effort"], "none", "tools need it");
+        for older in ["gpt-4.1", "gpt-4o", "gpt-5", "gpt-5.2"] {
+            assert!(sent(&openai, older).get("reasoning_effort").is_none());
+        }
+        let without = body(&openai, "gpt-5.6-sol", "rules", "", &msgs, &[]);
+        assert!(without.get("reasoning_effort").is_none());
+        // A look-alike host is not OpenAI.
+        for base in [
+            "http://ollama:11434/v1",
+            "https://api.openai.com.example/v1",
+        ] {
+            let b = sent(&at(Provider::OpenAi, base), "gpt-5.6-sol");
+            assert!(b["max_tokens"].is_u64() && b.get("max_completion_tokens").is_none());
+            assert!(b.get("reasoning_effort").is_none());
+        }
+    }
+
+    #[test]
+    fn the_last_request_lets_the_model_call_nothing() {
+        let msgs = [Msg::User("why?".into())];
+        let last = |c: &Config| {
+            let mut b = body(c, "m", "rules", "brief", &msgs, &one_tool());
+            no_more_calls(c, &mut b);
+            b
+        };
+        let a = last(&at(Provider::Anthropic, ANTHROPIC));
+        assert!(a["tools"].is_array() && a["tool_choice"]["type"] == "none");
+        let o = last(&at(Provider::OpenAi, OPENAI));
+        assert!(o["tools"].is_array() && o["tool_choice"] == "none");
+        let local = last(&at(Provider::OpenAi, "http://ollama:11434/v1"));
+        assert!(local.get("tools").is_none() && local.get("tool_choice").is_none());
+    }
+
+    #[test]
+    fn a_cut_or_refused_answer_says_so_and_calls_nothing() {
+        let claude = |stop: &str| {
+            parse(
+                Provider::Anthropic,
+                &json!({"stop_reason": stop, "content":[{"type":"text","text":"Half"},{"type":"tool_use","id":"t","name":"kpi","input":{}}]}),
+            )
+        };
+        let openai = |stop: &str| {
+            parse(
+                Provider::OpenAi,
+                &json!({"choices":[{"finish_reason": stop, "message":{"content":"Half","tool_calls":[{"id":"q","function":{"name":"sql","arguments":"{\"que"}}]}}]}),
+            )
+        };
+        for (r, why) in [
+            (claude("max_tokens"), Stopped::Length),
+            (claude("refusal"), Stopped::Refused),
+            (openai("length"), Stopped::Length),
+            (openai("content_filter"), Stopped::Refused),
+        ] {
+            assert_eq!(r.stopped, Some(why));
+            assert!(r.calls.is_empty());
+        }
+        for whole in [claude("tool_use"), openai("tool_calls")] {
+            assert!(whole.stopped.is_none() && whole.calls.len() == 1);
+        }
+        let declined = parse(
+            Provider::OpenAi,
+            &json!({"choices":[{"finish_reason":"stop","message":{"content":null,"refusal":"I cannot."}}]}),
+        );
+        assert_eq!(
+            (declined.stopped, declined.text.as_str()),
+            (Some(Stopped::Refused), "I cannot.")
+        );
     }
 
     #[test]

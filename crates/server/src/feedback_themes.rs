@@ -153,7 +153,9 @@ async fn project(state: &AppState, cfg: Option<&llm::Config>, id: &str) {
         match tokio::task::spawn_blocking(move || llm::send(&c, &body)).await {
             Ok(Ok(reply)) => {
                 usage::add_usage(state, id, reply.input_tokens + reply.output_tokens);
-                if let Err(why) = themes::apply(ft, &reply.text, &sent) {
+                if let Some(s) = reply.stopped {
+                    notes.push(format!("{name}: {}.", s.said()));
+                } else if let Err(why) = themes::apply(ft, &reply.text, &sent) {
                     notes.push(format!("{name}: the model's answer was refused, {why}."));
                 }
             }
