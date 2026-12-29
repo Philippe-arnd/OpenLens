@@ -64,6 +64,14 @@ async fn a_part_of_a_query_counts_each_time_it_is_read() {
     let cold = q.cold();
     let twice = |t: &str| format!("SELECT a.n FROM {t} a, {t} b");
     let doubled = |t: &str| format!("SELECT n+n AS n FROM {t} WHERE n > 0");
+    // Each column is short enough, and what is asked of the last one is not.
+    let used = format!("coalesce(x{})", ", x".repeat(200));
+    let tripled = |end: &str| {
+        let last = chain("SELECT 1 AS n, 1 AS x", 8, |t| {
+            format!("SELECT x+x+x AS x FROM {t}")
+        });
+        last + end
+    };
     let nested =
         |start: &str, end: &str| format!("SELECT {}1 1{}", start.repeat(40), end.repeat(40));
     for (sql, why) in [
@@ -80,6 +88,18 @@ async fn a_part_of_a_query_counts_each_time_it_is_read() {
             chain("SELECT 1 AS n", 40, |t| {
                 format!("SELECT * FROM (SELECT n+n FROM {t}) AS u(n)")
             }),
+            "made of too many others",
+        ),
+        (
+            tripled(&format!(" WHERE {used} = 1")),
+            "made of too many others",
+        ),
+        (
+            tripled(&format!(" GROUP BY {used}")),
+            "made of too many others",
+        ),
+        (
+            tripled(&format!(" JOIN t0 ON {used} = t0.n")),
             "made of too many others",
         ),
         (nested("INTERVAL ", ""), "too many calls"),
