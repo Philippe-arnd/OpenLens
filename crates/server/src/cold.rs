@@ -167,14 +167,10 @@ fn write_marker(
     openlens_storage::sync_dir(parent).map_err(|e| e.to_string())
 }
 
-fn markers(root: &Path) -> PathBuf {
-    root.join("cold")
-}
-
 /// `(project, day)` of every cold day.
 pub(crate) fn cold_days(root: &Path) -> Vec<(String, NaiveDate)> {
     let mut out = Vec::new();
-    let Ok(projects) = fs::read_dir(markers(root)) else {
+    let Ok(projects) = fs::read_dir(openlens_storage::cold_markers(root)) else {
         return out;
     };
     for p in projects.flatten() {
@@ -278,9 +274,7 @@ pub(crate) fn is_cold(root: &Path, project: &str, day: NaiveDate) -> bool {
 }
 
 fn marker(root: &Path, project: &str, day: NaiveDate) -> PathBuf {
-    markers(root)
-        .join(format!("project={project}"))
-        .join(format!("date={}", day.format("%Y-%m-%d")))
+    openlens_storage::cold_marker(root, project, day)
 }
 
 /// Move the closed days older than [`COLD_AFTER_DAYS`] to S3: only a day

@@ -530,31 +530,37 @@ fn flush(state: &AppState) -> Result<(), String> {
                 None
             }
         };
-        if let Some(pending) = pending {
+        if let Some(mut pending) = pending {
             let started = std::time::Instant::now();
-            match pending.write() {
-                Ok(n) => {
-                    state.metrics.flushed(n, started.elapsed().as_millis());
-                    tracing::debug!(n, "flushed events to parquet");
-                    capture::releases::note_landed(state, pending.releases());
-                    for project in pending.projects() {
-                        state.boards.bump(&project);
-                    }
-                    // Late events mark their closed days (#516).
-                    for (project, days) in pending.days() {
-                        state.boards.closed().days_changed(&project, days);
-                    }
+            let (written, done) = pending.write();
+            let n = written.count();
+            if n > 0 {
+                state.metrics.flushed(n, started.elapsed().as_millis());
+                tracing::debug!(n, "flushed events to parquet");
+                landed(state, &written);
+            }
+            if let Err(e) = done {
+                if let Ok(mut w) = state.writer.lock() {
+                    w.restore(pending);
                 }
-                Err(e) => {
-                    if let Ok(mut w) = state.writer.lock() {
-                        w.restore(pending);
-                    }
-                    return Err(e.to_string());
-                }
+                return Err(e.to_string());
             }
         }
     }
     Ok(())
+}
+
+/// The events of `written` are in Parquet now, also when others could not be
+/// written: what was computed without them is computed again.
+fn landed(state: &AppState, written: &openlens_storage::Written) {
+    capture::releases::note_landed(state, written.releases());
+    for project in written.projects() {
+        state.boards.bump(&project);
+    }
+    // Late events mark their closed days (#516).
+    for (project, days) in written.days() {
+        state.boards.closed().days_changed(&project, days);
+    }
 }
 
 /// Closed days rolled up per project and pass, so a first pass over a
@@ -618,18 +624,16 @@ async fn roll_up(
 pub fn flush_now(state: &AppState) -> Result<usize, String> {
     let _flushing = state.flushing.lock().map_err(|_| "flush lock poisoned")?;
     let mut w = state.writer.lock().map_err(|_| "writer lock poisoned")?;
-    let projects = w.buffered_projects();
-    let days = w.buffered_days();
-    let releases = w.buffered_releases();
-    let n = w.flush().map_err(|e| e.to_string())?;
-    capture::releases::note_landed(state, releases);
-    for project in projects {
-        state.boards.bump(&project);
+    let Some(mut pending) = w.take().map_err(|e| e.to_string())? else {
+        return Ok(0);
+    };
+    let (written, done) = pending.write();
+    landed(state, &written);
+    if let Err(e) = done {
+        w.restore(pending);
+        return Err(e.to_string());
     }
-    for (project, days) in days {
-        state.boards.closed().days_changed(&project, days);
-    }
-    Ok(n)
+    Ok(written.count())
 }
 
 /// Whether `given` is the admin token (hashes compared in constant time).

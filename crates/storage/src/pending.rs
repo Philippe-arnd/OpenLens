@@ -1,19 +1,21 @@
 //! Events handed over by a flush, not yet in Parquet (#293), moved out of lib.rs (#307).
 
-use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 
 use openlens_event::{Event, names::SERVER_ID};
 
-use crate::{Result, sync_dir, write_segments};
+use crate::{Result, sync_dir, wal, write_segments};
 
 /// Events taken by [`Writer::take`], not yet in Parquet.
-#[derive(Clone)]
+///
+/// [`Writer::take`]: crate::Writer::take
 pub struct Pending {
     pub(crate) root: PathBuf,
     pub(crate) events: Vec<Event>,
     pub(crate) old_wals: Vec<PathBuf>,
+    /// Whether some of the events of `old_wals` are in Parquet by now.
+    pub(crate) partly: bool,
 }
 
 pub(crate) fn projects_of(events: &[Event]) -> std::collections::BTreeSet<String> {
@@ -56,9 +58,41 @@ pub(crate) fn releases_of(
 }
 
 impl Pending {
+    /// Write the segments, then remove the WAL that covered them. A day that
+    /// cannot be written keeps no other one from it (D-293). Returns the
+    /// events that are in Parquet now, and the first error: the WAL stays
+    /// then. Hand the rest back with [`Writer::restore`].
+    ///
+    /// [`Writer::restore`]: crate::Writer::restore
+    pub fn write(&mut self) -> (Written, Result<()>) {
+        let events = std::mem::take(&mut self.events);
+        let (written, left, done) = write_segments(&self.root, events);
+        self.events = left;
+        self.partly = !written.is_empty();
+        (Written(written), done.and_then(|()| self.delete_wals()))
+    }
+
+    /// Segments are durable: the WAL that covered them can go.
+    fn delete_wals(&self) -> Result<()> {
+        for path in &self.old_wals {
+            wal::delete(path)?;
+        }
+        sync_dir(&self.root.join("wal"))
+    }
+}
+
+/// The events that a flush wrote to Parquet.
+pub struct Written(Vec<Event>);
+
+impl Written {
+    /// How many they are.
+    pub fn count(&self) -> usize {
+        self.0.len()
+    }
+
     /// The distinct projects these events belong to.
     pub fn projects(&self) -> std::collections::BTreeSet<String> {
-        projects_of(&self.events)
+        projects_of(&self.0)
     }
 
     /// The UTC days these events are written to, per project (#516: a
@@ -66,30 +100,13 @@ impl Pending {
     pub fn days(
         &self,
     ) -> std::collections::BTreeMap<String, std::collections::BTreeSet<chrono::NaiveDate>> {
-        days_of(&self.events)
+        days_of(&self.0)
     }
 
     /// The releases of these events, per project: a key of each in its
     /// environment (#1199: one never seen before has the kept ones read
     /// again).
     pub fn releases(&self) -> std::collections::BTreeMap<String, std::collections::BTreeSet<u64>> {
-        releases_of(&self.events)
-    }
-
-    /// Write the segments, then remove the WAL that covered them. Returns
-    /// the number of events written. On error the WAL stays: hand the
-    /// events back with [`Writer::restore`].
-    pub fn write(&self) -> Result<usize> {
-        write_segments(&self.root, &self.events)?;
-        // Segments are durable: the WAL that covered them can go.
-        for wal in &self.old_wals {
-            match fs::remove_file(wal) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
-        sync_dir(&self.root.join("wal"))?;
-        Ok(self.events.len())
+        releases_of(&self.0)
     }
 }

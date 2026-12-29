@@ -2,6 +2,8 @@
 
 use std::collections::{HashSet, VecDeque};
 
+use openlens_event::Event;
+
 /// Event uuids remembered to drop resent events (the SDK retries a failed
 /// send with the same uuids). Retries come within minutes; compaction
 /// removes any duplicate that gets past this window (a restart, say).
@@ -28,11 +30,12 @@ pub(crate) fn uuid_key(uuid: &str) -> u128 {
     }
 }
 
-/// What the writer mixes into [`uuid_key`], so that an event of one project
-/// never passes for a resent event of another: a day exported from a project
-/// and imported into a second one keeps its uuids.
-pub(crate) fn project_key(project: &str) -> u128 {
-    text_key(project)
+/// What the writer knows an event by: its [`uuid_key`] mixed with its
+/// project, so that an event of one project never passes for a resent event
+/// of another. A day exported from a project and imported into a second one
+/// keeps its uuids.
+pub(crate) fn event_key(ev: &Event) -> u128 {
+    uuid_key(&ev.uuid) ^ text_key(&ev.project)
 }
 
 /// The first 128 bits of the text's SHA-256.

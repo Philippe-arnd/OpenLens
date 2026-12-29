@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-291). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-293). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -267,3 +267,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-288](D-288.md) | 2026-12-29 | In the browser, everything waits for the visitor's yes: with consent pending nothing is kept nor asked of the server, flags included; `setConsent(false)` removes what the SDK had kept, an answer given before `init` counts, and Do Not Track and Global Privacy Control win over a yes | accepted |
 | [D-289](D-289.md) | 2026-12-29 | A recording masks the texts, the link addresses and the values held in attributes, and names its pages without their query string; the heatmap overlay draws over no other page | accepted |
 | [D-291](D-291.md) | 2026-12-29 | Recipes taken from `main` follow `:latest`; the Nix package reads its version from the tag of its archive; no updater tries a failed image twice, and a rollback deletes nothing before its replacement is complete | accepted |
+| [D-293](D-293.md) | 2026-12-29 | A write-ahead log that the disk refused to write or sync is replaced by one with every event not in Parquet yet, and nothing is acknowledged before; a flush writes every day it can and tries the others again alone; the server starts all the same | accepted |

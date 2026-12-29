@@ -39,9 +39,10 @@ fn one(state: &AppState, id: &str) {
     stored_urls::clean(state, id);
     // Compaction, erasure and retention below rewrite files.
     state.boards.bump(id);
-    match openlens_storage::compact_days(&state.data_dir, id, now) {
-        Ok(days) => state.boards.closed().days_changed(id, days),
-        Err(err) => tracing::warn!(project = id, %err, "compaction failed"),
+    let (days, done) = openlens_storage::compact_days(&state.data_dir, id, now);
+    state.boards.closed().days_changed(id, days);
+    if let Err(err) = done {
+        tracing::warn!(project = id, %err, "compaction failed");
     }
     // People forgotten lately: rewritten out again, in case a restore or a
     // late flush brought rows back (#230), or the first time stopped before
