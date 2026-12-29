@@ -20,6 +20,9 @@ test("a property JSON cannot write is left out, and capture goes on", async () =
   // More than a batch: `track` flushes on its own, in the app's handler.
   for (let i = 0; i < 25; i++) p.sdk.track("order", props);
   p.sdk.identify("user-1", { role: "admin", properties: { n: BigInt(1) as never } });
+  p.sdk.feature("orders.pay", props);
+  // As plain JavaScript may call it.
+  p.sdk.identify("user-1", null as never);
   p.sdk.track("after");
   const orders = await p.events("order");
   assert.equal(orders.length, 25);
@@ -28,5 +31,8 @@ test("a property JSON cannot write is left out, and capture goes on", async () =
   const [after] = await p.events("after");
   assert.equal(after?.distinct_id, "user-1");
   assert.equal(after?.properties.$role, "admin");
+  const [paid] = await p.events("$feature");
+  assert.equal(paid?.properties.$feature, "orders.pay");
+  assert.equal(paid?.properties.amount, 5);
   p.sdk.shutdown();
 });

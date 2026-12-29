@@ -291,8 +291,9 @@ const idle = () => Date.now() - used() > SESSION_GAP;
 /** `props` without what JSON cannot write (a BigInt, an object that holds
  * itself, a getter that throws): one bad property costs neither its event
  * nor the others of the batch. */
-function writable(props: Props): Props {
+function writable(props?: Props): Props {
   const out: Props = {};
+  props = props || {};
   for (const k of Object.keys(props)) {
     try {
       JSON.stringify(props[k]);
@@ -426,7 +427,7 @@ export function aiOutcome(feature: string, outcome: AiOutcome, answer?: AiAnswer
 
 /** Mark a use of a feature (a task start), for features without a data-feature control. */
 export function feature(key: string, props?: Props): void {
-  track("$feature", { ...props, $feature: key });
+  track("$feature", { ...writable(props), $feature: key });
 }
 
 /** What the user says (#718): a free text (1,000 characters kept), optionally about a feature
@@ -503,9 +504,9 @@ export function identify(id: string, dims: Dimensions = {}): void {
   if (state.uid && state.uid !== id) reset();
   who = [id, dims];
   if (consent === "denied") return;
-  const { created_at, seats, ...traits } = dims;
+  const { created_at, seats, ...traits } = writable(dims as Props) as Dimensions;
   state.uid = id;
-  state.dims = { ...state.dims, ...writable(traits) };
+  state.dims = { ...state.dims, ...traits };
   const created = createdAt(created_at);
   const h = fnv(id + JSON.stringify(state.dims) + (created || "") + (seats ?? ""));
   const day = new Date().toISOString().slice(0, 10);
@@ -639,7 +640,8 @@ let maxScroll = 0;
  * nothing scrolls. */
 function depth(whole: number): number {
   const page = document.scrollingElement || document.documentElement;
-  let el = page.scrollHeight > innerHeight ? null : document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  // Not every page can be asked (jsdom, where apps run their tests).
+  let el = page.scrollHeight > innerHeight || !(document.elementFromPoint as unknown) ? null : document.elementFromPoint(innerWidth / 2, innerHeight / 2);
   while (el && !(el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
   el = el || page;
   const h = el.scrollHeight - el.clientHeight;
@@ -971,7 +973,7 @@ function traced(rawUrl: string): boolean {
 }
 
 /** Add the `x-openlens-session` header (none in cookieless mode, which
- * has no session id of its own) and return the trace id of the app's own
+ * has no session id of its own, nor in a tab nobody uses) and return the trace id of the app's own
  * W3C `traceparent`, if it set one. OpenLens reads trace context and never
  * writes it: a `traceparent` of ours would decide the sampling of the
  * app's OpenTelemetry, and `baggage` is forwarded to other services (#601). */
@@ -1090,10 +1092,10 @@ function startReplay(): void {
       return d && d.on;
     },
   };
-  const load = () => script("/r.js");
-  const idle = () => ((window as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback || setTimeout)(load);
-  if (document.readyState === "complete") idle();
-  else addEventListener("load", idle);
+  const recorder = () => script("/r.js");
+  const later = () => ((window as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback || setTimeout)(recorder);
+  if (document.readyState === "complete") later();
+  else addEventListener("load", later);
 }
 
 /** Stop timers (tests, single-page teardown). */

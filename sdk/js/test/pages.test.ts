@@ -53,6 +53,19 @@ test("in a fixed layout, the part that scrolls is measured", async () => {
   p.sdk.shutdown();
 });
 
+test("a page that cannot say what is shown at a point still navigates", async () => {
+  const p = await open({ url: "https://app.example.com/a" });
+  delete (p.window.document as { elementFromPoint?: unknown }).elementFromPoint;
+  p.sdk.init(AUTO);
+  push("/b");
+  await later();
+  assert.deepEqual(
+    (await p.events("$pageview")).map((e) => e.properties.$pathname),
+    ["/a", "/b"],
+  );
+  p.sdk.shutdown();
+});
+
 test("a vital is about the page that was loaded", async () => {
   const p = await open({ url: "https://app.example.com/home" });
   p.window.PerformanceObserver = class {
