@@ -313,11 +313,22 @@ fn upload(state: &AppState, dest: &Path, keep: usize) -> Result<String, String> 
     let key = format!("backups/{name}.tar.gz");
     // Streamed from disk, never held in memory (review of v0.3.0).
     archive(dest, &tmp.0)
-        .and_then(|()| crate::s3::put_file(&cfg, &key, &tmp.0))
+        .and_then(|()| send_once(&cfg, &key, &tmp.0))
         .map_err(|e| format!("It is not on S3: {e}"))?;
     prune_s3(&cfg, keep)
         .map_err(|e| format!("It is on S3, where the older ones could not be removed: {e}"))?;
     Ok(key)
+}
+
+/// Send `file` as `key`, unless S3 holds it: a try that could not remove the
+/// older ones has sent it, and the next tries are for those only.
+fn send_once(cfg: &crate::s3::Config, key: &str, file: &Path) -> Result<(), String> {
+    let size = std::fs::metadata(file).map_err(|e| e.to_string())?.len();
+    let there = crate::s3::list_sized(cfg, key).unwrap_or_default();
+    if there.iter().any(|(k, s)| k == key && *s == size) {
+        return Ok(());
+    }
+    crate::s3::put_file(cfg, key, file)
 }
 
 /// A file removed when this is dropped, on every path.
@@ -751,6 +762,49 @@ mod tests {
         assert!(done[0].ok && done[0].how == "schedule");
         tick_at(&state, now + Duration::minutes(190)).await;
         assert_eq!(history(&state.meta).len(), done.len());
+    }
+
+    /// A key that may not delete: the copy is on S3, and the tries that
+    /// follow do not send it again.
+    #[test]
+    fn a_copy_that_s3_holds_is_not_sent_again() {
+        let d = tempfile::tempdir().unwrap();
+        let state = state(d.path());
+        let (url, store) = crate::cold::tests::store::fake_store();
+        let sealed = crate::secrets::seal(d.path(), "s").unwrap();
+        let s3 = [
+            ("s3:bucket", "b"),
+            ("s3:access_key", "ak"),
+            ("s3:secret", sealed.as_str()),
+            ("s3:endpoint", url.as_str()),
+        ];
+        state.meta.set_settings(&s3).unwrap();
+        let copy = d.path().join("backups/2026-11-23T03-00-00Z");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(copy.join("meta.db"), b"db").unwrap();
+        let find = |date: &str| {
+            let all = store.lock().unwrap();
+            let key = all.keys().find(|k| k.contains(date)).cloned();
+            key.map(|k| (all[&k].clone(), k))
+        };
+        upload(&state, &copy, 1).unwrap();
+        let (sent, key) = find("2026-11-23").unwrap();
+        // One with the same size takes its place: sent again, it would go.
+        let other = vec![0; sent.len()];
+        let older = key.replace("2026-11-23", "2020-01-01");
+        for (k, v) in [
+            (key, other.clone()),
+            (older, sent),
+            ("__keep__".into(), vec![]),
+        ] {
+            store.lock().unwrap().insert(k, v);
+        }
+        let refused = upload(&state, &copy, 1).unwrap_err();
+        assert!(refused.contains("older ones"), "{refused}");
+        store.lock().unwrap().remove("__keep__");
+        upload(&state, &copy, 1).unwrap();
+        assert!(find("2020-01-01").is_none());
+        assert_eq!(find("2026-11-23").unwrap().0, other);
     }
 
     /// The bytes inside a `.tar.gz`.
