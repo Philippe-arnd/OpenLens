@@ -240,3 +240,40 @@ async fn answers_that_cannot_be_read_do_not_look_like_no_answer() {
         "{v}"
     );
 }
+
+/// An exit survey that is there is not said to be missing on the *Churn*
+/// page when its answers, or the surveys, cannot be read.
+#[tokio::test]
+async fn an_exit_survey_that_cannot_be_read_does_not_look_missing() {
+    let mut h = harness();
+    let owner = login_cookie(&h).await;
+    let map = "churn_event: cancelled\nfeatures:\n  - key: notes\n    name: Notes\n    success: saved\n    entry: { routes: ['/notes'] }\n";
+    crate::voice::put_map(&h, map).await;
+    let html = async |h: &Harness| {
+        let r = get(h, "/p/default/churn", Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        body_text(r).await
+    };
+    let (unread, none) = (
+        "The answers of the exit survey could not be read now",
+        "No survey is triggered on",
+    );
+    let page = html(&h).await;
+    assert!(page.contains(none) && !page.contains(unread), "{page}");
+    let uri = "/api/projects/default/surveys/why";
+    let survey = r#"{"key":"why","question":"Why?","kind":"text","trigger":"cancelled","enabled":true,"sample":100}"#;
+    let (s, v) = crate::team::api_as(&h, "PUT", uri, "adm_test", survey).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    // Nobody answered it yet: it is there all the same.
+    let page = html(&h).await;
+    assert!(page.contains("no answer in the last 30 days"), "{page}");
+    assert!(!page.contains(none) && !page.contains(unread), "{page}");
+    let whole = h.state.query.clone();
+    h.state.query = whole.failing_for_tests(&["AND event = '$survey'"]);
+    let page = html(&h).await;
+    assert!(page.contains(unread) && !page.contains(none), "{page}");
+    h.state.query = whole;
+    h.state.meta.lose_table_for_tests("surveys").unwrap();
+    let page = html(&h).await;
+    assert!(page.contains(unread) && !page.contains(none), "{page}");
+}
