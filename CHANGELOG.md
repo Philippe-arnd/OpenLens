@@ -202,7 +202,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The flags of a browser that keeps no id hold for the day** (#1233, D-296). With `cookieless`, a flag at 10 % was on for all visitors or for nobody. It is now decided by the visitor's daily id, so it is on for a tenth of them and stays the same until midnight UTC. Behind no proxy, everybody still gets one answer.
 - **A session recording keeps no query string in any address it holds** (D-298): those of stylesheets, images and media, and those written in a style, are cut like the page's own. The replay looks the same. An app with an older SDK gets this with the server.
 - **Session recordings mask addresses in more places.** This too comes with the server.
-- **The browser script may take 11 KiB gzipped, up from 10 KiB** (#1233, D-297), for the two modes. It is at 10.5 KiB now.
+- **The browser script may take 11 KiB gzipped, up from 10 KiB** (#1233, D-297), for the two modes. It is at 10.8 KiB now.
 - **People › Retention reads the same days fewer times** (#1227). The weekly cohorts read their 90 days once instead of three times, and the curves of active days, per role and per feature, come from one read instead of three. After a new feature map, the cohorts no longer wait for the daily tables to be made again. The numbers do not change.
 - **The Churn page counts who came back in one read** (#1227), whatever the number of flags and the length of their lists: it read 7 days of events once per 1,000 people listed. The days that are over come from the daily tables.
 - **Map health reads 30 days of events once** (#1227) on an app with 2,000 addresses or more, not twice. Its numbers do not change.
