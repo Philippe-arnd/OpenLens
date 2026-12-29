@@ -31,7 +31,7 @@ These rules apply to every human and every coding agent working in this reposito
 17. **No new configuration, and no judgement in the code.** OpenLens is a methodology carried out by a tool, not a toolbox (D-014). Before you write a number in the code, say which kind it is (D-200):
     - a **protection** (a size, a rate, a retention, a privacy floor) or a **definition** (what a word means for every app, such as the 30-minute session) is a fixed constant. Pick a sound default. A new setting, env var or option for one needs a decision entry in `docs/decisions/`;
     - a **judgement** (is this good, bad, abnormal, important or enough?) never goes in a constant. It belongs to the project: an alert rule, a target, a goal, or a filter the caller passes. OpenLens gives the number, its sample and its uncertainty.
-18. **Security and performance before features.** Every endpoint authenticates, bounds its input and its work, and fails closed. Prefer the simpler and faster design over the deeper one.
+18. **Security and performance before features.** Every endpoint authenticates, bounds its input and its work, and fails closed. Prefer the simpler and faster design over the deeper one. A block of the home page reads the daily tables for the days that are over, never their events: if it cannot, it goes on its own page or is computed when someone asks for it. A test names the queries that break this (`crates/engine/tests/it/board_reads.rs`).
 19. User-visible feature names are our own words, never another company's product or feature names. Record new names in `docs/feature-names.md`.
 
 ## Clean room and licences
