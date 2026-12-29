@@ -264,7 +264,7 @@ async fn the_parts_of_a_board_are_computed_on_demand_and_kept_with_it() {
     let key = super::key_of(&p.id, &f, None);
     let computed = || state.boards.get(&key).unwrap().parts.computed();
     super::prewarm(&state).await;
-    super::with_revenue(&state, &p.id, &f, None).await.unwrap();
+    super::board(&state, &p.id, &f, None).await.unwrap();
     assert!(!computed(), "nothing asked for them");
 
     let broken = without_queries(&state);
