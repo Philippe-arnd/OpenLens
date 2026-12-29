@@ -429,6 +429,50 @@ async fn days_on_s3_only_keep_their_destination_and_their_place_in_an_export() {
     assert_eq!(r.status(), StatusCode::OK);
 }
 
+/// An S3 that does not answer stops an export only when a day may be there and
+/// not here. The export says that S3 was not read.
+#[tokio::test]
+async fn a_persons_export_does_not_need_s3_when_every_day_is_here() {
+    use openlens_storage::rollup;
+    let h = harness();
+    post(&h, "/capture", batch(&h.key), false).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let export = async || {
+        let r = get(&h, "/p/default/people/u1/export.json", Some(&owner), false).await;
+        (r.status(), body_text(r).await)
+    };
+    let note = "The S3 copy could not be read";
+    let (status, body) = export().await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!body.contains(note), "S3 is not used");
+
+    // Nothing listens there.
+    let dead = "action=save&bucket=ours&endpoint=http%3A%2F%2F127.0.0.1%3A9&access_key=AKID&secret=Secret123";
+    post_form(&h, "/settings/storage/s3", &owner, dead).await;
+    let (status, body) = export().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(body["note"].as_str().unwrap().contains(note), "{body}");
+    assert!(!body["events"].as_array().unwrap().is_empty());
+
+    // The cold tier may have moved a day.
+    h.state.meta.set_setting("s3_cold", "on").unwrap();
+    assert_eq!(export().await.0, StatusCode::SERVICE_UNAVAILABLE);
+    h.state.meta.set_setting("s3_cold", "").unwrap();
+    // A day that is marked as moved.
+    let marker = on_s3(&h, "2026-01-01");
+    assert_eq!(export().await.0, StatusCode::SERVICE_UNAVAILABLE);
+    std::fs::remove_file(marker).unwrap();
+    assert_eq!(export().await.0, StatusCode::OK);
+    // A day whose marker was lost: it has daily tables and no events.
+    let day = days_ago(150).date_naive();
+    let root = &h.state.data_dir;
+    let before = rollup::erasures(root, "default");
+    assert!(rollup::write(root, "default", day, before, &rollup::empty()).unwrap());
+    assert_eq!(export().await.0, StatusCode::SERVICE_UNAVAILABLE);
+}
+
 /// What cannot be read about a person is said, not left out of the export.
 #[tokio::test]
 async fn a_persons_export_says_what_it_could_not_read() {

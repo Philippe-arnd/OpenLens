@@ -13,6 +13,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A backup that does not fit on its volume is refused before it starts** (#1277), with the space it needs and the space that is left. It used to fill the volume first, and the server then refused events. This holds for `openlens backup`, the scheduled backups and the copy made before an upgrade.
 - **Deleting a project no longer deletes the files of another server in a bucket that is set later** (#1277, D-347). What is left to delete on S3 now names the destination that has the files. When that destination is not set any more, nothing is deleted and the log says where the files are.
 - **No day of events leaves the disk for a bucket that archives it** (#1277, D-348). With the cold tier on, a lifecycle rule that moves the events to Glacier or Deep Archive in under 400 days now stops the tier, and the Storage page says why: an archived day could be neither erased, exported nor brought back. A rule for another folder, such as `backups/`, does not.
+- **The export of a person no longer fails when S3 does not answer and every day is on the disk** (#1277): with the cold tier off, no day marked as moved and no gap in the days, it goes on from the disk, and its `note` says that S3 was not read. In any other case it is still refused.
 
 <!-- 0.21 end -->
 
