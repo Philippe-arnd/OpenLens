@@ -103,6 +103,8 @@ app.use(ol.expressErrors()); // last: reports the error, then next(err)
 ol.captureUncaught(); // optional: crashes and unhandled rejections
 ```
 
+`user` puts the person's id on the errors. If you measure people anonymously, it must return nothing for those who did not choose the detailed mode: see [People measured anonymously](#people-measured-anonymously).
+
 - **Route stats:** each request counts in its route template (`/api/entries/:id`, never the raw URL) and status code, in one stats window (see **Stats window** below), as one data point of OpenTelemetry's `http.server.request.duration` histogram: the semantic-convention attributes `http.request.method`, `http.route`, `http.response.status_code`, seconds, and the default explicit bounds (5 ms to 10 s). Every request counts: nothing is sampled. One that the client or the proxy gave up on counts with the time it had taken, and with the status `0` when nothing was answered yet; only an event stream (`text/event-stream`), which always ends that way, does not. Other frameworks call `ol.recordRequest({ method, route, status, ms })`.
 - **Mounted routers** (D-290): a route keeps the template of every router in front of it, never their part of the URL: with `app.use("/orgs/:org", orgs)`, the route `/entries/:id` of `orgs` is `/orgs/:org/entries/:id`, also when its error is handled outside the router. A route declared with a list of paths is named by the one that matched. Of a router mounted with a RegExp, each group is `*`, and a segment that looks like an id (a number, a UUID, a token) is `:id`. A word there cannot be told from a fixed part: put what varies in a group, or mount the router with a parameter. When `app.param` replaced a parameter with something else, such as the row it names, that router is `/*`.
 - **Routes mounted with a RegExp** (D-120): Express 5 apps mount better-auth, Auth.js or a SPA fallback that way (`app.all(/^\/api\/auth\/.*/, …)`, `app.get(/.*/, …)`). A RegExp with a literal prefix and a wildcard tail is counted as `/api/auth/*` (under a router, after the router's own template; a catch-all is `/*`); any other RegExp is `(regex)`, never its source, which can embed ids. A GET or HEAD that no route answered but a middleware served with a 2xx or 3xx and a `Content-Type`, or a 304 (`express.static`), is `(static)`. Any other request that no route answered (a middleware that ended it, a CORS preflight, a 404) is `(unmatched)`. `(static)`, `(unmatched)` and `(regex)` are shown on *Quality › Routes* and left out of a release's comparison. Either can be named with the one optional `route` function: `ol.express({ route: (req) => req.path.startsWith("/assets/") ? "/assets/*" : undefined })`. It is called only when no template was found, and what it returns becomes a key as is: return a template, never a URL with ids.
@@ -206,7 +208,7 @@ try {
 
 In a web framework, call it from the framework's own error-reporting hook (one place for every request) rather than around each call. `request_context` reads `traceparent` and `x-openlens-session` from plain headers, a Rack env or `$_SERVER`.
 
-- **What is sent:** the type and message (`exception.type`, `$message`, 500 characters), the stack trace (4000 characters), the first frame of your own code as `$source` (outside installed packages, the standard library and `vendor/`; the error's group is its message @ this file), the route template and method when given, `trace_id` when the app's OpenTelemetry sent `traceparent`, and the session. The user only when you pass `distinct_id`, otherwise `$server`.
+- **What is sent:** the type and message (`exception.type`, `$message`, 500 characters), the stack trace (4000 characters), the first frame of your own code as `$source` (outside installed packages, the standard library and `vendor/`; the error's group is its message @ this file), the route template and method when given, `trace_id` when the app's OpenTelemetry sent `traceparent`, and the session. The user only when you pass `distinct_id`, otherwise `$server`: [People measured anonymously](#people-measured-anonymously) says when not to pass it.
 - **Never in the way:** the call never raises or panics. The same exception object is reported once, also when it is thrown again and ends the process (Go errors are values: each call counts), and one message at most 5 times a minute.
 - **Crashes:** Python's own report, Ruby's exit status and PHP's fatal error are kept: OpenLens reports, sends at once, then lets the process fail as it would have. `CapturePanic` panics again with the same value, so `net/http`'s own recovery still answers 500.
 - **Route:** pass the template (`/entries/{id}`, `/entries/:id`), never the raw URL: a URL can carry ids and tokens.
@@ -246,6 +248,32 @@ $ol->subscription(['account' => 'acme', 'plan' => 'pro', 'amount' => 49.9, 'curr
 - **Environment:** the client's own, so a test environment stays out of production's numbers.
 - **Never in the way:** sent at once, false on any error, never throws. Sending the same state twice adds nothing, so a webhook can be retried.
 
+## People measured anonymously
+
+An app can measure everybody anonymously, and in detail only the people who choose it: that is the [`mode` of the browser SDK](../js/README.md#anonymous-or-detailed) (D-295). **The server SDKs do not know who chose what.** They send the user's id each time you give it to them, whatever the mode in the browser. So your app must hold it back: for a person who did not choose the detailed mode, `user` returns nothing, and `distinct_id` is not given.
+
+```js
+// `detailedMeasurement` is the choice that your app keeps with the account.
+const measured = (user) => (user?.detailedMeasurement ? user.id : undefined);
+
+app.use(ol.express({ user: (req) => measured(req.user) })); // read by expressErrors()
+ol.captureException(err, { distinctId: measured(user), route: "/api/entries/:id" });
+if (measured(user)) ol.capture(user.id, "invoice_sent");
+```
+
+```python
+measured = user.id if user.detailed_measurement else None
+ol.capture_exception(e, distinct_id=measured, route="/entries/<id>")
+if measured:
+    ol.capture(measured, "invoice_sent")
+```
+
+Same rule in Go (leave `DistinctID` empty), Ruby (`distinct_id: nil`) and PHP (`'distinctId' => null`).
+
+- **An error without a user still counts,** with its route, its release and its trace, under `$server`.
+- **`capture`, `feature`, `aiOutcome` and `identify` always name someone.** Do not call them for a person who is measured anonymously: the browser SDK measures what they do. Never give another id in place of theirs, such as a hash of it: it would follow them from one day to the next just as well.
+- **Route stats, runtime health and outgoing calls name nobody,** in both modes.
+
 ## Forget a person
 
 For an app that must erase what it knows about someone (D-300, D-320). It needs an API token of its own, with the `erase` scope and this one project (Settings → API tokens): it erases people of that project and can do nothing else. Keep it on the server. It is not the key, which is public, nor the `token` of the subscriptions.
@@ -279,7 +307,7 @@ $ol->forget((string) $user->id); // or $ol->forget((string) $user->id, 'withdraw
 The id is the one you give to `identify` and `capture`. The two reasons do not erase the same thing (D-301):
 
 - **`leave`**, the default: the person closes their account. Everything about them goes, and whatever this id sends later is dropped, for ever.
-- **`withdraw`**: the person takes back the detailed measurement, and may accept it again later. What they did up to the call goes; what they do after it is kept. **Change the mode in the browser first** (`openlens.setMode("anonymous")`), then call: otherwise the browser goes on sending what they no longer want.
+- **`withdraw`**: the person takes back the detailed measurement, and may accept it again later. What they did up to the call goes; what they do after it is kept. **Change the mode first,** in the browser (`openlens.setMode("anonymous")`) and [on your server](#people-measured-anonymously), then call: otherwise both go on sending what they no longer want.
 
 **It returns only when it is done, and throws otherwise.** Nothing goes to `onError`. When OpenLens is busy, away or not finished (no answer, 429, 5xx), the SDK sends the same call again for up to 5 minutes, and waits as long as OpenLens asks. After that, or at once for a mistake such as a wrong token, it throws a `ForgetError` (in Go, it returns one) with:
 

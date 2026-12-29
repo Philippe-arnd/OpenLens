@@ -9,6 +9,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - In the anonymous mode the browser keeps nothing, no session is recorded, and `identify` sends no id and no trait: only that somebody is signed in. What an older version kept in the browser is removed.
   - What a person did anonymously is never linked to them after they choose the detailed mode. When they leave it, what was not sent yet is dropped. The other open tabs of the app follow.
   - Do Not Track, Global Privacy Control and `setConsent` win over the mode. An app that gives no mode measures what it did before.
+  - The server SDKs do not know the mode: they send a user's id each time they are given one. Give them none for a person who did not choose the detailed mode, starting with `express({ user })` (see `sdk/SERVER.md`, *People measured anonymously*).
 - **What OpenLens sees** (#1099, D-241): of the pages the server served, the share a browser reported, overall, per page and per day, with its range and its change. A blocked script no longer reads as a drop.
   - It is `capture_coverage` in `board`, `kpi_report` and `verify`, and a line under the board's tiles. It needs a server SDK; without one it is unknown and says why.
   - It also gives the share of page views from an old browser SDK, and the share of sessions that sent their vitals, scrolls and form fields.
