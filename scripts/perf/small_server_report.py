@@ -83,6 +83,7 @@ ALSO = [
     ("People a day", lambda d: get(d, "generator", "persona", "daily_users"), ""),
     ("Start-up work", lambda d: get(d, "steps", "start-up", "s"), "s"),
     ("Default board, another time zone, computed", page("board in another zone"), "s"),
+    ("Page of a feature", page("page of a feature"), "s"),
     ("Open board, one computation (median)", lambda d: scaled(traffic("board_compute_ms", "p50")(d), 1000), "s"),
     ("Open board, computed", traffic("boards_computed"), "times"),
     ("Age of the live numbers, worst", traffic("board_age_s", "max"), "s"),

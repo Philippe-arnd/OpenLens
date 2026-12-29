@@ -256,6 +256,28 @@ async fn an_imported_event_keeps_its_uuid_in_each_project() {
     assert_eq!(r.rows[0]["uuid"], uuid);
 }
 
+/// An import keeps no role, account or plan beside a daily id, as capture
+/// (D-295).
+#[tokio::test]
+async fn an_imported_daily_id_has_no_role_account_or_plan_beside_it() {
+    let h = harness();
+    let line = |who: &str| {
+        let mut e = saved(who, days_ago(3));
+        e["properties"] =
+            serde_json::json!({ "$role": "owner", "$account": "acme", "$plan": "pro" });
+        e.to_string()
+    };
+    let body = [line(&format!("cku_{:020x}", 7)), line("ana")].join("\n");
+    assert_eq!(import(&h, "default", body).await.0, StatusCode::OK);
+    assert_eq!(count(&h, "default").await, 2);
+    for column in ["role", "account", "plan"] {
+        let sql = format!("SELECT distinct_id FROM raw_events WHERE {column} IS NOT NULL");
+        let r = h.state.query.sql("default", &sql).await.unwrap();
+        let who: Vec<_> = r.rows.iter().map(|row| &row["distinct_id"]).collect();
+        assert_eq!(who, ["ana"], "{column}");
+    }
+}
+
 /// The people of an anonymous app that moved here are counted from the day
 /// of their first event, not from the day of the import: the average of a
 /// month is not the sum of its days (D-322).

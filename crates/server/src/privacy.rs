@@ -151,6 +151,28 @@ pub(crate) fn forget_blocking(
     Ok((ids.len(), events, replays))
 }
 
+/// Take `ids`, those of people who are erased, out of the lists of users of
+/// the project's flags. The audit log says which flags lost someone and that
+/// `by` did it, never whom. Blocking.
+pub(crate) fn leave_flags(
+    state: &AppState,
+    project: &str,
+    ids: &HashSet<String>,
+    by: &str,
+) -> Result<(), String> {
+    let lost = openlens_engine::commands::flags::forget(&state.meta, project, ids)
+        .map_err(|e| e.to_string())?;
+    for flag in lost {
+        let detail = if flag.emptied {
+            format!("{}: nobody is left in its list, so it is off", flag.key)
+        } else {
+            flag.key
+        };
+        audit_by(state, by, Some(project), "flag.forget", &detail);
+    }
+    Ok(())
+}
+
 /// The events and the recordings of everyone forgotten in `project` removed
 /// from the files: how many of each. The caller holds the maintenance lock.
 ///
@@ -162,11 +184,23 @@ fn erase_files(state: &AppState, project: &str) -> Result<(usize, usize), String
         .forgotten_since(project, 0)
         .map_err(|e| e.to_string())?;
     let events = openlens_storage::erase(&state.data_dir, project, &all);
-    let replays = openlens_replay::erase(&state.data_dir, project, &all);
-    Ok((
-        events.map_err(|e| e.to_string())?,
-        replays.map_err(|e| e.to_string())?,
-    ))
+    let replays = erase_recordings(state, project, &all);
+    Ok((events.map_err(|e| e.to_string())?, replays?))
+}
+
+/// The recordings of `people` deleted ([`openlens_replay::erase`]), each with
+/// the comments pinned to it: how many. The caller holds the maintenance
+/// lock.
+pub(crate) fn erase_recordings(
+    state: &AppState,
+    project: &str,
+    people: &openlens_meta::Forgotten,
+) -> Result<usize, String> {
+    openlens_replay::erase(&state.data_dir, project, people, |session| {
+        let done = state.meta.delete_replay_comments(project, session);
+        done.map(drop).map_err(|e| e.to_string())
+    })
+    .map_err(|e| e.to_string())
 }
 
 /// Events of `project` were erased, or moved to another environment, or its
@@ -350,7 +384,11 @@ async fn run_erasure(
         }
     };
     let done = tokio::task::spawn_blocking(move || {
-        let done = forget_blocking(&state, &e.project, &e.who, linked, e.until);
+        let mut ids: HashSet<String> = linked.iter().cloned().collect();
+        ids.insert(e.who.clone());
+        // First: when it fails, the next try still finds the linked ids.
+        let done = leave_flags(&state, &e.project, &ids, &e.by)
+            .and_then(|()| forget_blocking(&state, &e.project, &e.who, linked, e.until));
         let what = match &done {
             Ok((ids, events, replays)) => {
                 format!("{ids} ids, {events} events, {replays} recordings")

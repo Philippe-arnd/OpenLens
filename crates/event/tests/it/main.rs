@@ -164,6 +164,22 @@ fn stored_urls_drop_query_and_fragment_but_keep_campaign_tags() {
     assert!(!out.events[0].properties.contains("SECRET123"));
 }
 
+/// An advert led to the page, and nothing says which click.
+#[test]
+fn an_address_can_say_that_there_was_a_click_id_and_not_which() {
+    for (stored, noted) in [
+        (
+            "https://a.test/p?utm_source=ads&GCLID=Cj0K=x&ref=b",
+            "https://a.test/p?utm_source=ads&gclid=1&ref=b",
+        ),
+        ("https://a.test/p?gclid=", "https://a.test/p?gclid=1"),
+        ("https://a.test/p?ref=gclid", "https://a.test/p?ref=gclid"),
+        ("https://a.test/gclid=Cj0K", "https://a.test/gclid=Cj0K"),
+    ] {
+        assert_eq!(openlens_event::without_click_id(stored), noted);
+    }
+}
+
 /// Any client's path loses its query string and fragment too, and what is
 /// not stored does not count in the length.
 #[test]

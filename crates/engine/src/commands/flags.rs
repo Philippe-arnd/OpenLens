@@ -2,9 +2,12 @@
 //! change, and the switch it applies once an admin confirms. The flag
 //! rules themselves are in `openlens_flags`.
 
+use std::collections::HashSet;
+
 use openlens_flags::{Flag, Rule};
 use openlens_meta::Meta;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{Access, Caller, Command, Error, Host};
 
@@ -36,6 +39,55 @@ pub fn save(meta: &Meta, project: &str, f: &Flag) -> Result<(), String> {
     let json = serde_json::to_string(f).map_err(|e| e.to_string())?;
     meta.save_flag(project, &f.key, &json)
         .map_err(|e| e.to_string())
+}
+
+/// A flag whose list of users lost someone who is erased.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shortened {
+    /// The flag's key.
+    pub key: String,
+    /// Nobody is left in the list. The flag is off: an empty list is
+    /// everyone.
+    pub emptied: bool,
+}
+
+/// Take `ids`, those of people who are erased, out of the list of users of
+/// every flag of the project. Returns the flags that lost someone.
+///
+/// # Errors
+/// [`Error::Storage`] when the flags cannot be read or written: none is
+/// changed then.
+pub fn forget(meta: &Meta, project: &str, ids: &HashSet<String>) -> Result<Vec<Shortened>, Error> {
+    let mut lost = Vec::new();
+    meta.edit_flags(project, |key, json| {
+        let (json, emptied) = without(json, ids)?;
+        lost.push(Shortened {
+            key: key.to_owned(),
+            emptied,
+        });
+        Some(json)
+    })
+    .map_err(|e| Error::Storage(e.to_string()))?;
+    Ok(lost)
+}
+
+/// The flag `json` without `ids` in its list of users, and whether nobody is
+/// left in it; `None` when it has none of them. Read as plain JSON: a flag
+/// this version cannot read loses them too, and no field is lost.
+fn without(json: &str, ids: &HashSet<String>) -> Option<(String, bool)> {
+    let mut flag: Value = serde_json::from_str(json).ok()?;
+    let fields = flag.as_object_mut()?;
+    let users = fields.get_mut("users")?.as_array_mut()?;
+    let before = users.len();
+    users.retain(|u| !u.as_str().is_some_and(|u| ids.contains(u.trim())));
+    if users.len() == before {
+        return None;
+    }
+    let emptied = users.is_empty();
+    if emptied {
+        fields.insert("enabled".to_owned(), Value::Bool(false));
+    }
+    Some((flag.to_string(), emptied))
 }
 
 /// The input of `flags.list`.

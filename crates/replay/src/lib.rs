@@ -60,6 +60,9 @@ pub enum Error {
         "recording {0} does not say whose it is (its info.json cannot be read): delete its folder, then try again"
     )]
     UnknownOwner(String),
+    /// What is kept elsewhere about a recording could not be deleted.
+    #[error("what is kept about recording {0} could not be deleted: {1}")]
+    Kept(String, String),
     /// Disk or encoding failure.
     #[error("replay storage: {0}")]
     Io(#[from] std::io::Error),
@@ -537,16 +540,24 @@ fn cache_active(path: &Path, limit: u64) -> Result<(u64, u64)> {
 /// Delete the recordings of `people` (#230), each with the moment
 /// (microseconds since the Unix epoch, UTC) before which theirs go, by when
 /// a recording started: `i64::MAX` for all of them (D-301). Returns how many.
+/// `first` is given the session of each before it goes, to delete what is
+/// kept about it elsewhere: when it fails, the recording stays, so that the
+/// next erasure finds it again.
 ///
 /// # Errors
 /// When the recordings cannot be listed, or one of them cannot be looked at
 /// or deleted: some of the person's may be left, so they are not erased.
 /// The others are deleted all the same.
-pub fn erase(root: &Path, project: &str, people: &HashMap<String, i64>) -> Result<usize> {
+pub fn erase(
+    root: &Path,
+    project: &str,
+    people: &HashMap<String, i64>,
+    mut first: impl FnMut(&str) -> std::result::Result<(), String>,
+) -> Result<usize> {
     let mut erased = 0;
     let mut failed = None;
     for (session, path) in sessions(&project_dir(root, project)?)? {
-        match erase_one(&session, &path, people) {
+        match erase_one(&session, &path, people, &mut first) {
             Ok(true) => erased += 1,
             Ok(false) => {}
             Err(e) if gone(&e) => {}
@@ -560,7 +571,12 @@ pub fn erase(root: &Path, project: &str, people: &HashMap<String, i64>) -> Resul
 
 /// Delete the recording at `path` if its owner is among `people` and it
 /// started before their moment.
-fn erase_one(session: &str, path: &Path, people: &HashMap<String, i64>) -> Result<bool> {
+fn erase_one(
+    session: &str,
+    path: &Path,
+    people: &HashMap<String, i64>,
+    first: &mut impl FnMut(&str) -> std::result::Result<(), String>,
+) -> Result<bool> {
     let raw = match fs::read(path.join("info.json")) {
         Ok(raw) => raw,
         Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -580,6 +596,7 @@ fn erase_one(session: &str, path: &Path, people: &HashMap<String, i64>) -> Resul
         .get(info.distinct_id.trim())
         .is_some_and(|until| info.started.timestamp_micros() < *until);
     if theirs {
+        first(session).map_err(|why| Error::Kept(session.to_owned(), why))?;
         fs::remove_dir_all(path)?;
     }
     Ok(theirs)

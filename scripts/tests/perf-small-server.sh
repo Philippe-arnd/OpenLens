@@ -16,6 +16,7 @@ disk=$(python3 -c 'import json, pathlib, sys, small_server; print(json.dumps(sma
 [ "$(jq -c '[.folders.rollups, .daily_tables.person_q, .daily_tables.click_q]' <<< "$disk")" = '[30,20,5]' ] || fail "$disk"
 
 mkdir "$tmp/sizes"
-jq -n --argjson disk "$disk" '{asked_events: 1000000, cpus: 1, steps: {}, died: [], peak_rss_mb: {}, disk: $disk}' > "$tmp/sizes/small-server.json"
+jq -n --argjson disk "$disk" '{asked_events: 1000000, cpus: 1, steps: {"page of a feature": {s: 2.5, ok: true}}, died: [], peak_rss_mb: {}, disk: $disk}' > "$tmp/sizes/small-server.json"
 python3 "$root/scripts/perf/small_server_report.py" "$tmp/sizes" > "$tmp/report" 2> /dev/null
 grep -q '`person_q` | 0.0 MB (80 %)' "$tmp/report" || fail "$(cat "$tmp/report")"
+grep -q '^| Page of a feature | .*2.5 s' "$tmp/report" || fail "$(cat "$tmp/report")"
