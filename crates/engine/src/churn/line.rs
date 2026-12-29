@@ -2,13 +2,14 @@
 //! query, kept for an hour.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
 use super::{ChurnLine, median_days};
-use crate::{Filters, INTERACTION, Result, USER, int, text};
+use crate::{EngineError, Filters, INTERACTION, Result, USER, int, text};
 
 /// Where the board's churn line reads its users (#937): the board's event
 /// source, and `person_day` for the closed days rolled up with the map in
@@ -39,11 +40,11 @@ pub(crate) struct Reads<'a> {
 /// times. Each role's line is the one a role filter would give: that
 /// role's events only.
 ///
-/// The lines are kept for [`LINE_FOR`] per data root, project, filters
-/// but the role, churn window, churn event, source and whether anyone was
-/// identified (#748): two numbers that move by the day were paid again on
-/// every recompute of every board. Boards computed at once wait for the
-/// first instead of each running the query.
+/// The lines are kept for [`LINE_FOR`] per project, filters but the role,
+/// churn window, churn event, source and whether anyone was identified
+/// (#748), or until an erasure (D-266): two numbers that move by the day
+/// were paid again on every recompute of every board. Boards computed at
+/// once wait for the first instead of each running the query.
 pub(crate) async fn line(
     q: &QueryEngine,
     project: &str,
@@ -58,31 +59,18 @@ pub(crate) async fn line(
         role: None,
         ..f.clone()
     };
-    let key = format!(
-        "{}\u{0}{project}\u{0}{every:?}\u{0}{c}\u{0}{event:?}\u{0}{src}\u{0}{anyone}",
-        q.root().display(),
-    );
+    let key = format!("{every:?} {c} {event:?} {anyone} {src}");
     let none = || ChurnLine {
         window: c,
         ..ChurnLine::default()
     };
-    let slot = line_slot(&key);
-    // Held while the lines are computed: a board computed at the same time
-    // waits here, then reads what the first one kept.
-    let mut kept = slot.lock().await;
-    let fresh = match &*kept {
-        Some((at, l)) if at.elapsed() < LINE_FOR => Some(l.clone()),
-        _ => None,
+    let now = async {
+        let lines = lines_now(q, project, event, &every, r, c).await?;
+        Ok::<_, EngineError>(Arc::new(lines))
     };
-    let lines = match fresh {
-        Some(l) => l,
-        None => {
-            let l = std::sync::Arc::new(lines_now(q, project, event, &every, r, c).await?);
-            *kept = Some((std::time::Instant::now(), l.clone()));
-            l
-        }
-    };
-    drop(kept);
+    let kept = q.kept();
+    let lines = kept.get(project, "churn", key, |_| LINE_FOR, now).await?;
+    let lines = lines.value;
     if let Some(l) = lines.by_role.get(&f.role) {
         return Ok(l.clone());
     }
@@ -110,51 +98,6 @@ struct Lines {
 
 /// How long computed churn lines are reused.
 const LINE_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
-/// Snapshots kept at most (one per board key; the old ones go first, then
-/// any idle one).
-const LINES_KEPT: usize = 256;
-
-/// The lines of one key, when computed, and when.
-type LineSlot =
-    std::sync::Arc<futures::lock::Mutex<Option<(std::time::Instant, std::sync::Arc<Lines>)>>>;
-type LineCache = std::sync::Mutex<HashMap<String, LineSlot>>;
-
-fn new_slot() -> LineSlot {
-    std::sync::Arc::new(futures::lock::Mutex::new(None))
-}
-
-fn line_cache() -> &'static LineCache {
-    static CACHE: std::sync::OnceLock<LineCache> = std::sync::OnceLock::new();
-    CACHE.get_or_init(LineCache::default)
-}
-
-/// The slot of `key`, made when missing. A poisoned lock gives a slot of
-/// its own: the lines are computed again, not shared.
-fn line_slot(key: &str) -> LineSlot {
-    let Ok(mut cache) = line_cache().lock() else {
-        return new_slot();
-    };
-    if let Some(s) = cache.get(key) {
-        return s.clone();
-    }
-    // A slot being computed is busy and stays; an idle one goes once its
-    // lines are old.
-    cache.retain(|_, s| {
-        s.try_lock()
-            .is_none_or(|g| matches!(&*g, Some((at, _)) if at.elapsed() < LINE_FOR))
-    });
-    if cache.len() >= LINES_KEPT
-        && let Some(idle) = cache
-            .iter()
-            .find(|(_, s)| s.try_lock().is_some())
-            .map(|(k, _)| k.clone())
-    {
-        cache.remove(&idle);
-    }
-    let s = new_slot();
-    cache.insert(key.to_owned(), s.clone());
-    s
-}
 
 /// One row per (role or every role, lifetime in days, churned) over the
 /// users of `rows` ([`user_rows`]): the users in it (`n`), and those of
