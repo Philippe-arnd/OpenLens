@@ -276,7 +276,8 @@ impl Board {
     /// What a share link shows of the findings ([`Analysed::for_share`]),
     /// the one on the newest release and those on the tickets in flight
     /// included; and, as in a shared digest, the accounts counted, never
-    /// named, and the frictions without the element.
+    /// named, the frictions without the element, and no page of the app
+    /// (D-281).
     pub fn share_findings(&mut self) {
         self.analysed.for_share();
         for t in &mut self.in_flight.tickets {
@@ -290,6 +291,11 @@ impl Board {
         }
         for g in self.frictions.iter_mut().flatten() {
             g.element = None;
+            g.page = None;
+            g.page_note = None;
+        }
+        if let Some(v) = &mut self.visitors {
+            v.pages.clear();
         }
         if let Some(LatestRelease::Compared(r)) = &mut self.latest_release
             && let Some(mut f) = r.finding.clone()
@@ -364,6 +370,29 @@ pub(crate) mod tests {
         assert!(json.contains("regressed"), "{json}");
         let line = a.line(at("2026-12-27T12:00:00Z"));
         assert_eq!(line, "Last analysis: 27 Dec 2026 (today)");
+    }
+
+    /// D-281: how many came and from where, not which pages the app has.
+    #[test]
+    fn a_shared_board_carries_no_entry_page() {
+        use crate::visitors::{VisitorRow, Visitors};
+        let row = |value: &str| VisitorRow {
+            value: value.into(),
+            ..VisitorRow::default()
+        };
+        let mut b = Board {
+            visitors: Some(Visitors {
+                sessions: 3,
+                pages: vec![row("/internal/margins")],
+                channels: vec![row("search")],
+                ..Visitors::default()
+            }),
+            ..Board::default()
+        };
+        b.share_findings();
+        let json = serde_json::to_string(&b).unwrap_or_default();
+        assert!(json.contains("search"), "{json}");
+        assert!(!json.contains("/internal"), "{json}");
     }
 
     #[test]

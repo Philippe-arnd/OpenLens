@@ -154,11 +154,12 @@ fn effect_tone(word: &str) -> &'static str {
 /// first ticket, else the tickets as a table; then the GitHub connection
 /// as a form card (instance admins, D-254). OpenLens creates no ticket
 /// (D-166): the agent files the issue and records its link, and it shows here.
+/// `token`: one is stored, for every project, with or without a repository.
 pub fn tickets(
     p: &ProjectInfo<'_>,
     rows: &[TicketRow],
     calibration: &[openlens_engine::commands::learnings::predictions::Calibration],
-    (repo, connected): (&str, bool),
+    (repo, token): (&str, bool),
     admin: bool,
 ) -> Markup {
     let measured: Vec<&TicketRow> = rows
@@ -225,18 +226,18 @@ pub fn tickets(
                 form.card.wide.form-card method="post" action={ "/p/" (p.id) "/tickets/target" } aria-labelledby="github-h" {
                     div.section-head {
                         h2 #github-h { (icon("code")) "GitHub" }
-                        p { @if connected { span.tag.tone-good { (icon("task")) "token stored" } } @else { span.tag { "no token" } } }
+                        p { @if token { span.tag.tone-good { (icon("task")) "token stored" } } @else { span.tag { "no token" } } }
                     }
                     div.form-grid {
                         label.field { "Repository" input type="text" name="repo" value=(repo) placeholder="owner/name" maxlength="140"; small { "The app's repository, as owner/name: issues recorded on it are followed." } }
                         label.field { "Token"
-                            input type="password" name="token" autocomplete="off" placeholder=(if connected { "stored (leave empty to keep it)" } else { "fine-grained, Issues: read and write" });
+                            input type="password" name="token" autocomplete="off" placeholder=(if token { "stored (leave empty to keep it)" } else { "fine-grained, Issues: read and write" });
                             small { "Stored encrypted (or set " code { "OPENLENS_GITHUB_TOKEN" } ") and shared by every project." }
                         }
                     }
                     (crate::project_settings::form_foot("Save", html! { "OpenLens opens no issue. It reads the recorded issues on this repository to know when they close, and comments the finding on them. Without it, your agent records the day an issue closed." }))
                 }
-            } @else if !connected {
+            } @else if repo.is_empty() || !token {
                 p.muted.small { "An instance admin links the app's GitHub repository here." }
             }
         },
@@ -284,6 +285,8 @@ pub struct AskView<'a> {
     pub budget: i64,
     /// Admins confirm changes.
     pub admin: bool,
+    /// Person-level detail is allowed for the project now.
+    pub person_level: bool,
 }
 
 /// Ask OpenLens (#244, #549): when no model is set up, one empty state;
@@ -372,7 +375,7 @@ pub fn ask(v: &AskView<'_>) -> Markup {
                         form.inline method="post" action={ "/p/" (p.id) "/ask/clear" } { button.ghost type="submit" { "Forget this conversation" } }
                         @if v.admin {
                             form.inline method="post" action={ "/p/" (p.id) "/ask/privacy" } {
-                                label.check { input type="checkbox" name="person_level"; " Allow person-level detail (user ids in SQL) for this project" }
+                                label.check { input type="checkbox" name="person_level" checked[v.person_level]; " Allow person-level detail (user ids in SQL) for this project" }
                                 " " button.ghost type="submit" { "Save" }
                             }
                         }

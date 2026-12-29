@@ -7,8 +7,8 @@
 //!
 //! Privacy (docs/privacy.md, D-015): accounts with fewer than
 //! [`crate::accounts::MIN_USERS`] users are never named, no feedback text
-//! is read, and a shared digest drops account names, clicked elements and
-//! feedback ([`Digest::for_share`]).
+//! is read, and a shared digest drops account names, clicked elements, the
+//! app's pages and feedback ([`Digest::for_share`]).
 
 use serde::Serialize;
 
@@ -504,9 +504,9 @@ impl Digest {
     }
 
     /// What a share link shows (#229): no decision, no account names, no clicked
-    /// element, no feedback (as the shared board), and of a finding only
-    /// what it concludes and when. How people feel stays: counts only, no
-    /// answer's text (#1118).
+    /// element, no page of the app (D-281), no feedback (as the shared
+    /// board), and of a finding only what it concludes and when. How people
+    /// feel stays: counts only, no answer's text (#1118).
     pub fn for_share(&mut self) {
         self.decisions = None;
         let mut said = Analysed {
@@ -523,6 +523,10 @@ impl Digest {
         }
         for f in &mut self.frictions {
             f.element = None;
+            f.page = None;
+        }
+        for b in &mut self.below_target {
+            b.page = None;
         }
         self.feedback = None;
         // The conclusion on a release, never who wrote what.
@@ -734,6 +738,46 @@ mod tests {
         let shared = story(&d);
         assert!(!shared.iter().any(|s| s.contains("Acme")), "{shared:?}");
         assert!(!shared.iter().any(|s| s.contains("feedback")), "{shared:?}");
+    }
+
+    /// D-281: the counts of a friction and of a missed target stay on a share
+    /// link, the page they are about does not.
+    #[test]
+    fn a_share_names_no_page_of_the_app() {
+        let mut d = Digest {
+            frictions: vec![FrictionLine {
+                what: "Dead clicks".into(),
+                page: Some("/internal/margins".into()),
+                element: None,
+                sessions: 9,
+                share: 0.2,
+                before: 2,
+            }],
+            below_target: vec![crate::rules::features::BelowTarget {
+                feature: "export".into(),
+                name: "Export".into(),
+                measure: "lcp_p75_ms",
+                label: "LCP (p75)",
+                target: 2500.0,
+                value: 4000.0,
+                sample: 40,
+                unit: "measurements",
+                page: Some("/internal/margins".into()),
+            }],
+            ..Digest::default()
+        };
+        let whole = crate::digest_markdown("App", "https://x/p/p", &d);
+        assert!(whole.contains("/internal/margins"), "{whole}");
+        assert!(story(&d).join(" ").contains("/internal/margins"));
+        d.for_share();
+        let told = story(&d).join(" ");
+        assert!(told.contains("dead clicks, 9 sessions"), "{told}");
+        let md = crate::digest_markdown("App", "https://x/p/p", &d);
+        assert!(md.contains("Export"), "{md}");
+        let json = serde_json::to_string(&d).unwrap_or_default();
+        for text in [told, md, json] {
+            assert!(!text.contains("/internal"), "{text}");
+        }
     }
 
     #[test]

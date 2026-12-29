@@ -265,7 +265,7 @@ mod tests {
             "role=admin",
             "family=error",
             "person=u%201",
-            "path=/billing",
+            "path=%2Fbilling",
             "days=7",
         ] {
             assert!(first.contains(kept), "{kept} in {first}");

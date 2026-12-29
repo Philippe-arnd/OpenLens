@@ -61,6 +61,17 @@ pub fn board(
     revenue: Option<&openlens_engine::Revenue>,
     marks: &[Mark],
 ) -> Markup {
+    // A share link's reader has no app to connect, and no key to do it.
+    if b.total_events == 0 && shared() {
+        return layout(
+            "Focus board",
+            Some(p),
+            html! {
+                h1 { "Focus board" }
+                (empty_state("board", "No data yet: this app has not sent an event.", None))
+            },
+        );
+    }
     if b.total_events == 0 {
         return layout(
             "Focus board",
@@ -138,10 +149,20 @@ pub fn board(
     )
 }
 
+/// What is read beside the board and could not be (D-281). A share link's
+/// board shows neither, so it does not say it either.
+fn unread_beside(b: &Board) -> openlens_engine::UnreadBeside {
+    if shared() {
+        openlens_engine::UnreadBeside::default()
+    } else {
+        b.unread_beside
+    }
+}
+
 /// The blocks that could not be read (D-269), by the names the board gives
 /// them, and why: never to someone without an account.
 fn unread_note(b: &Board) -> Markup {
-    let named: Vec<String> = b
+    let mut named: Vec<String> = b
         .unread
         .iter()
         .map(|u| {
@@ -153,6 +174,16 @@ fn unread_note(b: &Board) -> Markup {
             }
         })
         .collect();
+    let beside = unread_beside(b);
+    for (name, unread) in [
+        ("active accounts", beside.accounts),
+        ("revenue", beside.revenue),
+    ] {
+        if unread {
+            let why = openlens_engine::UnreadReason::Error.words();
+            named.push(format!("{name} ({why})"));
+        }
+    }
     html! {
         @if !named.is_empty() {
             p.notice role="status" {

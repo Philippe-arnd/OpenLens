@@ -63,6 +63,12 @@ fn not_found() -> Response {
     )
 }
 
+/// May whoever asks change flags and surveys: an admin or an App
+/// maintainer, as `access::ProjectWire` says of the POSTs.
+fn may_change(state: &AppState, headers: &axum::http::HeaderMap) -> bool {
+    crate::auth::viewer(state, headers).is_some_and(|v| v.can_wire())
+}
+
 /// `GET /p/{id}/flags-edit?key=` (no key: a new flag).
 pub(crate) async fn flag_page(
     State(state): State<AppState>,
@@ -115,6 +121,7 @@ pub(crate) async fn flag_page(
             None,
             &readout,
             openlens_ui::Confirm::parse(q.confirm.as_deref()),
+            may_change(&state, &headers),
         ),
     )
 }
@@ -234,13 +241,13 @@ pub(crate) async fn flag_save(
     if let Some(e) = err {
         return html_page(
             StatusCode::BAD_REQUEST,
-            openlens_ui::flag_edit(&info, Some(&flag), Some(&e), &[], None),
+            openlens_ui::flag_edit(&info, Some(&flag), Some(&e), &[], None, true),
         );
     }
     if let Err(e) = crate::flags::save(&state, &p.id, &flag).await {
         return html_page(
             StatusCode::BAD_REQUEST,
-            openlens_ui::flag_edit(&info, Some(&flag), Some(&e), &[], None),
+            openlens_ui::flag_edit(&info, Some(&flag), Some(&e), &[], None, true),
         );
     }
     crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &flag.key);
@@ -291,6 +298,7 @@ pub(crate) async fn flag_delete(
 /// `GET /p/{id}/surveys-edit?key=` (no key: a new survey).
 pub(crate) async fn survey_page(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<KeyQuery>,
 ) -> Response {
@@ -314,6 +322,7 @@ pub(crate) async fn survey_page(
             current,
             None,
             openlens_ui::Confirm::parse(q.confirm.as_deref()),
+            may_change(&state, &headers),
         ),
     )
 }
@@ -409,13 +418,13 @@ pub(crate) async fn survey_save(
     if let Some(e) = err {
         return html_page(
             StatusCode::BAD_REQUEST,
-            openlens_ui::survey_edit(&info, Some(&s), Some(&e), None),
+            openlens_ui::survey_edit(&info, Some(&s), Some(&e), None, true),
         );
     }
     if let Err(e) = crate::surveys::save(&state, &p.id, &s).await {
         return html_page(
             StatusCode::BAD_REQUEST,
-            openlens_ui::survey_edit(&info, Some(&s), Some(&e), None),
+            openlens_ui::survey_edit(&info, Some(&s), Some(&e), None, true),
         );
     }
     crate::privacy::audit(&state, &headers, Some(&p.id), "survey.save", &s.key);

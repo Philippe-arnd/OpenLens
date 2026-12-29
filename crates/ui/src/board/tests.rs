@@ -196,6 +196,28 @@ fn a_board_behind_its_data_says_when_it_was_computed() {
     let line = |tz: &str| computed_line(at, tz).into_string();
     assert!(line("UTC").contains(">13:05<"), "{}", line("UTC"));
     assert!(line("Europe/Paris").contains(">14:05<"));
+    // Behind a share link the reader did not choose the zone: it is named.
+    assert!(!line("Europe/Paris").contains("Europe/Paris"));
+    let shared = render_shared(|| computed_line(at, "Europe/Paris")).into_string();
+    assert!(shared.contains(">14:05</time> Europe/Paris"), "{shared}");
+}
+
+/// A share link to a project without an event says so. How to connect the
+/// app is for the project's people: the reader has neither key nor host.
+#[test]
+fn an_empty_board_behind_a_share_link_shows_no_setup() {
+    let html = shared_page(&Board::default());
+    assert!(html.contains("No data yet"), "{html}");
+    for setup in [
+        "/c.js",
+        "data-key",
+        "agents.md",
+        "warming up",
+        "project key",
+    ] {
+        assert!(!html.contains(setup), "{setup}: {html}");
+    }
+    assert!(page(&Board::default()).contains("/c.js"));
 }
 
 /// D-266: a board says when the long numbers it shows were counted, and

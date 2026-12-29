@@ -430,6 +430,13 @@ async fn a_recorded_issue_is_followed_and_its_effect_is_reported() {
     );
     let list = body_text(get(&h, "/p/default/tickets", Some(&owner), false).await).await;
     assert!(list.contains("issues/7") && !list.contains("ghp_secret"));
+    // The token is shared: another project without a repository says so.
+    h.state.meta.create_project("Other", None).unwrap();
+    let other = body_text(get(&h, "/p/other/tickets", Some(&owner), false).await).await;
+    assert!(
+        other.contains("token stored") && !other.contains("ghp_secret"),
+        "{other}"
+    );
     // Closed 30 days ago, release v2 seen 20 days ago: followed to it, and
     // nothing is concluded (#1146).
     let comments = || {

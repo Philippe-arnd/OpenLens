@@ -166,7 +166,9 @@ async fn page(
     };
     let (surveys, res) = (load(&state, &p.id).await, results(&state, &p.id).await);
     let sizes = crate::cohorts::sizes(&state, &p.id, &surveys).await;
-    let admin = auth::viewer(&state, &headers).is_some_and(|v| v.admin);
+    let viewer = auth::viewer(&state, &headers);
+    let admin = viewer.as_ref().is_some_and(|v| v.admin);
+    let may_change = viewer.is_some_and(|v| v.can_wire());
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
@@ -174,7 +176,7 @@ async fn page(
     };
     crate::web::html_page(
         StatusCode::OK,
-        openlens_ui::surveys(&info, &surveys, &res, &sizes, admin),
+        openlens_ui::surveys(&info, &surveys, &res, &sizes, admin, may_change),
     )
 }
 

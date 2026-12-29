@@ -749,14 +749,10 @@ async fn compute(
         Box::pin(frictions),
         Box::pin(async {
             if !page {
-                return None;
+                return Ok(None);
             }
             let tile = openlens_engine::commands::accounts::tile(state, project, &f.environment);
-            long.read("accounts", tile)
-                .await
-                .inspect_err(|err| tracing::warn!(project, %err, "accounts not read"))
-                .ok()
-                .flatten()
+            long.read("accounts", tile).await
         }),
         Box::pin(openlens_engine::commands::alerts::status_now(
             state, project
@@ -765,6 +761,16 @@ async fn compute(
     let revenue = revenue.map_err(|err| {
         tracing::warn!(project, %err, "revenue not computed");
         err.to_string()
+    });
+    // Neither makes the board one that lacks a block: nothing concludes
+    // from them. Their tiles say it (D-281).
+    let unread_beside = openlens_engine::UnreadBeside {
+        revenue: revenue.is_err(),
+        accounts: accounts.is_err(),
+    };
+    let accounts = accounts.unwrap_or_else(|err| {
+        tracing::warn!(project, %err, "accounts not read");
+        None
     });
     if kept.is_none()
         && let (Some(days), Ok(b)) = (closed, &board)
@@ -790,6 +796,7 @@ async fn compute(
     }
     board.frictions = frictions.map(|fr| fr.groups);
     board.accounts = accounts;
+    board.unread_beside = unread_beside;
     board.long_computed_at = long.oldest();
     board.alerts = Some(status);
     // The week's feedback per feature for the findings (#718), read only

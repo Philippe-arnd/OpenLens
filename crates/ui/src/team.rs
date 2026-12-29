@@ -288,7 +288,7 @@ pub fn heatmap_overlay(p: &ProjectInfo<'_>, path: &str, session: &str) -> Markup
             link rel="stylesheet" href=(crate::player_css_href());
             section.card.wide {
                 div #ol-player
-                    data-src={ "/p/" (p.id) "/replays/" (session) "/events.json" }
+                    data-src={ "/p/" (p.id) "/replays/" (url_enc(session)) "/events.json" }
                     data-heatmap={ "/p/" (p.id) "/heatmap.json?path=" (url_enc(path)) }
                     data-path=(path) {
                     p.muted { "Loading the page…" }
@@ -539,7 +539,7 @@ pub fn users(
                             (e.message("invite-projects"))
                             input #invite-projects type="text" name="projects" placeholder="all" list="project-ids" value=[e.value("invite-projects", None)]
                                 aria-invalid=[e.invalid("invite-projects")] aria-describedby=[e.described_by("invite-projects")];
-                            small { "Comma-separated ids (" (projects.join(", ")) "), or empty for all. An App maintainer needs at least one." }
+                            small { "Comma-separated ids (" (projects.join(", ")) "), or empty for all. An App maintainer with none named sees only the apps they create." }
                         }
                     }
                     datalist #project-ids { @for p in projects { option value=(p) {} } }
@@ -606,6 +606,7 @@ pub fn user_edit(
 ) -> Markup {
     use crate::detail::{confirm_dialog, confirm_href, danger_item, danger_zone, typed_form};
     let base = format!("/users/{}", u.id);
+    let sees_none = u.projects.as_ref().is_some_and(Vec::is_empty);
     layout(
         "Team",
         None,
@@ -624,12 +625,17 @@ pub fn user_edit(
                         option value="maintainer" selected[u.role == "maintainer"] { "App maintainer" }
                         option value="admin" selected[u.role == "admin"] { "admin" }
                     } }
-                    label { "Projects " input type="text" name="projects" value=(u.projects.as_ref().map(|p| p.join(",")).unwrap_or_default()) placeholder="all" list="project-ids"; }
+                    label { "Projects " input type="text" name="projects" value=(u.projects.as_ref().map(|p| p.join(",")).unwrap_or_default()) placeholder=(if sees_none { "none" } else { "all" }) list="project-ids"; }
                     datalist #project-ids { @for p in projects { option value=(p) {} } }
                     button type="submit" { "Save" }
                 }
-                @if u.projects.as_ref().is_some_and(Vec::is_empty) {
-                    p.muted.small { "They see no project now. Name the projects they may see, or type " code { "*" } " for every project." }
+                @if sees_none {
+                    p.muted.small {
+                        "They see no project now. Name the projects they may see"
+                        // An App maintainer has a list, never all of them.
+                        @if u.role != "maintainer" { ", or type " code { "*" } " for every project" }
+                        "."
+                    }
                 }
                 p.muted.small { "Changing the email keeps the user's sessions and history." }
             }
@@ -730,13 +736,15 @@ fn asks(t: &openlens_flags::survey::Target) -> Markup {
 
 /// Micro-surveys and their answers. A follow-up question (#1131, D-186)
 /// says who it asks and how many people that is now (`sizes`); only an
-/// admin switches one on.
+/// admin switches one on. `may_change`: an admin or an App maintainer;
+/// anyone else reads the page without its forms.
 pub fn surveys(
     p: &ProjectInfo<'_>,
     list: &[openlens_flags::survey::Survey],
     results: &[openlens_engine::SurveyResults],
     sizes: &std::collections::BTreeMap<String, openlens_engine::cohorts::Size>,
     admin: bool,
+    may_change: bool,
 ) -> Markup {
     layout(
         "Surveys",
@@ -747,7 +755,7 @@ pub fn surveys(
                     h1 { "Micro-surveys" }
                     p.muted { "One question, right after a moment of value, to a sample of users, once each. Create them here or let agents do it (" code { "set_survey" } "); answers are " code { "$survey" } " events." }
                 }
-                a.btn href={ "/p/" (p.id) "/surveys-edit" } { (icon("plus")) "New survey" }
+                @if may_change { a.btn href={ "/p/" (p.id) "/surveys-edit" } { (icon("plus")) "New survey" } }
             }
             @if list.is_empty() {
                 section.card.empty aria-labelledby="no-surveys" {
@@ -757,7 +765,7 @@ pub fn surveys(
                         p { "Ask your agent, in plain words, for example:" }
                         pre.snippet { code { "After entry_saved, ask 10% of users how useful writing felt, 1 to 5." } }
                         p { "It sets the survey up with " code { "set_survey" } ". Answers then arrive here, and in Events as " code { "$survey" } "." }
-                        div.actions { a.btn.primary href={ "/p/" (p.id) "/surveys-edit" } { (icon("plus")) "New survey" } }
+                        @if may_change { div.actions { a.btn.primary href={ "/p/" (p.id) "/surveys-edit" } { (icon("plus")) "New survey" } } }
                     }
                 }
             }
@@ -768,7 +776,7 @@ pub fn surveys(
                 section.card.wide.survey {
                     div.section-head {
                         h2 { (icon("idea")) (s.question) }
-                        a href={ "/p/" (p.id) "/surveys-edit?key=" (s.key) } { "Edit" }
+                        @if may_change { a href={ "/p/" (p.id) "/surveys-edit?key=" (url_enc(&s.key)) } { "Edit" } }
                     }
                     p.meta {
                         @if s.enabled { span.tag.tone-good { (icon("task")) "on" } } @else { span.tag { (icon("ban")) "off" } }
@@ -792,11 +800,11 @@ pub fn surveys(
                         @if !admin && !s.enabled { p.small.muted { "Only an admin switches a follow-up question on." } }
                     }
                     @let locked = s.target.is_some() && !s.enabled && !admin;
-                    form.inline method="post" action={ "/p/" (p.id) "/surveys/" (s.key) } {
+                    @if may_change { form.inline method="post" action={ "/p/" (p.id) "/surveys/" (url_enc(&s.key)) } {
                         label { input type="checkbox" role="switch" name="enabled" checked[s.enabled] disabled[locked]; " on" }
                         label { "sample " input type="number" name="sample" min="0" max="100" value=(s.sample); "%" }
                         button.soft type="submit" { "Save" }
-                    }
+                    } }
                     @if let Some(r) = r {
                         @if let Some(m) = r.mean { p { "Mean " strong { (format!("{m:.1}")) } " / 5" } }
                         @if s.kind != "text" && !r.answers.is_empty() {
@@ -816,4 +824,46 @@ pub fn surveys(
             }
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn member(role: &str, projects: Option<Vec<String>>) -> String {
+        let u = openlens_meta::User {
+            id: "u_1".into(),
+            email: "vic".into(),
+            role: role.into(),
+            projects,
+            created_at: "2026-12-01T00:00:00Z".into(),
+            name: None,
+            timezone: None,
+            disabled: false,
+            last_sign_in: None,
+            oidc_iss: None,
+            oidc_sub: None,
+        };
+        user_edit(&u, "active", &["shop".to_owned()], None).into_string()
+    }
+
+    /// The page advises only what the server accepts: an App maintainer is
+    /// never given every project (D-273).
+    #[test]
+    fn a_member_who_sees_no_project_is_told_what_their_role_accepts() {
+        let every = "for every project";
+        let none = r#"name="projects" value="" placeholder="none""#;
+        for (role, star) in [("viewer", true), ("admin", true), ("maintainer", false)] {
+            let html = member(role, Some(Vec::new()));
+            assert!(html.contains("They see no project now"), "{role}: {html}");
+            assert_eq!(html.contains(every), star, "{role}: {html}");
+            assert!(html.contains(none), "{role}: {html}");
+        }
+        // No list at all is every project, and a list shows itself.
+        let html = member("viewer", None);
+        assert!(html.contains(r#"value="" placeholder="all""#), "{html}");
+        assert!(!html.contains("They see no project now"), "{html}");
+        let html = member("maintainer", Some(vec!["shop".to_owned()]));
+        assert!(html.contains(r#"name="projects" value="shop""#), "{html}");
+    }
 }

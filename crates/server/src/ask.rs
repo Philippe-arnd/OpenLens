@@ -661,6 +661,7 @@ fn view(
             used: used.unwrap_or_default(),
             budget: budget(),
             admin: v.admin,
+            person_level: ask_cmd::person_level(state, &p.id),
         }),
     )
 }

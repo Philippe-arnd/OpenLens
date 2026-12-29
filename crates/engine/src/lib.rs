@@ -190,7 +190,7 @@ pub use board_detail::{
     Detail, FullBoard, ReadAt, board_detail, paths_to_success, retention_cohorts,
 };
 pub use board_kept::PeriodBlocks;
-pub use board_unread::{BoardBlock, UnreadBlock, UnreadReason};
+pub use board_unread::{BoardBlock, UnreadBeside, UnreadBlock, UnreadReason};
 pub use board_window::{BoardWindow, Period, ReleaseMarker};
 pub use churn::{ChurnLine, ChurnReport, QuietUser, churn};
 pub use digest::{
@@ -693,6 +693,10 @@ pub struct Board {
     /// for their tile; none when no account is judged.
     #[serde(skip)]
     pub accounts: Option<board_focus::AccountsTile>,
+    /// Set by the server with the board (D-281): what it reads beside it
+    /// and could not.
+    #[serde(skip)]
+    pub unread_beside: UnreadBeside,
     /// Set by the server for the viewer of the board page (#1060,
     /// D-168): what changed since their last visit.
     #[serde(skip)]

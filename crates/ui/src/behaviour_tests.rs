@@ -279,6 +279,43 @@ fn feature_flow_colours_nodes_by_class_and_keeps_the_table_as_a_disclosure() {
     assert!(part(&html, "<details", "</details>").contains("As a table"));
 }
 
+/// Changing a filter keeps the view on screen: the chips and the team link
+/// carry the feature it starts at, or the paths to success.
+#[test]
+fn feature_flow_keeps_its_view_when_a_filter_changes() {
+    let page = |asked: openlens_engine::FlowQuery| {
+        flows(
+            &demo(),
+            &Board::default(),
+            &Filters::default(),
+            &openlens_engine::Flow::default(),
+            &[],
+            &asked,
+            None,
+        )
+        .into_string()
+    };
+    let role = |html: &str| crate::components::tests::pop_form(html, "Role");
+    let after = page(openlens_engine::FlowQuery {
+        from: Some("export".into()),
+        to_success: false,
+    });
+    let hidden = r#"type="hidden" name="from" value="export""#;
+    assert!(role(&after).contains(hidden), "{after}");
+    assert!(after.contains("from=export&amp;env="), "{after}");
+    let paths = page(openlens_engine::FlowQuery {
+        from: None,
+        to_success: true,
+    });
+    let hidden = r#"type="hidden" name="to" value="success""#;
+    assert!(role(&paths).contains(hidden), "{paths}");
+    let start = role(&page(openlens_engine::FlowQuery::default()));
+    assert!(
+        !start.contains(r#"name="from""#) && !start.contains(r#"name="to""#),
+        "{start}"
+    );
+}
+
 #[test]
 fn feature_flow_shows_the_paths_to_success_that_left_the_board() {
     // #620: the board's "Paths to value" is on Feature flow's "Paths to

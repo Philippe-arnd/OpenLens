@@ -203,8 +203,9 @@ pub fn acquisition(
     let total: i64 = rows.iter().map(|r| r.users).sum();
     let sum = |g: fn(&openlens_engine::AcquisitionRow) -> i64| rows.iter().map(g).sum::<i64>();
     let share = |part: i64, of: i64| part as f64 / of.max(1) as f64;
-    // The rows come ranked by users: the first brought the most.
-    let first = rows.first();
+    // The one that brought the most users. The rows come by the share that
+    // reached value, so a tie goes to the better one, which is before.
+    let top = rows.iter().rev().max_by_key(|r| r.users);
     // Anonymous visitors never linked are not users (#708): their columns
     // show only when the project has some.
     let visitors = sum(|r| r.visitors);
@@ -217,7 +218,7 @@ pub fn acquisition(
             (plain_tile("Signup rate", html! { (pct(share(signed_up, visitors + signed_up))) },
                 format!("{} signups for {} visitors never linked (a lower bound)", compact(signed_up), compact(visitors))))
         }
-        @if let Some(r) = first {
+        @if let Some(r) = top {
             (plain_tile(&format!("Top {}", dim.to_lowercase()), html! { (r.value) small { (pct(r.value_rate())) } },
                 format!("of its {} users reached value", compact(r.users))))
         }

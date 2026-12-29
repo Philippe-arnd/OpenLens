@@ -23,8 +23,9 @@ fn rollout_bar(rollout: u8) -> Markup {
 /// Feature flags (#551): a table with an on/off tag and the rollout as a
 /// bar, each row keeping its two forms (the rollout, the switch).
 /// Creating flags is done by agents (API/CLI/MCP) with the code that uses
-/// them, or from the editor.
-pub fn flags(p: &ProjectInfo<'_>, flags: &[openlens_flags::Flag]) -> Markup {
+/// them, or from the editor. `may_change`: an admin or an App maintainer;
+/// anyone else reads the table without its forms.
+pub fn flags(p: &ProjectInfo<'_>, flags: &[openlens_flags::Flag], may_change: bool) -> Markup {
     layout(
         "Flags",
         Some(p),
@@ -34,7 +35,7 @@ pub fn flags(p: &ProjectInfo<'_>, flags: &[openlens_flags::Flag]) -> Markup {
                     h1 { "Flags" }
                     p.muted { "Ship a change to some users first, then compare. Each flag's users show up as their own cohort." }
                 }
-                a.btn href={ "/p/" (p.id) "/flags-edit" } { (icon("plus")) "New flag" }
+                @if may_change { a.btn href={ "/p/" (p.id) "/flags-edit" } { (icon("plus")) "New flag" } }
             }
             @if flags.is_empty() {
                 section.card.empty aria-labelledby="no-flags" {
@@ -43,7 +44,7 @@ pub fn flags(p: &ProjectInfo<'_>, flags: &[openlens_flags::Flag]) -> Markup {
                         h2 #no-flags { "No flags yet" }
                         p { "Your agent creates them together with the code that checks them, for example:" }
                         pre.snippet { code { "openlens-cli flags set new-editor --rollout 10" } }
-                        div.actions { a.btn.primary href={ "/p/" (p.id) "/flags-edit" } { (icon("plus")) "New flag" } }
+                        @if may_change { div.actions { a.btn.primary href={ "/p/" (p.id) "/flags-edit" } { (icon("plus")) "New flag" } } }
                     }
                 }
             } @else {
@@ -56,24 +57,24 @@ pub fn flags(p: &ProjectInfo<'_>, flags: &[openlens_flags::Flag]) -> Markup {
                     ],
                     body: html! { @for f in flags {
                         tr {
-                            th scope="row" { a href={ "/p/" (p.id) "/flags-edit?key=" (url_enc(&f.key)) } title="Edit" { code { (f.key) } } @if !f.description.is_empty() { br; span.muted.small { (f.description) } } }
+                            th scope="row" { a href={ "/p/" (p.id) "/flags-edit?key=" (url_enc(&f.key)) } title=(if may_change { "Edit" } else { "Open" }) { code { (f.key) } } @if !f.description.is_empty() { br; span.muted.small { (f.description) } } }
                             td.small { @if f.roles.is_empty() { "every role" } @else { (f.roles.join(", ")) }
                                 @if !f.accounts.is_empty() { br; span.muted { "+ " (f.accounts.len()) " accounts" } }
                                 @for r in &f.rules { br; code { (r) } } }
                             td.rollout {
                                 (rollout_bar(f.rollout))
-                                form.inline method="post" action={ "/p/" (p.id) "/flags/" (f.key) } {
+                                @if may_change { form.inline method="post" action={ "/p/" (p.id) "/flags/" (url_enc(&f.key)) } {
                                     @if f.enabled { input type="hidden" name="enabled" value="on"; }
                                     input type="number" name="rollout" min="0" max="100" value=(f.rollout) aria-label={ "Rollout percentage of " (f.key) };
                                     " % " button.ghost type="submit" { "Save" }
-                                }
+                                } }
                             }
                             td { @if f.enabled { span.tag.tone-good { (icon("task")) "on" } } @else { span.tag { (icon("ban")) "off" } } }
-                            td { form.inline method="post" action={ "/p/" (p.id) "/flags/" (f.key) } {
+                            td { @if may_change { form.inline method="post" action={ "/p/" (p.id) "/flags/" (url_enc(&f.key)) } {
                                 @if !f.enabled { input type="hidden" name="enabled" value="on"; }
                                 input type="hidden" name="rollout" value=(f.rollout);
                                 button type="submit" { (if f.enabled { "Switch off" } else { "Switch on" }) }
-                            } }
+                            } } }
                         }
                     } },
                     foot: html! { div.pager { span { (flags.len()) " flags · the rollout is the share of eligible users who get the flag" } } },
@@ -85,13 +86,15 @@ pub fn flags(p: &ProjectInfo<'_>, flags: &[openlens_flags::Flag]) -> Markup {
 }
 
 /// Create or edit a flag (#220). `flag` is None for a new one. Delete
-/// sits in the danger zone; `confirm` opens its dialog (#545).
+/// sits in the danger zone; `confirm` opens its dialog (#545). Without
+/// `may_change` (an admin or an App maintainer) only its results show.
 pub fn flag_edit(
     p: &ProjectInfo<'_>,
     flag: Option<&openlens_flags::Flag>,
     error: Option<&str>,
     readout: &[openlens_engine::VariantRow],
     confirm: Option<Confirm>,
+    may_change: bool,
 ) -> Markup {
     use crate::detail::{confirm_dialog, confirm_href, danger_item, danger_zone, typed_form};
     let new = flag.is_none_or(|f| f.key.is_empty());
@@ -123,7 +126,9 @@ pub fn flag_edit(
                 p.muted { a href={ "/p/" (p.id) "/flags" } { "← Flags" } " · the code checks it with " code { "openlens.isEnabled(\"" (if f.key.is_empty() { "key" } else { &f.key }) "\")" } }
             } }
             @if let Some(e) = error { p.alert role="alert" { (e) } }
-            section.card.wide {
+            @if !may_change {
+                section.card { p.muted { "Admins and App maintainers create and change flags." } }
+            } @else { section.card.wide {
                 form.settings method="post" action=(action) {
                     input type="hidden" name="original" value=(if new { "" } else { flag.map_or("", |x| x.key.as_str()) });
                     label { "Key " input type="text" name="key" value=(f.key) required maxlength="64" pattern="[a-z0-9_-]+" placeholder="new-editor"; }
@@ -140,7 +145,7 @@ pub fn flag_edit(
                     button type="submit" { (if new { "Create" } else { "Save" }) }
                 }
                 p.muted.small { "Roles are the feature map's canonical roles; lists are comma-separated. Users in the rollout keep their bucket when you raise it. Variants split the users who get the flag (weights add up to 100); the code reads " code { "openlens.variant(\"key\")" } " and events carry the variant. Rules test " code { "plan" } ", " code { "country" } " (from the address when the app does not send it), " code { "role" } ", " code { "account" } " or any property passed to " code { "identify" } "; a user who did not send the property does not get the flag." }
-            }
+            } }
             @if !readout.is_empty() {
                 section.card.wide {
                     h2.violet { (icon("funnel")) "Variants, last 30 days" }
@@ -160,7 +165,7 @@ pub fn flag_edit(
                     p.muted.small { "An arm counts everyone who got it, logged in or not, from their first event with it. Reached value: a success event of the feature map (any feature use when none is declared). Each arm is compared with the baseline (" code { "control" } ", else the first variant) with a two-proportion test: the difference in points, its 95% interval and its p. Each p is for one arm alone: with several arms, one low p comes more easily by chance." }
                 }
             }
-            @if !new {
+            @if !new && may_change {
                 @let page = format!("/p/{}/flags-edit?key={}", p.id, url_enc(&f.key));
                 (danger_zone("flag-danger", "Danger zone", danger_item("Delete the flag",
                     html! { "The code then gets " code { "false" } " for it. Its past cohort stays in the data." },
@@ -168,7 +173,7 @@ pub fn flag_edit(
                 @if confirm == Some(Confirm::Delete) {
                     (confirm_dialog(&format!("Delete the flag {}?", f.key),
                         html! { "The code then gets " code { "false" } " for it. Its past cohort stays in the data." },
-                        typed_form(&format!("/p/{}/flags/{}/delete", p.id, f.key), &f.key, "Delete", &page)))
+                        typed_form(&format!("/p/{}/flags/{}/delete", p.id, url_enc(&f.key)), &f.key, "Delete", &page)))
                 }
             }
         },
@@ -201,12 +206,14 @@ fn survey_kind(kind: &str) -> &'static str {
         .map_or("rating", |(k, _)| k)
 }
 
-/// Create or edit a micro-survey (#220).
+/// Create or edit a micro-survey (#220). Without `may_change` (an admin
+/// or an App maintainer) the form does not show.
 pub fn survey_edit(
     p: &ProjectInfo<'_>,
     survey: Option<&openlens_flags::survey::Survey>,
     error: Option<&str>,
     confirm: Option<Confirm>,
+    may_change: bool,
 ) -> Markup {
     use crate::detail::{confirm_dialog, confirm_href, danger_item, danger_zone, typed_form};
     let new = survey.is_none_or(|s| s.key.is_empty());
@@ -243,7 +250,9 @@ pub fn survey_edit(
             @if let Some(e) = error { p.alert role="alert" { (e) } }
             // The form card (#551): the answer type is a segmented control,
             // radio inputs carrying the select's name and values.
-            form.card.wide.form-card method="post" action={ "/p/" (p.id) "/surveys-edit" } aria-labelledby="survey-h" {
+            @if !may_change {
+                section.card { p.muted { "Admins and App maintainers create and change surveys." } }
+            } @else { form.card.wide.form-card method="post" action={ "/p/" (p.id) "/surveys-edit" } aria-labelledby="survey-h" {
                 input type="hidden" name="original" value=(if new { "" } else { survey.map_or("", |x| x.key.as_str()) });
                 div.section-head { h2 #survey-h { (icon("idea")) "Question" } }
                 div.form-grid {
@@ -281,8 +290,8 @@ pub fn survey_edit(
                 (crate::project_settings::form_foot(if new { "Create" } else { "Save" }, html! {
                     "Answers are " code { "$survey" } " events: " a href={ "/p/" (p.id) "/events?event=%24survey" } { "see them in Events" } ", export them from Settings."
                 }))
-            }
-            @if !new {
+            } }
+            @if !new && may_change {
                 @let page = format!("/p/{}/surveys-edit?key={}", p.id, url_enc(&s.key));
                 @let what = "Nobody is asked any more. The answers already given stay (they are events).";
                 (danger_zone("survey-danger", "Danger zone", danger_item("Delete the survey",
@@ -290,7 +299,7 @@ pub fn survey_edit(
                     html! { a.btn.danger-btn href=(confirm_href(&page, Confirm::Delete)) { "Delete…" } })))
                 @if confirm == Some(Confirm::Delete) {
                     (confirm_dialog(&format!("Delete the survey {}?", s.key), html! { (what) },
-                        typed_form(&format!("/p/{}/surveys/{}/delete", p.id, s.key), &s.key, "Delete", &page)))
+                        typed_form(&format!("/p/{}/surveys/{}/delete", p.id, url_enc(&s.key)), &s.key, "Delete", &page)))
                 }
             }
         },
@@ -827,7 +836,7 @@ pub fn player(
         .iter()
         .find(|r| r.session_id == session)
         .map(|r| r.distinct_id.as_str());
-    let base = format!("/p/{}/replays/{}", p.id, session);
+    let base = format!("/p/{}/replays/{}", p.id, url_enc(session));
     let may_delete = |c: &openlens_meta::ReplayComment| {
         viewer
             .me
@@ -857,7 +866,7 @@ pub fn player(
             link rel="stylesheet" href=(crate::player_css_href());
             div.replay-grid {
                 section.card.replay-main aria-label="Recording (masked inputs)" {
-                    div #ol-player data-src={ "/p/" (p.id) "/replays/" (session) "/events.json" } data-timeline={ "/p/" (p.id) "/replays/" (session) "/timeline.json" } data-at=[at] data-t=[t] data-comments=(data) data-frictions=[story::markers(view)] {
+                    div #ol-player data-src={ (base) "/events.json" } data-timeline={ (base) "/timeline.json" } data-at=[at] data-t=[t] data-comments=(data) data-frictions=[story::markers(view)] {
                         p.muted { "Loading the recording…" }
                     }
                 }

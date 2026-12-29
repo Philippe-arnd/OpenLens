@@ -2,6 +2,45 @@
 
 use super::*;
 
+/// An id such as `tenant/42` is one segment of the address, encoded: its
+/// links open its page, its export and its deletion.
+#[tokio::test]
+async fn a_person_whose_id_has_a_slash_is_opened_exported_and_forgotten() {
+    let h = harness();
+    let body = serde_json::json!({
+        "key": h.key,
+        "batch": [
+            {"event": "$identify", "distinct_id": "tenant/42", "properties": {"$role": "admin"}},
+            {"event": "note_saved", "distinct_id": "tenant/42"}
+        ]
+    })
+    .to_string();
+    let (status, _) = post(&h, "/capture", body.into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let page = "/p/default/people/tenant%2F42";
+    let events = body_text(get(&h, "/p/default/events", Some(&owner), false).await).await;
+    assert!(events.contains(&format!("href=\"{page}\"")), "{events}");
+    let r = get(&h, page, Some(&owner), false).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let html = body_text(r).await;
+    let export = format!("{page}/export.json");
+    assert!(
+        html.contains("tenant/42") && html.contains(&format!("href=\"{export}\"")),
+        "{html}"
+    );
+    let export = body_text(get(&h, &export, Some(&owner), false).await).await;
+    assert!(export.contains("note_saved"), "{export}");
+    assert_eq!(
+        post_form(&h, &format!("{page}/forget"), &owner, "confirm=tenant%2F42").await,
+        StatusCode::OK
+    );
+    let left = "SELECT count(*) AS n FROM raw_events WHERE distinct_id = 'tenant/42'";
+    let left = h.state.query.sql("default", left).await.unwrap();
+    assert_eq!(left.rows[0]["n"].as_i64(), Some(0));
+}
+
 #[tokio::test]
 async fn a_forgotten_person_is_gone_everywhere_and_stays_gone() {
     let h = harness();
