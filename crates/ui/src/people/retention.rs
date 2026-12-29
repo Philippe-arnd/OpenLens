@@ -165,8 +165,8 @@ fn survival_curve(points: &[(i64, f64)]) -> Markup {
 }
 
 /// How long users stay: the curve, and its key points in words.
-fn how_long(c: &openlens_engine::ChurnReport) -> Markup {
-    let at = |day: i64| c.survival.iter().find(|p| p.0 == day).map(|p| p.1);
+fn how_long(s: &openlens_engine::churn::Stay) -> Markup {
+    let at = |day: i64| s.survival.iter().find(|p| p.0 == day).map(|p| p.1);
     let key: Vec<(i64, f64)> = [7, 30, 90]
         .into_iter()
         .filter_map(|d| Some((d, at(d)?)))
@@ -176,19 +176,19 @@ fn how_long(c: &openlens_engine::ChurnReport) -> Markup {
         "How long they stay",
         html! {},
         html! {
-            @if c.users == 0 || c.survival.is_empty() {
+            @if s.users == 0 || s.survival.is_empty() {
                 p.muted { "Nobody to follow yet: the curve counts logged-in users of the last 90 days from their first visit." }
             } @else {
-                (survival_curve(&c.survival))
+                (survival_curve(&s.survival))
                 p {
-                    @for (i, (d, s)) in key.iter().enumerate() {
+                    @for (i, (d, share)) in key.iter().enumerate() {
                         @if i > 0 { " · " }
-                        "after " (d) " days: " strong { (pct(*s)) }
+                        "after " (d) " days: " strong { (pct(*share)) }
                     }
                     @if !key.is_empty() { ". " }
-                    "Half the users are gone " (c.median_days.map_or_else(|| "after more than 90 days".to_owned(), |d| format!("by day {d}"))) "."
+                    "Half the users are gone " (s.median_days.map_or_else(|| "after more than 90 days".to_owned(), |d| format!("by day {d}"))) "."
                 }
-                p.muted.small { "Share still active N days after their first visit (Kaplan–Meier: users who joined recently count only for the days they could have stayed). A user has left after " (c.window) " days without using the app." }
+                p.muted.small { "Share still active N days after their first visit (Kaplan–Meier: users who joined recently count only for the days they could have stayed). A user has left after " (s.window) " days without using the app." }
             }
         },
     )
@@ -202,7 +202,7 @@ pub fn retention(
     b: &Board,
     f: &Filters,
     cohorts: Option<&[RetentionRow]>,
-    c: Option<&openlens_engine::ChurnReport>,
+    stay: Option<&openlens_engine::churn::Stay>,
     rhythm: Option<&openlens_engine::rhythm::Rhythm>,
     shape: Option<&openlens_engine::use_shape::Shape>,
 ) -> Markup {
@@ -217,8 +217,8 @@ pub fn retention(
                     Some(rows) => (cohort_table(rows, &f.tz)),
                     None => p.muted { "The weekly cohorts cannot be read now." },
                 }
-                @match c {
-                    Some(c) => (how_long(c)),
+                @match stay {
+                    Some(s) => (how_long(s)),
                     None => p.muted { "How long people stay cannot be read now." },
                 }
                 @match shape {

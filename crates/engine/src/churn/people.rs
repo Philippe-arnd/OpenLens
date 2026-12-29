@@ -432,7 +432,7 @@ fn lifetimes(out: &mut ChurnReport, rows: &[Map<String, Value>], today: NaiveDat
     out.by_week.sort();
     out.leave_week = leave.into_iter().collect();
     out.leave_week.sort_unstable();
-    out.survival = survival(&lives, &[0, 1, 2, 3, 7, 14, 21, 30, 45, 60, 75, 90]);
+    out.survival = survival(&lives, &SURVIVAL_AT);
     out.median_days = median_days(&lives);
     out.by_role = roles
         .into_iter()

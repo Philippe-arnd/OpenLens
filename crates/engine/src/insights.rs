@@ -123,19 +123,26 @@ pub(crate) async fn compute(
          WHERE {USER} AND role IS NOT NULL GROUP BY role",
         tables.roles30
     );
+    // One row per session, then one per release: the sessions that two
+    // `count(DISTINCT …)` hold for a release have to fit in memory (D-267).
+    // The same for the people of a feature below.
     let release_sql = format!(
-        "SELECT release, count(DISTINCT session_id) AS sessions, \
-         count(DISTINCT CASE WHEN errors > 0 THEN session_id END) AS bad, min(first_ts) AS first \
-         FROM {} WHERE release IS NOT NULL GROUP BY release ORDER BY first DESC LIMIT 2",
+        "SELECT release, count(*) AS sessions, sum(bad) AS bad, min(first) AS first FROM \
+         (SELECT release, session_id, max(CASE WHEN errors > 0 THEN 1 ELSE 0 END) AS bad, \
+                 min(first_ts) AS first \
+          FROM {} WHERE release IS NOT NULL GROUP BY release, session_id) AS s \
+         GROUP BY release ORDER BY first DESC LIMIT 2",
         tables.sessions90
     );
     // A feature's success: one of the map's success events resolving to it,
     // as the board counts tasks (D-038, D-054).
     let friction_sql = (!successes.is_empty()).then(|| {
         format!(
-            "SELECT feature, count(DISTINCT distinct_id) AS started, \
-             count(DISTINCT CASE WHEN successes > 0 THEN distinct_id END) AS succeeded \
-             FROM {} WHERE {USER} AND feature IS NOT NULL GROUP BY feature",
+            "SELECT feature, count(*) AS started, sum(succeeded) AS succeeded FROM \
+             (SELECT feature, distinct_id, \
+                     max(CASE WHEN successes > 0 THEN 1 ELSE 0 END) AS succeeded \
+              FROM {} WHERE {USER} AND feature IS NOT NULL GROUP BY feature, distinct_id) AS p \
+             GROUP BY feature",
             tables.people30
         )
     });
@@ -211,11 +218,11 @@ pub struct Journey {
 /// (`success_day` for the closed days, the events of the success event
 /// for the rest, D-062).
 ///
-/// The answer is kept for [`JOURNEYS_FOR`] per data root, project, filters
-/// and success events (#730): four queries of about 2 s each at 4 M events,
-/// for a 30-day aggregate that new data barely moves, were paid again on
-/// every recompute of every board (after each flush). A new feature map
-/// with other success events is another key.
+/// The answer is kept for [`JOURNEYS_FOR`] per project, filters and success
+/// events (#730), or until an erasure (D-266): four queries of about 2 s
+/// each at 4 M events, for a 30-day aggregate that new data barely moves,
+/// were paid again on every recompute of every board (after each flush). A
+/// new feature map with other success events is another key.
 pub(crate) async fn journeys(
     q: &QueryEngine,
     project: &str,
@@ -226,54 +233,15 @@ pub(crate) async fn journeys(
 ) -> Result<Vec<Journey>> {
     // The first identified person changes who is a user (D-191): another key.
     let anyone = crate::any_person(q, project).await?;
-    let key = format!(
-        "{}\u{0}{project}\u{0}{anyone}\u{0}{f:?}\u{0}{successes:?}",
-        q.root().display()
-    );
-    if let Some(kept) = journeys_kept(&key) {
-        return Ok(kept);
-    }
-    let out = journeys_now(q, project, firsts, sf, f, successes).await?;
-    keep_journeys(key, &out);
-    Ok(out)
+    let key = format!("{anyone} {f:?} {successes:?}");
+    let now = Box::pin(journeys_now(q, project, firsts, sf, f, successes));
+    let kept = q.kept();
+    let j = kept.get(project, "journeys", key, |_| JOURNEYS_FOR, now);
+    Ok(j.await?.value)
 }
 
 /// How long computed journeys are reused.
-pub(crate) const JOURNEYS_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
-/// Journeys kept at most (one per board key; the oldest goes first).
-const JOURNEYS_KEPT: usize = 256;
-
-type JourneyCache =
-    std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Vec<Journey>)>>;
-
-fn journey_cache() -> &'static JourneyCache {
-    static CACHE: std::sync::OnceLock<JourneyCache> = std::sync::OnceLock::new();
-    CACHE.get_or_init(JourneyCache::default)
-}
-
-/// The journeys kept for `key`, when they are recent enough. A poisoned
-/// lock reads as nothing kept: the journeys are computed again.
-fn journeys_kept(key: &str) -> Option<Vec<Journey>> {
-    let cache = journey_cache().lock().ok()?;
-    let (at, j) = cache.get(key)?;
-    (at.elapsed() < JOURNEYS_FOR).then(|| j.clone())
-}
-
-fn keep_journeys(key: String, j: &[Journey]) {
-    let Ok(mut cache) = journey_cache().lock() else {
-        return;
-    };
-    cache.retain(|_, (at, _)| at.elapsed() < JOURNEYS_FOR);
-    if cache.len() >= JOURNEYS_KEPT
-        && let Some(oldest) = cache
-            .iter()
-            .min_by_key(|(_, (at, _))| *at)
-            .map(|(k, _)| k.clone())
-    {
-        cache.remove(&oldest);
-    }
-    cache.insert(key, (std::time::Instant::now(), j.to_vec()));
-}
+const JOURNEYS_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// [`journeys`], computed.
 async fn journeys_now(

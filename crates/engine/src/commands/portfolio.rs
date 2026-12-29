@@ -173,6 +173,10 @@ pub struct Row {
     pub computing: bool,
     /// How old the board read is, in seconds.
     pub board_age_secs: Option<u64>,
+    /// How old its visitors of the last 30 days are, in seconds, when they
+    /// were counted before the board, over a minute ago (D-266).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visitors_age_secs: Option<u64>,
     /// How long the board took to compute last time, in seconds (rounded
     /// up), when it was computed before.
     pub last_compute_secs: Option<u64>,
@@ -252,12 +256,18 @@ pub fn row(
     if let Some((b, _)) = board {
         a.set_changed(&b.newest_releases, PRODUCTION, tz);
     }
+    let visitors_age = board
+        .and_then(|(b, _)| b.long_computed_at)
+        .map(|at| chrono::Utc::now().signed_duration_since(at).num_seconds());
     Row {
         project: p.id.clone(),
         name: p.name.clone(),
         board_url: format!("/p/{}", p.id),
         computing: board.is_none(),
         board_age_secs: board.map(|(_, age)| age.as_secs()),
+        visitors_age_secs: visitors_age
+            .filter(|s| *s >= 60)
+            .and_then(|s| u64::try_from(s).ok()),
         last_compute_secs: cached.took.map(secs),
         outcomes: board.map(|(b, _)| Outcomes::of(b)),
         latest_release: board
@@ -315,6 +325,7 @@ mod tests {
             board_url: format!("/p/{name}"),
             computing: false,
             board_age_secs: Some(1),
+            visitors_age_secs: None,
             last_compute_secs: Some(1),
             outcomes: Some(Outcomes {
                 reach,
@@ -330,6 +341,28 @@ mod tests {
             last_analysis: None,
             findings_unavailable: None,
         }
+    }
+
+    /// D-266: a row says how old its visitors are when they were counted
+    /// before its board, over a minute ago.
+    #[test]
+    fn a_row_dates_visitors_counted_before_its_board() {
+        let meta = openlens_meta::Meta::in_memory().unwrap();
+        let p = meta.create_project("Shop", None).unwrap();
+        let age = |secs: Option<i64>| {
+            let counted = secs.map(|s| chrono::Utc::now() - chrono::Duration::seconds(s));
+            let board = Board {
+                long_computed_at: counted,
+                ..Board::default()
+            };
+            let cached = CachedBoard {
+                board: Some((std::sync::Arc::new(board), Duration::ZERO)),
+                took: None,
+            };
+            row(&meta, &p, &cached, "UTC").visitors_age_secs
+        };
+        assert_eq!((age(None), age(Some(20))), (None, None));
+        assert!(age(Some(600)).is_some_and(|s| s >= 600));
     }
 
     #[test]

@@ -282,7 +282,8 @@ impl Host for Mixed {
         f: &Filters,
         m: Option<(&FeatureMap, i64)>,
     ) -> openlens_engine::Result<Board> {
-        openlens_engine::board_reusing(&self.query, project, f, m, None).await
+        let long = openlens_engine::Long::of(&self.query, project, f, m.map(|m| m.1)).await;
+        openlens_engine::board_reusing(&self.query, project, f, m, None, &long).await
     }
     fn changes(&self, _: &str, _: &[(String, String)], _: i64) -> Vec<Change> {
         Vec::new()
@@ -598,17 +599,9 @@ async fn the_team_takes_no_rollout_share_unless_it_is_alone() {
     assert_eq!(of("production", "v1"), (State::Live, 1.0, 3, 3));
     assert_eq!(of("production", "v2"), (State::RollingOut, 0.0, 0, 0));
     assert_eq!(of("staging", "v1"), (State::Live, 1.0, 0, 0));
-    let d = openlens_engine::delivery::delivery(
-        &q,
-        "p",
-        "UTC",
-        Some("production"),
-        90,
-        &[],
-        &Default::default(),
-    )
-    .await
-    .unwrap();
+    let known = Default::default();
+    let d = openlens_engine::delivery::delivery(&r, Some("production"), 90, &[], &known);
+    assert_eq!(d.environments.len(), 1, "the one asked for: {d:?}");
     assert_eq!(d.environments[0].changes, 1, "v1 reached live: {d:?}");
 }
 

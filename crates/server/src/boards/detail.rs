@@ -9,7 +9,7 @@ use std::time::Instant;
 use openlens_engine::{Board, Detail, Filters, FullBoard};
 use openlens_featuremap::FeatureMap;
 
-use super::{RevenueResult, cached, out_of_memory, served};
+use super::{RevenueResult, cached, served};
 use crate::AppState;
 
 /// The parts of one kept board: empty until something asks for them.
@@ -69,8 +69,8 @@ pub(crate) async fn for_job(
     Ok((board, (*e.revenue).clone(), e.parts))
 }
 
-/// Compute the parts of `home`, beside the other boards; again alone when
-/// they ran out of memory, as the board itself (D-074).
+/// Compute the parts of `home`, beside the other boards. Kept for everyone
+/// like the board, so their queries have as long as the board's (D-267).
 async fn compute(
     state: &AppState,
     project: &str,
@@ -78,34 +78,10 @@ async fn compute(
     map: Option<(&FeatureMap, i64)>,
     home: &Board,
 ) -> openlens_engine::Result<Detail> {
-    let cache = &state.boards;
+    let _quiet = state.boards.inner.quiet.read().await;
     let started = Instant::now();
-    let first = {
-        let _quiet = cache.inner.quiet.read().await;
-        Box::pin(openlens_engine::board_detail(
-            &state.query,
-            project,
-            f,
-            map,
-            home,
-        ))
-        .await
-    };
-    let detail = match first {
-        Err(err) if out_of_memory(&err) => {
-            tracing::info!(project, %err, "board parts ran out of memory; computing them again alone");
-            let _alone = cache.exclusive().await;
-            Box::pin(openlens_engine::board_detail(
-                &state.query,
-                project,
-                f,
-                map,
-                home,
-            ))
-            .await
-        }
-        other => other,
-    };
+    let query = state.query.patient();
+    let detail = Box::pin(openlens_engine::board_detail(&query, project, f, map, home)).await;
     match &detail {
         Ok(_) => tracing::info!(
             project,
