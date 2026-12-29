@@ -307,6 +307,23 @@ async fn imported_anonymous_people_are_counted_from_their_first_day() {
 }
 
 #[tokio::test]
+async fn an_import_is_refused_on_a_nearly_full_disk_as_captures_are() {
+    let mut h = harness();
+    let room = h.state.disk_space;
+    h.state.disk_space = |_| Some((1, 100));
+    let body = saved("ana", days_ago(9)).to_string();
+    let (status, _) = import(&h, "default", body.clone()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    // Taken once there is room.
+    h.state.disk_space = room;
+    let (status, v) = import(&h, "default", body).await;
+    assert_eq!(
+        (status, v["accepted_events"].as_i64()),
+        (StatusCode::OK, Some(1))
+    );
+}
+
+#[tokio::test]
 async fn an_import_does_not_bring_back_an_erased_person() {
     let h = harness();
     h.state.meta.forget("default", &["ana".to_owned()]).unwrap();

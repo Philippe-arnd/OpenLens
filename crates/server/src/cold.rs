@@ -815,6 +815,8 @@ fn restore(
                 remove_if_there(&dir.join(MARK))?;
             }
         }
+        // A table computed while the day was away has none of its events.
+        openlens_storage::rollup::erased(root, project);
         remove_if_there(&marker(root, project, day))?;
         Ok(n)
     })

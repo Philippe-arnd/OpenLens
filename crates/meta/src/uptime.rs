@@ -107,16 +107,21 @@ impl Meta {
         })
     }
 
-    /// Incidents started since `since`, newest first:
-    /// `(rule, started_at, ended_at, cause, notified)`.
+    /// Every incident that is open and the 100 latest started since `since`,
+    /// newest first: `(rule, started_at, ended_at, cause, notified)`.
     pub fn incidents(&self, project: &str, since: i64) -> Result<Vec<Incident>> {
         self.read(|c| {
             let mut st = c.prepare(
                 "SELECT rule, started_at, ended_at, cause, notified_at IS NOT NULL FROM incidents \
-                 WHERE project = ?1 AND (started_at >= ?2 OR ended_at IS NULL) ORDER BY started_at DESC LIMIT 100",
+                 WHERE project = ?1 AND (ended_at IS NULL OR id IN ( \
+                   SELECT id FROM incidents WHERE project = ?1 AND started_at >= ?2 \
+                   ORDER BY started_at DESC LIMIT 100)) \
+                 ORDER BY started_at DESC",
             )?;
             let rows = st
-                .query_map(params![project, since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+                .query_map(params![project, since], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
         })

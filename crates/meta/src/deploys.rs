@@ -202,7 +202,9 @@ impl Meta {
     }
 
     /// The commit of the environment's latest succeeded deploy that has
-    /// one other than `commit`: where the next release's range starts.
+    /// one other than `commit`: where the next release's range starts. Two
+    /// names of a commit are the same one when one starts with the other: a
+    /// deploy hook gives the whole of it, a deploy step often its start.
     pub fn previous_commit(
         &self,
         project: &str,
@@ -212,7 +214,9 @@ impl Meta {
         self.read(|c| {
             Ok(c.query_row(
                 "SELECT sha FROM deploys WHERE project = ?1 AND environment = ?2 \
-                 AND status = 'succeeded' AND sha IS NOT NULL AND sha <> coalesce(?3, '') \
+                 AND status = 'succeeded' AND sha IS NOT NULL \
+                 AND (?3 IS NULL OR (substr(sha, 1, length(?3)) <> ?3 \
+                                     AND substr(?3, 1, length(sha)) <> sha)) \
                  ORDER BY at DESC, rowid DESC LIMIT 1",
                 params![project, environment, commit],
                 |r| r.get(0),

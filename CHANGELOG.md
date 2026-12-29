@@ -622,6 +622,19 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A list or a setting that cannot be read can be started again** (#1227, D-327): goals, objectives, next actions, tickets, approval requests, alert settings and availability targets. Their page failed for ever. It now links to [the two calls](docs/deploy/README.md#when-a-list-or-a-setting-cannot-be-read) with which an admin of every project lists such documents and starts one again from an empty one. The old content is set aside for 90 days, or until a person of the project is erased.
 - **The Tickets page no longer shows an empty list when the tickets cannot be read** (#1227): it says so. So do *Next actions*, the ticket draft, the learning log, the handbook and the change brief. *Next actions* showed a filed action as one that nobody filed, and the draft named no issue already filed.
 - **Availability targets that cannot be read are no longer an app without a target** (#1227). No alert went out when an error budget was spent, and a rule on the error budget ended its incident, without a word. The Uptime page, the `availability` tool, the API and the rule now say it, and the server's log names every hour each list or setting that cannot be read.
+- **Going back after an upgrade finds the metadata as the older version left it.** The copy made before the upgrade was changed to the new version first.
+- **A backup ends while visits are recorded.** Each new part of a recording made it check again, up to ten times, and then it failed. A part that comes meanwhile is in the next backup.
+- **A scheduled backup that is on S3 is not sent again** when the key may not delete the older ones. The whole archive went again at each try of the next hours. The tries now only remove the older ones.
+- **An import answers 503 on a nearly full disk**, as captures do, with a time to come back. The same file can then be sent again.
+- **The visits from a Cubot phone are a person's.** The name of the brand ends in "bot", so they went to the environment of the robots.
+- **Quiet hours with a start and no end, or the reverse, are refused.** They were saved as no quiet hours, without a word.
+- **An incident that is still open stays in the list of incidents**, however many came after it.
+- **A release has its commits when the deploy hook and the deploy step name the same commit with a different length.** Its list was empty.
+- **The Heatmap tab says when its pages cannot be read.** It said that no page had been viewed yet.
+- **A day that comes back from S3 keeps its daily counts** when a page was counting that day at the same moment.
+- **Without a list of addresses, the alerts of a project go by email to the admins who have that project.**
+- **Feedback themes send nothing more to the model once they are turned off**, also when a pass is running.
+- **An erasure and the daily cleaning go on past a file that they cannot read**, and say so at the end.
 
 ### Security
 - **Every server SDK reads the subscription token as it reads the erase token**: without the spaces or the line break around it, and a token that no HTTP header can carry is refused before anything is sent. The message says which option is wrong, never its value. In the Node and Go SDKs, the client object no longer holds the token where printing it shows it: `client.token` is gone from Node.
