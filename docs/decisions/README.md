@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-293). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-318). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -107,7 +107,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-093](D-093.md) | 2026-11-27 | Git host link, read side: each recorded release's commits, merged pull requests and files, read hourly from GitHub and kept | accepted |
 | [D-095](D-095.md) | 2026-11-27 | Features touched by a release: matched once with the map in force, stored, and compared first by the verdict | accepted |
 | [D-096](D-096.md) | 2026-11-27 | Git host link, write side: a production release's final verdict written back to GitHub, once, from the hourly pass | amended by [D-166](D-166.md) and [D-210](D-210.md) |
-| [D-097](D-097.md) | 2026-11-28 | OpenLens stays under 1 GiB: the query pool stops at 768 MiB, and the footprint has measured targets | amended by [D-133](D-133.md), [D-156](D-156.md) and [D-265](D-265.md) |
+| [D-097](D-097.md) | 2026-11-28 | OpenLens stays under 1 GiB: the query pool stops at 768 MiB, and the footprint has measured targets | amended by [D-133](D-133.md), [D-156](D-156.md), [D-265](D-265.md) and [D-317](D-317.md) |
 | [D-107](D-107.md) | 2026-11-28 | A daily event budget: distribution-only events from a sample of sessions, errors and identify sent once | accepted |
 | [D-108](D-108.md) | 2026-11-28 | Ticket verdicts: the flag's cohorts when there is one, else a control chart of the weekly series; inside normal variation is inconclusive | amended by [D-166](D-166.md), [D-200](D-200.md) and [D-211](D-211.md) |
 | [D-109](D-109.md) | 2026-11-28 | Insight cards: Benjamini–Hochberg at a 5% false discovery rate within each card family | amended by [D-200](D-200.md), [D-218](D-218.md) and [D-253](D-253.md) |
@@ -157,7 +157,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-153](D-153.md) | 2026-12-11 | TTFB's parts, the visitor's network and interrupted requests are typed columns, under `facts_version` 3 | amended by [D-253](D-253.md) |
 | [D-154](D-154.md) | 2026-12-11 | The session digest is computed on read from the recording and the session's events, with fixed thresholds and recording-only dead clicks | accepted |
 | [D-155](D-155.md) | 2026-12-11 | Frictions group the session digest's moments across recorded sessions, on read, with a per-recording cache that goes with the recording | amended by [D-218](D-218.md) |
-| [D-156](D-156.md) | 2026-12-12 | The board computed at 4 M events targets 8 s, not 4 s | accepted |
+| [D-156](D-156.md) | 2026-12-12 | The board computed at 4 M events targets 8 s, not 4 s | amended by [D-317](D-317.md) |
 | [D-157](D-157.md) | 2026-12-12 | Server SDKs send a Bloom filter of the trace ids they received per 10-minute window; a failed browser request absent from it never reached the server | amended by [D-204](D-204.md) |
 | [D-158](D-158.md) | 2026-12-14 | Clicks carry the authors' label (`$label`) even under mask, and a click is named by its element, not by its page's feature | amended by [D-253](D-253.md) |
 | [D-159](D-159.md) | 2026-12-16 | The lifecycle counts the existing users (signed up before the window, active in it) next to its signup cohort | accepted |
@@ -293,3 +293,5 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-322](D-322.md) | 2026-12-29 | People measured anonymously count as users of a day; once an app has some, a number of people over several days is the average of its days, numbers that follow people count the detailed ones, and `population` says so with the same words on the pages, in the API and in the agent tools; amends D-150, D-191, D-295 | accepted |
 | [D-325](D-325.md) | 2026-12-29 | A decision on a next action names what the person read: approving, asking for more or dismissing is refused when the finding or its proposal changed since; without the mark, it is taken on the action as it is; amends D-236 | accepted |
 | [D-326](D-326.md) | 2026-12-29 | A feedback theme is kept only while each of its texts can be checked: no theme above 10,000 feedbacks in 90 days, nor after an erasure when the texts cannot be read; amends D-184 | accepted |
+| [D-317](D-317.md) | 2026-12-29 | The nightly alarms are tighter than the promises: 60,000 events/s, 4 s and 400 MB for the default board at 4 M events; a timing fails only on the second missed run in a row, a failed request at once; one filtered board in 3 s is a goal, no longer a promise; amends D-097, D-156 | accepted |
+| [D-318](D-318.md) | 2026-12-29 | The nightly runs the last stable release and `main` in turn on the same machine and gives their difference, as a warning; no alarm compares two nights any more | accepted |
