@@ -377,10 +377,15 @@ pub(crate) fn no_more_calls(cfg: &Config, body: &mut Value) {
     }
 }
 
-/// Send a request body (blocking: run it on `spawn_blocking`).
-pub(crate) fn send(cfg: &Config, body: &Value) -> Result<Reply, String> {
+/// How long a model may take to answer a pass in the background. A
+/// protection (rule 17). A page has less: what is left of its own time.
+pub(crate) const BACKGROUND: Duration = Duration::from_secs(240);
+
+/// Send a request body and wait for the answer for `limit` at most
+/// (blocking: run it on `spawn_blocking`).
+pub(crate) fn send(cfg: &Config, body: &Value, limit: Duration) -> Result<Reply, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(240)))
+        .timeout_global(Some(limit))
         .http_status_as_error(false)
         .build()
         .into();
@@ -504,6 +509,16 @@ mod tests {
             fast_model: "m".into(),
             source: "env",
         }
+    }
+
+    #[test]
+    fn a_model_that_never_answers_is_left_after_the_limit() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", silent.local_addr().unwrap());
+        let start = std::time::Instant::now();
+        let limit = Duration::from_millis(200);
+        assert!(send(&at(Provider::OpenAi, &base), &json!({}), limit).is_err());
+        assert!(start.elapsed() < BACKGROUND / 2);
     }
 
     #[test]

@@ -128,7 +128,7 @@ pub(crate) async fn ai_save(
             );
             let c2 = cfg.clone();
             let t0 = Instant::now();
-            match tokio::task::spawn_blocking(move || llm::send(&c2, &body)).await {
+            match tokio::task::spawn_blocking(move || llm::send(&c2, &body, MODEL_TIME)).await {
                 Ok(Ok(llm::Reply {
                     stopped: Some(s), ..
                 })) => ai_view(
