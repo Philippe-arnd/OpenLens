@@ -25,6 +25,7 @@ What each SDK covers:
 | Release read from the host's commit | ✅ | ✅ | ✅ | ✅ | ✅ | you pass it |
 | Server errors, with the session and trace | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
 | Route stats and their exemplars | ✅ | over OTLP | over OTLP | over OTLP | over OTLP | over OTLP |
+| [Route labels](#server-errors-route-stats-and-runtime-health-node) | ✅ | over OTLP | over OTLP | over OTLP | over OTLP | over OTLP |
 | Trace filter: did the server see a failed request? | ✅ | — | — | — | — | — |
 | Outgoing calls per host | opt-in | over OTLP | over OTLP | over OTLP | over OTLP | over OTLP |
 | Runtime health (restarts, memory, loop delay) | ✅ | — | — | — | — | — |
@@ -126,7 +127,7 @@ ol.captureUncaught(); // optional: crashes and unhandled rejections
   }));
   ```
 
-  It is read when the response ends, so it may use what the handler found out. A label splits the numbers of a route and never adds a request to them; a request for which it returns nothing counts without one. **It must name a kind of caller or of call, never a person: no user id, no account, no free text.** It is 1 to 64 letters, digits and `-_.:/`. A label that is anything else, or that looks like an id or a secret, counts as `(other)`, and so do those past 50 different labels in one stats window. `onError` is told once, without the text; the server applies the same rule. Each label is one more small summary per route and status code: a dozen is fine, a label per customer is not. Other frameworks pass `label` to `recordRequest`. The other SDKs send no route stats, so they have no label.
+  It is read when the response ends, so it may use what the handler found out. A label splits the numbers of a route and never adds a request to them; a request for which it returns nothing counts without one. **It must name a kind of caller or of call, never a person: no user id, no account, no free text.** It is 1 to 64 letters, digits and `-_.:/`. A label that is anything else, or that looks like an id or a secret, counts as `(other)`, and so do those past 50 different labels in one stats window. `onError` is told once, without the text; the server applies the same rule. Each label is one more small summary per route and status code: a dozen is fine, a label per customer is not. Other frameworks pass `label` to `recordRequest`. The other SDKs send no route stats, so they take no label: an app that sends its route stats with OpenTelemetry adds the attribute `openlens.label` to them (see [Already on OpenTelemetry](#already-on-opentelemetry)).
 - **Exemplars:** each route stats point also carries up to two real requests, OpenTelemetry's *exemplars*: the **slowest** request of its route, status code and window, and for a 5xx code the **first** one. An exemplar holds the duration, the time, the `trace_id` (when the app's OpenTelemetry sent `traceparent`), and the session (`x-openlens-session`), and nothing else. **Never kept:** the user (the session leads to them, and is erased with them), the request body, its headers, cookies, URL or query string. The routes API and MCP `routes` return each route's `slowest` and `first_5xx` of the period with their session, so the replay opens at that time; a release whose route got slower names its slowest request in the release report. Other frameworks pass `traceId` and `sessionId` to `recordRequest`.
 - **Errors:** `ol.captureException(err, { distinctId, route })` anywhere else. A server error is grouped with the other errors and compared per release; an alert rule on `new_error` warns about a new one.
 - **Session link:** the browser SDK adds one header, `x-openlens-session`, to requests to its own origin, so a server error carries the session and its replay. An API on another origin needs `traceOrigins: ["https://api.example.com"]` in the browser config, and its CORS must allow that header. No user id travels in a header: pass `user` to `express()`.
@@ -403,6 +404,16 @@ OTEL_SEMCONV_STABILITY_OPT_IN=http   # HTTP instrumentations that still emit the
 ```
 
 - **Exemplars:** of a point's exemplars, OpenLens keeps the slowest and, for a 5xx point, the first, with their trace id. Of their filtered attributes it keeps only `session.id`; every other attribute is dropped, `user.id` and `enduser.id` included (an exemplar keeps the session, never the user). Put the OpenLens session id (the browser's `x-openlens-session` header) in `session.id` to link a request to its replay.
+- **Labels** (D-355): the attribute `openlens.label` on a data point is the label of its requests, with the same rule as in the Node SDK (see **Labels** above): it names a kind of caller or of call, never a person, and anything else counts as `(other)`. It must be an attribute of the metric, not of the span. How to add one depends on the instrumentation, and some have no way to. In Go, `otelhttp` has one, for a handler that it wraps:
+
+  ```go
+  // "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+  // "go.opentelemetry.io/otel/attribute"
+  labeler, _ := otelhttp.LabelerFromContext(r.Context())
+  labeler.Add(attribute.String("openlens.label", "mcp:"+tool))
+  ```
+
+  Each different label is one more data point per route and status code in every export, and one more time series wherever else you send this metric: a dozen is fine, a label per customer is not.
 - **Both temporalities:** cumulative (every SDK's default) and delta. For cumulative points OpenLens stores the difference with the last point it saw; an app restart (a new start time) starts over, and a retried export adds nothing.
 - **Any bucket bounds:** OpenTelemetry's defaults are read as they are; other bounds are folded into them by upper bound, so p95 is never under-reported. Units `s` and `ms` both work.
 - **Outgoing calls:** `http.client.request.duration` is read too, as outgoing dependencies per host (#608); its data points need a host in `server.address`.

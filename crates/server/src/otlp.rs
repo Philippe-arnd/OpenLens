@@ -6,8 +6,8 @@
 //!   (`application/json`); the answer uses the request's. Gzip as on
 //!   `/capture`. gRPC is out of scope.
 //! - **Read:** the `http.server.request.duration` explicit-bucket
-//!   histogram with `http.request.method`, `http.route` and
-//!   `http.response.status_code`, and (#608, D-090)
+//!   histogram with `http.request.method`, `http.route`,
+//!   `http.response.status_code` and `openlens.label` (D-355), and (#608, D-090)
 //!   `http.client.request.duration` with `http.request.method`,
 //!   `server.address`, `http.response.status_code` and `error.type`;
 //!   resource `service.version` is the release and
@@ -52,7 +52,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use chrono::{DateTime, Utc};
 use openlens_engine::routes::{BOUNDS_MS, BUCKETS};
-use openlens_event::{CaptureBatch, RawEvent, limits, names, normalize_batch};
+use openlens_event::{CaptureBatch, RawEvent, limits, names, normalize_batch, route_label};
 use prost::Message;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -213,8 +213,8 @@ struct Sample {
 /// What a data point is about.
 #[derive(Clone)]
 enum Target {
-    /// `http.server.request.duration`: the route template.
-    Route(String),
+    /// `http.server.request.duration`: the route template and the app's label.
+    Route(String, Option<String>),
     /// `http.client.request.duration` (#608): the host called and, for a
     /// call without a response, its `error.type`.
     Host { host: String, error: Option<String> },
@@ -509,7 +509,10 @@ fn read(enc: Enc, raw: &[u8], project: &str) -> Result<Parsed, Bad> {
                         out.reject(1, "a data point has no http.route");
                         continue;
                     };
-                    Target::Route(route.chars().take(MAX_ROUTE).collect())
+                    // One too long stays too long: capture makes it `(other)`.
+                    let label = attr(&p.attributes, route_label::OTLP_LABEL)
+                        .map(|l| l.chars().take(route_label::MAX_LABEL + 1).collect());
+                    Target::Route(route.chars().take(MAX_ROUTE).collect(), label)
                 };
                 out.accepted += 1;
                 let status = attr(&p.attributes, "http.response.status_code")
@@ -790,9 +793,10 @@ fn raw_event(w: &Sample) -> RawEvent {
         p.insert("$release".into(), json!(r));
     }
     let event = match &w.target {
-        Target::Route(route) => {
+        Target::Route(route, label) => {
             p.insert("$metric".into(), json!(METRIC));
             p.insert("http.route".into(), json!(route));
+            p.insert(route_label::LABEL.into(), json!(label));
             names::REQUEST_STATS
         }
         Target::Host { host, error } => {

@@ -3,7 +3,8 @@
 //! kind of caller or of call, never a person: a label that may be an
 //! address, an id, a sentence or a secret is stored as [`OTHER`], so its
 //! requests still count. The Node SDK has the same rule
-//! (`sdk/node/src/labels.js`); this one also holds for any other sender.
+//! (`sdk/node/src/labels.js`); this one also holds for any other sender,
+//! such as an app's own OpenTelemetry.
 
 use std::borrow::Cow;
 
@@ -11,6 +12,9 @@ use serde_json::{Map, Value};
 
 /// The label of a data point of the route stats; absent without one.
 pub const LABEL: &str = "$request_label";
+/// The same on a data point of OpenTelemetry's
+/// `http.server.request.duration` (D-355): an attribute the app adds.
+pub const OTLP_LABEL: &str = "openlens.label";
 /// What counts together: a label not kept as it was sent, and those past
 /// the most that are kept.
 pub const OTHER: &str = "(other)";
