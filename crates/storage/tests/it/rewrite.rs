@@ -160,6 +160,24 @@ fn a_rewrite_that_fails_leaves_the_day_as_it_was() {
     assert!(contents(root) == before);
 }
 
+/// What a crash cut short holds people's rows, and an erasure looks into
+/// whole files only: the next start deletes it.
+#[test]
+fn a_start_deletes_what_a_crash_left_half_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_day(root, |i| i == 0);
+    let events = day(root).join(".cut-short.tmp");
+    fs::copy(only_file(root), &events).unwrap();
+    let tables = openlens_storage::rollup::rollups_dir(root, "p").unwrap();
+    let table = tables.join("date=2026-11-20/.person_day.tmp");
+    fs::create_dir_all(table.parent().unwrap()).unwrap();
+    fs::write(&table, b"cut short").unwrap();
+    Writer::open(root, FlushPolicy::default()).unwrap();
+    assert!(!events.exists() && !table.exists());
+    assert_eq!(count_rows(root, "p").unwrap(), EVENTS);
+}
+
 /// A crash during a rewrite loses no event and repeats none. Before the new
 /// file has its name, the old one is still the day. After, both are there:
 /// compaction keeps one of each event, and the erasure is run again, as the
