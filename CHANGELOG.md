@@ -16,6 +16,20 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The anonymous visitors of the board, in an app that measures people anonymously** (#1277), are rounded once. The number was one rounded average less another, so it could be one visitor away.
 - ***Uses (7 d)* on the *Features* page** (#1277) counts the last 7 times 24 hours, as the board does. It took the whole of the first day too, so up to 8 days. The users beside it and the hits of each success event follow the same days.
 
+### Fixed
+- **The number of stored events no longer drops for a moment while files are merged** (#1277): the board counts again when a file it was about to read has just been merged with others.
+- **Events that came late still reach the daily numbers after a backup is put back** (#1277, D-345): each daily table now says when it was computed, where OpenLens looked at the dates of the files, which a restore renews. Tables made by an older version are read as before until they are made again.
+- **Erasing a person no longer loses the counts of a day that has just passed 400 days** (#1277, D-346), nor those of a day whose events are on S3 but for one that came late. The day keeps its daily numbers, without the rows of that person.
+- **A backup that does not fit on its volume is refused before it starts** (#1277), with the space it needs and the space that is left. It used to fill the volume first, and the server then refused events. This holds for `openlens backup`, the scheduled backups and the copy made before an upgrade.
+- **Deleting a project no longer deletes the files of another server in a bucket that is set later** (#1277, D-347). What is left to delete on S3 now names the destination that has the files. When that destination is not set any more, nothing is deleted and the log says where the files are.
+- **No day of events leaves the disk for a bucket that archives it** (#1277, D-348). With the cold tier on, a lifecycle rule that moves the events to Glacier or Deep Archive in under 400 days now stops the tier, and the Storage page says why: an archived day could be neither erased, exported nor brought back. A rule for another folder, such as `backups/`, does not.
+- **The export of a person no longer fails when S3 does not answer and every day is on the disk** (#1277): with the cold tier off, no day marked as moved and no gap in the days, it goes on from the disk, and its `note` says that S3 was not read. In any other case it is still refused.
+
+### Changed
+- **After a person is erased, the pages of a large app are fast again sooner** (#1277, D-349): the daily tables that the pages read are made again first, for all the days of that person, and those that only SQL queries read come after them.
+
+<!-- 0.21 end -->
+
 ### Added
 - **An app can measure people anonymously, and in detail only those who choose it** (#1233, D-295, D-296): `mode: "anonymous"` in `init`, `data-mode="anonymous"` on the script tag, or `openlens.setMode("anonymous")` at any time, without a reload, and back with `"detailed"`.
   - In the anonymous mode the browser keeps nothing, no session is recorded, and `identify` sends no id and no trait: only that somebody is signed in. What an older version kept in the browser is removed.

@@ -526,6 +526,15 @@ async fn late_events_have_their_day_rolled_up_again_once_a_day_at_most() {
     }
     let hours = |n| now + chrono::Duration::hours(n);
     assert!(to_do(&state, &project, hours(23)).await.is_empty());
+    // A backup that is put back dates the tables after these events: they say
+    // when they were made (D-345).
+    let of_day = rollup::rollups_dir(dir.path(), &project).unwrap();
+    for table in std::fs::read_dir(of_day.join(format!("date={}", days[0]))).unwrap() {
+        let table = std::fs::File::options()
+            .write(true)
+            .open(table.unwrap().path());
+        table.unwrap().set_modified(hours(2).into()).unwrap();
+    }
     let restarted = crate::AppState {
         boards: Default::default(),
         caches: Default::default(),

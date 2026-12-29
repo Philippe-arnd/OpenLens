@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::*;
 
+mod archive;
 mod on_request;
 pub(crate) mod store;
 use store::{During, Store, cfg, fake_store, fake_store_with};

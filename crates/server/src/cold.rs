@@ -88,11 +88,13 @@ pub(crate) fn offload_checked(
             "cold tier on: event days older than {COLD_AFTER_DAYS} days live only on S3 (D-031, D-032)"
         );
     });
-    let reason = match s3::min_expiration_days(cfg) {
-        Ok(Some(d)) if d < MIN_BUCKET_EXPIRY_DAYS => Some(format!(
+    let too_soon = |days: Option<u32>| days.filter(|d| *d < MIN_BUCKET_EXPIRY_DAYS);
+    let reason = match s3::lifecycle_days(cfg) {
+        Ok(rules) => too_soon(rules.expires).map(|d| format!(
             "the bucket expires objects after {d} days, under the {MIN_BUCKET_EXPIRY_DAYS}-day retention: no day leaves the disk"
-        )),
-        Ok(_) => None,
+        )).or_else(|| too_soon(rules.archives).map(|d| format!(
+            "the bucket archives objects after {d} days (Glacier), under the {MIN_BUCKET_EXPIRY_DAYS}-day retention, and an archived day cannot be read back: no day leaves the disk"
+        ))),
         Err(e) => Some(format!(
             "the bucket's lifecycle rules cannot be read ({e}): no day leaves the disk"
         )),

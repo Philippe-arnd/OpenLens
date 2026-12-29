@@ -59,13 +59,21 @@ fn stamped(files: &[PathBuf]) -> String {
 /// bucket, endpoint or prefix gets every day again. Before 0.19.1 the mark
 /// held the files only.
 pub(crate) fn mark(cfg: &Config, listing: &str) -> String {
+    format!("{}\n{listing}", destination(cfg))
+}
+
+/// The line that names the destination `cfg` in a [`MARK`].
+pub(crate) fn destination(cfg: &Config) -> String {
     format!(
-        "to {}/{}/{}\n{listing}",
+        "{TO}{}/{}/{}",
         cfg.endpoint.as_deref().unwrap_or("aws"),
         cfg.bucket,
         cfg.prefix
     )
 }
+
+/// What starts a [`destination`].
+pub(crate) const TO: &str = "to ";
 
 /// The Parquet names in a [`MARK`], a [`SENT`] or a cold marker.
 pub(crate) fn names_in(text: &str) -> BTreeSet<String> {

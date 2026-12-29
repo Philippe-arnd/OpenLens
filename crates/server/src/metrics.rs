@@ -175,7 +175,7 @@ pub(crate) async fn metrics(State(state): State<AppState>, headers: HeaderMap) -
         (
             "cold_tier_blocked",
             "gauge",
-            "1 when the cold tier is on but moves nothing (bucket lifecycle too short or unreadable).",
+            "1 when the cold tier is on but moves nothing (bucket lifecycle too short, archiving or unreadable).",
             u64::from(crate::cold::blocked(&state.meta).is_some()),
         ),
         (

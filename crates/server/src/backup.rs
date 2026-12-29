@@ -103,8 +103,36 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     Ok(out)
 }
 
+/// Refuse a copy of the data dir `src` that the volume of `dest` has no room
+/// for, before it is made: stopped halfway, it has filled the volume, which is
+/// often the one that takes the events. No other limit is set here, and a
+/// volume that does not say its free space (`None`) is tried.
+fn fits(src: &Path, dest: &Path, space: Option<(u64, u64)>) -> Result<(), String> {
+    use openlens_engine::capacity::bytes_text;
+    let Some((free, _)) = space else {
+        return Ok(());
+    };
+    let size = |rel: &Path| fs::metadata(src.join(rel)).map_or(0, |m| m.len());
+    let trees: u64 = files(src)?.iter().map(|rel| size(rel)).sum();
+    let need = trees + size(Path::new("meta.db"));
+    if need <= free {
+        return Ok(());
+    }
+    Err(format!(
+        "not enough disk space for the copy: it takes {}, and the volume of {} has {} left. Free some space, or keep fewer copies there",
+        bytes_text(need),
+        dest.display(),
+        bytes_text(free),
+    ))
+}
+
 /// Copy the data dir `src` into `dest`. Returns the number of files copied.
 pub fn run(src: &Path, dest: &Path) -> Result<usize, String> {
+    run_with(src, dest, crate::disk_space)
+}
+
+/// [`run`], with what tells the free space of a volume.
+fn run_with(src: &Path, dest: &Path, space: crate::DiskSpace) -> Result<usize, String> {
     let src = fs::canonicalize(src).map_err(|e| format!("data dir {}: {e}", src.display()))?;
     if dest.exists()
         && fs::read_dir(dest)
@@ -119,6 +147,7 @@ pub fn run(src: &Path, dest: &Path) -> Result<usize, String> {
     if TREES.iter().any(|t| dest.starts_with(src.join(t))) || dest == src {
         return Err("the backup cannot go inside the data trees".into());
     }
+    fits(&src, &dest, space(&dest))?;
     let mut copied = BTreeMap::new();
     for attempt in 1..=10 {
         if catch_up(&src, &dest, &mut copied)? {
@@ -617,5 +646,24 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(a.join(COLD_MANIFEST)).unwrap()).unwrap();
         assert_eq!(m["days"], serde_json::json!([]));
         assert!(b.exists());
+    }
+
+    /// A copy that cannot fit is refused before its first byte, and one that
+    /// just fits is made. The volume may not say what it has left.
+    #[test]
+    fn a_copy_without_room_is_refused_before_it_starts() {
+        let d = tempfile::tempdir().unwrap();
+        let data = d.path().join("data");
+        fs::create_dir_all(data.join("wal")).unwrap();
+        fs::write(data.join("wal/00001.jsonl"), [b'x'; 3000]).unwrap();
+        fs::write(data.join("meta.db"), [b'x'; 1000]).unwrap();
+        let (short, exact) = (d.path().join("short"), d.path().join("exact"));
+        let why = run_with(&data, &short, |_| Some((3999, 1_000_000))).unwrap_err();
+        assert!(why.contains("not enough disk space"), "{why}");
+        assert_eq!(fs::read_dir(&short).unwrap().count(), 0);
+
+        fs::remove_file(data.join("meta.db")).unwrap();
+        run_with(&data, &exact, |_| Some((3000, 1_000_000))).unwrap();
+        run_with(&data, &short, |_| None).unwrap();
     }
 }

@@ -309,3 +309,8 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-341](D-341.md) | 2026-12-29 | With anonymous users, the visitor stage of the lifecycle is the average of the days, as the note beside it says; amends D-322 | accepted |
 | [D-342](D-342.md) | 2026-12-29 | A release recorded again after a rollback is where the range of the next one starts; its stored time and range do not move; amends D-066 | accepted |
 | [D-343](D-343.md) | 2026-12-29 | When a day has too many releases to read, half of its 100 places go to the environments in turn, and the page says it; amends D-315 | accepted |
+| [D-345](D-345.md) | 2026-12-29 | A daily table carries the moment its computation started, and the name of a file of events says when it was written: late events are still seen after a backup is put back; amends D-272 | accepted |
+| [D-346](D-346.md) | 2026-12-29 | An erasure deletes the daily tables of a day only when they can be made again; a day past the 400 days or on S3 keeps its counts, without the rows of that person; amends D-261 | accepted |
+| [D-347](D-347.md) | 2026-12-29 | A deleted project names the S3 destinations that have its files: they are deleted there only, never in a bucket set later, and the log says where files are left; amends D-270 | accepted |
+| [D-348](D-348.md) | 2026-12-29 | No day leaves the disk for a bucket whose lifecycle rules move the events to Glacier or Deep Archive in under 400 days; rules for other folders do not count; amends D-032 | accepted |
+| [D-349](D-349.md) | 2026-12-29 | The five daily tables that no page reads stay, for SQL and for what nothing could count again, and a pass makes them after the four that pages read; amends D-261 | accepted |
