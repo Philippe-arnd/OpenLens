@@ -49,6 +49,10 @@ const ServerID = "$server"
 // SessionHeader is the header the browser SDK adds to its own requests: the session id.
 const SessionHeader = "X-Openlens-Session"
 
+// anonymous is what that header says when the browser SDK measures the person
+// anonymously (D-331).
+const anonymous = "$anonymous"
+
 // maxSameError is the most errors with one message sent per minute.
 const maxSameError = 5
 
@@ -859,22 +863,26 @@ type ErrorContext struct {
 	DistinctID string // default ServerID
 	SessionID  string // the browser's x-openlens-session header, see RequestContext
 	TraceID    string // the incoming traceparent's trace id, see RequestContext
+	Anonymous  bool   // measured anonymously, see RequestContext: DistinctID is not sent
 	Route      string // the route template (/api/entries/{id}), never the raw URL
 	Method     string
 	Properties map[string]any
 }
 
 // RequestContext reads the trace id of the incoming W3C traceparent (read,
-// never written) and the session the browser SDK sent in x-openlens-session.
+// never written) and the session the browser SDK sent in x-openlens-session,
+// or that it measures the person anonymously.
 func RequestContext(h http.Header) ErrorContext {
 	var ctx ErrorContext
 	if m := traceparent.FindStringSubmatch(strings.TrimSpace(h.Get("traceparent"))); m != nil &&
 		m[1] != "ff" && strings.Trim(m[2], "0") != "" && strings.Trim(m[3], "0") != "" {
 		ctx.TraceID = m[2]
 	}
-	if sid := strings.TrimSpace(h.Get(SessionHeader)); sessionID.MatchString(sid) {
+	sid := strings.TrimSpace(h.Get(SessionHeader))
+	if sessionID.MatchString(sid) {
 		ctx.SessionID = sid
 	}
+	ctx.Anonymous = sid == anonymous
 	return ctx
 }
 
@@ -945,7 +953,7 @@ func (c *Client) captureError(typ, msg string, skip int, ctx ErrorContext) {
 		session = ctx.SessionID
 	}
 	distinct := ctx.DistinctID
-	if distinct == "" {
+	if distinct == "" || ctx.Anonymous {
 		distinct = ServerID
 	}
 	c.push(distinct, "$error", props, session)

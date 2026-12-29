@@ -230,6 +230,21 @@ class ClientTest < Minitest::Test
     srv&.stop
   end
 
+  def test_error_of_an_anonymous_person_names_nobody
+    srv = FakeServer.new
+    ol = OpenLens::Client.new(host: "http://127.0.0.1:#{srv.port}", key: "pk_t", release: "v7", flush_interval: 60)
+    ["$anonymous", "s1"].each do |session|
+      ctx = OpenLens.request_context("HTTP_X_OPENLENS_SESSION" => session)
+      ol.capture_exception(ArgumentError.new(session), distinct_id: "u7", route: "/entries/:id", **ctx)
+    end
+    ol.shutdown
+    errs = srv.posts.flat_map { |_, b| b["batch"] }.select { |e| e["event"] == "$error" }
+    assert_equal [["$server", nil], ["u7", "s1"]], errs.map { |e| [e["distinct_id"], e["session_id"]] }
+    assert_equal ["/entries/:id", "v7"], errs[0]["properties"].values_at("http.route", "$release")
+  ensure
+    srv&.stop
+  end
+
   def test_rejects_hostile_context
     assert_empty OpenLens.request_context("traceparent" => "00-#{"0" * 32}-#{"b" * 16}-01", "x-openlens-session" => "a b")
     assert_empty OpenLens.request_context("traceparent" => "ff-#{"a" * 32}-#{"b" * 16}-01")

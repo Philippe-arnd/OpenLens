@@ -206,7 +206,7 @@ try {
 }
 ```
 
-In a web framework, call it from the framework's own error-reporting hook (one place for every request) rather than around each call. `request_context` reads `traceparent` and `x-openlens-session` from plain headers, a Rack env or `$_SERVER`.
+In a web framework, call it from the framework's own error-reporting hook (one place for every request) rather than around each call. `request_context` reads `traceparent` and `x-openlens-session` from plain headers, a Rack env or `$_SERVER`. Pass all it returns: for somebody [measured anonymously](#people-measured-anonymously) it holds `anonymous`, and the user id is then not sent.
 
 - **What is sent:** the type and message (`exception.type`, `$message`, 500 characters), the stack trace (4000 characters), the first frame of your own code as `$source` (outside installed packages, the standard library and `vendor/`; the error's group is its message @ this file), the route template and method when given, `trace_id` when the app's OpenTelemetry sent `traceparent`, and the session. The user only when you pass `distinct_id`, otherwise `$server`: [People measured anonymously](#people-measured-anonymously) says when not to pass it.
 - **Never in the way:** the call never raises or panics. The same exception object is reported once, also when it is thrown again and ends the process (Go errors are values: each call counts), and one message at most 5 times a minute.
@@ -250,7 +250,7 @@ $ol->subscription(['account' => 'acme', 'plan' => 'pro', 'amount' => 49.9, 'curr
 
 ## People measured anonymously
 
-An app can measure everybody anonymously, and in detail only the people who choose it: that is the [`mode` of the browser SDK](../js/README.md#anonymous-or-detailed) (D-295). **The server SDKs do not know who chose what.** They send the user's id each time you give it to them, whatever the mode in the browser. So your app must hold it back: for a person who did not choose the detailed mode, `user` returns nothing, and `distinct_id` is not given.
+An app can measure everybody anonymously, and in detail only the people who choose it: that is the [`mode` of the browser SDK](../js/README.md#anonymous-or-detailed) (D-295). **The server SDKs do not know who chose what.** They send the user's id each time you give it to them, whatever the mode in the browser, but for one case below. So your app must hold it back: for a person who did not choose the detailed mode, `user` returns nothing, and `distinct_id` is not given.
 
 ```js
 // `detailedMeasurement` is the choice that your app keeps with the account.
@@ -270,6 +270,7 @@ if measured:
 
 Same rule in Go (leave `DistinctID` empty), Ruby (`distinct_id: nil`) and PHP (`'distinctId' => null`).
 
+- **The one case is an error of a request that the browser SDK marked** (D-331): in the anonymous mode it sends `x-openlens-session: $anonymous` instead of a session, and the error then names nobody, whatever `user` or `distinct_id` says. This is a safety net, not the rule: a page load and a form carry no header, and there is none on a page where the browser SDK never started to measure (Do Not Track, Global Privacy Control, `consent: "denied"`, `autocapture: false`).
 - **An error without a user still counts,** with its route, its release and its trace, under `$server`.
 - **`capture`, `feature`, `aiOutcome` and `identify` always name someone.** Do not call them for a person who is measured anonymously: the browser SDK measures what they do. Never give another id in place of theirs, such as a hash of it: it would follow them from one day to the next just as well.
 - **Route stats, runtime health and outgoing calls name nobody,** in both modes.
@@ -592,6 +593,6 @@ class OpenLensErrors {
 }
 ```
 
-- **Fields:** the same as the other server SDKs (see [Server errors in Python, Go, Ruby and PHP](#server-errors-in-python-go-ruby-and-php)): `$kind: "server"`, `$message`, `$stack`, `$source` (the first frame of your own code, as `File.java:line:0`; the error's group is its message @ this file), `exception.type`, `http.route`, `http.request.method`, `trace_id`, and the event's `session_id`. Send the user's id instead of `$server` when you have it.
+- **Fields:** the same as the other server SDKs (see [Server errors in Python, Go, Ruby and PHP](#server-errors-in-python-go-ruby-and-php)): `$kind: "server"`, `$message`, `$stack`, `$source` (the first frame of your own code, as `File.java:line:0`; the error's group is its message @ this file), `exception.type`, `http.route`, `http.request.method`, `trace_id`, and the event's `session_id`. Send the user's id instead of `$server` when you have it, never for somebody measured anonymously (their requests say `x-openlens-session: $anonymous`).
 - **What it does not do:** the SDKs send one message at most 5 times a minute; this snippet sends every error, and each counts against the capture rate limits. Exceptions outside a request (a scheduled task, a thread) are not seen: report them from your scheduler's error handler or `Thread.setDefaultUncaughtExceptionHandler` with the same payload.
 - **Other frameworks:** build the same payload in the framework's own error hook (a JAX-RS `ExceptionMapper` in Quarkus, an `ExceptionHandler` in Micronaut), with the route template it gives.

@@ -43,6 +43,25 @@ for app in notes-ssr tasks-spa; do
     '{app: $app, wire_seconds: $wire, verify_seconds: $verify, features: ($report.features | length), comparisons: $comparisons}')")
   port=$((port + 1))
 done
+# The first app again, measuring people anonymously (#1236, D-332): verify is
+# green too, with nobody identified and nobody named.
+dir=examples/notes-ssr
+created=$($CLI init --name notes-anonymous)
+project=$(jq -r .id <<<"$created")
+$CLI features push --project "$project" --file "$dir/openlens.features.yaml" > /dev/null
+OPENLENS_HOST=$OPENLENS_SERVER OPENLENS_KEY=$(jq -r .key <<<"$created") PORT=$port \
+  node "$dir/server.mjs" anonymous > "$RUNNER_TEMP/notes-anonymous.log" 2>&1 &
+app_pid=$!
+for i in $(seq 1 20); do curl -fs "localhost:$port/" > /dev/null && break; sleep 0.5; done
+node scripts/e2e/reference.mjs notes-ssr "http://localhost:$port"
+kill "$app_pid"
+sleep 12
+named=$($CLI sql --project "$project" "SELECT count(*) AS n FROM events WHERE distinct_id IN ('u1', 'u2') OR role IS NOT NULL OR account IS NOT NULL")
+report=$($CLI verify --project "$project" || true)
+echo "$report" | jq -c '{app: "notes-anonymous", ok, checks: [.checks[] | {check, ok}]}'
+jq -e --argjson named "$named" '.ok == true and ([.features[] | .events_last_day > 0] | all)
+  and any(.checks[]; .check == "signed-in people are counted") and $named.rows[0].n == 0' <<<"$report" > /dev/null \
+  || { echo "::error::notes-ssr, anonymous: verify is not green, or a person is named"; echo "$named"; echo "$report"; exit 1; }
 # The journeys exported from the app, walked as its own tests (#1093).
 node --test examples/notes-ssr/e2e/journeys.test.mjs
 echo "reference apps: green"

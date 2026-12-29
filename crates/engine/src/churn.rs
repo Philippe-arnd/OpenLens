@@ -198,7 +198,7 @@ const SURVIVAL_AT: [i64; 12] = [0, 1, 2, 3, 7, 14, 21, 30, 45, 60, 75, 90];
 /// The days of the window that are read whole. Only a first visit on one of
 /// them is followed from the start: someone who was there before is no new
 /// user, and how long they stay is not known (D-275).
-const WHOLE_DAYS: i64 = 89;
+pub(crate) const WHOLE_DAYS: i64 = 89;
 
 /// Days of life in which adoption is measured.
 const EARLY_DAYS: i64 = 14;
