@@ -635,6 +635,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Without a list of addresses, the alerts of a project go by email to the admins who have that project.**
 - **Feedback themes send nothing more to the model once they are turned off**, also when a pass is running.
 - **An erasure and the daily cleaning go on past a file that they cannot read**, and say so at the end.
+- **The link to a long board that is already being computed goes to its project.** Asked for again in another project, the page and the API gave an address in that one, where there is nothing.
+- **Ask reads the numbers of the last 30 days again when they could not be read**, and says so meanwhile. It started every question of the day without them.
 
 ### Security
 - **Every server SDK reads the subscription token as it reads the erase token**: without the spaces or the line break around it, and a token that no HTTP header can carry is refused before anything is sent. The message says which option is wrong, never its value. In the Node and Go SDKs, the client object no longer holds the token where printing it shows it: `client.token` is gone from Node.
