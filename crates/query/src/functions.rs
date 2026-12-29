@@ -24,21 +24,31 @@ use datafusion::prelude::SessionContext;
 pub type TextFn = Arc<dyn Fn(&[Option<&str>], &mut String) -> bool + Send + Sync>;
 
 /// Functions kept at once. Each map version in use defines two; beyond
-/// this, the oldest go (a plan that already holds one keeps it).
+/// this, those asked for the longest ago go (a plan that already holds one
+/// keeps it).
 const KEEP: usize = 64;
 
-/// Functions by name, the oldest first.
+/// Functions by name, the last one asked for at the end.
 type Defined = Mutex<VecDeque<(String, ScalarUDF)>>;
 
 static DEFINED: Defined = Mutex::new(VecDeque::new());
 /// Those of [`define_set`], apart: many lists never push a map's rules out.
 static SETS: Defined = Mutex::new(VecDeque::new());
 
-/// Whether `name` is defined.
+/// Whether `name` is defined. Whoever asks is about to use it, so it goes
+/// after all the others: the maps read meanwhile do not push it out.
 pub fn is_defined(name: &str) -> bool {
-    DEFINED
-        .lock()
-        .is_ok_and(|d| d.iter().any(|(n, _)| n == name))
+    DEFINED.lock().is_ok_and(|mut d| used(&mut d, name))
+}
+
+/// Put `name` last; false when it is not there.
+fn used(defined: &mut VecDeque<(String, ScalarUDF)>, name: &str) -> bool {
+    let found = defined.iter().position(|(n, _)| n == name);
+    let Some(it) = found.and_then(|i| defined.remove(i)) else {
+        return false;
+    };
+    defined.push_back(it);
+    true
 }
 
 /// Keep `make()` under `name` in `defined`, unless the name is there.
@@ -46,7 +56,7 @@ fn add(defined: &Defined, name: &str, make: impl FnOnce() -> ScalarUDF) {
     let Ok(mut d) = defined.lock() else {
         return;
     };
-    if d.iter().any(|(n, _)| n == name) {
+    if used(&mut d, name) {
         return;
     }
     if d.len() >= KEEP {
@@ -134,4 +144,25 @@ pub(crate) fn udf(name: &str, arity: usize, f: TextFn) -> ScalarUDF {
             Ok(ColumnarValue::Array(Arc::new(out.finish()) as ArrayRef))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A board asks for its functions, then runs for minutes. However many
+    /// maps are read meanwhile, they push out those nobody asked for.
+    #[test]
+    fn a_function_in_use_outlives_those_nobody_asks_for() {
+        let defined = Defined::default();
+        let define = |name: &str| add(&defined, name, || udf(name, 1, Arc::new(|_, _| false)));
+        define("in_use");
+        define("left");
+        for i in 0..KEEP {
+            assert!(used(&mut defined.lock().unwrap(), "in_use"), "after {i}");
+            define(&format!("other_{i}"));
+        }
+        assert!(!used(&mut defined.lock().unwrap(), "left"));
+        assert_eq!(defined.lock().unwrap().len(), KEEP);
+    }
 }
