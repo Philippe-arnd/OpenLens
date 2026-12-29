@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::commands::goto::{self, LookupInput, MAX_QUERY};
 use openlens_engine::commands::{Caller, Command, Error};
-use openlens_ui::GotoPlace;
+use openlens_ui::{GotoPlace, url_enc};
 use serde::Deserialize;
 
 use super::{html, project};
@@ -18,20 +18,6 @@ use crate::AppState;
 pub(super) struct GoQuery {
     #[serde(default)]
     q: Option<String>,
-}
-
-/// One path segment, percent-encoded: everything but the unreserved
-/// characters, so a feature key or a person id can neither leave its
-/// segment nor make the `Location` header invalid.
-fn segment(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
 }
 
 pub(super) async fn go(
@@ -83,7 +69,7 @@ pub(super) async fn go(
     };
     let feature = |f: &goto::FeatureRef| GotoPlace {
         label: f.name.clone(),
-        href: format!("/p/{}/features/{}", p.id, segment(&f.key)),
+        href: format!("/p/{}/features/{}", p.id, url_enc(&f.key)),
         kind: "Feature",
     };
     let (mut exact, mut close) = openlens_ui::goto_sections(&p.id, q);
@@ -91,7 +77,7 @@ pub(super) async fn go(
     if let Some(who) = &found.person {
         exact.push(GotoPlace {
             label: who.clone(),
-            href: format!("/p/{}/people/{}", p.id, segment(who)),
+            href: format!("/p/{}/people/{}", p.id, url_enc(who)),
             kind: "Person",
         });
     }
@@ -120,7 +106,7 @@ pub(super) async fn go(
 mod tests {
     #[test]
     fn a_segment_cannot_leave_its_place() {
-        let s = super::segment("a/b?c#d\r\n é");
+        let s = super::url_enc("a/b?c#d\r\n é");
         assert!(!s.contains(['/', '?', '#', '\r', '\n', ' ']));
         assert!(s.is_ascii());
     }
