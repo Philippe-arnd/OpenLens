@@ -430,6 +430,10 @@ pub async fn run<H: Host>(
             Measure::ErrorBudget => budget(meta, &p.id, r, now),
             Measure::JobGap | Measure::JobTime => super::jobs::check(meta, &p.id, r, now),
             _ => match figures.get(*key) {
+                Some((got, _)) if got.unread => Check {
+                    text: "too many routes or hosts to read at once: name one".into(),
+                    ..not_read()
+                },
                 Some((got, base)) => judge(r, got, base.as_ref()),
                 None => not_read(),
             },

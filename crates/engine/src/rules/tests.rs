@@ -266,6 +266,7 @@ fn a_sample_under_the_minimum_gives_no_verdict() {
         value: Some(value),
         sample,
         note: None,
+        unread: false,
     };
     let c = judge(&r, &got(40.0, 10), None);
     assert_eq!(c.outcome, Outcome::SmallSample);
@@ -312,6 +313,7 @@ fn a_change_is_measured_against_the_period_named() {
         value: Some(v as f64),
         sample: v,
         note: None,
+        unread: false,
     };
     assert_eq!(judge(&r, &n(40), Some(&n(200))).outcome, Outcome::Firing);
     assert_eq!(judge(&r, &n(100), Some(&n(200))).outcome, Outcome::Ok);

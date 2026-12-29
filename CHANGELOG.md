@@ -63,6 +63,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The cost of the features says when the releases cannot be read** (#1277). It said that no release was recorded, or counted fewer changed files than there were.
 - **A proposed rule on a feature's target says when the last 7 days could not be read** (#1277), and no longer that nothing was measured.
 - **How often a rule on a job would have fired** (#1277) is counted as the alerts are: several slow runs in a row are one, and the rule's hours, its wait and its minimum of runs count.
+- **An alert rule on any route or any host no longer misses the worst one of an app that has thousands** (#1277). What one read could not hold was left out, those with the fewest requests first. Each rule now reads its own window, and one that is still too wide says that it was not read.
 <!-- 0.21 end -->
 
 ### Added

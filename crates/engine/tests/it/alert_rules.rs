@@ -597,3 +597,61 @@ async fn a_null_state_never_turns_a_rule_into_a_draft() {
     assert_eq!((kept.state, kept.window_minutes), (State::Active, 60));
     assert!(set(&h, &p, "new", every_field).await.is_err());
 }
+
+/// The requests of `n` routes `/<name>-<i>`, `mins` minutes before `now`.
+fn routes_at(
+    name: &str,
+    n: usize,
+    (status, count): (i64, i64),
+    now: DateTime<Utc>,
+    mins: i64,
+) -> Vec<Event> {
+    (0..n)
+        .map(|i| {
+            let mut buckets = vec![0; openlens_engine::routes::BUCKETS];
+            buckets[3] = count;
+            let props = json!({"http.request.method": "GET", "http.route": format!("/{name}-{i}"),
+                "http.response.status_code": status, "count": count, "sum": 1.0, "min": 0.03,
+                "max": 0.05, "bucket_counts": buckets});
+            let t = now - Duration::minutes(mins);
+            let mut e = ev(i, "$request_stats", "$server", t, &props.to_string());
+            e.uuid = format!("{name}-{i}-{mins}");
+            e.session_id = None;
+            e
+        })
+        .collect()
+}
+
+/// A rule on any route sees the worst one, even when it has the fewest
+/// requests and all the windows together are too much for one read. When
+/// its own window is too much, it is not read.
+#[tokio::test]
+async fn a_cut_read_of_the_routes_never_misses_the_worst_one_in_silence() {
+    let (mut h, p) = TestHost::new();
+    h.limit_rows(8);
+    let now = Utc::now();
+    let mut evs = Vec::new();
+    for mins in [20, 50] {
+        evs.extend(routes_at("good", 5, (200, 100), now, mins));
+        evs.extend(routes_at("bad", 1, (500, 1), now, mins));
+    }
+    store(&h, &evs);
+    for (key, window) in [("hour", 60), ("half", 30)] {
+        let rule = json!({"measure": "route_5xx", "value": 50, "window_minutes": window});
+        set(&h, &p, key, rule).await.unwrap();
+    }
+    tick(&h, &p, now).await;
+    for key in ["hour", "half"] {
+        let c = view(&h, &p, key).await.check.unwrap();
+        assert_eq!(
+            (c.outcome, c.value),
+            (Outcome::Firing, Some(100.0)),
+            "{key}"
+        );
+    }
+    store(&h, &routes_at("more", 6, (200, 100), now, 20));
+    tick(&h, &p, now + Duration::minutes(1)).await;
+    let c = view(&h, &p, "hour").await.check.unwrap();
+    assert_eq!(c.outcome, Outcome::NotRead);
+    assert!(c.text.contains("too many routes"), "{}", c.text);
+}
