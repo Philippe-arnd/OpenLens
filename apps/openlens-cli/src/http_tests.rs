@@ -258,6 +258,17 @@ fn a_page_instead_of_json_is_an_error() {
     assert_eq!((status, text.as_str()), (502, Some("Bad gateway")));
 }
 
+/// The server takes two minutes at most, then answers that it stopped. One
+/// that is not there is known sooner.
+#[test]
+fn a_call_waits_for_the_last_answer_of_the_server() {
+    let (c, _) = scripted(Vec::new());
+    let limits = c.agent.config().timeouts();
+    let secs = std::time::Duration::from_secs;
+    assert!(limits.global.is_some_and(|t| t > secs(120)));
+    assert!(limits.connect.is_some_and(|t| t <= secs(30)));
+}
+
 /// Sending a file takes longer than asking a question.
 #[test]
 fn an_upload_has_more_time_than_another_call() {
