@@ -814,7 +814,7 @@ impl Meta {
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
-        conn.execute_batch(subscriptions::SCHEMA)?;
+        subscriptions::migrate(&conn)?;
         alert_channels::migrate(&conn)?;
         alert_rules::migrate(&conn)?;
         let readers = (0..READERS)
@@ -859,7 +859,7 @@ impl Meta {
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
-        conn.execute_batch(subscriptions::SCHEMA)?;
+        subscriptions::migrate(&conn)?;
         alert_channels::migrate(&conn)?;
         alert_rules::migrate(&conn)?;
         Ok(Self {

@@ -386,6 +386,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **An erasure says when it is done** (#1235): the answer has `done`, and one that did not finish has `Retry-After`. The same call finishes it, and it is in the audit log also when it took longer than the caller waited.
 - **The paths stored before 0.19.1 lose their query string** (#1227, D-302), as those captured since: in the events, on S3 and in the daily tables. It is done once, by itself, after the update, and **cannot be undone**.
 - **The temporary files of large queries are in the data directory** (#1227), under `query-tmp`, and are deleted at each start. They take 8 GB at most. They were in the temporary directory of the system, where a crash left them.
+- **A query that you or an agent write is refused when it has over 200 operators in a row, 100 tables or 100 `UNION`s** (the SQL page, the `sql` tool, the API and Ask). The answer says what to write instead: `x IN ('a', 'b')`, not a long chain of `OR`.
 
 ### Fixed
 - Node SDK: `null` in place of an optional argument is as nothing given. `identify(id, null)` and `aiOutcome` threw into the app, and `captureException(err, null)` lost the error. `checkIn` without a name no longer makes a job called `undefined`.
@@ -636,6 +637,12 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Without a list of addresses, the alerts of a project go by email to the admins who have that project.**
 - **Feedback themes send nothing more to the model once they are turned off**, also when a pass is running.
 - **An erasure and the daily cleaning go on past a file that they cannot read**, and say so at the end.
+- **The link to a long board that is already being computed goes to its project.** Asked for again in another project, the page and the API gave an address in that one, where there is nothing.
+- **Ask reads the numbers of the last 30 days again when they could not be read**, and says so meanwhile. It started every question of the day without them.
+- **A subscription stays active when an older cancellation arrives after its renewal** (*Revenue*, `recurring_revenue`). A renewal that says what was already known was not kept, so the late change became the last word. It now takes its place at its own date.
+- **An import refuses a user line whose id is of one day** (D-322), the id of someone measured anonymously. Nobody is kept under such an id. The events are imported as before.
+- **A recording keeps its age in a backup**, in the folder and in the `.tar.gz`, so it has the same 30 days once it is put back.
+- **A page address starts at its host**, also when a server or an imported file sends one with something before it: the rules of the environments read the host.
 
 ### Security
 - **Every server SDK reads the subscription token as it reads the erase token**: without the spaces or the line break around it, and a token that no HTTP header can carry is refused before anything is sent. The message says which option is wrong, never its value. In the Node and Go SDKs, the client object no longer holds the token where printing it shows it: `client.token` is gone from Node.

@@ -22,7 +22,8 @@ use super::*;
 /// `$backfill: true`. A line about a forgotten person is refused; about
 /// someone who withdrew, one that tells of a time before it (D-301). So is one
 /// whose time cannot be read or is in the future, or an event without one
-/// (D-282, D-309): it would be stored as something that happened now.
+/// (D-282, D-309): it would be stored as something that happened now. So is a
+/// user whose id is of one day (D-322): nobody is kept under it.
 ///
 /// Sending a line again is safe (D-274): an event without a `uuid` gets one
 /// made from its content, so it is stored once however the file was cut.
@@ -190,6 +191,10 @@ fn read_lines(
                 refuse("person needs an id");
                 continue;
             };
+            if openlens_event::daily_id::is_daily(&id) {
+                refuse("this id is of one day, for someone measured anonymously: it is no person");
+                continue;
+            }
             let date = |k: &str| text(&o, k).filter(|d| !d.trim().is_empty());
             let (created, last_seen) = (date("created_at"), date("last_seen_at"));
             if [&created, &last_seen]

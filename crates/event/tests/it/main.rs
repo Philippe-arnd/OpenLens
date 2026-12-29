@@ -164,6 +164,44 @@ fn stored_urls_drop_query_and_fragment_but_keep_campaign_tags() {
     assert!(!out.events[0].properties.contains("SECRET123"));
 }
 
+/// What stands before the host is not of the page: its environment is the
+/// host's.
+#[test]
+fn an_address_starts_at_its_host() {
+    // Written apart: some tools take it for the address of a person.
+    let named = |rest: &str| format!("https://bob:s3cret{}{rest}", '\x40');
+    for (sent, stored) in [
+        (
+            named("app.test:8080/a?ref=x"),
+            "https://app.test:8080/a?ref=x",
+        ),
+        (named("app.test"), "https://app.test"),
+        (
+            "https://app.test/\x40bob".to_owned(),
+            "https://app.test/\x40bob",
+        ),
+        (
+            "https://app.test?ref=\x40bob".to_owned(),
+            "https://app.test?ref=\x40bob",
+        ),
+    ] {
+        assert_eq!(openlens_event::clean_url(&sent), stored);
+    }
+    let batch = CaptureBatch {
+        batch: vec![raw(
+            "$click",
+            json!({ "$current_url": named("app.test/a"), "$href": named("app.test/b?c") }),
+        )],
+        ..Default::default()
+    };
+    let out = normalize_batch("p", batch, Utc::now()).unwrap();
+    let e = &out.events[0];
+    let host = e.url.as_deref().and_then(openlens_event::host_of);
+    assert_eq!(host.as_deref(), Some("app.test"));
+    assert!(e.properties.contains("https://app.test/b\""));
+    assert!(!e.properties.contains("s3cret"));
+}
+
 /// An advert led to the page, and nothing says which click.
 #[test]
 fn an_address_can_say_that_there_was_a_click_id_and_not_which() {

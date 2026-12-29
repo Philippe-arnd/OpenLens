@@ -2,6 +2,10 @@
 
 use crate::{QueryError, host, kept};
 
+/// The stack of its threads: a query is read before what it holds can be
+/// counted ([`crate::written`]). Memory that is not used is not taken.
+const STACK: usize = 32 * 1024 * 1024;
+
 /// The runtime DataFusion work runs on, apart from the one that serves
 /// HTTP and ingestion (#295): a board computation keeps its threads busy
 /// for seconds, and `/capture` must not wait behind it. One per process,
@@ -13,6 +17,7 @@ fn query_runtime() -> Option<&'static tokio::runtime::Runtime> {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(threads)
             .thread_name("openlens-query")
+            .thread_stack_size(STACK)
             .enable_all()
             .build()
             .ok()
