@@ -123,19 +123,26 @@ pub(crate) async fn compute(
          WHERE {USER} AND role IS NOT NULL GROUP BY role",
         tables.roles30
     );
+    // One row per session, then one per release: the sessions that two
+    // `count(DISTINCT …)` hold for a release have to fit in memory (D-267).
+    // The same for the people of a feature below.
     let release_sql = format!(
-        "SELECT release, count(DISTINCT session_id) AS sessions, \
-         count(DISTINCT CASE WHEN errors > 0 THEN session_id END) AS bad, min(first_ts) AS first \
-         FROM {} WHERE release IS NOT NULL GROUP BY release ORDER BY first DESC LIMIT 2",
+        "SELECT release, count(*) AS sessions, sum(bad) AS bad, min(first) AS first FROM \
+         (SELECT release, session_id, max(CASE WHEN errors > 0 THEN 1 ELSE 0 END) AS bad, \
+                 min(first_ts) AS first \
+          FROM {} WHERE release IS NOT NULL GROUP BY release, session_id) AS s \
+         GROUP BY release ORDER BY first DESC LIMIT 2",
         tables.sessions90
     );
     // A feature's success: one of the map's success events resolving to it,
     // as the board counts tasks (D-038, D-054).
     let friction_sql = (!successes.is_empty()).then(|| {
         format!(
-            "SELECT feature, count(DISTINCT distinct_id) AS started, \
-             count(DISTINCT CASE WHEN successes > 0 THEN distinct_id END) AS succeeded \
-             FROM {} WHERE {USER} AND feature IS NOT NULL GROUP BY feature",
+            "SELECT feature, count(*) AS started, sum(succeeded) AS succeeded FROM \
+             (SELECT feature, distinct_id, \
+                     max(CASE WHEN successes > 0 THEN 1 ELSE 0 END) AS succeeded \
+              FROM {} WHERE {USER} AND feature IS NOT NULL GROUP BY feature, distinct_id) AS p \
+             GROUP BY feature",
             tables.people30
         )
     });
