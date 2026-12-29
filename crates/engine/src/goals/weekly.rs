@@ -171,7 +171,7 @@ pub(crate) async fn weekly_of(
             &per_week,
             &users::week_users(&own.rows),
             daily,
-            now,
+            today,
         );
     }
     out.not_great = ng?;

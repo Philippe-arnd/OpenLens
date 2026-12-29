@@ -193,7 +193,7 @@ pub(crate) async fn searches(
     let sums = format!(
         "coalesce(sum(s), 0) AS searches, coalesce(sum(n), 0) AS no_result, \
          {people} AS people, coalesce(sum(h), 0) AS help",
-        people = crate::population::per_day("count(DISTINCT who)", crate::Span::days(days)),
+        people = crate::population::all_per_day("count(DISTINCT who)", crate::Span::days(days)),
     );
     let total = format!("SELECT {sums} FROM ({found}) x");
     let places = format!(
@@ -245,7 +245,7 @@ pub(crate) async fn searches(
         }),
         usize::try_from(limit.clamp(1, MAX_LATEST)).unwrap_or(1),
     );
-    let daily = q.daily(project).await?;
+    let daily = q.daily(project).await?.of_all();
     for t in &mut out.top {
         t.people = crate::Span::days(days).mean(daily, t.people);
     }

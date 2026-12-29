@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{Duration, NaiveDate, NaiveTime, Utc};
+use chrono::{Duration, NaiveDate};
 use openlens_query::Daily;
 use serde::Serialize;
 
@@ -305,11 +305,9 @@ async fn active_users(
         user = crate::USER,
     );
     let q = s.q.with_params(&s.f.params()?);
-    let now = Utc::now().naive_utc();
     let average = |at: i64, n: f64| {
         let days = days(at, period);
-        let ago = |d: NaiveDate| (now - d.and_time(NaiveTime::MIN)).num_seconds();
-        n / daily.days(ago(days.from), ago(days.to + Duration::days(1))) as f64
+        n / daily.days_between(days.from, days.to) as f64
     };
     Ok(q.sql(s.project, &sql)
         .await?

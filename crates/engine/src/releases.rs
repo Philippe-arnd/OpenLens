@@ -546,12 +546,14 @@ pub async fn traffic(
         .iter()
         .map(|row| {
             let (first, last) = (float(row, "first"), float(row, "last"));
-            let people = |n: i64| counted.mean_between(n, first as i64, last as i64);
+            let people = |daily: openlens_query::Daily, n: i64| {
+                daily.mean_between(n, first as i64, last as i64)
+            };
             Total {
                 environment: text(row, "environment").unwrap_or_default(),
                 release: text(row, "release").unwrap_or_default(),
-                users: people(int(row, "users")),
-                all_visitors: people(int(row, "visitors")),
+                users: people(counted, int(row, "users")),
+                all_visitors: people(counted.of_all(), int(row, "visitors")),
                 events: int(row, "events"),
                 first,
                 last,

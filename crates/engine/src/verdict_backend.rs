@@ -327,7 +327,7 @@ async fn route_errors(
     let top_sql = format!(
         "{base} SELECT fp, efp, min(msg) AS sample, sum(occ) AS n, {users} AS users \
          FROM g GROUP BY fp, efp ORDER BY users DESC, n DESC LIMIT 500",
-        users = crate::population::per_day_between(
+        users = crate::population::all_per_day_between(
             "count(DISTINCT who)",
             "min(timestamp)",
             "max(timestamp)"
