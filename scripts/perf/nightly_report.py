@@ -72,13 +72,6 @@ def filtered_board(d):
     return get(d, "board_role_filter_cold_s")
 
 
-def peak_memory(d):
-    """Of the servers that showed the default board, and of the one that every
-    page was read from: since D-263 the board leaves most of the work to them."""
-    peaks = [get(d, "peak_rss_mb_max")] + ([get(d, "pages_peak_rss_mb")] if "pages" in d else [])
-    return None if None in peaks else max(peaks)
-
-
 def ratio(d):
     default, filtered = default_board(d), filtered_board(d)
     return filtered / default if default and filtered is not None else None
@@ -86,6 +79,9 @@ def ratio(d):
 
 INGESTION, PAGES = ("ingest", "events_per_sec"), ("with_board", "board", "pages")
 P99_BOARDS = ("with_board", "latency_ms", "p99")
+
+# The promise: every page is held to it, and the board has an alarm below it.
+MEMORY_MB = 900
 
 # (what, how to read it, higher is better, alarm, promise, unit, fails at once)
 PERF = [
@@ -96,7 +92,7 @@ PERF = [
 ]
 SCALE = [
     ("4 M events: default board, median of three", scale(default_board), False, 4, 8, "s", False),
-    ("4 M events: peak memory, the board and every page", scale(peak_memory), False, 650, 900, "MB", False),
+    ("4 M events: peak memory, default board", scale(lambda d: get(d, "peak_rss_mb_max")), False, 400, MEMORY_MB, "MB", False),
 ]
 # Nothing fails for these. The ratio warns above its level: it was read on
 # boards that computed everything, and D-263 changed what the default board
@@ -169,6 +165,12 @@ def alarms(tonight, earlier):
         print(f"| 4 M events: filtered board | {shown(filtered, 's')} | | goal: ≤ {GOAL_S} s | |")
         if over:
             warn(f"4 M events: the filtered board takes {r:.2f} times the default one")
+        if "pages" in tonight["scale"]:
+            peak = get(tonight["scale"], "pages_peak_rss_mb")
+            over = peak is None or peak > MEMORY_MB
+            print(f"| 4 M events: peak memory, every page read in turn | {shown(peak, 'MB')} | warns above {MEMORY_MB} MB | ≤ {MEMORY_MB} MB | {'⚠️' if over else ''} |")
+            if over:
+                warn("4 M events: " + ("the server died while its pages were read" if peak is None else f"reading every page took {peak:,} MB, more than the {MEMORY_MB} MB promised"))
     else:
         print("\nThe board at 4 M events was not measured in this run.")
     if failed:

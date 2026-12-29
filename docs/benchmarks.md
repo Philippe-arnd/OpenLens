@@ -6,7 +6,15 @@ Numbers to keep OpenLens honest about "lean". Re-run them when ingestion, storag
 
 **Target (M1):** 10,000 events/s on one vCPU. **Measured:** about **80,000 events/s**, with no failed requests.
 
-**Latest (restated after D-074, #578, #678):** **132,000 events/s**, capture p99 **23 ms** while boards are read, no failed request: the `perf.yml` run (started by hand, with the `scale` job) [46139867454](https://github.com/Philippe-arnd/OpenLens/actions/runs/46139867454) on `main` at `c044d22` (2026-11-28), as recorded in #748. It is the `ingestion and board` job (`xtask bench` on demo data, perf build, a 4-vCPU GitHub runner, not pinned to one core), so it is not comparable with the one-core table below, which is kept as the M1 measurement of 2026-11-22. Runs on hosted runners vary: the persona run of 2026-11-29 measured 96,100 events/s with the same job (see "Persona size"). Both are well over the D-097 floor of 20,000 events/s.
+**Latest (2026-12-29, series 2, #1183):** **110,600 to 158,200 events/s** depending on the processor of the runner, capture p99 **11 to 15 ms** while boards are read, no failed request. One event in 25 of this load is an `$error`. `main` is within 2 % of v0.19.1, measured in turn on the same machine:
+
+| Run | Processor (4 vCPU) | `main` | v0.19.1 | Difference | Pages served |
+| --- | --- | --- | --- | --- | --- |
+| [52534503680](https://github.com/Philippe-arnd/OpenLens/actions/runs/52534503680) | Xeon 8370C | 110,558 | 112,023 | -1.3 % | +0.7 % |
+| [52540292876](https://github.com/Philippe-arnd/OpenLens/actions/runs/52540292876) | Xeon 6975P-C | 158,228 | 160,143 | -1.2 % | -1.6 % |
+| [52534509338](https://github.com/Philippe-arnd/OpenLens/actions/runs/52534509338) | EPYC 9V45 | 153,978 | `main` too: 154,490 | -0.3 % | +1.6 % |
+
+**Before (restated after D-074, #578, #678):** **132,000 events/s**, capture p99 **23 ms** while boards are read, no failed request: the `perf.yml` run (started by hand, with the `scale` job) [46139867454](https://github.com/Philippe-arnd/OpenLens/actions/runs/46139867454) on `main` at `c044d22` (2026-11-28), as recorded in #748. It is the `ingestion and board` job (`xtask bench` on demo data, perf build, a 4-vCPU GitHub runner, not pinned to one core), so it is not comparable with the one-core table below, which is kept as the M1 measurement of 2026-11-22. Runs on hosted runners vary: the persona run of 2026-11-29 measured 96,100 events/s with the same job (see "Persona size"). Both are well over the D-097 floor of 20,000 events/s.
 
 | Batch × connections | Events/s | p50 | p95 | p99 |
 | --- | --- | --- | --- | --- |
@@ -20,18 +28,33 @@ Numbers to keep OpenLens honest about "lean". Re-run them when ingestion, storag
 
 ## Footprint targets (D-097)
 
-What one small server promises for **4 M events in 90 days**, with no setting. `perf.yml` measures it every night: the `scale` job runs 4 M events, realistic profile, under a 1 GiB cap. A **promise** is what you can count on. An **alarm** is a level of our own, tighter than the promise: no good night has crossed it, so the nightly fails when two runs in a row do (D-317).
+What one small server promises for **4 M events in 90 days**, with no setting. `perf.yml` measures it every night: the `scale` job runs 4 M events, realistic profile, under a 1 GiB cap. A **promise** is what you can count on. An **alarm** is a level of our own, tighter than the promise and just outside what good runs measure: the nightly fails when two runs in a row cross it (D-317).
 
 | Target | Promise | Alarm |
 | --- | --- | --- |
-| Peak memory | ≤ 900 MB (the query pool is 45 % of the limit, at most 768 MiB on any host) | > 650 MB |
+| Peak memory | ≤ 900 MB (the query pool is 45 % of the limit, at most 768 MiB on any host) | > 400 MB for the default board |
 | Board opened | ≤ 1 s (the default board is computed ahead, D-072) | none |
-| Board computed | ≤ 8 s (D-156) | > 7 s, the median of the default board after three starts |
+| Board computed | ≤ 8 s (D-156) | > 4 s, the median of the default board after three starts |
 | Capture p99 while boards are read | ≤ 50 ms | > 50 ms |
 | Capacity | ≥ 20,000 events/s | < 60,000 events/s on a 4-vCPU runner |
 | Failed requests | none | one, at once |
 
 **One filtered board** is a goal, not a promise: ≤ 3 s. It took 3.4 s on the median night of December 2026, and met the goal on 8 nights of 24. The nightly shows it, and warns when it takes longer than the default board of the same run.
+
+**On the board of D-263**, 4 M events, first measured on 2026-12-29 (`8594d097` and `b5c78dfa`, before 0.20):
+
+| | [52534503680](https://github.com/Philippe-arnd/OpenLens/actions/runs/52534503680), EPYC 9V45 | [52540292876](https://github.com/Philippe-arnd/OpenLens/actions/runs/52540292876), EPYC 9V74 |
+| --- | --- | --- |
+| Default board, median of three | 1.63 s | 2.20 s |
+| Filtered board (against the default one) | 0.98 s (0.60) | 1.28 s (0.58) |
+| Four filtered boards at once | 3.0 s | 4.1 s |
+| Peak memory, default board | 284 MB | 282 MB |
+| Peak memory, every page read in turn | not recorded, 947 MB seen in the log | **1,052 MB** |
+| Goals, first load of the day, then again | 26.0 s, 8.5 s | 33.7 s, 8.6 s |
+| Churn | 7.5 s | 10.5 s |
+| Every other page | ≤ 3.7 s | ≤ 6.5 s |
+
+**The memory promise is not met on the Churn page**, in either run. The server was not killed under its 1 GiB, but nothing is left beside it. No run had opened every page before that day. The nightly warns above 900 MB, until this is fixed.
 
 Since D-072 the page's "cold" load is a cache hit (about 1 ms): what costs is computing the board, which the `scale` summary reports first (`board_compute_ms`). Since D-263 that is what the home page shows; the rest of the board is computed on demand, and the log times it apart (`board parts computed`). Measured on 2026-11-26 under 1 GiB ([run 45855092155](https://github.com/Philippe-arnd/OpenLens/actions/runs/45855092155)):
 
@@ -201,7 +224,7 @@ The weekly test's smallest size: a quarter of the persona app, about 7,500 activ
 | Retention page | ≤ 8 s | failed after 109 s | 7.9 s |
 | Releases page | ≤ 8 s | 21.8 s | 1.4 s |
 | Board filtered on a role | ≤ 15 s | 64.0 s | 9.1 s |
-| Default board for a reader in Europe/Paris | ≤ 15 s | failed after 82.6 s | 7.8 s |
+| Default board for a reader in Europe/Paris | none | failed after 82.6 s | 7.8 s |
 | Board opened during the traffic (180 loads) | ≤ 1 s | 19 loads, all failed | p95 0.04 s, slowest 2.8 s |
 | Age of the live numbers | ≤ 60 s | no board to show | p50 28 s, p95 54 s, oldest 72 s |
 | Capture p99, board open | ≤ 50 ms | 14.7 ms | 4.8 ms |
@@ -210,7 +233,32 @@ The weekly test's smallest size: a quarter of the persona app, about 7,500 activ
 
 *Before* is v0.19.0 with its first fixes (`d0203c9b`, [run 52410378736](https://github.com/Philippe-arnd/OpenLens/actions/runs/52410378736)); *0.19.1* is `bd1b5278`, before its last fixes ([run 52482075253](https://github.com/Philippe-arnd/OpenLens/actions/runs/52482075253)). One run each, and the second runner was about 1.5 times slower (57 s against 37 s to build the same daily tables), so the gain is larger than it reads. On a runner as fast as the first, an earlier commit of 0.19.1 answered the filtered board in 6.9 s ([run 52421603490](https://github.com/Philippe-arnd/OpenLens/actions/runs/52421603490)).
 
-**The full size, 68 M events, is not held yet, or not known to be.** Before this work, with 4 vCPU ([run 52401975450](https://github.com/Philippe-arnd/OpenLens/actions/runs/52401975450)), the default board never completed under 1 GB, and three filtered boards took 64, 74 and 97 s; the data took 4,336 MB. 0.19.1 has not been measured at this size. The weekly test says which size is held.
+### One small server, 34 M and 68 M events (#1193, December 2026)
+
+The same test on v0.19.1 (`42bd97dc`), at half the persona app and at its full size, one run each ([run 52519283826](https://github.com/Philippe-arnd/OpenLens/actions/runs/52519283826)). **0.19.1 holds neither size**: it stays up, loses nothing and answers fast, but misses two targets at 34 M and four at 68 M (in bold). The two sizes ran on two runners, so compare them with care.
+
+| 90 days, 1 vCPU / 1 GB | Target | 34 M | 68 M |
+| --- | --- | --- | --- |
+| Active users a day | | 15,000 | 30,000 |
+| Events lost | 0 | 0 of 8,100 | 0 of 8,100 |
+| Peak memory | ≤ 900 MB | 665 MB | **964 MB** |
+| Default board, opened | ≤ 1 s | 0.004 s | 0.004 s |
+| Retention page | ≤ 8 s | **10.9 s** | **20.5 s** |
+| Releases page | ≤ 8 s | 2.3 s | 3.6 s |
+| Board filtered on a role | ≤ 15 s | 11.2 s | **16.0 s** |
+| Default board for a reader in Europe/Paris | none | 10.3 s | 15.4 s |
+| Board opened during the traffic (180 loads) | ≤ 1 s | p95 0.03 s, slowest 2.6 s | p95 0.03 s, slowest 2.8 s |
+| Age of the live numbers | ≤ 60 s | p50 35 s, **p95 135 s**, oldest 180 s | p50 53 s, **p95 297 s**, oldest 342 s |
+| Capture p99, board open | ≤ 50 ms | 11.7 ms | 11.7 ms |
+| Processor, board open | ≤ 50 % | 25.8 % | 21.0 % |
+| Daily tables on disk | | 310 MB | 587 MB |
+| Data on disk, all | | 1.2 GB | 2.3 GB |
+
+- **The age comes from one moment.** The open board was computed while another board and its parts were, on the only core: it took 33 s at 34 M and 66 s at 68 M, against 6 and 9 s on the median. It then rested four times as long (D-264), and nothing new showed meanwhile.
+- **The memory peak at 68 M is reached during the traffic.** One part of the board was refused there for lack of query memory, in that same overlap. The pages asked one by one stay under 480 MB.
+- **The retention page takes about twice the time for twice the events:** it reads in proportion to the history.
+
+Before the work of 0.19.1, with 4 vCPU ([run 52401975450](https://github.com/Philippe-arnd/OpenLens/actions/runs/52401975450)), the default board never completed at 68 M under 1 GB, and three filtered boards took 64, 74 and 97 s.
 
 ## How to run
 
@@ -253,11 +301,11 @@ At this size the 90-day window was 16 times the snapshot cap of the time (4 M ro
 | **Alarms** | The levels of [Footprint targets](#footprint-targets-d-097). A failed request, or a value that is missing, fails the run at once. The others fail it when the run before on `main` missed the same level: one night alone says as much about the machine as about the code (#896). An alarm opens one issue, or comments on the open one |
 | **Beside the last release** | The two medians and their difference. It warns when `main` takes in 10 % fewer events, or serves 15 % fewer pages. It never fails (D-318) |
 | **The last runs on main** | One line per run, with its processor. Nothing is concluded from one night to another |
-| **The ten slowest pages** | Of the project at 4 M events, one cold and one warm load each. No level is set |
+| **The ten slowest pages** | Of the project at 4 M events, one cold and one warm load each. No level is set for a time; the memory of the server that shows them warns above the promise |
 
 `perf.json` keeps every turn, the two p99.9 included, and the model of the processor. Its `series` changes when the load or the method does, and two series are not compared. Series 2 started on 2026-12-29: one event in 25 of the load is an `$error`, so the masking of secrets is timed too.
 
-**How much the machine alone changes:** `gh workflow run perf.yml --ref main -f same_binary=true` runs `main` on both sides. The levels of 10 % and 15 % come from the spread between nights on the same kind of runner. Seven such runs confirm or correct them, and the summary keeps the count.
+**How much the machine alone changes:** `gh workflow run perf.yml --ref main -f same_binary=true` runs `main` on both sides. The levels of 10 % and 15 % come from the spread between nights on the same kind of runner. Seven such runs confirm or correct them, and the summary keeps the count. The first one differed by 0.3 % for ingestion and 1.6 % for the pages served, but by 13 % and 16 % for the two capture p99, which is why these have no level here.
 
 **Every week** (#1194): `perf.yml` looks for the largest app one small server holds (#1193): not how many events a second it takes in, but how large an app it serves all day, boards included. Each size (17, 34 and 68 M events over 90 days, `persona` profile) has its own job, with the server alone in a cgroup of **1 vCPU and 1 GB** (`cpu.max` and `memory.max`, as a container limit). `scripts/perf/small_server.py` takes it through a server's day:
 

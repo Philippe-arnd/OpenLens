@@ -101,8 +101,10 @@ expect "a refused request" 3 . '.perf.turns[1].ingest.failed_requests = 1'
 expect "a refused request of the release" 0 . '.perf.turns[0].ingest.failed_requests = 1'
 expect "no measurement of main" 3 . '(.perf.turns) |= map(select(.side == "release"))'
 expect "too much memory twice" 3 '.scale.peak_rss_mb_max = 700' '.scale.peak_rss_mb_max = 700'
-expect "too much memory for a page twice" 3 '.scale.pages_peak_rss_mb = 700' '.scale.pages_peak_rss_mb = 700'
-expect "a server that died on a page" 3 . '.scale.pages_peak_rss_mb = null'
+expect "too much memory for a page" 0 '.scale.pages_peak_rss_mb = 1000' '.scale.pages_peak_rss_mb = 1000'
+grep -q 'every page took 1,000 MB' "$tmp/warnings" || fail "a page over the promise does not warn: $(cat "$tmp/warnings")"
+expect "a server that died on a page" 0 . '.scale.pages_peak_rss_mb = null'
+grep -q 'the server died' "$tmp/warnings" || fail "a server that died does not warn: $(cat "$tmp/warnings")"
 expect "a slow default board twice" 3 '.scale.default_board_ms = [5000, 4500, 1000]' '.scale.default_board_ms = [5000, 4500, 1000]'
 expect "another profile at scale" 0 '.scale.peak_rss_mb_max = 700' '.scale |= (.profile = "persona" | .peak_rss_mb_max = 700)'
 expect "a slow filtered board" 0 '.scale.board_role_filter_cold_s = 9' '.scale.board_role_filter_cold_s = 9'
