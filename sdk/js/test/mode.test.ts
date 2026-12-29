@@ -389,6 +389,16 @@ test("the app's own requests say that the person is anonymous, and nothing else"
   assert.notEqual(session, "$cookieless");
   p.sdk.shutdown();
 
+  // Nor does it say anything where the SDK never started to measure.
+  for (const [options, more] of [[{ navigator: { doNotTrack: "1" } }, {}], [{ navigator: { globalPrivacyControl: true } }, {}], [{}, { consent: "denied" }], [{}, { autocapture: false }]] as const) {
+    const quiet = await open(options);
+    quiet.sdk.init({ ...ANONYMOUS, ...more });
+    await fetch("https://app.example.com/data");
+    const app = quiet.requests.filter((r) => r.url === "https://app.example.com/data");
+    assert.deepEqual(app.map((r) => r.headers?.get("x-openlens-session") ?? null), [null]);
+    quiet.sdk.shutdown();
+  }
+
   // The `cookieless` option names who is signed in: it says nothing here.
   const c = await open();
   c.sdk.init({ ...AUTO, cookieless: true });
