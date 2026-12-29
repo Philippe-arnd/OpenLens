@@ -7,8 +7,9 @@
 
 use super::*;
 
-/// The table, created next to the main schema.
-pub(crate) const SCHEMA: &str = "
+/// The table, created next to the main schema. `confirmed` is the last moment
+/// at which the same state was said again, if it was.
+const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS subscriptions (
   project TEXT NOT NULL,
   environment TEXT NOT NULL,
@@ -21,9 +22,22 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   months INTEGER NOT NULL,
   status TEXT NOT NULL,
   seats INTEGER,
+  confirmed INTEGER,
   PRIMARY KEY (project, environment, subscription, at)
 ) WITHOUT ROWID;
 ";
+
+/// The table, with the column added since.
+pub(crate) fn migrate(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch(SCHEMA)?;
+    let has: bool = c
+        .prepare("SELECT 1 FROM pragma_table_info('subscriptions') WHERE name = 'confirmed'")?
+        .exists([])?;
+    if !has {
+        c.execute_batch("ALTER TABLE subscriptions ADD COLUMN confirmed INTEGER")?;
+    }
+    Ok(())
+}
 
 /// Changes kept per project: a protection of the store, far above what a
 /// few changes per account and month reach.
@@ -81,10 +95,55 @@ fn change(r: &rusqlite::Row<'_>) -> rusqlite::Result<SubscriptionChange> {
     })
 }
 
+/// Store the change `s`, over another one of the same moment.
+fn store(
+    c: &Connection,
+    project: &str,
+    environment: &str,
+    s: &SubscriptionChange,
+) -> rusqlite::Result<usize> {
+    c.execute(
+        "INSERT OR REPLACE INTO subscriptions
+         (project, environment, subscription, at, account, plan, amount, currency, months, status, seats)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            project,
+            environment,
+            s.subscription,
+            s.at,
+            s.account,
+            s.plan,
+            s.amount,
+            s.currency,
+            s.months,
+            s.status,
+            s.seats
+        ],
+    )
+}
+
+/// Keep that the state of the stored change `s` was last said again at `at`.
+fn confirm(
+    c: &Connection,
+    project: &str,
+    environment: &str,
+    s: &SubscriptionChange,
+    at: Option<i64>,
+) -> rusqlite::Result<usize> {
+    c.execute(
+        "UPDATE subscriptions SET confirmed = ?5
+         WHERE project = ?1 AND environment = ?2 AND subscription = ?3 AND at = ?4",
+        params![project, environment, s.subscription, s.at, at],
+    )
+}
+
 impl Meta {
     /// Record what a subscription became. False when it says what was
     /// already known at that moment: a webhook delivered twice adds
     /// nothing. Two different states at the same moment keep the last.
+    ///
+    /// A change that arrives late takes its place at its own moment. When the
+    /// state before it was said again since, that state is back from then on.
     ///
     /// # Errors
     /// Past [`MAX_CHANGES`] in the project, or when the store fails.
@@ -99,16 +158,31 @@ impl Meta {
             let known = tx
                 .query_row(
                     &format!(
-                        "SELECT {COLUMNS} FROM subscriptions
+                        "SELECT {COLUMNS}, confirmed FROM subscriptions
                          WHERE project = ?1 AND environment = ?2 AND subscription = ?3 AND at <= ?4
                          ORDER BY at DESC LIMIT 1"
                     ),
                     params![project, environment, c.subscription, c.at],
-                    change,
+                    |r| Ok((change(r)?, r.get::<_, Option<i64>>(9)?)),
                 )
                 .optional()?;
-            if known.is_some_and(|k| k.same_state(c)) {
-                return Ok(false);
+            let mut back = None;
+            if let Some((mut before, confirmed)) = known {
+                let said = confirmed.unwrap_or(before.at);
+                if before.same_state(c) {
+                    if c.at > said {
+                        confirm(&tx, project, environment, &before, Some(c.at))?;
+                        tx.commit()?;
+                    }
+                    return Ok(false);
+                }
+                if said >= c.at {
+                    confirm(&tx, project, environment, &before, None)?;
+                }
+                if said > c.at {
+                    before.at = said;
+                    back = Some(before);
+                }
             }
             let n: i64 = tx.query_row(
                 "SELECT count(*) FROM subscriptions WHERE project = ?1",
@@ -120,24 +194,9 @@ impl Meta {
                     "this project holds the most subscription changes it can (200,000)",
                 ));
             }
-            tx.execute(
-                "INSERT OR REPLACE INTO subscriptions
-                 (project, environment, subscription, at, account, plan, amount, currency, months, status, seats)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                params![
-                    project,
-                    environment,
-                    c.subscription,
-                    c.at,
-                    c.account,
-                    c.plan,
-                    c.amount,
-                    c.currency,
-                    c.months,
-                    c.status,
-                    c.seats
-                ],
-            )?;
+            for change in std::iter::once(c).chain(&back) {
+                store(&tx, project, environment, change)?;
+            }
             tx.commit()?;
             Ok(true)
         })
@@ -233,6 +292,68 @@ mod tests {
         assert_eq!(got, [(10, 49.0), (25, 59.0), (30, 99.0)]);
         assert!(m.subscriptions("p", "staging").unwrap().is_empty());
         assert!(m.subscriptions("other", "production").unwrap().is_empty());
+    }
+
+    /// The renewal of day 20 says again that the subscription is active. The
+    /// cancellation of day 15 comes after it.
+    #[test]
+    fn a_late_change_does_not_undo_what_was_said_after_it() {
+        let m = Meta::in_memory().unwrap();
+        let as_of = |at: i64, status: &str| SubscriptionChange {
+            status: status.into(),
+            ..active(at, 49.0)
+        };
+        let record = |c: SubscriptionChange| m.record_subscription("p", "production", &c).unwrap();
+        let kept = || -> Vec<(i64, String)> {
+            let all = m.subscriptions("p", "production").unwrap();
+            all.into_iter().map(|c| (c.at, c.status)).collect()
+        };
+        let days = |of: &[(i64, &str)]| -> Vec<(i64, String)> {
+            of.iter().map(|(at, s)| (*at, (*s).to_owned())).collect()
+        };
+        assert!(record(as_of(10, "active")));
+        assert!(!record(as_of(20, "active")));
+        assert!(!record(as_of(18, "active")), "said before the last time");
+        assert_eq!(kept(), days(&[(10, "active")]));
+        assert!(record(as_of(15, "canceled")));
+        let three = [(10, "active"), (15, "canceled"), (20, "active")];
+        assert_eq!(kept(), days(&three));
+        // Delivered twice.
+        assert!(!record(as_of(15, "canceled")));
+        assert_eq!(kept(), days(&three));
+        // Day 10 was not said again before day 15.
+        assert!(record(as_of(12, "paused")));
+        let four = [
+            (10, "active"),
+            (12, "paused"),
+            (15, "canceled"),
+            (20, "active"),
+        ];
+        assert_eq!(kept(), days(&four));
+        // Another state at the moment of the last word: it is the last word.
+        assert!(!record(as_of(30, "active")));
+        assert!(record(as_of(30, "past_due")));
+        assert!(record(as_of(25, "paused")));
+        let last = &kept()[4..];
+        assert_eq!(last, days(&[(25, "paused"), (30, "past_due")]));
+    }
+
+    /// The version before writes and reads this table by the names of its
+    /// columns, and a store it made gets the new one.
+    #[test]
+    fn a_store_of_the_version_before_gets_the_column() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        c.execute_batch("ALTER TABLE subscriptions DROP COLUMN confirmed")
+            .unwrap();
+        store(&c, "p", "production", &active(10, 49.0)).unwrap();
+        migrate(&c).unwrap();
+        migrate(&c).unwrap();
+        assert_eq!(
+            confirm(&c, "p", "production", &active(10, 49.0), Some(20)).unwrap(),
+            1
+        );
+        store(&c, "p", "production", &active(30, 99.0)).unwrap();
     }
 
     /// An app whose account is a person: erasing them erases it too.
