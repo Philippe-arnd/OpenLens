@@ -231,7 +231,7 @@ pub fn acquisition(
     let top = rows.iter().rev().max_by_key(|r| r.users);
     // Anonymous visitors never linked are not users (#708): their columns
     // show only when the project has some.
-    let visitors = sum(|r| r.visitors);
+    let visitors = openlens_engine::never_linked(rows);
     let signed_up = sum(|r| r.signed_up);
     let signup_rate = share(signed_up, sum(|r| r.visitor_days) + signed_up);
     let tiles = html! {

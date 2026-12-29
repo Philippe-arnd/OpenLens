@@ -36,6 +36,10 @@ pub struct AcquisitionRow {
     /// is made from. The same as `visitors` for any other app.
     #[serde(skip)]
     pub visitor_days: i64,
+    /// The average that `visitors` rounds, with anonymous users only: what a
+    /// sum of rows adds up.
+    #[serde(skip)]
+    pub visitors_average: Option<f64>,
     /// Of the users, those whose signup falls in the window (#707).
     pub signed_up: i64,
     /// `signed_up / (visitors + signed_up)`: a lower bound, since a
@@ -58,6 +62,14 @@ impl AcquisitionRow {
     pub fn value_rate(&self) -> f64 {
         self.reached as f64 / self.users.max(1) as f64
     }
+}
+
+/// The visitors of all `rows` together. With anonymous users, the averages are
+/// added up before they are rounded: each row shows at least 1.
+#[must_use]
+pub fn never_linked(rows: &[AcquisitionRow]) -> i64 {
+    let each = |r: &AcquisitionRow| r.visitors_average.unwrap_or(r.visitors as f64);
+    crate::population::whole(rows.iter().map(each).sum())
 }
 
 /// What the rows are grouped by.
@@ -146,6 +158,7 @@ pub async fn acquisition(
          FROM u JOIN t ON t.distinct_id = u.distinct_id LEFT JOIN s ON s.person = u.distinct_id{join} \
          GROUP BY 1"
     );
+    let (span, all) = (Span::days(90), daily.of_all());
     let mut out: Vec<AcquisitionRow> = q
         .sql(project, &sql)
         .await?
@@ -156,8 +169,9 @@ pub async fn acquisition(
             AcquisitionRow {
                 value: text(r, "g").unwrap_or_else(|| "(none)".into()),
                 users: int(r, "users"),
-                visitors: Span::days(90).mean(daily.of_all(), visitor_days),
+                visitors: span.mean(all, visitor_days),
                 visitor_days,
+                visitors_average: all.on().then(|| span.average(all, visitor_days)),
                 signed_up,
                 signup_rate: if visitor_days + signed_up > 0 {
                     signed_up as f64 / (visitor_days + signed_up) as f64
