@@ -1,6 +1,6 @@
 # Server SDKs
 
-Thin clients for events that happen on the server: a payment confirmed, an export generated, a job that finished. They are also for flags checked server-side. They have no dependencies, batch their events, and never throw into your app. One call does, because you must know its outcome: [`forget`](#forget-a-person).
+Thin clients for events that happen on the server: a payment confirmed, an export generated, a job that finished. They are also for flags checked server-side. They have no dependencies, batch their events, and never throw into your app. Two things do: creating the client without a `host` or a `key`, and [`forget`](#forget-a-person), because you must know its outcome.
 
 | Language | Path | Install (once published) |
 | --- | --- | --- |
@@ -49,7 +49,10 @@ ol.capture(str(user.id), "invoice_sent")
 ```
 
 ```go
-ol, _ := openlens.New(openlens.Config{Host: os.Getenv("OPENLENS_HOST"), Key: os.Getenv("OPENLENS_KEY"), Release: os.Getenv("GIT_SHA")})
+ol, err := openlens.New(openlens.Config{Host: os.Getenv("OPENLENS_HOST"), Key: os.Getenv("OPENLENS_KEY"), Release: os.Getenv("GIT_SHA")})
+if err != nil {
+	log.Fatal(err) // Host or Key is missing: there is no client to call
+}
 defer ol.Shutdown()
 ol.Capture(userID, "invoice_sent", nil)
 if ol.IsEnabled(ctx, "new-billing", userID, openlens.Traits{Role: role}) { /* … */ }
@@ -64,6 +67,8 @@ OL.capture(user.id.to_s, "invoice_sent")
 $ol = new \OpenLens\OpenLens(getenv('OPENLENS_HOST'), getenv('OPENLENS_KEY'), ['release' => getenv('GIT_SHA') ?: null]);
 $ol->capture((string) $user->id, 'invoice_sent'); // sent at the end of the request
 ```
+
+**Where OpenLens is not set up,** such as on a developer's machine or in your tests, create no client: without a `host` or a `key`, Node, Python, Ruby and PHP throw, and Go returns an error and no client.
 
 **When events are sent:** every 5 seconds, and as soon as 50 are queued, from the background: `capture` and `identify` never wait for the OpenLens server. What does wait is what gives an answer (`isEnabled`, `checkIn`, `subscription`, `forget`), `flush`, `shutdown` and the report of a crash. In Python and Ruby the background thread starts with the first event of each process, so a server that forks its workers (gunicorn with `--preload`, Celery, `multiprocessing`, Puma) needs nothing more to send on time: each worker sends its own events, never those its parent had queued. uWSGI needs `enable-threads`.
 
