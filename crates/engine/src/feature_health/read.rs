@@ -75,7 +75,7 @@ pub(crate) async fn pages(
 
 /// `n` out of `of`; none out of nobody.
 fn part_of(n: i64, of: i64) -> Option<f64> {
-    (of > 0).then(|| n as f64 / of as f64)
+    (of > 0).then_some(n as f64 / of as f64)
 }
 
 /// Its users and those of the app, and who reached `success`, now and
