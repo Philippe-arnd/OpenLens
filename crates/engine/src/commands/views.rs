@@ -139,6 +139,7 @@ pub fn overview(h: &Value) -> Value {
         "areas": h["areas"],
         "ladder": h["ladder"],
         "partial": h["partial"],
+        "unread": h["unread"],
     })
 }
 
@@ -160,7 +161,7 @@ pub fn suggestions(h: &Value, limit: Option<u64>) -> Value {
                 .collect()
         })
         .unwrap_or_default();
-    json!({ "coverage": h["coverage"], "warnings": h["warnings"], "suggestions": picks, "candidates": h["candidates"], "candidates_left_out": h["candidates_left_out"], "partial": h["partial"], "apply": "edit openlens.features.yaml, then push_feature_map" })
+    json!({ "coverage": h["coverage"], "warnings": h["warnings"], "suggestions": picks, "candidates": h["candidates"], "candidates_left_out": h["candidates_left_out"], "partial": h["partial"], "unread": h["unread"], "apply": "edit openlens.features.yaml, then push_feature_map" })
 }
 
 /// The board `b`'s audience, paths to value, readiness and role gaps: what

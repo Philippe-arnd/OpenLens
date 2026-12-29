@@ -347,7 +347,11 @@ pub async fn draft<H: Host>(
                 .findings
                 .iter()
                 .find(|x| x.kind == k && x.feature.as_deref().unwrap_or("") == feat)
-                .ok_or("This finding is gone.")?;
+                .ok_or(if h.unread.is_empty() {
+                    "This finding is gone."
+                } else {
+                    "Part of the map's health could not be read. Try again in a moment."
+                })?;
             (
                 format!("Feature map: {}", one_line(&x.message)),
                 inert(&x.message),
