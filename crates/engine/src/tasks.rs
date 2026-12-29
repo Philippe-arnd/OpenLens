@@ -2,13 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use chrono::Datelike;
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde_json::Value;
 
 use crate::keylist::among;
 use crate::ranges::Range;
+use crate::weeks::{Cohorts, Mondays, micros};
 use crate::{Filters, Result, Span, USER, int, lit, source_from, text};
 
 /// Time to complete one feature's tasks, last 30 days.
@@ -324,71 +324,26 @@ pub(crate) async fn retention(
     f: &Filters,
 ) -> Result<Vec<RetentionRow>> {
     let q = &q.with_params(&f.params()?);
-    // Weeks start on Monday in the reader's time zone (D-017). They are
-    // numbered from one before the first row, so that none is negative.
-    let now = f.local("now()")?;
-    let week = |t: &str| {
-        format!(
-            "CAST(floor((date_part('epoch', {t}) - date_part('epoch', date_trunc('week', {now}))) \
-             / 604800) AS BIGINT) + {WEEKS_READ}"
-        )
-    };
+    let mondays = Mondays::at(f, chrono::Utc::now())?;
+    let week = |t: &str| mondays.week_sql(&micros(t));
     let sql = format!(
-        "WITH u AS (SELECT distinct_id, min(first_ts) AS seen, \
-                  bit_or((1 << ({first})) | (1 << ({last}))) AS weeks \
+        "WITH u AS (SELECT distinct_id, bit_or((1 << {first}) | (1 << {last})) AS weeks \
                 FROM {rows} WHERE {USER} GROUP BY distinct_id), \
-         fs AS (SELECT {came} AS came, u.weeks AS weeks \
-                FROM u LEFT JOIN persons p ON u.distinct_id = p.person), \
-         a AS (SELECT date_trunc('week', came) AS cw, weeks >> ({cohort}) AS since FROM fs \
-               WHERE came >= date_trunc('week', {now}) - INTERVAL '49 days') \
-         SELECT substr(CAST(cw AS VARCHAR), 1, 10) AS week, since, count(*) AS users \
-         FROM a GROUP BY cw, since",
-        first = week(&f.local("first_ts")?),
-        last = week(&f.local("last_ts")?),
-        came = f.local("least(u.seen, p.first_seen)")?,
-        cohort = week("came"),
+         fs AS (SELECT u.weeks AS weeks, {came} AS came \
+                FROM u LEFT JOIN persons p ON u.distinct_id = p.person) \
+         SELECT weeks, came, count(*) AS users FROM fs GROUP BY weeks, came",
+        first = week("first_ts"),
+        last = week("last_ts"),
+        came = week("p.first_seen"),
     );
-    // Per cohort, everyone in it, then those active 1, 2 … 7 weeks after.
-    // Under a filter, the first row of a person can come after the week of
-    // their first visit: they are in the cohort all the same.
-    let mut cohorts: BTreeMap<String, [i64; 8]> = BTreeMap::new();
+    let mut cohorts = Cohorts::default();
     for r in &q.sql(project, &sql).await?.rows {
-        let Some(week) = text(r, "week") else {
-            continue;
-        };
-        let (since, users) = (int(r, "since"), int(r, "users"));
-        let cohort = cohorts.entry(week).or_default();
-        for (k, n) in cohort.iter_mut().enumerate() {
-            if k == 0 || (since >> k) & 1 == 1 {
-                *n += users;
-            }
-        }
+        // None for someone who was never identified.
+        let came = r.get("came").and_then(Value::as_i64);
+        cohorts.add(int(r, "weeks"), came, int(r, "users"));
     }
-    // A cohort has as many measurable weeks as have started since it began.
-    let today = f.tz.parse::<chrono_tz::Tz>().map_or_else(
-        |_| chrono::Utc::now().date_naive(),
-        |tz| chrono::Utc::now().with_timezone(&tz).date_naive(),
-    );
-    let this_week =
-        today - chrono::Duration::days(i64::from(today.weekday().num_days_from_monday()));
-    Ok(cohorts
-        .into_iter()
-        .map(|(week, [users, back @ ..])| {
-            let started = chrono::NaiveDate::parse_from_str(&week, "%Y-%m-%d").unwrap_or(this_week);
-            let n = usize::try_from((this_week - started).num_days() / 7).unwrap_or(0);
-            let share = |n: i64| n as f64 / users.max(1) as f64;
-            RetentionRow {
-                week,
-                users,
-                weeks: back.into_iter().take(n).map(share).collect(),
-            }
-        })
-        .collect())
+    Ok(cohorts.rows(&mondays))
 }
-
-/// Weeks between the origin of the weeks [`retention`] numbers and this
-/// one: its rows start 90 days ago, so none is before it.
-const WEEKS_READ: i64 = 14;
 
 /// The week whose return the board's retention line compares (#619): a
 /// month after the first visit. Fewer weeks when no two cohorts have

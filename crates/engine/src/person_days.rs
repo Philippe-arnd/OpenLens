@@ -2,12 +2,14 @@
 //! person, role, feature and UTC day with an interaction. A closed day
 //! comes from its `person_day` rollup when it was rolled up with the map
 //! in force (D-040, D-148), every other day from its events, so nobody is
-//! counted twice. Read by [`crate::rhythm`] and [`crate::use_shape`].
+//! counted twice. Read by [`crate::use_shape`] for one feature or account, and
+//! by [`crate::spans`] for the features.
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
+use crate::weeks::micros;
 use crate::{Filters, INTERACTION, Result, USER, board_people, lookups, source};
 
 /// Where the days of a project are read from.
@@ -88,6 +90,30 @@ impl PersonDays {
                  WHERE {USER}",
                 role = self.role,
                 day = epoch_day("first_interaction_ts"),
+            ));
+        }
+        Ok(sql)
+    }
+
+    /// The uses of the features over the last `back` days with the filters
+    /// `f`, as a query: `distinct_id`, `feature` and `t`, the time of an
+    /// interaction (µs since 1970). The same days as [`PersonDays::rows`],
+    /// for everyone the filters keep, whether they are a user or not: who
+    /// groups the rows asks it once per person.
+    pub(crate) fn uses(&self, f: &Filters, back: i64) -> Result<String> {
+        let (skip, rolled) = board_people::split(&self.rolled, self.now, back, f, &self.role);
+        let mut sql = format!(
+            "SELECT distinct_id, feature, {t} AS t FROM {src} \
+             WHERE {w} AND {INTERACTION} AND feature IS NOT NULL{skip}",
+            t = micros("timestamp"),
+            src = self.src,
+            w = f.clause_at(back, self.now)?,
+        );
+        if let Some(w) = rolled {
+            sql.push_str(&format!(
+                " UNION ALL SELECT person AS distinct_id, feature, {t} AS t FROM person_day \
+                 WHERE {w} AND feature IS NOT NULL AND last_interaction_ts IS NOT NULL",
+                t = micros("last_interaction_ts"),
             ));
         }
         Ok(sql)
