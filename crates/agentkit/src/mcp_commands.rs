@@ -356,7 +356,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "live",
             effect: Effect::ReadOnly,
-            description: "Who is on the app right now: users (identified people) and all visitors (`all_visitors_5m`, `all_visitors_30m`: logged in or not) of the last 5 and 30 minutes; errors, and roles, releases, features and pages as [value, users, all visitors], of the last 30 minutes; and the latest events.",
+            description: "Who is on the app right now: users (identified people) and all visitors (`all_visitors_5m`, `all_visitors_30m`: logged in or not) of the last 5 and 30 minutes; errors, and roles, releases, features and pages as [value, users, all visitors], of the last 30 minutes; and the latest events of these 30 minutes, or of the last 24 hours when nobody came in them.",
             input_schema: json!({"type":"object","properties":filtered(json!({}))}),
         },
         ToolSpec {

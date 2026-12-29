@@ -66,9 +66,22 @@ pub async fn event_list(
     map: Option<&FeatureMap>,
     eq: &EventQuery,
 ) -> Result<Vec<EventRow>> {
+    let days = eq.days.unwrap_or(30).clamp(1, 90);
+    events_in(q, project, f, map, eq, f.clause(days)?).await
+}
+
+/// [`event_list`] over the window `w`, a clause of `f`, whatever `eq.days`
+/// says.
+pub(crate) async fn events_in(
+    q: &QueryEngine,
+    project: &str,
+    f: &Filters,
+    map: Option<&FeatureMap>,
+    eq: &EventQuery,
+    mut w: String,
+) -> Result<Vec<EventRow>> {
     let mut params = f.params()?;
     let src = source(map);
-    let mut w = f.clause(eq.days.unwrap_or(30).clamp(1, 90))?;
     if let Some(e) = &eq.event {
         w.push_str(&format!(" AND event = {}", crate::bind(&mut params, e)?));
     }

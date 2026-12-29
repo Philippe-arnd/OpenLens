@@ -5,7 +5,7 @@ use openlens_engine::Filters;
 use openlens_engine::rhythm::Cadence;
 use openlens_engine::use_shape::{Ask, MIN_PEOPLE, Shape, read};
 use openlens_event::Event;
-use openlens_query::{Limits, QueryEngine};
+use openlens_query::{Limits, QueryEngine, Reads};
 
 use super::churn_rollup::{drop_events, rolled_copy};
 use super::lifecycle::{ev, store};
@@ -99,6 +99,29 @@ async fn the_curve_shows_the_core_and_the_accounting_adds_up() {
     assert_eq!((&r.growth, &r.active_days), (&s.growth, &s.active_days));
     assert_eq!((&r.features, &r.roles), (&s.features, &s.roles));
     assert!(r.accounts.is_none() && !r.notes.is_empty(), "{r:?}");
+}
+
+/// #1227: the curves per role and per feature come with the one of everyone.
+#[tokio::test]
+async fn the_curves_per_role_and_feature_cost_no_other_query() {
+    let (_dir, q) = store(&planted());
+    let reads = Reads::default();
+    let q = q.noting(&reads);
+    let mut queries = Vec::new();
+    for groups in [false, true] {
+        let ask = Ask {
+            groups,
+            accounts: false,
+            ..WEEK
+        };
+        let s = shape(&q, ask).await.unwrap();
+        assert_eq!(
+            (s.roles.is_empty(), s.features.is_empty()),
+            (!groups, !groups)
+        );
+        queries.push(reads.take().len());
+    }
+    assert_eq!(queries[0], queries[1]);
 }
 
 #[tokio::test]

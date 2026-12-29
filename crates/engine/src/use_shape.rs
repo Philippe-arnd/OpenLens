@@ -251,27 +251,8 @@ pub async fn read(
         Some(only) => days.account_rows(f, n + 1, only)?,
         None => days.rows(f, n + 1)?,
     };
-    let curve = format!(
-        "SELECT days, count(*) AS n FROM (SELECT distinct_id, count(DISTINCT day) AS days \
-         FROM ({last}) d WHERE day < {today} AND day >= {first}{feature} GROUP BY distinct_id) a \
-         GROUP BY days",
-        first = today - n,
-    );
-    let groups = |column: &'static str| {
-        let sql = groups_sql(&last, column, today, n);
-        async move {
-            if !(whole && ask.groups) {
-                return Ok::<_, crate::EngineError>(Vec::new());
-            }
-            Ok(q.sql(project, &sql).await?.rows)
-        }
-    };
-    let (changes, curve, roles, features) = futures::try_join!(
-        async { Ok::<_, crate::EngineError>(q.sql(project, &changes).await?.rows) },
-        async { Ok::<_, crate::EngineError>(q.sql(project, &curve).await?.rows) },
-        groups("role"),
-        groups("feature"),
-    )?;
+    let curves = curves_sql(&last, &feature, whole && ask.groups, today, n);
+    let (changes, curves) = futures::try_join!(q.sql(project, &changes), q.sql(project, &curves))?;
 
     // What is read from the events needs them on disk: the days whose
     // events are gone, whatever their rollups.
@@ -317,8 +298,8 @@ pub async fn read(
             "The app's rhythm is not known: the usual period of {n} days applies."
         ));
     }
-    let growth = growth(&changes, today, n, count);
-    let active_days = spread(&curve, n);
+    let growth = growth(&changes.rows, today, n, count);
+    let (active_days, roles, features) = curves_of(&curves.rows, n);
     let people = active_days.iter().sum();
     let mut sentences: Vec<String> = growth
         .last()
@@ -336,8 +317,8 @@ pub async fn read(
         active_days,
         growth,
         accounts,
-        roles: grouped(&roles, n),
-        features: grouped(&features, n),
+        roles,
+        features,
         sentences,
         unavailable_days: if account.is_some() {
             gone
@@ -354,6 +335,9 @@ pub async fn read(
 /// further condition on the rows. With `known`, someone who had an account
 /// before the period is back, not new, even when the days read do not
 /// reach their last use.
+///
+/// The periods someone was active in are the bits of one number, `used`,
+/// and those with the same ones are counted together.
 fn growth_sql(
     rows: &str,
     who: &str,
@@ -366,41 +350,88 @@ fn growth_sql(
     let (join, earlier) = if known {
         (
             format!(
-                " LEFT JOIN (SELECT person, {day} AS first FROM persons) s ON c.who = s.person",
+                " LEFT JOIN (SELECT person, {day} AS first FROM persons) s ON a.who = s.person",
                 day = epoch_day("COALESCE(signed_up, first_seen)")
             ),
-            format!("(c.older IS NULL AND s.first < {today} - {n} * (c.p + 1))"),
+            format!("coalesce(s.first < {today} - {n} * (a.oldest + 1), false)"),
         )
     } else {
         (String::new(), "false".to_owned())
     };
+    let periods: Vec<String> = (0..=count).map(|p| p.to_string()).collect();
     format!(
-        "WITH a AS (SELECT DISTINCT {who} AS who, ({today} - 1 - day) / {n} AS p FROM ({rows}) d \
+        "WITH d AS (SELECT {who} AS who, ({today} - 1 - day) / {n} AS p FROM ({rows}) r \
                     WHERE day < {today} AND day >= {first}{only}), \
-         c AS (SELECT who, p, lag(p) OVER (PARTITION BY who ORDER BY p DESC) AS older, \
-                 lead(p) OVER (PARTITION BY who ORDER BY p DESC) AS newer FROM a) \
-         SELECT c.p AS p, count(*) AS active, \
-                sum(CASE WHEN c.older = c.p + 1 THEN 1 ELSE 0 END) AS stayed, \
-                sum(CASE WHEN c.older > c.p + 1 OR {earlier} THEN 1 ELSE 0 END) AS back, \
-                sum(CASE WHEN c.newer IS NULL OR c.newer < c.p - 1 THEN 1 ELSE 0 END) AS gone \
-         FROM c{join} GROUP BY c.p",
+         a AS (SELECT who, bit_or(1 << p) AS used, max(p) AS oldest FROM d GROUP BY who), \
+         b AS (SELECT a.used AS used, {earlier} AS earlier FROM a{join}), \
+         c AS (SELECT used, earlier, count(*) AS people FROM b GROUP BY used, earlier), \
+         e AS (SELECT used, earlier, people, unnest(make_array({periods})) AS p FROM c), \
+         g AS (SELECT p, people, earlier, (used >> p) & 1 AS here, used >> (p + 1) AS older, \
+                 CASE WHEN p = 0 THEN 0 ELSE (used >> (p - 1)) & 1 END AS newer FROM e) \
+         SELECT p, sum(people) AS active, \
+                sum(CASE WHEN (older & 1) = 1 THEN people ELSE 0 END) AS stayed, \
+                sum(CASE WHEN (older & 1) = 0 AND (older > 0 OR earlier) THEN people ELSE 0 END) AS back, \
+                sum(CASE WHEN newer = 0 THEN people ELSE 0 END) AS gone \
+         FROM g WHERE here = 1 GROUP BY p",
+        periods = periods.join(", "),
         first = today - n * (count + 1),
     )
 }
 
-/// The curve of the last period per value of `column`, for the values
-/// with the most people.
-fn groups_sql(rows: &str, column: &str, today: i64, n: i64) -> String {
+/// The curve of the last period in `rows`, those that pass `only`: of
+/// everyone (`k` is empty) and, with `groups`, per role (`r` and its name)
+/// and per feature (`f` and its key), for the [`GROUPS`] of each with the
+/// most people. One read for all of them.
+fn curves_sql(rows: &str, only: &str, groups: bool, today: i64, n: i64) -> String {
+    let things = if groups {
+        "unnest(make_array(CAST('' AS VARCHAR), CAST('r' || role AS VARCHAR), \
+           CAST('f' || feature AS VARCHAR)))"
+    } else {
+        "''"
+    };
     format!(
-        "WITH g AS (SELECT {column} AS k, distinct_id, count(DISTINCT day) AS days FROM ({rows}) d \
-                    WHERE day < {today} AND day >= {first} AND {column} IS NOT NULL \
-                    GROUP BY {column}, distinct_id), \
-         t AS (SELECT k, count(*) AS people FROM g GROUP BY k), \
-         kept AS (SELECT k FROM t WHERE people >= {MIN_PEOPLE} ORDER BY people DESC, k LIMIT {GROUPS}) \
-         SELECT g.k AS k, g.days AS days, count(*) AS n FROM g JOIN kept ON g.k = kept.k \
-         GROUP BY g.k, g.days",
+        "WITH x AS (SELECT {things} AS k, distinct_id, day FROM ({rows}) d \
+                    WHERE day < {today} AND day >= {first}{only}), \
+         g AS (SELECT k, distinct_id, count(DISTINCT day) AS days FROM x \
+               WHERE k IS NOT NULL GROUP BY k, distinct_id), \
+         h AS (SELECT k, days, count(*) AS n FROM g GROUP BY k, days), \
+         t AS (SELECT k, days, n, sum(n) OVER (PARTITION BY k) AS people FROM h), \
+         r AS (SELECT k, days, n, people, \
+                 dense_rank() OVER (PARTITION BY substr(k, 1, 1) ORDER BY people DESC, k) AS place \
+               FROM t WHERE k = '' OR people >= {MIN_PEOPLE}) \
+         SELECT k, days, n FROM r WHERE place <= {GROUPS}",
         first = today - n,
     )
+}
+
+/// The curves in the rows of [`curves_sql`]: of everyone, per role and per
+/// feature.
+fn curves_of(rows: &[Map<String, Value>], n: i64) -> (Vec<i64>, Vec<Group>, Vec<Group>) {
+    let mut of: BTreeMap<String, Vec<&Map<String, Value>>> = BTreeMap::new();
+    for r in rows {
+        if let Some(k) = text(r, "k") {
+            of.entry(k).or_default().push(r);
+        }
+    }
+    let everyone = spread(of.remove("").unwrap_or_default(), n);
+    let groups = |kind: char| {
+        let mut out: Vec<Group> = of
+            .iter()
+            .filter_map(|(k, rows)| Some((k.strip_prefix(kind)?, rows)))
+            .map(|(key, rows)| {
+                let active_days = spread(rows.iter().copied(), n);
+                Group {
+                    key: key.to_owned(),
+                    people: active_days.iter().sum(),
+                    active_days,
+                }
+            })
+            .collect();
+        // Stable: the names' order on a tie.
+        out.sort_by_key(|g| std::cmp::Reverse(g.people));
+        out
+    };
+    (everyone, groups('r'), groups('f'))
 }
 
 /// The growth accounting from the rows of [`growth_sql`], oldest first,
@@ -445,30 +476,6 @@ fn spread<'a>(rows: impl IntoIterator<Item = &'a Map<String, Value>>, n: i64) ->
             *x += int(r, "n");
         }
     }
-    out
-}
-
-/// The groups from the rows of [`groups_sql`], the most people first.
-fn grouped(rows: &[Map<String, Value>], n: i64) -> Vec<Group> {
-    let mut by: BTreeMap<String, Vec<&Map<String, Value>>> = BTreeMap::new();
-    for r in rows {
-        if let Some(k) = text(r, "k") {
-            by.entry(k).or_default().push(r);
-        }
-    }
-    let mut out: Vec<Group> = by
-        .into_iter()
-        .map(|(key, rs)| {
-            let active_days = spread(rs, n);
-            Group {
-                key,
-                people: active_days.iter().sum(),
-                active_days,
-            }
-        })
-        .collect();
-    // Stable: the names' order on a tie.
-    out.sort_by_key(|g| std::cmp::Reverse(g.people));
     out
 }
 

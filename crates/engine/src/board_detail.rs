@@ -289,17 +289,25 @@ pub async fn retention_cohorts(
     map: Option<(&FeatureMap, i64)>,
 ) -> Result<Vec<RetentionRow>> {
     let q = &q.with_params(&f.params()?);
-    let (m, version) = (map.map(|(m, _)| m), map.map(|(_, v)| v));
     let now = Utc::now();
-    let src = source(m);
-    let people = board_people::People {
-        src: &src,
-        role: role_of(m),
-        task: "feature IS NOT NULL",
-        rolled: board_people::rolled_days(q, project, "person_day", version, now).await?,
-        now,
-    };
-    tasks::retention(q, project, &people.rows(f, 90)?, f).await
+    // The first and the last event of a person's day are all the cohorts
+    // need: a day counts whatever the map it was rolled up with, and the
+    // map in force names the role here (as in `churn::stay`).
+    let m = map.map(|(m, _)| m);
+    let rolled = crate::releases::rolled_days(q, project, now).await?;
+    let (skip, rolled) = board_people::split(&rolled, now, 90, f, &role_of(m));
+    let mut rows = format!(
+        "SELECT distinct_id, min(timestamp) AS first_ts, max(timestamp) AS last_ts \
+         FROM {src} WHERE {w}{skip} GROUP BY distinct_id, date",
+        src = source(m),
+        w = f.clause_at(90, now)?,
+    );
+    if let Some(w) = rolled {
+        rows.push_str(&format!(
+            " UNION ALL SELECT person AS distinct_id, first_ts, last_ts FROM person_day WHERE {w}"
+        ));
+    }
+    tasks::retention(q, project, &format!("({rows}) AS people"), f).await
 }
 
 /// The releases table alone, as the whole board gives it.

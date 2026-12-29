@@ -33,9 +33,15 @@ pub(crate) fn among<'a>(column: &str, values: impl IntoIterator<Item = &'a str>)
     if list.len() <= WRITTEN {
         return Ok(format!("{column} IN ({list})"));
     }
-    let name = format!("one_of_{:016x}", hash(&values));
-    functions::define_set(&name, values);
-    Ok(format!("{name}({column})"))
+    Ok(held(column, &values))
+}
+
+/// [`among`] with a function whatever the length of the list, as the ids of
+/// people need: they stay out of the text of the query, so out of the logs.
+pub(crate) fn held(column: &str, values: &BTreeSet<&str>) -> String {
+    let name = format!("one_of_{:016x}", hash(values));
+    functions::define_set(&name, values.iter().copied());
+    format!("{name}({column})")
 }
 
 /// What `column` becomes by `pairs` (a value, and what it becomes), in SQL;
