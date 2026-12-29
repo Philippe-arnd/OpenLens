@@ -47,7 +47,7 @@ Optional settings go in the task's `env` block ([the list](README.md#optional-se
 
 ## Updates
 
-The job follows a channel: a minor such as `:0.6` (patches only) or `:latest`, never `:edge`. Nomad does not look at a tag again by itself, so `openlens-nomad-update` asks GHCR for the digest behind the channel and runs the job on that digest. The same digest is no change: nothing restarts. A new one is a new version of the job, which Nomad rolls out and reverts on failure. With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) installed, it checks the image signature first ([Verify what you run](README.md#verify-what-you-run)). It needs `curl`, `jq` and the `nomad` CLI with a token allowed to run the job (`NOMAD_ADDR`, `NOMAD_TOKEN`).
+The job follows a channel: a minor such as `:0.19` (patches only) or `:latest`, never `:edge`. Nomad does not look at a tag again by itself, so `openlens-nomad-update` asks GHCR for the digest behind the channel and runs the job on that digest. The same digest is no change: nothing restarts. A new one is a new version of the job, which Nomad rolls out and reverts on failure. With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) installed, it checks the image signature first ([Verify what you run](README.md#verify-what-you-run)). It needs `curl`, `jq` and the `nomad` CLI with a token allowed to run the job (`NOMAD_ADDR`, `NOMAD_TOKEN`).
 
 ```sh
 sudo curl -fsSL -o /usr/local/bin/openlens-nomad-update \
@@ -57,7 +57,7 @@ sudo chmod 755 /usr/local/bin/openlens-nomad-update
 17 4 * * * /usr/local/bin/openlens-nomad-update /srv/nomad/openlens.nomad.hcl 0.6 -var public_url=https://analytics.example.com
 ```
 
-It waits for the deployment and exits with an error when Nomad reverted it, so cron mails you. A reverted digest is remembered in `.openlens-failed-digests` next to the job file, and later runs wait for the next image.
+It waits for the deployment of the job version it submitted and exits with an error when that one failed and Nomad reverted it, so cron mails you. The digest that failed is remembered in `.openlens-failed-digests` next to the job file, and later runs wait for the next image.
 
 ### Roll back
 
