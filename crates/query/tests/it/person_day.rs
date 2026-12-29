@@ -78,7 +78,7 @@ async fn roll_up(q: &QueryEngine, root: &std::path::Path, days: &[&str]) -> Vec<
             .await
             .unwrap();
         names.extend(batches.iter().map(|(n, _)| *n));
-        let g = rollup::generation();
+        let g = rollup::erasures(root, "a");
         assert!(rollup::write(root, "a", day(d), g, &batches).unwrap());
     }
     names
@@ -191,7 +191,7 @@ async fn person_day_matches_the_events_and_forgets_the_erased() {
 
     // Rolling a day up again (all its tables) gives the same rows.
     let batches = q.rollup_day("a", DAYS[1], None, &features()).await.unwrap();
-    let g = rollup::generation();
+    let g = rollup::erasures(root, "a");
     assert!(rollup::write(root, "a", day(DAYS[1]), g, &batches).unwrap());
     assert_eq!(rows(&q, all).await, before);
 

@@ -160,7 +160,7 @@ async fn roll_up(root: &std::path::Path, version: i64) -> Vec<chrono::NaiveDate>
     for d in &days {
         let label = d.format("%Y-%m-%d").to_string();
         let batches = q.rollup_day("p", &label, None, &features).await.unwrap();
-        assert!(rollup::write(root, "p", *d, rollup::generation(), &batches).unwrap());
+        assert!(rollup::write(root, "p", *d, rollup::erasures(root, "p"), &batches).unwrap());
     }
     days
 }
@@ -397,7 +397,7 @@ async fn a_board_computed_between_two_tables_of_a_day_has_the_same_numbers() {
             .rollup_day("p", &label, Some(&[*table]), &features)
             .await
             .unwrap();
-        assert!(rollup::write(root, "p", *day, rollup::generation(), &batches).unwrap());
+        assert!(rollup::write(root, "p", *day, rollup::erasures(root, "p"), &batches).unwrap());
     }
     assert_eq!(from_every_table(root).await, events_only);
 }
@@ -480,7 +480,9 @@ async fn a_day_with_neither_its_events_nor_a_matching_rollup_is_named() {
     // (empty tables, as with another map's rows); only `gone` lost its
     // events, as the cold tier or the retention would.
     for d in [gone, kept] {
-        assert!(rollup::write(root, "p", d, rollup::generation(), &rollup::empty()).unwrap());
+        assert!(
+            rollup::write(root, "p", d, rollup::erasures(root, "p"), &rollup::empty()).unwrap()
+        );
     }
     let q = QueryEngine::new(root, Limits::default());
     let m = map(1);
@@ -533,7 +535,7 @@ async fn make(
     let features = day_features(Some((&m, version)));
     let label = day.format("%Y-%m-%d").to_string();
     let batches = q.rollup_day("p", &label, wanted, &features).await.unwrap();
-    assert!(rollup::write(root, "p", day, rollup::generation(), &batches).unwrap());
+    assert!(rollup::write(root, "p", day, rollup::erasures(root, "p"), &batches).unwrap());
 }
 
 /// The days the board and the map page say they cannot count, with the

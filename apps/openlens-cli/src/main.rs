@@ -38,6 +38,7 @@ mod recurring;
 mod release;
 mod session_digest;
 mod status_page;
+mod storage;
 mod subtraction;
 mod usage;
 mod verify;
@@ -378,6 +379,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Maintenance { action } => maintenance::run(&client()?, action),
         Command::Announce { action } => announce::run(&client()?, action),
         Command::StatusPage { action } => status_page::run(&client()?, action),
+        Command::Storage { action } => storage::run(&client()?, action),
         Command::Feedback {
             project,
             feature,

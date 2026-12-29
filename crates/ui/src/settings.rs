@@ -89,6 +89,8 @@ pub struct StorageView {
     /// What the disk allows (#632): the engine's `capacity.get`, or why
     /// it failed.
     pub capacity: Result<openlens_engine::capacity::Capacity, String>,
+    /// What is on S3 only (#1227).
+    pub s3: crate::S3Holdings,
     /// After an action.
     pub notice: Option<String>,
     /// After a failed action.
@@ -909,6 +911,7 @@ pub fn storage(v: &StorageView) -> Markup {
                 more: html! {},
             })))
             @if let Some(b) = &v.cold_blocked { p.alert role="alert" { "Nothing moves: " (b) "." } }
+            @if v.bucket.is_some() { (crate::s3_holdings::card(&v.s3, v.cold_days, v.cold_on)) }
             (summary_card("backups", "clock", "Backups", &[
                 ("When", html! {
                     @match v.plan.schedule.as_str() {

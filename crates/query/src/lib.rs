@@ -28,6 +28,7 @@ use datafusion::prelude::{Expr, SQLOptions, SessionConfig, SessionContext, col};
 use futures::StreamExt;
 
 mod aggregate;
+mod day_files;
 mod failing;
 pub mod functions;
 mod host;
@@ -43,7 +44,7 @@ use offload::offload;
 mod reads;
 pub use reads::{QueryReads, Reads};
 mod retry;
-pub use retry::replacing;
+pub use openlens_storage::rollup::replacing;
 mod rollup;
 mod slots;
 pub use openlens_storage::DaySize;
@@ -330,7 +331,7 @@ impl QueryEngine {
         {
             tracing::warn!(%err, "temporary files of queries could not be deleted");
         }
-        let runtime = runtime_builder(&root, limits.memory).build_arc().ok();
+        let runtime = day_files::runtime(&root, limits.memory).ok();
         let hot_slots = host::query_slots(
             u64::try_from(limits.memory).unwrap_or(u64::MAX),
             host::query_threads(),
@@ -783,8 +784,7 @@ impl QueryEngine {
     fn session(&self) -> Result<SessionContext, QueryError> {
         let runtime = match &self.runtime {
             Some(r) => r.clone(),
-            None => runtime_builder(&self.root, self.limits.memory)
-                .build_arc()
+            None => day_files::runtime(&self.root, self.limits.memory)
                 .map_err(|e| QueryError::Storage(e.to_string()))?,
         };
         let threads = if self.alone { 1 } else { host::query_threads() };
