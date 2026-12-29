@@ -206,6 +206,31 @@ fn a_finding_on_a_feature_comes_first_with_its_words() {
     assert!(s.note.as_deref().unwrap().contains("could not be read"));
 }
 
+/// Revenue that could not be read is said, never taken for none.
+#[test]
+fn revenue_that_could_not_be_read_is_not_a_feature_that_earns_nothing() {
+    let share = "  - key: share\n    name: Share\n";
+    let m =
+        openlens_featuremap::parse(&MAP.replace(share, &format!("{share}    success: shared\n")))
+            .map
+            .unwrap();
+    let with = |revenue| {
+        let v = Value { revenue, ..value() };
+        review(&m, &health(Audience::Normal), &releases(), &v, "production")
+    };
+    let said = |s: &Subtraction| {
+        let of = one(s, "share").evidence();
+        of.iter().any(|l| l.contains("Revenue"))
+    };
+    let s = with(None);
+    assert!(s.note.as_deref().unwrap().contains("revenue"));
+    assert!(one(&s, "share").revenue_unread && said(&s));
+    // No success event: no revenue to read.
+    assert!(!one(&s, "editor").revenue_unread);
+    let s = with(Some(Vec::new()));
+    assert!(s.note.is_none() && !one(&s, "share").revenue_unread && !said(&s));
+}
+
 #[test]
 fn effort_is_unknown_without_a_link_a_release_or_a_match() {
     let m = map();
