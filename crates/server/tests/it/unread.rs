@@ -359,3 +359,30 @@ async fn web_vitals_that_cannot_be_read_are_said_on_the_pages_page() {
     assert!(page.contains(unread), "{page}");
     assert!(!page.contains("No measurements yet"), "{page}");
 }
+
+/// "Watch one" on the Churn page: sessions that cannot be read are not
+/// sessions that nobody recorded.
+#[tokio::test]
+async fn churned_sessions_that_cannot_be_read_are_an_error() {
+    let mut h = harness();
+    let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let uri = "/p/default/watch?churned_at=billing&env=staging&role=owner";
+    let watch = async |h: &Harness| get(h, uri, Some(&owner), false).await;
+    let none = watch(&h).await;
+    assert_eq!(none.status(), StatusCode::OK);
+    assert!(body_text(none).await.contains("No recording yet"));
+    h.state.query = h
+        .state
+        .query
+        .failing_for_tests(&["WHERE gone = 1 AND place = "]);
+    let r = watch(&h).await;
+    assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        body_text(r)
+            .await
+            .contains("sessions could not be read now")
+    );
+}

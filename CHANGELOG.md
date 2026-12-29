@@ -68,6 +68,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The *Live* page keeps the time zone of its address when it refreshes** (#1277): with `tz=`, the times moved back to the zone of the browser after 10 seconds.
 - **The *Jobs* card of the *Uptime* page says when the jobs cannot be read** (#1277). It said that no job had checked in, and showed the switch that counts them in availability as off, so that saving it turned it off.
 - **The *Pages* page says when the Web Vitals cannot be read** (#1277). It said that there were no measurements yet.
+- ***Watch one*, on *People › Churn*, keeps the filters of the page** (#1277). From staging it opened a session of production, or said that none was recorded. It also says when the sessions or the recordings cannot be read.
 <!-- 0.21 end -->
 
 ### Added

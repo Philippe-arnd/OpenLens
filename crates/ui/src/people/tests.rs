@@ -853,3 +853,27 @@ fn churn_no_longer_lists_how_long_they_stay() {
     assert!(!html.contains("How long they stay"));
     assert!(html.contains("/p/d/retention"));
 }
+
+/// "Watch one" looks where the page looks: it left the filters out, so a
+/// staging page opened a session of production, or found none.
+#[test]
+fn a_session_to_watch_keeps_the_filters_of_the_page() {
+    let c = ChurnReport {
+        last_place: vec![("billing".into(), 12, 0.4, 0.1)],
+        ..ChurnReport::default()
+    };
+    let x = ChurnExtras {
+        admin: false,
+        churn_event: None,
+        exit: Default::default(),
+        audiences: Some(Vec::new()),
+    };
+    let f = Filters {
+        environment: "staging".into(),
+        role: Some("owner".into()),
+        ..Filters::default()
+    };
+    let html = render(churn(&project(), &Board::default(), &f, &c, &x));
+    let link = "/p/d/watch?churned_at=billing&amp;env=staging&amp;role=owner\"";
+    assert!(html.contains(link), "{html}");
+}
