@@ -619,6 +619,10 @@ fn the_addresses_of_an_error_lose_their_query() {
             "Error: boom\n    at f (http://a.example/n:9:121)\n    at HTTPS://a.example/v.js:1:200",
         ),
         (
+            "f@https://a.example:8443/v.js?v=2:3:10",
+            "f@https://a.example:8443/v.js:3:10",
+        ),
+        (
             "eval at g (http://a.example/n?id=marie:9:12), <anonymous>:1:1",
             "eval at g (http://a.example/n:9:12), <anonymous>:1:1",
         ),
@@ -768,7 +772,7 @@ fn ordinary_error_text_is_not_masked() {
         "basic authentication is off, bearer credentials missing",
         "used input_tokens=1234 of max_tokens: 4096",
         "at getToken (https://app.test/assets/token.js:12:4567)\n    at token:12:5",
-        "f@https://app.test:8443/a.js?v=2:3:10",
+        "f@https://app.test:8443/a.js:3:10",
         "user 4f9c2d1e-8b7a-4c6d-9e0f-1a2b3c4d5e6f at 1798476444123",
         "-----BEGIN PUBLIC KEY----- é\u{1F600}",
         "-----BEGIN",
