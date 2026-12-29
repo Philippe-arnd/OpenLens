@@ -567,7 +567,7 @@ pub fn errors(
                     body: html! { @for (i, g) in groups.iter().enumerate() {
                         tr {
                             th scope="row" {
-                                span.ev.ev-error title="Error" { (icon("alert")) span.sr-only { "Error: " } (g.sample.get(..160).unwrap_or(&g.sample)) }
+                                span.ev.ev-error title="Error" { (icon("alert")) span.sr-only { "Error: " } (g.sample.chars().take(160).collect::<String>()) }
                                 " " (origin_tag(g.server))
                                 br;
                                 @if g.server { (linked_sessions(p.id, g)) br; }
