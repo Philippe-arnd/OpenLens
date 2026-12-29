@@ -129,3 +129,57 @@ async fn a_daily_id_never_becomes_a_person_nor_leads_to_one() {
         "{kept:?}"
     );
 }
+
+/// Is the flag `half` on for `id`, asked from the address `ip`?
+async fn half_is_on(h: &Harness, ip: Option<&str>, id: &str) -> bool {
+    let mut req =
+        Request::get(format!("/flags?key={}&distinct_id={id}", h.key)).header("user-agent", UA);
+    if let Some(ip) = ip {
+        req = req.header("x-forwarded-for", ip);
+    }
+    let resp = router(h.state.clone())
+        .oneshot(req.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_str(&body_text(resp).await).unwrap();
+    v["flags"].as_array().unwrap().iter().any(|f| f == "half")
+}
+
+#[tokio::test]
+async fn the_flags_of_a_browser_that_keeps_no_id_hold_for_the_day() {
+    let h = harness();
+    let resp = router(h.state.clone())
+        .oneshot(
+            Request::put("/api/projects/default/flags/half")
+                .header("authorization", "Bearer adm_test")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"key":"half","enabled":true,"rollout":50}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mut answers = BTreeSet::new();
+    for n in 1..=24 {
+        let ip = format!("198.51.100.{n}");
+        let visitor = half_is_on(&h, Some(&ip), "$cookieless").await;
+        assert_eq!(
+            half_is_on(&h, Some(&ip), "$cookieless").await,
+            visitor,
+            "{ip}: again"
+        );
+        assert_eq!(
+            half_is_on(&h, Some(&ip), "$cookieless_user").await,
+            visitor,
+            "{ip}: signed in"
+        );
+        answers.insert(visitor);
+    }
+    assert_eq!(answers.len(), 2, "half of them, not all or nobody");
+    // No address to tell the browsers by: one answer for all, and it stays.
+    let first = half_is_on(&h, None, "$cookieless").await;
+    for _ in 0..8 {
+        assert_eq!(half_is_on(&h, None, "$cookieless_user").await, first);
+    }
+}

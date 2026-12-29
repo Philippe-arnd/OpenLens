@@ -105,6 +105,16 @@ impl Client {
         let today = now.format("%Y-%m-%d").to_string();
         Some(visitor(&salt(meta, &today), project, &ip, &self.ua))
     }
+
+    /// The id that decides the flags of `id`, when that is a daily one: the
+    /// visitor's of today, signed in or not, so that the answer is the same
+    /// for the day (D-296). Without an address, everybody gets one answer.
+    pub(crate) fn flags_id(&self, meta: &Meta, project: &str, id: &str) -> Option<String> {
+        is_daily(id).then(|| {
+            self.visitor(meta, project, Utc::now())
+                .unwrap_or_else(|| PLACEHOLDER.to_owned())
+        })
+    }
 }
 
 fn in_session(e: &Event) -> bool {
