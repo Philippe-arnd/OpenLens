@@ -52,6 +52,7 @@ pub(crate) fn incident_kind(rule: &str) -> &'static str {
     match rule {
         "traffic" => "traffic stopped",
         "down" => "down",
+        "cert" | "cert_expired" => "certificate",
         r if r.starts_with("budget_") || (r.starts_with("env:") && r.contains(":budget_")) => {
             "error budget"
         }
@@ -273,6 +274,14 @@ mod tests {
             !html.contains("style=")
                 && !crate::palette_script::without_palette(&html).contains("<script")
         );
+    }
+
+    #[test]
+    fn a_certificate_is_not_a_regression() {
+        let regression = incident_kind("guardrail:bounce_rate");
+        for rule in ["cert", "cert_expired"] {
+            assert_ne!(incident_kind(rule), regression, "{rule}");
+        }
     }
 
     #[test]
