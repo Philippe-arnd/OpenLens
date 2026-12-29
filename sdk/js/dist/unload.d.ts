@@ -36,8 +36,6 @@ export declare function bytes(s: string): number;
 export declare function park(store: Store, item: Parked): void;
 /** The parked requests still worth sending, removed from the store. */
 export declare function takeParked(store: Store, now: number): Parked[];
-/** Forget every parked request (consent withdrawn). */
-export declare function clearParked(store: Store): void;
 /** How a leaving page sends a request: with the budget it has left. */
 export interface Sender {
     /** `navigator.sendBeacon`-like: true when the browser took it. */
