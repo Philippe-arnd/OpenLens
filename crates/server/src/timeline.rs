@@ -156,7 +156,8 @@ pub(crate) async fn page(
         tz: crate::auth::tz_for(&state, &headers),
         ..openlens_engine::Filters::default()
     };
-    let releases: Vec<(String, String)> =
+    // Without them, the rest still shows, and the page says it.
+    let releases: Option<Vec<(String, String)>> =
         crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
             .await
             .map(|b| {
@@ -165,7 +166,10 @@ pub(crate) async fn page(
                     .map(|r| (r.release.clone(), r.first_seen.clone()))
                     .collect()
             })
-            .unwrap_or_default();
+            .inspect_err(|err| tracing::warn!(project = %p.id, %err, "releases not read"))
+            .ok();
+    let unread = releases.is_none();
+    let releases = releases.unwrap_or_default();
     let marks = match collect(&state, &p.id, &releases, 90, &f.tz) {
         Ok(m) => m,
         Err(e) => {
@@ -185,7 +189,15 @@ pub(crate) async fn page(
     let today = today.format("%Y-%m-%d").to_string();
     html_page(
         StatusCode::OK,
-        openlens_ui::timeline(&info, &marks, &v.id, v.admin, &today, q.pending().as_ref()),
+        openlens_ui::timeline(
+            &info,
+            &marks,
+            unread,
+            &v.id,
+            v.admin,
+            &today,
+            q.pending().as_ref(),
+        ),
     )
 }
 

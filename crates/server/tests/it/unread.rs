@@ -386,3 +386,29 @@ async fn churned_sessions_that_cannot_be_read_are_an_error() {
             .contains("sessions could not be read now")
     );
 }
+
+/// Without the releases, the timeline shows the rest and says it.
+#[tokio::test]
+async fn a_timeline_without_its_releases_says_so() {
+    let mut h = harness();
+    let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let note = h
+        .state
+        .meta
+        .add_note("default", &today, "owner", "owner", "New prices");
+    assert!(note.unwrap() > 0);
+    let releases = "SELECT release, date_part('epoch', min(first)) AS secs";
+    h.state.query = h.state.query.failing_for_tests(&[releases]);
+    let r = get(&h, "/p/default/timeline", Some(&owner), false).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let page = body_text(r).await;
+    assert!(
+        page.contains("The releases could not be read now"),
+        "{page}"
+    );
+    assert!(page.contains("New prices"), "{page}");
+}
