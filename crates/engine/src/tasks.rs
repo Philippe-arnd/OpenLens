@@ -314,6 +314,9 @@ pub struct RetentionRow {
 /// in which a person was active is the week of one of its rows' first or
 /// last event, since a row is one UTC day, which spans two weeks at most
 /// (#452, D-059).
+///
+/// The rows are read once: the weeks of a person are the bits of one
+/// number, and the people with the same ones are counted together.
 pub(crate) async fn retention(
     q: &QueryEngine,
     project: &str,
@@ -321,60 +324,44 @@ pub(crate) async fn retention(
     f: &Filters,
 ) -> Result<Vec<RetentionRow>> {
     let q = &q.with_params(&f.params()?);
-    // Weeks start on Monday in the reader's time zone (D-017).
-    let first = f.local("least(min(ev.first_ts), min(p.first_seen))")?;
-    let here = f.local("min(ev.first_ts)")?;
-    let ts = f.local("act.ts")?;
+    // Weeks start on Monday in the reader's time zone (D-017). They are
+    // numbered from one before the first row, so that none is negative.
     let now = f.local("now()")?;
-    let weeks_after = |week: &str| {
+    let week = |t: &str| {
         format!(
-            "CAST(round((date_part('epoch', {week}) - date_part('epoch', fs.cw)) / 604800) AS BIGINT)"
+            "CAST(floor((date_part('epoch', {t}) - date_part('epoch', date_trunc('week', {now}))) \
+             / 604800) AS BIGINT) + {WEEKS_READ}"
         )
     };
     let sql = format!(
-        "WITH ev AS (SELECT distinct_id, first_ts, last_ts FROM {rows} WHERE {USER}), \
-         fs AS (SELECT ev.distinct_id, date_trunc('week', {first}) AS cw, \
-                  date_trunc('week', {here}) AS hw \
-                FROM ev LEFT JOIN persons p ON ev.distinct_id = p.person GROUP BY ev.distinct_id), \
-         act AS (SELECT distinct_id, first_ts AS ts FROM ev UNION ALL SELECT distinct_id, last_ts AS ts FROM ev), \
-         a AS (SELECT DISTINCT act.distinct_id, fs.cw, \
-                 {k} AS k, {k0} AS k0 \
-               FROM act JOIN fs ON act.distinct_id = fs.distinct_id \
-               WHERE fs.cw >= date_trunc('week', {now}) - INTERVAL '49 days') \
-         SELECT substr(CAST(cw AS VARCHAR), 1, 10) AS week, k, count(*) AS users, \
-           sum(CASE WHEN k = k0 THEN 1 ELSE 0 END) AS starts FROM a GROUP BY cw, k ORDER BY cw, k",
-        k = weeks_after(&format!("date_trunc('week', {ts})")),
-        k0 = weeks_after("fs.hw"),
+        "WITH u AS (SELECT distinct_id, min(first_ts) AS seen, \
+                  bit_or((1 << ({first})) | (1 << ({last}))) AS weeks \
+                FROM {rows} WHERE {USER} GROUP BY distinct_id), \
+         fs AS (SELECT {came} AS came, u.weeks AS weeks \
+                FROM u LEFT JOIN persons p ON u.distinct_id = p.person), \
+         a AS (SELECT date_trunc('week', came) AS cw, weeks >> ({cohort}) AS since FROM fs \
+               WHERE came >= date_trunc('week', {now}) - INTERVAL '49 days') \
+         SELECT substr(CAST(cw AS VARCHAR), 1, 10) AS week, since, count(*) AS users \
+         FROM a GROUP BY cw, since",
+        first = week(&f.local("first_ts")?),
+        last = week(&f.local("last_ts")?),
+        came = f.local("least(u.seen, p.first_seen)")?,
+        cohort = week("came"),
     );
-    let rows = q.sql(project, &sql).await?.rows;
-    let mut cells: Vec<(String, i64, i64)> = Vec::new();
-    // A cohort is everyone in it, each counted on the week of their first
-    // row: under a filter, it can come after the week of their first visit.
-    let mut sizes: BTreeMap<String, i64> = BTreeMap::new();
-    for r in &rows {
+    // Per cohort, everyone in it, then those active 1, 2 … 7 weeks after.
+    // Under a filter, the first row of a person can come after the week of
+    // their first visit: they are in the cohort all the same.
+    let mut cohorts: BTreeMap<String, [i64; 8]> = BTreeMap::new();
+    for r in &q.sql(project, &sql).await?.rows {
         let Some(week) = text(r, "week") else {
             continue;
         };
-        *sizes.entry(week.clone()).or_default() += int(r, "starts");
-        cells.push((week, int(r, "k"), int(r, "users")));
-    }
-    cells.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
-    let mut out: Vec<RetentionRow> = Vec::new();
-    for (week, k, n) in cells {
-        if out.last().is_none_or(|x| x.week != week) {
-            out.push(RetentionRow {
-                users: sizes.get(&week).copied().unwrap_or(0),
-                week,
-                weeks: Vec::new(),
-            });
-        }
-        let Some(row) = out.last_mut() else { continue };
-        if (1..=7).contains(&k) {
-            let i = usize::try_from(k).unwrap_or(1);
-            if row.weeks.len() < i {
-                row.weeks.resize(i, 0.0);
+        let (since, users) = (int(r, "since"), int(r, "users"));
+        let cohort = cohorts.entry(week).or_default();
+        for (k, n) in cohort.iter_mut().enumerate() {
+            if k == 0 || (since >> k) & 1 == 1 {
+                *n += users;
             }
-            row.weeks[i - 1] = n as f64 / row.users.max(1) as f64;
         }
     }
     // A cohort has as many measurable weeks as have started since it began.
@@ -384,15 +371,24 @@ pub(crate) async fn retention(
     );
     let this_week =
         today - chrono::Duration::days(i64::from(today.weekday().num_days_from_monday()));
-    for row in &mut out {
-        let started = chrono::NaiveDate::parse_from_str(&row.week, "%Y-%m-%d").unwrap_or(this_week);
-        let n = usize::try_from((this_week - started).num_days() / 7)
-            .unwrap_or(0)
-            .min(7);
-        row.weeks.resize(n, 0.0);
-    }
-    Ok(out)
+    Ok(cohorts
+        .into_iter()
+        .map(|(week, [users, back @ ..])| {
+            let started = chrono::NaiveDate::parse_from_str(&week, "%Y-%m-%d").unwrap_or(this_week);
+            let n = usize::try_from((this_week - started).num_days() / 7).unwrap_or(0);
+            let share = |n: i64| n as f64 / users.max(1) as f64;
+            RetentionRow {
+                week,
+                users,
+                weeks: back.into_iter().take(n).map(share).collect(),
+            }
+        })
+        .collect())
 }
+
+/// Weeks between the origin of the weeks [`retention`] numbers and this
+/// one: its rows start 90 days ago, so none is before it.
+const WEEKS_READ: i64 = 14;
 
 /// The week whose return the board's retention line compares (#619): a
 /// month after the first visit. Fewer weeks when no two cohorts have

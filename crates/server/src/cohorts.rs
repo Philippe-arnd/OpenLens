@@ -55,7 +55,7 @@ pub(crate) async fn refresh(state: &AppState, project: &str) {
         return;
     }
     let map = crate::load_map(state, project).await;
-    let map = map.as_ref().map(|(m, _)| m);
+    let map = map.as_ref().map(|(m, v)| (m, *v));
     let now = chrono::Utc::now();
     let mut out = HashMap::new();
     for s in on {
@@ -114,7 +114,7 @@ pub(crate) async fn sizes(
         return out;
     }
     let map = crate::load_map(state, project).await;
-    let map = map.as_ref().map(|(m, _)| m);
+    let map = map.as_ref().map(|(m, v)| (m, *v));
     let now = chrono::Utc::now();
     for s in surveys {
         if let Some(t) = &s.target

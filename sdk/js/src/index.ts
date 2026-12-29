@@ -28,7 +28,15 @@ declare global {
 
 export type Props = Record<string, unknown>;
 
+/** How much is measured of the person in front of the page (D-295). */
+export type Mode = "anonymous" | "detailed";
+
 export interface Config {
+  /** `"detailed"` (the default): everything the other options allow.
+   * `"anonymous"`: nothing is stored on the device (as with `cookieless`),
+   * no session is recorded, and `identify` only says that somebody is
+   * signed in, never who. `setMode` changes it at any time. */
+  mode?: Mode;
   /** Store nothing on the device (no cookie, no localStorage): the server
    * derives anonymous visitors and sessions from a hash that changes every
    * day. Session replay is off in this mode. (#273) */
@@ -88,6 +96,8 @@ interface State {
    * day. */
   ih?: string;
   iday?: string;
+  /** In the anonymous mode: somebody is signed in. */
+  user?: boolean;
 }
 
 /** `$lib_version`. The bundles are built and committed on `main`, whose
@@ -112,6 +122,13 @@ let consent: Config["consent"];
 let who: [string, Dimensions] | undefined;
 /** Stopped by a no in another tab: a yes there starts this one again. */
 let paused = false;
+/** The mode the app asked for, kept for `init` when it comes first. */
+let mode: Config["mode"];
+/** The anonymous mode is on (D-295). */
+let anonymous = false;
+/** The other open tabs that use a mode: the anonymous one keeps nothing in
+ * the browser, so there is no `storage` event to tell them. */
+let tabs: BroadcastChannel | undefined;
 let timer: ReturnType<typeof setInterval> | undefined;
 let lastPath = "";
 let activeFlags: string[] = [];
@@ -156,6 +173,10 @@ function uuid(): string {
  * session from a daily rotating hash: the SDK sends this placeholder. */
 const COOKIELESS = "$cookieless";
 
+/** Nothing is kept on the device: the `cookieless` option, or the anonymous
+ * mode. */
+const bare = () => anonymous || cfg!.cookieless;
+
 function storageKey(): string {
   return `openlens_${cfg!.key}`;
 }
@@ -165,7 +186,7 @@ function storageKey(): string {
  * mode (#273). */
 function kept<T>(name: string): T | null {
   try {
-    return cfg!.cookieless ? null : (JSON.parse(localStorage.getItem(storageKey() + name)!) as T);
+    return bare() ? null : (JSON.parse(localStorage.getItem(storageKey() + name)!) as T);
   } catch {
     return null;
   }
@@ -206,7 +227,7 @@ function move(back?: boolean): void {
 
 /** A visitor nobody knows yet. */
 function fresh(): State {
-  const id = () => (cfg!.cookieless ? COOKIELESS : uuid());
+  const id = () => (bare() ? COOKIELESS : uuid());
   return { anon: id(), dims: {}, sid: id(), last: 0 };
 }
 
@@ -218,8 +239,7 @@ function refresh(): void {
   if (consent === "granted") load();
 }
 
-function load(): void {
-  const s = kept<State>("");
+function load(s = kept<State>("")): void {
   if (s && s.dims && s.last >= state.last) state = s;
 }
 
@@ -274,7 +294,7 @@ function base(): Props {
   if (cfg!.release) p.$release = cfg!.release;
   if (build) p.$build = build;
   for (const k of DIMS) if (state.dims[k]) p["$" + k] = state.dims[k];
-  if (state.dims.internal) p.$internal = true;
+  if (state.dims.internal && !anonymous) p.$internal = true;
   // An automated browser says so (WebDriver); the server decides (D-233).
   if (navigator.webdriver) p.$agent = "unknown";
   if (activeFlags.length) p.$flags = activeFlags.join(",");
@@ -389,7 +409,7 @@ function startMood(after: unknown): void {
   window.__openlensMood = {
     after: after.filter((e): e is string => typeof e === "string"),
     key: storageKey(),
-    allowed: () => consent === "granted" && !state.dims.internal,
+    allowed: () => !!deviceStore() && !state.dims.internal,
     busy: () => surveyOpen,
     track,
     flush,
@@ -401,8 +421,9 @@ function startMood(after: unknown): void {
  * the team (#1131). */
 function maybeSurvey(event: string): void {
   if (surveyOpen || (window.__openlensMood && window.__openlensMood.open) || consent !== "granted" || state.dims.internal) return;
-  // Storage blocked: once per user could not be kept.
-  if (!cfg!.cookieless && !deviceStore()) return;
+  // Storage blocked, or a mode everybody may be in: once per user could not
+  // be kept.
+  if ((anonymous || !cfg!.cookieless) && !deviceStore()) return;
   const s = activeSurveys.find((x) => x.trigger === event && !asked.has(x.key) && !kept(`_survey_${x.key}`));
   if (!s) return;
   surveyOpen = true;
@@ -458,7 +479,7 @@ function loadFlags(): void {
   const q = new URLSearchParams({ key: cfg!.key, distinct_id: state.uid || state.anon });
   for (const k of DIMS) if (state.dims[k]) q.set(k, state.dims[k]!);
   for (const [k, v] of Object.entries(state.dims.properties || {}).slice(0, 20)) {
-    if (v !== undefined && v !== null && v !== "") q.set(`p.${k.toLowerCase()}`, String(v).slice(0, 100));
+    if (v != null && v !== "") q.set(`p.${k.toLowerCase()}`, String(v).slice(0, 100));
   }
   const n = ++flagsAsked;
   origFetch(`${cfg!.host}/flags?${q}`)
@@ -505,10 +526,19 @@ function createdAt(v: string | Date | undefined): string | undefined {
 /** Identify the logged-in user and the dimensions OpenLens slices by.
  * `$identify` is sent when it links an anonymous visitor, when the id or a
  * trait changed since the last one of this browser, and at most once a day
- * otherwise (#702, D-107): apps call this on every page load. */
+ * otherwise (#702, D-107): apps call this on every page load. In the
+ * anonymous mode nothing of it is sent, only that somebody is signed in: it
+ * stays in the page's memory, for a person who chooses the detailed one. */
 export function identify(id: string, dims: Dimensions = {}): void {
   if (!cfg || !id) return;
   id = String(id);
+  if (anonymous) {
+    if (who && who[0] !== id) reset();
+    // The same user's traits add up, as below.
+    who = [id, { ...(who && who[1]), ...(writable(dims as Props) as Dimensions) }];
+    sign(who[1].internal || state.dims.internal);
+    return;
+  }
   refresh();
   const anon = state.ih ? undefined : state.anon;
   // Another user takes over nothing of the one before: the same as a logout.
@@ -536,11 +566,22 @@ export function identify(id: string, dims: Dimensions = {}): void {
   loadFlags();
 }
 
+/** Anonymous mode: the events that follow are those of somebody signed in,
+ * and say nothing else of them. The team is not counted among the users
+ * (D-295): its events stay a visitor's. */
+function sign(internal?: boolean): void {
+  state.user = true;
+  state.dims = { internal };
+  state.anon = COOKIELESS + (internal ? "" : "_user");
+}
+
 /** Forget the user (call on logout). A no-op while nobody is identified, so
  * calling it on every logged-out page load does not mint a new visitor. */
 export function reset(): void {
   who = undefined;
-  if (!cfg || !state.uid) return;
+  if (!cfg || !(state.uid || state.user)) return;
+  // Nor is that user found again by a yes or by the detailed mode.
+  delete removed[storageKey()];
   flush();
   state = { ...fresh(), last: Date.now() };
   save();
@@ -574,6 +615,92 @@ export function setConsent(granted: boolean): void {
   }
   // The recorder stops and empties its buffer (#327), or starts afresh.
   wake();
+  tell(undefined, consent);
+}
+
+/** Measure the person anonymously or in detail from now on (D-295), without
+ * a reload; the other open tabs follow. Call it with the choice the app keeps
+ * for the account. Do Not Track, Global Privacy Control and `setConsent` win
+ * over it, and what was done anonymously is never linked to the person. */
+export function setMode(to: Mode): void {
+  mode = to;
+  if (!cfg) return;
+  listen();
+  if ((to !== "detailed") === anonymous) return;
+  change(!anonymous, true);
+  tell(anonymous);
+}
+
+/** Change the mode while the page runs. `here`: the person chose it in this
+ * page, which is seen again, in the new mode. */
+function change(on: boolean, here?: boolean): void {
+  turn(on, here);
+  // What the last page could not send was seen in detail: dropped too.
+  if (on) delete removed.openlens_unsent;
+  if (consent !== "denied") start();
+  wake();
+}
+
+/** The state of the new mode, and nothing of the other one's. */
+function turn(on: boolean, here?: boolean): void {
+  if (on) {
+    refresh();
+    // Its `$identify` goes with the queue: sent if the person comes back.
+    if (who) state.ih = undefined;
+    queue = [];
+    // They were that user's.
+    activeFlags = [];
+    activeVariants = {};
+    // It comes back with the detailed mode, if this page is still open then:
+    // some apps read the choice after `init`, on every page.
+    move();
+    removed[storageKey()] = JSON.stringify(state);
+  } else {
+    // The app reads the choice just after `init`: the page counts once, in
+    // detail. What else was done stays anonymous.
+    if (here && lastPath) queue = queue.filter((e) => !/^\{"event":"\$(pageview|scroll|vital)"/.test(e));
+    flush();
+  }
+  anonymous = on;
+  repeats.clear();
+  activeSurveys = [];
+  if (here) lastPath = "";
+  const { uid, dims, last } = state;
+  state = fresh();
+  if (on) {
+    state.last = last;
+    if (uid) sign(dims.internal);
+  } else load(JSON.parse(removed[storageKey()] || "null"));
+}
+
+/** Follow the other open tabs that use a mode. */
+function listen(): void {
+  if (tabs) return;
+  try {
+    tabs = new BroadcastChannel(storageKey());
+  } catch {
+    // An older browser: a tab stops when another one empties the browser.
+    return;
+  }
+  tabs.onmessage = (e) => {
+    const [on, said, theirs] = e.data as [boolean?, Config["consent"]?, string?];
+    if (on === !anonymous) {
+      if (!on) {
+        // Who is there now is what that tab says, not what this one knew.
+        who = undefined;
+        removed[storageKey()] = theirs!;
+      }
+      change(on);
+    }
+    if (said === "denied") pause();
+    else if (said && paused) setConsent(true);
+  };
+}
+
+/** Tell the other open tabs the mode, if it was set, and the visitor's
+ * answer: a yes starts again those that the change has stopped. */
+function tell(on?: boolean, said: Config["consent"] = consent === "granted" ? consent : undefined): void {
+  if (tabs) tabs.postMessage([on, said, on === false && JSON.stringify(state)]);
 }
 
 /** The visitor said no in another tab, which emptied the browser: nothing
@@ -588,12 +715,13 @@ function pause(): void {
 /** Send queued events now. */
 export function flush(beacon = false): void {
   if (!cfg || consent !== "granted") return;
-  who = undefined;
+  if (!anonymous) who = undefined;
   // The repeats counted since the last flush (#703), one event per
   // fingerprint, in the session of the first.
   for (const r of repeats.take()) enqueue(r.event, r.sid, r.props);
   if (!queue.length) return;
   const batch = queue;
+  const nameless = anonymous;
   const body = `{"sent_at":"${new Date().toISOString()}","batch":[${batch}]}`;
   queue = [];
   const url = `${cfg.host}/capture?key=${encodeURIComponent(cfg.key)}`;
@@ -604,9 +732,10 @@ export function flush(beacon = false): void {
     return;
   }
   // Offline or server unavailable: keep the events for the next flush (same
-  // uuids), so a network blip loses nothing.
+  // uuids), so a network blip loses nothing. Not what was seen in detail once
+  // the mode is anonymous.
   const retry = () => {
-    if (consent === "granted") queue = batch.concat(queue).slice(-MAX_QUEUE);
+    if (consent === "granted" && (nameless || !anonymous)) queue = batch.concat(queue).slice(-MAX_QUEUE);
   };
   post(url, body, body.length < 60000, retry);
 }
@@ -627,11 +756,10 @@ function post(url: string, body: string, keepalive: boolean, failed: () => unkno
 const unloadBudget = new UnloadBudget();
 
 /** localStorage, when the SDK may write to the device at all: not in
- * cookieless mode, not without consent. */
+ * cookieless or anonymous mode, not without consent. */
 function deviceStore(): Store | undefined {
-  if (cfg!.cookieless || consent !== "granted") return undefined;
   try {
-    return localStorage;
+    return bare() || consent !== "granted" ? undefined : localStorage;
   } catch {
     return undefined;
   }
@@ -655,7 +783,7 @@ function resendParked(): void {
   if (!s) return;
   for (const p of takeParked(s, Date.now())) {
     if (!p.url.startsWith(`${cfg!.host}/`)) continue;
-    post(p.url, p.body, false, () => consent === "granted" && park(s, p));
+    post(p.url, p.body, false, () => deviceStore() && park(s, p));
   }
 }
 
@@ -1010,7 +1138,7 @@ function traced(rawUrl: string): boolean {
  * writes it: a `traceparent` of ours would decide the sampling of the
  * app's OpenTelemetry, and `baggage` is forwarded to other services (#601). */
 function linkHeaders(h: Pick<Headers, "get" | "set">): string | undefined {
-  if (!cfg!.cookieless && !idle() && !h.get("x-openlens-session")) h.set("x-openlens-session", state.sid);
+  if (!bare() && !idle() && !h.get("x-openlens-session")) h.set("x-openlens-session", state.sid);
   const m = /^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/.exec((h.get("traceparent") || "").trim());
   return m && !/^0+$/.test(m[1]!) ? m[1] : undefined;
 }
@@ -1022,7 +1150,7 @@ function linkHeaders(h: Pick<Headers, "get" | "set">): string | undefined {
 function arrive(): void {
   const got = takeAnon(location.href);
   if (!got) return;
-  if (got.id && consent !== "denied" && !cfg!.cookieless && mayAdopt(state)) {
+  if (got.id && consent !== "denied" && !bare() && mayAdopt(state)) {
     state.anon = got.id;
     save();
   }
@@ -1070,6 +1198,15 @@ export function init(config: Config): void {
   replayRate = validRate(kept("_rate"));
   sampleRate = validRate(kept("_srate"));
   if (refused) move();
+  mode = mode || config.mode;
+  if (mode) {
+    listen();
+    // Whatever is not the one word that allows more.
+    if (mode !== "detailed") {
+      turn(true);
+      tell(true, refused ? consent : undefined);
+    }
+  }
   arrive();
   if (consent === "denied") return;
   start();
@@ -1099,7 +1236,7 @@ function start(): void {
     // Only a no removes the state: a logout stores another one, and an app
     // that clears the whole storage names no key.
     addEventListener("storage", (e) => {
-      if (e.key !== storageKey()) return;
+      if (e.key !== storageKey() || anonymous) return;
       if (!e.newValue) pause();
       else if (paused) setConsent(true);
     });
@@ -1108,7 +1245,7 @@ function start(): void {
   loadFlags();
   resendParked();
   if (who) identify(...who);
-  if (cfg!.replay !== false && !cfg!.cookieless) startReplay();
+  if (cfg!.replay !== false && !bare()) startReplay();
 }
 
 /** Load the replay recorder once the page is idle (it is a separate, larger bundle). */
@@ -1119,7 +1256,7 @@ function startReplay(): void {
     host: c.host,
     key: c.key,
     ids: () => ({ sid: state.sid, uid: state.uid || state.anon }),
-    allowed: () => consent === "granted",
+    allowed: () => consent === "granted" && !anonymous,
     fetch: origFetch,
     unload: (url, body) => unloadBudget.send(unloadSender(), url, body),
     touch,
@@ -1142,7 +1279,9 @@ function startReplay(): void {
 /** Stop timers (tests, single-page teardown). */
 export function shutdown(): void {
   if (timer) clearInterval(timer);
+  if (tabs) tabs.close();
+  tabs = undefined;
   flush(true);
 }
 
-export default { init, identify, track, feature, feedback, search, isEnabled, variant, reset, flush, setConsent, shutdown };
+export default { init, identify, track, feature, feedback, search, isEnabled, variant, reset, flush, setConsent, setMode, shutdown };

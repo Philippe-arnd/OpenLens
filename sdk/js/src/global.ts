@@ -27,6 +27,7 @@ if (script && script.dataset.key) {
   openlens.init({
     host: d.host || serverOf(script.src),
     key: d.key!,
+    mode: d.mode as "anonymous" | "detailed" | undefined,
     release: detectRelease(script),
     environment: d.environment,
     replay: d.replay !== "off" && d.cookieless === undefined,

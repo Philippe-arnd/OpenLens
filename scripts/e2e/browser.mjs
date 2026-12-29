@@ -48,6 +48,12 @@ const moodPage = `<!doctype html><html lang="en"><head><title>Notes</title></hea
 const moodCsp = `default-src 'none'; script-src ${server}; connect-src ${server}; style-src 'self'; img-src 'self'`;
 const profilePage = (attrs) => `<!doctype html><html><body><button data-feature="export">Export</button>
 <script src="${server}/c.js" data-key="${key}" ${attrs}></script></body></html>`;
+// The anonymous mode (#1233, D-295), in an app that calls `identify` on
+// every page as it always did.
+const anna = { id: "anna-4711", dims: { role: "role-4711", account: "account-4711", properties: { beta: "beta-4711" } } };
+const anonymousPage = `<!doctype html><html><body><button data-feature="export">Export</button>
+<script src="${server}/c.js" data-key="${key}" data-mode="anonymous"></script>
+<script>openlens.identify("${anna.id}", ${JSON.stringify(anna.dims)});</script></body></html>`;
 const site = http
   .createServer((req, res) => {
     if (req.url.startsWith("/_l/")) {
@@ -62,6 +68,7 @@ const site = http
       res.setHeader("content-security-policy", moodCsp);
       return res.end(moodPage);
     }
+    if (req.url === "/anonymous") return res.end(anonymousPage);
     if (profiles[req.url.slice(1)]) return res.end(profilePage(profiles[req.url.slice(1)]));
     res.end(req.url === "/proxied" ? proxied : page);
   })
@@ -220,6 +227,90 @@ if (admin) {
     console.log(`privacy profile "${name}" ok: ${stored} localStorage item(s), no cookie, no replay`);
   }
   await b.close();
+}
+// The anonymous mode (#1233, D-295, D-296): a browser that 0.19.1 filled is
+// emptied, no request says who is signed in, nothing is recorded; then in
+// detail and back without a reload, with a second tab that follows.
+{
+  const b = await chromium.launch(PERSON);
+  const ctx = await b.newContext();
+  const watch = async (path) => {
+    const page = await ctx.newPage();
+    const out = { page, seen: [] };
+    page.on("request", (r) => r.url().startsWith(server) && out.seen.push({ url: r.url(), body: r.postData() || "", headers: JSON.stringify(r.headers()) }));
+    await page.goto(`http://localhost:${port}/${path}`);
+    return out;
+  };
+  const events = (list) => list.filter((r) => r.url.includes("/capture")).flatMap((r) => { try { return JSON.parse(r.body).batch; } catch { return []; } });
+  const recorder = (list) => list.some((r) => /\/r\.js|\/sdk\/r\/|\/r\?/.test(r.url));
+  const kept = (page) => page.evaluate(() => [...Object.keys(localStorage), ...Object.keys(sessionStorage), ...(document.cookie ? ["a cookie"] : [])]);
+  const problems = [];
+  const anonymous = async (when, page, list) => {
+    const left = [...(await kept(page)), ...(await ctx.cookies()).map((c) => c.name)];
+    if (left.length) problems.push(`${when}: the browser keeps ${left.join(", ")}`);
+    if (list.some((r) => /4711/.test(decodeURIComponent(r.url) + r.body + r.headers))) problems.push(`${when}: a request says who is signed in`);
+    if (recorder(list)) problems.push(`${when}: the replay recorder loaded or sent`);
+    const ids = events(list).map((e) => e.distinct_id);
+    if (!ids.includes("$cookieless_user")) problems.push(`${when}: nobody is signed in (${ids.join(", ") || "no event"})`);
+    if (ids.some((d) => !d.startsWith("$cookieless"))) problems.push(`${when}: a device id was sent`);
+  };
+
+  const old = await watch("exempt");
+  await old.page.evaluate(({ key, anna, server }) => {
+    const k = `openlens_${key}`;
+    const state = { anon: "device-4711", uid: anna.id, dims: anna.dims, sid: "session-4711", last: Date.now(), ih: "4711", iday: "2026-12-01", rs: { sid: "session-4711", on: true } };
+    const all = { [k]: state, [`${k}_flags`]: ["flag-4711"], [`${k}_variants`]: {}, [`${k}_rate`]: 1, [`${k}_srate`]: 1, [`${k}_survey_nps`]: 1, [`${k}_mood`]: 1, "openlens_rseq_session-4711": 3, openlens_unsent: [{ url: `${server}/capture?key=${key}`, body: '{"batch":[{"event":"parked","distinct_id":"anna-4711"}]}', at: Date.now() }] };
+    for (const [name, v] of Object.entries(all)) localStorage.setItem(name, JSON.stringify(v));
+  }, { key, anna, server });
+  await old.page.close();
+
+  const one = await watch("anonymous");
+  await one.page.click("button[data-feature=export]");
+  await one.page.evaluate(() => openlens.flush());
+  await one.page.waitForTimeout(3000);
+  await anonymous("anonymous", one.page, one.seen);
+  // The survey set up above, which a browser that keeps nothing would show
+  // on every page.
+  if (await one.page.locator("#openlens-survey").count()) problems.push("anonymous: a survey was shown");
+
+  // A second tab, then the first one goes to detailed.
+  const two = await watch("anonymous");
+  await two.page.waitForTimeout(500);
+  let from = one.seen.length;
+  const recorded = one.page.waitForResponse((r) => r.url().includes("/r?"), { timeout: 25000 }).catch(() => null);
+  await one.page.bringToFront();
+  await one.page.evaluate(() => { openlens.setMode("detailed"); openlens.track("in_detail"); openlens.flush(); });
+  await one.page.click("button[data-feature=export]");
+  if ((await recorded)?.status() !== 200) problems.push("detailed: no recording was stored");
+  const login = events(one.seen.slice(from)).find((e) => e.event === "$identify");
+  if (login?.distinct_id !== anna.id || login.properties.$role !== anna.dims.role) problems.push("detailed: nobody was identified");
+  if (JSON.stringify(login?.properties.$anon_distinct_id || "").includes("cookieless")) problems.push("detailed: linked to the anonymous visit");
+  if (!(await kept(one.page)).length) problems.push("detailed: no state in localStorage");
+  await two.page.evaluate(() => { openlens.track("in_the_other_tab"); openlens.flush(); });
+  await two.page.waitForTimeout(500);
+  if (events(two.seen).find((e) => e.event === "in_the_other_tab")?.distinct_id !== anna.id) problems.push("detailed: the other tab did not follow");
+
+  // And back. What was already on its way may still arrive.
+  await one.page.evaluate(() => { openlens.track("never_sent"); openlens.setMode("anonymous"); });
+  await one.page.waitForTimeout(1000);
+  from = one.seen.length;
+  const other = two.seen.length;
+  for (const t of [one, two]) {
+    await t.page.bringToFront();
+    await t.page.click("button[data-feature=export]");
+    await t.page.evaluate(() => { openlens.track("back"); openlens.flush(); });
+    // Longer than the recorder waits between two chunks.
+    await t.page.waitForTimeout(11000);
+  }
+  await anonymous("anonymous again", one.page, one.seen.slice(from));
+  await anonymous("the other tab", two.page, two.seen.slice(other));
+  if (events([...one.seen, ...two.seen]).some((e) => e.event === "never_sent")) problems.push("anonymous again: what was seen in detail was still sent");
+  await b.close();
+  if (problems.length) {
+    console.error(`anonymous mode: ${problems.join("; ")}`);
+    process.exit(1);
+  }
+  console.log("anonymous mode ok: emptied, nobody named, no recording; detailed and back without a reload, both tabs");
 }
 // The mood check (#1083, D-177): turned on, with a success event to
 // follow. Under the strict CSP it shows after that event, styled, and its
