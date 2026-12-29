@@ -241,14 +241,16 @@ impl Meta {
         Ok(since.and_then(|at| at.parse().ok()))
     }
 
-    /// Note that such an event was received at `at`. Only the first is kept:
-    /// true when it is this one.
+    /// Note that such an event came at `at`. The earliest time is kept: true
+    /// when it is this one.
     pub fn note_anonymous_user(&self, project: &str, at: i64) -> Result<bool> {
-        if self.anonymous_users_since(project)?.is_some() {
-            return Ok(false);
-        }
-        self.set_project_setting(project, ANONYMOUS_USERS, &at.to_string())?;
-        Ok(true)
+        let noted = self.edit_project_setting(project, ANONYMOUS_USERS, |since| {
+            match since.and_then(|s| s.parse::<i64>().ok()) {
+                Some(since) if since <= at => Err(()),
+                _ => Ok((at.to_string(), ())),
+            }
+        })?;
+        Ok(noted.is_ok())
     }
 
     /// The project with this id.
