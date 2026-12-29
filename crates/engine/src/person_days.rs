@@ -37,7 +37,10 @@ impl PersonDays {
         back: i64,
     ) -> Result<Self> {
         let version = map.map(|(_, v)| v);
-        let rolled = board_people::interaction_days_back(q, project, version, now, back).await?;
+        // The first day of the window too, which is cut at the clock's time:
+        // its table still gives who came after it ([`PersonDays::uses`]).
+        let rolled =
+            board_people::interaction_days_back(q, project, version, now, back + 1).await?;
         let from = (now - Duration::days(back)).date_naive();
         let unavailable = crate::unavailable::days(q, project, from, &rolled, &[], now).await?;
         Ok(Self {
@@ -97,11 +100,13 @@ impl PersonDays {
 
     /// The uses of the features over the last `back` days with the filters
     /// `f`, as a query: `distinct_id`, `feature` and `t`, the time of an
-    /// interaction (µs since 1970). The same days as [`PersonDays::rows`],
-    /// for everyone the filters keep, whether they are a user or not: who
-    /// groups the rows asks it once per person.
+    /// interaction (µs since 1970). For everyone the filters keep, whether
+    /// they are a user or not: who groups the rows asks it once per person.
+    ///
+    /// The first day of the window comes from `person_day` as the others do,
+    /// for the uses after the clock's time: its events can be gone.
     pub(crate) fn uses(&self, f: &Filters, back: i64) -> Result<String> {
-        let (skip, rolled) = board_people::split(&self.rolled, self.now, back, f, &self.role);
+        let (skip, rolled) = board_people::split(&self.rolled, self.now, back + 1, f, &self.role);
         let mut sql = format!(
             "SELECT distinct_id, feature, {t} AS t FROM {src} \
              WHERE {w} AND {INTERACTION} AND feature IS NOT NULL{skip}",
@@ -112,8 +117,9 @@ impl PersonDays {
         if let Some(w) = rolled {
             sql.push_str(&format!(
                 " UNION ALL SELECT person AS distinct_id, feature, {t} AS t FROM person_day \
-                 WHERE {w} AND feature IS NOT NULL AND last_interaction_ts IS NOT NULL",
+                 WHERE {w} AND feature IS NOT NULL AND {t} >= {cut}",
                 t = micros("last_interaction_ts"),
+                cut = (self.now - Duration::days(back)).timestamp_micros(),
             ));
         }
         Ok(sql)

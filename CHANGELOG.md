@@ -361,6 +361,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The temporary files of large queries are in the data directory** (#1227), under `query-tmp`, and are deleted at each start. They take 8 GB at most. They were in the temporary directory of the system, where a crash left them.
 
 ### Fixed
+- **People › Retention no longer misses the oldest of its 90 days** (#1193, D-328). When the events of that day were gone, it was left out of the rhythm, and the page said that one older day could not be counted. The daily tables have it.
 - **A page no longer waits for the server's own work** (#1227, D-310). On a small server, a board computed again, the alerts or a daily table could take both of the places that queries have. One is now always left to the pages.
 - **The live numbers of a large app stay recent on a small server** (#1193, D-316). When a board was computed at the same moment as another one, it took much longer, and then rested in proportion: nothing new showed for several minutes. One slow computation no longer counts.
 - **Goals cost much less to follow** (#1227, D-311). Every hour, a project with a goal had its whole board computed. The server now reads only the numbers that its goals and guardrails need, with the same values.
