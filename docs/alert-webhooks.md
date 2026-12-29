@@ -19,7 +19,9 @@ An alert channel (D-128, #800) is a webhook address or an ntfy topic, set for th
 
 Long texts are cut to each service's published limits. Words that come from the app, such as an error's message, make no mention and no named link in Slack, Discord, Teams, Google Chat, Mattermost or Telegram: an invisible space after `<`, `@` and `]` keeps them as text.
 
-**Incidents.** PagerDuty and Opsgenie get the same key for an alert and its resolution: `openlens.<project>.<rule>` (anything but letters, digits, `-`, `_` and `.` becomes `-`). The severity is `critical` for *down* and an expired certificate, `info` for a test, a breached goal guardrail, planned maintenance and an announcement, `warning` otherwise, alert rules included (Opsgenie: P1, P5, P3); a channel's routing reads the same scale. They page a person, so only an alert opens an incident (D-277):
+**Incidents.** PagerDuty and Opsgenie get the same key for an alert and its resolution: `openlens.<project>.<rule>` (anything but letters, digits, `-`, `_` and `.` becomes `-`). The severity is `critical` for *down* and an expired certificate, `info` for a test, a breached goal guardrail, planned maintenance and an announcement, `warning` otherwise, alert rules included (Opsgenie: P1, P5, P3); a channel's routing reads the same scale.
+
+These two services page a person, so only an alert opens an incident there (D-277):
 
 - Planned maintenance, an announcement and what a standing order did are not sent to them: no later message would close the incident. Add another channel for these.
 - A channel's **test** sends the event that closes `openlens.<project>.test`. It checks the address and the key, pages nobody and shows nothing in the tool.
