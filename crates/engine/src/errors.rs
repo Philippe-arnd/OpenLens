@@ -13,7 +13,8 @@
 
 use serde::Serialize;
 
-use crate::{Filters, OCCURRENCES, Result, int, text};
+use crate::population::{per_day, per_day_between};
+use crate::{Filters, OCCURRENCES, Result, Span, int, text};
 use openlens_query::QueryEngine;
 
 /// One group of errors.
