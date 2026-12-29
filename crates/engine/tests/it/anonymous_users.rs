@@ -206,6 +206,39 @@ async fn several_days_are_the_average_of_the_days() {
     }
 }
 
+/// An alert rule on active users reads the average too: a rule under 5
+/// would else never hold, and one over 10 always.
+#[tokio::test]
+async fn a_rule_counts_the_users_of_an_average_day() {
+    let (mut h, p) = TestHost::new();
+    let mut evs = ten_days();
+    for e in &mut evs {
+        e.project = p.id.clone();
+    }
+    super::alert_rules::store(&h, &evs);
+    h.set_identity(identity(h.data_dir(), &p.id, &evs).await);
+    let fields = serde_json::json!({"measure": "active_users", "window_minutes": 2_880,
+        "condition": "below", "value": 1});
+    set(&h, &p, "users", fields).await.unwrap();
+    tick(&h, &p, Utc::now()).await;
+    let check = view(&h, &p, "users").await.check.unwrap();
+    assert_eq!(check.value, Some(6.0), "{check:?}");
+}
+
+/// A project that never received the mark says nothing of it, and counts
+/// each person once.
+#[tokio::test]
+async fn a_project_without_anonymous_users_counts_each_person_once() {
+    let mut evs = ten_days();
+    evs.retain(|e| !e.distinct_id.starts_with(USER));
+    let (_dir, q) = store(&evs);
+    let b = board(&q, "p", &Filters::default(), None).await.unwrap();
+    assert_eq!((b.users.wau, b.users.mau, b.users.known), (1, 1, 1));
+    assert_eq!(b.users.anonymous, 40, "10 days of 4 visitors");
+    assert_eq!(b.population, None);
+    assert_eq!(population::of(&q, "p", "production").await, None);
+}
+
 /// Ten days of an app without anybody in detail: 8 visitors a day, and today
 /// 5 of the 8 people who came are its first anonymous users. Two visitors
 /// meet the same error each day.
@@ -307,37 +340,4 @@ async fn a_past_week_ends_with_its_sunday() {
         .unwrap();
     let mau = weeks.mau.iter().find(|(wk, _)| *wk == monday.to_string());
     assert_eq!(mau.map(|(_, n)| *n), Some(5.0), "{:?}", weeks.mau);
-}
-
-/// An alert rule on active users reads the average too: a rule under 5
-/// would else never hold, and one over 10 always.
-#[tokio::test]
-async fn a_rule_counts_the_users_of_an_average_day() {
-    let (mut h, p) = TestHost::new();
-    let mut evs = ten_days();
-    for e in &mut evs {
-        e.project = p.id.clone();
-    }
-    super::alert_rules::store(&h, &evs);
-    h.set_identity(identity(h.data_dir(), &p.id, &evs).await);
-    let fields = serde_json::json!({"measure": "active_users", "window_minutes": 2_880,
-        "condition": "below", "value": 1});
-    set(&h, &p, "users", fields).await.unwrap();
-    tick(&h, &p, Utc::now()).await;
-    let check = view(&h, &p, "users").await.check.unwrap();
-    assert_eq!(check.value, Some(6.0), "{check:?}");
-}
-
-/// A project that never received the mark says nothing of it, and counts
-/// each person once.
-#[tokio::test]
-async fn a_project_without_anonymous_users_counts_each_person_once() {
-    let mut evs = ten_days();
-    evs.retain(|e| !e.distinct_id.starts_with(USER));
-    let (_dir, q) = store(&evs);
-    let b = board(&q, "p", &Filters::default(), None).await.unwrap();
-    assert_eq!((b.users.wau, b.users.mau, b.users.known), (1, 1, 1));
-    assert_eq!(b.users.anonymous, 40, "10 days of 4 visitors");
-    assert_eq!(b.population, None);
-    assert_eq!(population::of(&q, "p", "production").await, None);
 }
