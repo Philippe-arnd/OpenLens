@@ -111,6 +111,18 @@ pub(crate) fn lasting(daily: Daily) -> String {
     )
 }
 
+/// The condition, after an `AND`, that `person` is one of [`FOLLOWED`], for
+/// rows that are grouped by person before that is asked: nothing unless the
+/// project has anonymous users. With them, most ids can be of one day, and
+/// each would take a group.
+pub(crate) fn only_followed(daily: Daily, person: &str) -> String {
+    if daily.on() {
+        format!(" AND is_followed({person})")
+    } else {
+        String::new()
+    }
+}
+
 impl Span {
     /// `n` people counted once a day over this span, as a number of people.
     pub(crate) fn mean(self, daily: Daily, n: i64) -> i64 {
