@@ -4,9 +4,11 @@ shutdown."""
 import enum
 import json
 import math
+import multiprocessing
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -354,6 +356,34 @@ class SendingTest(unittest.TestCase):
                 "else: ol.capture('u1', 'child')\n",
             )
         self.assertEqual(sorted(n for b in batches for n in names(b)), ["child", "parent"])
+
+    def test_the_workers_of_multiprocessing_send_their_events_when_they_end(self):
+        # A file: a worker that is not forked imports it.
+        code = (
+            "import multiprocessing, sys\n"
+            "from openlens import OpenLens\n"
+            "ol = OpenLens(host=sys.argv[1], key='k', timeout=2)\n"
+            "def work(name): ol.capture('u1', name)\n"
+            "if __name__ == '__main__':\n"
+            "    context = multiprocessing.get_context(sys.argv[2])\n"
+            "    ol.capture('u1', 'parent')\n"
+            "    process = context.Process(target=work, args=('process',))\n"
+            "    process.start()\n"
+            "    process.join()\n"
+            "    pool = context.Pool(2)\n"
+            "    pool.map(work, ['a', 'b', 'c'])\n"
+            "    pool.close()\n"
+            "    pool.join()\n"
+        )
+        env = {**os.environ, "PYTHONPATH": os.path.dirname(os.path.dirname(openlens.__file__))}
+        with tempfile.TemporaryDirectory() as folder:
+            script = os.path.join(folder, "workers.py")
+            with open(script, "w") as f:
+                f.write(code)
+            for method in multiprocessing.get_all_start_methods():
+                with self.subTest(method), server() as (host, batches):
+                    subprocess.run([sys.executable, "-B", script, host, method], env=env, timeout=60, check=True)
+                    self.assertEqual(sorted(n for b in batches for n in names(b)), ["a", "b", "c", "parent", "process"])
 
     def test_a_process_forked_without_the_hooks_of_python_starts_afresh(self):
         with server() as (host, batches):

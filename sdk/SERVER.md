@@ -64,7 +64,7 @@ $ol = new \OpenLens\OpenLens(getenv('OPENLENS_HOST'), getenv('OPENLENS_KEY'), ['
 $ol->capture((string) $user->id, 'invoice_sent'); // sent at the end of the request
 ```
 
-**When events are sent:** every 5 seconds, and as soon as 50 are queued, from the background: `capture` and `identify` never wait for the OpenLens server. What does wait is what gives an answer (`isEnabled`, `checkIn`, `subscription`), `flush`, `shutdown` and the report of a crash. In Python and Ruby the background thread starts with the first event of each process, so a server that forks its workers (gunicorn with `--preload`, Celery, Puma) needs nothing more: each worker sends its own events, never those its parent had queued. uWSGI needs `enable-threads`.
+**When events are sent:** every 5 seconds, and as soon as 50 are queued, from the background: `capture` and `identify` never wait for the OpenLens server. What does wait is what gives an answer (`isEnabled`, `checkIn`, `subscription`), `flush`, `shutdown` and the report of a crash. In Python and Ruby the background thread starts with the first event of each process, so a server that forks its workers (gunicorn with `--preload`, Celery, `multiprocessing`, Puma) needs nothing more to send on time: each worker sends its own events, never those its parent had queued. uWSGI needs `enable-threads`.
 
 PHP has no background thread: events are sent every 50 events and at the end of the request, by the request itself. Under PHP-FPM, the end of the request comes after the response if the app calls `fastcgi_finish_request()`.
 
@@ -72,7 +72,7 @@ PHP has no background thread: events are sent every 50 events and at the end of 
 
 - a process that is killed, and in Node and Python one stopped by a `SIGTERM` that the app does not handle: servers get one at each deployment;
 - in Node, `process.exit()` and an uncaught error;
-- in Python, `os._exit()` and a worker of `multiprocessing` that was forked;
+- in Python, `os._exit()`; a `multiprocessing.Pool` ended by `terminate()`, which the end of `with Pool()` does, unlike `close()` then `join()`; and a Celery worker process, which leaves without the hooks of Python: call `shutdown` from the signal `worker_process_shutdown`;
 - in Ruby, `exit!`.
 
 **Go sends nothing by itself at the end:** call `Shutdown` or `Flush` before `main` returns and before `os.Exit`. That holds with `FlushAt: 1` too: the event is sent from the background, and a short program ends first. In Go, an event captured after `Shutdown` waits for a `Flush`, and `OnError` is told. In a signal handler of Ruby (`trap`), `shutdown` works and `capture` does not: Ruby lets a handler take no lock, and `on_error` is told.

@@ -394,6 +394,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Python and Ruby SDKs**: an account's creation date without a time zone is read as UTC instead of being ignored.
 - **Go SDK**: an `OnError` that calls `Shutdown` no longer blocks for ever when the last request of `Shutdown`, or one of `Flush`, is what it is told about (#1227).
 - **The server SDKs no longer lose events behind a redirect or a sign-in page** (#1227, D-319): a redirect turned the request into one without the events, and any page that answered 200 counted as success. The events now wait, as for a server that is away, and the error handler is told once.
+- **Python SDK**: the workers of `multiprocessing` and `ProcessPoolExecutor` send their last events when they end, without a call to `shutdown` (#1227). A Celery worker process still needs one: `sdk/SERVER.md` says where.
 - **Accepting after a refusal starts the whole capture at once**, not only the replay.
 - **A logout in one tab is a logout in the others.** The next user no longer gets the flags or traits of the one before, and a cookieless logout no longer makes a new visitor.
 - **A property that JSON cannot write** (a BigInt, an object that holds itself) no longer stops the capture of the browser SDK: it is left out.

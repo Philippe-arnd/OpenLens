@@ -236,6 +236,19 @@ def _at_exit() -> None:
 
 # A script that ends without shutdown(): a daemon thread ends with it.
 atexit.register(_at_exit)
+_worker = 0  # the process that `_at_worker_exit` was last called in
+
+
+def _at_worker_exit() -> None:
+    """A worker of multiprocessing leaves without `atexit`, unless it was
+    spawned. It runs the finalizers of multiprocessing instead, those that it
+    set itself."""
+    global _worker
+    util = sys.modules.get("multiprocessing.util")
+    process = sys.modules.get("multiprocessing.process")
+    if util and process and process.parent_process() and _worker != os.getpid():
+        _worker = os.getpid()
+        util.Finalize(None, _at_exit, exitpriority=-100)  # after those of the app
 
 
 class OpenLens:
@@ -369,6 +382,7 @@ class OpenLens:
         self._thread = threading.Thread(target=self._loop, args=(self._wake,), name="openlens", daemon=True)
         try:
             self._thread.start()
+            _at_worker_exit()
             return None
         except Exception as e:  # noqa: BLE001 - no thread left, or the interpreter is stopping
             self._wake = self._thread = None
