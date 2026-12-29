@@ -391,17 +391,31 @@ pub(crate) fn drop_health_checks(
     health::drop_health_checks(events, Some(&settings.health_path));
 }
 
+/// Waiting for the event log and writing to it, together, is said in the log
+/// from this long on.
+const SLOW_WRITE: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Write `events` and wait until they are durable (blocking). Written
 /// under the lock, waited for outside it, so one fsync serves every
 /// request that arrives meanwhile (#333). `/v1/metrics` writes here too.
 pub(crate) fn store(state: &AppState, events: &[openlens_event::Event]) -> Result<(), String> {
-    let (ticket, durable) = {
+    let started = std::time::Instant::now();
+    let (ticket, durable, waited) = {
         let mut w = state
             .writer
             .lock()
             .map_err(|_| "writer lock poisoned".to_owned())?;
-        (w.write(events).map_err(|e| e.to_string())?, w.durable())
+        let waited = started.elapsed();
+        let ticket = w.write(events).map_err(|e| e.to_string())?;
+        (ticket, w.durable(), waited)
     };
+    // The log says a slow sync itself: what comes before it is said here.
+    let took = started.elapsed();
+    if took >= SLOW_WRITE {
+        let ms = |d: std::time::Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+        let (lock_ms, write_ms) = (ms(waited), ms(took.saturating_sub(waited)));
+        tracing::warn!(lock_ms, write_ms, "capture: event log write slow");
+    }
     durable.wait(ticket).map_err(|e| e.to_string())?;
     // A release in the events wires the app (#834): noted once per project.
     releases::note_seen(state, events);
