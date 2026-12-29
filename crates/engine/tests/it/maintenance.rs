@@ -51,6 +51,11 @@ impl TestHost {
         self.query = self.query.failing_for_tests(sql);
     }
 
+    /// What the queries read is noted in `reads` from now on.
+    pub(crate) fn note_reads(&mut self, reads: &openlens_query::Reads) {
+        self.query = self.query.noting(reads);
+    }
+
     pub(crate) fn sent(&self) -> Vec<(String, String)> {
         self.sent.lock().unwrap().clone()
     }

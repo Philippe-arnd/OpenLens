@@ -170,6 +170,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
+- **The Churn page counts who came back in one read** (#1227), whatever the number of flags and the length of their lists: it read 7 days of events once per 1,000 people listed. The days that are over come from the daily tables.
 - **Map health reads 30 days of events once** (#1227) on an app with 2,000 addresses or more, not twice. Its numbers do not change.
 - **The Live page reads 30 minutes of events, not a day** (#1227). *Latest events* lists those of the last 30 minutes, as the rest of the page does. When nobody came in them it reads the last 24 hours, and says since when. The same goes for `events` in `GET /api/projects/{id}/live` and the MCP tool `live`.
 - **To check when you upgrade from 0.19.0.** Most installs have nothing to do. The entries below say more.
