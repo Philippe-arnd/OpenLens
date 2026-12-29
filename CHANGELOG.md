@@ -14,7 +14,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A guide and texts for an app that measures people anonymously** (#1236): the agent guide asks the owner first, then says how to keep the choice, change it and erase. `docs/privacy.md` has the mode among the profiles, with what is lost, and texts to reuse for the app's privacy page and its setting.
 - **A server error of a person measured anonymously names nobody** (#1236, D-331): the browser says so in `x-openlens-session`, and the Node, Python, Go, Ruby and PHP SDKs then leave the user out. The route and the release stay. A page load says nothing: `user` must return nothing for these people.
 - **People measured anonymously count as users** (#1234, D-322). One person who chose the detailed mode no longer takes everybody else out of the active users, the use of the features, map health and the other numbers of users.
-  - In an app with such people, a number of people over several days (weekly and monthly users, reach, the users of a feature, of a release or of an error) is the average of its days. So it falls once, when the first anonymous user arrives. An alert rule over 24 hours or less takes the fuller of the two UTC days it holds.
+  - In an app with such people, a number of people over several days (weekly and monthly users, reach, the users of a feature, of a release or of an error) is the average of its days. So it falls once, when the first anonymous user arrives. An alert rule over 24 hours or less takes the fuller of the two UTC days it holds. *Acquisition* shows the visitors of an average day, without those who signed in that day.
   - What follows people from one day to another (retention, churn, lifecycle, rhythm, accounts, stickiness, revenue per user) counts the people measured in detail.
   - The pages, the API and the agent tools say so with the same words, in `population`: how many people share detailed usage, and their share of the users of a day.
   - A shared board or digest leaves out what comes from fewer than 3 such people, such as churn, accounts, roles and the mood check, and says why.
@@ -436,6 +436,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **`shutdown()` sends what is left**, requests already running included, and gives up after about two timeouts. It says how many events it could not send, and it works in a Ruby `trap`. Except in Go, a program that ends normally no longer needs it.
 - **Node SDK**: `capture()` works on Node 18, the types know `properties` and `route`, and requests the client gave up on are counted.
 - **PHP SDK**: an exception reported and then thrown again counts once.
+- **PHP SDK**: `'token' => getenv('OPENLENS_BILLING_TOKEN')` without that variable no longer stops the app. Only `subscription()` needs the token, and says so to `onError`.
 - **Python and Ruby SDKs**: an account's creation date without a time zone is read as UTC instead of being ignored.
 - **Go SDK**: an `OnError` that calls `Shutdown` no longer blocks for ever when the last request of `Shutdown`, or one of `Flush`, is what it is told about (#1227).
 - **The server SDKs no longer lose events behind a redirect or a sign-in page** (#1227, D-319): a redirect turned the request into one without the events, and any page that answered 200 counted as success. The events now wait, as for a server that is away, and the error handler is told once, or your app's logs without one.
@@ -643,6 +644,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **An import refuses a user line whose id is of one day** (D-322), the id of someone measured anonymously. Nobody is kept under such an id. The events are imported as before.
 - **A recording keeps its age in a backup**, in the folder and in the `.tar.gz`, so it has the same 30 days once it is put back.
 - **A page address starts at its host**, also when a server or an imported file sends one with something before it: the rules of the environments read the host.
+- **`openlens-cli` waits for the answer of a long call**, two minutes at most, as the server does. After 30 seconds it said that it could not reach the server, which was still at work.
+- **A connection that sends no request within 10 seconds is closed**, as one that does not finish its headers. The time an answer takes has no part in it.
 
 ### Security
 - **Every server SDK reads the subscription token as it reads the erase token**: without the spaces or the line break around it, and a token that no HTTP header can carry is refused before anything is sent. The message says which option is wrong, never its value. In the Node and Go SDKs, the client object no longer holds the token where printing it shows it: `client.token` is gone from Node.

@@ -121,6 +121,22 @@ func TestForgetNamesThePersonInOneSegmentAndSendsTheEraseTokenOnly(t *testing.T)
 	}
 }
 
+func TestForgetNamesThePersonAsTheEventsDo(t *testing.T) {
+	srv := newForgetServer(t, done)
+	c, _ := forgetClient(t, Config{Host: srv.URL})
+	for _, who := range []string{"u\xff\xfe", "\u00a0\u0085u1\u2003\n"} {
+		if err := c.Forget(context.Background(), who, Leave); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := srv.calls()
+	for i, sent := range []string{"u%EF%BF%BD%EF%BF%BD", "u1"} {
+		if got := calls[i].uri; got != "/api/projects/shop/people/"+sent+"/forget?reason=leave" {
+			t.Errorf("the address: %s", got)
+		}
+	}
+}
+
 func TestForgetSendsTheSameCallAgainUntilItIsDone(t *testing.T) {
 	srv := newForgetServer(t,
 		reply{status: 503, headers: map[string]string{"Retry-After": "60"}, body: "later"},

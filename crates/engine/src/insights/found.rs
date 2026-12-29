@@ -232,8 +232,8 @@ pub(crate) fn funnel_steps(funnels: &[Funnel]) -> Vec<Candidate> {
                     "funnel_step",
                     format!("{}:{}", f.feature, to.event),
                     "people who went on to the next step, within a day of starting",
-                    (&from.event, from.users),
-                    (&to.event, to.users),
+                    (&from.event, from.user_days),
+                    (&to.event, to.user_days),
                 ),
                 _ => None,
             })
@@ -406,6 +406,7 @@ mod tests {
         let step = |event: &str, users: i64| super::super::FunnelStep {
             event: event.to_owned(),
             users,
+            user_days: users,
             conversion: 0.0,
             median_secs: 0.0,
         };

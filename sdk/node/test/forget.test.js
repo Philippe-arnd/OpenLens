@@ -114,6 +114,20 @@ test("forget asks nothing without a person, a reason it knows or its token", asy
   assert.equal(seen.calls.length, 0);
 });
 
+test("forget names the person as the events do", async (t) => {
+  for (const [who, sent] of [
+    ["\ufeff42", "%EF%BB%BF42"], // another person than 42: the server keeps it
+    ["\u00a0\u0085u1\u2003\n", "u1"],
+    ["u\ud83d", "u%EF%BF%BD"], // half of an emoji
+    ["u\ud83d\ude00", "u%F0%9F%98%80"],
+  ]) {
+    const [ol, seen] = client(t, [done]);
+    await ol.forget(who);
+    assert.equal(seen.calls[0].url, `https://lens.example.com/api/projects/shop/people/${sent}/forget?reason=leave`);
+    await ol.shutdown();
+  }
+});
+
 test("the erase token and the person are in no error, and the token in no text of the client", async (t) => {
   const [ol, seen] = client(t, [
     () => Promise.reject(Object.assign(new Error(`bad header "Bearer ${TOKEN}" for /people/u42/forget`), { code: "ERR_X" })),

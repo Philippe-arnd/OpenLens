@@ -67,18 +67,24 @@ impl Event {
     }
 }
 
-/// Whether the recording `events`, a JSON array, shows the page `path`. The
-/// player draws nothing of a recording of one event.
+/// Whether the recording `events`, a JSON array, shows the page `path`: it is
+/// there while the player has a full picture (type 2) to draw it from, which
+/// a recording without its first chunks may never get. The player draws
+/// nothing of a recording of one event.
 fn shows(events: &str, path: &str) -> bool {
-    let (mut n, mut shown) = (0_usize, false);
+    let (mut n, mut there, mut picture, mut shown) = (0_usize, false, false, false);
     each_event(events.as_bytes(), |raw| {
         n += 1;
-        shown = shown
-            || serde_json::from_str::<Event>(raw)
-                .ok()
-                .and_then(Event::address)
-                .and_then(|href| page_of(&href))
-                .is_some_and(|page| page == path);
+        if shown {
+            return;
+        }
+        if let Ok(event) = serde_json::from_str::<Event>(raw) {
+            picture |= event.kind == 2;
+            if let Some(page) = event.address().and_then(|href| page_of(&href)) {
+                there = page == path;
+            }
+        }
+        shown = there && picture;
     });
     shown && n > 1
 }
@@ -144,13 +150,18 @@ mod tests {
             &serde_json::json!([{"type": 3, "timestamp": 5}]),
         );
         record(dir.path(), "seen", &full("https://app.test/pricing"));
+        // Its first chunk was lost: it names the page and never draws it.
+        let team = |at: i64| {
+            serde_json::json!({"type": 5, "timestamp": at,
+                "data": {"tag": "page", "payload": {"href": "https://app.test/team"}}})
+        };
+        let blank = serde_json::json!([{"type": 3, "timestamp": 5}, team(6)]);
+        record(dir.path(), "blank", &blank);
         let mut routed = full("https://app.test/");
-        let page = serde_json::json!({"type": 5, "timestamp": 9,
-            "data": {"tag": "page", "payload": {"href": "https://app.test/team"}}});
-        routed.as_array_mut().unwrap().push(page);
+        routed.as_array_mut().unwrap().push(team(9));
         record(dir.path(), "routed", &routed);
 
-        let sessions: Vec<String> = ["gone", "other", "cut", "routed", "seen"]
+        let sessions: Vec<String> = ["gone", "other", "cut", "blank", "routed", "seen"]
             .map(str::to_owned)
             .to_vec();
         let of = |path| visit(dir.path(), "p", &sessions, path);

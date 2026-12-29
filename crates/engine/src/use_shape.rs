@@ -108,8 +108,8 @@ pub struct Shape {
     pub features: Vec<Group>,
     /// The result in sentences.
     pub sentences: Vec<String>,
-    /// Closed days that could not be counted: per feature only, unless a
-    /// feature or an account was asked for (D-070, D-328).
+    /// Closed days that could not be counted: in the curves of the features
+    /// only, unless a feature or an account was asked for (D-070, D-328).
     pub unavailable_days: Vec<String>,
     /// What to know before reading it.
     pub notes: Vec<String>,
@@ -336,6 +336,13 @@ pub async fn read(
         sentences,
         unavailable_days: if ask.account.is_some() {
             gone
+        } else if whole {
+            // Only the curve of each feature lacks them, and it reads the
+            // last period.
+            let first = (now - chrono::Duration::days(n)).date_naive().to_string();
+            let mut unread = days.unavailable;
+            unread.retain(|d| ask.groups && *d >= first);
+            unread
         } else {
             days.unavailable
         },

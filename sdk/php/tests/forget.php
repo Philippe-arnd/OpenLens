@@ -102,7 +102,7 @@ namespace {
         $e = $refusal(fn () => $forgetful($host)->forget(...$args));
         check($e->status === 0 && !$e->retryable, "forget: nothing is asked, {$e->getMessage()}");
     }
-    foreach (['', " \n", "olt_a\nolt_b", 'olt_é'] as $bad) {
+    foreach (['', " \n", "olt_a\nolt_b", 'olt_é', false] as $bad) { // false: getenv() without the variable
         $e = $refusal(fn () => $forgetful($host, ['eraseToken' => $bad, 'token' => 'olt_w'])->forget('u1'));
         check(str_contains($e->getMessage(), 'eraseToken') && !str_contains($e->getMessage(), 'olt_'), 'forget: nor without its token');
     }

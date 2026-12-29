@@ -135,6 +135,11 @@ const COMPARED: &str = "A comparison takes somebody measured anonymously as anot
                         day: its `people` is higher than the number of people behind it, and a \
                         range, a detectable change or a number of days can be a little too small.";
 
+/// What the size of a comparison between users is in `insights` (D-322): its
+/// shares are made from the days.
+const DAYS: &str = "In the comparisons `finish`, `role_use` and `funnel_step`, `n` counts each \
+                    user once a day: it is higher than the number of people behind it.";
+
 /// The note of the answer `rest`, after the project, `general` being that of
 /// the others. The measure of a ticket holds comparisons beside other numbers.
 fn note_of(rest: &str, general: String) -> String {
@@ -144,6 +149,7 @@ fn note_of(rest: &str, general: String) -> String {
             format!("Some users are measured anonymously, with a new id every day. {COMPARED}")
         }
         ["tickets", _, "measure"] => format!("{general} {COMPARED}"),
+        ["insights"] => format!("{general} {DAYS}"),
         _ => general,
     }
 }
@@ -247,6 +253,7 @@ mod tests {
             assert!(of(rest).ends_with(COMPARED) && !of(rest).contains("average"));
         }
         assert_eq!(of("tickets/f1/measure"), format!("An average. {COMPARED}"));
+        assert_eq!(of("insights"), format!("An average. {DAYS}"));
         for rest in ["evidence/chart", "tickets", "releases/compare"] {
             assert_eq!(of(rest), "An average.", "{rest}");
         }

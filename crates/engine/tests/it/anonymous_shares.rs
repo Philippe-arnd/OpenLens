@@ -2,9 +2,11 @@
 //! anonymous users (#1234, D-322): the engine makes each one from the days,
 //! before their average is rounded to whole people.
 
-use openlens_engine::{Filters, History, feature_context, role_matrix};
+use chrono::{Duration, Utc};
+use openlens_engine::{Filters, History, board, feature_context, releases, role_matrix};
 
-use super::anonymous_users::{four_a_day, host};
+use super::anonymous_users::{USER, four_a_day, host, id};
+use super::lifecycle::ev;
 use super::users_rule::{Kind, map};
 
 /// *Who uses what*: one of 4 people used search on one day of ten, which is
@@ -47,4 +49,89 @@ async fn a_flag_makes_its_share_of_the_users_from_the_days() {
         .unwrap();
     assert_eq!(ctx.health.unwrap().users, 4, "of an average day");
     assert_eq!((ctx.flags[0].users, ctx.flags[0].share), (1, Some(0.025)));
+}
+
+/// Of the 4 users a day who start a search, one finishes, on one day of ten:
+/// 1 in 40, in the comparisons and in the funnel, not 1 in 4.
+#[tokio::test]
+async fn a_comparison_makes_its_shares_from_the_days() {
+    let evs = four_a_day(|day| Kind {
+        came: 4,
+        used: 4,
+        done: usize::from(day == 0),
+    });
+    let host = host(&evs).await;
+    let mut m = map();
+    m.features[0].steps = vec!["$click".into()];
+    let b = board(&host.query, "p", &Filters::default(), Some((&m, 1)))
+        .await
+        .unwrap();
+    let steps = &b.detail.funnels[0].steps;
+    assert_eq!((steps[0].users, steps[1].users), (4, 1), "{steps:?}");
+    let all = b.comparisons();
+    for (kind, subject) in [("finish", "search"), ("funnel_step", "search:search_done")] {
+        let c = all.iter().find(|c| c.kind == kind && c.subject == subject);
+        let c = c.unwrap();
+        assert_eq!(c.a.n, 40, "{c:?}");
+        assert!((c.a.value - 0.025).abs() < 1e-9, "{c:?}");
+    }
+}
+
+/// The share of a release is that of the last UTC day, whatever the zone of
+/// the reader: the six people of v2 who stayed past midnight UTC have two ids,
+/// and are one person each on a day of UTC only.
+#[tokio::test]
+async fn the_share_of_a_release_is_the_same_in_every_zone() {
+    let midnight = Utc::now().date_naive() - Duration::days(1);
+    let midnight = midnight.and_hms_opt(0, 0, 0).unwrap().and_utc();
+    let mut evs = Vec::new();
+    for (release, people, hours) in [("v1", 10, -12), ("v2", 6, -1), ("v2", 6, 1), ("v1", 4, 1)] {
+        for _ in 0..people {
+            let who = id(USER, evs.len() as i64);
+            let mut e = ev(&who, "$pageview", &format!("s-{who}"), 0, "/", "{}");
+            e.release = Some(release.into());
+            e.timestamp = midnight + Duration::hours(hours);
+            e.received_at = e.timestamp;
+            evs.push(e);
+        }
+    }
+    let host = host(&evs).await;
+    // At UTC+14 all of them came on one day.
+    for zone in ["UTC", "Pacific/Kiritimati"] {
+        let r = releases::releases(&host.query, "p", zone, None, &[], &[])
+            .await
+            .unwrap();
+        let v2 = r.releases.iter().find(|x| x.release == "v2").unwrap();
+        assert!((v2.share - 0.6).abs() < 1e-9, "{zone}: {v2:?}");
+    }
+}
+
+/// What someone used on another day is not known for an anonymous user: the
+/// finding on a feature that requires another one says that it is of one day.
+#[tokio::test]
+async fn a_required_feature_not_used_the_same_day_is_said_so() {
+    let evs = four_a_day(|_| Kind {
+        came: 4,
+        used: 4,
+        done: 0,
+    });
+    let in_the_mode = host(&evs).await;
+    let (_dir, without) = super::lifecycle::store(&evs);
+    let mut m = map();
+    m.features[0].requires = vec!["export".into()];
+    for (q, said) in [
+        (&in_the_mode.query, "on an average day, 4 of the 4 users"),
+        (&without, "40 of 40 users"),
+    ] {
+        let h = openlens_engine::map_health(q, "p", &m, &Filters::default())
+            .await
+            .unwrap();
+        let f = h.findings.iter().find(|f| f.kind == "requires").unwrap();
+        assert!(f.evidence.starts_with(said), "{f:?}");
+        assert_eq!(
+            f.evidence.ends_with("in the same 30 days"),
+            said.starts_with("40"),
+            "{f:?}"
+        );
+    }
 }
