@@ -482,7 +482,7 @@ pub async fn weekly(
             "SELECT wk, feature, count(*) AS users, sum(s) AS ok FROM \
              (SELECT {wk} AS wk, feature, distinct_id, \
               max(CASE WHEN event IN ({succ_list}) THEN 1 ELSE 0 END) AS s \
-              FROM {src} WHERE {w} AND {known} GROUP BY 1, 2, 3) u \
+              FROM {src} WHERE {w} AND {known} AND {user} GROUP BY 1, 2, 3) u \
              GROUP BY wk, feature ORDER BY wk DESC LIMIT {ASK}"
         )
     });

@@ -187,6 +187,11 @@ async fn board_adoption_is_the_share_of_users_and_equals_the_goal() {
     let goal = weeks.adoption_now.get("search").copied().unwrap();
     let shown = search.users as f64 / b.users.mau as f64;
     assert!((goal - shown).abs() < 1e-9, "goal {goal}, board {shown}");
+    // The trend of a goal on its success is made of the same people as the
+    // value now: 2 of the 4 users, not 11 of the 16 people.
+    let week = weeks.success["search"].last().unwrap().1;
+    let now = search.completed_users as f64 / search.users as f64;
+    assert!((week - now).abs() < 1e-9, "week {week}, board {now}");
 }
 
 /// #1165: while nobody was identified, every visitor is a user of the
