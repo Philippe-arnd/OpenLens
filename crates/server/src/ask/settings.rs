@@ -97,7 +97,7 @@ pub(crate) struct AiForm {
     model: String,
     #[serde(default)]
     fast_model: String,
-    /// Empty keeps the stored key; write-only.
+    /// Empty keeps the stored key for the same address; write-only.
     #[serde(default)]
     key: String,
 }
@@ -129,6 +129,13 @@ pub(crate) async fn ai_save(
             let c2 = cfg.clone();
             let t0 = Instant::now();
             match tokio::task::spawn_blocking(move || llm::send(&c2, &body)).await {
+                Ok(Ok(llm::Reply {
+                    stopped: Some(s), ..
+                })) => ai_view(
+                    &state,
+                    None,
+                    Some(format!("The test failed: {}.", s.said())),
+                ),
                 Ok(Ok(r)) => ai_view(
                     &state,
                     Some(format!(
@@ -145,7 +152,9 @@ pub(crate) async fn ai_save(
             }
         }
         "forget" => {
-            let _ = state.meta.set_setting("ai_key", "");
+            if let Err(e) = state.meta.set_setting("ai_key", "") {
+                return ai_view(&state, None, Some(not_saved(&e)));
+            }
             crate::privacy::audit(&state, &headers, None, "ai.key_removed", "");
             ai_view(&state, Some("The key is removed.".into()), None)
         }
@@ -154,8 +163,10 @@ pub(crate) async fn ai_save(
         }
         _ => {
             if f.preset == "off" {
-                let _ = state.meta.set_setting("ai_provider", "");
-                let _ = state.meta.set_setting("ai_preset", "");
+                let off = [("ai_provider", ""), ("ai_preset", "")];
+                if let Err(e) = state.meta.set_settings(&off) {
+                    return ai_failed(&state, &f, not_saved(&e));
+                }
                 crate::privacy::audit(&state, &headers, None, "ai.settings", "");
                 return ai_view(&state, Some("Saved: AI is off.".into()), None);
             }
@@ -181,26 +192,130 @@ pub(crate) async fn ai_save(
                     "An OpenAI-compatible server needs its base URL and a model.".into(),
                 );
             }
-            for (k, v) in [
+            let cut = |v: &str| v.chars().take(300).collect::<String>();
+            let (base, model, fast) = (cut(base), cut(f.model.trim()), cut(f.fast_model.trim()));
+            let key = match key_for(&state, &f, provider, &base) {
+                Ok(k) => k,
+                Err(e) => return ai_failed(&state, &f, e),
+            };
+            let mut values = vec![
                 ("ai_preset", if provider.is_empty() { "" } else { "custom" }),
                 ("ai_provider", provider),
-                ("ai_base_url", base),
-                ("ai_model", f.model.trim()),
-                ("ai_fast_model", f.fast_model.trim()),
-            ] {
-                let v: String = v.chars().take(300).collect();
-                let _ = state.meta.set_setting(k, &v);
+                ("ai_base_url", base.as_str()),
+                ("ai_model", model.as_str()),
+                ("ai_fast_model", fast.as_str()),
+            ];
+            // Off keeps the key, for the address it was given for.
+            if !provider.is_empty() {
+                values.push(("ai_key", key.sealed.as_str()));
             }
-            if !f.key.trim().is_empty() {
-                match crate::secrets::seal(&state.data_dir, f.key.trim()) {
-                    Ok(sealed) => {
-                        let _ = state.meta.set_setting("ai_key", &sealed);
-                    }
-                    Err(e) => return ai_failed(&state, &f, e),
-                }
+            if let Err(e) = state.meta.set_settings(&values) {
+                return ai_failed(&state, &f, not_saved(&e));
             }
             crate::privacy::audit(&state, &headers, None, "ai.settings", provider);
-            ai_view(&state, Some("Saved.".into()), None)
+            let said = if key.left_out && !provider.is_empty() {
+                "Saved, without the previous key: it was for another address. Paste this server's key if it needs one."
+            } else {
+                "Saved."
+            };
+            ai_view(&state, Some(said.into()), None)
+        }
+    }
+}
+
+/// What a page says when the store refused a change; the log says why.
+fn not_saved(err: &openlens_meta::MetaError) -> String {
+    tracing::error!(%err, "AI settings not saved");
+    "This could not be saved now. Nothing changed: try again.".into()
+}
+
+/// Where a key is sent: the address, with Anthropic's own when empty.
+fn address<'a>(provider: &str, base: &'a str) -> &'a str {
+    match base.trim().trim_end_matches('/') {
+        "" if provider == "anthropic" => llm::ANTHROPIC,
+        b => b,
+    }
+}
+
+/// The key a save goes with.
+struct Key {
+    /// As stored; empty: none.
+    sealed: String,
+    plain: Option<String>,
+    /// A key is stored, but for another address.
+    left_out: bool,
+}
+
+/// The key to use at `base`: the one typed, else the stored one when it was
+/// given for that same address. A key goes nowhere else.
+fn key_for(state: &AppState, f: &AiForm, provider: &str, base: &str) -> Result<Key, String> {
+    let typed = f.key.trim();
+    if !typed.is_empty() {
+        return Ok(Key {
+            sealed: crate::secrets::seal(&state.data_dir, typed)?,
+            plain: Some(typed.to_owned()),
+            left_out: false,
+        });
+    }
+    let stored = |k: &str| {
+        state
+            .meta
+            .setting(k)
+            .map(Option::unwrap_or_default)
+            .map_err(|err| {
+                tracing::error!(%err, "AI settings not read");
+                "The stored settings could not be read now. Nothing changed: try again.".to_owned()
+            })
+    };
+    let sealed = stored("ai_key")?;
+    let (was, at) = (stored("ai_provider")?, stored("ai_base_url")?);
+    if !sealed.is_empty() && address(&was, &at) == address(provider, base) {
+        return Ok(Key {
+            plain: crate::secrets::open(&state.data_dir, &sealed).ok(),
+            sealed,
+            left_out: false,
+        });
+    }
+    Ok(Key {
+        left_out: !sealed.is_empty(),
+        sealed: String::new(),
+        plain: None,
+    })
+}
+
+/// The dialog sends the stored address and models back, also those it hides
+/// for the provider picked. After a change of provider, forget those that
+/// belong to the previous one.
+fn forget_previous(state: &AppState, p: &crate::llm_presets::Preset, f: &mut AiForm) {
+    let stored = |k: &str| state.meta.setting(k).ok().flatten().unwrap_or_default();
+    let (provider, base) = (stored("ai_provider"), stored("ai_base_url"));
+    if crate::llm_presets::detect(&stored("ai_preset"), &provider, &base) == p.id {
+        return;
+    }
+    let typed = address("", &f.base_url);
+    // The dialog shows the address for Ollama only: elsewhere, one that did
+    // not change was not meant.
+    let previous = !typed.is_empty()
+        && typed == address("", &base)
+        && (p.id != "ollama"
+            || crate::llm_presets::PRESETS
+                .iter()
+                .any(|q| q.id != p.id && q.base == typed));
+    if previous {
+        f.base_url.clear();
+    }
+    let new = match f.base_url.trim() {
+        "" => p.base,
+        b => b,
+    };
+    if address(&provider, &base) != address(p.protocol.name(), new) {
+        for (typed, key) in [
+            (&mut f.model, "ai_model"),
+            (&mut f.fast_model, "ai_fast_model"),
+        ] {
+            if typed.trim() == stored(key) {
+                typed.clear();
+            }
         }
     }
 }
@@ -208,10 +323,11 @@ pub(crate) async fn ai_save(
 /// Save a provider preset (#406): fill the protocol and address, check the
 /// key by listing the models, and pick the main and fast models from that
 /// list (the form's model fields, when filled, win).
-async fn save_preset(state: &AppState, headers: &HeaderMap, f: AiForm) -> Response {
+async fn save_preset(state: &AppState, headers: &HeaderMap, mut f: AiForm) -> Response {
     let Some(p) = crate::llm_presets::preset(&f.preset) else {
         return ai_failed(state, &f, "Pick a provider.".into());
     };
+    forget_previous(state, p, &mut f);
     let base = match f.base_url.trim() {
         "" => p.base.to_owned(),
         b if b.starts_with("https://") || b.starts_with("http://") => b.to_owned(),
@@ -224,25 +340,18 @@ async fn save_preset(state: &AppState, headers: &HeaderMap, f: AiForm) -> Respon
             );
         }
     };
-    let stored = state
-        .meta
-        .setting("ai_key")
-        .ok()
-        .flatten()
-        .filter(|k| !k.is_empty())
-        .and_then(|sealed| crate::secrets::open(&state.data_dir, &sealed).ok());
-    let key = match f.key.trim() {
-        "" => stored,
-        k => Some(k.to_owned()),
+    let key = match key_for(state, &f, p.protocol.name(), &base) {
+        Ok(k) => k,
+        Err(e) => return ai_failed(state, &f, e),
     };
-    if key.is_none() && p.id != "ollama" {
+    if key.plain.is_none() && p.id != "ollama" {
         return ai_failed(
             state,
             &f,
             format!("Paste the {} API key ({}).", p.label, p.key_hint),
         );
     }
-    let (protocol, b2, k2) = (p.protocol, base.clone(), key.clone());
+    let (protocol, b2, k2) = (p.protocol, base.clone(), key.plain.clone());
     let listed = tokio::task::spawn_blocking(move || {
         crate::llm_presets::list_models(protocol, &b2, k2.as_deref())
     })
@@ -265,23 +374,17 @@ async fn save_preset(state: &AppState, headers: &HeaderMap, f: AiForm) -> Respon
     }
     let models: Vec<&str> = ids.iter().take(300).map(String::as_str).collect();
     let models = models.join("\n");
-    for (k, v) in [
+    let values = [
         ("ai_preset", p.id),
         ("ai_provider", p.protocol.name()),
         ("ai_base_url", base.as_str()),
         ("ai_model", main.as_str()),
         ("ai_fast_model", fast.as_str()),
         ("ai_models", models.as_str()),
-    ] {
-        let _ = state.meta.set_setting(k, v);
-    }
-    if !f.key.trim().is_empty() {
-        match crate::secrets::seal(&state.data_dir, f.key.trim()) {
-            Ok(sealed) => {
-                let _ = state.meta.set_setting("ai_key", &sealed);
-            }
-            Err(e) => return ai_view(state, None, Some(e)),
-        }
+        ("ai_key", key.sealed.as_str()),
+    ];
+    if let Err(e) = state.meta.set_settings(&values) {
+        return ai_failed(state, &f, not_saved(&e));
     }
     crate::privacy::audit(state, headers, None, "ai.settings", p.id);
     match check {
@@ -318,9 +421,13 @@ pub(crate) async fn privacy(
     Form(f): Form<PrivacyForm>,
 ) -> Response {
     let on = f.person_level.is_some();
-    let _ = state
-        .meta
-        .set_project_setting(&id, "ai_person_level", if on { "on" } else { "" });
+    if let Err(e) =
+        state
+            .meta
+            .set_project_setting(&id, "ai_person_level", if on { "on" } else { "" })
+    {
+        return store_failed("Not saved", &not_saved(&e));
+    }
     crate::privacy::audit(
         &state,
         &headers,

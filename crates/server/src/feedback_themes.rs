@@ -123,11 +123,19 @@ async fn project(state: &AppState, cfg: Option<&llm::Config>, id: &str) {
             // These texts may be a person's who was erased since.
             break;
         }
-        if usage::usage(state, id).1 >= usage::budget() / 2 {
-            notes.push(
-                "Half of the day's AI budget is spent: the rest waits for the next pass.".into(),
-            );
-            break;
+        match usage::usage(state, id) {
+            Ok(used) if used < usage::budget() / 2 => {}
+            Ok(_) => {
+                notes.push(
+                    "Half of the day's AI budget is spent: the rest waits for the next pass."
+                        .into(),
+                );
+                break;
+            }
+            Err(err) => {
+                notes.push(format!("{err} The rest waits for the next pass."));
+                break;
+            }
         }
         let name = map
             .as_ref()
@@ -153,7 +161,9 @@ async fn project(state: &AppState, cfg: Option<&llm::Config>, id: &str) {
         match tokio::task::spawn_blocking(move || llm::send(&c, &body)).await {
             Ok(Ok(reply)) => {
                 usage::add_usage(state, id, reply.input_tokens + reply.output_tokens);
-                if let Err(why) = themes::apply(ft, &reply.text, &sent) {
+                if let Some(s) = reply.stopped {
+                    notes.push(format!("{name}: {}.", s.said()));
+                } else if let Err(why) = themes::apply(ft, &reply.text, &sent) {
                     notes.push(format!("{name}: the model's answer was refused, {why}."));
                 }
             }

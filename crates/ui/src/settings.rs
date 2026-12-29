@@ -697,7 +697,7 @@ pub fn ai_settings(v: &AiView<'_>) -> Markup {
                         small { "Off: Ask is turned off." }
                     }
                     label.field { "API key"
-                        input type="password" name="key" autocomplete="off" placeholder=(if v.key_set { "stored (leave empty to keep it)" } else { "paste it here" });
+                        input type="password" name="key" autocomplete="off" placeholder=(if v.key_set { "stored for this address (empty keeps it)" } else { "paste it here" });
                         small.key-help {
                             @for p in &v.presets {
                                 span class={ "for-" (p.id) } { (p.label) " keys look like " code { (p.key_hint) } " · " a href=(p.key_url) rel="noopener" target="_blank" { "get one" } }

@@ -18,7 +18,7 @@ use axum::extract::{Form, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use openlens_engine::commands::ask as ask_cmd;
 use openlens_engine::commands::flags as flags_cmd;
@@ -36,9 +36,11 @@ mod goals;
 mod map_brief;
 mod screen;
 mod settings;
+mod tsv;
 pub(crate) mod usage;
 use screen::{came_from, screen};
 pub(crate) use settings::*;
+use tsv::tsv;
 use usage::*;
 
 /// Rounds of tool calls per question, at most.
@@ -148,53 +150,6 @@ fn tools() -> Vec<Tool> {
             ),
         },
     ]
-}
-
-/// Rows as TSV: header once, rounded numbers, at most 20 rows and a total.
-pub(crate) fn tsv(rows: &[Map<String, Value>]) -> String {
-    let Some(first) = rows.first() else {
-        return "(no rows)".into();
-    };
-    let cols: Vec<&String> = first.keys().collect();
-    let cell = |v: &Value| match v {
-        Value::Null => String::new(),
-        Value::Number(n) => match n.as_f64() {
-            Some(f) if f.fract() != 0.0 => {
-                let r = if f.abs() >= 100.0 {
-                    format!("{f:.0}")
-                } else {
-                    format!("{f:.3}")
-                };
-                r.trim_end_matches('0').trim_end_matches('.').to_owned()
-            }
-            _ => n.to_string(),
-        },
-        Value::String(s) => s
-            .replace(['\t', '\n', '\r'], " ")
-            .chars()
-            .take(80)
-            .collect(),
-        other => other.to_string(),
-    };
-    let mut out = cols
-        .iter()
-        .map(|c| c.as_str())
-        .collect::<Vec<_>>()
-        .join("\t");
-    for r in rows.iter().take(MAX_ROWS) {
-        out.push('\n');
-        out.push_str(
-            &cols
-                .iter()
-                .map(|c| r.get(*c).map(cell).unwrap_or_default())
-                .collect::<Vec<_>>()
-                .join("\t"),
-        );
-    }
-    if rows.len() > MAX_ROWS {
-        out.push_str(&format!("\n({} rows in all, {MAX_ROWS} shown)", rows.len()));
-    }
-    out
 }
 
 /// The project brief (about 1.5k tokens), rebuilt daily and when the map
@@ -426,7 +381,7 @@ async fn run_tool(
                 query: q.clone(),
             };
             match Box::pin(ask_cmd::Sql::run(state, &caller, input)).await {
-                Ok(rows) => (tsv(&rows), Some(("SQL".into(), q))),
+                Ok(found) => (tsv(&found), Some(("SQL".into(), q))),
                 Err(e) => (failed(&e), None),
             }
         }
@@ -523,12 +478,12 @@ pub(crate) async fn answer(
     deep: bool,
 ) -> Result<Turn, String> {
     let cfg = llm::config(state).ok_or("Ask is off: set it up in Settings → AI.")?;
-    let (_, used) = usage(state, &p.id);
-    if used >= budget() {
+    if usage(state, &p.id)? >= budget() {
         return Err(
             "Today's token budget for this project is used up; it resets at midnight UTC.".into(),
         );
     }
+    let before = history(state, &p.id, user)?;
     if !rate_ok(state, user) {
         return Err(format!("At most {PER_HOUR} questions an hour."));
     }
@@ -552,12 +507,7 @@ pub(crate) async fn answer(
         cfg.fast_model.clone()
     };
     let mut msgs: Vec<Msg> = Vec::new();
-    for t in history(state, &p.id, user)
-        .iter()
-        .rev()
-        .take(CONTEXT_TURNS)
-        .rev()
-    {
+    for t in before.iter().rev().take(CONTEXT_TURNS).rev() {
         msgs.push(Msg::User(t.question.clone()));
         msgs.push(Msg::Assistant {
             text: t.answer.clone(),
@@ -573,10 +523,14 @@ pub(crate) async fn answer(
     let mut pending = None;
     let (mut tokens, mut cached) = (0i64, 0i64);
     let mut text = String::new();
+    let mut stopped = None;
     let mut ran = 0usize;
     for step in 0..=MAX_STEPS {
-        let tool_list: &[Tool] = if step == MAX_STEPS { &[] } else { &tools };
-        let body = llm::body(&cfg, &model, RULES, &brief, &msgs, tool_list);
+        let last = step == MAX_STEPS;
+        let mut body = llm::body(&cfg, &model, RULES, &brief, &msgs, &tools);
+        if last {
+            llm::no_more_calls(&cfg, &mut body);
+        }
         state
             .caches
             .ask_last_sent
@@ -596,7 +550,8 @@ pub(crate) async fn answer(
         tokens += reply.input_tokens + reply.output_tokens;
         cached += reply.cached_tokens;
         text = reply.text.clone();
-        if reply.calls.is_empty() {
+        stopped = reply.stopped;
+        if last || reply.calls.is_empty() {
             break;
         }
         let mut results = Vec::new();
@@ -629,19 +584,12 @@ pub(crate) async fn answer(
     let turn = Turn {
         at: chrono::Utc::now().to_rfc3339(),
         question: question.chars().take(2000).collect(),
-        answer: if text.trim().is_empty() {
-            "(no answer)".into()
-        } else {
-            text
-        },
+        answer: whole_or_not(text, stopped),
         evidence,
         tokens,
         cached,
         pending,
     };
-    let mut all = history(state, &p.id, user);
-    all.push(turn.clone());
-    save_history(state, &p.id, user, &all);
     crate::privacy::audit_as(
         state,
         user,
@@ -649,7 +597,27 @@ pub(crate) async fn answer(
         "ask.question",
         &format!("{tokens} tokens"),
     );
+    change_history(state, &p.id, user, |all| all.push(turn.clone()))
+        .map_err(|e| format!("{e} The answer was: {}", turn.answer))?;
     Ok(turn)
+}
+
+/// The answer as it is kept: one that is cut, refused or empty says so.
+fn whole_or_not(text: String, stopped: Option<llm::Stopped>) -> String {
+    match (text.trim().is_empty(), stopped) {
+        (false, None) => text,
+        (false, Some(s)) => format!("{text}\n\n(Incomplete: {}.)", s.said()),
+        (true, None) => "(no answer)".into(),
+        (true, Some(s)) => format!("(No answer: {}.)", s.said()),
+    }
+}
+
+/// The page of an action that the store refused.
+fn store_failed(title: &str, why: &str) -> Response {
+    html_page(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        openlens_ui::message(title, why),
+    )
 }
 
 async fn project(state: &AppState, id: &str) -> Option<openlens_meta::Project> {
@@ -669,7 +637,10 @@ fn view(
     error: Option<String>,
 ) -> Response {
     let cfg = llm::config(state);
-    let (_, used) = usage(state, &p.id);
+    let (used, turns) = (usage(state, &p.id), history(state, &p.id, &v.id));
+    let error = error
+        .or_else(|| used.as_ref().err().cloned())
+        .or_else(|| turns.as_ref().err().cloned());
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
@@ -686,10 +657,10 @@ fn view(
             on: cfg
                 .as_ref()
                 .map(|c| format!("{} · {}", c.provider.name(), c.model)),
-            turns: &history(state, &p.id, &v.id),
+            turns: &turns.unwrap_or_default(),
             from: from.as_deref(),
             error: error.as_deref(),
-            used,
+            used: used.unwrap_or_default(),
             budget: budget(),
             admin: v.admin,
         }),
@@ -845,21 +816,26 @@ pub(crate) async fn confirm(
         );
     };
     let res = apply(&state, &p.id, &v.id, &f.token).await;
-    let mut turns = history(&state, &p.id, &v.id);
-    if let Some(t) = turns
-        .iter_mut()
-        .rev()
-        .find(|t| t.pending.as_ref().is_some_and(|x| x.0 == f.token))
-    {
+    let noted = change_history(&state, &p.id, &v.id, |turns| {
+        let t = turns
+            .iter_mut()
+            .rev()
+            .find(|t| t.pending.as_ref().is_some_and(|x| x.0 == f.token))?;
         let done = t.pending.take().map(|x| x.1).unwrap_or_default();
         match &res {
-            Ok(m) => {
-                t.answer.push_str(&format!("\n\n✓ Applied: {done}. {m}"));
-                crate::privacy::audit(&state, &headers, Some(&p.id), "ask.apply", &done);
-            }
+            Ok(m) => t.answer.push_str(&format!("\n\n✓ Applied: {done}. {m}")),
             Err(e) => t.answer.push_str(&format!("\n\n✗ Not applied: {e}")),
         }
-        save_history(&state, &p.id, &v.id, &turns);
+        Some(done)
+    })
+    .unwrap_or_else(|err| {
+        tracing::warn!(project = %p.id, %err, "a proposal's outcome is not in its conversation");
+        None
+    });
+    if let Ok(m) = &res {
+        // Applied, whether the conversation says it or not.
+        let done = noted.as_deref().unwrap_or(m);
+        crate::privacy::audit(&state, &headers, Some(&p.id), "ask.apply", done);
     }
     match res {
         Ok(_) => Redirect::to(&format!("/p/{}/ask#last", p.id)).into_response(),
@@ -873,8 +849,10 @@ pub(crate) async fn clear(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Response {
-    save_history(&state, &id, &v.id, &[]);
-    Redirect::to(&format!("/p/{id}/ask")).into_response()
+    match change_history(&state, &id, &v.id, Vec::clear) {
+        Ok(()) => Redirect::to(&format!("/p/{id}/ask")).into_response(),
+        Err(e) => store_failed("Not forgotten", &e),
+    }
 }
 
 /// `GET /p/{id}/ask/sent` (admins): the exact body of the last request
@@ -905,8 +883,12 @@ pub(crate) async fn export(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Response {
+    let turns = match history(&state, &id, &v.id) {
+        Ok(turns) => turns,
+        Err(e) => return store_failed("Not exported", &e),
+    };
     let mut md = String::from("# Ask OpenLens\n");
-    for t in history(&state, &id, &v.id) {
+    for t in turns {
         md.push_str(&format!(
             "\n## {}\n\n_{}_\n\n{}\n",
             t.question,
@@ -946,19 +928,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tool_results_are_compact_tsv() {
-        let rows: Vec<Map<String, Value>> = (0..25)
-            .map(|i| {
-                let mut m = Map::new();
-                m.insert("feature".into(), json!(format!("f\t{i}")));
-                m.insert("rate".into(), json!(0.123_456));
-                m
-            })
-            .collect();
-        let t = tsv(&rows);
-        assert!(t.starts_with("feature\trate\nf 0\t0.123"));
-        assert!(t.ends_with("(25 rows in all, 20 shown)"));
-        assert_eq!(tsv(&[]), "(no rows)");
+    fn an_answer_that_is_not_whole_says_so() {
+        use llm::Stopped::{Length, Refused};
+        assert_eq!(whole_or_not("Fine.".into(), None), "Fine.");
+        let cut = whole_or_not("Half".into(), Some(Length));
+        assert!(cut.starts_with("Half") && cut.contains(Length.said()));
+        assert!(whole_or_not(" ".into(), Some(Refused)).contains(Refused.said()));
     }
 
     #[test]

@@ -11,7 +11,6 @@
 //! per-project secret, which is what actually keeps people out (D-020).
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 
 use super::{Access, Caller, Command, Error, Host};
 use crate::{Board as BoardData, ErrorGroup, FeatureContext, Filters, VitalReport};
@@ -209,13 +208,13 @@ impl Command for Sql {
     const NAME: &'static str = "ask.sql";
     const ACCESS: Access = Access::Read;
     type Input = SqlInput;
-    type Output = Vec<Map<String, Value>>;
+    type Output = openlens_query::QueryResult;
 
     async fn run<H: Host>(
         host: &H,
         _: &Caller,
         input: SqlInput,
-    ) -> Result<Vec<Map<String, Value>>, Error> {
+    ) -> Result<openlens_query::QueryResult, Error> {
         let q = input.query;
         if q.len() > MAX_SQL {
             return Err(Error::Invalid("a query is required".into()));
@@ -234,7 +233,7 @@ impl Command for Sql {
             let key = pseudonym_key(host, &input.project);
             Box::pin(cold.sql_aggregate(&input.project, &src, key.as_bytes(), &q)).await
         };
-        run.map(|r| r.rows).map_err(unavailable)
+        run.map_err(unavailable)
     }
 }
 

@@ -26,7 +26,8 @@ pub(crate) struct Preset {
     pub main: &'static [&'static str],
     /// Fast model, same rule.
     pub fast: &'static [&'static str],
-    /// Ids that are not chat models.
+    /// Ids that cannot answer Ask: not chat models, or not served with
+    /// tools on this protocol.
     pub skip: &'static [&'static str],
     /// Used when the list cannot be read.
     pub fallback: (&'static str, &'static str),
@@ -46,6 +47,28 @@ const NOT_CHAT: &[&str] = &[
     "ocr",
     "aqa",
     "instruct",
+];
+
+/// [`NOT_CHAT`], and the OpenAI models that chat completions do not serve,
+/// or not with tools.
+const NOT_OPENAI_CHAT: &[&str] = &[
+    "embed",
+    "tts",
+    "whisper",
+    "dall",
+    "image",
+    "audio",
+    "realtime",
+    "moderation",
+    "transcribe",
+    "search",
+    "instruct",
+    "-pro",
+    "codex",
+    "research",
+    "chat",
+    "cyber",
+    "astra",
 ];
 
 /// Every preset; `custom` shows every field.
@@ -69,10 +92,17 @@ pub(crate) const PRESETS: &[Preset] = &[
         base: "https://api.openai.com/v1",
         key_hint: "sk-…",
         key_url: "https://platform.openai.com/api-keys",
-        main: &["gpt-5", "gpt-4.1", "gpt-4o"],
-        fast: &["gpt-5-mini", "gpt-4.1-mini", "mini"],
-        skip: NOT_CHAT,
-        fallback: ("gpt-4.1", "gpt-4.1-mini"),
+        main: &["gpt-6-sol", "gpt-5.6-sol", "gpt-5", "gpt-4.1", "gpt-4o"],
+        fast: &[
+            "gpt-6-luna",
+            "gpt-5.6-luna",
+            "gpt-5.4-mini",
+            "gpt-5-mini",
+            "gpt-4.1-mini",
+            "mini",
+        ],
+        skip: NOT_OPENAI_CHAT,
+        fallback: ("gpt-5.6-sol", "gpt-5.6-luna"),
     },
     Preset {
         id: "google",
@@ -281,6 +311,20 @@ mod tests {
             ]),
         );
         assert_eq!(got, ("gpt-4.1".into(), "gpt-4.1-mini".into()));
+        // Newer or greater ids that chat completions do not serve with tools.
+        let got = pick(
+            o,
+            &ids(&[
+                "gpt-5.2",
+                "gpt-5.2-pro",
+                "gpt-5.3-codex",
+                "gpt-5.3-chat-latest",
+                "gpt-5.4-mini",
+                "gpt-6.1-sol",
+                "gpt-6.3-astra",
+            ]),
+        );
+        assert_eq!(got, ("gpt-5.2".into(), "gpt-5.4-mini".into()));
         let g = preset("google").unwrap();
         let got = pick(
             g,
