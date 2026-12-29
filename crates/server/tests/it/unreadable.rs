@@ -2,6 +2,7 @@
 //! so, and an admin of every project starts it again from an empty one.
 
 use openlens_meta::alert_rules::NewChange;
+use openlens_meta::findings::{FindingSubject, FindingVersion};
 use serde_json::{Value, json};
 
 use super::alert_rules::call;
@@ -173,6 +174,48 @@ async fn a_page_that_fails_says_how_to_start_the_document_again() {
     start_again(&h, "uptime_targets").await;
     let (_, html) = post_form_body(&h, to, &owner, "target=high").await;
     assert!(!html.contains(how), "{html}");
+}
+
+/// An action would show as one that nobody filed, the draft would name no
+/// issue already filed, and the log would say that nothing was tried.
+#[tokio::test]
+async fn tickets_that_cannot_be_read_are_not_a_project_without_tickets() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let about = FindingSubject {
+        kind: "app",
+        subject: "",
+        environment: "production",
+        alone: false,
+    };
+    let said = FindingVersion {
+        at: chrono::Utc::now().timestamp(),
+        author: "weekly review".into(),
+        json: r#"{"conclusion":"problem","reason":"Half of them leave.","priority":"high"}"#.into(),
+    };
+    let meta = &h.state.meta;
+    meta.record_finding("default", about, &said).unwrap();
+    for ok in [true, false] {
+        if !ok {
+            store(&h, "tickets", CUT);
+        }
+        for read in [
+            "next-actions",
+            "tickets/draft?kind=finding&subject=1",
+            "learnings",
+        ] {
+            let uri = format!("/api/projects/default/{read}");
+            let (s, v) = call(&h, "GET", &uri, "adm_test", Value::Null).await;
+            assert_eq!(s.is_success(), ok, "{read}: {v}");
+            let why = v["message"].as_str().unwrap_or_default();
+            assert_eq!(why.contains("cannot be read"), !ok, "{read}: {v}");
+        }
+        let page = get(&h, "/p/default/actions", Some(&owner), false).await;
+        assert_eq!(page.status().is_success(), ok);
+        let html = body_text(page).await;
+        assert_eq!(html.contains("the recorded tickets cannot be read"), !ok);
+        assert_eq!(html.contains("#when-a-list-or-a-setting"), !ok);
+    }
 }
 
 #[tokio::test]

@@ -454,13 +454,16 @@ fn concluded(t: &tickets::Ticket) -> Option<Conclusion> {
 
 /// Every recorded ticket with its conclusion and its predictions, newest
 /// first.
+///
+/// # Errors
+/// The tickets cannot be read: that is not a project that tried nothing.
 pub(crate) fn tried(
     meta: &Meta,
     project: &str,
     map: Option<&FeatureMap>,
     judged: &Judged,
-) -> Vec<Tried> {
-    let mut all = tickets::load(meta, project);
+) -> Result<Vec<Tried>, Error> {
+    let mut all = tickets::read(meta, project)?;
     // Stable: of two on one day, the last recorded comes first.
     all.reverse();
     all.sort_by(|a, b| b.created.cmp(&a.created));
@@ -488,7 +491,7 @@ pub(crate) fn tried(
             conclusion,
         });
     }
-    out
+    Ok(out)
 }
 
 /// What the Tickets page shows next to each ticket, and each group's
@@ -498,7 +501,7 @@ pub(crate) fn tried(
 /// [`Error::Storage`] when the metadata cannot be read.
 pub fn on_tickets(meta: &Meta, project: &str) -> Result<(Vec<Tried>, Vec<Calibration>), Error> {
     let judged = Judged::load(meta, project)?;
-    Ok((tried(meta, project, None, &judged), judged.calibration()))
+    Ok((tried(meta, project, None, &judged)?, judged.calibration()))
 }
 
 fn read(
@@ -508,7 +511,7 @@ fn read(
     wanted: &Wanted,
 ) -> Result<Learnings, Error> {
     let judged = Judged::load(meta, &p.id)?;
-    let tried: Vec<Tried> = tried(meta, &p.id, map, &judged)
+    let tried: Vec<Tried> = tried(meta, &p.id, map, &judged)?
         .into_iter()
         .filter(|t| {
             let why = t.conclusion.as_ref().map_or("", |c| c.reason.as_str());

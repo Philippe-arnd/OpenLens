@@ -584,7 +584,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Merging the files of a day takes a bounded memory whatever the size of its events** (#1227). It waited for 64,000 events before it wrote them, which is 4 GB when each has 64 kB of properties. It now also writes after 64 MB.
 - **An alert rule that cannot be read says that it watches nothing** (#1227, D-327). It was left out of the list without a word. *Alert rules*, the `alert_rules` tool and the API now name it, and the server's log does once an hour. It can be removed and added again.
 - **A list or a setting that cannot be read can be started again** (#1227, D-327): goals, objectives, next actions, tickets, approval requests, alert settings and availability targets. Their page failed for ever. It now links to [the two calls](docs/deploy/README.md#when-a-list-or-a-setting-cannot-be-read) with which an admin of every project lists such documents and starts one again from an empty one. The old content is set aside for 90 days, or until a person of the project is erased.
-- **The Tickets page no longer shows an empty list when the tickets cannot be read** (#1227): it says so.
+- **The Tickets page no longer shows an empty list when the tickets cannot be read** (#1227): it says so. So do *Next actions*, the ticket draft and the learning log. *Next actions* showed a filed action as one that nobody filed, and the draft named no issue already filed.
 
 ### Security
 - **Ask's SQL without person-level detail checks every part of a query** (D-292): people and sessions can only be counted, functions give numbers or times, and a `FILTER` that keeps 1 to 4 people leaves its row out. An error no longer quotes the value of a row.
