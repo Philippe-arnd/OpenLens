@@ -144,7 +144,7 @@ async fn a_feature_with_errors_on_its_page_gives_the_numbers_not_a_verdict() {
         feature: Some("bad\u{1}key".into()),
         ..frictions::ListInput::default()
     };
-    let r = frictions::List::run(&h.state, &Caller::default(), input)
+    let r = frictions::List::run(&*h.state, &Caller::default(), input)
         .await
         .expect("the clicks only, not an error");
     assert!(

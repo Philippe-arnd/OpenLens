@@ -91,7 +91,7 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
         filters: filters.clone(),
     };
 
-    let engine = views::MapOverview::run(&h.state, &caller, filtered(&map_filters))
+    let engine = views::MapOverview::run(&*h.state, &caller, filtered(&map_filters))
         .await
         .unwrap();
     let mcp = over_mcp(&h, &token, "map_overview", serde_json::json!({})).await;
@@ -107,7 +107,7 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
         filters: map_filters.clone(),
         limit: Some(2),
     };
-    let engine = views::MapSuggestions::run(&h.state, &caller, input)
+    let engine = views::MapSuggestions::run(&*h.state, &caller, input)
         .await
         .unwrap();
     let mcp = over_mcp(
@@ -126,7 +126,7 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
             feature: feature.map(str::to_owned),
             pick: openlens_engine::relations::Pick::default(),
         };
-        let engine = views::MapRelations::run(&h.state, &caller, input)
+        let engine = views::MapRelations::run(&*h.state, &caller, input)
             .await
             .unwrap();
         let args = feature.map_or_else(
@@ -159,7 +159,7 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
                 ..openlens_engine::candidates::Pick::default()
             },
         };
-        let engine = views::Insights::run(&h.state, &caller, input)
+        let engine = views::Insights::run(&*h.state, &caller, input)
             .await
             .unwrap();
         let args = limit.map_or_else(
@@ -176,7 +176,7 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
             filters: board_filters.clone(),
             by: by.map(str::to_owned),
         };
-        let engine = views::KpiReport::run(&h.state, &caller, input)
+        let engine = views::KpiReport::run(&*h.state, &caller, input)
             .await
             .unwrap();
         let args = by.map_or_else(|| serde_json::json!({}), |b| serde_json::json!({"by": b}));
@@ -189,7 +189,7 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
     }
 
     // The app's rhythm (#1098): one day of use is not a rhythm.
-    let engine = usage::Rhythm::run(&h.state, &caller, filtered(&map_filters))
+    let engine = usage::Rhythm::run(&*h.state, &caller, filtered(&map_filters))
         .await
         .unwrap();
     assert!(engine.app.rhythm.is_none() && engine.app.why.is_some());
@@ -206,7 +206,7 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
         account: None,
         period: Some("month".into()),
     };
-    let engine = usage::Shape::run(&h.state, &caller, input).await.unwrap();
+    let engine = usage::Shape::run(&*h.state, &caller, input).await.unwrap();
     assert_eq!(engine.period_from, "asked");
     let engine = serde_json::to_value(engine).unwrap();
     let args = serde_json::json!({"feature": "edit", "period": "month"});
@@ -444,7 +444,7 @@ async fn the_session_digest_merges_events_and_recording_without_masked_text() {
         to: None,
     };
     let engine =
-        openlens_engine::commands::replays::Digest::run(&h.state, &Caller::default(), input)
+        openlens_engine::commands::replays::Digest::run(&*h.state, &Caller::default(), input)
             .await
             .unwrap();
     let engine = serde_json::to_value(engine).unwrap();
@@ -508,7 +508,7 @@ async fn the_session_digest_merges_events_and_recording_without_masked_text() {
             to: None,
         };
         let r =
-            openlens_engine::commands::replays::Digest::run(&h.state, &Caller::default(), input)
+            openlens_engine::commands::replays::Digest::run(&*h.state, &Caller::default(), input)
                 .await;
         assert!(
             matches!(r, Err(openlens_engine::commands::Error::Invalid(_))),

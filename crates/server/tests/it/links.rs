@@ -113,7 +113,7 @@ fn section(path: &str) -> String {
 }
 
 /// One page: its status, whether it is HTML, and its body.
-async fn fetch(state: AppState, url: String, cookie: String) -> (StatusCode, bool, Vec<u8>) {
+async fn fetch(state: State, url: String, cookie: String) -> (StatusCode, bool, Vec<u8>) {
     let req = Request::get(url.as_str())
         .header("cookie", cookie)
         .body(Body::empty())
