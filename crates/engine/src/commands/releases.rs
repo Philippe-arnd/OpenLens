@@ -24,7 +24,7 @@ use crate::Long;
 use crate::board_verdict::LatestRelease;
 use crate::findings::{self, Finding, Kind};
 use crate::releases::{self, Releases};
-use crate::verdict::{self, Report};
+use crate::verdict::Report;
 use crate::verdict_read::{self, Against, MAX_BASELINE_DAYS, Scope};
 
 /// The input of `releases.list`.
@@ -189,9 +189,8 @@ impl Command for List {
         r.armed = crate::impact::armed(host.meta(), &p.id, &environment);
         let found = on_releases(host, &p.id, &r)?;
         if let Some(mut newest) = compare(host, &p.id, &environment, &r, None).await? {
-            newest.set_finding(
-                findings::on(&found, Kind::Release, &newest.release, &environment).cloned(),
-            );
+            newest.finding =
+                findings::on(&found, Kind::Release, &newest.release, &environment).cloned();
             r.audience = Some(newest.audience);
             if let Some(x) = r
                 .releases
@@ -215,7 +214,6 @@ impl Command for List {
         }
         for x in r.releases.iter_mut().filter(|x| x.events > 0) {
             x.finding = findings::on(&found, Kind::Release, &x.release, &x.environment).cloned();
-            (x.verdict, x.reasons) = verdict::concluded(x.finding.as_ref());
         }
         Ok(r)
     }
@@ -232,7 +230,7 @@ pub struct ReportInput {
     #[serde(default)]
     pub environment: Option<String>,
     /// Compare it with this many days before its first event: 1 to
-    /// [`MAX_BASELINE_DAYS`], [`verdict::BASELINE_DAYS`] when absent.
+    /// [`MAX_BASELINE_DAYS`], [`crate::verdict::BASELINE_DAYS`] when absent.
     #[serde(default)]
     pub before_days: Option<i64>,
     /// Compare it with this other release instead.
@@ -325,7 +323,7 @@ impl Command for ReleaseReport {
             .find(|x| x.release == release)
             .map(|x| x.armed);
         let found = on_releases(host, &p.id, &r)?;
-        report.set_finding(findings::on(&found, Kind::Release, &release, &env).cloned());
+        report.finding = findings::on(&found, Kind::Release, &release, &env).cloned();
         report.notes = Some(crate::release_git::notes(host, &p.id, &env, &release));
         // The app outcomes behind the features it touched (#1077, D-171).
         let touched: Vec<String> = report
@@ -403,7 +401,6 @@ pub async fn latest<H: Host>(
 pub fn attach_finding(meta: &openlens_meta::Meta, project: &str, latest: &mut LatestRelease) {
     if let LatestRelease::Compared(r) = latest {
         let found = findings::open(meta, project).unwrap_or_default();
-        let on = findings::on(&found, Kind::Release, &r.release, &r.environment).cloned();
-        r.set_finding(on);
+        r.finding = findings::on(&found, Kind::Release, &r.release, &r.environment).cloned();
     }
 }

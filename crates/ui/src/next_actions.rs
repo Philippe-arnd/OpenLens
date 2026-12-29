@@ -18,6 +18,11 @@ fn tone(s: State) -> &'static str {
     }
 }
 
+/// What the person reads, sent back with their decision (D-325).
+fn seen(a: &Action) -> Markup {
+    html! { input type="hidden" name="seen" value=(a.mark); }
+}
+
 /// A link's label: the page it opens.
 fn label(link: &str) -> &str {
     let path = link.split('?').next().unwrap_or(link);
@@ -79,11 +84,13 @@ fn row(a: &Action, pid: &str, admin: bool) -> Markup {
                 td.small {
                     @if a.state == State::NeedsEvidence {
                         form method="post" action={ (base) "/approve" } {
+                            (seen(a))
                             (crate::product_memory::expect_fields())
                             button.btn.primary type="submit" { "Approve" }
                         }
                     }
                     form method="post" action={ (base) "/dismiss" } {
+                        (seen(a))
                         label.sr-only for={ "why-" (a.id) } { "Why dismiss it" }
                         input id={ "why-" (a.id) } type="text" name="reason" required maxlength="500" placeholder="Why (hidden 30 days)";
                         button.btn type="submit" { "Dismiss" }
@@ -136,16 +143,19 @@ fn decide(a: &Action, pid: &str) -> Markup {
     let base = format!("/p/{pid}/actions/{}", a.id);
     html! {
         form method="post" action={ (base) "/approve" } {
+            (seen(a))
             (crate::product_memory::expect_fields())
             button.btn.primary type="submit" { "Approve" }
         }
         form.inline method="post" action={ (base) "/ask" } {
+            (seen(a))
             label { "What do you need to decide?"
                 input type="text" name="note" required maxlength="500" placeholder="A cheaper test, more evidence…";
             }
             button.btn type="submit" { "Ask for more" }
         }
         form.inline method="post" action={ (base) "/dismiss" } {
+            (seen(a))
             label { "Why not?"
                 input type="text" name="reason" required maxlength="500" placeholder="Kept, and hidden for 30 days";
             }
@@ -253,6 +263,7 @@ mod tests {
             action: Action {
                 id: t.id,
                 state: State::New,
+                mark: "0a1b2c".into(),
                 finding: t.finding,
                 current: true,
                 proposed: None,
@@ -288,6 +299,8 @@ mod tests {
                 "{way}"
             );
         }
+        let marks = page.matches(r#"name="seen" value="0a1b2c""#).count();
+        assert_eq!(marks, 3, "each form says what was read: {page}");
         assert!(page.contains("Decisions waiting (4)") && page.contains("3 more"));
         assert!(!page.contains("<b>Ship"), "an agent's words are escaped");
         assert!(page.contains("Not analysed yet"), "{page}");

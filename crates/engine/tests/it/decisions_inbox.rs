@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 use openlens_engine::commands::actions::{
     self, AskInput, INBOX, Inbox, NextInput, Offer, ProposeInput, State,
 };
+use openlens_engine::commands::learnings::predictions::{Direction, Prediction};
 use openlens_engine::commands::{Caller, Command, Error, Host};
 use openlens_meta::Project;
 use openlens_meta::findings::{FindingSubject, FindingVersion};
@@ -56,6 +57,7 @@ fn ask(p: &Project, id: &str, note: &str) -> AskInput {
         project: p.id.clone(),
         id: id.into(),
         note: note.into(),
+        seen: None,
     }
 }
 
@@ -121,6 +123,7 @@ async fn the_agent_reads_what_the_person_asked_and_answers_it() {
         id: id.clone(),
         host: String::new(),
         prediction: None,
+        seen: None,
     };
     actions::Approve::run(&h, &me, input).await.unwrap();
     assert!(
@@ -276,12 +279,14 @@ async fn a_stored_list_that_cannot_be_read_is_never_overwritten() {
         project: p.id.clone(),
         id: id.clone(),
         reason: "Not now".into(),
+        seen: None,
     };
     let yes = actions::ApproveInput {
         project: p.id.clone(),
         id: id.clone(),
         host: String::new(),
         prediction: None,
+        seen: None,
     };
     let refused = |r: Result<actions::Action, Error>| matches!(r, Err(Error::Storage(_)));
     assert!(refused(actions::Dismiss::run(&h, &me, no).await));
@@ -332,12 +337,14 @@ async fn an_approval_does_not_come_back_after_a_dismissal() {
         id: id.clone(),
         host: String::new(),
         prediction: None,
+        seen: None,
     };
     actions::Approve::run(&h, &me, yes).await.unwrap();
     let no = actions::DismissInput {
         project: p.id.clone(),
         id,
         reason: "Changed our mind".into(),
+        seen: None,
     };
     let a = actions::Dismiss::run(&h, &me, no).await.unwrap();
     assert_eq!(a.state, State::Dismissed);
@@ -387,4 +394,103 @@ async fn a_reader_s_proposal_gives_way_to_one_that_writes() {
         .await
         .unwrap();
     assert_eq!((a.state, note(&a).as_str()), (State::Proposed, "Safari"));
+}
+
+/// A decision is taken on what the person read (D-325): the agent proposed
+/// something else in between, so nothing is stored.
+#[tokio::test]
+async fn a_proposal_changed_since_it_was_read_is_not_decided_on() {
+    let (h, p) = Shop::new();
+    let me = Caller::default();
+    let id = actions::id_of(&p.id, "finding", NOTED);
+    let said = |note: &str, reader: bool| ProposeInput {
+        note: Some(note.into()),
+        reader,
+        ..propose(&p, &id)
+    };
+    let read = actions::Propose::run(&h, &me, said("Shorten the form", true))
+        .await
+        .unwrap();
+    let now = actions::Propose::run(&h, &me, said("Remove the form", false))
+        .await
+        .unwrap();
+    assert_ne!(read.mark, now.mark);
+    let yes = |mark: &str| actions::ApproveInput {
+        project: p.id.clone(),
+        id: id.clone(),
+        host: String::new(),
+        prediction: Some(Prediction {
+            direction: Direction::Improve,
+            size: None,
+            confidence: 0.7,
+        }),
+        seen: Some(mark.into()),
+    };
+    let no = actions::DismissInput {
+        project: p.id.clone(),
+        id: id.clone(),
+        reason: "Not now".into(),
+        seen: Some(read.mark.clone()),
+    };
+    let more = AskInput {
+        seen: Some(read.mark.clone()),
+        ..ask(&p, &id, "Which form?")
+    };
+    let before = actions_of(&h, &p);
+    for r in [
+        actions::Approve::run(&h, &me, yes(&read.mark)).await,
+        actions::Dismiss::run(&h, &me, no).await,
+        actions::AskMore::run(&h, &me, more).await,
+    ] {
+        let clear = |why: &str| why.contains("changed") && why.contains("Read it again");
+        assert!(
+            matches!(&r, Err(Error::Invalid(why)) if clear(why)),
+            "{r:?}"
+        );
+    }
+    assert_eq!(actions_of(&h, &p), before);
+    assert!(h.meta().decisions(&p.id).unwrap().is_empty());
+    assert!(h.meta().predictions(&p.id).unwrap().is_empty());
+
+    // What the list gives is what a decision sends back, twice the same.
+    let listed = inbox(&h, &p).await.waiting.remove(0).action.mark;
+    assert_eq!(listed, now.mark);
+    for _ in 0..2 {
+        let a = actions::Approve::run(&h, &me, yes(&listed)).await.unwrap();
+        assert_eq!(a.state, State::Approved);
+    }
+    assert_eq!(h.meta().predictions(&p.id).unwrap().len(), 1);
+}
+
+/// The author revised the finding while the page was open.
+#[tokio::test]
+async fn a_finding_revised_since_it_was_read_is_not_approved() {
+    let (h, p) = Shop::new();
+    let me = Caller::default();
+    let read = inbox(&h, &p).await.waiting.remove(0).action;
+    let said = serde_json::json!({"conclusion": "painful", "reason": "It was a bot.",
+        "next_step": "Do nothing."});
+    let at = chrono::Utc::now().timestamp();
+    let version = FindingVersion {
+        at,
+        author: "agent".into(),
+        json: said.to_string(),
+    };
+    h.meta()
+        .revise_finding(&p.id, NOTED.parse().unwrap(), &version)
+        .unwrap();
+    let yes = |seen: Option<String>| actions::ApproveInput {
+        project: p.id.clone(),
+        id: read.id.clone(),
+        host: String::new(),
+        prediction: None,
+        seen,
+    };
+    let refused = actions::Approve::run(&h, &me, yes(Some(read.mark.clone()))).await;
+    assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+    // A caller from before 0.20 sends no mark: it approves what is there.
+    for none in [None, Some(String::new())] {
+        let a = actions::Approve::run(&h, &me, yes(none)).await.unwrap();
+        assert_eq!(a.state, State::Approved);
+    }
 }

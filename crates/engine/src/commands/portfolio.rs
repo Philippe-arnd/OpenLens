@@ -150,11 +150,13 @@ impl ReleaseLine {
                     &r.release,
                     &r.environment,
                 );
-                let (conclusion, mut why) = crate::verdict::concluded(found);
                 Self {
                     release: Some(r.release.clone()),
-                    reason: found.and_then(|_| why.pop()),
-                    verdict: conclusion.unwrap_or_else(|| "not_analysed".to_owned()),
+                    verdict: found.map_or_else(
+                        || "not_analysed".to_owned(),
+                        |f| f.latest.said.conclusion.clone(),
+                    ),
+                    reason: found.map(|f| format!("{} ({})", f.latest.said.reason, f.byline())),
                 }
             }
         }
