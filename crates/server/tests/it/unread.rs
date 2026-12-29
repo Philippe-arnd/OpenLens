@@ -433,3 +433,18 @@ async fn the_errors_page_names_what_it_could_not_read() {
     let said = "Could not be read now: failed requests, dependencies.";
     assert!(page.contains(said), "{page}");
 }
+
+/// Whether there is a deploy hook to rotate is not guessed: without the
+/// answer, the old URL stopped with no confirmation.
+#[tokio::test]
+async fn a_deploy_hook_that_cannot_be_read_is_not_rotated() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    h.state.meta.lose_table_for_tests("deploy_hooks").unwrap();
+    let (s, html) = post_form_body(&h, "/p/default/releases/hook", &owner, "").await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        html.contains("could not be read now, so nothing was changed"),
+        "{html}"
+    );
+}

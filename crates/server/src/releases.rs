@@ -194,7 +194,19 @@ pub(crate) async fn rotate_page(
     Path(id): Path<String>,
     Form(f): Form<RotateForm>,
 ) -> Response {
-    let had = state.meta.deploy_hook_since(&id).ok().flatten().is_some();
+    let had = match state.meta.deploy_hook_since(&id) {
+        Ok(since) => since.is_some(),
+        // Not known: the old URL would stop without the confirmation.
+        Err(e) => {
+            return html_page(
+                StatusCode::SERVICE_UNAVAILABLE,
+                openlens_ui::message(
+                    "The deploy hook could not be read now, so nothing was changed",
+                    &e.to_string(),
+                ),
+            );
+        }
+    };
     if had && !openlens_ui::Confirm::Rotate.typed(&f.confirm) {
         return html_page(
             StatusCode::BAD_REQUEST,
