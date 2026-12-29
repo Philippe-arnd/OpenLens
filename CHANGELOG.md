@@ -369,7 +369,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The control group of a flag leaves out the accounts that always have it.**
 - **A file of large events can be imported**: `openlens-cli import` cuts it into requests that the server takes.
 - **`openlens-cli import --format`** reads ISO 8601 times without an offset as UTC and says how many; a quote that is not closed is an error.
-- **A file made by `openlens-cli export` keeps its pages, people, environment, release and properties when it is imported**; feature flags are not in the file. An imported event without a page no longer counts as a visit of the home page.
+- **A file made by `openlens-cli export` keeps its pages, people, environment, release, feature flags and properties when it is imported.** A file exported by 0.19.0 holds no flags. An imported event without a page no longer counts as a visit of the home page.
 - **`--tz` applies to the times of `maintenance schedule`, `maintenance extend`, `announce post` and `announce edit`.**
 - **Source maps apply to a release whose name has a `/`, a space or a `:`**; two different maps with one file name are reported, not overwritten.
 - **A login or proxy page is an error for the CLI**, not an empty answer, and uploads have more time.

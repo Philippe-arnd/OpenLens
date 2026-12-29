@@ -115,6 +115,7 @@ fn exported(properties: &str, row: &Map<String, Value>) -> Map<String, Value> {
         ("plan", "$plan"),
         ("environment", "$environment"),
         ("release", "$release"),
+        ("flags", "$flags"),
     ] {
         if let Some(v) = row.get(column).filter(|v| v.is_string()) {
             props.insert(name.into(), v.clone());

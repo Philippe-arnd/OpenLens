@@ -146,7 +146,7 @@ async fn an_exported_day_is_imported_whole() {
         "properties": {
             "$current_url": "https://app.example.com/entries?ref=mail", "$pathname": "/entries",
             "$feature": "entries", "$role": "owner", "$account": "acme", "$plan": "pro",
-            "$environment": "staging", "$release": "1.4.2", "seats": 3,
+            "$environment": "staging", "$release": "1.4.2", "$flags": "beta-x,new-nav", "seats": 3,
         },
     });
     let sent = serde_json::json!({ "key": h.key, "batch": [event] });
@@ -161,12 +161,13 @@ async fn an_exported_day_is_imported_whole() {
     assert_eq!(v["accepted_events"], 1, "{v}");
     let row = async |project: &str| {
         let sql = "SELECT uuid, session_id, CAST(timestamp AS VARCHAR) AS moment, url, path, feature, \
-                   role, account, plan, environment, release, properties FROM raw_events";
+                   role, account, plan, environment, release, flags, properties FROM raw_events";
         let r = h.state.query.sql(project, sql).await.unwrap();
         r.rows[0].clone()
     };
     let (mut before, mut after) = (row("default").await, row(&copy).await);
     assert_eq!(before["feature"], "entries");
+    assert_eq!(before["flags"], "beta-x,new-nav");
     let props = |v: Option<serde_json::Value>| -> serde_json::Value {
         serde_json::from_str(v.unwrap().as_str().unwrap()).unwrap()
     };
