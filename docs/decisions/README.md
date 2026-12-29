@@ -7,6 +7,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 ## Adding a decision
 
 1. Take the next free number: one more than the highest in the index (today D-291). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-290). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -121,7 +122,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-117](D-117.md) | 2026-11-28 | Account health: fixed windows and thresholds, small accounts grouped, shown on People › Audience | amended by [D-216](D-216.md) and [D-250](D-250.md) |
 | [D-118](D-118.md) | 2026-11-28 | The portfolio reads kept boards, and the digest across projects follows its order | amended by [D-212](D-212.md) |
 | [D-119](D-119.md) | 2026-11-28 | Goals on business outcomes, each offered only when its data exists; the lifecycle's paid stage reads the plans | amended by [D-251](D-251.md) |
-| [D-120](D-120.md) | 2026-11-28 | Node SDK: RegExp routes get a template, and one optional `route` function names the rest | accepted |
+| [D-120](D-120.md) | 2026-11-28 | Node SDK: RegExp routes get a template, and one optional `route` function names the rest | amended by [D-290](D-290.md) |
 | [D-121](D-121.md) | 2026-11-29 | Next actions: a route slowing down over weeks, compared week to week across releases | amended by [D-253](D-253.md) |
 | [D-122](D-122.md) | 2026-11-29 | Data-store time per route: per kind, from the Node SDK, `pg` first | accepted |
 | [D-123](D-123.md) | 2026-11-29 | MCP over Streamable HTTP at `/mcp`: JSON answers, API tokens only, no file access | accepted |
@@ -267,3 +268,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-288](D-288.md) | 2026-12-29 | In the browser, everything waits for the visitor's yes: with consent pending nothing is kept nor asked of the server, flags included; `setConsent(false)` removes what the SDK had kept, an answer given before `init` counts, and Do Not Track and Global Privacy Control win over a yes | accepted |
 | [D-289](D-289.md) | 2026-12-29 | A recording masks the texts, the link addresses and the values held in attributes, and names its pages without their query string; the heatmap overlay draws over no other page | accepted |
 | [D-291](D-291.md) | 2026-12-29 | Recipes taken from `main` follow `:latest`; the Nix package reads its version from the tag of its archive; no updater tries a failed image twice, and a rollback deletes nothing before its replacement is complete | accepted |
+| [D-290](D-290.md) | 2026-12-29 | The server SDKs keep, up to a bound, the events that a server that is away did not take and send them again with the same ids; the caller never waits, one bad value costs its property, and mounted routers are named by their template; amends D-120 | accepted |

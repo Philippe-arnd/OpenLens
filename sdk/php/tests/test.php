@@ -130,6 +130,149 @@ $crash = json_decode(trim((string) file_get_contents($log)), true)['body']['batc
 check($code !== 0, 'the script still fails');
 check(($crash['exception.type'] ?? '') === 'DomainException' && ($crash['$message'] ?? '') === 'DomainException: crash' && str_starts_with($crash['$source'] ?? '', $script), 'uncaught exception reported once with its source');
 
+// How events travel: one bad value, a server that is away, the end of the script.
+/** What the server answers to /capture and /flags from now on. */
+$answer = function (string $how) use ($log): void {
+    file_put_contents("$log.answer", $how);
+};
+/** The events of each batch received, and nothing left for the next call. */
+$batches = function () use ($log): array {
+    $lines = array_filter(explode("\n", (string) file_get_contents($log)));
+    file_put_contents($log, '');
+    return array_map(fn ($l) => json_decode($l, true)['body']['batch'], array_values($lines));
+};
+$names = fn (array $batches): array => array_map(fn ($b) => implode(' ', array_column($b, 'event')), $batches);
+/** Runs a script with a client `$ol`; what it leaves in the log is for $batches. */
+$run = function (string $code) use ($port): void {
+    $script = tempnam(sys_get_temp_dir(), 'olc');
+    file_put_contents($script, '<?php require ' . var_export(__DIR__ . '/../src/OpenLens.php', true) . '; $ol = new \\OpenLens\\OpenLens(' . var_export("http://127.0.0.1:$port", true) . ", 'pk_t'); $code");
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($script) . ' 2>/dev/null');
+    unlink($script);
+};
+$told = [];
+$make = function (array $options = [], string $host = '') use ($port, &$told): OpenLens {
+    $told = [];
+    return new OpenLens($host ?: "http://127.0.0.1:$port", 'pk_t', $options + ['onError' => function (\Throwable $e) use (&$told): void {
+        $told[] = $e->getMessage();
+    }]);
+};
+
+$batches();
+$values = $make();
+$self = ['x'];
+$self['self'] = &$self;
+$deep = 'x';
+for ($i = 0; $i < 300; $i++) {
+    $deep = [$deep];
+}
+$fails = new class () implements \JsonSerializable {
+    public function jsonSerialize(): mixed
+    {
+        throw new \LogicException('no');
+    }
+};
+$cart = (object) ['items' => 2];
+$values->capture('u1', 'before');
+$values->capture('u1', 'paid', ['amount' => 9.9, 'cart' => $cart, 'nan' => NAN, 'inf' => INF, 'file' => fopen(__FILE__, 'r'), 'self' => $self, 'deep' => $deep, 'fails' => $fails]);
+$cart->items = 3;
+$values->capture('u1', 'after');
+$values->flush();
+$got = $batches();
+check($names($got) === ['before paid after'], 'a value JSON cannot hold does not lose the batch');
+$p = $got[0][1]['properties'];
+check($p['amount'] === 9.9 && $p['cart'] === ['items' => 2], 'the other properties are as they were when captured');
+check(array_intersect(['nan', 'inf', 'file', 'self', 'deep', 'fails'], array_keys($p)) === [] && count($told) === 6, 'the bad properties are left out, one report each');
+
+foreach (['503', '429'] as $away) {
+    $answer($away);
+    $kept = $make(['flushAt' => 2]);
+    $kept->capture('u1', 'a');
+    $kept->capture('u1', 'b');
+    $kept->capture('u1', 'c');
+    check(count($told) === 1, "$away: not asked again at each event");
+    $kept->capture('u1', 'd');
+    $answer('200');
+    $kept->flush();
+    $kept->flush();
+    $got = $batches();
+    check($names($got) === ['a b', 'a b c d', 'a b c d'], "$away: events are kept, in order");
+    check(array_column($got[0], 'uuid') === array_slice(array_column($got[2], 'uuid'), 0, 2), "$away: sent again with the same uuids");
+}
+$answer('400');
+$refused = $make();
+$refused->capture('u1', 'a');
+$refused->flush();
+$answer('200');
+$refused->capture('u1', 'b');
+$refused->flush();
+check($names($batches()) === ['a', 'b'] && count($told) === 1, 'what the server refuses is dropped');
+
+$answer('503');
+$many = $make(['flushAt' => 400]);
+for ($i = 0; $i < 1100; $i++) {
+    $many->capture('u1', "e$i", ['text' => str_repeat('x', 2000)]);
+}
+$answer('200');
+$batches();
+$many->flush();
+$got = $batches();
+$all = array_merge(...$got);
+check(count($all) === 1000 && $all[0]['event'] === 'e100' && $all[999]['event'] === 'e1099', 'the queue has a bound, the oldest go');
+check(count(array_filter($told, fn ($m) => str_contains($m, '100 events dropped'))) === 1, 'the loss is reported');
+check(max(array_map(fn ($b) => strlen(json_encode($b)), $got)) < 1024 * 1024, 'a body stays under what the server takes');
+
+$answer('200 400');
+$slow = $make(['timeout' => 0.5]);
+foreach (['a', 'b', 'c', 'd'] as $name) {
+    $slow->capture('u1', $name, ['text' => str_repeat('x', 500000)]);
+}
+$slow->flush();
+check(count($batches()) <= 2, 'a flush starts no request after its time');
+$answer('200');
+$slow->flush();
+check(count($batches()) >= 2 && $told === [], 'the next one sends the rest');
+
+$answer('503');
+$calls = 0;
+$loud = null;
+$loud = $make(['flushAt' => 1, 'onError' => function () use (&$calls, &$loud): void {
+    $calls++;
+    $loud->flush();
+    $loud->isEnabled('beta', 'u1');
+    $loud->capture('u1', 'noted');
+    throw new \RuntimeException("the handler's own");
+}]);
+$loud->capture('u1', 'a');
+check($calls === 1 && count($batches()) === 1, 'nothing an error handler does reaches the app or loops');
+$answer('200');
+$loud->flush();
+$batches();
+
+foreach (['' => '503', 'http://127.0.0.1:9' => '200'] as $host => $how) {
+    $answer($how);
+    $private = $make(['timeout' => 1.0], $host);
+    check(!$private->isEnabled('beta', 'user-42', ['role' => 'owner', 'account' => 'acme']) && count($told) === 1, 'the failure is reported');
+    check(preg_match('/user-42|owner|acme/', $told[0]) === 0 && str_contains($told[0], '/flags'), 'its text does not name the user');
+}
+$answer('200');
+check(!$make()->isEnabled('beta', 'u1', ['properties' => ['x' => new \stdClass()]]) && count($told) === 1, 'a trait that is no text is an error of onError');
+
+$rethrown = 'function f() { throw new \\DomainException("crash"); } $ol->captureUncaught(); try { f(); } catch (\\Throwable $e) { $ol->captureException($e); ';
+$messages = fn (): array => array_map(fn ($e) => $e['properties']['$message'], array_merge(...$batches()));
+$run($rethrown . 'throw $e; }');
+check($messages() === ['DomainException: crash'], 'an exception reported and thrown again counts once');
+$run($rethrown . 'throw new \\LogicException("outer", 0, $e); }');
+check($messages() === ['DomainException: crash'], 'and so does one thrown inside another');
+$run($rethrown . '} throw new \\DomainException("crash");');
+check($messages() === ['DomainException: crash', 'DomainException: crash'], 'another exception with the same message counts too');
+
+if (function_exists('pcntl_fork')) {
+    $run('$ol->capture("u1", "parent"); $pid = pcntl_fork(); if ($pid === 0) { $ol->capture("u1", "child"); exit; } pcntl_waitpid($pid, $s);');
+    $got = $names($batches());
+    sort($got);
+    check($got === ['child', 'parent'], 'a forked process sends its own events only');
+}
+
 $threw = false;
 try {
     new OpenLens('http://x', '');
@@ -140,4 +283,5 @@ check($threw, 'requires host and key');
 
 proc_terminate($srv);
 unlink($log);
+unlink("$log.answer");
 echo "all passed\n";

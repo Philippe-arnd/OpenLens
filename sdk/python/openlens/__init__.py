@@ -1,7 +1,8 @@
 """OpenLens server SDK for Python: a thin client over the HTTP API.
 
 Standard library only. Events are queued and sent in batches from a
-background thread; errors never raise into the app (they go to `on_error`).
+background thread, started by the first event of each process; errors never
+raise into the app (they go to `on_error`).
 
     from openlens import OpenLens
     ol = OpenLens(host="https://lens.example.com", key="pk_...", release="v1.4.2")
@@ -18,6 +19,7 @@ Server errors: `ol.capture_exception(err)` in an `except` block, or
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sys
@@ -29,7 +31,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+import weakref
+from datetime import date, datetime, time as clock_time, timezone
 from typing import Any, Callable, Dict, Mapping, Optional, Union
 
 __all__ = ["OpenLens", "detect_release", "request_context", "SERVER_ID", "SESSION_HEADER"]
@@ -50,6 +53,13 @@ COMMIT_VARS = (
 )
 #: At most this many errors with one message per minute.
 MAX_SAME_ERROR = 5
+#: Events kept while the server is away: past it, the oldest go.
+MAX_QUEUE = 5000
+#: Most events and bytes in one request: the server takes 1,000 and 1 MiB.
+MAX_BATCH = 500
+MAX_BODY = 900_000
+#: Deepest lists and mappings sent: the server refuses a whole body past 128.
+MAX_DEPTH = 100
 
 _FULL_SHA = re.compile(r"^[0-9a-fA-F]{13,64}$")
 _TRACEPARENT = re.compile(r"^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
@@ -105,12 +115,58 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _moment(v: Any) -> str:
+    """A date and time as RFC 3339, the only form the server reads. Without
+    a time zone it is UTC, as `datetime.utcnow()` gives it."""
+    if isinstance(v, datetime):
+        return (v.replace(tzinfo=timezone.utc) if v.utcoffset() is None else v).isoformat()
+    if isinstance(v, date):
+        return f"{v.isoformat()}T00:00:00Z"
+    return v.isoformat() if hasattr(v, "isoformat") else str(v)
+
+
+def _plain(v: Any, inside: tuple[int, ...] = ()) -> Any:
+    """`v` as JSON can hold it: a date in RFC 3339, another type as its text.
+    Raises for what has no such form: not a finite number, a list that
+    contains itself or is too deep, a `__str__` that fails."""
+    if v is None or isinstance(v, (bool, str)):
+        return v
+    if isinstance(v, (int, float)):
+        if not math.isfinite(v):  # raises for an int that no float can hold
+            raise ValueError("not a finite number")
+        return v
+    if isinstance(v, (Mapping, list, tuple, set, frozenset)):
+        if len(inside) == MAX_DEPTH or id(v) in inside:
+            raise ValueError("too deep")
+        inside += (id(v),)
+        if isinstance(v, Mapping):
+            return {k if isinstance(k, str) else str(k): _plain(x, inside) for k, x in v.items()}
+        return [_plain(x, inside) for x in v]
+    if isinstance(v, datetime):
+        return _moment(v)
+    return v.isoformat() if isinstance(v, (date, clock_time)) else str(v)
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """urllib sends every header to where a redirect leads: the token goes to
     the host it was given for, nowhere else. A redirect is then an error."""
 
     def redirect_request(self, *args: Any, **kwargs: Any) -> None:
         return None
+
+
+_CLIENTS: weakref.WeakSet[OpenLens] = weakref.WeakSet()
+
+
+def _after_fork() -> None:
+    for client in list(_CLIENTS):
+        client._reset()
+
+
+# A forked worker (gunicorn --preload, Celery) has none of its parent's
+# threads, and maybe a lock that one of them held.
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork)
 
 
 class OpenLens:
@@ -141,39 +197,85 @@ class OpenLens:
         self.flush_at = flush_at
         self.timeout = timeout
         self.on_error = on_error or (lambda e: None)
-        self._queue: list[dict[str, Any]] = []
+        self._interval = flush_interval
         self._seen_minute = -1
         self._seen_errors: dict[str, int] = {}
-        self._lock = threading.Lock()
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._loop, args=(flush_interval,), daemon=True)
-        self._thread.start()
+        self._reset()
+        _CLIENTS.add(self)
+
+    def _reset(self) -> None:
+        """An empty queue and no thread: a new client, or a forked process,
+        whose parent sends the events it had queued."""
+        self._queue: list[dict[str, Any]] = []
+        self._dropped = 0  # by the full queue, since the last report
+        self._lock = threading.Lock()  # the queue and the fields below
+        # The background thread runs as long as `_wake` is the event it was
+        # given; None: the next event starts one.
+        self._wake: Optional[threading.Event] = None
+        self._thread: Optional[threading.Thread] = None
+        # The last request failed and its events are queued again: the
+        # thread tries again at its interval, a full queue does not wake it.
+        self._failing = False
+        self._send_lock = threading.Lock()  # one request at a time
+        self._sender: Optional[int] = None  # the thread that holds it
+        self._deadline = math.inf  # when shutdown() stops starting requests
 
     def capture(self, distinct_id: str, event: str, properties: Optional[dict[str, Any]] = None) -> None:
         """Record an event for a user."""
         self._push(distinct_id, event, properties, None)
 
     def _push(self, distinct_id: str, event: str, properties: Optional[dict[str, Any]], session_id: Optional[str]) -> None:
-        if not distinct_id or not event:
-            return
-        props: dict[str, Any] = {"$lib": "python", "$environment": self.environment}
-        if self.release:
-            props["$release"] = self.release
-        props.update(properties or {})
-        item = {
-            "event": event,
-            "distinct_id": str(distinct_id),
-            "uuid": str(uuid.uuid4()),
-            "timestamp": _now(),
-            "properties": props,
-        }
-        if session_id:
-            item["session_id"] = session_id
-        with self._lock:
-            self._queue.append(item)
-            full = len(self._queue) >= self.flush_at
-        if full:
-            self.flush()
+        try:
+            if not distinct_id or not event:
+                return
+            props: dict[str, Any] = {"$lib": "python", "$environment": self.environment}
+            if self.release:
+                props["$release"] = self.release
+            # Copied now: the app may change its lists before they are sent.
+            for k, v in (properties or {}).items():
+                try:
+                    props[k if isinstance(k, str) else str(k)] = _plain(v)
+                except Exception:  # noqa: BLE001 - costs this property only
+                    self._report(ValueError(f'OpenLens: property "{k}" of "{event}" left out: it cannot be written as JSON'))
+            item = {
+                "event": str(event),
+                "distinct_id": str(distinct_id),
+                "uuid": str(uuid.uuid4()),
+                "timestamp": _now(),
+                "properties": props,
+            }
+            if session_id:
+                item["session_id"] = session_id
+            failed = None
+            with self._lock:
+                self._queue.append(item)
+                self._bound()
+                if self._wake is None:
+                    failed = self._start()
+                if self._wake and len(self._queue) >= self.flush_at and not self._failing:
+                    self._wake.set()
+            if failed:
+                self._report(failed)
+        except Exception as e:  # noqa: BLE001 - never raise into the app
+            self._report(e)
+
+    def _bound(self) -> None:
+        """Keep the latest MAX_QUEUE events (under the lock)."""
+        over = len(self._queue) - MAX_QUEUE
+        if over > 0:
+            del self._queue[:over]
+            self._dropped += over
+
+    def _start(self) -> Optional[Exception]:
+        """Start the background thread (under the lock)."""
+        self._wake = threading.Event()
+        self._thread = threading.Thread(target=self._loop, args=(self._wake,), name="openlens", daemon=True)
+        try:
+            self._thread.start()
+            return None
+        except Exception as e:  # noqa: BLE001 - no thread left, or the interpreter is stopping
+            self._wake = self._thread = None
+            return e
 
     def feature(self, distinct_id: str, key: str, properties: Optional[dict[str, Any]] = None) -> None:
         """Mark a use of a feature (a task start)."""
@@ -209,12 +311,13 @@ class OpenLens:
     ) -> None:
         """Set the user's role (and account, plan): what OpenLens slices every KPI by.
 
-        ``created_at`` (an RFC 3339 string or a ``datetime``) is when the account
-        was created: its signup, so a user who signed up before the wiring is
-        not counted as new. ``seats`` is how many the account pays."""
+        ``created_at`` (an RFC 3339 string or a ``datetime``, UTC when it has no
+        time zone) is when the account was created: its signup, so a user who
+        signed up before the wiring is not counted as new. ``seats`` is how
+        many the account pays."""
         p: dict[str, Any] = {k: v for k, v in (("$role", role), ("$account", account), ("$plan", plan)) if v}
         if created_at:
-            p["$created_at"] = created_at.isoformat() if hasattr(created_at, "isoformat") else str(created_at)
+            p["$created_at"] = _moment(created_at)
         if isinstance(seats, int):
             p["$seats"] = seats
         self.capture(distinct_id, "$identify", p)
@@ -230,17 +333,17 @@ class OpenLens:
     ) -> bool:
         """Is a flag on for this user? False on any error. `plan` and
         `properties` feed the flag's rules (never stored)."""
-        q = {"key": self.key, "distinct_id": str(distinct_id)}
-        if role:
-            q["role"] = role
-        if account:
-            q["account"] = account
-        if plan:
-            q["plan"] = plan
-        for k, v in list((properties or {}).items())[:20]:
-            if v is not None and v != "":
-                q[f"p.{str(k).lower()}"] = str(v).lower() if isinstance(v, bool) else str(v)
         try:
+            q = {"key": self.key, "distinct_id": str(distinct_id)}
+            if role:
+                q["role"] = role
+            if account:
+                q["account"] = account
+            if plan:
+                q["plan"] = plan
+            for k, v in list((properties or {}).items())[:20]:
+                if v is not None and v != "":
+                    q[f"p.{str(k).lower()}"] = str(v).lower() if isinstance(v, bool) else str(v)
             url = f"{self.host}/flags?{urllib.parse.urlencode(q)}"
             with urllib.request.urlopen(url, timeout=self.timeout) as r:
                 flags = json.loads(r.read().decode("utf-8")).get("flags", [])
@@ -262,14 +365,14 @@ class OpenLens:
         duration, `expect_every` the seconds between runs (instead of the
         schedule OpenLens learns). Sent at once; False on any error, never
         raises."""
-        q: dict[str, str] = {}
-        if status:
-            q["status"] = status
-        if ms is not None:
-            q["ms"] = str(max(0, round(ms)))
-        if expect_every is not None:
-            q["expectEvery"] = str(round(expect_every))
         try:
+            q: dict[str, str] = {}
+            if status:
+                q["status"] = status
+            if ms is not None:
+                q["ms"] = str(max(0, round(ms)))
+            if expect_every is not None:
+                q["expectEvery"] = str(round(expect_every))
             url = f"{self.host}/check-in/{urllib.parse.quote(str(slug), safe='')}"
             if q:
                 url += f"?{urllib.parse.urlencode(q)}"
@@ -298,8 +401,8 @@ class OpenLens:
         public key. `amount` is what one `interval` ("month", "quarter" or
         "year") costs, seats included, in units of the currency (49.9, not
         4990); `status` is "trialing", "active", "past_due", "paused" or
-        "canceled". `at` as a datetime needs a time zone. No card and no
-        billing address. False on any error, never raises."""
+        "canceled". `at` as a datetime is UTC when it has no time zone. No
+        card and no billing address. False on any error, never raises."""
         try:
             if not self.token:
                 raise ValueError("OpenLens: subscription() needs the client's token")
@@ -312,7 +415,7 @@ class OpenLens:
                 "interval": interval,
                 "status": status,
                 "seats": seats,
-                "at": at.isoformat() if isinstance(at, datetime) else at,
+                "at": _moment(at) if isinstance(at, date) else at,
                 "environment": self.environment,
             }
             data = json.dumps({k: v for k, v in body.items() if v is not None}).encode()
@@ -370,7 +473,7 @@ class OpenLens:
             sid = session_id if session_id and _SESSION_ID.match(session_id) else None
             self._push(distinct_id or SERVER_ID, "$error", props, sid)
         except Exception as e:  # noqa: BLE001 - never raise into the app
-            self.on_error(e)
+            self._report(e)
 
     def capture_uncaught(self) -> None:
         """Report uncaught exceptions (main thread and other threads), send
@@ -405,38 +508,113 @@ class OpenLens:
         return n <= MAX_SAME_ERROR
 
     def flush(self) -> None:
-        """Send queued events now."""
-        with self._lock:
-            batch, self._queue = self._queue, []
-        if not batch:
+        """Send queued events now, once the request being sent has ended."""
+        self._send()
+
+    def _send(self, wait: float = -1) -> None:
+        """Send the events queued now, in as many requests as they need. When
+        the server is away (no answer, 429, 5xx) they are queued again, with
+        the same uuids, so none counts twice; what it refuses is dropped."""
+        if self._sender == threading.get_ident():
+            return  # `on_error` called flush(): it would fail and report again
+        if not self._send_lock.acquire(timeout=wait):
+            self._report(TimeoutError("OpenLens: the request being sent did not end"))
             return
-        body = json.dumps({"sent_at": _now(), "batch": batch}).encode("utf-8")
-        req = urllib.request.Request(
-            f"{self.host}/capture",
-            data=body,
-            method="POST",
-            headers={"content-type": "application/json", "x-openlens-key": self.key},
-        )
+        self._sender = threading.get_ident()
         try:
+            left = len(self._queue)
+            while left > 0 and time.monotonic() < self._deadline:
+                with self._lock:
+                    n = min(left, MAX_BATCH)
+                    batch, self._queue = self._queue[:n], self._queue[n:]
+                if not batch:
+                    break
+                lines: list[bytes] = []
+                size = 0
+                for item in batch:
+                    # Half of a character, as in a file name that is not
+                    # UTF-8, would make the server refuse the whole body.
+                    line = json.dumps(item, ensure_ascii=False).encode("utf-8", "replace")
+                    size += len(line) + 1
+                    if lines and size > MAX_BODY:
+                        break
+                    lines.append(line)
+                left -= len(lines)
+                self._put_back(batch[len(lines) :])
+                self._failing = not self._post(lines)
+                if self._failing:
+                    self._put_back(batch[: len(lines)])
+                    break
+            with self._lock:
+                dropped, self._dropped = self._dropped, 0
+            if dropped:
+                self._report(RuntimeError(f"OpenLens: {dropped} events dropped, the oldest of a full queue"))
+        finally:
+            self._sender = None
+            self._send_lock.release()
+
+    def _put_back(self, items: list[dict[str, Any]]) -> None:
+        if items:
+            with self._lock:
+                self._queue = items + self._queue
+                self._bound()
+
+    def _post(self, lines: list[bytes]) -> bool:
+        """Send one batch; False when the server is away and may take it later."""
+        body = b'{"sent_at":"%s","batch":[%s]}' % (_now().encode(), b",".join(lines))
+        headers = {"content-type": "application/json", "x-openlens-key": self.key}
+        try:
+            req = urllib.request.Request(f"{self.host}/capture", data=body, method="POST", headers=headers)
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
                 r.read()
+            return True
+        except urllib.error.HTTPError as e:
+            self._fail(e)
+            return e.code != 429 and e.code < 500
         except Exception as e:  # noqa: BLE001
             self._fail(e)
+            return False
 
     def _fail(self, e: Exception) -> None:
         """A failed request goes to `on_error`. An HTTP error holds the
         server's open response: close it first, so an app that keeps the
-        error does not keep the socket (#694)."""
+        error does not keep the socket (#694). The error of a wrong `host`
+        quotes the URL, whose query names the user: it stops before."""
         if isinstance(e, urllib.error.HTTPError):
             e.close()
-        self.on_error(e)
+        elif isinstance(e, ValueError) and "?" in str(e):
+            e = ValueError(str(e).split("?", 1)[0])
+        self._report(e)
+
+    def _report(self, e: Exception) -> None:
+        try:
+            self.on_error(e)
+        except Exception:  # noqa: BLE001 - the app's own handler failed
+            pass
 
     def shutdown(self) -> None:
-        """Flush and stop the background thread (call on exit)."""
-        self._stop.set()
-        self._thread.join(timeout=self.timeout)
-        self.flush()
+        """Send what is left and stop the background thread (call on exit).
+        When the server does not answer, it gives up after about two
+        timeouts."""
+        self._deadline = time.monotonic() + self.timeout
+        with self._lock:
+            wake, thread = self._wake, self._thread
+            self._wake = self._thread = None
+        if wake and thread:
+            wake.set()
+            thread.join(timeout=self.timeout)
+        self._send(wait=self.timeout)
+        self._deadline = math.inf
+        if self._queue and not self._failing:
+            self._report(TimeoutError(f"OpenLens: {len(self._queue)} events not sent before the shutdown"))
 
-    def _loop(self, interval: float) -> None:
-        while not self._stop.wait(interval):
-            self.flush()
+    def _loop(self, wake: threading.Event) -> None:
+        while True:
+            wake.wait(self._interval)
+            wake.clear()
+            if self._wake is not wake:
+                return
+            try:
+                self._send()
+            except Exception as e:  # noqa: BLE001 - the thread must live on
+                self._report(e)
