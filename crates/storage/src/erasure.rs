@@ -9,6 +9,7 @@ use std::sync::Arc;
 use arrow::array::{
     Array, ArrayRef, BooleanArray, RecordBatch, StringArray, TimestampMicrosecondArray,
 };
+use chrono::{DateTime, Utc};
 use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
@@ -34,10 +35,18 @@ const WHO_AND_WHEN: [&str; 3] = ["distinct_id", "timestamp", "received_at"];
 /// When a day or a rollup cannot be read or written: some of their events
 /// may be left. The other days are erased all the same.
 pub fn erase(root: &Path, project: &str, people: &People) -> Result<usize> {
+    erase_at(root, project, people, Utc::now())
+}
+
+/// [`erase`], at `now`: it says which days can still be rolled up again.
+///
+/// # Errors
+/// As [`erase`].
+pub fn erase_at(root: &Path, project: &str, people: &People, now: DateTime<Utc>) -> Result<usize> {
     if people.is_empty() {
         return Ok(0);
     }
-    let done = erase_files(root, project, people);
+    let done = erase_files(root, project, people, now);
     // Also when it stopped half-way: a table computed before, with what is
     // gone now, must not be written.
     if !matches!(done, Ok((0, 0))) {
@@ -47,7 +56,12 @@ pub fn erase(root: &Path, project: &str, people: &People) -> Result<usize> {
 }
 
 /// [`erase`]: the events removed and the days of rollups changed.
-fn erase_files(root: &Path, project: &str, people: &People) -> Result<(usize, usize)> {
+fn erase_files(
+    root: &Path,
+    project: &str,
+    people: &People,
+    now: DateTime<Utc>,
+) -> Result<(usize, usize)> {
     let pdir = project_dir(root, project)?;
     let (mut removed, mut failed) = (0, None);
     if pdir.is_dir() {
@@ -62,9 +76,11 @@ fn erase_files(root: &Path, project: &str, people: &People) -> Result<(usize, us
                 // Every table of the day may count them, also where their
                 // rows say someone else: an anonymous id counts for the
                 // person it is linked to. Before the events: a crash in
-                // between leaves no count of them.
+                // between leaves no count of them. A day that nothing could
+                // roll up again keeps its tables, without their rows (below).
                 if gone > 0
                     && let Some(day) = day
+                    && rollup::made_again(root, project, day, now)
                 {
                     rollup::forget_day(root, project, day)?;
                 }
@@ -77,7 +93,7 @@ fn erase_files(root: &Path, project: &str, people: &People) -> Result<(usize, us
         }
     }
     // The rollups hold these people too, also past retention (D-026).
-    let tables = rollup::erase(root, project, people)?;
+    let tables = rollup::erase(root, project, people, now)?;
     failed.map_or(Ok((removed, tables)), Err)
 }
 

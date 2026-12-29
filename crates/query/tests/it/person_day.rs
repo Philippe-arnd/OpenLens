@@ -219,7 +219,8 @@ async fn person_day_matches_the_events_and_forgets_the_erased() {
     )
     .unwrap();
     let bob = openlens_storage::People::from([("bob".to_owned(), i64::MAX)]);
-    openlens_storage::erase(root, "a", &bob).unwrap();
+    let at = "2026-03-10T12:00:00Z".parse().unwrap();
+    openlens_storage::erase_at(root, "a", &bob, at).unwrap();
     assert!(rollup::has(root, "a", day(DAYS[0])).unwrap());
     assert!(!rollup::has(root, "a", day(DAYS[1])).unwrap());
     roll_up(&q, root, &DAYS[1..]).await;
@@ -234,7 +235,7 @@ async fn person_day_matches_the_events_and_forgets_the_erased() {
     assert_eq!(rows(&q, all).await, others);
     // Done once: erasing again changes nothing.
     let after = rows(&q, all).await;
-    openlens_storage::erase(root, "a", &bob).unwrap();
+    openlens_storage::erase_at(root, "a", &bob, at).unwrap();
     assert!(rollup::has(root, "a", day(DAYS[1])).unwrap());
     assert_eq!(rows(&q, all).await, after);
 }

@@ -9,6 +9,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ### Fixed
 - **The number of stored events no longer drops for a moment while files are merged** (#1277): the board counts again when a file it was about to read has just been merged with others.
 - **Events that came late still reach the daily numbers after a backup is put back** (#1277, D-345): each daily table now says when it was computed, where OpenLens looked at the dates of the files, which a restore renews. Tables made by an older version are read as before until they are made again.
+- **Erasing a person no longer loses the counts of a day that has just passed 400 days** (#1277, D-346), nor those of a day whose events are on S3 but for one that came late. The day keeps its daily numbers, without the rows of that person.
 
 <!-- 0.21 end -->
 
