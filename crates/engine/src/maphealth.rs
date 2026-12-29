@@ -281,8 +281,8 @@ pub struct Usage {
     /// Pages and clicks, last 30 days: (path, events, feature resolved),
     /// the most used first.
     pub paths: Vec<(String, i64, bool)>,
-    /// Every page and click of the 30 days, and those that resolve to a
-    /// feature; `None`: `paths` holds them all.
+    /// Every page and click of the 30 days, listed in `paths` or not, and
+    /// those that resolve to a feature; `None`: `paths` holds them all.
     pub interactions: Option<(i64, i64)>,
     /// Raw `feature` values sent by the app (`data-feature`), with events.
     pub tagged: Vec<(String, i64)>,
@@ -842,11 +842,13 @@ async fn measure(
 ) -> Result<MapHealth> {
     let src = source(Some(m));
     let w30 = f.clause(30)?;
-    let on_pages =
-        format!("FROM {src} WHERE {w30} AND event IN ('$pageview', '$click') AND path IS NOT NULL");
+    // The addresses used most and, on the rows with no address, all of them.
     let paths = format!(
-        "SELECT path, feature IS NOT NULL AS mapped, count(*) AS n {on_pages} \
-         GROUP BY path, feature IS NOT NULL ORDER BY n DESC LIMIT {MAX_PATHS}"
+        "SELECT path, mapped, count(*) AS n FROM (SELECT path, feature IS NOT NULL AS mapped \
+         FROM {src} WHERE {w30} AND event IN ('$pageview', '$click') AND path IS NOT NULL) p \
+         GROUP BY GROUPING SETS ((path, mapped), (mapped)) \
+         ORDER BY path IS NOT NULL, n DESC LIMIT {}",
+        MAX_PATHS + 2
     );
     let tagged = format!(
         "SELECT feature, count(*) AS n FROM events WHERE {w30} AND feature IS NOT NULL \
@@ -880,23 +882,19 @@ async fn measure(
             u.fallback.push((k, text(r, "label"), int(r, "n")));
         }
     }
+    let mut all = (0, 0);
     for r in &b?.rows {
-        if let Some(p) = text(r, "path") {
-            let mapped = r
-                .get("mapped")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            u.paths.push((p, int(r, "n"), mapped));
+        let mapped = r.get("mapped") == Some(&serde_json::Value::Bool(true));
+        let n = int(r, "n");
+        match text(r, "path") {
+            Some(p) if u.paths.len() < MAX_PATHS => u.paths.push((p, n, mapped)),
+            Some(_) => {}
+            None => all = (all.0 + n, all.1 + if mapped { n } else { 0 }),
         }
     }
-    // More addresses than the list holds, as when they carry ids: what the
-    // map covers is counted on all of them.
+    u.interactions = Some(all);
+    // More addresses than the list holds, as when they carry ids.
     if u.paths.len() >= MAX_PATHS {
-        let all = format!(
-            "SELECT count(*) AS n, count(CASE WHEN feature IS NOT NULL THEN 1 END) AS mapped {on_pages}"
-        );
-        let all = q.sql(project, &all).await?.rows;
-        u.interactions = all.first().map(|r| (int(r, "n"), int(r, "mapped")));
         u.partial.push(format!(
             "the findings on pages (`coverage`, `overlap`) count the {MAX_PATHS} addresses used most in the last 30 days, not all of them; the share covered counts them all"
         ));

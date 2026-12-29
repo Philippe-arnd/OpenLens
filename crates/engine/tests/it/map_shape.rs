@@ -411,3 +411,42 @@ async fn rolled_up_days_give_the_numbers_of_their_events() {
     };
     assert!(together(&other) < together(&live.relations));
 }
+
+/// #1227: with more addresses than the list holds, the share covered counts
+/// them all, from the read that lists them.
+#[tokio::test]
+async fn more_addresses_than_the_list_holds_are_counted_in_the_same_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let mut n = 0;
+    let (items, searches): (i64, i64) = (2_100, 700);
+    let mut rows: Vec<Event> = (0..items)
+        .map(|i| {
+            let path = format!("/item/{i}");
+            ev(&mut n, "u", "s", "$pageview", &path, 60, "v1")
+        })
+        .collect();
+    for _ in 0..searches {
+        rows.push(ev(&mut n, "u", "s", "$click", "/search", 50, "v1"));
+    }
+    w.append(&rows).unwrap();
+    w.flush().unwrap();
+    let reads = openlens_query::Reads::default();
+    let q = QueryEngine::new(dir.path(), Limits::default()).noting(&reads);
+    let m = parse(MAP).map.unwrap();
+    let h = openlens_engine::map_health(&q, "p", &m, &Filters::default())
+        .await
+        .unwrap();
+    assert_eq!(h.interactions, items + searches);
+    let share = searches as f64 / (items + searches) as f64;
+    assert!((h.coverage - share).abs() < 1e-9, "{}", h.coverage);
+    assert!(
+        h.partial.iter().any(|p| p.contains("used most")),
+        "{:?}",
+        h.partial
+    );
+    let pages = "event IN ('$pageview', '$click') AND path IS NOT NULL";
+    let reads = reads.take();
+    let of_pages = reads.iter().filter(|r| r.sql.contains(pages)).count();
+    assert_eq!(of_pages, 1, "the events are read once");
+}
