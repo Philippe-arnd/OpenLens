@@ -200,14 +200,14 @@ For an app that measures everybody anonymously, and in detail only the people wh
 6. **They delete their account:** call `openlens.reset()`, then erase with the reason `leave`. OpenLens then refuses this id for ever, so never use `leave` for a withdrawal.
 7. **The app's server names nobody either.** Wherever it gives OpenLens a user id (the `user` option of a server SDK, `capture`, `captureException`, `identify`, feedback), give it only for people measured in detail. Send the others' success events from the browser.
 
-**To erase,** the app's server needs its own token, which an admin makes: `openlens-cli tokens create --scope erase --project <id> --label <app>`. It can do nothing else. Keep it as a secret of the server, and erase from a job that can run again, not from the request:
+**To erase,** the app's server needs its own token, which an admin makes: `openlens-cli tokens create --scope erase --project <id> --label <app>`. It can do nothing else. Keep it as a secret of the server. Erase from a job that is stored and can run again, not from the request, and before each try of a `withdraw` check that they did not accept again since:
 
 ```js
 const ol = new OpenLens({ host, key, project: "<id>", eraseToken: process.env.OPENLENS_ERASE_TOKEN });
 await ol.forget(user.id, "withdraw"); // or "leave". It throws unless OpenLens says that it is done
 ```
 
-The other server SDKs have the same call. Without an SDK: `DELETE /api/projects/<id>/people/<user id, URL-encoded>/forget?reason=withdraw`. 200 means done. After 429, 5xx or no answer, send the same call again later.
+The other server SDKs have [the same call](../../sdk/SERVER.md#forget-a-person). Without an SDK: `DELETE /api/projects/<id>/people/<user id, URL-encoded>/forget?reason=withdraw`. A 200 with `{"done":true}` means done. After 429, 5xx or no answer, send the same call again later.
 
 **Skip** the backfill (step 5), micro-surveys (8b) and the mood check (8d): these people are never asked anything. **Verify** (step 6) with an account that is not `internal`, since the team's own are not counted as signed in: it says `"ok": true` with nobody identified. Never turn the anonymous mode off to get an id, a role or a recording.
 

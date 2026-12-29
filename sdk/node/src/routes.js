@@ -9,7 +9,7 @@ const FOLLOWED = new WeakMap();
 
 /** A segment that is an id and not a word: a number, a UUID or a hash, a
  * token. For what no parameter names: a router mounted with a RegExp. */
-const ID = /^(?:\d+|(?=.*\d)(?:[0-9a-f-]{16,}|[A-Za-z0-9]{20,}|(?=.*[A-Z])[\w-]{16,}))$/;
+export const ID = /^(?:\d+|(?=.*\d)(?:[0-9a-f-]{16,}|[A-Za-z0-9]{20,}|(?=.*[A-Z])[\w-]{16,}))$/;
 
 /**
  * Follow the routers `req` goes through (Express 4 and 5). Express sets
@@ -206,9 +206,9 @@ export function contentType(res) {
 }
 
 /** What the app's function says of a request, as a short text. */
-export function safeCall(fn, req) {
+export function safeCall(fn, ...request) {
   try {
-    const v = fn(req);
+    const v = fn(...request);
     return v === undefined || v === null || v === "" ? undefined : String(v).slice(0, 200);
   } catch {
     return undefined;

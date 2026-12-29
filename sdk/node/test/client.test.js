@@ -97,7 +97,7 @@ function collector() {
     req.on("data", (c) => (body += c));
     req.on("end", () => {
       if (req.url.startsWith("/capture")) got.push(...JSON.parse(body).batch);
-      res.end("{}");
+      res.end('{"accepted":1}');
     });
   }).then((s) => ({ s, got, host: `http://localhost:${s.address().port}` }));
 }
@@ -464,30 +464,39 @@ test("an answer whose body never comes does not hold the app, with the app's own
   }
   s.closeAllConnections();
   s.close();
-  assert.deepEqual(errors, Array(2).fill("TimeoutError"));
+  // Nor does the answer to the events say that they were taken.
+  assert.deepEqual(errors, Array(4).fill("TimeoutError"));
   assert.equal(urls.length, 4, "each call went through the app's fetch");
 });
 
-test("a redirect to another host does not get the subscription token", async () => {
+test("what is sent follows no redirect, neither the token nor the events; a question does", async () => {
   const seen = [];
   const other = await server((req, res) => {
-    seen.push(req.headers);
-    res.end("{}");
+    seen.push(`${req.method} ${new URL(req.url, "http://x").pathname}`);
+    res.end('{"accepted":1,"flags":["beta"]}');
   });
-  const s = await server((req, res) => {
-    seen.push(req.headers);
-    res.writeHead(307, { location: `http://127.0.0.1:${other.address().port}/` }).end();
-  });
-  const ol = new OpenLens({ host: `http://localhost:${s.address().port}`, key: "pk_t", token: "olt_t", flushInterval: 60000 });
-  await ol.subscription({ account: "acme", amount: 1, currency: "EUR", status: "active" });
-  await ol.shutdown();
-  for (const x of [s, other]) {
-    x.closeAllConnections();
-    x.close();
+  for (const status of [301, 302, 307, 308]) {
+    const errors = [];
+    const s = await server((req, res) => {
+      req.resume();
+      res.writeHead(status, { location: `http://127.0.0.1:${other.address().port}${req.url}` }).end();
+    });
+    const ol = new OpenLens({ host: `http://localhost:${s.address().port}`, key: "pk_t", token: "olt_t", flushInterval: 60000, onError: (e) => errors.push(e.message) });
+    assert.equal(await ol.subscription({ account: "acme", amount: 1, currency: "EUR", status: "active" }), false);
+    assert.equal(await ol.checkIn("nightly-export"), false);
+    ol.capture("u1", "a");
+    await ol.flush();
+    assert.deepEqual(seen.splice(0), [], `${status} was followed`);
+    assert.equal(errors.length, 3);
+    assert.ok(errors[2].includes(`a redirect to http://127.0.0.1:${other.address().port}: `), errors[2]);
+    assert.equal(await ol.isEnabled("beta", "u1"), true);
+    assert.deepEqual(seen.splice(0), ["GET /flags"]);
+    await ol.shutdown();
+    s.closeAllConnections();
+    s.close();
   }
-  assert.equal(seen[0].authorization, "Bearer olt_t");
-  assert.equal(seen.length, 2, "the redirect was followed");
-  assert.ok(!JSON.stringify(seen[1]).includes("olt_t"));
+  other.closeAllConnections();
+  other.close();
 });
 
 test("checkIn posts the slug with the key in a header, and never throws", async () => {
