@@ -1,11 +1,14 @@
 //! Task durations and resurrected users (docs/kpis.md).
 
+use std::collections::BTreeMap;
+
 use chrono::Datelike;
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
+use serde_json::Value;
 
 use crate::ranges::Range;
-use crate::{Filters, Result, USER, float, int, lit, source_from, text};
+use crate::{Filters, Result, Span, USER, int, lit, source_from, text};
 
 /// Time to complete one feature's tasks, last 30 days.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -20,17 +23,25 @@ pub struct TaskTime {
     pub tasks: i64,
 }
 
+/// The days [`task_times`] covers.
+const DAYS: i64 = 30;
+
+/// The longest a task lasts, in seconds: one that took more was abandoned,
+/// and the success belongs to a later attempt.
+const LONGEST: i64 = 30 * 60;
+
+/// How many days of success events one query of [`task_times`] reads. It
+/// holds them in memory, so a month of a large app's is read in parts: at
+/// once, they took all the memory a small server has for its queries
+/// (D-267).
+const DAYS_AT_ONCE: i64 = 5;
+
 /// A task runs from the first use of a feature to its success event, at
-/// most 30 minutes apart (longer means the task was abandoned and the
-/// success belongs to a later attempt). One query for every declared
-/// feature with a success event.
+/// most [`LONGEST`] apart. The last 30 days, for every declared feature with
+/// a success event.
 ///
-/// The success events are a scan filtered on their names, like the
-/// board's success events (D-051). A feature's other events count only
-/// within 30 minutes before one of the same person's successes, so only
-/// those events have their feature resolved from the map: the others are
-/// dropped first, on their own columns (#452, D-072). The definition and
-/// the numbers are unchanged.
+/// The durations are counted by the second, then added up: the median and
+/// the 90th percentile are those of every task, not estimates.
 pub(crate) async fn task_times(
     q: &QueryEngine,
     project: &str,
@@ -38,12 +49,69 @@ pub(crate) async fn task_times(
     f: &Filters,
     successes: &[(String, String)],
 ) -> Result<Vec<TaskTime>> {
-    let q = &q.with_params(&f.params()?);
     if successes.is_empty() {
         return Ok(Vec::new());
     }
-    let w = f.clause(30)?;
-    let since = (chrono::Utc::now() - chrono::Duration::days(30)).format("%Y-%m-%d");
+    let q = &q.with_params(&f.params()?);
+    let now = chrono::Utc::now();
+    // Per feature, how many tasks took each number of seconds.
+    let mut lasted: BTreeMap<String, BTreeMap<i64, i64>> = BTreeMap::new();
+    // One after the other: side by side, they would hold a month again.
+    for end in (0..DAYS).step_by(DAYS_AT_ONCE as usize) {
+        let days = Span {
+            start: (end + DAYS_AT_ONCE).min(DAYS) * 86_400,
+            end: end * 86_400,
+        };
+        let sql = tasks_sql(map, f, successes, days, now)?;
+        for r in &q.sql(project, &sql).await?.rows {
+            let Some(feature) = text(r, "feature") else {
+                continue;
+            };
+            let tasks = lasted.entry(feature).or_default();
+            let read = r.get("tasks").and_then(Value::as_array);
+            for (secs, n) in read.into_iter().flatten().filter_map(secs_and_tasks) {
+                *tasks.entry(secs).or_default() += n;
+            }
+        }
+    }
+    Ok(lasted
+        .into_iter()
+        .map(|(feature, tasks)| TaskTime {
+            feature,
+            median_secs: quantile(&tasks, 0.5),
+            p90_secs: quantile(&tasks, 0.9),
+            tasks: tasks.values().sum(),
+        })
+        .collect())
+}
+
+/// `90:12`, 12 tasks of 90 seconds, as [`tasks_sql`] writes it.
+fn secs_and_tasks(v: &Value) -> Option<(i64, i64)> {
+    let (secs, n) = v.as_str()?.split_once(':')?;
+    Some((secs.parse().ok()?, n.parse().ok()?))
+}
+
+/// The tasks completed over `days`, one row per `feature`: `tasks` lists how
+/// many took each number of seconds ([`secs_and_tasks`]). A row for each of
+/// these numbers could go over the rows a query returns ([`crate::whole`]).
+///
+/// Resolving the feature of an event from the map is the costly part, so it
+/// is done only for the events of a person near one of their successes
+/// (#452, D-072): the half hour of the success, by the clock, or the one
+/// before it. The exact condition comes last.
+///
+/// In each join, the small side is on the left, which DataFusion holds in
+/// memory. It would swap them for the size it estimates, but it has none
+/// for `half`, which comes out of an `unnest`. As an `EXISTS`, the first
+/// join had two sides of the same estimated size, and held every event of
+/// the month (D-267).
+fn tasks_sql(
+    map: Option<&FeatureMap>,
+    f: &Filters,
+    successes: &[(String, String)],
+    days: Span,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<String> {
     let pairs = successes
         .iter()
         .map(|(k, s)| Ok(format!("({}, {})", lit(k)?, lit(s)?)))
@@ -54,42 +122,65 @@ pub(crate) async fn task_times(
         .map(|(_, s)| lit(s))
         .collect::<Result<Vec<_>>>()?
         .join(", ");
-    let src = source_from(map, "events");
-    // The events of a person within 30 minutes before one of their
-    // successes, read with their own columns, before the map resolves
-    // their feature.
-    let near = source_from(map, "near");
-    let sql = format!(
+    // The uses before the first success of these days are read with them.
+    let uses = Span {
+        start: (days.start + LONGEST).min(DAYS * 86_400),
+        ..days
+    };
+    // The role a filter names is the map's, resolved further down.
+    let any_role = Filters {
+        role: None,
+        ..f.clone()
+    };
+    let half_hour =
+        |ts: &str| format!("CAST(floor(date_part('epoch', {ts}) / {LONGEST}) AS BIGINT)");
+    Ok(format!(
         "WITH m AS (SELECT column1 AS feature, column2 AS success FROM (VALUES {pairs})), \
-         s0 AS (SELECT distinct_id, timestamp AS ts, event FROM {src} WHERE {w} AND event IN ({events})), \
-         s AS (SELECT s0.distinct_id, s0.ts, m.feature FROM s0 JOIN m ON s0.event = m.success), \
-         near AS (SELECT x.* FROM events x WHERE x.date >= '{since}' AND EXISTS \
-                  (SELECT 1 FROM s0 WHERE s0.distinct_id = x.distinct_id AND x.timestamp <= s0.ts \
-                   AND x.timestamp >= s0.ts - INTERVAL '30 minutes')), \
-         ev AS (SELECT distinct_id, timestamp, event, feature FROM {near} WHERE {w}), \
-         e AS (SELECT ev.distinct_id, ev.timestamp AS ts, ev.feature FROM ev JOIN m ON ev.feature = m.feature \
+         won AS (SELECT distinct_id, timestamp AS ts, event FROM {src} WHERE {won} AND event IN ({events})), \
+         s AS (SELECT won.distinct_id, won.ts, m.feature FROM m JOIN won ON won.event = m.success), \
+         half AS (SELECT DISTINCT distinct_id, slot FROM \
+                  (SELECT distinct_id, unnest(make_array(slot, slot - 1)) AS slot FROM \
+                   (SELECT distinct_id, {won_slot} AS slot FROM won) AS w) AS h), \
+         near AS (SELECT x.* FROM half JOIN (SELECT * FROM events WHERE {stored}) AS x \
+                  ON x.distinct_id = half.distinct_id AND {use_slot} = half.slot), \
+         ev AS (SELECT distinct_id, timestamp, event, feature FROM {near} WHERE {used}), \
+         e AS (SELECT ev.distinct_id, ev.timestamp AS ts, ev.feature FROM m JOIN ev ON ev.feature = m.feature \
                WHERE ev.event <> m.success), \
          t AS (SELECT s.feature, s.distinct_id, s.ts, \
                  date_part('epoch', s.ts) - date_part('epoch', min(e.ts)) AS d \
                FROM s JOIN e ON s.distinct_id = e.distinct_id AND s.feature = e.feature \
-                 AND e.ts <= s.ts AND e.ts >= s.ts - INTERVAL '30 minutes' \
+                 AND e.ts <= s.ts AND e.ts >= s.ts - INTERVAL '{LONGEST} seconds' \
                GROUP BY s.feature, s.distinct_id, s.ts) \
-         SELECT feature, approx_percentile_cont(d, 0.5) AS median, approx_percentile_cont(d, 0.9) AS p90, \
-                count(*) AS tasks FROM t GROUP BY feature"
-    );
-    Ok(q.sql(project, &sql)
-        .await?
-        .rows
-        .iter()
-        .filter_map(|r| {
-            Some(TaskTime {
-                feature: text(r, "feature")?,
-                median_secs: float(r, "median"),
-                p90_secs: float(r, "p90"),
-                tasks: int(r, "tasks"),
+         SELECT feature, array_agg(concat(CAST(secs AS VARCHAR), ':', CAST(n AS VARCHAR))) AS tasks FROM \
+         (SELECT feature, CAST(round(d) AS BIGINT) AS secs, count(*) AS n FROM t GROUP BY 1, 2) AS c \
+         GROUP BY feature",
+        src = source_from(map, "events"),
+        near = source_from(map, "near"),
+        won = f.clause_span(days, now)?,
+        used = f.clause_span(uses, now)?,
+        stored = any_role.clause_span(uses, now)?,
+        won_slot = half_hour("ts"),
+        use_slot = half_hour("x.timestamp"),
+    ))
+}
+
+/// The `q` quantile (0 to 1) of durations, given how many there are of each,
+/// between the two nearest when it falls between them; 0 when there is none.
+fn quantile(durations: &BTreeMap<i64, i64>, q: f64) -> f64 {
+    let at = |rank: f64| {
+        let mut seen = 0;
+        durations
+            .iter()
+            .find(|(_, n)| {
+                seen += **n;
+                seen as f64 > rank
             })
-        })
-        .collect())
+            .map_or(0.0, |(secs, _)| *secs as f64)
+    };
+    let last = durations.values().sum::<i64>() - 1;
+    let rank = q * last.max(0) as f64;
+    let (low, high) = (at(rank.floor()), at(rank.ceil()));
+    low + (high - low) * rank.fract()
 }
 
 /// Users active in the last 30 days whose previous active day was more than
