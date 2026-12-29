@@ -268,7 +268,7 @@ pub(super) enum Command {
         /// Last day, YYYY-MM-DD (inclusive).
         #[arg(long)]
         to: String,
-        /// Output file (JSONL).
+        /// Output file (JSONL), written once the export is complete.
         #[arg(long)]
         out: PathBuf,
     },
