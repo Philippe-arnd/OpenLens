@@ -23,6 +23,24 @@ pub struct ReplayView<'a> {
     pub tz: &'a str,
 }
 
+/// The Replays page for one person or everyone, with the order and the
+/// limit of `view`.
+pub(crate) fn list_href(pid: &str, who: Option<&str>, view: openlens_replay::View) -> String {
+    let mut q: Vec<String> = Vec::new();
+    if let Some(w) = who {
+        q.push(format!("u={}", url_enc(w)));
+    }
+    if view.by_active {
+        q.push("sort=active".to_owned());
+    }
+    let minutes = view.min_active_secs / 60;
+    if minutes > 0 {
+        q.push(format!("active={minutes}"));
+    }
+    let sep = if q.is_empty() { "" } else { "?" };
+    format!("/p/{pid}/replays{sep}{}", q.join("&"))
+}
+
 /// A start time as the header says it: `today at 13:58`, `yesterday at
 /// 09:10` or `26 Nov 2026 at 13:58`, in the reader's time zone.
 pub(crate) fn when(started: chrono::DateTime<chrono::Utc>, tz: &str) -> String {
@@ -234,6 +252,62 @@ mod tests {
         assert!(when(now, "UTC").starts_with("today at"));
         let old = now - chrono::Duration::days(9);
         assert!(!when(old, "Europe/Paris").contains("day at"));
+    }
+
+    /// Picking a person, then everyone again, keeps what was chosen.
+    #[test]
+    fn the_links_of_the_list_keep_its_order_and_its_limit() {
+        let rate = openlens_engine::ReplayRate {
+            rate: 1.0,
+            active_users: 1,
+            day: String::new(),
+            budget: 1,
+            sample_rate: 1.0,
+        };
+        let now = chrono::Utc::now();
+        let rec = openlens_replay::Summary {
+            session_id: "s1".into(),
+            distinct_id: "a b".into(),
+            started: now,
+            updated: now,
+            chunks: 1,
+            bytes: 1,
+            active_secs: Some(600),
+        };
+        let page = |view| {
+            let p = ProjectInfo {
+                id: "d",
+                name: "D",
+                key: "k",
+            };
+            let rows = crate::ReplayRows {
+                comments: &[],
+                tallies: &Default::default(),
+            };
+            crate::replays(
+                &p,
+                std::slice::from_ref(&rec),
+                Some("a b"),
+                view,
+                "UTC",
+                rows,
+                &rate,
+            )
+            .into_string()
+        };
+        let who = format!("u={}", url_enc("a b"));
+        let long = page(openlens_replay::View {
+            by_active: true,
+            min_active_secs: 300,
+        });
+        for href in [
+            format!("/p/d/replays?{who}&amp;sort=active&amp;active=5"),
+            "/p/d/replays?sort=active&amp;active=5".to_owned(),
+        ] {
+            assert!(long.contains(&format!("href=\"{href}\"")), "{href}");
+        }
+        let plain = page(openlens_replay::View::default());
+        assert!(plain.contains(&format!("href=\"/p/d/replays?{who}\"")));
     }
 
     fn moment(kind: Kind, ms: i64) -> Moment {

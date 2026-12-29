@@ -62,6 +62,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A certificate that expires is no longer called a regression** (#1277) on the Uptime page and on the board. On the timeline, neither are an error budget, a job and the check of an environment.
 - **The date of a comment on a recording** (#1277) is in your time zone, with its time. It was the day in UTC.
 - **The times of your questions to Ask** (#1277) are in your time zone. They were in UTC, without a word.
+- **The links of the *Replays* list** (#1277), to the recordings of one person and back to everyone, keep its order and its shortest active time.
 <!-- 0.21 end -->
 
 ### Added

@@ -744,7 +744,7 @@ pub fn replays(
         html! {
             tr {
                 td.when.muted { (time) }
-                td { a.mono href={ "/p/" (p.id) "/replays?u=" (url_enc(&r.distinct_id)) } title="Only this user's recordings" { (r.distinct_id) } }
+                td { a.mono href=(crate::replay_story::list_href(p.id, Some(&r.distinct_id), view)) title="Only this user's recordings" { (r.distinct_id) } }
                 // Counted once derived (D-155); a row not derived yet is left blank.
                 td.tallies { @if let Some(t) = tallies.get(&r.session_id) { (crate::replay_story::tally_tags(t)) } }
                 td.num { @match r.active_secs {
@@ -795,7 +795,7 @@ pub fn replays(
                 button type="submit" { "Show" }
             }
             @if let Some(w) = who {
-                p.active-filters { "Only " strong { (w) } a href={ "/p/" (p.id) "/replays" } aria-label="Show everyone" { "Show everyone ×" } }
+                p.active-filters { "Only " strong { (w) } a href=(crate::replay_story::list_href(p.id, None, view)) aria-label="Show everyone" { "Show everyone ×" } }
             }
             @if list.is_empty() {
                 @if min_minutes > 0 {
