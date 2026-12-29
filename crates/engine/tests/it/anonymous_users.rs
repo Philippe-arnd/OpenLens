@@ -800,6 +800,53 @@ async fn the_visitors_of_the_lifecycle_are_those_of_an_average_day() {
     }
 }
 
+/// Somebody who came logged out on several days before they made an account
+/// counts on each of them, as in the Visitors block: 10, 10 and 4 days are
+/// 2.4 visitors on an average day, and not 3 people over ten days (D-341).
+#[tokio::test]
+async fn a_visitor_who_made_an_account_counts_on_each_day_they_came() {
+    use openlens_engine::lifecycle::{By, lifecycle};
+    let one = Kind {
+        came: 1,
+        used: 0,
+        done: 0,
+    };
+    let mut evs = Vec::new();
+    for day in 0..10 {
+        let mut today = in_browsers(USER, one, day * 1_000);
+        for (n, days) in [10, 10, 4].into_iter().enumerate() {
+            let (anon, s) = (format!("web-{n}"), format!("s-web-{n}"));
+            if day < days {
+                today.push(ev(&anon, "$pageview", &s, 5, "/", "{}"));
+            }
+            if day == 0 {
+                let link = format!(r#"{{"$anon_distinct_id":"{anon}"}}"#);
+                today.push(ev(&format!("person-{n}"), "$identify", &s, 4, "/", &link));
+            }
+        }
+        within_a_second(&mut today, day);
+        for e in &mut today {
+            e.uuid = format!("{}-{day}", e.uuid);
+            e.session_id = e.session_id.as_ref().map(|s| format!("{s}-{day}"));
+        }
+        evs.extend(today);
+    }
+    let (dir, _) = store(&evs);
+    let (rolled, _) = rolled_copy(dir.path()).await;
+    for (from, dir) in [("events", dir), ("daily tables", rolled)] {
+        let host = host_on(dir, &evs).await;
+        let (m, f) = (map(), Filters::default());
+        let l = lifecycle(&host.query, "p", Some((&m, 1)), &f, By::None)
+            .await
+            .unwrap();
+        let stages: Vec<_> = l.total.stages.iter().map(|s| (s.key, s.people)).collect();
+        assert_eq!(stages[..2], [("visitor", 2), ("account", 3)], "{from}");
+        // The rate is still made from people, each one once.
+        let rate = l.total.visitor_rate.unwrap();
+        assert_eq!((rate.visitors, rate.linked_accounts), (0, 3), "{from}");
+    }
+}
+
 /// The users of a past week are divided by its days since the first user,
 /// not by the Monday after it too.
 #[tokio::test]
