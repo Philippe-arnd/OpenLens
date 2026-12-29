@@ -161,13 +161,10 @@ fn a_project_named_like_a_page_keeps_that_page_in_its_section() {
         "{html}"
     );
     // A page outside the sections, too.
-    let p = ProjectInfo {
-        name: "Person",
-        ..p
-    };
-    let trail = Crumbs::of("Person", Some(&p)).render().into_string();
+    let p = ProjectInfo { name: "SQL", ..p };
+    let trail = Crumbs::of("SQL", Some(&p)).render().into_string();
     assert!(
-        trail.contains("aria-current=\"page\">Person<") && trail.contains("href=\"/p/d\""),
+        trail.contains("aria-current=\"page\">SQL<") && trail.contains("href=\"/p/d\">SQL<"),
         "{trail}"
     );
 }

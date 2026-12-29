@@ -247,12 +247,15 @@ async fn a_planned_time_is_read_in_the_zone_of_the_request() {
         .unwrap()
         .and_utc()
         .timestamp();
-    let deploy = serde_json::json!({"title": "Deploying", "text": "Deploying",
+    let window = serde_json::json!({"text": "Deploying",
         "start": at("12:00"), "end": at("13:00")});
+    // A window has no title, and a field it does not know is refused.
+    let mut announced = window.clone();
+    announced["title"] = "Deploying".into();
     let zone = "?tz=Pacific/Kiritimati";
-    for (uri, change, start, end) in [
-        (LIST, "", "starts_at", "ends_at"),
-        (WINDOWS, "/extend", "start", "end"),
+    for (uri, deploy, change, start, end) in [
+        (LIST, announced, "", "starts_at", "ends_at"),
+        (WINDOWS, window, "/extend", "start", "end"),
     ] {
         let (s, a) = call(&h, "POST", uri, "adm_test", deploy.clone()).await;
         assert_eq!(s, StatusCode::CREATED, "{a}");
