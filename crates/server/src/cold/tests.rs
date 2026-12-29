@@ -486,6 +486,28 @@ fn an_event_that_arrives_while_its_day_leaves_the_disk_is_kept() {
     assert_eq!(t.rows(), 1, "bob's event came after the check");
 }
 
+/// A day that comes back from S3 writes the same list, under the maintenance
+/// lock: the copy waits for its turn, or a name of either would be lost.
+#[test]
+fn the_list_of_what_was_sent_is_written_under_the_maintenance_lock() {
+    let t = Tier::new();
+    let day = t.today - chrono::Duration::days(10);
+    put_events(t.root(), &[event(day, "ann", 1)]);
+    let list = t.root().join(rel("p", day)).join(SENT);
+    let written = std::thread::scope(|s| {
+        let guard = crate::privacy::MAINTENANCE.lock().unwrap();
+        let copy = s.spawn(|| t.sync());
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        // Looked at after the lock is free: a failure must not poison it.
+        let written = list.exists();
+        drop(guard);
+        copy.join().unwrap().unwrap();
+        written
+    });
+    assert!(!written, "written without the lock");
+    assert!(list.exists());
+}
+
 #[test]
 fn late_events_join_a_cold_day() {
     let t = Tier::new();
