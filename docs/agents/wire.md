@@ -79,7 +79,7 @@ Errors are JSON: `{"code": "...", "message": "..."}`. Act on `code`, which is on
 
    Recording a release is idempotent: the same commit recorded again in the same environment adds nothing. The answer then says `"duplicate": true` and gives the stored release (its time and range do not move; a range start or first commit time it lacked is filled in), and the CLI prints `duplicate, already recorded` on stderr. A deploy job that runs twice for one commit needs no check of its own before it records.
 
-   The CLI also records which measures the release should be read on first: it matches the files of the range against the map's `paths`, and `release_report` gives them in `armed`, with their values from before the release. The output's `impact` says what was recorded, or why not. When you record releases without the CLI, call `arm_release` with the same commit.
+   The CLI also records which measures the release should be read on first: it matches the files of the range against the map's `paths`, and `release_report` gives them in `armed`, with their values from before the release. The output's `impact` says what was recorded, or why not; its `files_left_out` is how many changed files past the first 3,000 were not matched. When you record releases without the CLI, call `arm_release` with the same commit.
 5e. **Impact on each pull request (optional).** Before a merge, `openlens-cli impact --base origin/main --markdown` says which features the change touches, who uses them, and which measures to read first once it ships. It only reads: give the job a `read` token of its own, never the deploy step's. OpenLens has no access to the repository, so the workflow posts the text with its own token:
 
    ```yaml
