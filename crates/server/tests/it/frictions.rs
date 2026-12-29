@@ -116,7 +116,7 @@ async fn frictions_group_recorded_sessions_without_masked_text() {
     // #1060: the board reads the cached frictions only. None is cached
     // yet: it derives no recording, finds nothing and says how many it
     // left for later, rather than holding the board back.
-    let board = frictions::board_groups(&h.state, "default", "production", None)
+    let board = frictions::board_groups(&*h.state, "default", "production", None)
         .await
         .unwrap();
     assert!(board.groups.is_empty());
@@ -131,7 +131,7 @@ async fn frictions_group_recorded_sessions_without_masked_text() {
         project: "default".into(),
         ..frictions::ListInput::default()
     };
-    let engine = frictions::List::run(&h.state, &Caller::default(), input)
+    let engine = frictions::List::run(&*h.state, &Caller::default(), input)
         .await
         .unwrap();
     let engine = serde_json::to_value(engine).unwrap();
@@ -241,7 +241,7 @@ async fn frictions_group_recorded_sessions_without_masked_text() {
             segment: bad["segment"].as_str().map(str::to_owned),
             ..frictions::ListInput::default()
         };
-        let r = frictions::List::run(&h.state, &Caller::default(), input).await;
+        let r = frictions::List::run(&*h.state, &Caller::default(), input).await;
         assert!(
             matches!(r, Err(openlens_engine::commands::Error::Invalid(_))),
             "{bad}"
@@ -259,7 +259,7 @@ async fn frictions_group_recorded_sessions_without_masked_text() {
             ..Pick::default()
         },
     };
-    let insights = views::Insights::run(&h.state, &Caller::default(), input)
+    let insights = views::Insights::run(&*h.state, &Caller::default(), input)
         .await
         .unwrap();
     // The dead link's candidate and `frictions` take its share over the
@@ -280,7 +280,7 @@ async fn frictions_group_recorded_sessions_without_masked_text() {
     assert!(link["p"].is_null(), "{link}");
     let subject = format!("friction:{subject}");
     let p = h.state.meta.project("default").unwrap().unwrap();
-    let draft = tickets::draft(&h.state, &p, "insight", &subject, "", None)
+    let draft = tickets::draft(&*h.state, &p, "insight", &subject, "", None)
         .await
         .unwrap();
     assert!(

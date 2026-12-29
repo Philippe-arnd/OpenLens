@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use openlens_meta::Meta;
-use openlens_server::{AppState, router};
+use openlens_server::AppState;
 use openlens_storage::{FlushPolicy, Writer, count_rows};
 use tower::ServiceExt;
 
@@ -101,8 +101,38 @@ mod write_errors;
 
 struct Harness {
     _dir: tempfile::TempDir,
-    state: AppState,
+    state: State,
     key: String,
+}
+
+/// The server's state, with the router made for it. Making one takes some
+/// 50 ms in a debug build, more than most requests: those of a test share it,
+/// until the test changes the state.
+#[derive(Clone)]
+struct State {
+    of: AppState,
+    app: Arc<Mutex<Option<axum::Router>>>,
+}
+
+impl std::ops::Deref for State {
+    type Target = AppState;
+
+    fn deref(&self) -> &AppState {
+        &self.of
+    }
+}
+
+impl std::ops::DerefMut for State {
+    fn deref_mut(&mut self) -> &mut AppState {
+        self.app = Arc::default();
+        &mut self.of
+    }
+}
+
+fn router(state: State) -> axum::Router {
+    let mut app = state.app.lock().unwrap();
+    app.get_or_insert_with(|| openlens_server::router(state.of.clone()))
+        .clone()
 }
 
 fn harness() -> Harness {
@@ -111,7 +141,7 @@ fn harness() -> Harness {
     let key = meta.ensure_default_project(None).unwrap().api_key;
     let (writer, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
     let meta = Arc::new(meta);
-    let state = AppState {
+    let of = AppState {
         query: openlens_query::QueryEngine::new(dir.path(), openlens_query::Limits::default())
             .with_identity(openlens_server::identity::source(meta.clone())),
         meta,
@@ -128,7 +158,10 @@ fn harness() -> Harness {
     };
     Harness {
         _dir: dir,
-        state,
+        state: State {
+            of,
+            app: Arc::default(),
+        },
         key,
     }
 }
