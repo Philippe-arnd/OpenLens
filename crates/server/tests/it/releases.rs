@@ -453,9 +453,14 @@ async fn the_board_compares_the_newest_release_as_the_releases_list_does() {
 async fn source_maps_apply_to_a_release_named_with_a_slash() {
     const MAP: &str =
         r#"{"version":3,"sources":["src/Pay.tsx"],"names":["pay"],"mappings":"AAAA,UAEIA"}"#;
-    for sent in ["web_1.4.2", "web%2F1.4.2"] {
+    for (sent, bundle) in [
+        ("web_1.4.2", "app.js"),
+        ("web%2F1.4.2", "app.js"),
+        // The file is `[id]-3f9a.js`, the bundle of a dynamic route.
+        ("web_1.4.2", "%5Bid%5D-3f9a.js"),
+    ] {
         let h = harness();
-        let uri = format!("/api/projects/default/sourcemaps/{sent}/app.js");
+        let uri = format!("/api/projects/default/sourcemaps/{sent}/{bundle}");
         let req = Request::put(uri)
             .header("authorization", "Bearer adm_test")
             .body(Body::from(MAP))
@@ -465,15 +470,16 @@ async fn source_maps_apply_to_a_release_named_with_a_slash() {
         let mut error = event(1, "production", "b1", Some("web/1.4.2"));
         error["event"] = "$error".into();
         error["properties"]["$message"] = "x is undefined".into();
+        let at = format!("https://app.example.com/{bundle}:1:14");
         error["properties"]["$stack"] =
-            "TypeError: x is undefined\n    at pay (https://app.example.com/app.js:1:14)".into();
-        error["properties"]["$source"] = "https://app.example.com/app.js:1:14".into();
+            format!("TypeError: x is undefined\n    at pay ({at})").into();
+        error["properties"]["$source"] = at.into();
         capture(&h, vec![error]).await;
         openlens_server::flush_now(&h.state).unwrap();
         let r = get(&h, "/api/projects/default/errors", None, true).await;
         let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
         let original = &v["groups"][0]["original"];
-        assert_eq!(original["source"], "src/Pay.tsx", "{sent}: {v}");
+        assert_eq!(original["source"], "src/Pay.tsx", "{sent} {bundle}: {v}");
     }
 }
 
