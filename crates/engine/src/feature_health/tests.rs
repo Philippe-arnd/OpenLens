@@ -582,3 +582,37 @@ fn how_people_feel_is_a_sixth_signal_with_its_range() {
     assert_ne!(s.value, "—", "{s:?}");
     assert!(s.detail.ends_with("3 answers"), "{s:?}");
 }
+
+/// Without its pages, neither their errors nor their speed is known: its
+/// targets are not checked, and none is drafted from what was not read.
+#[test]
+fn without_its_pages_its_errors_and_its_speed_are_not_checked() {
+    let mut m = fine();
+    m.targets.error_free_sessions = Some(0.9);
+    m.targets.lcp_p75_ms = Some(2500.0);
+    m.errors = Errors {
+        sessions: 1000,
+        ..Errors::default()
+    };
+    let read = health(m.clone());
+    let state = |h: &FeatureHealth, measure: &str| {
+        let c = h.targets.iter().find(|c| c.measure == measure).unwrap();
+        (c.state, c.why.clone())
+    };
+    assert_eq!(state(&read, "error_free_sessions").0, targets::MET);
+    assert!(read.target_drafts.error_free_sessions.is_some());
+
+    m.unread = vec![Unread::Pages];
+    (m.pages, m.speed) = (Vec::new(), None);
+    let h = health(m);
+    for measure in ["error_free_sessions", "lcp_p75_ms"] {
+        assert_eq!(state(&h, measure), (targets::UNCHECKED, None), "{measure}");
+    }
+    assert!(h.target_drafts.error_free_sessions.is_none());
+    assert!(h.unchecked.contains(&Unread::Pages.sentence().to_owned()));
+    assert!(!h.unchecked.iter().any(|u| u.contains("no page speed")));
+    for label in ["Sessions with errors", "Speed"] {
+        let s = h.signals.iter().find(|s| s.label == label).unwrap();
+        assert_eq!((s.value.as_str(), s.tone), ("—", "muted"));
+    }
+}
