@@ -72,3 +72,15 @@ async fn signing_out_without_a_session_only_clears_the_cookie() {
     );
     assert!(works(&h, &bob).await);
 }
+
+#[tokio::test]
+async fn a_session_is_refused_while_the_store_cannot_say_if_it_ended() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    assert!(works(&h, &owner).await);
+    h.state.meta.lose_table_for_tests("settings").unwrap();
+    let r = get(&h, "/projects", Some(&owner), false).await;
+    assert_eq!(r.headers()["location"], "/login");
+    // Nor does the server start as if nobody had been signed out.
+    assert!(openlens_server::tokens::session_generation(&h.state.meta).is_err());
+}

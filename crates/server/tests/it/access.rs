@@ -440,7 +440,7 @@ async fn sign_out_everywhere_refuses_every_earlier_cookie() {
     // The generation is stored, so a restart keeps the old cookies out.
     assert_eq!(
         openlens_server::tokens::session_generation(&h.state.meta),
-        1
+        Ok(1)
     );
     // The admin token still works.
     assert!(login_cookie(&h).await.starts_with("ol_session="));
