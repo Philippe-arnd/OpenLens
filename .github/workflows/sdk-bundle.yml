@@ -6,6 +6,8 @@ name: SDK bundle
 # has to build it on their own machine. The CI job `sdk` still fails on a
 # stale bundle; the commit pushed here starts a new CI run when it is pushed
 # with RELEASE_TOKEN (pushes made with the workflow token start none).
+# Two jobs: `build` runs the npm packages and holds no token that can write;
+# `commit` holds that token and runs no package, only git.
 on:
   pull_request:
     paths:
@@ -15,23 +17,25 @@ on:
       - "sdk/js/package-lock.json"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: sdk-bundle-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
-  rebuild:
-    name: rebuild and commit the SDK bundle
-    # Never for forks: their code must not run with a write token.
+  build:
+    name: rebuild the SDK bundle
+    # Never for forks: the result is pushed to the branch.
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.event.pull_request.head.ref }}
-          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
@@ -39,6 +43,39 @@ jobs:
         run: |
           npm ci
           npm run build
+      - id: diff
+        run: |
+          if git diff --quiet -- sdk/js/dist; then
+            echo "The committed bundle is up to date."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.diff.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sdk-dist
+          path: sdk/js/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  commit:
+    name: commit the SDK bundle
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+      # The new bundle replaces the folder: a file it no longer has goes too.
+      - run: rm -r sdk/js/dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: sdk-dist
+          path: sdk/js/dist
       - name: commit the bundle if it changed
         env:
           HAS_TOKEN: ${{ secrets.RELEASE_TOKEN != '' }}
