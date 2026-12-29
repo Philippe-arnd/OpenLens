@@ -186,6 +186,13 @@ if (admin) {
         console.error("player: L did not jump forward");
         process.exit(1);
       }
+      // A screen reader hears a time, not milliseconds, and the frame's name.
+      const said = await p.locator("#ol-player input[type=range]").getAttribute("aria-valuetext");
+      const frame = await p.locator("#ol-player iframe").getAttribute("title");
+      if (!said?.includes(":") || !frame) {
+        console.error(`player: the position reads "${said}", the frame "${frame}"`);
+        process.exit(1);
+      }
     }
     await p.screenshot({ path: `${process.env.RUNNER_TEMP ?? "/tmp"}/player-${name}.png`, fullPage: true });
     await ctx.close();

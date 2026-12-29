@@ -83,6 +83,10 @@ async function main(): Promise<void> {
 
   keepDrawn(events as unknown as Ev[]);
   const rep = new Replayer(events, { root: stage, skipInactive: true, mouseTail: false, showWarning: false });
+  // Named, and out of the Tab order: its links and fields do nothing.
+  const recorded = stage.querySelector("iframe");
+  recorded?.setAttribute("title", "The recorded page");
+  recorded?.setAttribute("tabindex", "-1");
   const total = rep.getMetaData().totalTime;
   const idle = gaps(events as unknown as Ev[]);
   // Real offset -> position on the seek bar (active time).
@@ -105,6 +109,7 @@ async function main(): Promise<void> {
       rep.play(t);
     }
     seek.value = String(pos(t));
+    seek.setAttribute("aria-valuetext", `${fmt(pos(t))} of ${fmt(span)}`);
     time.textContent = `${fmt(pos(t))} / ${fmt(span)}`;
     // The event list follows the playhead.
     const now = [...items].reverse().find((x) => x.t <= t + 250)?.li;
