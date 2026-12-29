@@ -30,7 +30,7 @@ No value is required. The common ones:
 | `persistence.size`, `persistence.storageClass` | `10Gi`, cluster default | see *Sizing* below |
 | `image.tag` | the chart's release | to pin or test another release |
 | `autoUpdate.enabled`, `autoUpdate.schedule` | off, `47 4 * * *` | hands-off updates within a channel (step 6) |
-| `adminToken.existingSecret` | generated | to bring your own token Secret |
+| `adminToken.existingSecret` | generated | to bring your own token Secret; always with Argo CD ([step 2](#2-get-the-admin-token)) |
 | `nodeSelector`, `tolerations`, `affinity` | none | to choose the node; the backup and update jobs follow |
 | `extraEnvFrom` | none | optional features (step 5) |
 
@@ -47,6 +47,14 @@ No value is required. The common ones:
   ```
 
   (The Secret is `<release>-openlens-admin` when the release name does not contain `openlens`.)
+- **Argo CD,** and anything else that renders the chart with `helm template`: create the Secret yourself, under a name of its own, before the first sync. Such a render cannot read the token already in the cluster, so the chart would make a new one each time: the app would never be in sync, and the token you saved would stop working at the next restart.
+
+  ```sh
+  kubectl -n openlens create secret generic openlens-token --from-literal=admin-token="adm_$(openssl rand -hex 24)"
+  # and in the Application, as a Helm parameter or value: adminToken.existingSecret=openlens-token
+  ```
+
+  The same steps repair an install made without it. Flux installs with Helm itself, so the generated token stays.
 - **Kustomize:** create the Secret before the first start, so you know the token:
 
   ```sh
@@ -124,7 +132,7 @@ Read the [CHANGELOG](../../CHANGELOG.md) section of the target version first: it
 - **No automatic rollback.** The Job waits up to 20 minutes for the new pod to be ready (the upgrade backup comes first) and fails if it is not: watch failed Jobs (`kubectl -n openlens get jobs`). To go back, pin the previous release with `--set autoUpdate.enabled=false,image.tag=vX.Y.Z` (a pinned release with `autoUpdate` on is refused), and restore the upgrade backup if that release refuses the data (step 7).
 - **Moving to the next minor** is a chart upgrade, after reading its **Changed** section.
 
-**Argo CD or Flux:** let them update the image instead of the CronJob, so Git stays the source of truth and a bad image is reverted by a commit. Leave `autoUpdate` off and pin `image.tag` to a release; the tool bumps it within a range:
+**Argo CD or Flux:** let them update the image instead of the CronJob, so Git stays the source of truth and a bad image is reverted by a commit. Leave `autoUpdate` off and pin `image.tag` to a release; the tool bumps it within a range. With Argo CD, bring the token Secret ([step 2](#2-get-the-admin-token)). For the image:
 
 - [Argo CD Image Updater](https://argocd-image-updater.readthedocs.io/): follow `ghcr.io/philippe-arnd/openlens` with the `semver` strategy and the constraint `0.x` (`~X.Y` for the patches of one minor), and write the result to the Helm parameter `image.tag` (back to the Application, or to Git with the `git` write-back method).
 - [Flux image automation](https://fluxcd.io/flux/guides/image-update/): an `ImageRepository` on `ghcr.io/philippe-arnd/openlens`, an `ImagePolicy` with `semver: {range: "0.x"}`, and an `ImageUpdateAutomation` that commits the new tag; mark the `image.tag` line of your HelmRelease values with `# {"$imagepolicy": "<namespace>:openlens:tag"}`.
