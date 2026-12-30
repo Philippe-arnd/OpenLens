@@ -15,6 +15,12 @@ pub(super) const ROUTES: &[super::Route] = &[
         "Save a new feature map version.",
     ),
     (
+        "PUT",
+        "/api/projects/{project}/feature-map/churn-window",
+        "write",
+        "Change one value of the map, `churn_after_days`: `days`, 1 to 365. Everything else is kept, comments included, in a new version. With `seen`, the version you read, nothing is saved when somebody saved another one since. Answers the `version` in force, the `days`, the value `before` (null: the default, 14) and whether it `changed`. Write the same value in the file of the repository: its next push replaces this one.",
+    ),
+    (
         "GET",
         "/api/projects/{project}/feature-map/health",
         "read",

@@ -36,7 +36,7 @@ pub(crate) fn at(args: &Value, tail: &str) -> String {
 }
 
 /// `tail` with the string arguments `keys` that were given as its query.
-fn query(args: &Value, tail: &str, keys: &[&str]) -> String {
+pub(crate) fn query(args: &Value, tail: &str, keys: &[&str]) -> String {
     let q: Vec<String> = keys
         .iter()
         .filter_map(|k| s(args, k).map(|v| format!("{k}={}", enc(&v))))
@@ -143,7 +143,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "capacity",
             effect: Effect::ReadOnly,
-            description: "What this OpenLens instance keeps, as its disk allows (D-088): recordings kept per project a day, with `value`, `floor` (300: never less), `ceiling` and a `reason`; replay retention (30 days) and event retention (400 days), fixed whatever the disk (D-015, `derived` false); the disk budget (80 % of the data volume minus other files, or `OPENLENS_DISK_BUDGET`) and where it comes from, the volume, free and used bytes, and each project's bytes a day and share of the budget; `stats_window`, the route-stats window in seconds (60, 300 or 600: finer when the budget has room and the busiest project has few active routes, D-091) with its `reason`, which the server SDKs follow. `derived` is false when the floor applies because the volume or the disk could not be measured; `reason` says why. OpenLens's own footprint: `memory` (`rss_bytes`, the server process's resident memory from /proc/self/status, not the container's cgroup figure `docker stats` shows; `peak_bytes`; `started_at`; null where the system does not report it) and `history`, one row per UTC day over the last 90 days, oldest first: `samples` (one a minute), `rss_min_bytes`, `rss_mean_bytes`, `rss_max_bytes`, `data_bytes` (under the data directory, at the last hourly measurement) and `restarts` (starts that day, the first included). Instance-wide: needs the admin token.",
+            description: "What this OpenLens instance keeps, as its disk allows (D-088): recordings kept per project a day, with `value`, `floor` (300: never less), `ceiling` and a `reason`; replay retention (30 days) and event retention (400 days), fixed whatever the disk (D-015, `derived` false); the disk budget (80 % of the data volume minus other files, or `OPENLENS_DISK_BUDGET`) and where it comes from, the volume, free and used bytes, and each project's bytes a day and share of the budget; `stats_window`, the route-stats window in seconds (60, 300 or 600: finer when the budget has room and the busiest project has few active routes, D-091) with its `reason`, which the server SDKs follow. `derived` is false when the floor applies because the volume or the disk could not be measured; `reason` says why. OpenLens's own footprint: `memory` (`rss_bytes`, the server process's resident memory from /proc/self/status, not the container's cgroup figure `docker stats` shows; `peak_bytes`; `started_at`; null where the system does not report it) and `history`, one row per UTC day over the last 90 days, oldest first: `samples` (one a minute), `rss_min_bytes`, `rss_mean_bytes`, `rss_max_bytes`, `data_bytes` (under the data directory, at the last hourly measurement) and `restarts` (starts that day, the first included). Instance-wide: needs the admin token. `room` says how long before the budget is used up: `used_bytes`, `budget_bytes`, `bytes_per_day` (the median of the daily changes over the last 28 measured days), `days_measured`, `days_left` (0 when already over it) and, without a number of days, the `reason`.",
             input_schema: json!({"type":"object","properties":{}}),
         },
         ToolSpec {
@@ -195,7 +195,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "alerts",
             effect: Effect::ReadOnly,
-            description: "Uptime and alerting: the status, availability over a day and a week (time up over time measured, null until half the window is measured; `windows` holds the two figures; planned maintenance left out, `maintenance_left_out` in seconds), the maintenance windows, response times over a day (median, p95), incidents of 30 days, the last 15 checks, the alert settings (what raises an alert, quiet hours, the probe's path, email) and the alert channels: the project's own webhooks and ntfy topics and the instance's it inherits (`inherited`, `active`), each with its id, kind, masked target, label, format (and whether it was detected), Telegram chat id, header names, whether a key is set (never its value) and delivery log. With instance true: only the instance's channels and every project's own.",
+            description: "Uptime and alerting: the status, availability over a day and a week (time up over time measured, null until half the window is measured; `windows` holds the two figures; planned maintenance left out, `maintenance_left_out` in seconds), the maintenance windows, response times over a day (median, p95), incidents of 30 days, the last 15 checks, the alert settings (what raises an alert, quiet hours, the probe's path, email, and in `email_delivery` how the last alert email went) and the alert channels: the project's own webhooks and ntfy topics and the instance's it inherits (`inherited`, `active`), each with its id, kind, masked target, label, format (and whether it was detected), Telegram chat id, header names, whether a key is set (never its value) and delivery log. With instance true: only the instance's channels and every project's own.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "instance":{"description":"List the instance's alert channels and every project's own, instead of one project's alerting (default: false)","type":"boolean","default":false}
             }))}),
@@ -328,9 +328,9 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "acquisition",
             effect: Effect::ReadOnly,
-            description: "Where users come from: per channel (default), source, campaign or referrer (`by`), by first touch (default) or last touch (`touch`): users (identified), visitors (anonymous visitors never linked to a user), signed_up (users whose signup falls in the 90 days) and signup_rate (signed_up ÷ (visitors + signed_up), a lower bound), and of the users those who reached a success event, those active on two days or more, and those who churned.",
+            description: "Where users come from: per channel (default), source, campaign, referrer or page landed on (`by`), by first touch (default) or last touch (`touch`): users (identified), visitors (anonymous visitors never linked to a user), signed_up (users whose signup falls in the 90 days) and signup_rate (signed_up ÷ (visitors + signed_up), a lower bound), and of the users those who reached a success event, those active on two days or more, and those who churned. `names` are the campaigns or sites behind a channel (3 at most, each from 3 people on; `others` counts the rest). `steps` is the whole project: visitors, accounts created in the 90 days, and of these accounts `first_success` and `came_back` (active on two days or more).",
             input_schema: json!({"type":"object","properties":filtered(json!({
-                "by":{"description":"Group users per channel, source, campaign or referrer (default: channel)","type":"string","enum":["channel","source","campaign","referrer"]},
+                "by":{"description":"Group users per channel, source, campaign, referrer or page landed on (default: channel)","type":"string","enum":["channel","source","campaign","referrer","page"]},
                 "touch":{"description":"Credit the first or the last touch (default: first)","type":"string","enum":["first","last"]}
             }))}),
         },
@@ -488,7 +488,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "recurring_revenue",
             effect: Effect::ReadOnly,
-            description: "Recurring revenue, when the app's server records its subscriptions: per month (the last 12) what was new, resurrected, expanded, contracted and churned, the quick ratio, net and gross revenue retention, what each account pays with its trend, and the features used by the accounts that pay more against those that pay less. Empty, with a note, without a subscription; the wiring is in `guide`.",
+            description: "Recurring revenue, when the app's server records its subscriptions: per month (the last 12) what was new, resurrected, expanded, contracted and churned, the quick ratio, net and gross revenue retention, what each account pays with its trend, the accounts that `moved` in 30 days (new, back, more, less or left) with their plan, seats and people, and the features used by the accounts that pay more against those that pay less. Empty, with a note, without a subscription; the wiring is in `guide`.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "env":{"description":"The environment (default: production)","type":"string"},
                 "limit":{"description":"Accounts named per currency, 1 to 500 (default: 50)","type":"integer","minimum":1,"maximum":500}

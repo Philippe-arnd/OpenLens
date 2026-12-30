@@ -387,7 +387,7 @@ async fn people_sql(
            u.cancelled, {named} FROM persons p RIGHT JOIN \
          (SELECT distinct_id, max(role) AS role, {merged}, max(cancelled) AS cancelled \
           FROM ({rows}) AS d GROUP BY distinct_id) AS u ON p.person = u.distinct_id",
-        counts = spans::counts(f),
+        counts = spans::counts(f, "distinct_id"),
         first = micros("p.first_seen"),
         named = each(&|i| format!("u.w{i}")),
         merged = each(&|i| format!("bit_or(w{i}) AS w{i}")),
