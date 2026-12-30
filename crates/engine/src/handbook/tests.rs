@@ -210,7 +210,8 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
 
     // What the owner hears: named in alerts, or first in the digest too.
     assert!(
-        h.markdown.contains(" (Ana Lima), named in alerts only"),
+        h.markdown
+            .contains("- **Owner:** Ana Lima, named in alerts only"),
         "{}",
         h.markdown
     );
