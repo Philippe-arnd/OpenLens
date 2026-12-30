@@ -322,6 +322,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<frictions::List>(),
     // A feature's health in words (#1062).
     spec::<features::Health>(),
+    spec::<features::Trend>(),
     spec::<features::Handbook>(),
     spec::<features::Subtraction>(),
     // The change brief (#1088).

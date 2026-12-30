@@ -196,6 +196,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::SessionDigest(args) => session_digest::run(&client()?, args),
         Command::Frictions(args) => frictions::run(&client()?, args),
         Command::FeatureHealth(args) => frictions::health(&client()?, args),
+        Command::FeatureTrend(args) => frictions::trend(&client()?, args),
         Command::Handbook(args) => handbook::run(&client()?, args),
         Command::Subtraction(args) => subtraction::run(&client()?, args),
         Command::Signals(cmd) => commands::signals::run(&client()?, cmd),

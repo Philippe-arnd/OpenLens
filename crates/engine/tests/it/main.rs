@@ -47,6 +47,7 @@ mod evidence;
 mod explore;
 mod feature_days;
 mod feature_parts;
+mod feature_trend;
 mod feedback_themes;
 mod followup_cohorts;
 mod goals_ended;

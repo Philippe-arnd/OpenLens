@@ -164,7 +164,7 @@ fn key_actions(pid: &str, s: &ServerLine) -> Cell {
             "muted",
             "None declared".to_owned(),
             "Mark the routes that must never fail in the feature map".to_owned(),
-            format!("/p/{pid}/features"),
+            format!("/p/{pid}/map"),
         ),
         None => (
             "muted",
@@ -277,7 +277,7 @@ fn setup(pid: &str, b: &Board) -> Option<Cell> {
         }
     };
     let settings = format!("/p/{pid}/settings");
-    let map = format!("/p/{pid}/features");
+    let map = format!("/p/{pid}/map");
     let (tone, word, detail, href) = match b.setup {
         Some((done, total)) if done < total => (
             "warn",
@@ -410,7 +410,7 @@ mod tests {
         // None declared: says so and leads to the feature map.
         let c = cell(ServerLine::default());
         assert!(
-            c.contains("None declared") && c.contains("/p/p1/features"),
+            c.contains("None declared") && c.contains("/p/p1/map"),
             "{c}"
         );
         assert!(!c.contains('%'), "no empty number: {c}");

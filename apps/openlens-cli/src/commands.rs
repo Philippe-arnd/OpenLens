@@ -329,6 +329,9 @@ pub(super) enum Command {
     /// targets met or missed, its signals with their samples, its pages'
     /// speed and where people struggle on it. No verdict.
     FeatureHealth(crate::frictions::FeatureHealthArgs),
+    /// One feature day by day (#1362, JSON): its users, their share, who
+    /// finishes and its sessions with an error, with as many days before.
+    FeatureTrend(crate::frictions::FeatureTrendArgs),
     /// The product handbook (#1081, JSON; --markdown for its Markdown):
     /// every feature of the map by area, with its purpose, owner, outcomes,
     /// targets, health, the releases that touched it and its tickets.

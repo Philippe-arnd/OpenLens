@@ -135,6 +135,31 @@ async fn a_changed_feature_nobody_uses_comes_first_and_only_a_finding_judges_it(
     assert_eq!(export["key"], "export", "{linked}");
     assert_eq!(export["effort"]["releases"], 2, "{linked}");
     assert_eq!(export["effort"]["files"], 9, "{linked}");
+    // Over fewer days, the older release is not counted.
+    let ask = async |days: i64| {
+        let uri = format!("/api/projects/default/subtraction?days={days}");
+        let r = get(&h, &uri, None, true).await;
+        let status = r.status();
+        let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap_or_default();
+        (status, v)
+    };
+    let (status, short) = ask(10).await;
+    assert_eq!(status, StatusCode::OK, "{short}");
+    assert_eq!(short["effort_days"], 10, "{short}");
+    assert_eq!(short["releases"], 1, "{short}");
+    assert_eq!(short["features"][0]["effort"]["files"], 3, "{short}");
+    assert_eq!(ask(0).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(ask(91).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    // The changes alone, for a list, say what the review says.
+    let map = openlens_featuremap::parse(MAP).map.unwrap();
+    let light = openlens_engine::subtraction::changes(&*h.state, "default", "production", &map, 10);
+    let files = light
+        .features
+        .iter()
+        .find(|f| f.key == "export")
+        .and_then(|f| f.effort)
+        .map(|e| e.files);
+    assert_eq!(files, Some(3), "{light:?}");
     // Counts only: no commit, no author.
     assert!(!linked.to_string().contains("author"), "{linked}");
 
