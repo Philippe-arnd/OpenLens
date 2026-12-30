@@ -184,18 +184,22 @@ pub(crate) async fn read(
         ..f.clone()
     };
     let read = everyone.clause_span(Span { start, end: 0 }, now)?;
+    // The period on its own (`h`): its days are read for the sessions and the
+    // places, and all of them for the releases alone.
     let here = f.clause_span(w.current, now)?;
     let sql = format!(
-        "WITH e AS (SELECT session_id, timestamp, nullif(release, '') AS release, \
-           coalesce(feature, path, '?') AS place, error_message AS msg, error_source AS source, \
-           CASE WHEN {here} THEN session_id END AS here \
+        "WITH e AS (SELECT timestamp, nullif(release, '') AS release, \
+           error_message AS msg, error_source AS source \
            FROM {src} WHERE {read} AND event = '$error'), \
-         g AS (SELECT session_id, timestamp, release, place, coalesce(msg, '(no message)') AS msg, \
-           here, {FINGERPRINT} AS fp FROM e), \
-         t AS (SELECT fp, min(msg) AS sample, count(DISTINCT here) AS sessions \
-           FROM g WHERE here IS NOT NULL GROUP BY fp ORDER BY sessions DESC, fp LIMIT {TOP}), \
-         p AS (SELECT fp, place, count(DISTINCT here) AS n \
-           FROM g WHERE here IS NOT NULL GROUP BY fp, place), \
+         g AS (SELECT timestamp, release, {FINGERPRINT} AS fp \
+           FROM (SELECT timestamp, release, coalesce(msg, '(no message)') AS msg, source FROM e) AS x), \
+         h AS (SELECT session_id, place, msg, {FINGERPRINT} AS fp \
+           FROM (SELECT session_id, coalesce(feature, path, '?') AS place, \
+             coalesce(error_message, '(no message)') AS msg, error_source AS source \
+             FROM {src} WHERE {here} AND event = '$error' AND session_id IS NOT NULL) AS y), \
+         t AS (SELECT fp, min(msg) AS sample, count(DISTINCT session_id) AS sessions \
+           FROM h GROUP BY fp ORDER BY sessions DESC, fp LIMIT {TOP}), \
+         p AS (SELECT fp, place, count(DISTINCT session_id) AS n FROM h GROUP BY fp, place), \
          b AS (SELECT fp, place, row_number() OVER (PARTITION BY fp ORDER BY n DESC, place) AS rk FROM p), \
          r AS (SELECT fp, release, CAST(date_part('epoch', min(timestamp)) AS BIGINT) AS first, \
            CAST(date_part('epoch', max(timestamp)) AS BIGINT) AS last FROM g GROUP BY fp, release) \
