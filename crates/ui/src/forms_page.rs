@@ -27,7 +27,7 @@ pub fn forms(
     p: &ProjectInfo<'_>,
     b: &Board,
     f: &Filters,
-    period: &openlens_engine::PagePeriod,
+    days: &Days,
     list: &[FormStats],
 ) -> Markup {
     let count = count_of(list.len() as i64, "form", "forms");
@@ -41,7 +41,7 @@ pub fn forms(
                 about: Some(html! { "A form starts when someone leaves one of its fields. It is given up when the session ends without sending it. Filled again after it was sent, it counts again. What people type is never read, and passwords and masked fields send nothing." }),
                 line: html! {
                     @if !list.is_empty() { (count) ", " }
-                    (days_line(|f| crate::explore::filtered_href(p.id, "/forms", f, &[]), f, period))
+                    (days_line(|f| crate::explore::filtered_href(p.id, "/forms", f, &[]), f, days))
                 },
                 actions: html! {},
             }))

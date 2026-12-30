@@ -47,7 +47,7 @@ pub(crate) async fn forms(
             // "Watch one that gave up" only when it was recorded (#1040).
             crate::replay::keep_recorded(&state, &p.id, &mut list, |x| &mut x.abandoned_session)
                 .await;
-            let page = openlens_ui::forms(&info, &b, &f, &period, &list);
+            let page = openlens_ui::forms(&info, &b, &f, &(&period).into(), &list);
             html_page(StatusCode::OK, page)
         }
         (Err(e), ..) | (_, Err(e), _) => cant_show(&e.to_string()),

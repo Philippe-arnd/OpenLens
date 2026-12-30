@@ -74,6 +74,7 @@ mod not_great;
 mod orders;
 mod otlp;
 mod pages;
+mod pages_list;
 mod portfolio;
 mod privacy;
 mod probes;

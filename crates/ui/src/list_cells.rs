@@ -35,23 +35,75 @@ pub(crate) fn bar_cell(name: &str, number: &str, share: f64, tone: Tone) -> Mark
     )
 }
 
+/// The days a list reads.
+#[derive(Debug, Clone, Default)]
+pub struct Days {
+    /// The first day (`YYYY-MM-DD`).
+    pub from: String,
+    /// The last day, included.
+    pub to: String,
+    /// Today, when they end just before it.
+    pub today: Option<chrono::NaiveDate>,
+}
+
+impl From<&PagePeriod> for Days {
+    fn from(p: &PagePeriod) -> Self {
+        Self {
+            from: p.from.clone(),
+            to: p.to.clone(),
+            today: p.today(),
+        }
+    }
+}
+
 /// The days a page reads and, when they end yesterday, the way to today.
 /// `href` is the address of the page with other filters.
-pub(crate) fn days_line(
-    href: impl Fn(&Filters) -> String,
-    f: &Filters,
-    period: &PagePeriod,
-) -> Markup {
-    let today = period.today().map(|d| {
+pub(crate) fn days_line(href: impl Fn(&Filters) -> String, f: &Filters, days: &Days) -> Markup {
+    let today = days.today.map(|d| {
         href(&Filters {
             window: openlens_engine::Window::Range { from: d, to: d },
             ..f.clone()
         })
     });
     html! {
-        (crate::days_read(&period.from, &period.to)) "."
+        (crate::days_read(&days.from, &days.to)) "."
         @if let Some(href) = today { " Today is not in it: " a href=(href) { "see today" } "." }
     }
+}
+
+/// A part of a page folded under its list.
+pub(crate) fn fold(title: &str, note: &str, body: Markup, open: bool) -> Markup {
+    html! {
+        details.card.disclose open[open] {
+            summary {
+                h2 { (title) }
+                @if !note.is_empty() { span.muted.small { (note) } }
+                (crate::icon("chev"))
+            }
+            div.body { (body) }
+        }
+    }
+}
+
+/// The search field above a list: `own` is what the page's address holds
+/// beside the filters, all of them sent again.
+pub(crate) fn search_box(
+    action: &str,
+    name: &str,
+    label: &str,
+    value: &str,
+    f: &Filters,
+    own: &[(&str, &str)],
+) -> Markup {
+    let kept = crate::explore::every_filter(f, own);
+    let kept: Vec<(&str, &str)> = kept.iter().map(|(k, v)| (&**k, &**v)).collect();
+    crate::rows::search(&crate::rows::Search {
+        action,
+        name,
+        label,
+        value,
+        kept: &kept,
+    })
 }
 
 /// `n` and the word for it: "1 text", "3 texts".

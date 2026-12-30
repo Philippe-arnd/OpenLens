@@ -117,30 +117,6 @@ fn breakdown_tabs_mark_exactly_one_current_tab_and_keep_the_filters() {
 }
 
 #[test]
-fn pages_rows_link_to_their_heatmap_and_more_views_draw_a_wider_bar() {
-    let list = [page("/pricing", 500, vec![]), page("/docs/a b", 50, vec![])];
-    let html = pages(
-        &demo(),
-        &Board::default(),
-        &list,
-        Some(&[]),
-        None,
-        None,
-        &Filters::default(),
-    )
-    .into_string();
-    clean(&html);
-    for pg in &list {
-        let href = crate::heatmap::heatmap_href("d", &pg.path, &Filters::default());
-        let href = format!("href=\"{}\"", href.replace('&', "&amp;"));
-        assert_eq!(html.matches(&href).count(), 1, "{href}");
-    }
-    let w = bar_widths(&html);
-    assert_eq!(w.len(), list.len());
-    assert!(w[0] > w[1], "{w:?}");
-}
-
-#[test]
 fn a_heatmap_without_recording_ranks_the_labels_in_click_order() {
     let list = [page(
         "/pricing",
@@ -406,143 +382,6 @@ fn feature_flow_shows_the_paths_to_success_that_left_the_board() {
     assert!(!unread.contains("No path yet"), "{unread}");
 }
 
-/// A Web Vital as the engine reports it.
-fn vital(name: &'static str, p75: f64, rating: &'static str) -> openlens_engine::VitalReport {
-    openlens_engine::VitalReport {
-        name,
-        title: name,
-        feels: "",
-        unit: "ms",
-        good: 2500.0,
-        poor: 4000.0,
-        p75: Some(p75),
-        rating,
-        samples: 121,
-        worst_pages: vec![],
-        heaviest_part: None,
-        elements: vec![],
-        devices: vec![],
-        where_time_goes: None,
-        causes: vec![],
-        actions: vec!["Make the hero image smaller"],
-        ttfb: None,
-    }
-}
-
-#[test]
-fn the_pages_page_holds_the_web_vitals_that_left_the_board() {
-    // #620: the board's Web Vitals card, its "why and what to do" under
-    // a vital that is not good, is on Pages (the Speed tile's page).
-    let vitals = [vital("LCP", 4800.0, "poor"), vital("INP", 120.0, "good")];
-    let html = pages(
-        &demo(),
-        &Board::default(),
-        &[],
-        Some(&vitals),
-        None,
-        None,
-        &Filters::default(),
-    )
-    .into_string();
-    clean(&html);
-    let card = part(&html, r#"id="wv-h""#, "</section>");
-    assert!(card.contains("LCP") && card.contains("INP"), "{card}");
-    assert_eq!(card.matches("Why and what to do").count(), 1, "{card}");
-    assert!(card.contains("Make the hero image smaller"), "{card}");
-    // One measurement: rated by the published limits like the others, with
-    // its count (D-253), and the part that weighs most in numbers.
-    let mut once = vital("LCP", 4800.0, "poor");
-    once.samples = 1;
-    once.heaviest_part = Some(openlens_engine::vitals::HeaviestPart {
-        part: "load_time",
-        label: "load time",
-        share: 0.72,
-        samples: 1,
-        pages: 0,
-        check: "heavy",
-    });
-    let html = pages(
-        &demo(),
-        &Board::default(),
-        &[],
-        Some(&[once]),
-        None,
-        None,
-        &Filters::default(),
-    )
-    .into_string();
-    let card = part(&html, r#"id="wv-h""#, "</section>");
-    assert!(
-        card.contains("1 sample<") && card.contains("Why and what to do"),
-        "{card}"
-    );
-    assert!(card.contains("72%") && card.contains("load time"), "{card}");
-    // Nothing measured: the card says so.
-    let html = pages(
-        &demo(),
-        &Board::default(),
-        &[],
-        Some(&[]),
-        None,
-        None,
-        &Filters::default(),
-    )
-    .into_string();
-    assert!(part(&html, r#"id="wv-h""#, "</section>").contains("No measurements yet"));
-}
-
-/// A column empty on every row is left out, and the line under the table
-/// says what has not arrived; one row with data brings the column back.
-#[test]
-fn pages_leave_out_the_columns_no_row_fills() {
-    let mut bare = page("/pricing", 10, vec![]);
-    bare.median_scroll = -1.0;
-    let html = pages(
-        &demo(),
-        &Board::default(),
-        &[bare.clone()],
-        Some(&[]),
-        None,
-        None,
-        &Filters::default(),
-    )
-    .into_string();
-    clean(&html);
-    for gone in [
-        "Reach half",
-        "Reach the end",
-        "Most clicked",
-        "Rage clicks",
-        "Web Vitals",
-    ] {
-        let head = part(&html, "<thead>", "</thead>");
-        assert!(!head.contains(gone), "{gone}: {head}");
-    }
-    assert!(
-        html.contains("No scroll depth or clicks received yet"),
-        "{html}"
-    );
-    let row = part(&html, "<tbody>", "</tbody>");
-    assert_eq!(row.matches("<td").count(), 4, "{row}");
-    let full = [bare, page("/docs", 5, vec![hot("Buy", 3, 1)])];
-    let html = pages(
-        &demo(),
-        &Board::default(),
-        &full,
-        Some(&[]),
-        None,
-        None,
-        &Filters::default(),
-    )
-    .into_string();
-    for back in ["Reach half", "Most clicked", "Rage clicks"] {
-        assert!(html.contains(back), "{back}");
-    }
-    assert!(!html.contains("received yet"), "{html}");
-    let body = part(&html, "<tbody>", "</tbody>");
-    assert_eq!(body.matches("<td").count(), 2 * 8, "{body}");
-}
-
 /// The heatmap is that of the page it is opened from: every link of it keeps
 /// the filters, and it says which environment it shows.
 #[test]
@@ -589,6 +428,10 @@ fn a_heatmap_keeps_the_filters_and_names_its_environment() {
     assert!(over.contains(&format!("/p/d/heatmap.json{kept}")), "{over}");
     assert!(over.contains("<strong>staging</strong>"), "{over}");
     // The Pages page leads there with its own filters.
-    let from = pages(&demo(), &Board::default(), &list, Some(&[]), None, None, &f);
+    let from = PagesView {
+        list: &list,
+        ..PagesView::default()
+    };
+    let from = pages(&demo(), &Board::default(), &f, &from);
     assert!(from.into_string().contains(&format!("/p/d/heatmap{kept}")));
 }

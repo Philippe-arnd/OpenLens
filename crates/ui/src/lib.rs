@@ -74,6 +74,7 @@ mod icons;
 mod info_script;
 pub use info_script::{INFO_JS, info_file, info_src, info_tag};
 mod list_cells;
+pub use list_cells::Days;
 mod live;
 mod live_screens;
 mod maintainers;
@@ -551,6 +552,9 @@ mod tests {
         assert_eq!(shared, "Releases", "no link on a share link");
     }
 }
+
+#[cfg(test)]
+mod pages_page_tests;
 
 #[cfg(test)]
 mod behaviour_tests;
