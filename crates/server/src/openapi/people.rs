@@ -42,7 +42,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/recurring-revenue",
         "read",
-        "Recurring revenue (#1102) of one environment (`env`, production by default), from the recorded subscriptions: per currency (one when the map's `revenue:` rates convert them), the last 12 calendar months (UTC) with `start`, `new`, `resurrected`, `expansion`, `contraction`, `churned` and `end`, `quick_ratio`, `net_retention` and `gross_retention`; `by_account` for accounts of 3 known users or more (`limit` 1 to 500, default 50) with what each pays now, 30 days ago and at each month's end, the others together in `small`; and `behaviour`: the features used by the accounts that pay more than 90 days ago against those that pay less, in counts. Empty, with a note, without a subscription.",
+        "Recurring revenue (#1102) of one environment (`env`, production by default), from the recorded subscriptions: per currency (one when the map's `revenue:` rates convert them), the last 12 calendar months (UTC) with `start`, `new`, `resurrected`, `expansion`, `contraction`, `churned` and `end`, `quick_ratio`, `net_retention` and `gross_retention`; `by_account` for accounts of 3 known users or more (`limit` 1 to 500, default 50) with what each pays now, 30 days ago and at each month's end, the others together in `small`; and `behaviour`: the features used by the accounts that pay more than 90 days ago against those that pay less, in counts (`behaviour_unread` when the events could not be read). `moved`: the accounts of 3 known users or more whose amount changed in 30 days, the largest change first (`limit` too, `moved_more` beyond it), each with its `kind` (`new`, `back`, `more`, `less`, `left`), the date, the plan and the seats now and 30 days ago, its known `users` and those `active` in 30 days (null when not known); the others together in `moved_small`. `first_payment`: when the project's first payment was seen in production. Empty, with a note, without a subscription.",
     ),
     (
         "GET",
@@ -60,7 +60,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/acquisition",
         "read",
-        "Users, never-linked visitors, signups and signup rate per channel, source, campaign or referrer (`by`), first or last touch (`touch`). In an app with people measured anonymously, `visitors` is those of an average day, and somebody signed in anonymously is in no column.",
+        "Users, never-linked visitors, signups and signup rate per channel, source, campaign, referrer or page they landed on (`by`: `channel`, `source`, `campaign`, `referrer`, `page`), first or last touch (`touch`). `steps`: visitors, accounts created in the 90 days, and of these accounts those with a first success and those who came back on another day, for the whole project, with `accounts_without_landing` in no row. By channel, `names` are the 3 campaigns or sites that brought the most people, from 3 people on, and `others` counts the rest. By page, 200 pages at most (`more_pages`). In an app with people measured anonymously, `visitors` is those of an average day, and somebody signed in anonymously is in no column.",
     ),
     (
         "GET",

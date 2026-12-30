@@ -364,7 +364,6 @@ const NOBODY: &[&str] = &[
     "mood",
     "orders",
     "recordings",
-    "recurring-revenue",
     "replays",
     "runtime",
     "setup/activity",
