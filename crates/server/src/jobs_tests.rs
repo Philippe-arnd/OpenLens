@@ -670,16 +670,16 @@ async fn a_hung_digest_never_holds_up_the_flush() {
 #[test]
 fn an_empty_variable_counts_as_not_set() {
     let v = |s: &str| Some(s.to_owned());
-    assert_eq!(super::given(v(" ")), None);
-    assert_eq!(super::given(v("10.0.0.0/8")), v("10.0.0.0/8"));
+    assert_eq!(crate::given(v(" ")), None);
+    assert_eq!(crate::given(v("10.0.0.0/8")), v("10.0.0.0/8"));
     let platform = "https://lens.example.com/";
-    let url = super::first_url([v(""), v(platform)]).unwrap();
+    let url = crate::public_url::first_url([v(""), v(platform)]).unwrap();
     assert!(platform.starts_with(&url) && !url.ends_with('/'));
     assert_eq!(
-        super::first_url([v("https://a.example"), v(platform)]),
+        crate::public_url::first_url([v("https://a.example"), v(platform)]),
         v("https://a.example")
     );
-    assert_eq!(super::first_url([v(""), None]), None);
+    assert_eq!(crate::public_url::first_url([v(""), None]), None);
 }
 
 /// A project whose folder cannot be written stops what changes its own files,
