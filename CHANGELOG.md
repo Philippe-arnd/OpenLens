@@ -107,6 +107,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The *Uptime* page no longer loads again over what an admin is typing** (#1373), nor over an open dialog.
 - **A form that is refused keeps what was typed** (#1294): the one of an objective, the prediction on a next action, and the goals when the numbers cannot be read. Each error is on its field.
 - **People › Retention says nothing of days that nobody has lived yet** (#1294): the curve stops at the longest time that somebody was followed, and a number after it reads *Not known yet*. An app of 20 days had a share after 30, 60 and 90 days.
+- **A session that meets the same error before and after midnight counts once in the days of that error** (#1313), as it does in the curve of all the errors.
 - **A goal page loaded again after a refused change shows the goals** (#1294), and no longer an error.
 - **The comparison of the performance on Home is no longer left out for a day that is not in it** (#1317), when the period before ends at midnight.
 - **An App maintainer sees the forms of *Environments***, which they may use.

@@ -130,8 +130,9 @@ impl Groups<'_> {
         Ok(out)
     }
 
-    /// The sessions of each group on each day (`YYYY-MM-DD`, in the zone of
-    /// `f`) it came in.
+    /// The sessions of each group, each on the day (`YYYY-MM-DD`, in the zone
+    /// of `f`) it first met the error: one that goes past midnight counts
+    /// once, as in [`super::list::Sessions`], so the days add up to a week.
     ///
     /// # Errors
     /// The days cannot be read, or not all of them: a day left out would
@@ -143,15 +144,14 @@ impl Groups<'_> {
         f: &Filters,
     ) -> Result<HashMap<String, HashMap<String, i64>>> {
         let sql = format!(
-            "{errors}, s AS (SELECT DISTINCT fp, session_id, \
-               CAST(CAST({day} AS DATE) AS VARCHAR) AS day FROM g \
-               WHERE session_id <> '' AND {only}) \
+            "{errors}, s AS (SELECT fp, CAST(CAST({day} AS DATE) AS VARCHAR) AS day FROM g \
+               WHERE session_id <> '' AND {only} GROUP BY fp, session_id) \
              SELECT fp, day, count(*) AS sessions FROM s GROUP BY fp, day \
              ORDER BY day DESC, fp LIMIT {limit}",
             limit = GROUP_DAYS + 1,
             errors = events_sql(self.src, self.w),
             only = self.only,
-            day = f.local("timestamp")?,
+            day = f.local("min(timestamp)")?,
         );
         let rows = q.with_params(&self.params).sql(project, &sql).await?.rows;
         // Only with other groups that share the start of a long name ([`only`]).
