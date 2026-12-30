@@ -44,10 +44,12 @@ pub(crate) mod noted;
 mod propose;
 mod route;
 mod seen;
+mod settled;
 pub use ask_more::{AskInput, AskMore, Asked};
 pub use inbox::{Decision, INBOX, Inbox, inbox};
 pub use propose::{Case, MAX_OPTIONS, Offer, Propose, ProposeInput, Touches};
 pub use route::from_drift;
+pub(crate) use settled::Settled;
 
 /// Actions a list gives at most.
 pub const MAX_LISTED: usize = 20;
@@ -304,14 +306,17 @@ pub fn from_goal(pid: &str, r: &super::goals::GoalRow) -> Option<Finding> {
         subject: r.goal.id.clone(),
         title: format!("The goal on {} is {}", r.label, r.status),
         evidence: vec![format!(
-            "{} now, target {} by {} ({} days left)",
+            "{} {}, target {} by {}",
             r.current.map_or_else(
                 || "—".to_owned(),
                 |v| { shown(v, r.share.then_some(|v| shares::beside(v, r.goal.target))) }
             ),
+            match &r.goal.ended {
+                Some(e) => format!("on its last day, {}", e.day),
+                None => "now".to_owned(),
+            },
             shown(r.goal.target, r.share.then_some(shares::limit)),
             r.goal.deadline,
-            r.days_left.max(0)
         )],
         links: vec![format!("/p/{pid}/goals")],
         priority: None,
@@ -469,6 +474,9 @@ pub fn assemble(
             continue;
         }
         let k = by_fp.get(t.id.as_str()).copied();
+        if settled::left(t, k, today) {
+            continue;
+        }
         out.push(action(
             t.id.clone(),
             t.finding.clone(),
@@ -575,7 +583,25 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Now {
     // Days in UTC: no reader here (D-137).
     match Box::pin(super::goals::evaluate(host, p, "UTC")).await {
         Ok(ev) => {
-            out.extend(ev.rows.iter().filter_map(|r| from_goal(&p.id, r)));
+            // A goal that ended does not move: once dismissed or concluded, it
+            // is not to act on again (D-381).
+            let settled = match Settled::read(host.meta(), &p.id) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    unavailable.push(format!("goals that ended: {e}"));
+                    None
+                }
+            };
+            let past = ev.past.iter().filter(|r| {
+                let over = |s: &Settled| s.over(&r.goal.id);
+                settled.as_ref().is_some_and(|s| !over(s))
+            });
+            out.extend(
+                ev.rows
+                    .iter()
+                    .chain(past)
+                    .filter_map(|r| from_goal(&p.id, r)),
+            );
             unavailable.extend(ev.unread.map(|e| format!("goals: {e}")));
         }
         Err(e) => unavailable.push(format!("goals: {e}")),

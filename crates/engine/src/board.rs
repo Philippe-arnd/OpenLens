@@ -695,7 +695,7 @@ pub(crate) async fn board_of(
         agent_visitors,
     ) = futures::join!(
         insights::flag_cohorts(q, project, &src, map.map(|(m, _)| m), f),
-        crate::churn::line(q, project, map.map(|(m, _)| m), f, &churn_reads),
+        crate::churn::with_days(q, project, map.map(|(m, _)| m), f, &churn_reads),
         crate::board_backend::read(q, project, f, server_spans, map.map(|(m, _)| m), now),
         crate::capture_coverage::read(q, project, f, server_spans, now),
         plan_moves,

@@ -45,6 +45,36 @@ fn the_button_opens_the_dialog_and_the_form_keeps_its_route() {
     assert!(dialog.contains(r#"<form method="post" action="/users">"#));
 }
 
+/// Every dialog has a cross that closes it without a script, sent back by
+/// the server or not, and it never sends the form.
+#[test]
+fn a_dialog_has_a_cross_that_never_sends_the_form() {
+    let mut d = ActionDialog {
+        id: "x",
+        icon: "trash",
+        label: "Erase the data",
+        action: "/p/p1/erase",
+        submit: "Erase",
+        note: html! {},
+        open: false,
+    };
+    let cross = |html: &str| {
+        let at = html.find(r#"aria-label="Close""#).unwrap();
+        let tag = &html[html[..at].rfind("<button").unwrap()..at];
+        assert!(at < html.find(r#"<form method="post""#).unwrap(), "{html}");
+        tag.to_owned()
+    };
+    let lost = "The recordings are lost.";
+    let html = danger_dialog(&d, lost, html! {}).into_string();
+    assert!(cross(&html).contains(r#"popovertargetaction="hide""#));
+    // What is lost is said before the red button.
+    let red = html.find("danger-solid").unwrap();
+    assert!(html.find(lost).unwrap() < red && !html.contains("btn primary"));
+    d.open = true;
+    let html = danger_dialog(&d, lost, html! {}).into_string();
+    assert!(cross(&html).contains(r#"formmethod="dialog""#));
+}
+
 /// The popover form labelled `label` in a rendered context bar.
 pub(crate) fn pop_form(html: &str, label: &str) -> String {
     let at = format!(r#"aria-label="{label}""#);
