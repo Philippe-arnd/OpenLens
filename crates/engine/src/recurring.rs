@@ -14,13 +14,17 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::{DateTime, Datelike, Duration, Months, NaiveDate, NaiveTime, Utc};
 use openlens_featuremap::{FeatureMap, RevenueSettings};
-use openlens_meta::subscriptions::SubscriptionChange;
+use openlens_meta::subscriptions::{PAYING, SubscriptionChange};
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use crate::accounts::MIN_USERS;
 use crate::goals::RevenueWeeks;
 use crate::{EngineError, Filters, Result, int, source, text};
+
+pub mod moved;
+
+pub use moved::{Kind, Moved, SmallMoved};
 
 /// Months reported, the current one included.
 pub const MONTHS: u32 = 12;
@@ -36,9 +40,6 @@ const MAX_SIDE: usize = 200;
 const MAX_FEATURES: usize = 30;
 /// Below this, two amounts are the same (rounding of the conversions).
 const SAME: f64 = 1e-6;
-/// The states that pay. A late payment is still a subscription; a trial
-/// and a pause bring nothing.
-const PAYING: [&str; 2] = ["active", "past_due"];
 
 /// One month (UTC).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -156,6 +157,13 @@ pub struct InCurrency {
     pub more: usize,
     /// The smaller accounts, together.
     pub small: SmallRevenue,
+    /// The accounts of 3 known users or more whose amount changed in 30 days
+    /// (#1356), the largest change first.
+    pub moved: Vec<Moved>,
+    /// Such accounts beyond the limit asked.
+    pub moved_more: usize,
+    /// The smaller accounts whose amount changed, together.
+    pub moved_small: SmallMoved,
 }
 
 /// How many of the accounts that pay more, and of those that pay less,
@@ -196,6 +204,14 @@ pub struct Recurring {
     /// None when no account pays more or less than 90 days ago.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub behaviour: Option<Behaviour>,
+    /// What these accounts use could not be read: `behaviour` is missing, not
+    /// empty.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub behaviour_unread: bool,
+    /// When the project's first payment was seen (RFC 3339, UTC), by
+    /// subscription or by a success event with an amount, in production.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_payment: Option<String>,
     /// Why it is empty.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -213,9 +229,14 @@ pub struct Level {
     pub before: f64,
 }
 
+/// Whether a change leaves a subscription that pays.
+fn pays(c: &SubscriptionChange) -> bool {
+    PAYING.contains(&c.status.as_str())
+}
+
 /// What a change is worth a month.
 fn monthly(c: &SubscriptionChange) -> f64 {
-    if PAYING.contains(&c.status.as_str()) {
+    if pays(c) {
         c.amount / c.months.max(1) as f64
     } else {
         0.0
@@ -224,6 +245,12 @@ fn monthly(c: &SubscriptionChange) -> f64 {
 
 /// (currency shown, account).
 type Key = (String, String);
+
+/// What a change is worth a month in the currency shown, and for whom.
+fn worth(c: &SubscriptionChange, settings: Option<&RevenueSettings>) -> (Key, f64) {
+    let (cur, v) = crate::revenue::shown(settings, Some(c.currency.clone()), monthly(c));
+    ((cur, c.account.clone()), v)
+}
 
 /// What every account pays a month just before each of `points`
 /// (milliseconds).
@@ -240,10 +267,7 @@ fn levels(
     settings: Option<&RevenueSettings>,
     points: &[i64],
 ) -> Levels {
-    let worth = |c: &SubscriptionChange| -> (Key, f64) {
-        let (cur, v) = crate::revenue::shown(settings, Some(c.currency.clone()), monthly(c));
-        ((cur, c.account.clone()), v)
-    };
+    let worth = |c: &SubscriptionChange| worth(c, settings);
     let mut out = Levels {
         at: BTreeMap::new(),
         first: BTreeMap::new(),
@@ -303,8 +327,10 @@ pub fn compute(
     // Each month's start, now, then 30 days ago.
     let mut points: Vec<i64> = starts.iter().map(|d| midnight(*d)).collect();
     points.push(end);
-    points.push((now - Duration::days(CHANGE_DAYS)).timestamp_millis());
+    let then = (now - Duration::days(CHANGE_DAYS)).timestamp_millis();
+    points.push(then);
     let all = levels(rows, settings, &points);
+    let changes = moved::Changes::of(rows, settings, then, end);
 
     // The plan of each account's last change.
     let mut plans: HashMap<&str, (i64, Option<&str>)> = HashMap::new();
@@ -318,7 +344,8 @@ pub fn compute(
     }
 
     let mut out: BTreeMap<&str, InCurrency> = BTreeMap::new();
-    for ((currency, account), at) in &all.at {
+    for (key, at) in &all.at {
+        let (currency, account) = key;
         let level = |i: usize| at.get(i).copied().unwrap_or(0.0);
         let cur = out.entry(currency.as_str()).or_insert_with(|| InCurrency {
             currency: currency.clone(),
@@ -333,7 +360,7 @@ pub fn compute(
                 .collect(),
             ..InCurrency::default()
         });
-        let first = all.first.get(&(currency.clone(), account.clone()));
+        let first = all.first.get(key);
         for (i, m) in cur.months.iter_mut().enumerate() {
             let since = points.get(i).copied().unwrap_or(end);
             let paid_before = first.is_some_and(|f| *f < since);
@@ -343,6 +370,9 @@ pub fn compute(
         cur.now += now;
         cur.accounts += i64::from(now > SAME);
         let known = users.get(account).copied().unwrap_or(0);
+        if let Some(m) = changes.one(key, (before, now), known, first.copied(), then) {
+            cur.add_moved(m);
+        }
         if known < MIN_USERS {
             cur.small.accounts += i64::from(now > SAME);
             cur.small.now += now;
@@ -385,6 +415,7 @@ pub fn compute(
             });
             c.more = c.by_account.len().saturating_sub(limit);
             c.by_account.truncate(limit);
+            c.cut_moved(limit);
             Some(c)
         })
         .collect()
@@ -424,7 +455,7 @@ pub fn seats(rows: &[SubscriptionChange], now: DateTime<Utc>) -> BTreeMap<String
     let mut out: BTreeMap<String, i64> = BTreeMap::new();
     for sub in rows.chunk_by(|a, b| a.subscription == b.subscription) {
         if let Some(c) = sub.iter().rev().find(|c| c.at <= end)
-            && PAYING.contains(&c.status.as_str())
+            && pays(c)
             && let Some(n) = c.seats
         {
             *out.entry(c.account.clone()).or_default() += n;

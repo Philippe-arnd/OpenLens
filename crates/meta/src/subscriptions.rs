@@ -39,6 +39,13 @@ pub(crate) fn migrate(c: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// The states that pay. A late payment is still a subscription; a trial
+/// and a pause bring nothing.
+pub const PAYING: [&str; 2] = ["active", "past_due"];
+
+/// The environment whose payments are payments: one elsewhere is a test.
+pub(crate) const PRODUCTION: &str = "production";
+
 /// Changes kept per project: a protection of the store, far above what a
 /// few changes per account and month reach.
 pub const MAX_CHANGES: i64 = 200_000;
@@ -196,6 +203,9 @@ impl Meta {
             }
             for change in std::iter::once(c).chain(&back) {
                 store(&tx, project, environment, change)?;
+            }
+            if environment == PRODUCTION && c.amount > 0.0 && PAYING.contains(&c.status.as_str()) {
+                crate::projects::set_first_payment(&tx, project, c.at)?;
             }
             tx.commit()?;
             Ok(true)
@@ -366,5 +376,53 @@ mod tests {
         assert_eq!(m.subscriptions("p", "production").unwrap().len(), 1);
         m.forget("p", &["acme".to_owned()]).unwrap();
         assert!(m.subscriptions("p", "production").unwrap().is_empty());
+    }
+
+    /// The date of the first payment (#1356): the earliest, in production,
+    /// and of a subscription that pays.
+    #[test]
+    fn the_first_payment_of_a_project_is_kept() {
+        let m = Meta::in_memory().unwrap();
+        let p = m.create_project("shop", None).unwrap().id;
+        let first = || m.first_payment(&p).unwrap().map(|d| d.timestamp_millis());
+        let trial = SubscriptionChange {
+            status: "trialing".into(),
+            ..active(5, 49.0)
+        };
+        m.record_subscription(&p, "production", &trial).unwrap();
+        m.record_subscription(&p, "staging", &active(6, 49.0))
+            .unwrap();
+        assert_eq!(first(), None, "a trial, and a test");
+        m.record_subscription(&p, "production", &active(30, 49.0))
+            .unwrap();
+        assert_eq!(first(), Some(30));
+        assert!(!m.saw_payment(&p, 40).unwrap());
+        assert!(m.saw_payment(&p, 20).unwrap());
+        assert_eq!(first(), Some(20));
+        assert_eq!(m.first_payment("other").unwrap(), None);
+    }
+
+    /// A store of the version before has payments and no date: the column
+    /// takes it from them when it is added.
+    #[test]
+    fn a_store_with_payments_gets_the_date_of_the_first() {
+        let m = Meta::in_memory().unwrap();
+        let p = m.create_project("shop", None).unwrap().id;
+        let free = m.create_project("free", None).unwrap().id;
+        m.record_subscription(&p, "production", &active(10, 0.0))
+            .unwrap();
+        m.record_subscription(&p, "production", &active(20, 49.0))
+            .unwrap();
+        m.record_subscription(&p, "production", &active(30, 59.0))
+            .unwrap();
+        m.with(|c| {
+            c.execute_batch("ALTER TABLE projects DROP COLUMN first_payment_at")?;
+            crate::projects::migrate_first_payment(c)?;
+            Ok(crate::projects::migrate_first_payment(c)?)
+        })
+        .unwrap();
+        let first = m.first_payment(&p).unwrap().unwrap();
+        assert_eq!(first.timestamp_millis(), 20);
+        assert_eq!(m.first_payment(&free).unwrap(), None);
     }
 }
