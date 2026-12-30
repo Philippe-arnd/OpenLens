@@ -249,6 +249,8 @@ mod tests {
             cached: 0,
             pending: None,
             more_pending: Vec::new(),
+            facts: Vec::new(),
+            limit: None,
         }
     }
 
@@ -290,6 +292,19 @@ mod tests {
         keep("said", "**Ana B** opened it twice.");
         keep("address", "See /p/p/people/ana%20b.");
         keep("other", "Johana Barr opened it.");
+        // In a fact or a limit alone (#1434).
+        for (user, fact) in [("fact", true), ("limit", false)] {
+            let mut t = turn("Who?".into());
+            if fact {
+                t.facts.push(openlens_ui::AskFact {
+                    query: Some("SELECT count(*) WHERE user_key = 'ana b'".into()),
+                    ..Default::default()
+                });
+            } else {
+                t.limit = Some("Only Ana B did it.".into());
+            }
+            change_history(&state, "p", user, |all| all.push(t)).unwrap();
+        }
         // Another project, where the same id is someone else.
         change_history(&state, "q", "said", |all| all.push(turn("ana b".into()))).unwrap();
         state
@@ -299,8 +314,8 @@ mod tests {
         forget_people(&state, "p", [&"ana b".to_owned()].into_iter()).unwrap();
         let left = |project: &str, user: &str| history(&state, project, user).unwrap().len();
         assert_eq!(
-            ["said", "address", "other"].map(|u| left("p", u)),
-            [0, 0, 2]
+            ["said", "address", "fact", "limit", "other"].map(|u| left("p", u)),
+            [0, 0, 0, 0, 2]
         );
         assert_eq!(left("q", "said"), 1);
         assert!(
@@ -310,6 +325,26 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    /// As 0.20 wrote it, without the facts and the limit.
+    #[tokio::test]
+    async fn a_conversation_of_an_older_version_is_still_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path());
+        let old = json!([{
+            "at": chrono::Utc::now().to_rfc3339(), "question": "How many?",
+            "answer": "Ten.", "evidence": [["Errors", "/p/p/errors"]],
+            "tokens": 12, "cached": 3, "pending": null,
+        }]);
+        state
+            .meta
+            .set_project_setting("p", &history_key("u"), &old.to_string())
+            .unwrap();
+        let turns = history(&state, "p", "u").unwrap();
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].evidence.len(), 1);
+        assert!(turns[0].facts.is_empty() && turns[0].limit.is_none());
     }
 
     #[tokio::test]

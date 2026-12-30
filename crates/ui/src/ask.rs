@@ -29,6 +29,35 @@ pub struct AskTurn {
     /// `pending`, which older versions wrote and read alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub more_pending: Vec<(String, String)>,
+    /// The facts the answer rests on, as the server read them (#1434); none
+    /// in a turn of an older version, which has only `evidence`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facts: Vec<AskFact>,
+    /// What the numbers do not prove, in one sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<String>,
+}
+
+/// A number behind an answer, with where it comes from: written by the
+/// server from what a lookup read, never by the model (D-430). Its texts can
+/// hold a name of the app: data, to escape.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AskFact {
+    /// What the model calls it, within its question.
+    pub id: String,
+    /// The value as shown (`31%`); none for a conclusion or a query.
+    pub value: Option<String>,
+    /// What the value is, in a short sentence that follows it.
+    pub text: String,
+    /// The name of its page or lookup.
+    pub source: String,
+    /// The time it covers.
+    pub period: String,
+    /// The page that shows it, with the same filters.
+    pub link: Option<String>,
+    /// The query, for a fact read with SQL.
+    pub query: Option<String>,
 }
 
 impl AskTurn {

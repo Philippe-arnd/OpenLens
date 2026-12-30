@@ -1,7 +1,10 @@
 //! The tools of Ask: what each is for, as the model reads it, and running
-//! one. Moved out of ask.rs as is (#1434).
+//! one. Its result has the facts an answer can cite (#1434, D-430).
 
 use openlens_engine::commands::Error as CommandError;
+use openlens_engine::releases::PRODUCTION;
+use openlens_query::Daily;
+use openlens_ui::AskFact;
 
 use super::tsv::tsv;
 use super::*;
@@ -78,15 +81,50 @@ fn failed(e: &CommandError) -> String {
     }
 }
 
-/// Run one tool: (result text, evidence). Each tool is an engine command
-/// (`ask.*`, `flags.list`, #508); this writes its output for the model.
+/// What a tool gave.
+pub(super) struct Found {
+    /// For the model.
+    pub(super) text: String,
+    /// (label, link or query), or a proposal and its token.
+    pub(super) evidence: Option<(String, String)>,
+    /// What an answer can cite of it.
+    pub(super) facts: Vec<AskFact>,
+}
+
+impl Found {
+    /// Words for the model with nothing behind them: a refusal, a failure.
+    fn words(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            evidence: None,
+            facts: Vec::new(),
+        }
+    }
+
+    fn new(text: String, label: impl Into<String>, at: String, facts: Vec<AskFact>) -> Self {
+        Self {
+            text,
+            evidence: Some((label.into(), at)),
+            facts,
+        }
+    }
+}
+
+/// Whether some users of `project` are anonymous: its people over several
+/// days are then those of an average day (D-322).
+async fn a_day(state: &AppState, project: &str) -> bool {
+    state.query.daily(project).await.is_ok_and(Daily::on)
+}
+
+/// Run one tool. Each is an engine command (`ask.*`, `flags.list`, #508);
+/// this writes its output for the model, and the facts an answer can cite.
 pub(super) async fn run_tool(
     state: &AppState,
     p: &openlens_meta::Project,
     user: &str,
     admin: bool,
     c: &Call,
-) -> (String, Option<(String, String)>) {
+) -> Found {
     // Ask counts days in UTC (D-137), whoever asks.
     let caller = Caller::default();
     let arg = |k: &str| c.args.get(k).and_then(Value::as_str).map(str::to_owned);
@@ -101,8 +139,11 @@ pub(super) async fn run_tool(
                 role: arg("role"),
             };
             match ask_cmd::Board::run(state, &caller, input).await {
-                Ok(b) => (kpi::table(&b), Some(("Focus board".into(), base))),
-                Err(e) => (failed(&e), None),
+                Ok(b) => {
+                    let facts = facts::board(&b, &base);
+                    Found::new(kpi::table(&b), "Focus board", base, facts)
+                }
+                Err(e) => Found::words(failed(&e)),
             }
         }
         "insights" => {
@@ -137,29 +178,28 @@ pub(super) async fn run_tool(
                             c.p.map_or_else(|| "not computed".to_owned(), |p| format!("{p:.3}"))
                         ));
                     }
-                    (t, Some(("Comparisons".into(), base)))
+                    let facts = facts::comparisons(&b, &base);
+                    Found::new(t, "Comparisons", base, facts)
                 }
-                Err(e) => (failed(&e), None),
+                Err(e) => Found::words(failed(&e)),
             }
         }
         "findings" => {
-            let env = openlens_engine::releases::PRODUCTION;
             let (meta, id) = (state.meta.clone(), p.id.clone());
             let read = tokio::task::spawn_blocking(move || {
-                openlens_engine::analysed::read(&meta, &id, env)
+                openlens_engine::analysed::read(&meta, &id, PRODUCTION)
             })
             .await;
             let Ok(a) = read else {
-                return ("the findings could not be read".into(), None);
+                return Found::words("the findings could not be read");
             };
-            (
-                findings::text(&a, chrono::Utc::now()),
-                Some(("Findings".into(), base)),
-            )
+            let facts = facts::findings(&a, &base);
+            let text = findings::text(&a, chrono::Utc::now());
+            Found::new(text, "Findings", base, facts)
         }
         "feature_context" => {
             let Some(k) = arg("key") else {
-                return ("no feature map, or no key".into(), None);
+                return Found::words("no feature map, or no key");
             };
             let input = ask_cmd::FeatureInput {
                 project: p.id.clone(),
@@ -168,16 +208,13 @@ pub(super) async fn run_tool(
             match ask_cmd::Feature::run(state, &caller, input).await {
                 Ok(Some(ctx)) => {
                     let key = ctx.definition.as_ref().map_or(k.clone(), |d| d.key.clone());
-                    (
-                        fit::feature(&ctx),
-                        Some((
-                            format!("Feature {k}"),
-                            format!("{base}/features/{}", openlens_ui::url_enc(&key)),
-                        )),
-                    )
+                    let at = format!("{base}/features/{}", openlens_ui::url_enc(&key));
+                    let link = format!("{at}?env={PRODUCTION}");
+                    let facts = facts::feature(&ctx, a_day(state, &p.id).await, &link);
+                    Found::new(fit::feature(&ctx), format!("Feature {k}"), at, facts)
                 }
-                Ok(None) => (format!("no feature `{k}`"), None),
-                Err(e) => (failed(&e), None),
+                Ok(None) => Found::words(format!("no feature `{k}`")),
+                Err(e) => Found::words(failed(&e)),
             }
         }
         "errors" => match ask_cmd::Errors::run(state, &caller, project).await {
@@ -186,11 +223,7 @@ pub(super) async fn run_tool(
                 for e in g.iter().take(MAX_ROWS) {
                     t.push_str(&format!(
                         "\n{}\t{}\t{}\t{}\t{}\t{}",
-                        e.sample
-                            .chars()
-                            .take(100)
-                            .collect::<String>()
-                            .replace(['\t', '\n'], " "),
+                        facts::sample(e),
                         e.count,
                         e.users,
                         e.sessions,
@@ -198,34 +231,48 @@ pub(super) async fn run_tool(
                         e.releases.first().map_or("", |r| r.0.as_str())
                     ));
                 }
-                (t, Some(("Errors".into(), format!("{base}/errors"))))
+                let at = format!("{base}/errors");
+                let link = format!("{at}?env={PRODUCTION}");
+                let facts = facts::errors(&g, a_day(state, &p.id).await, &link);
+                Found::new(t, "Errors", at, facts)
             }
-            Err(e) => (failed(&e), None),
+            Err(e) => Found::words(failed(&e)),
         },
         "sql" => {
             let Some(q) = arg("query") else {
-                return ("a query is required".into(), None);
+                return Found::words("a query is required");
             };
             let input = ask_cmd::SqlInput {
                 project: p.id.clone(),
                 query: q.clone(),
             };
             match Box::pin(ask_cmd::Sql::run(state, &caller, input)).await {
-                Ok(found) => (tsv(&found), Some(("SQL".into(), q))),
-                Err(e) => (failed(&e), None),
+                Ok(found) => {
+                    let facts = vec![facts::sql(found.rows.len(), &q)];
+                    Found::new(tsv(&found), "SQL", q, facts)
+                }
+                Err(e) => Found::words(failed(&e)),
             }
         }
         "vitals" => match ask_cmd::Vitals::run(state, &caller, project).await {
-            Ok(v) => (fit::vitals(&v), Some(("Web Vitals".into(), base))),
-            Err(e) => (failed(&e), None),
+            Ok(v) => {
+                let facts = facts::vitals(&v, &base);
+                Found::new(fit::vitals(&v), "Web Vitals", base, facts)
+            }
+            Err(e) => Found::words(failed(&e)),
         },
-        "goals" => match goals::table(state, &p.id).await {
-            Ok(t) => (t, Some(("Goals".into(), format!("{base}/goals")))),
-            Err(e) => (failed(&e), None),
+        "goals" => match goals::status(state, &p.id).await {
+            Ok(s) => {
+                let facts = facts::goals(&s, a_day(state, &p.id).await, &base);
+                Found::new(goals::table(&s), "Goals", format!("{base}/goals"), facts)
+            }
+            Err(e) => Found::words(failed(&e)),
         },
         "propose_goal" | "propose_flag" => {
             if !admin {
-                return ("refused: only admins can change goals and flags; tell the person to ask an admin".into(), None);
+                return Found::words(
+                    "refused: only admins can change goals and flags; tell the person to ask an admin",
+                );
             }
             let (desc, action) = if c.name == "propose_goal" {
                 let (Some(kpi), Some(target), Some(deadline)) = (
@@ -233,7 +280,7 @@ pub(super) async fn run_tool(
                     c.args.get("target").and_then(Value::as_f64),
                     arg("deadline"),
                 ) else {
-                    return ("kpi, target and deadline are required".into(), None);
+                    return Found::words("kpi, target and deadline are required");
                 };
                 (
                     format!("New goal: {kpi} → {target} by {deadline}"),
@@ -241,24 +288,24 @@ pub(super) async fn run_tool(
                 )
             } else {
                 let Some(key) = arg("key") else {
-                    return ("key is required".into(), None);
+                    return Found::words("key is required");
                 };
                 let input = flags_cmd::ListInput {
                     project: p.id.clone(),
                 };
                 let flags = match flags_cmd::List::run(state, &caller, input).await {
                     Ok(f) => f,
-                    Err(e) => return (failed(&e), None),
+                    Err(e) => return Found::words(failed(&e)),
                 };
                 let Some(listed) = flags.iter().find(|x| x.flag.key == key) else {
-                    return (format!("no flag `{key}`"), None);
+                    return Found::words(format!("no flag `{key}`"));
                 };
                 let old = &listed.flag;
                 let enabled = c.args.get("enabled").and_then(Value::as_bool);
                 let rollout = c.args.get("rollout").and_then(Value::as_u64);
                 let rollout = rollout.map(|r| u8::try_from(r.min(100)).unwrap_or(100));
                 if enabled.is_none() && rollout.is_none() {
-                    return ("give enabled, rollout or both".into(), None);
+                    return Found::words("give enabled, rollout or both");
                 }
                 let on = |x: bool| if x { "on" } else { "off" };
                 (
@@ -290,11 +337,9 @@ pub(super) async fn run_tool(
                     at: Instant::now(),
                 },
             );
-            (
-                format!("proposed, waiting for the person to confirm: {desc}"),
-                Some((format!("pending:{token}"), desc)),
-            )
+            let text = format!("proposed, waiting for the person to confirm: {desc}");
+            Found::new(text, format!("pending:{token}"), desc, Vec::new())
         }
-        other => (format!("no tool `{other}`"), None),
+        other => Found::words(format!("no tool `{other}`")),
     }
 }

@@ -260,3 +260,59 @@ async fn every_change_a_question_proposes_can_be_confirmed() {
     let page = body_text(get(&h, "/p/default/ask", Some(&owner), false).await).await;
     assert_eq!(page.matches("✓ Applied").count(), 2, "{page}");
 }
+
+/// The turns kept for everybody who asked in the project.
+fn kept(h: &Harness) -> Vec<serde_json::Value> {
+    let turns = std::cell::RefCell::new(Vec::new());
+    let read = |stored: &str| {
+        let all: Vec<serde_json::Value> = serde_json::from_str(stored).unwrap();
+        turns.borrow_mut().extend(all);
+        false
+    };
+    let meta = &h.state.meta;
+    meta.delete_project_settings("default", "ask:", read)
+        .unwrap();
+    turns.into_inner()
+}
+
+/// The model names the facts it used; the numbers and the words are those
+/// that the server read, and an invented id is nothing (D-430).
+#[tokio::test]
+async fn the_facts_of_an_answer_are_the_servers() {
+    let h = harness();
+    let (s, v) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    openlens_server::flush_now(&h.state).unwrap();
+    let query = "SELECT count(*) AS n FROM events";
+    let looks = calls(&[
+        ("kpi", serde_json::json!({})),
+        ("sql", serde_json::json!({ "query": query })),
+    ]);
+    let said =
+        "4,000 people came.\n\n? Who?\nFACTS: f1, f99 (4,000 people), f1\nLIMIT: One day only.";
+    let m = model(vec![looks, says(said, 5), says("Yes.", 5)]).await;
+    m.go.add_permits(3);
+    let owner = ask_with(&h, &m).await;
+    for question in [QUESTION, "question=really"] {
+        let s = post_form(&h, "/p/default/ask", &owner, question).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+    }
+    let turns = kept(&h);
+    let (first, second) = (&turns[0], &turns[1]);
+    assert_eq!(first["answer"], "4,000 people came.\n\n? Who?");
+    assert_eq!(first["limit"], "One day only.");
+    let facts = first["facts"].as_array().unwrap();
+    assert_eq!(facts.len(), 1, "{first}");
+    assert_eq!(facts[0]["value"], "1");
+    assert_eq!(facts[0]["text"], "person used the app");
+    let link = facts[0]["link"].as_str().unwrap();
+    let page = get(&h, link, Some(&owner), false).await;
+    assert_eq!(page.status(), StatusCode::OK, "{link}");
+
+    // The next question starts without them, and says nothing of its limit.
+    assert!(second["facts"].is_null(), "{second}");
+    assert!(!second["limit"].as_str().unwrap().is_empty());
+    let sent = m.last.lock().unwrap().clone();
+    assert!(sent.contains("4,000 people came."), "{sent}");
+    assert!(!sent.contains("f99"), "{sent}");
+}
