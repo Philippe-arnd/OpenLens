@@ -1,6 +1,4 @@
-//! Uptime. Moved out of `lib.rs` as is (#307); the
-//! People screens (Audience, Acquisition, Churn, Revenue) live in
-//! `people` (#550).
+//! The Uptime page (#256).
 
 use super::*;
 use openlens_engine::shares::availability;

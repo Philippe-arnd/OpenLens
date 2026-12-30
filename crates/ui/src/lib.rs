@@ -22,7 +22,6 @@ mod announcements;
 mod approvals;
 pub use approvals::approvals_card;
 mod ask;
-mod audience;
 pub mod bars;
 mod board;
 mod board_job;
@@ -136,6 +135,7 @@ mod team;
 mod tickets_page;
 mod timeline_page;
 mod totp;
+mod uptime_page;
 mod uptime_views;
 mod users_page;
 mod vitals;
@@ -154,7 +154,6 @@ pub use announcements::{
     NOTICE_DELETE_WORD, NoticeForm, NoticeRow, NoticesView, OfferRow, linked, notice_page, notices,
 };
 pub use ask::{AskTurn, AskView, ask};
-pub use audience::*;
 pub use board::*;
 pub use board_job::{JobView, board_job};
 pub use check_ins::{CheckInRow, CheckInsView, check_ins_card};
@@ -210,6 +209,7 @@ pub use team::*;
 pub use tickets_page::*;
 pub use timeline_page::*;
 pub use totp::{TotpCard, login_code, totp_recovery_codes};
+pub use uptime_page::*;
 pub use users_page::*;
 
 /// The stylesheet's file name under `/assets/app/`: the start of its
