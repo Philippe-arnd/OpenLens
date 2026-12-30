@@ -5,7 +5,7 @@
 //! Today is counted apart ([`Today`]).
 //!
 //! What watches or repeats keeps the window it was given
-//! ([`Window::Fixed`]): alerts, goals, the digest, Ask, shared boards.
+//! ([`Window::Fixed`]): alerts, goals, the digest, Ask.
 
 use chrono::{DateTime, NaiveDate, SubsecRound, Utc};
 use openlens_query::QueryEngine;
@@ -25,7 +25,7 @@ pub const DAYS: u16 = 28;
 #[serde(rename_all = "snake_case")]
 pub enum Window {
     /// Each block keeps its fixed window (7, 14 or 30 days): what alerts,
-    /// goals, the digest, Ask and shared boards read.
+    /// goals, the digest and Ask read.
     #[default]
     Fixed,
     /// The last `days` whole days of the reader's zone, yesterday the last,

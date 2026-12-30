@@ -53,25 +53,7 @@ fn with_everything() -> Board {
 #[test]
 fn the_shed_blocks_are_gone_and_each_page_that_holds_one_is_a_click_away() {
     let b = with_everything();
-    let revenue = openlens_engine::Revenue {
-        totals: vec![openlens_engine::Money {
-            currency: "EUR".into(),
-            total: 1234.0,
-            payers: 7,
-            per_active_user: 8.5,
-            ..openlens_engine::Money::default()
-        }],
-        ..openlens_engine::Revenue::default()
-    };
-    let html = board(
-        &project(),
-        &b,
-        &Filters::default(),
-        "h",
-        Some(&revenue),
-        &[],
-    )
-    .into_string();
+    let html = super::tests::page(&b);
     for (what, mark) in GONE {
         assert!(!html.contains(mark), "{what} left the board: {html}");
     }
@@ -92,7 +74,6 @@ fn the_shed_blocks_are_gone_and_each_page_that_holds_one_is_a_click_away() {
         "/p/p1/flags",
         "/p/p1/settings",
         "/p/p1/map?",
-        "/p/p1/revenue?",
         "/p/p1/breakdown?by=role",
     ] {
         assert!(html.contains(&format!("href=\"{href}")), "{href}: {html}");

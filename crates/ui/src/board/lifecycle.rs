@@ -104,7 +104,6 @@ pub(super) fn lifecycle(b: &Board) -> Markup {
                         value: html! { (compact(s.people)) },
                         sub: sub(line, s.key, &period, average),
                         moved: None,
-                        graded: None,
                         more: (s.key == "account").then(|| visitor_rate(line)).flatten(),
                     }))
                 }

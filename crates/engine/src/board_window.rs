@@ -11,7 +11,7 @@
 //! they went out ([`marker_state`]), are listed with it
 //! ([`BoardWindow::releases_in_window`]) and drawn on the daily chart.
 //!
-//! Alerts, goals, the digest, Ask and shared boards keep the fixed windows
+//! Alerts, goals, the digest and Ask keep the fixed windows
 //! ([`Window::Fixed`]). A board page or the API may also ask for a date
 //! range or one release instead (#513, D-060, [`crate::board_range`]).
 //! Drift (D-070) still reads the current release ([`current_release`]).

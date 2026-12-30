@@ -354,8 +354,7 @@ async fn compute(
     // board, so the page reads them from the cache too. They read the
     // last 14 and 30 days from now, so only for the default board page
     // (the last days, no role: neither is split by role); a range, a
-    // release or the fixed window of alerts, the digest and share links
-    // get none. Frictions come from the cached ones only: reading
+    // release or the fixed window of alerts and the digest get none. Frictions come from the cached ones only: reading
     // recordings never holds the board back (they are derived apart,
     // below).
     let page = matches!(f.window, Window::Rolling | Window::Whole { .. }) && f.role.is_none();

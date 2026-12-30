@@ -33,7 +33,7 @@ OpenLens captures what happens in your web app: visits, tasks, errors, slow page
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://philippe-arnd.github.io/OpenLens/img/board-dark.png">
-  <img alt="The OpenLens Focus board, on demo data" src="https://philippe-arnd.github.io/OpenLens/img/board-light.png">
+  <img alt="The OpenLens Home page, on demo data" src="https://philippe-arnd.github.io/OpenLens/img/board-light.png">
 </picture>
 
 ## 🔁 The loop
@@ -129,7 +129,7 @@ The [self-hosting guide](docs/deploy/README.md) covers requirements, updates, ba
 ## 🔍 How it works
 
 <p align="center">
-  <img alt="Apps send events through the browser or server SDKs to /capture; a write-ahead log becomes daily Parquet files next to a SQLite metadata store; DataFusion and the feature map turn them into the measures behind the Focus board, the MCP server and CLI, and the weekly digest, all in one binary" src="docs/img/architecture.svg" width="860">
+  <img alt="Apps send events through the browser or server SDKs to /capture; a write-ahead log becomes daily Parquet files next to a SQLite metadata store; DataFusion and the feature map turn them into the measures behind the Home page, the MCP server and CLI, and the weekly digest, all in one binary" src="docs/img/architecture.svg" width="860">
 </p>
 
 Events go to a write-ahead log, then to daily Parquet files. SQLite holds the metadata, and DataFusion runs the queries. The dashboard is HTML rendered on the server and works without JavaScript. The dashboard, the CLI and the MCP server run the same commands. More in [architecture](docs/architecture.md) and [decisions](docs/decisions/README.md).

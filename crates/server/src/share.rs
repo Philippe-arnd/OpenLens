@@ -255,6 +255,8 @@ pub(crate) async fn view(
                 let f = openlens_engine::Filters {
                     environment: link.environment.clone(),
                     release: link.release.clone(),
+                    // The same days as the Home page of the project.
+                    window: openlens_engine::Window::DEFAULT_PAGE,
                     ..openlens_engine::Filters::default()
                 };
                 let Ok(mut b) =
@@ -281,7 +283,7 @@ pub(crate) async fn view(
                     && !b.in_flight.unread()
                     && b.analysed.unavailable.is_none();
                 let page =
-                    openlens_ui::render_shared(|| openlens_ui::board(&info, &b, &f, "", None, &[]));
+                    openlens_ui::render_shared(|| openlens_ui::board(&info, &b, &f, "", None));
                 (page, whole)
             };
             let h = markup.into_string();

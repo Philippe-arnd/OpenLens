@@ -101,11 +101,11 @@ async fn the_release_window_board_page_is_computed_once() {
     assert!(boards.computed() > before + 1, "new data recomputes it");
 }
 
-/// A board page loaded twice with no new data is answered from the cache
-/// as a whole (#480): the revenue on it used to be queried again on every
-/// load, which made a cached page as slow as a cold one.
+/// The Revenue page loaded twice with no new data is answered from the cache
+/// of the boards (#480): the revenue used to be queried again on every load,
+/// which made a cached page as slow as a cold one.
 #[tokio::test]
-async fn a_cached_board_page_runs_no_query_again() {
+async fn a_cached_revenue_page_runs_no_query_again() {
     let h = harness();
     let owner = login_cookie(&h).await;
     h.state
@@ -125,7 +125,7 @@ async fn a_cached_board_page_runs_no_query_again() {
     let (status, _) = post(&h, "/capture", paid("u1"), false).await;
     assert_eq!(status, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
-    let first = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    let first = body_text(get(&h, "/p/default/revenue", Some(&owner), false).await).await;
     assert!(first.contains("10.00 EUR"), "one order of 10");
     let computed = h.state.boards.computed();
 
@@ -134,7 +134,7 @@ async fn a_cached_board_page_runs_no_query_again() {
     let (status, _) = post(&h, "/capture", paid("u2"), false).await;
     assert_eq!(status, StatusCode::OK);
     h.state.writer.lock().unwrap().flush().unwrap();
-    let second = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    let second = body_text(get(&h, "/p/default/revenue", Some(&owner), false).await).await;
     assert_eq!(h.state.boards.computed(), computed, "the board is cached");
     assert!(
         second.contains("10.00 EUR") && !second.contains("20.00 EUR"),
@@ -143,7 +143,7 @@ async fn a_cached_board_page_runs_no_query_again() {
 
     // New data: board and revenue follow it together.
     h.state.boards.bump("default");
-    let _stale = get(&h, "/p/default", Some(&owner), false).await;
+    let _stale = get(&h, "/p/default/revenue", Some(&owner), false).await;
     // Up to a minute: the recompute runs in the background, slow on a loaded runner.
     for _ in 0..1200 {
         if h.state.boards.computed() > computed {
@@ -151,7 +151,7 @@ async fn a_cached_board_page_runs_no_query_again() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    let after = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    let after = body_text(get(&h, "/p/default/revenue", Some(&owner), false).await).await;
     assert!(after.contains("20.00 EUR"), "the revenue follows new data");
 }
 

@@ -44,7 +44,6 @@ fn plain_tile(label: &str, value: Markup, sub: String) -> Markup {
         label,
         Kpi {
             value,
-            graded: None,
             more: None,
             sub,
             moved: None,

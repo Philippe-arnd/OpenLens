@@ -161,7 +161,6 @@ pub fn churn(
         (plain_tile("Net change", html! { (if net >= 0 { "+" } else { "" }) (compact(net)) }, format!("{} new + {} back − {} gone", compact(c.new_recent), compact(c.resurrected), compact(c.churned_recent))))
         (kpi_tile(Some("#quiet"), "Quiet users", Kpi {
             value: html! { (compact(c.quiet_matched)) },
-            graded: None,
             more: None,
             sub: quiet_words(c.quiet_filter),
             moved: None,
@@ -172,7 +171,6 @@ pub fn churn(
                 None if c.arrived == 0 => "not known".to_owned(),
                 None => "over 90 days".to_owned(),
             }) },
-            graded: None,
             more: None,
             sub: format!("half the users are gone by then, of the {} first seen in these 90 days; the curve is on Retention", compact(c.arrived)),
             moved: None,

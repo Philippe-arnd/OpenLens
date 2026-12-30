@@ -51,6 +51,7 @@ pub(super) async fn board(
         }
     }
     let host = crate::public_url(&headers);
+    let measure = q.measure().map(str::to_owned);
     let me = auth::viewer(&state, &headers);
     let admin = me.as_ref().is_some_and(|v| v.admin);
     // Who views it, for *Since your visit* (#1060, D-168).
@@ -65,7 +66,7 @@ pub(super) async fn board(
             .estimate
             .is_some_and(|d| d < std::time::Duration::from_secs(1))
     {
-        return board_page(state, p, f, map, host, (admin, everywhere), user).await;
+        return board_page(state, p, f, map, host, (admin, everywhere), (user, measure)).await;
     }
     // A cold cache means seconds of computing: send the page shell at once
     // (head, sidebar, a waiting panel with the last compute time), then the
@@ -83,7 +84,7 @@ pub(super) async fn board(
         .map(|d| d.as_millis().div_ceil(1000).try_into().unwrap_or(u64::MAX));
     let shell = openlens_ui::board_shell(&info, wait, &f).into_string();
     let Some(cut) = shell.rfind("</main>") else {
-        return board_page(state, p, f, map, host, (admin, everywhere), user).await;
+        return board_page(state, p, f, map, host, (admin, everywhere), (user, measure)).await;
     };
     let (open, close) = (shell[..cut].to_owned(), shell[cut..].to_owned());
     // What the shell's `<main>` has before the panel (breadcrumbs, tabs):
@@ -96,7 +97,7 @@ pub(super) async fn board(
         _ => String::new(),
     };
     let rest = async move {
-        let page = board_page(state, p, f, map, host, (admin, everywhere), user).await;
+        let page = board_page(state, p, f, map, host, (admin, everywhere), (user, measure)).await;
         let bytes = axum::body::to_bytes(page.into_body(), 64 * 1024 * 1024)
             .await
             .unwrap_or_default();
@@ -142,15 +143,9 @@ pub(super) async fn board_page(
     map: Option<(openlens_featuremap::FeatureMap, i64)>,
     host: String,
     (admin, everywhere): (bool, bool),
-    user: Option<String>,
+    (user, open): (Option<String>, Option<String>),
 ) -> Response {
-    let (board, revenue) =
-        match crate::boards::with_revenue(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
-            .await
-        {
-            Ok((b, r)) => (Ok(b), r.ok().flatten()),
-            Err(e) => (Err(e), None),
-        };
+    let board = crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))).await;
     render_board(
         &state,
         &p,
@@ -158,12 +153,12 @@ pub(super) async fn board_page(
         &host,
         (admin, everywhere, user.as_deref()),
         board,
-        revenue.as_ref(),
+        open.as_deref(),
     )
 }
 
 /// The board page of a board already computed: by [`board_page`], or by
-/// a background job (#515).
+/// a background job (#515). `open` is the measure whose chart shows first.
 pub(crate) fn render_board(
     state: &AppState,
     p: &openlens_meta::Project,
@@ -171,7 +166,7 @@ pub(crate) fn render_board(
     host: &str,
     (admin, everywhere, user): (bool, bool, Option<&str>),
     mut board: openlens_engine::Result<openlens_engine::Board>,
-    revenue: Option<&openlens_engine::Revenue>,
+    open: Option<&str>,
 ) -> Response {
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
@@ -223,40 +218,8 @@ pub(crate) fn render_board(
                     .flatten();
         }
     }
-    // The releases marked on the chart: those of the board's environment
-    // that went out in its window (D-161), else the newest ones.
-    let releases: Vec<(String, String)> = board
-        .as_ref()
-        .map(|b| match &b.window {
-            Some(w) => w
-                .releases_in_window
-                .iter()
-                .map(|r| (r.release.clone(), r.first_seen.clone()))
-                .collect(),
-            None => b
-                .newest_releases
-                .iter()
-                .map(|r| (r.release.clone(), r.first_seen.clone()))
-                .collect(),
-        })
-        .unwrap_or_default();
-    // The marks cover the active-users chart: from the window's start to
-    // now (D-161; a range may end in the past, D-060).
-    let days = board
-        .as_ref()
-        .ok()
-        .and_then(|b| b.window.as_ref())
-        .map_or(14, |w| {
-            chrono::NaiveDateTime::parse_from_str(&w.since, "%Y-%m-%d %H:%M").map_or(w.days, |t| {
-                (chrono::Utc::now() - t.and_utc()).num_days() + 1
-            })
-        });
-    let marks = crate::timeline::collect_or_none(state, &p.id, &releases, days, &f.tz);
     match board {
-        Ok(b) => html(
-            StatusCode::OK,
-            openlens_ui::board(&info, &b, f, host, revenue, &marks),
-        ),
+        Ok(b) => html(StatusCode::OK, openlens_ui::board(&info, &b, f, host, open)),
         Err(e) => html(
             StatusCode::BAD_REQUEST,
             openlens_ui::message("Can't show that", &e.to_string()),

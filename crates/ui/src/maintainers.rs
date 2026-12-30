@@ -70,7 +70,7 @@ pub struct SharedProject {
     pub done: usize,
     /// Required setup steps in all.
     pub total: usize,
-    /// It received its first event (its Focus board has data).
+    /// It received its first event (its Home page has data).
     pub events: bool,
 }
 
@@ -97,7 +97,7 @@ pub struct MemberStart<'a> {
 
 /// *Projects shared with you*: each project with the person's role on it
 /// and its setup state; maintainers follow its *Setup progress*, viewers
-/// open its Focus board once it has data.
+/// open its Home page once it has data.
 fn shared_card(v: &MemberStart<'_>) -> Markup {
     let role = if v.maintainer {
         "App maintainer"
@@ -129,7 +129,7 @@ fn shared_card(v: &MemberStart<'_>) -> Markup {
                             }
                             " "
                             @if p.events {
-                                a.btn.sm href={ "/p/" (id) } { "Focus board" }
+                                a.btn.sm href={ "/p/" (id) } { "Home" }
                             } @else {
                                 span.muted.small { "Waiting for its first events" }
                             }
@@ -217,7 +217,7 @@ pub fn member_start_page(v: &MemberStart<'_>) -> Markup {
             @if all_set {
                 div.actions {
                     @match v.projects {
-                        [one] => { a.btn.primary href={ "/p/" (url_enc(&one.id)) } { (icon("board")) "Go to the Focus board" } }
+                        [one] => { a.btn.primary href={ "/p/" (url_enc(&one.id)) } { (icon("board")) "Go to Home" } }
                         _ => { a.btn.primary href="/projects" { "Your projects" } }
                     }
                 }
@@ -244,7 +244,7 @@ mod tests {
     /// #860: a maintainer's *Get started* has their agent and an optional
     /// app, never *Create a team member*; a viewer's has neither, only
     /// the projects shared with them; once every project is set up it
-    /// ends on the Focus board.
+    /// ends on Home.
     #[test]
     fn a_member_starts_with_their_own_steps_and_their_projects() {
         let projects = [shop(2, true)];
@@ -270,7 +270,7 @@ mod tests {
         let html = member_start_page(&viewer).into_string();
         assert!(!html.contains("/setup/agent") && !html.contains("/setup/app"));
         assert!(html.contains("Shop") && !html.contains("href=\"/p/shop/setup\""));
-        assert!(!html.contains("Go to the Focus board"));
+        assert!(!html.contains("Go to Home"));
         let done = [shop(5, true)];
         let set_up = MemberStart {
             projects: &done,
@@ -279,7 +279,7 @@ mod tests {
         assert!(
             member_start_page(&set_up)
                 .into_string()
-                .contains("Go to the Focus board")
+                .contains("Go to Home")
         );
         let none = MemberStart {
             projects: &[],

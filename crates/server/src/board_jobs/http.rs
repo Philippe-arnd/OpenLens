@@ -151,7 +151,6 @@ pub(crate) async fn page(
     };
     if let Some(done) = &job.result {
         let host = crate::public_url(&headers);
-        let revenue = done.revenue.as_ref().ok().and_then(Option::as_ref);
         return crate::web::render_board(
             &state,
             &p,
@@ -159,7 +158,10 @@ pub(crate) async fn page(
             &host,
             (v.admin, crate::setup::shown_to(&v), None),
             Ok(done.board.clone()),
-            revenue,
+            job.params
+                .iter()
+                .find(|(k, _)| *k == "m")
+                .map(|(_, v)| v.as_str()),
         );
     }
     let info = openlens_ui::ProjectInfo {

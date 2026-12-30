@@ -69,10 +69,10 @@ In between, OpenLens alerts on facts (the app is down, a job failed, a goal's gu
 | Backfill | Agent | `openlens-cli import` loads users and past successes from the app's database or an export. |
 | Verify | Agent | `openlens-cli verify` checks the round trip, the roles and each feature's events. `openlens-cli features lint` checks the map against the code. |
 | Agree the alerts | Both | The agent proposes rules and sets those the person confirms. Optional. |
-| First login | Person | The Focus board already holds data. |
+| First login | Person | The Home page already holds data. |
 
 `openlens-cli rules` prints the block to add to the app's `AGENTS.md`: keep the map current, record each release, analyse, conclude.
 
-The person sees the Focus board, *Next actions*, and the people, sessions and events behind each number. The rest is for agents: MCP tools, read-only SQL and exports. You ask your agent, and it asks OpenLens.
+The person sees the Home page, *Next actions*, and the people, sessions and events behind each number. The rest is for agents: MCP tools, read-only SQL and exports. You ask your agent, and it asks OpenLens.
 
 The dashboard's footer calls the same five steps *map → measure → focus → act → compare*. The plan behind the method is in [vision.md](vision.md).

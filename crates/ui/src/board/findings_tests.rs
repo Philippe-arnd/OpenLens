@@ -1,10 +1,8 @@
-//! The Focus board's findings (#1148), frictions and *Active accounts* tile
-//! (#1060), split from `tests.rs` to keep each file under 1000 lines.
+//! Home's findings (#1148) and frictions (#1060), split from `tests.rs` to keep each file under 1000 lines.
 
 use super::tests::{between, compared, found, full, page, shared_page, three};
 use super::*;
 use openlens_engine::analysed::Analysed;
-use openlens_engine::board_focus::AccountsTile;
 use openlens_engine::commands::in_flight::{Measured, Stage};
 use openlens_engine::frictions::{Before, Example, Group};
 use openlens_engine::session_digest::Kind;
@@ -111,7 +109,7 @@ fn without_a_finding_the_board_keeps_its_measures_and_judges_nothing() {
         !s.contains("card lead") && !s.contains("class=\"row"),
         "{s}"
     );
-    for part in ["out-h", "use-h", "fric-h", "trend-h", "loop-h"] {
+    for part in ["m-people", "use-h", "fric-h", "loop-h"] {
         assert!(html.contains(&format!("id=\"{part}\"")), "{part}");
     }
     for word in ["regressed", "Regressed", "healthy", "painful", "Next step"] {
@@ -212,50 +210,10 @@ fn the_frictions_are_counts_with_an_example_to_watch() {
     assert!(!page(&full()).contains("fric-h"));
 }
 
-/// The tile of the outcomes whose definition is `label`.
-fn tile<'a>(html: &'a str, label: &str) -> Option<&'a str> {
-    between(html, r#"id="out-h""#, "</section>")
-        .split(r#"<div class="kpi-slot">"#)
-        .find(|t| t.contains(&format!("Definition: {label}\"")))
-}
-
-/// When the app sends accounts, *Active accounts* takes the churn rate's
-/// place: how many of the listed accounts, and the two largest falls;
-/// without accounts, the churn rate stays.
-#[test]
-fn active_accounts_take_the_churn_rates_place_and_name_the_falls() {
-    let mut b = full();
-    assert!(tile(&page(&b), "Churn rate").is_some());
-    b.accounts = Some(AccountsTile {
-        active: 25,
-        listed: 28,
-        falls: vec![("Acme".into(), -0.5), ("Globex".into(), -0.12)],
-        truncated: false,
-    });
-    let html = page(&b);
-    assert!(tile(&html, "Churn rate").is_none(), "{html}");
-    let t = tile(&html, "Active accounts").unwrap_or_else(|| panic!("{html}"));
-    assert!(t.contains("25") && t.contains("of 28"), "{t}");
-    assert!(t.contains("Acme ↓ 50 pts, Globex ↓ 12 pts"), "{t}");
-    assert!(t.contains("/audience"), "{t}");
-    // A number, never called a risk nor coloured (#1147).
-    assert!(!t.contains("at-risk") && !t.contains("at risk"), "{t}");
-    b.accounts = Some(AccountsTile {
-        active: 28,
-        listed: 28,
-        falls: Vec::new(),
-        truncated: false,
-    });
-    let none = page(&b);
-    let t = tile(&none, "Active accounts").unwrap_or_else(|| panic!("{none}"));
-    assert!(t.contains("none lost active users"), "{t}");
-}
-
 /// On a share link a ticket in flight keeps its number and what the finding
 /// on it concludes: not its title (D-333), nor why, nor who wrote it (D-212).
-/// An account is counted, never named, as in a shared digest.
 #[test]
-fn a_shared_board_names_no_ticket_and_no_account() {
+fn a_shared_board_names_no_ticket() {
     let mut b = full();
     b.in_flight.tickets = vec![Measured {
         title: "Checkout stalls".into(),
@@ -267,24 +225,11 @@ fn a_shared_board_names_no_ticket_and_no_account() {
             by: "by Ana Doe, 27 Dec 2026".into(),
         },
     }];
-    b.accounts = Some(AccountsTile {
-        active: 25,
-        listed: 28,
-        falls: vec![("Globex".into(), -0.5)],
-        truncated: false,
-    });
     let html = page(&b);
     let shared = shared_page(&b);
-    for private in [
-        "Checkout stalls",
-        "Fewer people give up",
-        "Ana Doe",
-        "Globex",
-    ] {
+    for private in ["Checkout stalls", "Fewer people give up", "Ana Doe"] {
         assert!(html.contains(private), "{private}: {html}");
         assert!(!shared.contains(private), "{private}: {shared}");
     }
     assert!(shared.contains("Ticket #7") && shared.contains(">improved<"));
-    let t = tile(&shared, "Active accounts").unwrap_or_else(|| panic!("{shared}"));
-    assert!(t.contains("of 28") && !t.contains("none lost"), "{t}");
 }

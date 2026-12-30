@@ -131,7 +131,7 @@ async fn a_finding_reads_the_same_everywhere_and_a_share_names_no_one() {
         assert!(!html.contains("Next step"), "{page}: {html}");
     }
     let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    for part in ["out-h", "use-h", "trend-h"] {
+    for part in ["m-people", "m-churn", "m-errors", "m-performance"] {
         assert!(board.contains(&format!("id=\"{part}\"")), "{part}");
     }
 

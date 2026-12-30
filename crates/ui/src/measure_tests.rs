@@ -128,6 +128,17 @@ fn a_gap_is_a_gap() {
     assert!(html.contains("Not measured") && html.contains("<td class=\"num\">—</td>"));
 }
 
+/// A period before that is not known has no line, no name and no column.
+#[test]
+fn a_young_app_has_no_period_before() {
+    let mut days = days(&[Some(5.0), Some(6.0)]);
+    let html = big_chart(&chart(&days, None)).into_string();
+    assert!(!html.contains("before"), "{html}");
+    days[0].before = Some(4.0);
+    let html = big_chart(&chart(&days, None)).into_string();
+    assert_eq!(html.matches("6 days before").count(), 2, "{html}");
+}
+
 /// The goal is drawn between the top and the foot, however far it is.
 #[test]
 fn a_far_goal_is_inside_the_drawing() {

@@ -4,7 +4,7 @@ OpenLens computes these metrics with no setup. The definitions here are the cont
 
 **Splits.** Every KPI splits by role, environment and release (D-012), account, plan, page and feature. Production is the default.
 
-**Periods.** The board reads the last 28 whole days, the last one yesterday, against the 28 days before (D-373), and marks the releases of the period on the daily curve. Today is counted apart. The period starts with the data when these are younger, and there is no comparison until the 28 days before are there too. `window=7d` reads 7 whole days, `window=rolling` the last 7 × 24 hours. The period picker reads one release (from its first event to the next release that took over) or a date range instead (D-060). DAU, WAU, MAU and known users keep their own windows. Alerts, goals, the digest, Ask and shared boards read fixed 7-, 14- and 30-day windows. On a large app, the numbers that take long to count (MAU, known users, visitors, revenue, active accounts, which releases went out) can be up to an hour older than the others, and the page then gives their time (D-266). A release never seen before shows with the next board.
+**Periods.** The board reads the last 28 whole days, the last one yesterday, against the 28 days before (D-373), and marks the releases of the period on the daily curve. Today is counted apart. The period starts with the data when these are younger, and there is no comparison until the 28 days before are there too. `window=7d` reads 7 whole days, `window=rolling` the last 7 × 24 hours. The period picker reads one release (from its first event to the next release that took over) or a date range instead (D-060). DAU, WAU, MAU and known users keep their own windows. Alerts, goals, the digest and Ask read fixed 7-, 14- and 30-day windows. On a large app, the numbers that take long to count (MAU, known users, visitors, revenue, active accounts, which releases went out) can be up to an hour older than the others, and the page then gives their time (D-266). A release never seen before shows with the next board.
 
 ## Roles: defined, matched, tracked
 
@@ -12,7 +12,7 @@ Roles are declared, not guessed.
 
 - **Declared:** the feature map (`openlens.features.yaml`) lists the app's canonical roles under `roles:` (for example `admin`, `manager`, `member`, `guest`).
 - **Matched:** each role lists the raw values the app sends in `identify(id, { role })`, exact or with a pattern: `["owner", "superadmin"] → admin`, `"team_*" → member`. The raw value is kept next to the resolved role.
-- **Unmatched values** show as `unmatched:<value>`. The Focus board says how many roles are unmapped (`role_gaps` in `insights` lists them) until someone maps them.
+- **Unmatched values** show as `unmatched:<value>`. The Feature map page lists the unmapped roles (`role_gaps` in `insights` too) until someone maps them.
 - **Tracked over time:** each event keeps the role the user had *at the time*, and role changes are stored with their date. Reports say which rule they use: "role at event time" (the default) or "current role".
 - **Several roles:** the primary role is the first match in the order of `roles:`. The others stay queryable.
 
