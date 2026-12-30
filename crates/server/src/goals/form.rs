@@ -417,7 +417,8 @@ mod tests {
                 offered: offered.into(),
                 ..Typed::default()
             };
-            f.new_goal(&ev).map(|g| g.target)
+            // To a hundredth of a point: 7.2 / 100 is not 0.072 to the last bit.
+            f.new_goal(&ev).map(|g| (g.target * 1e4).round() / 1e4)
         };
         assert_eq!(on("84", "success:reports 84"), Ok(0.072));
         assert_eq!(on("", "churn 7.2"), Ok(0.072));
