@@ -312,6 +312,7 @@ impl Digest {
         self.frictions.clear();
         self.mood = None;
         self.goals.retain(|(line, _)| !goals::of_people(line));
+        self.measures.retain(|m| !goals::of_people(&m.name));
     }
 }
 

@@ -239,7 +239,7 @@ pub(crate) async fn view(
                 key: "",
             };
             let (markup, whole) = if link.scope == "digest" {
-                match crate::digest::compute(&state, &p, &crate::public_url(&headers)).await {
+                match crate::digest::compute(&state, &p, &crate::public_url(&headers), None).await {
                     Ok((mut d, _)) => {
                         // No account names, clicked elements or feedback
                         // on a share link (#1064).

@@ -199,11 +199,10 @@ fn base(f: &Filters, days: i64) -> Result<String> {
 
 /// The feedbacks, the mood check's texts after *Not great* (both in
 /// `src`, an event source) and what agents recorded (in `raw_events`) of
-/// `f`'s environment over `days`, newest first, one more than
+/// the events that pass `w`, newest first, one more than
 /// [`MAX_ROWS`] at most: with the feature they name, their page's and
 /// their rating.
-fn rows_sql(src: &str, f: &Filters, days: i64) -> Result<String> {
-    let w = f.clause(days)?;
+fn rows_sql(src: &str, w: &str) -> String {
     let cols = |page: &str| {
         format!(
             "timestamp AS t, CAST(timestamp AS VARCHAR) AS ts, uuid, event, distinct_id, properties, {page} AS page, \
@@ -212,7 +211,7 @@ fn rows_sql(src: &str, f: &Filters, days: i64) -> Result<String> {
             rating_sql()
         )
     };
-    Ok(format!(
+    format!(
         "SELECT {said} FROM {src} WHERE {w} AND (event = '{FEEDBACK}' \
            OR (event = '{MOOD}' AND {level} = 1 AND strpos(properties, '\"{TEXT}\":') > 0)) \
          UNION ALL SELECT {heard} FROM raw_events WHERE {w} AND event = '{FEEDBACK_RECORDED}' \
@@ -221,7 +220,7 @@ fn rows_sql(src: &str, f: &Filters, days: i64) -> Result<String> {
         heard = cols("CAST(NULL AS VARCHAR)"),
         level = crate::mood_score::level(),
         limit = MAX_ROWS + 1,
-    ))
+    )
 }
 
 /// The feature of a text and how it was found (#1126): the one it names
@@ -327,9 +326,20 @@ pub async fn read_items(
     f: &Filters,
     days: i64,
 ) -> Result<(Vec<FeedbackItem>, bool)> {
+    items_where(q, project, map, f, &f.clause(days)?).await
+}
+
+/// [`read_items`], of the events that pass `w`, a clause of `f`.
+pub(crate) async fn items_where(
+    q: &QueryEngine,
+    project: &str,
+    map: Option<&FeatureMap>,
+    f: &Filters,
+    w: &str,
+) -> Result<(Vec<FeedbackItem>, bool)> {
     let q = &q.with_params(&f.params()?);
     let src = crate::source(map);
-    let r = q.sql(project, &rows_sql(&src, f, days)?).await?;
+    let r = q.sql(project, &rows_sql(&src, w)).await?;
     // The engine itself returns MAX_ROWS rows at most, and says so.
     let capped = crate::whole::cut(&r);
     let items = r

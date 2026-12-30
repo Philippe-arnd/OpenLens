@@ -16,7 +16,7 @@ pub(super) async fn digest_page(
     };
     let mailed = std::env::var("OPENLENS_SMTP_URL").is_ok_and(|s| !s.is_empty())
         && std::env::var("OPENLENS_DIGEST_TO").is_ok_and(|s| s.contains('@'));
-    match crate::digest::compute(&state, &p, &crate::public_url(&headers)).await {
+    match crate::digest::compute(&state, &p, &crate::public_url(&headers), None).await {
         Ok((d, _)) => {
             let info = openlens_ui::ProjectInfo {
                 id: &p.id,

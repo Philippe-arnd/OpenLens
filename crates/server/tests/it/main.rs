@@ -40,6 +40,7 @@ mod check_ins;
 mod churn_window;
 mod decisions_inbox;
 mod digest_mail;
+mod digest_week;
 mod environments;
 mod erase_data;
 mod erasure;

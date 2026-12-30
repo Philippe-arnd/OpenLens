@@ -690,7 +690,9 @@ pub(super) async fn surfaces(host: &Mixed) -> Surfaces {
     let matrix = openlens_engine::role_matrix(q, "p", m, Some(1), &f)
         .await
         .unwrap();
-    let digest = openlens_engine::digest(q, "p", Some((m, 1))).await.unwrap();
+    let digest = openlens_engine::digest(q, "p", Some((m, 1)), &openlens_engine::Week::default())
+        .await
+        .unwrap();
     let audience = openlens_engine::audience(q, "p", Some(m), &f)
         .await
         .unwrap();

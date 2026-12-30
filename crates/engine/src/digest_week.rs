@@ -15,9 +15,8 @@ use serde::Serialize;
 use crate::accounts::{Accounts, MIN_USERS};
 use crate::analysed::Analysed;
 use crate::app_text::inert;
-use crate::commands::{Caller, Command, Host};
-use crate::digest::Digest;
-use crate::feedback::FeedbackReport;
+use crate::commands::{Caller, Command, Error, Host};
+use crate::digest::{self, Digest};
 use crate::frictions::Group;
 use crate::mood_score::{MoodScore, show};
 use crate::session_digest::Kind;
@@ -125,7 +124,7 @@ pub struct AccountsWeek {
 /// The week's feedback, in numbers (never the texts).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct FeedbackWeek {
-    /// Feedback sent in the last 7 days.
+    /// Feedback sent in the week.
     pub total: i64,
     /// Mean rating, 1 to 5, when some were rated.
     pub mean: Option<f64>,
@@ -251,36 +250,72 @@ pub fn accounts_week(a: &Accounts) -> Option<AccountsWeek> {
     })
 }
 
-/// The week's feedback from `feedback.list`; none when there was none.
-#[must_use]
-pub fn feedback_week(r: &FeedbackReport) -> Option<FeedbackWeek> {
-    (r.total > 0).then(|| FeedbackWeek {
-        total: r.total,
-        mean: r.mean_rating,
-        low: r
-            .by_rating
-            .iter()
-            .filter(|(rating, _)| *rating <= 2)
-            .map(|(_, n)| n)
-            .sum(),
-        top: r.by_feature.first().map(|(k, n)| (clean(k), *n)),
+/// The parts of a digest that exist for now only: a past week has none.
+const NOW_ONLY: [&str; 6] = [
+    "the decisions waiting",
+    "the state of the flags",
+    "the open alerts",
+    "the goals",
+    "the accounts",
+    "who came and who left",
+];
+
+/// `r`, whose failure is named in `unread`: a part that could not be read is
+/// not an empty one.
+fn read_or<T: Default, E>(r: Result<T, E>, what: &str, unread: &mut Vec<String>) -> T {
+    r.unwrap_or_else(|_| {
+        unread.push(what.to_owned());
+        T::default()
     })
 }
 
-/// Fill the story's parts of `d` from the commands that compute them:
-/// `frictions.list`, `accounts.list`, `feedback.list` and `use.shape` over
-/// the production environment, the decisions waiting, and the targets of
-/// the map missed (#1112). A part that cannot be read is left out; the
-/// digest still goes out.
+/// Fill the parts of `d` that the commands compute, over its week and the
+/// production environment: the measures (#1444), the frictions, the feedback,
+/// the targets of the map missed (#1112) and the flags changed; then, unless
+/// the week is past, what is known for now only: the decisions waiting, the
+/// alerts open, the accounts and the shape of use. A part that cannot be read
+/// is left out and named; the digest still goes out.
 pub async fn add_week<H: Host>(host: &H, project: &str, d: &mut Digest) {
-    use crate::commands::{accounts, feedback, frictions};
-    // The digest reaches people who may not read feedback texts: counts only.
-    let caller = Caller::default();
-    let f = frictions::ListInput {
-        project: project.to_owned(),
-        days: Some(7),
-        ..frictions::ListInput::default()
+    let week = d.week;
+    let below = async {
+        match host.feature_map(project).await {
+            Some((map, _)) => {
+                crate::rules::features::below(host.query(), project, &map, week.end()).await
+            }
+            None => Vec::new(),
+        }
     };
+    let ((measures, failed), frictions, feedback, below) = futures::join!(
+        Box::pin(digest::read_measures(host, project, d)),
+        Box::pin(digest::frictions(host, project, &week)),
+        digest::feedback(host, project, &week),
+        below,
+    );
+    let mut unread: Vec<String> = failed.into_iter().map(str::to_owned).collect();
+    d.measures = measures;
+    match frictions {
+        Ok(Some(groups)) => d.frictions = friction_lines(&groups),
+        Ok(None) => d.not_kept.push("the frictions".to_owned()),
+        Err(_) => unread.push("the frictions".to_owned()),
+    }
+    d.feedback = read_or(feedback, "the feedback", &mut unread);
+    d.below_target = below;
+    match digest::rollouts(host.meta(), project, &week) {
+        Ok(flags) => d.rollouts = Some(flags),
+        Err(_) => unread.push("the flags changed".to_owned()),
+    }
+    if week.past() {
+        d.not_kept.extend(NOW_ONLY.map(str::to_owned));
+    } else {
+        add_now(host, project, d, &mut unread).await;
+    }
+    d.unread.append(&mut unread);
+    d.story = digest::short(d);
+}
+
+/// The parts of [`NOW_ONLY`] that this crate reads.
+async fn add_now<H: Host>(host: &H, project: &str, d: &mut Digest, unread: &mut Vec<String>) {
+    use crate::commands::accounts;
     let a = accounts::ListInput {
         project: project.to_owned(),
         sort: Some("change".into()),
@@ -293,47 +328,29 @@ pub async fn add_week<H: Host>(host: &H, project: &str, d: &mut Digest) {
         limit: Some(ACCOUNTS),
         ..accounts::ListInput::default()
     };
-    let fb = feedback::ListInput {
-        project: project.to_owned(),
-        days: Some(7),
-        limit: Some(1),
-        ..feedback::ListInput::default()
-    };
     let shape = async {
-        let p = host.project(project).await?;
-        crate::commands::usage::short(host, &p, &crate::Filters::default())
-            .await
-            .ok()
-            .flatten()
+        let p = host.project(project).await.ok_or(Error::NotFound)?;
+        crate::commands::usage::short(host, &p, &crate::Filters::default()).await
     };
-    let below = async {
-        match host.feature_map(project).await {
-            Some((map, _)) => {
-                crate::rules::features::below(host.query(), project, &map, chrono::Utc::now()).await
-            }
-            None => Vec::new(),
-        }
-    };
-    let (f, a, fb, shape, below, inbox) = futures::join!(
-        frictions::List::run(host, &caller, f),
+    // The digest reaches people who may not read feedback texts.
+    let caller = Caller::default();
+    let (a, shape, inbox) = futures::join!(
         accounts::List::run(host, &caller, a),
-        feedback::List::run(host, &caller, fb),
         shape,
-        below,
         Box::pin(crate::commands::actions::inbox(host, project))
     );
-    d.decisions = inbox.ok().as_ref().and_then(decisions_week);
-    d.use_shape = shape;
-    d.below_target = below;
-    if let Ok(f) = f {
-        d.frictions = friction_lines(&f.groups);
+    let inbox = inbox.map(|i| decisions_week(&i));
+    d.decisions = read_or(inbox, "the decisions waiting", unread);
+    d.use_shape = read_or(shape, "who came and who left", unread);
+    d.accounts = read_or(a.map(|a| accounts_week(&a)), "the accounts", unread);
+    match digest::alerts_open(host.meta(), project) {
+        Ok(open) => d.alerts_open = Some(open),
+        Err(_) => unread.push("the open alerts".to_owned()),
     }
-    d.accounts = a.ok().as_ref().and_then(accounts_week);
-    d.feedback = fb.ok().as_ref().and_then(feedback_week);
 }
 
 /// "1 thing" or "3 things".
-fn count(n: i64, one: &str, many: &str) -> String {
+pub(crate) fn count(n: i64, one: &str, many: &str) -> String {
     if n == 1 {
         format!("1 {one}")
     } else {
@@ -341,16 +358,16 @@ fn count(n: i64, one: &str, many: &str) -> String {
     }
 }
 
-/// The first sentence: the active users against last week.
-fn users_sentence(d: &Digest) -> String {
+/// The first sentence: the active users against the week before.
+pub(crate) fn users_sentence(d: &Digest) -> String {
     let mut who = count(d.users.now, "active person", "active people");
     if d.population.is_some() {
         who.push_str(" a day");
     }
     match d.users.change() {
-        Some(c) if c.abs() < 0.005 => format!("{who}, as many as last week."),
-        Some(c) if c > 0.0 => format!("{who}, {:.0}% more than last week.", c * 100.0),
-        Some(c) => format!("{who}, {:.0}% fewer than last week.", -c * 100.0),
+        Some(c) if c.abs() < 0.005 => format!("{who}, as many as the week before."),
+        Some(c) if c > 0.0 => format!("{who}, {:.0}% more than the week before.", c * 100.0),
+        Some(c) => format!("{who}, {:.0}% fewer than the week before.", -c * 100.0),
         None if d.users.now > 0 => format!("{who}, none the week before."),
         None => "Nobody was active this week or the week before.".to_owned(),
     }
@@ -499,6 +516,12 @@ impl Digest {
             b.name = inert(&clean(&b.name));
             b.page.iter_mut().for_each(plain);
         }
+        for f in d.rollouts.iter_mut().flatten() {
+            plain(&mut f.flag);
+        }
+        for a in d.alerts_open.iter_mut().flatten() {
+            plain(&mut a.cause);
+        }
         for f in &mut d.frictions {
             f.page.iter_mut().for_each(plain);
             f.element.iter_mut().for_each(plain);
@@ -512,7 +535,7 @@ impl Digest {
         d
     }
 
-    /// What a share link shows (#229): no decision, no account names, no clicked
+    /// What a share link shows (#229): no decision, no flag, no alert, no account names, no clicked
     /// element, no page of the app (D-281), no feedback (as the shared
     /// board), and of a finding only what it concludes and when. How people
     /// feel stays: counts only, no answer's text (#1118). When fewer than 3
@@ -521,6 +544,8 @@ impl Digest {
     pub fn for_share(&mut self) {
         self.share_people();
         self.decisions = None;
+        self.rollouts = None;
+        self.alerts_open = None;
         let mut said = Analysed {
             last_analysis: self.last_analysis.take(),
             findings: std::mem::take(&mut self.findings),
@@ -547,6 +572,7 @@ impl Digest {
                 *line = conclusion.to_owned();
             }
         }
+        self.story = digest::short(self);
     }
 }
 

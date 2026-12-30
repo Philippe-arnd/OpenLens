@@ -11,15 +11,20 @@
 //! gets their own copy, which opens with them (#1113, D-206). An email
 //! that fails is tried again over the next hours, a few times at most.
 //!
+//! A digest covers a calendar week, Monday to Sunday in UTC (D-435): the
+//! last full one, or the one `?week=` names by its Monday. The email of a
+//! Monday covers the week that ended the day before.
+//!
 //! `GET /api/digest` is the digest of every project the caller may see:
 //! one project's digest when they see one, a section per project when
 //! they see several.
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Datelike, Timelike, Utc};
+use openlens_engine::Week;
 use openlens_engine::commands::releases::{List, ListInput};
 use openlens_engine::commands::{Caller, Command};
 use openlens_meta::{Meta, MetaError};
@@ -28,17 +33,24 @@ use serde_json::json;
 
 use crate::{AppState, auth};
 
-/// The digest of a project, computed now.
+/// The digest of a project over `week`, else over its latest one, computed
+/// now.
 pub(crate) async fn compute(
     state: &AppState,
     project: &openlens_meta::Project,
     base: &str,
+    week: Option<Week>,
 ) -> Result<(openlens_engine::Digest, String), openlens_engine::EngineError> {
+    let week = match week {
+        Some(week) => week,
+        None => Week::latest(&state.query, &project.id).await?,
+    };
     let map = crate::load_map(state, &project.id).await;
     let mut d = openlens_engine::digest(
         &state.query,
         &project.id,
         map.as_ref().map(|(m, v)| (m, *v)),
+        &week,
     )
     .await?;
     // A map push inside the two weeks compared is not a change in use
@@ -53,14 +65,17 @@ pub(crate) async fn compute(
         &mut d,
         map.as_ref().map(|(m, v)| (m, *v)),
         &history,
-        Utc::now(),
+        week.whole_end(),
     );
-    match openlens_engine::commands::goals::snapshot(&state.meta, &project.id) {
-        Ok((missed, goals)) => {
-            d.goals = goals;
-            d.objectives_missed = missed;
+    // Where the goals stand is known for now only.
+    if !week.past() {
+        match openlens_engine::commands::goals::snapshot(&state.meta, &project.id) {
+            Ok((missed, goals)) => {
+                d.goals = goals;
+                d.objectives_missed = missed;
+            }
+            Err(_) => d.goals_unread = true,
         }
-        Err(_) => d.goals_unread = true,
     }
     // The week's production releases with the findings on them (#522, #1145);
     // the digest still goes out when they cannot be read.
@@ -70,9 +85,10 @@ pub(crate) async fn compute(
     };
     let releases = List::run(state, &Caller::default(), input).await.ok();
     if let Some(r) = &releases {
-        let now = Utc::now();
-        d.releases = openlens_engine::release_lines(r, now);
-        d.release_week = openlens_engine::release_week(r, now);
+        d.releases = openlens_engine::release_lines(r, week.whole_end());
+        d.release_week = openlens_engine::release_week(r, week.whole_end());
+    } else {
+        d.unread.push("the releases".to_owned());
     }
     // What the owner and their agent concluded (#1148, D-212), with what
     // changed since when the releases could be read.
@@ -95,8 +111,8 @@ pub(crate) async fn compute(
             .collect();
         openlens_engine::findings::set_changed(&mut said.findings, production, &seen, &r.timezone);
     }
-    d.set_findings(said, Utc::now());
-    // The frictions, accounts and feedback (#1064).
+    d.set_findings(said, week.whole_end());
+    // The measures (#1444), the frictions, accounts and feedback (#1064).
     openlens_engine::digest_week::add_week(state, &project.id, &mut d).await;
     let md =
         openlens_engine::digest_markdown(&project.name, &format!("{base}/p/{}", project.id), &d);
@@ -130,10 +146,11 @@ pub(crate) async fn compute_many(
     state: &AppState,
     projects: &[openlens_meta::Project],
     base: &str,
+    week: Option<Week>,
 ) -> (Vec<(String, openlens_engine::Digest)>, String) {
     let mut done = Vec::new();
     for p in projects {
-        let d = compute(state, p, base).await.map(|(d, _)| d);
+        let d = compute(state, p, base, week).await.map(|(d, _)| d);
         done.push((p, d));
     }
     let urls: Vec<String> = done
@@ -157,13 +174,36 @@ pub(crate) async fn compute_many(
     (digests, md)
 }
 
+/// The query of a digest.
+#[derive(Deserialize)]
+pub(crate) struct DigestQuery {
+    /// The week, by its Monday.
+    pub(crate) week: Option<String>,
+}
+
+impl DigestQuery {
+    /// The week asked for, if any; else why it is refused.
+    pub(crate) fn week(&self) -> Result<Option<Week>, String> {
+        let asked = self.week.as_deref().filter(|w| !w.trim().is_empty());
+        asked.map(Week::asked).transpose()
+    }
+}
+
 /// `GET /api/digest` (#717): the digest of every project the caller may
 /// see, one section per project in the portfolio's order; the project's
 /// own digest when they see only one.
-pub(crate) async fn api_all(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(crate) async fn api_all(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<DigestQuery>,
+) -> Response {
     if !auth::has_bearer(&state, &headers) {
         return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
+    let week = match q.week() {
+        Ok(week) => week,
+        Err(why) => return crate::apierr::json(StatusCode::BAD_REQUEST, why),
+    };
     let caller = crate::commands::caller(&state, &headers);
     let projects = match ordered(&state, &caller).await {
         Ok(p) => p,
@@ -172,14 +212,14 @@ pub(crate) async fn api_all(State(state): State<AppState>, headers: HeaderMap) -
     let base = crate::public_url(&headers);
     match projects.as_slice() {
         [] => crate::apierr::json(StatusCode::NOT_FOUND, "no project"),
-        [p] => match compute(&state, p, &base).await {
+        [p] => match compute(&state, p, &base, week).await {
             Ok((d, md)) => {
                 Json(json!({ "project": p.id, "digest": d, "markdown": md })).into_response()
             }
             Err(e) => crate::apierr::json(StatusCode::BAD_REQUEST, e.to_string()),
         },
         many => {
-            let (digests, md) = compute_many(&state, many, &base).await;
+            let (digests, md) = compute_many(&state, many, &base, week).await;
             let sections: Vec<serde_json::Value> = many
                 .iter()
                 .map(|p| {
@@ -197,20 +237,25 @@ pub(crate) async fn api_all(State(state): State<AppState>, headers: HeaderMap) -
     }
 }
 
-/// `GET /api/projects/{id}/digest`.
+/// `GET /api/projects/{id}/digest[?week=]`.
 pub(crate) async fn api(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(q): Query<DigestQuery>,
 ) -> Response {
     if !auth::has_bearer(&state, &headers) {
         return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
+    let week = match q.week() {
+        Ok(week) => week,
+        Err(why) => return crate::apierr::json(StatusCode::BAD_REQUEST, why),
+    };
     let meta = state.meta.clone();
     let Ok(Ok(Some(p))) = tokio::task::spawn_blocking(move || meta.project(&id)).await else {
         return crate::apierr::json(StatusCode::NOT_FOUND, "unknown project");
     };
-    match compute(&state, &p, &crate::public_url(&headers)).await {
+    match compute(&state, &p, &crate::public_url(&headers), week).await {
         Ok((d, md)) => Json(json!({ "digest": d, "markdown": md })).into_response(),
         Err(e) => crate::apierr::json(StatusCode::BAD_REQUEST, e.to_string()),
     }
@@ -425,7 +470,7 @@ pub(crate) async fn send_week(state: &AppState, mail: &Mail, now: DateTime<Utc>)
     let projects = ordered(state, &Caller::default()).await.unwrap_or(projects);
     let mut rows: Vec<Row> = Vec::new();
     for p in projects {
-        match compute(state, &p, &base).await {
+        match compute(state, &p, &base, Some(Week::last_full(now))).await {
             Ok((d, _)) if d.users.now == 0 && d.users.before == 0 => {}
             Ok(got) => rows.push((p, Some(got))),
             Err(err) => {

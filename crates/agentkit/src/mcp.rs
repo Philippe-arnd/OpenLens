@@ -280,8 +280,8 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "digest",
                 effect: Effect::ReadOnly,
-                description: "This week vs last week (active users: the people signed in; visitors: everyone who came, logged in or not; sessions, errors, completed tasks per feature) plus `findings` (the open findings on production written or revised in the week, in their authors' words), `older_findings` (how many older ones are open) and `last_analysis` (when the app was last analysed and by whom, null when it never was), `vitals` (each Web Vital this week and the week before, with its samples) and, when the mood check asked someone, `mood` (how people feel: the net score with its range, as in `kpi_report`) and, when a feature missed one of its targets, `below_target` (value, target and sample), and `use_shape` (who came and who left); `goals_unread` is there when the goals could not be read, and no goal listed then says nothing; as JSON and ready-to-send Markdown. With `project`, that project's digest. Without it, every project the token may see (#717): one project's digest when it sees one; with two or more, `projects` (one entry each, in the `portfolio` order) and one Markdown with a section per project.",
-                input_schema: json!({"type":"object","properties":proj}),
+                description: "One calendar week, Monday to Sunday in UTC, against the 7 days before: the last full one, or the one `week` names (`digest.week`: `from`, `to`, `so_far` for an app of this week, `past`). `story`: the week in three sentences at most. `measures`: the active people, the sessions with errors, the performance and what has a goal, each with its value `now` and `before` and, for a share, the 95% `range` of its change and `clear` (false when the range holds zero: no clear change). `rollouts`: the flags changed that week and what they are now (what they were before is not stored); `alerts_open`: the alerts open now. `unread` names the parts that could not be read, `not_kept` what exists for now only and a past week leaves out. Also the week's numbers (active users: the people signed in; visitors: everyone who came, logged in or not; sessions, errors, completed tasks per feature) plus `findings` (the open findings on production written or revised in the week, in their authors' words), `older_findings` (how many older ones are open) and `last_analysis` (when the app was last analysed and by whom, null when it never was), `vitals` (each Web Vital this week and the week before, with its samples) and, when the mood check asked someone, `mood` (how people feel: the net score with its range, as in `kpi_report`) and, when a feature missed one of its targets, `below_target` (value, target and sample), and `use_shape` (who came and who left); `goals_unread` is there when the goals could not be read, and no goal listed then says nothing; as JSON and ready-to-send Markdown. With `project`, that project's digest. Without it, every project the token may see (#717): one project's digest when it sees one; with two or more, `projects` (one entry each, in the `portfolio` order) and one Markdown with a section per project.",
+                input_schema: json!({"type":"object","properties":with(json!({"week":{"description":"The Monday the week starts on, YYYY-MM-DD, at most 12 weeks back (default: the last full week)","type":"string"}}))}),
             },
             ToolSpec {
                 name: "kpi_report",
@@ -800,10 +800,13 @@ impl<A: Api> Tools for OpenLensTools<A> {
             }
             "digest" => {
                 // No project: the digest across the token's projects (#717).
-                let path = match s(args, "project") {
+                let mut path = match s(args, "project") {
                     Some(p) => format!("/api/projects/{}/digest", enc(&p)),
                     None => "/api/digest".to_owned(),
                 };
+                if let Some(week) = s(args, "week") {
+                    path.push_str(&format!("?week={}", enc(&week)));
+                }
                 let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }

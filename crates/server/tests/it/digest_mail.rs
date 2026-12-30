@@ -83,11 +83,50 @@ fn monday() -> DateTime<Utc> {
         + Duration::hours(7)
 }
 
-async fn with_a_user() -> Harness {
+/// A server with one user, who came at `at`.
+async fn with_a_user_at(at: DateTime<Utc>) -> Harness {
     let h = harness();
-    post(&h, "/capture", batch(&h.key), false).await;
+    let seen = openlens_event::Event {
+        uuid: "seen".into(),
+        project: "default".into(),
+        event: "$pageview".into(),
+        distinct_id: "u1".into(),
+        session_id: Some("s1".into()),
+        timestamp: at,
+        received_at: at,
+        url: None,
+        path: Some("/".into()),
+        feature: None,
+        role: None,
+        account: None,
+        plan: None,
+        environment: "production".into(),
+        release: None,
+        flags: None,
+        properties: "{}".into(),
+    };
+    h.state.writer.lock().unwrap().append(&[seen]).unwrap();
     openlens_server::flush_now(&h.state).unwrap();
     h
+}
+
+/// The email of a Monday covers the week that ended the day before: the
+/// user came on its last evening.
+async fn with_a_user() -> Harness {
+    with_a_user_at(monday() - Duration::hours(8)).await
+}
+
+/// Nothing goes out for the week that has just started, nor for one before
+/// the two that the email compares.
+#[tokio::test]
+async fn the_email_covers_the_week_that_ended_the_day_before() {
+    for (hours, sent) in [(-8, 1), (1, 0), (-15 * 24, 0)] {
+        let h = with_a_user_at(monday() + Duration::hours(hours)).await;
+        let (mailbox, url) = mail_server();
+        mailbox.up.store(true, Ordering::SeqCst);
+        openlens_server::digest_for_tests(&h.state, &url, &owner(), monday()).await;
+        assert_eq!(mailbox.counts(), (0, sent), "{hours} hours from Monday");
+    }
 }
 
 fn owner() -> Vec<String> {

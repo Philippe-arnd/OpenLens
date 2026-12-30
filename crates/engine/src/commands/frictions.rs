@@ -323,7 +323,23 @@ pub(crate) async fn compute<H: Host>(
     f: &Filter,
     count_all: bool,
 ) -> Result<Frictions, Error> {
-    compute_with(host, p, days, f, count_all, true).await
+    compute_with(host, p, days, f, count_all, true, Utc::now()).await
+}
+
+/// The friction groups of the 7 days that ended at `until`, against the 7
+/// before, as `frictions.list` gives them without a filter (the digest of a
+/// calendar week, #1444).
+pub(crate) async fn of_week<H: Host>(
+    host: &H,
+    p: &Project,
+    until: DateTime<Utc>,
+) -> Result<Vec<Group>, Error> {
+    let f = Filter {
+        pick: pick_of(&ListInput::default())?,
+        ..Filter::default()
+    };
+    let r = compute_with(host, p, 7, &f, false, true, until).await?;
+    Ok(r.groups)
 }
 
 /// The sessions of `missing` derived again from their recordings and their
@@ -369,7 +385,7 @@ pub(crate) async fn derive_missing<H: Host>(
 /// [`compute`]; without `derive`, from the cached frictions alone: the
 /// recordings not derived yet are left out and counted in
 /// [`Frictions::underived`] (the board's path, #1060, never held back
-/// by reading recordings).
+/// by reading recordings). The window ends at `now`.
 async fn compute_with<H: Host>(
     host: &H,
     p: &Project,
@@ -377,12 +393,12 @@ async fn compute_with<H: Host>(
     f: &Filter,
     count_all: bool,
     derive: bool,
+    now: DateTime<Utc>,
 ) -> Result<Frictions, Error> {
     let map = host.feature_map(&p.id).await;
     let version = map.as_ref().map_or(0, |(_, v)| *v);
     let src = crate::source(map.as_ref().map(|(m, _)| m));
     let help = crate::searches::help_sql(map.as_ref().map(|(m, _)| m));
-    let now = Utc::now();
     let (start, middle) = (now - Duration::days(days), now - Duration::days(2 * days));
     let root = host.data_dir().to_path_buf();
 
@@ -553,7 +569,7 @@ pub async fn board_groups<H: Host>(
 ) -> Option<BoardFrictions> {
     let p = host.project(project).await?;
     let f = board_filter(environment, release);
-    let r = compute_with(host, &p, frictions::MAX_DAYS, &f, false, false)
+    let r = compute_with(host, &p, frictions::MAX_DAYS, &f, false, false, Utc::now())
         .await
         .ok()?;
     Some(BoardFrictions {
