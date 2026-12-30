@@ -67,6 +67,7 @@ pub(super) fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> 
             (snippets)
             (check)
         }
+        (deploy_hook(p, v, base))
         @if v.admin {
             // Rotating is confirmed in the same dialog as every destructive
             // action (#681): `?confirm=rotate`, then `rotate` typed.
@@ -75,7 +76,7 @@ pub(super) fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> 
             (crate::detail::danger_zone("key-h", "Danger zone", crate::detail::danger_item("Rotate the capture key",
                 html! { "Now " code.mono { (p.key) } ". A new key replaces it everywhere at once; events sent with the old one are refused from then on." },
                 html! { a.btn.danger-btn href=(crate::detail::confirm_href(&page, Confirm::Rotate)) { "Rotate the key…" } })))
-            @if v.confirm == Some(Confirm::Rotate) {
+            @if v.confirm == Some(Confirm::Rotate) && v.pending.is_none() {
                 (crate::detail::word_dialog("Rotate the capture key?", html! { (what) },
                     &format!("{base}/rotate-key"), Confirm::Rotate, "Rotate the key", &page))
             }

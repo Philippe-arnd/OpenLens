@@ -104,3 +104,17 @@ async fn a_comparison_that_cannot_be_read_leaves_the_list() {
     assert!(top(&html).contains("could not be read right now"), "{html}");
     assert!(html.contains(r#"id="release-v1""#), "{html}");
 }
+
+/// With no release seen, the page leads to the deploy hook (#1369).
+#[tokio::test]
+async fn without_a_release_the_page_leads_to_the_deploy_hook() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let (status, html) = page(&h, &owner, "").await;
+    assert_eq!(status, StatusCode::OK);
+    let link = r#"href="/p/default/settings/install#deploy-hook""#;
+    assert!(
+        html.contains("No release seen yet") && html.contains(link),
+        "{html}"
+    );
+}

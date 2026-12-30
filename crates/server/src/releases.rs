@@ -2,8 +2,9 @@
 //! engine's `releases.list` command. The page (#1368, [`page`]) reads the
 //! same list, and the report of two releases.
 //!
-//! The deploy hook's URL (#504, D-053) is made and rotated here too, on
-//! the page (`POST /p/{id}/releases/hook`) and the API (`POST
+//! The deploy hook's URL (#504, D-053) is made and rotated here too, from
+//! the Install page of the settings (`POST /p/{id}/releases/hook`, which
+//! answers with that page, #1369) and the API (`POST
 //! /api/projects/{id}/deploy-hook`): the engine's `deploys.rotate_hook`.
 //! The URL is shown once, in the response, never in a redirect.
 //!
@@ -121,9 +122,10 @@ pub(crate) struct RotateForm {
 
 /// `POST /p/{id}/releases/hook`: make the deploy hook URL, or rotate it
 /// (`rotate` must be typed in its dialog, #681: the old URL stops working
-/// at once). The page comes back with the new URL, shown once.
+/// at once). The Install page comes back with the new URL, shown once.
 pub(crate) async fn rotate_page(
     _: crate::access::ProjectWire,
+    viewer: crate::access::Signed,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -163,12 +165,7 @@ pub(crate) async fn rotate_page(
         Ok(s) => {
             crate::privacy::audit(&state, &headers, Some(&id), "deploys.rotate_hook", "");
             let url = crate::hooks::url(&headers, &s.secret);
-            let hook = openlens_ui::HookView {
-                admin: true,
-                new_url: Some(&url),
-                confirm: None,
-            };
-            page::render(&state, &headers, &id, &page::Asked::default(), hook).await
+            crate::settings::hook_made(viewer, state, headers, id, url).await
         }
         Err(Error::NotFound) => html_page(
             StatusCode::NOT_FOUND,

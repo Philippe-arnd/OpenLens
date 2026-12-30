@@ -13,14 +13,14 @@ use openlens_engine::commands::releases::{ListInput, list_for_page, report_for_p
 use openlens_engine::commands::{Error, Host, actions};
 use openlens_engine::releases::{PRODUCTION, Release, Releases, State as Stands};
 use openlens_engine::verdict::Report;
-use openlens_ui::{HookView, ReleasesView, TopRelease};
+use openlens_ui::{ReleasesView, TopRelease};
 use serde::Deserialize;
 
 use crate::AppState;
 use crate::web::html_page;
 
 /// What the page is asked: an environment, and the two releases to compare.
-#[derive(Deserialize, Default)]
+#[derive(Deserialize)]
 pub(crate) struct Asked {
     #[serde(default)]
     env: Option<String>,
@@ -33,24 +33,6 @@ pub(crate) struct Asked {
 /// `asked`, trimmed; none when empty.
 fn named(asked: Option<&String>) -> Option<&str> {
     asked.map(|a| a.trim()).filter(|a| !a.is_empty())
-}
-
-/// `GET /p/{id}/releases` (`?confirm=rotate`: the dialog rotating the
-/// deploy hook URL, #681).
-pub(crate) async fn page(
-    crate::access::Signed(viewer): crate::access::Signed,
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(q): Query<Asked>,
-    Query(c): Query<crate::explore::ConfirmQuery>,
-) -> Response {
-    let hook = HookView {
-        admin: viewer.can_wire(),
-        new_url: None,
-        confirm: c.action(),
-    };
-    render(&state, &headers, &id, &q, hook).await
 }
 
 /// The releases of `env` with traffic, newest first.
@@ -86,22 +68,23 @@ fn pair<'a>(q: &'a Asked, ours: &[&'a Release]) -> Option<(&'a str, Option<&'a s
     Some((release, with))
 }
 
-/// The page, with its deploy hook part (a URL just made is shown once).
-pub(super) async fn render(
-    state: &AppState,
-    headers: &HeaderMap,
-    id: &str,
-    q: &Asked,
-    hook: HookView<'_>,
+/// `GET /p/{id}/releases`.
+pub(crate) async fn page(
+    _: crate::access::Signed,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<Asked>,
 ) -> Response {
-    let Some(p) = state.project(id).await else {
+    let (state, q) = (&state, &q);
+    let Some(p) = state.project(&id).await else {
         return html_page(
             StatusCode::NOT_FOUND,
             openlens_ui::message("Not found", "No such project."),
         );
     };
     let asked = named(q.env.as_ref());
-    let caller = crate::commands::caller(state, headers);
+    let caller = crate::commands::caller(state, &headers);
     let input = ListInput {
         project: p.id.clone(),
         environment: asked.map(str::to_owned),
@@ -200,7 +183,6 @@ pub(super) async fn render(
                 waiting: waiting.as_ref(),
                 names: &names,
                 delivery: delivery.ok().as_ref(),
-                hook,
             },
         ),
     )

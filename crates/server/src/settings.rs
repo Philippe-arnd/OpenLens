@@ -81,7 +81,8 @@ pub(crate) struct Notice {
     /// *Install*: `?confirm=rotate`, the capture key's (#681).
     #[serde(default)]
     confirm: Option<String>,
-    /// *Sharing*: `?confirm=revoke&item=<id>`, that link's (#681).
+    /// *Sharing*: `?confirm=revoke&item=<id>`, that link's (#681);
+    /// *Install*: `?confirm=rotate&item=deploy-hook`, the hook's.
     #[serde(default)]
     item: Option<String>,
     /// *Alerts*: an add just refused, never from the query (#1028 B2).
@@ -90,6 +91,10 @@ pub(crate) struct Notice {
     /// *Sharing*: the link just made, never from the query (#1408).
     #[serde(skip)]
     made: Option<String>,
+    /// *Install*: the deploy hook's URL just made, never from the query
+    /// (#1369).
+    #[serde(skip)]
+    hook: Option<String>,
 }
 
 /// The days of a re-labelling form: empty is the default, anything not a
@@ -241,6 +246,31 @@ pub(crate) async fn link_made(
     .await
 }
 
+/// The *Install* tab with the deploy hook's URL just made, shown this once
+/// (#1369).
+pub(crate) async fn hook_made(
+    viewer: crate::access::Signed,
+    state: AppState,
+    headers: HeaderMap,
+    id: String,
+    url: String,
+) -> Response {
+    let nq = Notice {
+        hook: Some(url),
+        ..Notice::default()
+    };
+    page_at(
+        viewer,
+        State(state),
+        headers,
+        id,
+        Query(nq),
+        openlens_ui::SettingsTab::Install,
+        openlens_ui::FormErrors::new(),
+    )
+    .await
+}
+
 /// A settings tab after its form was refused (v3 B6): a 400, the form's
 /// dialog open with `errors` and the values they keep.
 pub(crate) async fn tab_failed(
@@ -306,6 +336,11 @@ async fn page_at(
         }
     } else {
         (None, None)
+    };
+    let hook = if tab == openlens_ui::SettingsTab::Install {
+        install::hook_since(&state, &p.id, &zone)
+    } else {
+        Ok(None)
     };
     let (shares, releases) = if sharing {
         match state.meta.share_links(&p.id) {
@@ -441,6 +476,11 @@ async fn page_at(
                 detected_url: detected.as_deref(),
                 host: &host,
                 checks: checks.as_deref(),
+                hook: openlens_ui::DeployHook {
+                    since: hook.as_ref().ok().and_then(Option::as_deref),
+                    unread: hook.is_err(),
+                    made: nq.hook.as_deref(),
+                },
                 map_version,
                 admin: viewer.admin,
                 wire: viewer.can_wire(),

@@ -85,11 +85,6 @@ fn shown(top: TopRelease<'_>, notes: &[(String, String)]) -> String {
             waiting: Some(&waiting),
             names: &names,
             delivery: None,
-            hook: crate::HookView {
-                admin: false,
-                new_url: None,
-                confirm: None,
-            },
         },
     )
     .into_string()

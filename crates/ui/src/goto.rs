@@ -164,7 +164,11 @@ const PROJECT_ADMIN_ACTIONS: &[Action] = &[
 /// place there.
 const PROJECT_ADMIN_PLACES: &[Action] = &[
     ("Set a goal", "/goals#set-goal-h", "Goals"),
-    ("Record a release", "/releases#deploy-hook", "Releases"),
+    (
+        "Record a release",
+        "/settings/install#deploy-hook",
+        "Install",
+    ),
 ];
 
 /// The actions only admins can take, on the instance's pages.
@@ -413,7 +417,7 @@ mod tests {
     fn every_palette_action_names_an_existing_dialog() {
         let src = [
             include_str!("goals.rs"),
-            include_str!("releases.rs"),
+            include_str!("project_settings/deploy_hook.rs"),
             include_str!("timeline_page.rs"),
             include_str!("slo.rs"),
             include_str!("maintenance.rs"),

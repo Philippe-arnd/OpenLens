@@ -7,12 +7,15 @@ use super::*;
 
 mod alerts;
 mod data;
+mod deploy_hook;
 mod general;
 mod install;
 mod sharing;
 
 use alerts::alerts;
 use data::data;
+pub use deploy_hook::DeployHook;
+use deploy_hook::deploy_hook;
 use general::general;
 use install::install;
 use sharing::sharing;
@@ -77,6 +80,8 @@ pub struct SettingsView<'a> {
     /// Wiring check over the last 24 hours, as (label, count, hint); none
     /// when it could not be read.
     pub checks: Option<&'a [(&'a str, i64, &'a str)]>,
+    /// The deploy hook, on the *Install* tab (#1369).
+    pub hook: DeployHook<'a>,
     /// Version of the feature map, if one was pushed.
     pub map_version: Option<i64>,
     /// Admins see the forms.
@@ -119,7 +124,8 @@ pub struct SettingsView<'a> {
     /// host rule of *Environments* (`rule-host`, `rule-env`).
     pub errors: crate::FormErrors,
     /// A row's destructive action to confirm (`?confirm=revoke&item=`,
-    /// #681): revoking a share link, on the *Sharing* tab.
+    /// #681): revoking a share link, on the *Sharing* tab, or rotating the
+    /// deploy hook's URL, on the *Install* tab.
     pub pending: Option<Pending>,
 }
 

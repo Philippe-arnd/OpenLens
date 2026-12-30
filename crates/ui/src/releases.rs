@@ -1,7 +1,7 @@
 //! The Releases page (#1368): the live release against the one before
 //! ([`crate::release_top`]), then every release, one line each
-//! ([`crate::releases_list`]), the delivery metrics, folded, and the deploy
-//! hook's URL (#504, D-053), made or rotated here.
+//! ([`crate::releases_list`]), and the delivery metrics, folded. The deploy
+//! hook is on the Install page of the settings (#1369).
 
 use std::collections::BTreeMap;
 
@@ -9,64 +9,6 @@ use super::*;
 use crate::release_top::TopRelease;
 use openlens_engine::delivery::Delivery;
 use openlens_engine::releases::{Releases, State};
-
-/// The deploy hook part of the Releases page.
-pub struct HookView<'a> {
-    /// The viewer may make or rotate the URL.
-    pub admin: bool,
-    /// A URL just made: shown once.
-    pub new_url: Option<&'a str>,
-    /// `?confirm=rotate`: the dialog rotating the URL (#681).
-    pub confirm: Option<Confirm>,
-}
-
-/// What the plain form looks like.
-const PLAIN: &str =
-    r#"{"status": "succeeded", "release": "v1.4", "commit": "…", "environment": "production"}"#;
-
-/// The deploy hook: its URL once made, or how to make or rotate it.
-fn hook_card(p: &ProjectInfo<'_>, r: &Releases, h: &HookView<'_>) -> Markup {
-    let made = r.deploy_hook.is_some() || h.new_url.is_some();
-    let page = format!("/p/{}/releases", p.id);
-    let post = format!("{page}/hook");
-    html! {
-        section.card.wide id="deploy-hook" {
-            h2 { "Deploy hook" }
-            // The how-to is for making it; once it runs, one line is enough.
-            @if !made || h.new_url.is_some() {
-                p.muted.small { "One URL to paste in the platform's deploy notifications: Coolify, Vercel, Netlify, Render, GitHub Deployments, Argo CD, Flux, or any step that posts "
-                    code { (PLAIN) }
-                    ". Deploys then show here with their time, before the first user arrives, and failed ones too. Add "
-                    code { "?env=staging" } " when the platform does not say the environment. See "
-                    a href="/agents.md" { "the wiring guide" } "." }
-            }
-            @if let Some(url) = h.new_url {
-                p { strong { "Copy it now: it is not shown again." } }
-                pre.snippet { code { (url) } }
-            } @else if let Some(since) = &r.deploy_hook {
-                p.small { "Set up on " (since) ". The URL is kept secret: rotate it to see a new one." }
-            } @else {
-                p.small.muted { "No deploy hook yet." }
-            }
-            @if h.admin {
-                @if made {
-                    // Rotating is confirmed in the same dialog as every
-                    // destructive action (#681).
-                    a.btn.ghost href=(crate::detail::confirm_href(&page, Confirm::Rotate)) { "Rotate the URL…" }
-                } @else {
-                    form.inline method="post" action=(post) {
-                        button.ghost type="submit" { "Make the URL" }
-                    }
-                }
-            }
-        }
-        @if h.admin && made && h.confirm == Some(Confirm::Rotate) {
-            (crate::detail::word_dialog("Rotate the deploy hook URL?",
-                html! { "The old URL stops working at once: every platform that posts to it must get the new one." },
-                &post, Confirm::Rotate, "Rotate the URL", &page))
-        }
-    }
-}
 
 /// The line of `release` on the Releases page of `project`.
 pub(crate) fn link(project: &str, release: &str) -> String {
@@ -100,8 +42,6 @@ pub struct ReleasesView<'a> {
     pub names: &'a BTreeMap<String, String>,
     /// `releases.delivery`, when it could be computed.
     pub delivery: Option<&'a Delivery>,
-    /// The deploy hook part.
-    pub hook: HookView<'a>,
 }
 
 impl ReleasesView<'_> {
@@ -231,6 +171,7 @@ fn how(v: &ReleasesView<'_>) -> Markup {
 pub fn releases(p: &ProjectInfo<'_>, v: &ReleasesView<'_>) -> Markup {
     let r = v.list;
     let page = format!("/p/{}/releases", url_enc(p.id));
+    let hook = format!("/p/{}/settings/install#deploy-hook", url_enc(p.id));
     layout(
         "Releases",
         Some(p),
@@ -242,16 +183,16 @@ pub fn releases(p: &ProjectInfo<'_>, v: &ReleasesView<'_>) -> Markup {
                 actions: html! { (environments(&page, v)) (compare_two(&page, v)) },
             }))
             @if r.releases.is_empty() {
-                (empty_state("release", "No release seen yet: pass one to the SDK or let the browser SDK name builds, and deploys from the hook below show up too.", None))
+                (empty_state("release", "No release seen yet: pass one to the SDK or let the browser SDK name builds. With the deploy hook, your deploys show up here too.", Some(("Set up the deploy hook", &hook))))
             } @else {
                 (crate::release_top::card(p.id, v))
                 (crate::releases_list::card(p.id, v))
             }
+            @if !r.releases.is_empty() { p.small { a href=(hook) { "What makes a release" } } }
             (how(v))
             @if let Some(d) = v.delivery {
                 (crate::delivery::delivery_card(d))
             }
-            (hook_card(p, r, &v.hook))
         },
     )
 }

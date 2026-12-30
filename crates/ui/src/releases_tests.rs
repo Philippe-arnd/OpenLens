@@ -7,7 +7,7 @@ use openlens_engine::deploys::Status;
 use openlens_engine::releases::Release;
 
 /// The page of `list`, its releases compared with nothing.
-fn page(p: &ProjectInfo<'_>, list: &Releases, admin: bool) -> String {
+fn page(p: &ProjectInfo<'_>, list: &Releases) -> String {
     releases(
         p,
         &ReleasesView {
@@ -20,11 +20,6 @@ fn page(p: &ProjectInfo<'_>, list: &Releases, admin: bool) -> String {
             waiting: None,
             names: &BTreeMap::new(),
             delivery: None,
-            hook: HookView {
-                admin,
-                new_url: None,
-                confirm: None,
-            },
         },
     )
     .into_string()
@@ -142,7 +137,7 @@ fn each_release_links_to_the_board_filtered_on_it() {
         kept_per_day: Some(100),
         daily: Default::default(),
     };
-    let html = page(&p, &r, true);
+    let html = page(&p, &r);
     assert!(html.contains("The days before 2026-11-02 were not read"));
     assert!(html.contains("rest on 100 releases a day at most"));
     assert!(
@@ -159,7 +154,9 @@ fn each_release_links_to_the_board_filtered_on_it() {
         !html.contains("release=v3"),
         "no board link for a deploy with no traffic"
     );
-    assert!(html.contains("Make the URL"));
+    // What makes a release is on the Install page (#1369).
+    let install = r#"href="/p/demo/settings/install#deploy-hook""#;
+    assert!(html.contains(install) && !html.contains("Make the URL"));
     assert!(html.contains("regressed"), "the finding");
     assert!(html.contains("TypeError &lt;x&gt;"), "its reason, escaped");
 }
@@ -214,7 +211,7 @@ fn a_regressed_release_is_marked_beyond_colour_and_compared_with_the_one_before(
         kept_per_day: None,
         daily: Default::default(),
     };
-    let html = page(&p, &r, false);
+    let html = page(&p, &r);
     let (v2, v1) = (line_of(&html, "v2"), line_of(&html, "v1"));
     // Without colour, the finding still shows: an icon and the word.
     let regressed = crate::release_verdict::conclusion_tag("regressed").into_string();
@@ -243,7 +240,7 @@ fn a_regressed_release_is_marked_beyond_colour_and_compared_with_the_one_before(
         ],
         ..r
     };
-    let averages = page(&p, &averages, false);
+    let averages = page(&p, &averages);
     assert!(averages.contains("−42%") && html.contains("+100%"));
     assert!(!html.contains("style=") && !without_scripts(&html).contains("<script"));
 }
@@ -319,7 +316,7 @@ fn without_runtime_stats_no_runtime_line_and_one_explanation_on_the_release_page
                 note: None,
             }),
         };
-        page(&p, &r, false)
+        page(&p, &r)
     };
     // A runtime line for the release with stats, none for the other, and
     // never the explanation on a line that is not the newest.
@@ -409,7 +406,7 @@ fn a_line_says_the_state_the_days_and_the_counts_in_words() {
         kept_per_day: None,
         daily: Default::default(),
     };
-    let html = page(&p, &list, false);
+    let html = page(&p, &list);
     assert!(
         html.contains("v2 is live, v3 reaches 20% of people"),
         "{html}"

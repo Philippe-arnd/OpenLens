@@ -98,6 +98,7 @@ pub(crate) fn view(tab: SettingsTab) -> SettingsView<'static> {
         detected_url: Some("https://app.example.com"),
         host: "https://lens.example.com",
         checks: Some(&[]),
+        hook: DeployHook::default(),
         map_version: None,
         admin: true,
         wire: true,
@@ -283,6 +284,46 @@ fn install_snippets_fold_under_the_check_once_events_arrive() {
     let fold = live.find("<details class=\"install-more\"").unwrap();
     assert!(live.find("Wiring check").unwrap() < fold);
     assert!(live.find("Script tag").unwrap() > fold);
+}
+
+/// #1369: what makes a release is on the Install page. A viewer reads it and
+/// has no button; a URL just made is there once, and the dialog that rotates
+/// it is not the one of the capture key.
+#[test]
+fn the_install_page_has_the_deploy_hook() {
+    let mut v = view(SettingsTab::Install);
+    let none = project_settings(&P, &v).into_string();
+    assert!(none.contains(r#"id="deploy-hook""#) && none.contains("Make the URL"));
+    let url = "https://lens.example.com/hooks/deploy/dh_x";
+    v.hook.made = Some(url);
+    let made = project_settings(&P, &v).into_string();
+    assert_eq!(made.matches(url).count(), 1, "{made}");
+    v.hook.made = None;
+    v.hook.since = Some("2026-11-20 10:00");
+    v.confirm = Some(Confirm::Rotate);
+    let key = project_settings(&P, &v).into_string();
+    assert!(
+        key.contains("Rotate the capture key?") && !key.contains("Rotate the deploy hook URL?")
+    );
+    v.pending = Pending::parse(Some("rotate"), Some("deploy-hook"));
+    let hook = project_settings(&P, &v).into_string();
+    assert!(
+        hook.contains("Rotate the deploy hook URL?") && !hook.contains("Rotate the capture key?")
+    );
+    v.wire = false;
+    let viewer = project_settings(&P, &v).into_string();
+    assert!(viewer.contains("Set up on 2026-11-20 10:00"), "{viewer}");
+    for gone in ["Rotate the URL", "Make the URL", "releases/hook"] {
+        assert!(!viewer.contains(gone), "{gone}: {viewer}");
+    }
+    v.wire = true;
+    v.hook = DeployHook {
+        unread: true,
+        ..DeployHook::default()
+    };
+    let unread = project_settings(&P, &v).into_string();
+    assert!(unread.contains("The deploy hook could not be read now"));
+    assert!(!unread.contains("Make the URL"), "{unread}");
 }
 
 #[test]
