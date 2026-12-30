@@ -1,34 +1,28 @@
-//! The weekly digest as a short story (#1064): the week in a few
-//! sentences, what was concluded (#1148), then the targets missed, the
-//! frictions, the Web Vitals, the accounts and the feedback. The words come
-//! from the engine (`digest_week`) and the findings' authors; app-sent text
-//! is escaped by maud.
+//! The parts of the weekly digest under "More of this week" (#1064, #1445):
+//! what was concluded (#1148), who came and who left, how people feel, the
+//! targets missed, the frictions, the Web Vitals and the accounts. The words
+//! come from the engine (`digest_week`) and the findings' authors; app-sent
+//! text is escaped by maud.
 
+use crate::digest_page::not_read;
 use crate::*;
 use openlens_engine::Digest;
 
-/// The decisions waiting (#1091), before anything else; nothing when none
-/// waits, or on a share link.
-pub(crate) fn decisions(pid: &str, d: &Digest) -> Markup {
+/// Who came and who left (#1105), and how people feel (#1118): counts only.
+pub(crate) fn people(d: &Digest) -> Markup {
+    let shape = d.use_shape.as_ref().map(|u| &u.sentences);
+    let mood = d.mood.as_ref();
+    let mood = mood.and_then(openlens_engine::digest_week::mood_sentence);
+    let lost = not_read(d, "who came and who left");
     html! {
-        @if let Some(w) = d.decisions.as_ref().filter(|_| !shared()) {
-            section.card.pad aria-labelledby="digest-decide-h" {
-                h2 #digest-decide-h { (icon("task")) "Decisions waiting (" (w.waiting) ")" }
-                ul { @for t in &w.titles { li { (t) } } }
-                p { a.btn.primary href={ "/p/" (pid) "/actions" } { "Decide" } }
+        @if shape.is_some() || lost {
+            section.card.pad {
+                h2 { (icon("users")) "Who came and who left" }
+                @if lost { p.muted { "It could not be read now." } }
+                @for s in shape.into_iter().flatten() { p { (s) } }
             }
         }
-    }
-}
-
-/// The week in a few sentences, as one short paragraph.
-pub(crate) fn story(d: &Digest) -> Markup {
-    let s = openlens_engine::digest_week::story(d).join(" ");
-    html! {
-        section.card.pad aria-labelledby="digest-story-h" {
-            h2 #digest-story-h { (icon("idea")) "The week in short" }
-            p { (s) }
-        }
+        @if let Some(m) = mood { section.card.pad { h2 { (icon("star")) "Mood" } p { (m) } } }
     }
 }
 
@@ -51,8 +45,8 @@ pub(crate) fn findings(d: &Digest) -> Markup {
     }
 }
 
-/// The targets missed, the frictions, the Web Vitals, the accounts and the
-/// feedback; each only when it has something to say.
+/// The targets missed, the frictions, the Web Vitals and the accounts; each
+/// only when it has something to say, or when it could not be read.
 /// A share link gets no link to the project's pages, and names no page of
 /// the app (D-281).
 pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
@@ -100,11 +94,14 @@ pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
                 html! {},
             ))
         }
+        @if not_read(d, "the frictions") {
+            section.card.pad { h2 { (icon("alert")) "Frictions in the recorded sessions" } p.muted { "They could not be read now." } }
+        }
         @if !d.vitals.is_empty() {
             (crate::features::table_card(
                 "Web Vitals",
                 html! { h2 { (icon("bolt")) "Web Vitals (p75)" } },
-                html! { th scope="col" { "Vital" } (th_num("Last week")) (th_num("This week")) (th_num("Sample")) th scope="col" { "Rating" } },
+                html! { th scope="col" { "Vital" } (th_num("Week before")) (th_num("This week")) (th_num("Sample")) th scope="col" { "Rating" } },
                 html! { @for v in &d.vitals {
                     tr {
                         th scope="row" { (v.name) }
@@ -117,6 +114,9 @@ pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
                 html! {},
             ))
         }
+        @if not_read(d, "the accounts") {
+            section.card.pad { h2 { (icon("users")) "Accounts" } p.muted { "They could not be read now." } }
+        }
         @if let Some(a) = &d.accounts {
             section.card.pad aria-labelledby="digest-acc-h" {
                 h2 #digest-acc-h { (icon("users")) "Accounts" }
@@ -128,17 +128,6 @@ pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
                     ul.plain-list { @for (n, points) in &a.falls { li { (n) " " span.muted { (points) " points" } } } }
                 }
                 @if links { p.small { a href={ "/p/" (pid) "/accounts" } { "See every account" } } }
-            }
-        }
-        @if let Some(f) = &d.feedback {
-            section.card.pad aria-labelledby="digest-fb-h" {
-                h2 #digest-fb-h { (icon("mail")) "Feedback" }
-                p {
-                    strong { (f.total) } " this week"
-                    @if let Some(m) = f.mean { ", " (format!("{m:.1}")) " of 5 on average" }
-                    ", " (f.low) " rated 1 or 2."
-                    @if let Some((k, n)) = &f.top { " Most about " code { (k) } " (" (n) ")." }
-                }
             }
         }
     }

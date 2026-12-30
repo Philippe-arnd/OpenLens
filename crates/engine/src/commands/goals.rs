@@ -24,6 +24,7 @@ pub use self::hourly::{
 };
 pub(crate) use self::hourly::{guard_rules, missed};
 pub(crate) use self::now::values;
+pub use self::store::open_on;
 use self::store::{GOALS, OBJECTIVES, edit, read};
 pub(crate) use self::store::{open, stored};
 

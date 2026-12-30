@@ -60,6 +60,7 @@ const PAGES: &[&str] = &[
     "accounts",
     "acquisition",
     "actions",
+    "ask",
     "audience",
     "breakdown",
     "churn",

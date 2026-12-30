@@ -22,6 +22,7 @@ mod alert_rules;
 mod brief;
 mod client;
 mod commands;
+mod digest_email;
 mod errors;
 mod events_summary;
 mod evidence;
@@ -461,6 +462,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             *min_drop,
             *limit,
         ),
+        Command::DigestEmail(args) => digest_email::run(&client()?, args),
         Command::RecurringRevenue(args) => recurring::run(&client()?, args),
         Command::Arrivals { project } => {
             let path = format!("/api/projects/{}/setup/arrivals", query_value(project));

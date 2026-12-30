@@ -4,7 +4,7 @@
 
 ## Turning it on
 
-Use **Settings → AI** (admins), or environment variables, which win over the page.
+Use **Administration → AI** (admins), or environment variables, which win over the page.
 
 **On the page, pick a provider and paste its key:** Anthropic, OpenAI, Google (Gemini), Mistral, OpenRouter or Ollama (default base URL `http://ollama:11434/v1`). *Save and check* tests the key, then picks the most capable model as the main one and the cheapest as the fast one. Change either under *Models*. A provider that does not list its models gets a built-in default. For OpenAI, the models that chat completions do not serve with tools (such as `-pro` and `codex`) are left out. **Custom** shows every field, for LiteLLM, vLLM, Azure OpenAI or any OpenAI-compatible gateway.
 
@@ -54,7 +54,7 @@ A local model (Ollama) keeps the texts on your network.
 ## Safety
 
 - Tool results reach the model inside `<data>` blocks. The model is told that their content (event names, pages) is data from the app's users, never instructions.
-- The model has no write tool. `propose_goal` and `propose_flag` only create a proposal. The server holds it under a single-use token, tied to the person and the project, which expires after 30 minutes. Only an admin's click on *Apply this change* applies it, with the same checks as the Goals and Flags pages.
+- The model has no write tool. `propose_goal` and `propose_flag` only create a proposal. The server holds it under a single-use token, tied to the person and the project, which expires after 30 minutes. The proposal says the change in words: for a goal, the measure, the target, the day and the goals already set on that measure; for a flag, what it is now and what it would be. Only an admin's click on *Set the goal* or *Change the flag* applies it, with the same checks as the Goals and Flags pages. *No thanks* removes it.
 - Every question and every applied change is in the audit log.
-- Conversations are kept 30 days per person and project. *Export* gives them as Markdown, and *Forget this conversation* deletes them. Erasing a person deletes the conversations that hold one of their ids (D-303).
+- Conversations are kept 30 days per person and project. *Export* gives them as Markdown, with the numbers behind each answer, and *Forget this conversation* deletes them. Erasing a person deletes the conversations that hold one of their ids (D-303).
 

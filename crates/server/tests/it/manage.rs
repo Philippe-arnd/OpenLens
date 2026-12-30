@@ -503,6 +503,15 @@ async fn the_feature_flow_page_and_api() {
     let v: serde_json::Value = serde_json::from_str(&v).unwrap();
     assert_eq!(v["period"]["from"], first.to_string(), "{v}");
     assert_eq!(v["steps"][0][0][0], "cart", "{v}");
+    // The page keeps both, as its forms send them.
+    let both = format!("/p/default/flows?from={first}&to={today}&from=cart");
+    let page = body_text(get(&h, &both, Some(&owner), false).await).await;
+    let kept = r#"<option value="cart" selected>"#;
+    assert!(page.contains("The way to a first success"), "{page}");
+    assert!(
+        page.contains(r#"name="from" value="cart""#) || page.contains(kept),
+        "{page}"
+    );
 }
 
 #[tokio::test]

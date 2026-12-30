@@ -88,7 +88,7 @@ To check the ref too, add `--source-branch main` for a build release or a releas
   | [Coolify](coolify.md#updates), [other panels](panels.md) | a redeploy pulls the channel tag again | by hand |
 
   When the new release changed the data format, the previous version refuses the data. Only `openlens-update` then restores the upgrade backup by itself; the guides say how to do it by hand elsewhere.
-- **The dashboard footer** says *Update available: vX.Y.Z*, from a daily check of GitHub's public releases API. It sends nothing about the install. `OPENLENS_UPDATE_CHECK=off` disables it.
+- **The bottom of every page** says *Update available: vX.Y.Z*, from a daily check of GitHub's public releases API. It sends nothing about the install. `OPENLENS_UPDATE_CHECK=off` disables it.
 
 ## Backups
 
@@ -171,12 +171,12 @@ None of these is needed, and each feature stays off until its variables are set.
 | **Countries** on the Audience page. The Docker image ships the DB-IP Lite country file. With the binary, download `dbip-country-lite-YYYY-MM.mmdb.gz` from db-ip.com each month into the data directory as `dbip-country-lite.mmdb.gz`, or point to it. The client address is only looked up, never stored. | `OPENLENS_GEOIP_DB` (optional path) |
 | **Alert emails.** Set the probe, the certificate and email per project in *Settings → Alerts*; anything else is an alert rule. Webhooks and ntfy topics are alert channels, for the instance or per project (#800). Email goes to this list, else `OPENLENS_DIGEST_TO`, else the admins (needs `OPENLENS_SMTP_URL`). | `OPENLENS_ALERT_TO` (optional, comma-separated) |
 | **S3 copy** (AWS, R2, MinIO, Garage), hourly: closed days of events, their daily rollups (kept after the events, D-026) and a daily `meta.db` snapshot. **Optional cold tier** (`OPENLENS_S3_COLD=on`, or the Storage page): event days older than 120 days leave the disk once S3 holds them, verified (D-031), and S3 is then their only copy. OpenLens moves no day when a bucket lifecycle rule expires objects or moves the events to Glacier or Deep Archive in under 400 days, or when the rules cannot be read (D-032, D-348; the key needs `s3:GetLifecycleConfiguration`). The key must be able to read, write, list and delete objects: files replaced on the disk and the days of a deleted project are deleted from the copy too (D-270). After a change of destination, the files of a project deleted just before stay in the first bucket, and the log names it: delete them there (D-347). *Storage and backups* also lists the files that no project reads, such as those of a project deleted before 0.19.1, for you to delete (D-307), and brings the days that are on S3 only back to the disk once the cold tier is off (D-308). | `OPENLENS_S3_BUCKET`, `OPENLENS_S3_ACCESS_KEY_ID`, `OPENLENS_S3_SECRET_ACCESS_KEY`, optional `OPENLENS_S3_REGION`, `OPENLENS_S3_ENDPOINT` (non-AWS), `OPENLENS_S3_PREFIX`; or *Storage and backups* (the variables win). The secret is sealed with `OPENLENS_SECRET_KEY` (64 hex characters) when set, else with the key file `.secret.key` |
-| **Weekly digest by email** (Mondays, 07:00 UTC). A recipient who owns features in the feature map gets those first (#1113). An email that fails is tried again, a few times until about noon; a project whose week could not be computed is named. | `OPENLENS_SMTP_URL` (for example `smtps://user:pass@smtp.example.com:465`), `OPENLENS_DIGEST_TO` (comma-separated), optional `OPENLENS_DIGEST_FROM` |
+| **Weekly digest by email** (Mondays, 07:00 UTC). It goes to the addresses of `OPENLENS_DIGEST_TO`, for every project, and to each person who turned *Email me every Monday* on, on a project's *Digest* page: one email each, about the projects they chose and may still open (D-436). It has a plain text and an HTML part with the same week, no image and no address but your server's: set `OPENLENS_PUBLIC_URL`, or its links go to `http://localhost:8686`. With an empty `OPENLENS_DIGEST_TO`, set `OPENLENS_DIGEST_FROM`. A recipient who owns features in the feature map gets those first (#1113). An email that fails is tried again, a few times until about noon; a project whose week could not be computed is named. | `OPENLENS_SMTP_URL` (for example `smtps://user:pass@smtp.example.com:465`), `OPENLENS_DIGEST_FROM`, and optional `OPENLENS_DIGEST_TO` (comma-separated; its first address is the sender when the other is not set) |
 | **Sign-in by email** ("Email me a login link" for invited users). Links work once, within 15 minutes, and are rate-limited. | the SMTP settings above and `OPENLENS_PUBLIC_URL` |
 | **No daily check for a newer release.** | `OPENLENS_UPDATE_CHECK=off` |
 | **A cap on the data volume.** Default: 80 % of the volume minus other files (D-088). A share (`40%`, 1 to 95 %) or bytes (`500GB`, `2TiB`), never past what leaves 5 % free. Recordings kept a day follow it, never below 300. Retention stays fixed: 400 days of events, 30 days of recordings. | `OPENLENS_DISK_BUDGET` |
 
-The digest is always in the dashboard (*This week vs last*) and in the MCP `digest` tool.
+The digest is always in the dashboard (*Digest*) and in the MCP `digest` tool.
 
 ## After the deploy: hand it to your agent
 
@@ -210,7 +210,7 @@ Cron and background jobs check in at `POST /check-in/<project-key>/<slug>`, or `
 
 ## Environments
 
-Every event carries an environment, and the board shows production by default.
+Every event carries an environment, and the pages show production by default.
 
 - **Detected** by the browser SDK from the page's host. `localhost`, `*.local` and `*.test` are `development`. A host with `staging`, `stage` or `stg` is `staging`. `preview`, `review`, `pr-<n>`, `*.vercel.app` and `*.netlify.app` are `preview`.
 - **Unknown is not production:** a host that no pattern and no rule matches is `unknown`, and left out of production numbers (D-034). `openlens-cli verify` lists these hosts.

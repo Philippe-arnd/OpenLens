@@ -88,12 +88,12 @@ openlens.identify(user.id, { role: user.role, account: user.orgId, plan: user.pl
 
 ## 🎯 What you see
 
-- **Home:** the measures of the last 28 whole days against the 28 before, today apart, and the features people use most. It says when the app was last analysed, or *Not analysed yet*.
-- **Next actions:** the decisions that wait for you, five at a time, and the findings, by the priority their author gave.
-- **People:** active users, retention, churn, accounts and plans, all by role. The team's own accounts are left out.
-- **Features:** adoption, completion and task time, the paths to each success, and where people drop off.
+- **Home:** four measures (active people, churn, sessions with errors, performance) over the last 28 whole days, against the 28 before and your goals, and the features people use most. It says when the app was last analysed, or *Not analysed yet*.
+- **Next actions:** the decisions that wait for you, one at a time, and the history of those you took.
+- **People:** who is active, who came and who left, retention, churn, accounts and revenue, by role. The team's own accounts are left out.
+- **Features:** how many people use each one, how many finish, where they struggle, and the paths to a first success.
 - **Quality:** errors grouped by cause with source maps, Web Vitals, server routes, session replays with inputs masked, click and scroll maps.
-- **Releases:** each one compared with the days before it, or with another.
+- **Releases:** what is clearly better or worse in each one, against the release or the days before.
 - **Ways to act:** feature flags, one-question surveys, alert rules, a weekly digest.
 
 Every KPI has a [fixed definition](docs/kpis.md).

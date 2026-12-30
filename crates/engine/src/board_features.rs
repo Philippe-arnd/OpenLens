@@ -37,7 +37,7 @@ impl ShareChange {
     /// From the share `before` to the share `now`, each a count and what it
     /// is out of; none when one of them is out of nothing. `once` says that
     /// each person is counted once.
-    fn of(before: (i64, i64), now: (i64, i64), once: bool) -> Option<Self> {
+    pub(crate) fn of(before: (i64, i64), now: (i64, i64), once: bool) -> Option<Self> {
         let by = share(now)? - share(before)?;
         let range = crate::ranges::change(before, now).filter(|_| once);
         Some(Self {
@@ -123,6 +123,17 @@ pub(crate) fn sql(
     if !w.compared() {
         return Ok(None);
     }
+    span_sql(f, people, success, w.previous, daily).map(Some)
+}
+
+/// [`sql`] over any `span`.
+pub(crate) fn span_sql(
+    f: &Filters,
+    people: &People<'_>,
+    success: (&SuccessRows<'_>, Option<&str>),
+    span: Span,
+    daily: Daily,
+) -> Result<String> {
     // One row per person and feature, then counted: two `count(DISTINCT …)`
     // of a large app do not fit in memory (D-267).
     let day = if daily.on() { ", day" } else { "" };
@@ -130,16 +141,16 @@ pub(crate) fn sql(
         "SELECT 'use' AS kind, feature AS key, count(*) AS n FROM \
          (SELECT feature, distinct_id{day} FROM {} WHERE feature IS NOT NULL AND {USER} \
           GROUP BY feature, distinct_id{day}) AS p GROUP BY feature",
-        people.rows_in(f, w.previous)?
+        people.rows_in(f, span)?
     );
     if let (rows, Some(wanted)) = success {
         sql.push_str(&format!(
             " UNION ALL SELECT 'done' AS kind, event AS key, {} AS n FROM {} GROUP BY event",
             user_days("first_ts", ""),
-            rows.rows_in(f, w.previous, wanted)?
+            rows.rows_in(f, span, wanted)?
         ));
     }
-    Ok(Some(sql))
+    Ok(sql)
 }
 
 /// The people of the period before, read by [`sql`].

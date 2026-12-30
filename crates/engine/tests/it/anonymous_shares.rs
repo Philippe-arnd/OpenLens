@@ -5,7 +5,7 @@
 use chrono::{Duration, Utc};
 use openlens_engine::rules::replay::replay;
 use openlens_engine::{
-    Filters, History, Touch, Window, acquisition, audience, board, digest, digest_markdown,
+    Filters, History, Touch, Week, Window, acquisition, audience, board, digest, digest_markdown,
     digest_week, feature_context, never_linked, releases, role_matrix,
 };
 use openlens_event::Event;
@@ -51,7 +51,7 @@ async fn a_change_is_made_before_the_averages_are_rounded() {
         ..Filters::default()
     };
     for (q, now, before, daily) in [(&in_the_mode.query, 2, 1, true), (&without, 11, 10, false)] {
-        let d = digest(q, "p", None).await.unwrap();
+        let d = digest(q, "p", None, &Week::default()).await.unwrap();
         for x in [&d.users, &d.visitors] {
             assert_eq!((x.now, x.before), (now, before));
             assert_eq!(x.change.is_some(), daily, "{x:?}");
@@ -60,11 +60,15 @@ async fn a_change_is_made_before_the_averages_are_rounded() {
         let md = digest_markdown("Shop", "https://x", &d);
         let a_day = if daily { " a day" } else { "" };
         for label in ["Active people", "All visitors"] {
-            let line = format!("- **{label}{a_day}:** {now} ↗ +10% vs last week ({before})\n");
+            let line =
+                format!("- **{label}{a_day}:** {now} ↗ +10% vs the week before ({before})\n");
             assert!(md.contains(&line), "{line}{md}");
         }
         let first = digest_week::story(&d).remove(0);
-        assert!(first.ends_with(", 10% more than last week."), "{first}");
+        assert!(
+            first.ends_with(", 10% more than the week before."),
+            "{first}"
+        );
 
         let m = map();
         let b = board(q, "p", &on_a_window, Some((&m, 1))).await.unwrap();

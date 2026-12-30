@@ -52,7 +52,7 @@ pub fn invite_maintainers_page(projects: &[String]) -> Markup {
                     }
                 }
                 datalist #project-ids { @for p in projects { option value=(p) {} } }
-                (crate::project_settings::form_foot("Create their login link", html! { "Send it to them: their first sign-in opens their own Get started, where they connect their agent. Their token is shown to them only; you can revoke it in Settings → API tokens." }))
+                (crate::project_settings::form_foot("Create their login link", html! { "Send it to them: their first sign-in opens their own Get started, where they connect their agent. Their token is shown to them only; you can revoke it in Administration → API tokens." }))
             }
             div.actions { a.btn href="/setup" { "Back to Get started" } }
         },
