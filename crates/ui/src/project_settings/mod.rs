@@ -80,6 +80,9 @@ pub struct SettingsView<'a> {
     pub map_version: Option<i64>,
     /// Admins see the forms.
     pub admin: bool,
+    /// Those who may wire the app, App maintainers too, see the forms of
+    /// *Environments*.
+    pub wire: bool,
     /// A notice to show at the top (after an action).
     pub notice: Option<&'a str>,
     /// Yesterday, in UTC (default export day).

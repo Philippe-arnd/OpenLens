@@ -100,6 +100,7 @@ pub(crate) fn view(tab: SettingsTab) -> SettingsView<'static> {
         checks: &[],
         map_version: None,
         admin: true,
+        wire: true,
         notice: None,
         yesterday: "2026-11-25",
         alerts: AlertsView::default(),

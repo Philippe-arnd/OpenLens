@@ -331,7 +331,7 @@ async fn page_at(
         }
         _ => None,
     };
-    // The dry run of a re-labelling (#484), for admins: the page shows the
+    // The dry run of a re-labelling (#484), for who may wire: the page shows the
     // moves, then a confirm button posts the rewrite.
     let relabel = match nq.relabel.as_deref() {
         Some(host) if viewer.can_wire() && tab == openlens_ui::SettingsTab::Environments => {
@@ -412,6 +412,7 @@ async fn page_at(
                 checks: &checks,
                 map_version,
                 admin: viewer.admin,
+                wire: viewer.can_wire(),
                 notice,
                 yesterday: &yesterday,
                 shares,
