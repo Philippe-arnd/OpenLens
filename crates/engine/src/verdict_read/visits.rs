@@ -7,6 +7,7 @@ use chrono::{DateTime, Days, NaiveTime, Utc};
 use openlens_query::{QueryEngine, visit_vitals_sql};
 
 use crate::performance::{MEASURED, Visits, good_sql, visits_of, worst_sql};
+use crate::whole::among;
 use crate::{Filters, Result, Span, board_people};
 
 /// What the visits are taken of.
@@ -45,8 +46,15 @@ pub(super) async fn read(
         }
         let f = Filters {
             environment: environment.to_owned(),
-            release: p.release.map(str::to_owned),
             ..Filters::default()
+        };
+        // Not a filter: anyone with the public key can name a release, and a
+        // filter refuses some names. Such a one has no visits here, and the
+        // others keep their comparison.
+        let mut params = f.params()?;
+        let of = match p.release {
+            Some(name) => among(&mut params, "release", &[name]),
+            None => "release IS NOT NULL".to_owned(),
         };
         // A release is named, so its first day can be read whole: from the
         // midnight before that day, which then comes from the daily table.
@@ -65,14 +73,14 @@ pub(super) async fn read(
         let mut rows = format!(
             "SELECT session_id, lcp, inp, cls FROM (SELECT session_id, date, {} FROM events \
              WHERE {}{skip} AND event = '$vital' AND session_id IS NOT NULL \
-             AND release IS NOT NULL GROUP BY session_id, date) AS e WHERE {MEASURED}",
+             AND {of} GROUP BY session_id, date) AS e WHERE {MEASURED}",
             visit_vitals_sql(),
             f.clause_span(span, now)?,
         );
         if let Some(w) = closed {
             rows.push_str(&format!(
                 " UNION ALL SELECT session_id, lcp, inp, cls FROM session_day \
-                 WHERE {w} AND release IS NOT NULL AND {MEASURED}"
+                 WHERE {w} AND {of} AND {MEASURED}"
             ));
         }
         let sql = format!(
@@ -81,7 +89,7 @@ pub(super) async fn read(
             good = good_sql(),
             worst = worst_sql(),
         );
-        let got = q.with_params(&f.params()?).sql(project, &sql).await?;
+        let got = q.with_params(&params).sql(project, &sql).await?;
         let visits = got.rows.first().map(visits_of).unwrap_or_default();
         out.push((visits.visits > 0).then_some(visits));
     }
