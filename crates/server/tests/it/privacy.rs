@@ -223,7 +223,7 @@ async fn share_links_open_without_login_and_stop_when_revoked() {
         "{csp}"
     );
     let html = body_text(view).await;
-    assert!(html.contains("Read-only view") && html.contains("Focus board"));
+    assert!(html.contains("Read-only view") && html.contains("<h1>Home</h1>"));
     assert!(
         !html.contains("action=\"/p/") && !html.contains("/watch?") && !html.contains(" style=")
     );
@@ -389,7 +389,7 @@ async fn the_timeline_gathers_changes_and_notes() {
     let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
     assert!(
         board.contains("class=\"marker ") && board.contains("Pricing page shipped"),
-        "today's change is marked under the active users chart"
+        "today's change is marked under the active people chart"
     );
     // A viewer can't delete the owner's note… but can delete their own.
     let notes = h.state.meta.notes("default", "2000-01-01").unwrap();

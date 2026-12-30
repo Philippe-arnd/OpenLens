@@ -38,11 +38,11 @@ pub fn board_job(p: &ProjectInfo<'_>, j: &JobView<'_>) -> Markup {
         0.0
     };
     layout(
-        "Focus board",
+        "Home",
         Some(p),
         html! {
             div.heading {
-                h1 { "Focus board" }
+                h1 { "Home" }
                 p.muted { (j.label) ", against the same length before." }
             }
             section.card aria-label="Background board" {

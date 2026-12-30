@@ -1,6 +1,7 @@
-//! `GET /p/{project}/go?q=…` (#541): the sidebar's Go to… field. A name
-//! that points to one place opens it (303); several places, close names or
-//! nothing render a short list. The adapter of `goto.lookup` (features and
+//! `GET /p/{project}/go?q=…` (#541): the palette's form and the page behind
+//! the Search link. A name that points to one place opens it (303); several
+//! places, close names or nothing render a short list, and no name every
+//! page and action (#1306). The adapter of `goto.lookup` (features and
 //! people) and of the sidebar's own section names (`openlens_ui`).
 
 use axum::extract::{Path, Query, State};
@@ -45,8 +46,13 @@ pub(super) async fn go(
         );
     }
     let q = raw.trim();
+    let info = openlens_ui::ProjectInfo {
+        id: &p.id,
+        name: &p.name,
+        key: &p.api_key,
+    };
     if q.is_empty() {
-        return Redirect::to(&format!("/p/{}", p.id)).into_response();
+        return html(StatusCode::OK, openlens_ui::goto_all(&info));
     }
     let input = LookupInput {
         project: p.id.clone(),
@@ -90,11 +96,6 @@ pub(super) async fn go(
     } else {
         close.extend(found.partial.iter().map(feature));
         close
-    };
-    let info = openlens_ui::ProjectInfo {
-        id: &p.id,
-        name: &p.name,
-        key: &p.api_key,
     };
     html(
         StatusCode::OK,

@@ -48,6 +48,20 @@ async fn flag_and_survey_changes_are_audited_and_on_the_timeline() {
     let status = post_form(&h, "/p/default/flags/beta", &owner, form).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(new(), one("owner", "flag.save", "beta: 100% to 20%"));
+    // Each change opens the page of its flag, whatever it says of it.
+    let marks = get(&h, "/api/projects/default/timeline", None, true).await;
+    let marks: serde_json::Value = serde_json::from_str(&body_text(marks).await).unwrap();
+    let flags: Vec<_> = marks["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["what"] == "flag")
+        .collect();
+    assert!(!flags.is_empty(), "{marks}");
+    for m in flags {
+        let link = m["link"].as_str().unwrap();
+        assert!(link.ends_with("/flags-edit?key=beta"), "{m}");
+    }
     api(&h, "DELETE", flag, "").await;
     assert_eq!(new(), one(token, "flag.delete", "beta"));
 

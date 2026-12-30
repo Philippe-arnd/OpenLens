@@ -480,10 +480,10 @@ pub fn health_words(h: &Handbook, e: &Entry) -> String {
 /// Its numbers in words: who used it, its tasks, its feedback.
 #[must_use]
 pub fn numbers(x: &HealthBrief) -> Vec<String> {
-    let mut out = vec![format!("used by {} of {} active users", x.users, x.active)];
+    let mut out = vec![format!("used by {} of {} active people", x.users, x.active)];
     if let Some((done, n)) = x.completion.filter(|(_, n)| *n > 0) {
         out.push(format!(
-            "task completion {} ({done} of {n} sessions)",
+            "finished {} ({done} of {n} sessions)",
             targets::show("completion", done as f64 / n as f64)
         ));
     }

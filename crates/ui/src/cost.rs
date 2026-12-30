@@ -62,11 +62,11 @@ pub(crate) fn unavailable_note(gone: &[String]) -> Markup {
 /// job with the board's parameters `run`, and a way back.
 pub fn board_confirm(p: &ProjectInfo<'_>, e: &Estimate, run: &[(&str, String)]) -> Markup {
     layout(
-        "Focus board",
+        "Home",
         Some(p),
         html! {
             div.heading {
-                h1 { "Focus board" }
+                h1 { "Home" }
                 p.muted { (e.label) ", against the same length before." }
             }
             section.card aria-label="Cost of this period" {

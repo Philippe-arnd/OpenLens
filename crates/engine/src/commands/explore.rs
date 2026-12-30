@@ -17,7 +17,7 @@ use crate::churn::Quiet;
 use crate::forms::FormStats;
 use crate::keylist::held;
 use crate::{
-    AcquisitionRow, Audience, BreakdownRow, ChurnReport, EngineError, EventRow, Filters, Flow,
+    AcquisitionReport, Audience, BreakdownRow, ChurnReport, EngineError, EventRow, Filters, Flow,
     FlowQuery, Live, QuietUser, Touch, VitalReport,
 };
 
@@ -259,7 +259,8 @@ pub struct AcquisitionInput {
     pub project: String,
     /// The board filters.
     pub filters: Filters,
-    /// `channel` (default), `source`, `campaign` or `referrer`.
+    /// `channel` (default), `source`, `campaign`, `referrer` or `page` (the
+    /// first page).
     #[serde(default)]
     pub by: Option<String>,
     /// `first` (default) or `last`.
@@ -270,26 +271,27 @@ pub struct AcquisitionInput {
 /// The acquisition table, with what it is grouped by.
 #[derive(Debug, Clone, Serialize)]
 pub struct Acquisition {
-    /// `channel`, `source`, `campaign` or `referrer`.
+    /// `channel`, `source`, `campaign`, `referrer` or `page`.
     pub by: &'static str,
     /// Grouped by the last touch rather than the first.
     pub last: bool,
-    /// The rows.
-    pub rows: Vec<AcquisitionRow>,
+    /// The rows, and the steps of the whole project.
+    #[serde(flatten)]
+    pub report: AcquisitionReport,
 }
 
-/// What an acquisition table is grouped by: `source`, `campaign` or
-/// `referrer` when asked, `channel` otherwise.
+/// What an acquisition table is grouped by: `source`, `campaign`, `referrer`
+/// or `page` when asked, `channel` otherwise.
 #[must_use]
 pub fn acquisition_by(by: Option<&str>) -> &'static str {
-    ["source", "campaign", "referrer"]
+    ["source", "campaign", "referrer", "page"]
         .into_iter()
         .find(|b| by == Some(*b))
         .unwrap_or("channel")
 }
 
-/// `explore.acquisition`: users per channel, source, campaign or referrer
-/// (#226).
+/// `explore.acquisition`: users per channel, source, campaign, referrer
+/// or first page (#226), and the steps from a visit to a habit (#1354).
 pub struct GetAcquisition;
 
 impl Command for GetAcquisition {
@@ -308,10 +310,11 @@ impl Command for GetAcquisition {
         let last = input.touch.as_deref() == Some("last");
         let touch = if last { Touch::Last } else { Touch::First };
         let map = map(host, &p.id).await;
-        let rows = crate::acquisition(host.query(), &p.id, map.as_ref(), &input.filters, by, touch)
-            .await
-            .map_err(unavailable)?;
-        Ok(Acquisition { by, last, rows })
+        let report =
+            crate::acquisition_report(host.query(), &p.id, map.as_ref(), &input.filters, by, touch)
+                .await
+                .map_err(unavailable)?;
+        Ok(Acquisition { by, last, report })
     }
 }
 
@@ -881,6 +884,7 @@ mod tests {
         assert_eq!(acquisition_by(None), "channel");
         assert_eq!(acquisition_by(Some("source")), "source");
         assert_eq!(acquisition_by(Some("referrer")), "referrer");
+        assert_eq!(acquisition_by(Some("page")), "page");
         assert_eq!(acquisition_by(Some("nope")), "channel");
     }
 

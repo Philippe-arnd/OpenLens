@@ -640,8 +640,13 @@ async fn everything<H: Host>(host: &H, p: &Project) -> Result<Everything, Error>
     let tracked = read(host.meta(), &p.id)?;
     let now = findings(host, p).await;
     let tickets = tickets::read(host.meta(), &p.id)?;
+    let all = assemble(&p.id, now.findings, &tracked, &tickets, today());
+    // A source that could not be read would give a count too small.
+    if now.unavailable.is_empty() {
+        host.decisions_counted(&p.id, all.iter().filter(|a| inbox::waits(a, false)).count());
+    }
     Ok(Everything {
-        all: assemble(&p.id, now.findings, &tracked, &tickets, today()),
+        all,
         tracked,
         analysed: now.analysed,
         unavailable: now.unavailable,

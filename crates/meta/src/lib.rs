@@ -71,6 +71,8 @@ pub mod alert_rules;
 /// Status announcements and their updates (#562).
 pub mod announcements;
 mod collab;
+mod collected;
+use collected::{COLLECTED, SET_UP};
 mod config;
 pub use config::FlagDates;
 mod copies;
@@ -839,6 +841,7 @@ impl Meta {
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
         subscriptions::migrate(&conn)?;
+        projects::migrate_first_payment(&conn)?;
         alert_channels::migrate(&conn)?;
         alert_rules::migrate(&conn)?;
         let readers = (0..READERS)
@@ -885,6 +888,7 @@ impl Meta {
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
         subscriptions::migrate(&conn)?;
+        projects::migrate_first_payment(&conn)?;
         alert_channels::migrate(&conn)?;
         alert_rules::migrate(&conn)?;
         Ok(Self {
