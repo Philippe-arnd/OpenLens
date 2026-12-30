@@ -96,6 +96,8 @@ fn goal(kpi: &str) -> crate::goals::Goal {
         created: "2026-12-01".into(),
         guardrails: Vec::new(),
         releases: None,
+        releases_from: None,
+        ended: None,
     }
 }
 

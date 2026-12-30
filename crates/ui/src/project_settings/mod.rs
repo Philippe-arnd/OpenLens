@@ -62,6 +62,7 @@ impl SettingsTab {
 }
 
 /// What the settings page shows of a project (#219).
+/// The server reads what the open tab shows: the rest is left empty.
 pub struct SettingsView<'a> {
     /// The tab shown (#438).
     pub tab: SettingsTab,

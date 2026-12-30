@@ -181,6 +181,21 @@ impl Kept {
         Ok(Dated { value, at })
     }
 
+    /// The result `what` of `project` for `key` when it is kept: nothing is
+    /// computed, nor waited for. For a page that says that a long result is
+    /// on its way.
+    pub fn peek<T: Clone + 'static>(
+        &self,
+        project: &str,
+        what: &'static str,
+        key: String,
+    ) -> Option<Dated<T>> {
+        let mut slots = self.slots.lock().ok()?;
+        let (asked, slot) = slots.get_mut(&(project.to_owned(), what, key))?;
+        *asked = Instant::now();
+        slot.given()
+    }
+
     /// Events of `project` were erased, moved to another environment or
     /// imported into past days: nothing computed before now is given again,
     /// even by a computation that ends later.
@@ -281,7 +296,10 @@ mod tests {
     #[tokio::test]
     async fn a_result_is_given_again_for_as_long_as_it_is_kept() {
         let kept = Kept::default();
+        let peek = |project: &str| kept.peek::<i64>(project, "n", String::new());
+        assert!(peek("p").is_none(), "looking computes nothing");
         assert_eq!(ask(&kept, "p", HOUR, 1).await, 1);
+        assert_eq!(peek("p").map(|d| d.value), Some(1));
         assert_eq!(ask(&kept, "p", HOUR, 2).await, 1, "kept");
         assert_eq!(ask(&kept, "q", HOUR, 3).await, 3, "another project's");
         let other = kept

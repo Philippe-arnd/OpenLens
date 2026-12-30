@@ -162,7 +162,7 @@ pub struct Running {
 #[must_use]
 pub fn in_flight(meta: &Meta, project: &str, b: &Board) -> InFlight {
     let (((measured, suggestion), set), goals_unread) = or_unread(
-        goals::measured(meta, project).and_then(|m| Ok((m, goals::stored(meta, project)?))),
+        goals::measured(meta, project).and_then(|m| Ok((m, goals::open(meta, project)?))),
     );
     let (recorded, tickets_unread) = or_unread(tickets::read(meta, project));
     let (all_flags, flags_unread) = or_unread(flags::read(meta, project));
