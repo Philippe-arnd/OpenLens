@@ -67,7 +67,7 @@ fn key_result(r: &KeyResult, unread: bool) -> Markup {
 /// `refused`, with what was typed.
 pub(super) fn set(
     pid: &str,
-    rows: &[GoalRow],
+    ev: &Evaluated,
     deadline: &str,
     refused: Option<&FormErrors>,
 ) -> Markup {
@@ -99,7 +99,11 @@ pub(super) fn set(
                     label.field { "Key result " (i + 1)
                         select id=(id) name=(name) aria-invalid=[e.invalid(&id)] aria-describedby=[e.described_by(&id)] {
                             option value="" { (if i == 0 { "key result…" } else { "(optional)" }) }
-                            @for r in rows { option value=(r.goal.id) selected[picked == Some(r.goal.id.as_str())] { (r.name) " → " (kpi_limit(r.goal.target, r.share)) } }
+                            // A goal that was picked keeps its place when no goal can be read.
+                            @if let (Some(id), true) = (picked.filter(|id| !id.is_empty()), ev.goals_unread.is_some()) {
+                                option value=(id) selected { "The goal you picked" }
+                            }
+                            @for r in &ev.rows { option value=(r.goal.id) selected[picked == Some(r.goal.id.as_str())] { (r.name) " → " (kpi_limit(r.goal.target, r.share)) } }
                         }
                         (e.message(&id))
                     }

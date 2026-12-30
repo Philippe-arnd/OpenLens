@@ -21,6 +21,14 @@ pub(super) struct Part<'a> {
     pub to: DateTime<Utc>,
 }
 
+/// The seconds from `end` to `now`, a part of one counted whole: the visits
+/// stop at `end` or just before. Rounded the other way, the first second of a
+/// release would count in the days before it.
+fn whole_seconds(now: DateTime<Utc>, end: DateTime<Utc>) -> i64 {
+    let left = now - end;
+    (left.num_seconds() + i64::from(left.subsec_nanos() > 0)).max(0)
+}
+
 /// The visits of each of `parts` in `environment`. None for a part without
 /// a measure, and for one with a day that has no value any more: it was
 /// counted before these values were kept, and its events are gone.
@@ -67,7 +75,7 @@ pub(super) async fn read(
         };
         let span = Span {
             start: (now - start).num_seconds().max(0),
-            end: (now - end).num_seconds().max(0),
+            end: whole_seconds(now, end),
         };
         let (skip, closed) = board_people::split_span(&rolled, now, span, &f, "role");
         let mut rows = format!(
@@ -94,4 +102,25 @@ pub(super) async fn read(
         out.push((visits.visits > 0).then_some(visits));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{DateTime, Duration};
+
+    use super::whole_seconds;
+
+    #[test]
+    fn the_days_before_a_release_stop_before_its_first_second() {
+        let start = DateTime::from_timestamp(1_700_000_000, 0).unwrap_or_default();
+        for (millis, seconds) in [(0, 0), (1, 1), (59_999, 60), (60_000, 60), (60_001, 61)] {
+            let now = start + Duration::milliseconds(millis);
+            assert_eq!(whole_seconds(now, start), seconds, "{millis} ms");
+            assert!(now - Duration::seconds(seconds) <= start);
+        }
+        assert_eq!(
+            whole_seconds(start, start + Duration::milliseconds(1500)),
+            0
+        );
+    }
 }

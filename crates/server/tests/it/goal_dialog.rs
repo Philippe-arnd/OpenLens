@@ -150,3 +150,55 @@ async fn a_form_that_is_not_saved_keeps_what_was_typed() {
     let stored = meta.project_setting("default", "goals").unwrap().unwrap();
     assert_eq!(stored, goal.to_string(), "nothing was saved");
 }
+
+/// Goals that cannot be read are not a project without any, and the form that
+/// could not be saved comes back all the same (#1519).
+#[tokio::test]
+async fn a_form_keeps_what_was_typed_when_the_goals_cannot_be_read() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let meta = h.state.meta.clone();
+    let broken = "[{\"id\": 7";
+    meta.set_project_setting("default", "goals", broken)
+        .unwrap();
+    let typed = "target=7&deadline=2099-02-03&owner=Bob&guard1=bounce_rate&guard1_limit=30";
+    let named = format!("kpi=stickiness&{typed}");
+    let change = "/p/default/goals/g1/change";
+    // A page opened before this version does not send the measure of a change.
+    for (to, form) in [
+        ("/p/default/goals", named.as_str()),
+        (change, named.as_str()),
+        (change, typed),
+    ] {
+        let (s, html) = post_form_body(&h, to, &owner, form).await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{html}");
+        for part in [
+            "id=\"set-goal\" popover open",
+            &format!("action=\"{to}\""),
+            "The goals could not be read now, so nothing was saved",
+            "value=\"7\"",
+            "value=\"2099-02-03\"",
+            "value=\"Bob\"",
+            "<option value=\"bounce_rate\" selected>",
+            "value=\"30\"",
+        ] {
+            assert!(html.contains(part), "{to}: {part}: {html}");
+        }
+        let measure = "<option value=\"stickiness\" selected";
+        assert_eq!(html.contains(measure), form == named, "{to}: {html}");
+        assert!(!html.contains("No goal yet"), "{to}: {html}");
+    }
+    let objective = "title=Calmer+sessions&goal1=g1&end=2099-01-01";
+    let (s, html) = post_form_body(&h, "/p/default/objectives", &owner, objective).await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+    for part in [
+        "id=\"set-objective\" popover open",
+        "value=\"Calmer sessions\"",
+        "<option value=\"g1\" selected>",
+        "value=\"2099-01-01\"",
+    ] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+    let stored = meta.project_setting("default", "goals").unwrap().unwrap();
+    assert_eq!(stored, broken, "left as it is");
+}

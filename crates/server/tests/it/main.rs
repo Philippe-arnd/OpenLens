@@ -78,6 +78,7 @@ mod learnings;
 mod lifecycle_page;
 mod links;
 mod lists;
+mod login_email;
 mod maintainers;
 mod manage;
 mod mcp_http;
