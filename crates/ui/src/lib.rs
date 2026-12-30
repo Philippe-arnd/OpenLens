@@ -197,7 +197,7 @@ pub use project_settings::*;
 pub use releases::*;
 pub use replays_page::*;
 pub use routes_page::routes_page;
-pub use rules_page::{RuleForm, RulesPage, rule_form, rules_page};
+pub use rules_page::{AlwaysOn, RuleForm, RulesPage, rule_form, rules_page};
 pub use s3_holdings::S3Holdings;
 pub(crate) use shell::{Crumbs, NAV, layout, layout_in, layout_with, population_note};
 pub use shell::{

@@ -17,7 +17,7 @@ use openlens_engine::commands::{Command, Error, Host};
 use openlens_engine::rules::Rule;
 use openlens_engine::rules::hours::DAYS;
 use openlens_meta::Project;
-use openlens_ui::{ProjectInfo, RuleForm, RulesPage};
+use openlens_ui::{AlwaysOn, ProjectInfo, RuleForm, RulesPage};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -73,11 +73,22 @@ fn back(id: &str, done: &str) -> Response {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct PageQuery {
-    /// Show the drafts, and read them when it is time.
+    /// Look for drafts although the project wants no rule.
     drafts: Option<String>,
     /// The dismissed ones too.
     dismissed: Option<String>,
     done: Option<String>,
+}
+
+/// Which facts are told without a rule, as the alert settings say; none
+/// when they cannot be read.
+fn always(state: &AppState, project: &str) -> Option<AlwaysOn> {
+    let s = openlens_engine::commands::alerts::Settings::read(&state.meta, project).ok()?;
+    Some(AlwaysOn {
+        down: s.down,
+        cert: s.cert,
+        budget_spent: s.budget_spent,
+    })
 }
 
 /// `GET /p/{id}/rules[?drafts=1][&dismissed=1]`.
@@ -101,6 +112,7 @@ async fn page(
     };
     // Each rule's own changes, then those of the rules removed.
     let mut changes = Vec::new();
+    let mut changes_lost = false;
     for key in rules.iter().map(|r| Some(r.key.clone())).chain([None]) {
         let all = key.is_none();
         let input = HistoryInput {
@@ -113,12 +125,19 @@ async fn page(
                     .filter(|c| !all || rules.iter().all(|r| r.key != c.key))
                     .take(20),
             ),
-            Err(e) => return oops(&e),
+            Err(e) => {
+                tracing::warn!(project = %p.id, "the history of the rules is not read: {e}");
+                changes_lost = true;
+                break;
+            }
         }
     }
+    let stopped = openlens_engine::rules::upgrade::to_review(&state.meta, &p.id);
     let tz = crate::auth::tz_for(&state, &headers);
-    let mut reading = false;
-    let drafts = if q.drafts.is_some() {
+    let (mut reading, mut drafts_lost) = (false, false);
+    // They are looked for unless the project said that it wants no rule.
+    let wanted = q.drafts.is_some() || declined.is_none() || stopped > 0;
+    let drafts = if wanted {
         let (kept, runs) = crate::rule_drafts::get(&state, &p, zone(&tz));
         reading = runs;
         let now = chrono::Utc::now().timestamp();
@@ -126,7 +145,11 @@ async fn page(
         let kept = kept.unwrap_or_default();
         match kept.shown(&state, &p.id, q.dismissed.is_some(), now) {
             Ok(d) => Some(d),
-            Err(e) => return oops(&e),
+            Err(e) => {
+                tracing::warn!(project = %p.id, "the drafts of rules are not read: {e}");
+                drafts_lost = true;
+                None
+            }
         }
     } else {
         None
@@ -135,11 +158,14 @@ async fn page(
         rules: &rules,
         unreadable: &unreadable,
         changes: &changes,
+        changes_lost,
         drafts: drafts.as_ref(),
+        drafts_lost,
         reading,
         declined: declined.as_ref(),
-        stopped: openlens_engine::rules::upgrade::to_review(&state.meta, &p.id),
+        stopped,
         dismissed: q.dismissed.is_some(),
+        always: always(&state, &p.id),
         admin: crate::auth::viewer(&state, &headers).is_some_and(|v| v.admin),
         tz: &tz,
         done: q.done.as_deref(),
