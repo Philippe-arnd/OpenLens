@@ -605,3 +605,19 @@ fn a_damaged_day_does_not_keep_the_others_from_being_trimmed() {
         assert_eq!(all_properties(root), ["{}"; 4], "day {damaged} is damaged");
     }
 }
+
+/// The events of a project were erased (#1412): the same ones can be stored
+/// again. One that waits to be written is still known.
+#[test]
+fn erased_events_can_come_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let t = Utc.with_ymd_and_hms(2026, 11, 21, 9, 30, 0).unwrap();
+    let (erased, waiting) = (ev("p1", t), ev("p2", t));
+    w.append(std::slice::from_ref(&erased)).unwrap();
+    assert_eq!(w.flush().unwrap(), 1);
+    w.append(std::slice::from_ref(&waiting)).unwrap();
+    w.forget_recent();
+    w.append(&[erased, waiting]).unwrap();
+    assert_eq!(w.flush().unwrap(), 2);
+}

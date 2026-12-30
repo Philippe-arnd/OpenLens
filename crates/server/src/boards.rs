@@ -542,6 +542,35 @@ fn derive_frictions(state: &AppState, project: &str, f: &Filters) {
     });
 }
 
+/// Compare the releases of the list that lack their better and worse counts
+/// (#1367), in the background and once at a time per project and
+/// environment: the next list has them. A rollup pass goes first, since its
+/// tables make the comparison lighter.
+pub(crate) fn compare_releases(state: &AppState, project: &str, environment: &str) {
+    let (project, environment) = (project.to_owned(), environment.to_owned());
+    let work = Work::Releases(project.clone(), environment.clone());
+    let Some(busy) = Busy::with(&state.boards, work) else {
+        return;
+    };
+    let state = state.behind_pages();
+    tokio::spawn(async move {
+        let _busy = busy;
+        let _quiet = state.boards.inner.quiet.read().await;
+        let began = Instant::now();
+        let compared =
+            openlens_engine::commands::releases::compare_listed(&state, &project, &environment);
+        match compared.await {
+            Ok(releases) => tracing::info!(
+                project,
+                releases,
+                ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "releases compared"
+            ),
+            Err(err) => tracing::warn!(project, %err, "releases not compared"),
+        }
+    });
+}
+
 /// Recompute a stale result in the background once it has rested for
 /// `rest` more (D-264), once per key at a time.
 fn refresh_later(

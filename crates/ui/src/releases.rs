@@ -107,6 +107,12 @@ pub(crate) fn link(project: &str, release: &str) -> String {
     format!("/p/{project}/releases#release-{}", url_enc(release))
 }
 
+/// [`link`], for the server: a timeline entry opens its release (#1380).
+#[must_use]
+pub fn release_link(project: &str, release: &str) -> String {
+    link(project, release)
+}
+
 /// Releases (#500, #549): `releases.list`, one row per release with its
 /// users compared with the release before it in the environment (as on
 /// the board: arrow, sign and colour) and the finding on it (#1145), the
@@ -306,6 +312,7 @@ mod tests {
             deploy: Some(Status::Succeeded),
             finding: Some(finding("v2", "regressed", "New error: TypeError <x>")),
             runtime: None,
+            changes: None,
         };
         let failed = Release {
             release: "v3".into(),
@@ -333,6 +340,7 @@ mod tests {
             deploy_hook: None,
             notes: Default::default(),
             armed: Vec::new(),
+            changes_left_out: 0,
             latest: None,
             read_from: Some("2026-11-02".into()),
             kept_per_day: Some(100),
@@ -389,6 +397,7 @@ mod tests {
             deploy: None,
             finding: None,
             runtime: None,
+            changes: None,
         };
         let new = Release {
             release: "v2".into(),
@@ -408,6 +417,7 @@ mod tests {
             deploy_hook: None,
             notes: Default::default(),
             armed: Vec::new(),
+            changes_left_out: 0,
             latest: None,
             read_from: Some("2026-11-02".into()),
             kept_per_day: None,
@@ -487,6 +497,7 @@ mod tests {
             deploy: None,
             finding: None,
             runtime: None,
+            changes: None,
         };
         let rt = RuntimeShown {
             restarts: 210,
@@ -515,6 +526,7 @@ mod tests {
                 deploy_hook: None,
                 notes: Default::default(),
                 armed: Vec::new(),
+                changes_left_out: 0,
                 read_from: None,
                 kept_per_day: None,
                 daily: Default::default(),
