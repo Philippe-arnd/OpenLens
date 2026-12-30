@@ -42,7 +42,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/alert-channels",
         "read",
-        "The instance's alert channels (#800) and every project's own: `channels` with id, project (none for the instance's), kind (`webhook` or `ntfy`), target (masked: host and end of the path, never the whole secret), label, `format` (and `detected`), `chat_id`, `headers` (names only), `key_set`, `routing` (see the add), `failed_in_a_row` (messages not delivered in a row; 5 or more flags the channel on the setup card and the board) and `log` (the last 20 attempts: at, project, rule, attempt, status, error, excerpt). A token limited to some projects gets the attempts and the project ids of those only.",
+        "The instance's alert channels (#800) and every project's own: `channels` with id, project (none for the instance's), kind (`webhook` or `ntfy`), target (masked: host and end of the path, never the whole secret), label, `format` (and `detected`), `chat_id`, `headers` (names only), `key_set`, `routing` (see the add), `failed_in_a_row` (messages not delivered in a row; 5 or more flags the channel on the setup card and Home) and `log` (the last 20 attempts: at, project, rule, attempt, status, error, excerpt). A token limited to some projects gets the attempts and the project ids of those only.",
     ),
     (
         "POST",

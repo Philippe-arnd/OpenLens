@@ -767,14 +767,14 @@ async fn a_cold_board_streams_its_shell_first_and_a_warm_one_does_not() {
     let bar = cold.find(r#"id="ctx-env""#).unwrap();
     let full = cold.find(r#"<template id="filters-full">"#).unwrap();
     assert!(bar < loading && loading < full && full < kpis);
-    assert!(cold.contains("Computing the board…") && cold.contains("a few seconds"));
+    assert!(cold.contains("Computing Home…") && cold.contains("a few seconds"));
     assert!(cold.contains(r#"aria-live="polite""#));
     assert_eq!(cold.matches("<main").count(), 1, "one page");
     assert!(cold.trim_end().ends_with("</html>"));
     // Warm: the cached board, with no waiting panel.
     let warm = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
     assert!(warm.contains(r#"class="mtiles""#) && !warm.contains("board-waiting"));
-    assert!(!warm.contains("Computing the board"));
+    assert!(!warm.contains("Computing Home"));
 }
 
 /// Admin pages take the typed extractors (#339): the bearer token is the

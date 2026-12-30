@@ -274,7 +274,7 @@ fn what_was_not_read_says_so_and_an_empty_week_is_not_a_good_one() {
         "the feedback",
         "the flags changed",
         "the performance",
-        "the frictions",
+        "the struggles",
         "the accounts",
         "who came and who left",
     ];

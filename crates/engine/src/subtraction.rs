@@ -437,7 +437,7 @@ pub fn review(
     }
     if v.compared.is_none() {
         notes.push(
-            "The board could not be read now: who stayed after using a feature is left out."
+            "The numbers of Home could not be read now: who stayed after using a feature is left out."
                 .to_owned(),
         );
     }

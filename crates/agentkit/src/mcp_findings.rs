@@ -45,7 +45,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "record_finding",
             effect: Effect::Additive,
-            description: "Record what you concluded from the numbers, so the board, the digest, GitHub and the next agent read the same thing. OpenLens measures and never judges: without a finding a release reads 'Not analysed yet'. `conclusion` per `kind`: release: healthy, regressed, mixed; ticket: improved, worse, no_change; feature: healthy, painful, broken, unused; account: healthy, growing, at_risk, lost; app: healthy, problem, opportunity; and not_enough_evidence for all. Name the `reads` it rests on: OpenLens reads their numbers itself and keeps them with the finding. With `id`, it revises that finding: write it whole again, the earlier versions stay. Needs a write token. Write no user id, name or contact details.",
+            description: "Record what you concluded from the numbers, so the pages, the digest, GitHub and the next agent read the same thing. OpenLens measures and never judges: without a finding a release reads 'Not analysed yet'. `conclusion` per `kind`: release: healthy, regressed, mixed; ticket: improved, worse, no_change; feature: healthy, painful, broken, unused; account: healthy, growing, at_risk, lost; app: healthy, problem, opportunity; and not_enough_evidence for all. Name the `reads` it rests on: OpenLens reads their numbers itself and keeps them with the finding. With `id`, it revises that finding: write it whole again, the earlier versions stay. Needs a write token. Write no user id, name or contact details.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "id":{"description":"The finding to revise; without it, a new one is recorded","type":"integer"},
                 "kind":{"description":"What it is about (required for a new finding)","type":"string","enum":["release","ticket","feature","account","app"]},
@@ -61,7 +61,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "close_finding",
             effect: Effect::Destructive,
-            description: "Close a finding that no longer holds or was acted on, with why. It leaves the board and the digest, and stays readable with its versions (`findings` with closed). To change what it says, revise it with `record_finding` instead.",
+            description: "Close a finding that no longer holds or was acted on, with why. It leaves the pages and the digest, and stays readable with its versions (`findings` with closed). To change what it says, revise it with `record_finding` instead.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "id":{"description":"The finding's id, from `findings`","type":"integer"},
                 "reason":{"description":"Why it is closed (600 characters at most)","type":"string","maxLength":600}

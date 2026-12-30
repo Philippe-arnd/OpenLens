@@ -42,7 +42,7 @@ pub fn board_shell(p: &ProjectInfo<'_>, wait: Option<u64>, f: &Filters) -> Marku
         page: &[],
         with_period: true,
     };
-    crate::waiting::waiting_shell("Home", p, "Computing the board…", wait, &bar)
+    crate::waiting::waiting_shell("Home", p, "Computing Home…", wait, &bar)
 }
 
 /// Home (#1294): the head with the days read, then four measures and their

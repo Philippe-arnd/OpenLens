@@ -195,7 +195,7 @@ fn timed_out(api: bool, limit: Duration) -> Response {
         openlens_ui::message(
             "This page took too long",
             &format!(
-                "Building it took longer than {secs} seconds, so the server stopped. Pick a shorter period, or open the board for this period and choose Run it: a board job works in the background and keeps the result for an hour."
+                "Building it took longer than {secs} seconds, so the server stopped. Pick a shorter period, or open Home for this period and choose Run it: it is computed in the background and kept for an hour."
             ),
         ),
     )

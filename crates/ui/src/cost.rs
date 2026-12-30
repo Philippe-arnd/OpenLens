@@ -79,7 +79,7 @@ pub fn board_confirm(p: &ProjectInfo<'_>, e: &Estimate, run: &[(&str, String)]) 
                 }
                 p.muted.small {
                     "More than " (openlens_engine::board_cost::CONFIRM_DAYS)
-                    " days of events slows the board down while it runs. The time is the bytes at the read speed measured for the board, so the real one may differ."
+                    " days of events slows OpenLens down while it runs. The time is the bytes at the read speed measured for Home, so the real one may differ."
                 }
                 p.muted.small {
                     "It runs in the background: you can leave the page, and the result stays for you alone for an hour."

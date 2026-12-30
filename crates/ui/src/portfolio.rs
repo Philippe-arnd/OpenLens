@@ -127,13 +127,13 @@ fn row(r: &Row) -> Markup {
                             span.tag { (icon("alert")) "Not computed" }
                             " "
                             span.muted.small {
-                                "Its board could not be computed in full: " (why.words()) ". Open it to try now."
+                                "Its numbers could not be computed in full: " (why.words()) ". Open it to try now."
                             }
                         } @else {
                             span.tag { (icon("clock")) "Computing" }
                             " "
                             span.muted.small {
-                                "Its board is not ready yet"
+                                "Its numbers are not ready yet"
                                 @if let Some(s) = r.last_compute_secs { " (about " (s) " s last time)" }
                                 ". Open it to see it now."
                             }

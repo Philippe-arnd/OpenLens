@@ -113,7 +113,7 @@ fn friction_words(f: &Friction) -> (Markup, bool) {
         Kind::FailedRequest => (html! { "Request failed on " code { (page) } }, true),
         Kind::SearchNoResult => (html! { "Search with no result on " code { (page) } }, false),
         Kind::Help => (html! { "Asked for help on " code { (page) } }, false),
-        _ => (html! { "Friction on " code { (page) } }, false),
+        _ => (html! { "Struggle on " code { (page) } }, false),
     }
 }
 
@@ -157,7 +157,7 @@ pub(crate) fn latest_card(pid: &str, l: &LatestSession, tz: &str) -> Markup {
                             li { span.dot {} span.muted { (l.friction_count - SHOWN) " more in the replay" } }
                         }
                     },
-                    None => { li { span.dot {} span.muted { "Its recording could not be read: frictions unknown." } } }
+                    None => { li { span.dot {} span.muted { "Its recording could not be read: struggles unknown." } } }
                 }
                 li { span.dot {} span { "Left the site" } span.muted.num { (clock(&l.ended, tz)) } }
             }
@@ -361,6 +361,6 @@ mod tests {
             friction_count: 0,
             ..l
         });
-        assert!(latest(&s).contains("frictions unknown"));
+        assert!(latest(&s).contains("struggles unknown"));
     }
 }

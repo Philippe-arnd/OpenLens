@@ -738,7 +738,7 @@ pub fn markdown() -> String {
     let mut s = String::from(
         "### Web Vitals explained\n\n\
          Generated from `crates/engine/src/vitals.rs`; a test fails when this section and the table differ. \
-         The board, Ask and the `vitals` MCP tool all read the same table.\n\n\
+         Home, Ask and the `vitals` MCP tool all read the same table.\n\n\
          | Vital | What the visitor feels | Good | Poor |\n| --- | --- | --- | --- |\n",
     );
     for g in VITALS_GUIDE {

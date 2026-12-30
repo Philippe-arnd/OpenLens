@@ -107,7 +107,7 @@ pub(crate) fn section(
             @match found {
                 None => p.empty-line { "Not available right now: the recordings could not be read. Reload the page in a moment." },
                 Some((_, 0)) => p.empty-line { (nothing) },
-                Some(([], n)) => p.empty-line { "No friction in the " (compact(n as i64)) " recorded sessions of the last " (days) " days." },
+                Some(([], n)) => p.empty-line { "No struggle in the " (compact(n as i64)) " recorded sessions of the last " (days) " days." },
                 Some((groups, _)) => (rows(pid, groups, max)),
             }
         }
@@ -176,7 +176,7 @@ mod tests {
         assert!(unrecorded.contains("No recording."), "{unrecorded}");
         let clean = section("p1", 14, Some((none, 12)), 5, "none").into_string();
         assert!(
-            clean.contains("No friction in the 12 recorded sessions"),
+            clean.contains("No struggle in the 12 recorded sessions"),
             "{clean}"
         );
         // A group seen before gives its share then and now.

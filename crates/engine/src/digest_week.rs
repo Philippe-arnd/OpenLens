@@ -295,8 +295,8 @@ pub async fn add_week<H: Host>(host: &H, project: &str, d: &mut Digest) {
     d.measures = measures;
     match frictions {
         Ok(Some(groups)) => d.frictions = friction_lines(&groups),
-        Ok(None) => d.not_kept.push("the frictions".to_owned()),
-        Err(_) => unread.push("the frictions".to_owned()),
+        Ok(None) => d.not_kept.push("the struggles".to_owned()),
+        Err(_) => unread.push("the struggles".to_owned()),
     }
     d.feedback = read_or(feedback, "the feedback", &mut unread);
     d.below_target = below;

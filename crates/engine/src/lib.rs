@@ -282,7 +282,7 @@ pub enum EngineError {
     #[error("invalid filter: {0}")]
     InvalidFilter(&'static str),
     /// Blocks of a board that something had to be decided from (#1206).
-    #[error("part of the board could not be read now: {0}")]
+    #[error("part of the numbers could not be read now: {0}")]
     Unread(String),
 }
 

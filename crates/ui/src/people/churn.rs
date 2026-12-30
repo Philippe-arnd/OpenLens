@@ -346,7 +346,7 @@ fn secondary(pid: &str, f: &Filters, c: &ChurnReport, x: &ChurnExtras) -> Markup
                 (section("In numbers", in_numbers(pid, f, c)))
                 (win_back(pid, x.audiences.as_deref()))
                 @if c.counting.is_none() && !c.friction.is_empty() {
-                    (section("Friction on the last active day", friction(pid, c)))
+                    (section("Struggle on the last active day", friction(pid, c)))
                 }
                 (arrivals(c))
                 @if c.counting.is_none() { (section("Who came back", came_back(c))) }

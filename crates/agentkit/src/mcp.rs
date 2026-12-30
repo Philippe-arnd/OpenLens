@@ -334,7 +334,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "set_flag",
                 effect: Effect::Destructive,
-                description: "Create or update a flag: put a risky change behind openlens.isEnabled(key), start with a small rollout or one role, then widen it once the board shows its cohort is fine. On an existing flag only the fields you pass change; the others (and its variants, users and holdout) are kept.",
+                description: "Create or update a flag: put a risky change behind openlens.isEnabled(key), start with a small rollout or one role, then widen it once `board` shows its cohort is fine. On an existing flag only the fields you pass change; the others (and its variants, users and holdout) are kept.",
                 input_schema: json!({"type":"object","properties":with(json!({
                     "key":{"description":"The flag's key, as the app checks it with openlens.isEnabled(key)","type":"string"},
                     "enabled":{"description":"Whether the flag is on (default: true)","type":"boolean"},
