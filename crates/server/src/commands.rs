@@ -80,10 +80,6 @@ impl Host for AppState {
             .collect()
     }
 
-    fn decisions_counted(&self, project: &str, waiting: usize) {
-        self.caches.waiting.insert(project.to_owned(), waiting);
-    }
-
     fn alert_level(&self, project: &str, env: &str) -> String {
         crate::environments::current(self, project)
             .rules

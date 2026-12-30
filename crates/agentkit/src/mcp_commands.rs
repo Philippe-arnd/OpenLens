@@ -10,6 +10,7 @@ use openlens_mcp::{Effect, ToolSpec};
 use serde_json::{Value, json};
 
 use crate::mcp_alerts::{alerts, set_alerts};
+use crate::mcp_handbook::handbook_that_fits;
 use crate::{Api, Body};
 
 fn s(args: &Value, k: &str) -> Option<String> {
@@ -119,14 +120,14 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "next_actions",
             effect: Effect::ReadOnly,
-            description: "What to work on next, in one call: the open findings with a priority or a next step, and the goals missed at their deadline, by the priority the finding's author gave, then the latest written (at most 20). OpenLens finds nothing by itself: read the numbers (`insights`, `errors`, `release_report`, `map_health`…), conclude with `record_finding`, and what calls for an action is listed here. `last_analysis` says when the app was last analysed and by whom, null when it never was: an empty list never means that all is well. Each action has a stable id, its evidence and links, and a state: new → proposed (an agent proposed it, its ticket is drafted) → needs_evidence (a person asked for more in `asked`: answer with `propose_action`) or approved (a person approved it, or you recorded its issue with `record_ticket`) → shipped (issue closed, seen in a release) → learned (a finding on its ticket says what it did: read `measure_ticket`, then `record_finding`), or dismissed (hidden 30 days by a person). The state is kept by OpenLens, not by you: take the top `approved` action (state='approved'), ship it, and read it again to see it move to shipped then learned. `unavailable` names the sources that could not be read.",
-            input_schema: json!({"type":"object","properties":with(json!({"state":{"description":"Only the actions in this state (default: every action but the dismissed ones)","type":"string","enum":["new","proposed","needs_evidence","approved","shipped","learned","dismissed"]}}))}),
+            description: "What to work on next, in one call: the open findings with a priority or a next step, and the goals missed at their deadline, by the priority the finding's author gave, then the latest written (at most 20). OpenLens finds nothing by itself: read the numbers (`insights`, `errors`, `release_report`, `map_health`…), conclude with `record_finding`, and what calls for an action is listed here. `last_analysis` says when the app was last analysed and by whom, null when it never was: an empty list never means that all is well. Each action has a stable id, its evidence and links, and a state: new → proposed (an agent proposed it, its ticket is drafted) → needs_evidence (a person asked for more in `asked`: answer with `propose_action`) or approved (a person approved it, or you recorded its issue with `record_ticket`) → shipped (issue closed, seen in a release) → learned (a finding on its ticket says what it did: read `measure_ticket`, then `record_finding`), or dismissed (hidden 30 days by a person). The state is kept by OpenLens, not by you: take the top `approved` action (state='approved'), ship it, and read it again to see it move to shipped then learned. Each action gives its `numbers` too (value, before, samples, and the `tag` of the change: new, no_clear_change or change, with its 95% `range`). `curve`, an action's id, gives instead its daily curve, 28 days and the 28 before: the users of its feature, or the KPI of a missed goal; null when it has none. `unavailable` names the sources that could not be read.",
+            input_schema: json!({"type":"object","properties":with(json!({"curve":{"description":"An action's id: its daily curve instead of the list","type":"string"},"state":{"description":"Only the actions in this state (default: every action but the dismissed ones)","type":"string","enum":["new","proposed","needs_evidence","approved","shipped","learned","dismissed"]}}))}),
         },
         ToolSpec {
             name: "propose_action",
             effect: Effect::Additive,
-            description: "Propose to work on a next action (its id from next_actions), with what a person needs to decide: a note on what you plan, the options and their costs, your recommendation, the files it would touch, your prediction. It also answers an action in `needs_evidence`, with a `write` token. Its ticket is drafted and kept with the action; nothing is posted to GitHub. A person approves it on the Next actions page; until then it stays `proposed`. OpenLens files nothing: once it is approved, file the issue with your own tools (the drafted Markdown is in `next_actions`, or `ticket_draft`) and record it with `record_ticket`. Proposing again, or an action already further, changes nothing, except that a `write` token replaces the proposal of a `read` one. A dismissed action cannot be proposed until its dismissal ends.",
-            input_schema: json!({"type":"object","properties":with(json!({"id":{"description":"The action's id, from next_actions","type":"string"},"note":{"description":"What you plan to do, kept with the action (at most 500 characters)","type":"string","maxLength":500},"options":{"description":"The ways to act worth choosing between: ship it, a cheaper test, wait for more evidence","type":"array","maxItems":4,"items":{"type":"object","properties":{"what":{"description":"What would be done","type":"string","maxLength":500},"cost":{"description":"What it costs: your estimate, in work or risk","type":"string","maxLength":500}},"required":["what"],"additionalProperties":false}},"recommendation":{"description":"Which option you advise, and why","type":"string","maxLength":500},"paths":{"description":"The files the change would touch, from the repository root: OpenLens adds the features and people that is","type":"array","items":{"type":"string"}},"prediction":crate::mcp_learnings::prediction()})),"required":["id"]}),
+            description: "Propose to work on a next action (its id from next_actions), with what a person needs to decide: a `title`, a short question that they can answer with yes (no name of a person or an account), the amount of `work`, the value you expect of a measure by a day (`expected`), a note on what you plan, the options and their costs, your recommendation, the files it would touch, your prediction. It also answers an action in `needs_evidence`, with a `write` token. Its ticket is drafted and kept with the action; nothing is posted to GitHub. A person approves it on the Next actions page; until then it stays `proposed`. OpenLens files nothing: once it is approved, file the issue with your own tools (the drafted Markdown is in `next_actions`, or `ticket_draft`) and record it with `record_ticket`. Proposing again, or an action already further, changes nothing, except that a `write` token replaces the proposal of a `read` one. A dismissed action cannot be proposed until its dismissal ends.",
+            input_schema: json!({"type":"object","properties":with(json!({"id":{"description":"The action's id, from next_actions","type":"string"},"note":{"description":"What you plan to do, kept with the action (at most 500 characters)","type":"string","maxLength":500},"title":{"description":"A question that a person can answer with yes, such as: Ask for the address in the form? One line, without the name of a person or an account","type":"string","maxLength":80},"work":{"description":"The amount of work, in a few words, such as: half a day","type":"string","maxLength":40},"expected":{"description":"The value you expect of a measure once the change is live, by a day","type":"object","properties":{"metric":{"description":"A KPI of `goals` (error_rate, task_completion…), or success:<feature>, feature_adoption:<feature> or not_great:<feature>","type":"string"},"value":{"description":"In its units: a share as 0 to 1","type":"number"},"by":{"description":"A day after today, YYYY-MM-DD","type":"string"}},"required":["metric","value","by"],"additionalProperties":false},"retire":{"description":"True when the change is to remove the feature that the finding is about: the ticket then holds the steps of a removal and the flag `retire-<key>`, and the action gives what the feature cost and gave (`removes`). Refused for any other finding","type":"boolean"},"options":{"description":"The ways to act worth choosing between: ship it, a cheaper test, wait for more evidence","type":"array","maxItems":4,"items":{"type":"object","properties":{"what":{"description":"What would be done","type":"string","maxLength":500},"cost":{"description":"What it costs: your estimate, in work or risk","type":"string","maxLength":500}},"required":["what"],"additionalProperties":false}},"recommendation":{"description":"Which option you advise, and why","type":"string","maxLength":500},"paths":{"description":"The files the change would touch, from the repository root: OpenLens adds the features and people that is","type":"array","items":{"type":"string"}},"prediction":crate::mcp_learnings::prediction()})),"required":["id"]}),
         },
         ToolSpec {
             name: "routes",
@@ -766,11 +767,18 @@ fn session_digest(c: &dyn Api, args: &Value) -> Result<Value, String> {
 /// Run the tool `name`, or `None` when it is not one of [`specs`].
 pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value, String>> {
     Some(match name {
-        "next_actions" => get(c, &query(args, "/next-actions", &["state"])),
+        "next_actions" => match s(args, "curve") {
+            Some(id) => get(c, &at(args, &format!("/next-actions/{}/curve", enc(&id)))),
+            None => get(c, &query(args, "/next-actions", &["state"])),
+        },
         "propose_action" => required(args, "id").and_then(|id| {
             let path = at(args, &format!("/next-actions/{}/propose", enc(&id)));
             let mut body = json!({});
-            for k in ["note", "options", "recommendation", "paths", "prediction"] {
+            let keys = ["title", "work", "expected", "retire", "note", "options"];
+            for k in keys
+                .into_iter()
+                .chain(["recommendation", "paths", "prediction"])
+            {
                 if let Some(v) = args.get(k) {
                     body[k] = v.clone();
                 }
@@ -911,63 +919,9 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
     })
 }
 
-/// The handbook as it is while it fits one tool result. A larger one is
-/// one list, `entries`, each with its `area`, and without the Markdown,
-/// which says the same again: the client then cuts at a feature, not at
-/// an area or at the whole answer.
-fn handbook_that_fits(mut v: Value) -> Value {
-    if openlens_mcp::sent_bytes(&v) <= openlens_mcp::MAX_RESULT_BYTES {
-        return v;
-    }
-    let Some(book) = v.as_object_mut() else {
-        return v;
-    };
-    book.remove("markdown");
-    let Some(Value::Array(areas)) = book.remove("areas") else {
-        return v;
-    };
-    let mut entries = Vec::new();
-    for mut area in areas {
-        let name = area.get("name").cloned().unwrap_or(Value::Null);
-        let Some(Value::Array(features)) = area.get_mut("features").map(Value::take) else {
-            continue;
-        };
-        for mut e in features {
-            if let Some(e) = e.as_object_mut() {
-                e.insert("area".into(), name.clone());
-            }
-            entries.push(e);
-        }
-    }
-    book.insert("entries".into(), Value::Array(entries));
-    if let Some(notes) = book.get_mut("notes").and_then(Value::as_array_mut) {
-        notes.push(json!(
-            "Too long for one tool result: the features are one list, `entries`, without the Markdown. The Handbook page has it whole; `feature_context` has one feature."
-        ));
-    }
-    v
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_long_handbook_keeps_its_features_not_its_markdown() {
-        let book = |n: usize| {
-            let features: Vec<Value> = (0..n)
-                .map(|i| json!({ "key": format!("f{i}"), "purpose": "p".repeat(900) }))
-                .collect();
-            json!({ "areas": [{ "name": "Buying", "features": features }],
-                "notes": ["a"], "markdown": "m".repeat(900 * n) })
-        };
-        assert_eq!(handbook_that_fits(book(2)), book(2), "a short one is whole");
-        let long = handbook_that_fits(book(40));
-        assert!(long.get("markdown").is_none() && long.get("areas").is_none());
-        assert_eq!(long["entries"].as_array().map(Vec::len), Some(40));
-        assert_eq!(long["entries"][39]["area"], "Buying");
-        assert_eq!(long["notes"].as_array().map(Vec::len), Some(2));
-    }
 
     #[test]
     fn every_listed_tool_is_answered_and_others_are_not() {

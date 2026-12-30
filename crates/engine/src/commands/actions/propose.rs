@@ -150,6 +150,7 @@ fn last_seen(pid: &str, f: &Finding, host: &str) -> Draft {
             flag: None,
             method: None,
             recorded: false,
+            after: None,
         },
         markdown: md,
         app_outcomes: f.app_outcomes.clone(),
@@ -166,6 +167,19 @@ pub struct ProposeInput {
     /// What the agent plans to do.
     #[serde(default)]
     pub note: Option<String>,
+    /// A short question that a person can answer with yes (D-383).
+    #[serde(default)]
+    pub title: Option<String>,
+    /// The amount of work, in a few words.
+    #[serde(default)]
+    pub work: Option<String>,
+    /// The value expected of a measure, by a day.
+    #[serde(default)]
+    pub expected: Option<Expected>,
+    /// The change is to remove the feature that the finding is about: the
+    /// ticket then holds the steps of a removal (D-385).
+    #[serde(default)]
+    pub retire: bool,
     /// What the agent expects of the change (#1092, D-235).
     #[serde(default)]
     pub prediction: Option<predictions::Prediction>,
@@ -218,7 +232,11 @@ impl Command for Propose {
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ProposeInput) -> Result<Action, Error> {
         let options = options(&input.options)?;
+        let title = terms::title(input.title.as_deref())?;
+        let work = terms::work(input.work.as_deref())?;
         let p = project(host, &input.project).await?;
+        let map = host.feature_map(&p.id).await.map(|(m, _)| m);
+        let value = terms::expected(input.expected, map.as_ref(), today())?;
         let Everything { all, tracked, .. } = everything(host, &p).await?;
         let a = find(all, &input.id)?;
         if a.state == State::Dismissed {
@@ -232,6 +250,11 @@ impl Command for Propose {
                     .into(),
             ));
         }
+        let leaving = if input.retire {
+            Some(removal::feature(host.meta(), &p.id, &a)?)
+        } else {
+            None
+        };
         let read = record(&a, &tracked);
         let expected = predictions::ready(
             host.meta(),
@@ -244,21 +267,25 @@ impl Command for Propose {
             predictions::keep(host.meta(), &p.id, expected.as_ref())?;
             return Ok(a);
         }
-        let draft = tickets::draft(
-            host,
-            &p,
-            &a.finding.kind,
-            &a.finding.subject,
-            &input.host,
-            None,
-        )
-        .await;
-        let draft = match (draft, &read.proposed) {
-            (Ok(d), _) => d,
+        let of = (a.finding.kind.as_str(), a.finding.subject.as_str());
+        let (draft, removes) = match &leaving {
+            Some(key) => {
+                let (d, r) = removal::drafted(host, &p, &a.id, key, &input.host).await?;
+                (Ok(d), Some(r))
+            }
+            None => {
+                let d = tickets::draft(host, &p, of.0, of.1, &input.host, None).await;
+                (d, None)
+            }
+        };
+        let (draft, removes) = match (draft, &read.proposed) {
+            (Ok(d), _) => (d, removes),
             // The finding left while the person waited for the answer.
-            (Err(_), Some(earlier)) => earlier.draft.clone(),
+            (Err(_), Some(earlier)) => (earlier.draft.clone(), earlier.removes.clone()),
             // It left before any proposal: the answer still reaches them.
-            (Err(_), None) if read.asked.is_some() => last_seen(&p.id, &a.finding, &input.host),
+            (Err(_), None) if read.asked.is_some() => {
+                (last_seen(&p.id, &a.finding, &input.host), None)
+            }
             (Err(e), None) => return Err(Error::Invalid(e)),
         };
         let case = Case {
@@ -274,6 +301,10 @@ impl Command for Propose {
         let proposal = Proposal {
             day: ymd(today()),
             note: bounded(input.note.as_deref().unwrap_or("")),
+            title,
+            work,
+            expected: value,
+            removes,
             draft,
             reader: input.reader,
             case,

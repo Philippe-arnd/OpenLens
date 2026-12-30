@@ -15,6 +15,7 @@ fn found(subject: &str, priority: Option<Priority>) -> Finding {
         priority,
         written: None,
         app_outcomes: Vec::new(),
+        numbers: Vec::new(),
     }
 }
 
@@ -27,6 +28,7 @@ fn tracked(id: &str, since: &str) -> Tracked {
         approved: None,
         dismissed: None,
         asked: None,
+        last: None,
     }
 }
 
