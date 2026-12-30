@@ -60,7 +60,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/handbook",
         "read",
-        "The product handbook (#1081): every feature of the map grouped by area, with its purpose, owner (mapped to a team member's display name, or why not; `owner_news` is what they hear), the outcomes it serves, stage, expected use, the users' words, targets, its health as the feature page gives it (read in the background and kept an hour; `health_read_at` is empty while it is being read), the latest releases that touched its code and the tickets that name it. Feedback is counts and the mean rating, never the texts. `markdown` says the same. `env` picks the environment (production by default).",
+        "The product handbook (#1081): every feature of the map grouped by area, with its purpose, owner (mapped to a team member's display name, or why not; `owner_news` is what they hear), the outcomes it serves, stage, expected use, the users' words, targets, its health as the feature page gives it (read in the background and kept an hour; `health_read_at` is empty while it is being read), the latest releases that touched its code and the tickets that name it, its pages (`routes`), its running `goals`, how many recommendations wait for a decision on it (`waiting`) and who uses and finishes it as Home shows it (`use`, over `use_period`, read with the health; no `finished` without a success event). `goals` and `waiting` are null when they could not be read. `without_owner` lists the features whose owner the map leaves empty, not those whose owner is no team member. Feedback is counts and the mean rating, never the texts. `markdown` says the same. `env` picks the environment (production by default).",
     ),
     (
         "GET",
