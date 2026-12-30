@@ -38,6 +38,7 @@ mod commands;
 mod decisions_inbox;
 mod dependencies;
 mod digest_map_change;
+mod environment_list;
 mod event_pages;
 mod evidence;
 mod explore;

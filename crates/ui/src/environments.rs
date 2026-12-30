@@ -456,11 +456,13 @@ mod tests {
     fn the_times_are_read_in_the_project_zone_not_as_iso_strings() {
         // #556: the tab printed `2026-11-26T01:54:22.935195Z` as it came.
         let e = Environments {
-            days: 30,
+            days: openlens_engine::environments::WINDOW_DAYS,
             hosts: vec![HostRow {
                 environment: "production".into(),
                 host: "app.example.com".into(),
                 events: 5,
+                first_seen: "2026-11-20T08:00:00Z".into(),
+                since_before: false,
                 last_seen: "2026-11-26T01:54:22.935195Z".into(),
                 rule: None,
             }],

@@ -24,7 +24,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/environments",
         "read",
-        "Hosts per environment, host rules, unclassified hosts, aliases, hidden environments and checks per environment.",
+        "Hosts per environment over the last `days` (28), host rules, unclassified hosts, aliases, hidden environments and checks per environment. Each host has its `events`, `first_seen` and `last_seen` in these days; `since_before` is true when it already sent events on the first of them, so it is at least that old. `states` has the state of each environment now, as the status page says it: `operational`, `degraded`, `down`, `maintenance`, or `not_checked` when nothing checks it or not lately, with `since` and `last_check` (Unix seconds).",
     ),
     (
         "POST",
