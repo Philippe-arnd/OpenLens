@@ -444,7 +444,7 @@ pub trait Host: Sync {
     fn project(&self, id: &str) -> impl Future<Output = Option<Project>> + Send;
     /// The project's latest valid feature map, with its version.
     fn feature_map(&self, project: &str) -> impl Future<Output = Option<(FeatureMap, i64)>> + Send;
-    /// The board for these filters (cached by the host).
+    /// What Home shows for these filters (cached by the host).
     fn board(
         &self,
         project: &str,
@@ -452,7 +452,7 @@ pub trait Host: Sync {
         map: Option<(&FeatureMap, i64)>,
     ) -> impl Future<Output = crate::Result<Board>> + Send;
     /// The whole board for these filters: [`Self::board`] and the parts
-    /// computed on demand (#1198; both cached by the host).
+    /// computed on demand (#1198, #1318; all cached by the host).
     fn full_board(
         &self,
         project: &str,
@@ -461,9 +461,13 @@ pub trait Host: Sync {
     ) -> impl Future<Output = crate::Result<FullBoard>> + Send {
         async move {
             let home = self.board(project, f, map).await?;
-            let detail = Box::pin(crate::board_detail(self.query(), project, f, map, &home));
-            let detail = detail.await?;
-            Ok(FullBoard::of(home, detail))
+            let q = self.query();
+            let long = crate::Long::of(q, project, f, map.map(|(_, v)| v)).await;
+            let aside = Box::pin(crate::board_aside(q, project, f, map, &home, &long)).await?;
+            aside.all_read()?;
+            let detail = crate::board_detail(q, project, f, map, &home, &aside);
+            let detail = Box::pin(detail).await?;
+            Ok(FullBoard::of(home, aside, detail))
         }
     }
     /// What happened in the project over the last `days` (releases first

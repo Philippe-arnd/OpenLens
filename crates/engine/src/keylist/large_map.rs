@@ -153,7 +153,7 @@ async fn said(q: &QueryEngine, map: &FeatureMap, now: DateTime<Utc>) -> Value {
         "ladder": health.ladder.iter().find(|r| r.from == key(0)).unwrap().reached,
         "relations": crate::feature_relations(q, p, map, None, &f).await.unwrap(),
         "tracked": (tracked.all, tracked.release, tracked.before, tracked.without.get(&required(0))),
-        "flags": board.flag_cohorts,
+        "flags": board.aside.flag_cohorts,
         "sessions": board.sessions,
         "task_times": board.detail.task_times,
         "lifecycle": lifecycle.unwrap().total,

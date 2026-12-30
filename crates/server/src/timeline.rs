@@ -262,7 +262,7 @@ fn visited(
         newest_releases: newest.map(marker).collect(),
         ..openlens_engine::Board::default()
     };
-    b.in_flight = openlens_engine::commands::in_flight::in_flight(&state.meta, project, &b);
+    b.in_flight = openlens_engine::commands::in_flight::in_flight(&state.meta, project);
     let production = openlens_engine::releases::PRODUCTION;
     b.read_findings(&state.meta, project, production, "UTC");
     let who = (user, project, production);
@@ -354,7 +354,11 @@ fn info(p: &openlens_meta::Project) -> openlens_ui::ProjectInfo<'_> {
 
 /// The board of Home, for the active people of each day: no query of its
 /// own, and the list does not wait for a cold one (#1317).
-async fn people(state: &AppState, project: &str, tz: &str) -> openlens_ui::FromHome {
+async fn people(
+    state: &AppState,
+    project: &str,
+    tz: &str,
+) -> openlens_ui::FromHome<openlens_engine::Board> {
     let map = crate::load_map(state, project).await;
     let map = map.as_ref().map(|(m, v)| (m, *v));
     let f = openlens_engine::Filters {

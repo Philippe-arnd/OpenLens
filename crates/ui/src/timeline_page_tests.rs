@@ -4,7 +4,7 @@ use crate::FromHome;
 use openlens_engine::{CurveDay, UnreadReason};
 
 const TODAY: &str = "2026-12-28";
-static LOST: FromHome = FromHome::Unread(UnreadReason::Memory);
+static LOST: FromHome<Board> = FromHome::Unread(UnreadReason::Memory);
 
 fn mark(day: &str, what: What, text: &str) -> Mark {
     Mark {
@@ -198,7 +198,7 @@ fn the_curve_has_the_days_before_and_the_releases_and_the_list_does_without_it()
         }))
     };
     let (some, none) = (home(12), home(0));
-    let page = |home: &FromHome| {
+    let page = |home: &FromHome<Board>| {
         html(&TimelineView {
             home,
             ..view(&marks, None)

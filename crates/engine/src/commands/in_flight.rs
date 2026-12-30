@@ -1,18 +1,15 @@
 //! What is in flight (#617): the goals and how far along they are, the
 //! tickets filed from findings and how far each is, and
-//! the flags running with their cohort result. The board shows it next
-//! to the usage chart, to close the act → compare loop.
+//! the flags running.
 //!
 //! It reads only what is already stored or computed: the goals and the
 //! hourly goals snapshot (the Goals page's numbers and its suggested
-//! target), the tickets, the flags, and the board's own flag cohorts. No
-//! query runs for it.
+//! target), the tickets and the flags. No query runs for it.
 
 use openlens_meta::Meta;
 use serde::Serialize;
 
 use super::{Error, flags, goals, tickets};
-use crate::{Board, FlagCohort};
 
 /// Rows shown per kind; the rest are counted.
 const SHOWN: usize = 3;
@@ -30,7 +27,7 @@ pub struct InFlight {
     pub tickets: Vec<Measured>,
     /// Filed tickets beyond those listed.
     pub more_tickets: usize,
-    /// Flags switched on, those with a cohort first (at most 3).
+    /// Flags switched on, by key (at most 3).
     pub flags: Vec<Running>,
     /// Running flags beyond those listed.
     pub more_flags: usize,
@@ -145,22 +142,19 @@ pub struct Measured {
     pub stage: Stage,
 }
 
-/// A flag switched on, with its sessions against everyone else's.
+/// A flag switched on.
 #[derive(Debug, Clone, Serialize)]
 pub struct Running {
     /// Flag key.
     pub key: String,
     /// Rollout percentage.
     pub rollout: u8,
-    /// Its cohort, when sessions carried it in the last 30 days.
-    pub cohort: Option<FlagCohort>,
 }
 
-/// What is in flight for `project`, next to the board `b` (whose flag
-/// cohorts it reuses). What cannot be read is marked, without the reason:
-/// the card is on share links too.
+/// What is in flight for `project`. What cannot be read is marked, without
+/// the reason: it is on share links too.
 #[must_use]
-pub fn in_flight(meta: &Meta, project: &str, b: &Board) -> InFlight {
+pub fn in_flight(meta: &Meta, project: &str) -> InFlight {
     let (((measured, suggestion), set), goals_unread) = or_unread(
         goals::measured(meta, project).and_then(|m| Ok((m, goals::open(meta, project)?))),
     );
@@ -208,17 +202,11 @@ pub fn in_flight(meta: &Meta, project: &str, b: &Board) -> InFlight {
         .into_iter()
         .filter(|f| f.enabled)
         .map(|f| Running {
-            cohort: b.flag_cohorts.iter().find(|c| c.flag == f.key).cloned(),
             key: f.key,
             rollout: f.rollout,
         })
         .collect();
-    running.sort_by(|a, b| {
-        b.cohort
-            .is_some()
-            .cmp(&a.cohort.is_some())
-            .then_with(|| a.key.cmp(&b.key))
-    });
+    running.sort_by(|a, b| a.key.cmp(&b.key));
     InFlight {
         more_goals: all_goals.len().saturating_sub(SHOWN),
         suggestion: if all_goals.is_empty() {
@@ -330,7 +318,7 @@ mod tests {
         };
         let all = serde_json::to_string(&[closed, not_done]).unwrap();
         meta.set_project_setting(&p, "tickets", &all).unwrap();
-        let shown = in_flight(&meta, &p, &Board::default());
+        let shown = in_flight(&meta, &p);
         assert_eq!(shown.tickets.len(), 1);
     }
 
@@ -353,7 +341,7 @@ mod tests {
             "goals_snapshot",
             serde_json::json!({ "rows": [["g2", 0.08, "open"]], "suggestion": tip }),
         );
-        let empty = in_flight(&meta, &p, &Board::default());
+        let empty = in_flight(&meta, &p);
         assert_eq!(empty.suggestion.as_ref(), Some(&tip));
         assert!(empty.goals.is_empty() && empty.tickets.is_empty() && empty.flags.is_empty());
         // Two goals; the snapshot measured only the second.
@@ -380,19 +368,7 @@ mod tests {
             .unwrap();
             flags::save(&meta, &p, &f, None).unwrap();
         }
-        let cohort = |flag: &str| FlagCohort {
-            flag: flag.into(),
-            with: crate::CohortStats::default(),
-            without: crate::CohortStats::default(),
-            p_errors: Some(0.01),
-            p_tasks: Some(0.2),
-            p_value: Some(0.2),
-        };
-        let b = Board {
-            flag_cohorts: vec![cohort("seen"), cohort("off")],
-            ..Board::default()
-        };
-        let d = in_flight(&meta, &p, &b);
+        let d = in_flight(&meta, &p);
         // A goal is set: no suggestion; each goal has its own numbers.
         assert!(d.suggestion.is_none());
         assert_eq!(d.goals.len(), 2);
@@ -402,12 +378,9 @@ mod tests {
         // Filed tickets only, the unmeasured one first.
         let titles: Vec<&str> = d.tickets.iter().map(|t| t.title.as_str()).collect();
         assert_eq!(titles, ["waiting", "measured"]);
-        // Flags switched on only, the one with sessions first, with its cohort.
+        // Flags switched on only.
         let keys: Vec<&str> = d.flags.iter().map(|f| f.key.as_str()).collect();
-        assert_eq!(keys, ["seen", "quiet"]);
-        assert!(d.flags[0].cohort.is_some() && d.flags[1].cohort.is_none());
-        let seen = d.flags[0].cohort.as_ref().unwrap();
-        assert_eq!(seen.p_errors, Some(0.01));
+        assert_eq!(keys, ["quiet", "seen"]);
     }
 
     /// Each part that cannot be read is marked, and the others still show.
@@ -415,7 +388,7 @@ mod tests {
     fn what_cannot_be_read_is_not_nothing_in_flight() {
         let meta = Meta::in_memory().unwrap();
         let p = meta.create_project("Shop", None).unwrap().id;
-        let read = || in_flight(&meta, &p, &Board::default());
+        let read = || in_flight(&meta, &p);
         assert!(!read().unread(), "a new project has nothing yet");
         let mut filed = ticket();
         filed.created = "2026-11-20".into();
@@ -438,7 +411,7 @@ mod tests {
             let p = meta.create_project("Shop", None).unwrap().id;
             meta.set_project_setting(&p, "tickets", &tickets).unwrap();
             meta.lose_table_for_tests(table).unwrap();
-            let d = in_flight(&meta, &p, &Board::default());
+            let d = in_flight(&meta, &p);
             assert_eq!(d.flags_unread, table == "flags", "{table}");
             assert_eq!(d.tickets_unread, table != "flags", "{table}");
             assert_eq!(d.goals_unread, table == "settings", "{table}");

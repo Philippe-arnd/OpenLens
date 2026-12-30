@@ -94,7 +94,7 @@ pub struct TimelineView<'a> {
     /// The releases are missing from `marks`: they could not be read.
     pub releases_unread: bool,
     /// The board of Home, which has the people of each day.
-    pub home: &'a crate::FromHome,
+    pub home: &'a crate::FromHome<Board>,
     /// What changed since the reader last came, with their time zone (#1060).
     pub since: Option<(&'a SinceVisit, &'a str)>,
     /// What the list is asked to show.
@@ -148,10 +148,15 @@ fn address(pid: &str, show: TimelineShow, days: i64) -> String {
 
 /// The active people of each day.
 fn people(v: &TimelineView<'_>) -> Markup {
+    let unread = |b: &Board| {
+        let mut all = b.unread.iter();
+        all.find(|u| u.block == BoardBlock::Curves)
+            .map(|u| u.reason)
+    };
     html! {
         section.card.tl-people aria-labelledby="tl-people-h" {
             h2 #tl-people-h { "Active people, per day" }
-            (v.home.show("Active people", Some(BoardBlock::Curves), |b| match &b.curves {
+            (v.home.show("Active people", unread, |b| match &b.curves {
                 Some(c) => curve(v, c),
                 None => html! { p.muted { "No day counted yet." } },
             }))
