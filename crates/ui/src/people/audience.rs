@@ -132,7 +132,7 @@ pub struct AudienceView<'a> {
     /// Why the list was refused, in words.
     pub refused: Option<&'a str>,
     /// The app sends `account`.
-    pub accounts: bool,
+    pub accounts: Option<bool>,
     /// The board of Home, for the sessions of each day and those of agents.
     pub home: &'a FromHome<openlens_engine::WithAside>,
 }
@@ -182,7 +182,11 @@ pub fn audience(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &AudienceView<'_
             (people(p, f, v))
             p {
                 a href=(detail_url(p.id, "/audience/visitors", f)) { "All visitors" } ": countries, devices and languages, logged in or not."
-                @if v.accounts { br; a href=(detail_url(p.id, "/accounts", f)) { "Accounts" } ": the companies or teams of your people." }
+                @if v.accounts != Some(false) {
+                    br; a href=(detail_url(p.id, "/accounts", f)) { "Accounts" }
+                    @if v.accounts.is_some() { ": the companies or teams of your people." }
+                    @else { ": whether your app sends them could not be read now." }
+                }
             }
             div.board.people { (crate::board::moved::audience(v.home)) }
         },
@@ -330,7 +334,7 @@ fn people(p: &ProjectInfo<'_>, f: &Filters, v: &AudienceView<'_>) -> Markup {
                 (search(&Search {
                     action: &format!("/p/{}/audience", p.id),
                     name: "search",
-                    label: if v.accounts { "Find a person or an account" } else { "Find a person" },
+                    label: if v.accounts == Some(true) { "Find a person or an account" } else { "Find a person" },
                     value: &v.ask.search,
                     kept: &kept,
                 }))

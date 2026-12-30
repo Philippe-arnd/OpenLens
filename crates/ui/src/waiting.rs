@@ -29,10 +29,6 @@ pub fn waiting_shell(
     wait: Option<u64>,
     bar: &ShellFilters<'_>,
 ) -> Markup {
-    let wait = match wait {
-        Some(s) => format!("This takes about {s} s."),
-        None => "This takes a few seconds.".to_owned(),
-    };
     layout_in(
         title,
         Some(p),
@@ -44,17 +40,32 @@ pub fn waiting_shell(
             bar.page,
             bar.with_period,
         ),
-        html! {
-            div.board-waiting role="status" aria-live="polite" {
-                span.spinner aria-hidden="true" {}
-                div {
-                    strong { (doing) }
-                    span.muted { (wait) }
-                    span.waiting-bar aria-hidden="true" { span {} }
-                }
-            }
-        },
+        panel(doing, wait),
     )
+}
+
+/// [`waiting_shell`] of a page without a filter bar.
+#[must_use]
+pub fn waiting_page(title: &str, p: &ProjectInfo<'_>, doing: &str) -> Markup {
+    layout(title, Some(p), panel(doing, None))
+}
+
+/// What is being done, and how long it takes: `wait` seconds when known.
+fn panel(doing: &str, wait: Option<u64>) -> Markup {
+    let wait = match wait {
+        Some(s) => format!("This takes about {s} s."),
+        None => "This takes a few seconds.".to_owned(),
+    };
+    html! {
+        div.board-waiting role="status" aria-live="polite" {
+            span.spinner aria-hidden="true" {}
+            div {
+                strong { (doing) }
+                span.muted { (wait) }
+                span.waiting-bar aria-hidden="true" { span {} }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -97,5 +108,20 @@ mod tests {
             assert!(head.contains(has), "{has}: {head}");
         }
         assert!(head.contains(crate::filters_tag()), "{head}");
+    }
+
+    #[test]
+    fn a_page_without_filters_waits_the_same_way() {
+        let p = ProjectInfo {
+            id: "p1",
+            name: "P",
+            key: "k",
+        };
+        let s = waiting_page("Releases", &p, "Comparing the releases…").into_string();
+        assert!(s.contains("<title>Releases"), "{s}");
+        let main = &s[s.find("<main").unwrap()..s.rfind("</main>").unwrap()];
+        assert!(main.contains("Comparing the releases…"), "{main}");
+        assert!(main.trim_end().ends_with("</div></div>"), "{main}");
+        assert!(!main.contains("<select"), "{main}");
     }
 }

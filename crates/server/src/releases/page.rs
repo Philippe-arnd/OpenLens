@@ -10,7 +10,7 @@ use axum::response::Response;
 use openlens_engine::Filters;
 use openlens_engine::commands::delivery::{DeliveryInput, with_releases};
 use openlens_engine::commands::releases::{ListInput, list_for_page, report_for_page};
-use openlens_engine::commands::{Error, Host, actions};
+use openlens_engine::commands::{Caller, Error, Host, actions};
 use openlens_engine::releases::{PRODUCTION, Release, Releases, State as Stands};
 use openlens_engine::verdict::Report;
 use openlens_ui::{ReleasesView, TopRelease};
@@ -76,15 +76,30 @@ pub(crate) async fn page(
     Path(id): Path<String>,
     Query(q): Query<Asked>,
 ) -> Response {
-    let (state, q) = (&state, &q);
     let Some(p) = state.project(&id).await else {
         return html_page(
             StatusCode::NOT_FOUND,
             openlens_ui::message("Not found", "No such project."),
         );
     };
+    let caller = crate::commands::caller(&state, &headers);
+    let shell = openlens_ui::waiting_page("Releases", &info(&p), "Comparing the releases…");
+    // Streamed when slow (#686, D-073).
+    crate::streamed::page(shell, content(state, p, q, caller)).await
+}
+
+fn info(p: &openlens_meta::Project) -> openlens_ui::ProjectInfo<'_> {
+    openlens_ui::ProjectInfo {
+        id: &p.id,
+        name: &p.name,
+        key: &p.api_key,
+    }
+}
+
+/// The page, computed now.
+async fn content(state: AppState, p: openlens_meta::Project, q: Asked, caller: Caller) -> Response {
+    let (state, q) = (&state, &q);
     let asked = named(q.env.as_ref());
-    let caller = crate::commands::caller(state, &headers);
     let input = ListInput {
         project: p.id.clone(),
         environment: asked.map(str::to_owned),
@@ -109,8 +124,7 @@ pub(crate) async fn page(
         ..Filters::default()
     };
     // The delivery card (#523), read from the same list so the findings
-    // that fail its changes (#611) are read once: left out when it cannot
-    // be computed.
+    // that fail its changes (#611) are read once.
     let delivery = DeliveryInput {
         project: p.id.clone(),
         environment: asked.map(str::to_owned),
@@ -121,6 +135,9 @@ pub(crate) async fn page(
         crate::explore::filter_bar(state, &p.id, &filters, None),
         with_releases(state, delivery, &r),
     );
+    let delivery = delivery
+        .inspect_err(|err| tracing::warn!(project = %p.id, %err, "the delivery was not read"))
+        .ok();
     let refused = match &compared {
         Some(Err(Error::Invalid(why))) => Some(why.as_str()),
         _ => None,
@@ -136,7 +153,7 @@ pub(crate) async fn page(
     };
     let notes = match &compared {
         Some(Ok(report)) => notes(state, &p.id, report, &ours),
-        _ => Vec::new(),
+        _ => Some(Vec::new()),
     };
     let waiting = actions::waiting_on_releases(&state.meta, &p.id, environment)
         .inspect_err(
@@ -159,11 +176,6 @@ pub(crate) async fn page(
         .flat_map(|(m, _)| m.features)
         .map(|f| (f.key, f.name))
         .collect();
-    let info = openlens_ui::ProjectInfo {
-        id: &p.id,
-        name: &p.name,
-        key: &p.api_key,
-    };
     let status = if refused.is_some() {
         StatusCode::BAD_REQUEST
     } else {
@@ -172,30 +184,31 @@ pub(crate) async fn page(
     html_page(
         status,
         openlens_ui::releases(
-            &info,
+            &info(&p),
             &ReleasesView {
                 list: &r,
                 asked,
                 environments: &environments,
                 environment,
                 top,
-                notes: &notes,
+                notes: notes.as_deref(),
                 waiting: waiting.as_ref(),
                 names: &names,
-                delivery: delivery.ok().as_ref(),
+                delivery: delivery.as_ref(),
             },
         ),
     )
 }
 
 /// The notes of the timeline in one of the two periods compared, oldest
-/// first: what somebody wrote about these days.
+/// first: what somebody wrote about these days; none when they cannot be
+/// read.
 fn notes(
     state: &AppState,
     project: &str,
     report: &Report,
     ours: &[&Release],
-) -> Vec<(String, String)> {
+) -> Option<Vec<(String, String)>> {
     let day = |at: &str| at.get(..10).unwrap_or(at).to_owned();
     let this = ours.iter().find(|x| x.release == report.release);
     let this = this.map(|x| (day(&x.first_seen), day(&x.last_seen)));
@@ -203,18 +216,18 @@ fn notes(
     let before = before.map(|b| (day(&b.from), day(&b.to)));
     let periods: Vec<(String, String)> = this.into_iter().chain(before).collect();
     let Some(since) = periods.iter().map(|(from, _)| from).min() else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     let all = state
         .meta
         .notes(project, since)
         .inspect_err(|err| tracing::warn!(project, %err, "the notes were not read"))
-        .unwrap_or_default();
+        .ok()?;
     let mut out: Vec<(String, String)> = all
         .into_iter()
         .map(|(_, day, _, _, text)| (day, text))
         .filter(|(day, _)| periods.iter().any(|(from, to)| from <= day && day <= to))
         .collect();
     out.reverse();
-    out
+    Some(out)
 }

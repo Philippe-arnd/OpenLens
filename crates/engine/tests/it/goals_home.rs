@@ -112,6 +112,31 @@ async fn performance_has_a_point_per_release() {
     assert!(target > baseline, "{baseline} {target}");
 }
 
+/// Its point names the release and has the day of the reader, on which the
+/// other pages say that it came.
+#[tokio::test]
+async fn a_release_that_came_near_midnight_keeps_its_name_and_its_day() {
+    let late = noon(5) + Duration::minutes(11 * 60 + 30);
+    let paint = r#"{"$name":"LCP","$value":900,"$rating":"good"}"#;
+    let evs = [("$pageview", "{}"), ("$vital", paint)].map(|(event, props)| Event {
+        release: Some("v3".into()),
+        ..ev("ann", event, late, props)
+    });
+    let (_dir, q) = store(&evs);
+    for (tz, day) in [("UTC", noon(5)), ("Asia/Tokyo", noon(4))] {
+        let f = Filters {
+            tz: tz.into(),
+            ..Filters::default()
+        };
+        let w = goals::weekly(&q, "p", None, &f).await.unwrap();
+        let [point] = &w.home.releases[..] else {
+            panic!("one release: {:?}", w.home.releases);
+        };
+        assert_eq!(point.release, "v3");
+        assert_eq!(point.day, day.date_naive().to_string(), "{tz}");
+    }
+}
+
 /// Everyone anonymous: nobody can be seen to leave. A new goal is refused
 /// with the reason, and one set before is not measured, which is not 0.
 #[tokio::test]

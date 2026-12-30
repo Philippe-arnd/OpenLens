@@ -117,6 +117,24 @@ async fn a_comparison_that_cannot_be_read_leaves_the_list() {
     assert!(html.contains(r#"id="release-v1""#), "{html}");
 }
 
+/// Notes that cannot be read are not days without a note.
+#[tokio::test]
+async fn notes_that_cannot_be_read_are_said() {
+    let h = seeded().await;
+    let owner = login_cookie(&h).await;
+    let said = "The notes of these days could not be read now";
+    let (_, html) = page(&h, &owner, "").await;
+    assert!(!html.contains(said), "{html}");
+    h.state.meta.lose_table_for_tests("notes").unwrap();
+    let (status, html) = page(&h, &owner, "").await;
+    assert_eq!(status, StatusCode::OK);
+    let card = top(&html);
+    assert!(
+        card.contains(said) && card.contains("v3 against v2"),
+        "{card}"
+    );
+}
+
 /// With no release seen, the page leads to the deploy hook (#1369).
 #[tokio::test]
 async fn without_a_release_the_page_leads_to_the_deploy_hook() {

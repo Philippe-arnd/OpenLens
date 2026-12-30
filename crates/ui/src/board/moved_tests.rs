@@ -139,7 +139,7 @@ fn each_block_left_home_for_its_page() {
             shape: None,
             list: None,
             refused: None,
-            accounts: false,
+            accounts: Some(false),
             home: &home,
         },
     );

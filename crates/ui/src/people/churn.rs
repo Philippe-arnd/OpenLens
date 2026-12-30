@@ -45,6 +45,8 @@ pub struct ChurnExtras {
     pub audiences: Option<Vec<Audience>>,
     /// The goal on churn, and how the last day stands against it.
     pub goal: Option<GoalStanding>,
+    /// The goals could not be read: there may be one.
+    pub goal_unread: bool,
     /// The days and the account of the first quiet users, by id; none when
     /// they could not be read.
     pub beside: Option<HashMap<String, Beside>>,
@@ -139,6 +141,7 @@ pub fn churn(
                 @if let Some(s) = c.suggested.filter(|s| *s != c.window) {
                     p.notice { "9 gaps out of 10 between your users' active days last " strong { (s) " days" } " at most, over " (compact(c.suggested_from)) @if c.suggested_from == 1 { " gap" } @else { " gaps" } ". To follow them, set " code { "churn_after_days: " (s) } ". Nothing changes until the feature map says so." }
                 }
+                @if x.goal_unread { p.alert role="alert" { "The goal on churn could not be read now. Reload to try again." } }
                 (curve(b, c, x.goal.as_ref()))
                 (when_they_leave(c))
                 (super::churn_compare::compare(pid, f, c))
@@ -417,9 +420,11 @@ fn arrivals(c: &ChurnReport) -> Markup {
             (section("By role", html! {
                 div.scroll { table {
                     thead { tr { th scope="col" { "Role" } (th_num("Users")) (th_num("Still here at 30 days")) } }
-                    tbody { @for (r, n, s) in &c.by_role { tr { th scope="row" { (r) } td.num { (compact(*n)) } td.num { (pct(*s)) } } } }
+                    tbody { @for (r, n, s) in &c.by_role { tr { th scope="row" { (r) } td.num { (compact(*n)) } td.num {
+                        @if let Some(s) = s { (pct(*s)) } @else { span.muted { "not known yet" } }
+                    } } } }
                 } }
-                p.muted.small { "Users first seen in these 90 days." }
+                p.muted.small { "Users first seen in these 90 days. A share is not known yet when nobody with the role was followed for 30 days." }
             }))
         }
     }

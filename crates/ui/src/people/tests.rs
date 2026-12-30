@@ -364,7 +364,8 @@ fn retention_page() -> (Vec<RetentionRow>, String) {
     let stay = Stay {
         window: 14,
         users: 40,
-        survival: vec![(0, 1.0), (7, 0.8), (30, 0.45), (60, 0.45), (90, 0.2)],
+        survival: vec![(0, 1.0), (7, 0.8), (30, 0.45), (60, 0.45), (89, 0.2)],
+        followed_days: Some(89),
         median_days: Some(21),
     };
     let html = render(retention(
@@ -617,10 +618,42 @@ fn the_survival_curve_steps_down_as_users_leave_and_says_its_points() {
     assert!(ys[0] < ys[4]);
     // The text alternative lists every point.
     let desc = &svg[svg.find("<desc").unwrap()..svg.find("</desc>").unwrap()];
-    for (d, s) in [(0, 1.0), (7, 0.8), (30, 0.45), (60, 0.45), (90, 0.2)] {
+    for (d, s) in [(0, 1.0), (7, 0.8), (30, 0.45), (60, 0.45), (89, 0.2)] {
         assert!(desc.contains(&format!("day {d}: {}", pct(s))), "{desc}");
     }
     assert!(svg.contains("role=\"img\"") && svg.contains("aria-labelledby="));
+    // The end of the curve is among the numbers, never a day after it.
+    assert!(html.contains("After 89 days") && !html.contains("After 90 days"));
+    assert!(!html.contains("Not known yet"), "{html}");
+}
+
+/// An app of 20 days: no number for 30 days or more, and no curve there.
+#[test]
+fn a_young_app_says_what_is_not_known_yet() {
+    let stay = Stay {
+        window: 14,
+        users: 12,
+        survival: vec![(0, 1.0), (7, 0.9), (14, 0.8), (20, 0.8)],
+        followed_days: Some(20),
+        median_days: None,
+    };
+    let html = render(retention(
+        &project(),
+        &Board::default(),
+        &Filters::default(),
+        Some(&[]),
+        Some(&stay),
+        None,
+    ));
+    assert!(
+        html.contains("After 30 days: not known yet, nobody was followed for more than 20 days."),
+        "{html}"
+    );
+    assert_eq!(html.matches("Not known yet").count(), 3, "30, 60 and 90");
+    assert!(html.contains("<dt>After 7 days</dt><dd>90%</dd>"), "{html}");
+    let svg = &html[html.find("<svg class=\"survival\"").unwrap()..];
+    let svg = &svg[..svg.find("</svg>").unwrap()];
+    assert!(svg.contains(">day 20<") && !svg.contains("day 30"), "{svg}");
 }
 
 #[test]

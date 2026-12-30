@@ -101,8 +101,8 @@ pub(crate) struct PageQuery {
     limit: Option<String>,
 }
 
-/// `GET /p/{id}/routes`: Quality › Routes, `routes.list` over the trend's
-/// ten days in the context bar's environment.
+/// `GET /p/{id}/routes`: Quality › Routes, `routes.list` over the last
+/// [`PAGE_DAYS`] days in the context bar's environment.
 pub(crate) async fn page(
     _: crate::access::Session,
     State(state): State<AppState>,

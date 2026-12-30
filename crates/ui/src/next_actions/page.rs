@@ -15,6 +15,9 @@ pub struct RecommendationAt {
     /// Of the form that records the issue: its fields are `issue-url` and
     /// `issue-closed`.
     pub errors: FormErrors,
+    /// Of the prediction: `expect-direction`, `expect-confidence` and
+    /// `expect-size`.
+    pub expect: FormErrors,
 }
 
 /// What a decision came to.
@@ -149,12 +152,15 @@ pub fn recommendation(
                 @if admin && v.action.as_ref().is_some_and(|a| a.state == State::Approved && a.ticket.is_none()) {
                     (record(&base, &at.errors))
                 }
+                // Refused because there is nothing to predict any more.
+                @if !v.can_predict { (at.expect.summary()) }
                 @if v.can_predict && admin {
                     section.card aria-labelledby="predict-h" {
                         h2 #predict-h { "Your own prediction" }
                         p.muted { "Say what you expect before the change ships. It is compared with what happens." }
+                        (at.expect.summary())
                         form.nc-form method="post" action={ (base) "/predict" } {
-                            (crate::product_memory::expect_fields())
+                            (crate::product_memory::expect_fields(&at.expect))
                             button.btn type="submit" { "Keep it" }
                         }
                     }

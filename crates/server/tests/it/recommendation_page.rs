@@ -73,6 +73,40 @@ async fn an_issue_opened_by_hand_is_recorded() {
     assert!(log.contains("ticket.record"), "{log}");
 }
 
+/// A prediction that is refused keeps what was typed, on the page it was
+/// typed on.
+#[tokio::test]
+async fn a_refused_prediction_keeps_what_was_typed() {
+    let h = harness();
+    let page = format!("/p/default/actions/{}", finding(&h, "default"));
+    let admin = login_cookie(&h).await;
+    let predict = format!("{page}/predict");
+    // Not approved yet: there is no form, and the page says why.
+    let good = "direction=improve&confidence=70&size=0.05";
+    let (s, html) = post_form_body(&h, &predict, &admin, good).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(html.contains("Approve this action before"), "{html}");
+    let (s, _) = post_form_body(&h, &format!("{page}/approve"), &admin, "").await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+
+    let bad = "direction=improve&confidence=170&size=0.05";
+    let (s, html) = post_form_body(&h, &predict, &admin, bad).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    for part in [
+        "<details open>",
+        "<option value=\"improve\" selected>",
+        "value=\"170\"",
+        "value=\"0.05\"",
+        "<a href=\"#expect-confidence\">How sure you are is from 0 to 100%.</a>",
+    ] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+    let (s, _) = post_form_body(&h, &predict, &admin, good).await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    let (s, _) = post_form_body(&h, "/p/default/actions/nothing/predict", &admin, good).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
 #[tokio::test]
 async fn an_address_of_nothing_here_is_not_found() {
     let h = harness();

@@ -69,6 +69,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - the pages of a feature come the slowest first, and no longer by use;
   - the timeline has every release of the last 90 days, 100 at most;
   - `alerts.set` changes only the fields it is given, in one step, and answers all of them: two changes made at the same time both hold;
+  - `churn` has `followed_days`, the longest time that somebody was followed (89 days at most): `survival` stops there, where it went to 90 days, and the share of a role after 30 days is null when nobody with it was followed that long;
   - `recurring_revenue` still gives the amounts when the events cannot be read, and says what is missing.
 - **On a large app, Goals, Next actions and the digest open faster** (#1317): they share one read of the last 16 weeks, kept for up to an hour in proportion to what it cost ([D-266](docs/decisions/D-266.md)).
 - **The feature map is at `/p/{project}/map`.** `/p/{project}/features` is the list of the features.
@@ -96,14 +97,24 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The goals still show when the objectives cannot be read.**
 - **After a start, Home is computed before the reasons people left** (#1317), which read 90 days of events beside it.
 - **A page that has a board computed beside it leaves a query slot to the other pages** (#1317), whatever its filters.
+- ***Last 7 days* on the *Events* page reads the last 7 whole days** (#1294). The list and its count covered 28 days.
+- **A slow *Audience* or *Lifecycle* page still says whom it counts** (#1294), in an app that measures people anonymously. Past half a second, it named them as in any other app.
+- **The days and the account of every person listed under *Going quiet*** (#1294). They were missing from the 51st on.
+- **The best release of a measure on *Goals*, and what moved a goal, name the right release** (#1294) when two came on the same day, or when one came near midnight.
+- **Pages say what could not be read** (#1294): the goal on *Churn*, whether your app sends accounts, and on *Releases* the notes and the delivery. They were left out without a word.
+- **Replays by activity say that only the 200 latest recordings are in the list** (#1294), and *Pages* says that its Web Vitals are those of the last 7 days.
 - **The errors named on Home read the days of the period once** (#1313), instead of 90 days three times.
 - **Home counts the requests of the server without reading their times** (#1317), which it does not show: a board computed again is about a quarter shorter on a large app.
+- **The *Releases* page shows at once and says that it compares the releases** (#1368), instead of leaving the previous page for several seconds on a large app.
 - **A person's page no longer says that they stopped using a feature at a release** when they used it again after the period shown (#1404).
 - **The Web Vitals behind an answer of Ask link to the *Pages* page**, which shows them (#1317).
 - **The digest, the project list, the setup and the sign-in link say *Struggle* and *Home*, like the pages** (#1294).
 - **The dialog of a paused alert rule says that saving the rule starts it again** (#1378).
 - **The replays of one environment show when a project records many sessions with long ids** (#1062). The page said that the recordings could not be read.
 - **The *Uptime* page no longer loads again over what an admin is typing** (#1373), nor over an open dialog.
+- **A form that is refused keeps what was typed** (#1294): the one of an objective, the prediction on a next action, and the goals when the numbers cannot be read. Each error is on its field.
+- **People › Retention says nothing of days that nobody has lived yet** (#1294): the curve stops at the longest time that somebody was followed, and a number after it reads *Not known yet*. An app of 20 days had a share after 30, 60 and 90 days.
+- **A session that meets the same error before and after midnight counts once in the days of that error** (#1313), as it does in the curve of all the errors.
 - **A goal page loaded again after a refused change shows the goals** (#1294), and no longer an error.
 - **The comparison of the performance on Home is no longer left out for a day that is not in it** (#1317), when the period before ends at midnight.
 - **An App maintainer sees the forms of *Environments***, which they may use.

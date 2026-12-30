@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
 use crate::accounts::MIN_USERS;
+use crate::churn::MAX_QUIET;
 use crate::people_list::{self, Ask, Keep, LAST_PAGE, PeopleList, SEARCHED, Search};
 use crate::rhythm::Cadence;
 use crate::{EngineError, Filters};
@@ -140,7 +141,7 @@ pub struct Beside {
 
 /// The days of the last `n`, up to yesterday, on which each of `ids` was
 /// active, and their account. For the people that another list chose: at most
-/// a page of them is read.
+/// [`MAX_QUIET`] of them, the longest of these lists.
 ///
 /// # Errors
 /// The project is not there, or the days or the people cannot be read.
@@ -152,7 +153,7 @@ pub async fn beside<H: Host>(
     n: i64,
 ) -> Result<HashMap<String, Beside>, Error> {
     let p = host.project(project).await.ok_or(Error::NotFound)?;
-    let ids = ids.get(..people_list::PAGE).unwrap_or(ids);
+    let ids = ids.get(..MAX_QUIET).unwrap_or(ids);
     let storage = |e: openlens_meta::MetaError| Error::Unavailable(e.to_string());
     let named = named(&host.meta().account_plans(&p.id).map_err(storage)?);
     let map = host.feature_map(&p.id).await.map(|(m, _)| m);

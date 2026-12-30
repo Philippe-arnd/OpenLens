@@ -87,7 +87,7 @@ pub(crate) async fn page(
     let form = (q.set.is_some() || q.change.is_some()).then(|| GoalForm {
         kpi: q.set.filter(|k| !k.is_empty()),
         change: q.change,
-        errors: FormErrors::new(),
+        ..GoalForm::default()
     });
     let reader = RowActions {
         me: Some((v.id.as_str(), v.admin)),
@@ -114,7 +114,7 @@ fn shown(
     openlens_ui::goals(&info, ev, &deadline, form, reader)
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct NewObjective {
     title: String,
     #[serde(default)]
@@ -126,6 +126,29 @@ pub(crate) struct NewObjective {
     end: String,
 }
 
+impl NewObjective {
+    /// The refusal `e` on the field it is about, as far as its words say it,
+    /// with what was typed.
+    fn refused(&self, e: &Error) -> FormErrors {
+        let said = e.to_string();
+        let id = if said.starts_with("Say what the objective") {
+            "objective-title"
+        } else if said.starts_with("Pick one to three") {
+            "objective-goal1"
+        } else if said.starts_with("The period ends") {
+            "objective-end"
+        } else {
+            ""
+        };
+        FormErrors::field(id, &said)
+            .keep("objective-title", &self.title)
+            .keep("objective-goal1", &self.goal1)
+            .keep("objective-goal2", &self.goal2)
+            .keep("objective-goal3", &self.goal3)
+            .keep("objective-end", &self.end)
+    }
+}
+
 /// `POST /p/{id}/objectives` (admins, #272): `goals.set_objective`.
 pub(crate) async fn create_objective(
     _: crate::access::ProjectWrite,
@@ -134,6 +157,7 @@ pub(crate) async fn create_objective(
     Path(id): Path<String>,
     Form(f): Form<NewObjective>,
 ) -> Response {
+    let typed = f.clone();
     let input = cmd::SetObjectiveInput {
         project: id,
         title: f.title,
@@ -148,14 +172,24 @@ pub(crate) async fn create_objective(
             Redirect::to(&format!("/p/{project}/goals")).into_response()
         }
         Err(e) => {
+            let form = GoalForm {
+                objective: true,
+                errors: typed.refused(&e),
+                ..GoalForm::default()
+            };
+            let status = match e {
+                Error::Invalid(_) | Error::NotFound => StatusCode::BAD_REQUEST,
+                _ => StatusCode::SERVICE_UNAVAILABLE,
+            };
             let m = match e {
                 Error::NotFound => "No such project.".to_owned(),
                 e => e.to_string(),
             };
-            html_page(
-                StatusCode::BAD_REQUEST,
-                openlens_ui::message("Can't set that objective", &m),
-            )
+            form::refused(&state, &headers, &project, (status, &form))
+                .await
+                .unwrap_or_else(|| {
+                    html_page(status, openlens_ui::message("Can't set that objective", &m))
+                })
         }
     }
 }

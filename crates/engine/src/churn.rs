@@ -113,7 +113,13 @@ pub struct ChurnReport {
     /// `by_release` and `by_role` are about them (D-275).
     pub arrived: i64,
     /// Survival: (days since first visit, share still active), Kaplan–Meier.
+    /// Its last point is at `followed_days`.
     pub survival: Vec<(i64, f64)>,
+    /// The longest time that one of them was followed, in days since their
+    /// first visit: until now, or until they left. Nothing is known of the
+    /// days after it. None when nobody arrived.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub followed_days: Option<i64>,
     /// Median lifetime in days, when the curve crosses one half.
     pub median_days: Option<i64>,
     /// Churned users by week of life at departure (0 = first week).
@@ -143,8 +149,9 @@ pub struct ChurnReport {
     /// Churn by the release users arrived on: (release, users, churned share).
     pub by_release: Vec<(String, i64, f64)>,
     /// Survival by role: (role, users, share still active 30 days after
-    /// their first visit).
-    pub by_role: Vec<(String, i64, f64)>,
+    /// their first visit). No share for a role that nobody was followed in
+    /// for 30 days.
+    pub by_role: Vec<(String, i64, Option<f64>)>,
     /// Users who sent the map's `churn_event` (counted as churned).
     pub cancelled: i64,
     /// What differs between the users who left and those who stayed: the
@@ -207,7 +214,7 @@ pub struct WinBack {
 
 /// The days since their first visit at which the share of the users still
 /// active is given.
-const SURVIVAL_AT: [i64; 12] = [0, 1, 2, 3, 7, 14, 21, 30, 45, 60, 75, 90];
+const SURVIVAL_AT: [i64; 11] = [0, 1, 2, 3, 7, 14, 21, 30, 45, 60, 75];
 
 /// The days of the window that are read whole. Only a first visit on one of
 /// them is followed from the start: someone who was there before is no new
@@ -348,6 +355,24 @@ pub fn survival(lives: &[(i64, bool)], at: &[i64]) -> Vec<(i64, f64)> {
             (d, v)
         })
         .collect()
+}
+
+/// How long someone was followed, in days since their first visit: until
+/// they left, or until now. `days` is the time between their first and their
+/// last visit, `since` the time since that one.
+pub(crate) fn followed(days: i64, since: i64, gone: bool) -> i64 {
+    (if gone { days } else { days + since }).max(0)
+}
+
+/// The survival curve of `lives`, up to the longest time that someone was
+/// `followed`: after it, the share would only look unchanged.
+fn curve(lives: &[(i64, bool)], followed: Option<i64>) -> Vec<(i64, f64)> {
+    let Some(end) = followed else {
+        return Vec::new();
+    };
+    let mut at: Vec<i64> = SURVIVAL_AT.into_iter().filter(|d| *d < end).collect();
+    at.push(end);
+    survival(lives, &at)
 }
 
 /// The churn numbers of the board's Retention tile (#616): the churn
@@ -510,5 +535,23 @@ mod tests {
         assert!((s[3].1 - 1.0 / 3.0).abs() < 1e-9);
         assert!((s[4].1 - 1.0 / 3.0).abs() < 1e-9);
         assert_eq!(survival(&[], &[7]), vec![(7, 1.0)]);
+    }
+
+    /// An app of 20 days knows nothing of the day 30.
+    #[test]
+    fn the_curve_stops_with_the_longest_time_followed() {
+        // Gone after 5 days, or last seen 3 days ago, 17 days after the first.
+        let of = [followed(5, 15, true), followed(17, 3, false)];
+        assert_eq!(of, [5, 20]);
+        let lives = [(5, true), (17, false)];
+        let days = |end| {
+            let c = curve(&lives, end);
+            c.into_iter().map(|p| p.0).collect::<Vec<_>>()
+        };
+        assert_eq!(days(Some(20)), [0, 1, 2, 3, 7, 14, 20]);
+        assert_eq!(days(Some(7)), [0, 1, 2, 3, 7], "no day twice");
+        assert_eq!(days(Some(0)), [0]);
+        assert!(days(None).is_empty());
+        assert_eq!(curve(&lives, Some(20)).last(), Some(&(20, 0.5)));
     }
 }

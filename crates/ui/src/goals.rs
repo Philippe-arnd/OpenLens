@@ -116,6 +116,9 @@ pub fn goals(
     viewer: RowActions<'_>,
 ) -> Markup {
     let admin = viewer.admin();
+    // The dialog of an objective that was refused is not the one of a goal.
+    let refused = form.filter(|f| f.objective).map(|f| &f.errors);
+    let form = form.filter(|f| !f.objective);
     let page = format!("/p/{}/goals", p.id);
     // `?confirm=remove&item=<id>`: the dialog removing that goal or
     // objective (#681); its POST checks the typed word.
@@ -153,7 +156,7 @@ pub fn goals(
                 (objectives::open(p.id, ev, admin))
                 // Where the board's "Set goal" lands for someone who cannot.
                 @if !admin { p.muted.small #set-goal-h { "Only an admin can set a goal." } }
-                @if admin && n > 0 { (objectives::set(p.id, &ev.rows, deadline)) }
+                @if admin && (n > 0 || refused.is_some()) { (objectives::set(p.id, &ev.rows, deadline, refused)) }
                 (list::past_goals(p.id, ev, admin))
                 (objectives::past(ev))
             }

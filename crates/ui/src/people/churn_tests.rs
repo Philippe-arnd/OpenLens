@@ -103,6 +103,18 @@ fn the_curve_has_the_tone_of_its_goal_and_is_blue_without_one() {
 }
 
 #[test]
+fn a_goal_that_cannot_be_read_is_not_no_goal() {
+    let said = "The goal on churn could not be read now";
+    assert!(!page(&report(), &ChurnExtras::default()).contains(said));
+    let x = ChurnExtras {
+        goal_unread: true,
+        ..ChurnExtras::default()
+    };
+    let html = page(&report(), &x);
+    assert!(html.contains(said) && curve(&html).contains("tone-use"));
+}
+
+#[test]
 fn no_curve_is_drawn_when_nobody_left_or_when_it_is_too_early() {
     let of = |daily| {
         let c = ChurnReport {

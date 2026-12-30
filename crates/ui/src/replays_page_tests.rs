@@ -156,6 +156,18 @@ fn the_links_of_the_list_keep_its_order_and_its_limit() {
     assert!(html.contains("Only a b") && html.contains("More than 5 min active"));
 }
 
+/// The order and the length by activity look at the latest recordings only.
+#[test]
+fn a_list_by_activity_says_that_it_is_made_of_the_latest() {
+    let read = listed(vec![rec("s1", 60, &[])]);
+    let said = format!("the {} latest recordings", openlens_replay::LIST_LIMIT);
+    assert!(!page(&read, None, View::default()).contains(&said));
+    for (sort, active) in [(Some("active"), None), (None, Some("5"))] {
+        let html = page(&read, None, View::from_query(sort, active));
+        assert!(html.contains(&said), "{html}");
+    }
+}
+
 #[test]
 fn the_rate_reason_names_the_budget_in_force() {
     let floor = openlens_engine::replay_rate::DAILY_BUDGET;

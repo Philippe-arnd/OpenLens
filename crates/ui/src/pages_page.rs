@@ -178,7 +178,7 @@ pub fn pages(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &PagesView<'_>) -> 
                     }
                 }
             }
-            (fold("Speed", "Web Vitals of these pages", crate::vitals::web_vitals(p.id, f, v.vitals), v.vitals.is_none()))
+            (fold("Speed", "Web Vitals of these pages, last 7 days", crate::vitals::web_vitals(p.id, f, v.vitals), v.vitals.is_none()))
             (fold("Struggle", "from recorded sessions", crate::struggle::section(
                 p.id,
                 days,
@@ -236,7 +236,7 @@ fn line(pid: &str, f: &Filters, v: &PagesView<'_>, x: &PageStats, max: i64) -> M
         ));
     }
     if !vitals.is_empty() || ttfb.is_some() {
-        facts.push(("Web Vitals", html! {
+        facts.push(("Web Vitals, last 7 days", html! {
             @for m in vitals {
                 span class={ "vital " (match m.rating { "good" => "good", "poor" => "bad", _ => "warn" }) } title={ (m.samples) " measurements" } {
                     (m.name) " " (openlens_engine::vitals::show(&m.name, m.p75))
