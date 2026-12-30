@@ -54,12 +54,12 @@ A finding does not need statistics to be true. A new error that breaks the only 
 ## After
 
 - **Record it** with `record_finding`: `kind`, `subject`, `conclusion`, `reason`. Name the `reads` it rests on: OpenLens reads their numbers itself and keeps them with the finding. Give a `priority` when it calls for something, and a `next_step`. It needs a write token. Write no user id, name or contact details.
-- **Record the quiet answers too.** *Healthy* and *not enough evidence* say that somebody looked. Without a finding, the board says *Not analysed yet*.
+- **Record the quiet answers too.** *Healthy* and *not enough evidence* say that somebody looked. Without a finding, Home says *Not analysed yet*.
 - **Revise it when the facts change:** `record_finding` with its `id`. The earlier versions stay. `changed_since` says what happened to the subject since. Close it with `close_finding` when it no longer holds or was acted on, with why.
 - **Turn it into work** when it calls for a change: `ticket_draft { kind: finding, subject: <id> }`, file the ticket with your own tools, then `record_ticket`. `kind: insight` with `<kind>:<subject>` drafts from a comparison of `insights`: its numbers, and no conclusion. `kind: release` needs an open finding that says the release regressed.
 - **Come back to the change.** `measure_ticket` gives the metric before and after for the days you ask for. Nothing concludes by itself: record a finding of kind `ticket` (`improved`, `worse`, `no_change` or `not_enough_evidence`). Read it again later: a gain can fade.
 
-The board, the digest, the portfolio, the next actions and GitHub show your finding in your words, by the priority you gave.
+Next actions, the digest, the portfolio and GitHub show your finding in your words, by the priority you gave.
 
 ## Rules
 

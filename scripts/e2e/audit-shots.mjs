@@ -105,7 +105,7 @@ async function finishSetup(tab) {
   });
   log.map = `${r.status()} ${(await r.text()).slice(0, 300)}`;
   try {
-    await tab.goto(`${server}/p/default/settings`);
+    await tab.goto(`${server}/p/default/settings?edit=address`);
     await tab.fill("#project-url", "https://app.example.com");
     await Promise.all([tab.waitForNavigation(), tab.locator("#project-url").press("Enter")]);
     log.app_url = "submitted";

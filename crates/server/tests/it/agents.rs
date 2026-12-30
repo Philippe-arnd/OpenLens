@@ -65,10 +65,13 @@ async fn a_preset_needs_only_the_provider_and_picks_the_models() {
         page.contains("Connected: Ollama (local), model qwen3, fast model qwen3"),
         "{page}"
     );
+    let line = |line: &str| format!("/settings/ai?edit={line}");
+    let page = body_text(get(&h, &line("model"), Some(&owner), false).await).await;
     assert!(
         page.contains("<option value=\"qwen3\">"),
         "the list feeds the model field"
     );
+    let page = body_text(get(&h, &line("server"), Some(&owner), false).await).await;
     assert!(page.contains("value=\"ollama\" selected"), "{page}");
     // A provider that does not answer: saved with the fallback, and said so.
     let (s, page) = post_form_body(

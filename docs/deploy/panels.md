@@ -10,7 +10,7 @@ Whatever the panel, the rules are those of [docker.md](docker.md):
 - **Port 8686,** behind the panel's proxy with HTTPS. Set `OPENLENS_PUBLIC_URL` to the public address.
 - **The first start** writes a single-use owner link, valid one hour, to `/data/owner-link.txt`, readable by the server's user only, never to the log (D-144). Print it with `docker exec <container> openlens owner-link` on the host (the image has no shell, so a panel console that opens one fails), or read the file in the data folder as root. With no access to the host, set `OPENLENS_ADMIN_TOKEN` before the first start instead. A new version also first copies the data to `backups/upgrade/` before it listens, so give it time on the first start after an update.
 - **Updates:** a redeploy pulls the channel tag again. On start, a new version backs up its data and refuses data from a newer release; to go back, redeploy the previous release (`:vX.Y.Z`), and if it refuses the data, put back the upgrade backup as in [docker.md](docker.md#roll-back).
-- **Backups:** *Projects → Storage and backups* in the dashboard, or `openlens backup --into /data/backups/daily --keep 7` from the panel's console or scheduled tasks, then copy the folder off the machine ([README.md](README.md#backups)).
+- **Backups:** *Administration → Storage* in the dashboard, or `openlens backup --into /data/backups/daily --keep 7` from the panel's console or scheduled tasks, then copy the folder off the machine ([README.md](README.md#backups)).
 
 The Compose file the panels below take:
 

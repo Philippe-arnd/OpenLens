@@ -1,6 +1,6 @@
 # Alert channels: formats, headers and the signed JSON body
 
-An alert channel (D-128, #800) is a webhook address or an ntfy topic, set for the instance (Settings → Alerts) or for one project (its *Alerts* tab). Each channel sends in its **format**, detected from the address unless you pick one.
+An alert channel (D-128, #800) is a webhook address or an ntfy topic, set for the instance (Administration → Alerts) or for one project (its *Alerts* tab). Each channel sends in its **format**, detected from the address unless you pick one.
 
 ## Formats
 

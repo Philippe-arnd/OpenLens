@@ -322,6 +322,8 @@ pub(crate) fn routes() -> Router<AppState> {
             "/p/{project}/settings",
             get(crate::settings::page).post(crate::settings::save),
         )
+        .route("/p/{project}/settings/left", post(crate::settings::left))
+        .route("/p/{project}/settings/icon", post(crate::settings::icon))
         .route(
             "/p/{project}/settings/rotate-key",
             post(crate::settings::rotate),
@@ -329,6 +331,14 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/p/{project}/settings/delete",
             post(crate::settings::delete),
+        )
+        .route(
+            "/p/{project}/settings/erase-data",
+            post(crate::settings::erase_data),
+        )
+        .route(
+            "/p/{project}/settings/person",
+            get(crate::settings::find_person),
         )
         .route("/p/{project}/export", get(crate::settings::export))
         .route("/p/{project}/digest", get(digest_page))

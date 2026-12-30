@@ -6,9 +6,71 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 <!-- 0.21 -->
 ### Added
+- **What each page now says is also in the API, the CLI and the agent tools** (UI v4, #1294). New since 0.20:
+  - *Home:* `churn.daily`, the churn of each day over 28 days and the 28 before; `movement`, who is new, back or gone; what changed in each feature, with its 95% range; `top_errors`, the three most frequent errors; and `performance`, the share of visits where every page was fast, answered fast and stayed still.
+  - *Errors:* `openlens-cli errors`, the share of the sessions with an error day by day, the browsers, up to three sessions to watch, and whether an error came back since the newest release.
+  - *People:* the list of the people of a period, with a search (`people`); one person over the days you choose; the way from a visit to a habit and the first pages in `acquisition`; the accounts whose amount changed in `recurring_revenue`. An account with fewer than 3 known users is never named.
+  - *Features:* one feature day by day (`feature_trend`), the performance of each of its pages, and the days you choose for the subtraction review.
+  - *Releases and alerts:* how many measures are clearly better and clearly worse in a release, with no verdict; how close each alert rule is to its limit (`gauge`); when the users were told of an incident; and, on the timeline, rollbacks and what each entry is about.
+  - *Behaviour:* the list of recorded sessions with what happened in each (`openlens-cli replays`), every page and not only the 15 most viewed, the fields of a form in their order, the map of one page, how sessions start in the feature flow, and how many events match a filter (`events_summary`).
+  - *Flags, surveys and feedback:* the effect of every flag (`flag_effects`), since when a flag reaches everyone, survey answers counted by mark or choice, and the feedback received since the latest release.
+  - *Settings:* what arrives by kind with its last time, how long before the disk is full, the last alert emails and why one was not sent, and an audit log that says what was set, can be searched and exported.
+- **You can undo a decision on a next action**: an approval until its issue is recorded, a dismissal while it lasts. Only a person can, never an agent.
+- **A proposal of your agent says more**: a question to answer with yes, the amount of work and the value it expects by a date. It can also ask to remove a feature.
+- **What came of each decision** (`action_history`): the value before, the one expected and the one since the release, counted once a day, and how many of the predictions were right.
+- **Goals on churn, on performance and on the active people**, with the value that Home shows. A goal can be changed and stays the same goal (`update_goal`), and one that ended keeps the value of its last day.
+- **The digest by email, for each person who wants it**: *Email me every Monday* on the Digest page, `openlens-cli digest-email on` or `set_digest_email` with your own token. You get one email, with a section for each project you chose.
+- **Any of the last 12 full weeks in the digest**, on its page and with `week` in the API and MCP.
+- **Erase what a project collected, and keep the project**: in *Project settings › Data*, with `openlens-cli erase-data <project>` or in the API. The key, the settings, the feature map and what your team wrote stay. It asks for the project's name and has no undo. Backups made before still hold the data.
+- **Answer a request about one person from *Project settings › Data***: type their email or their id to take out what OpenLens has on them, or to erase it.
+- **Change after how many days without activity somebody has left**, without pushing the feature map: in *Project settings › General*, with `openlens-cli features churn-window` or `set_churn_window`. Write the same value in your file, or its next push puts the old one back.
+- **A share link can have a note**, such as "For the board".
+- **Ask reads a measure day by day, a page and the counts of the feedback.** It never reads what a user wrote. When feedback themes are on, an admin who asks also gets their names and sizes.
+- **The handbook copies as text for your agent, and prints** with every line open.
 - **Route labels from your own OpenTelemetry** (#1277, D-355): the attribute `openlens.label` on `http.server.request.duration` splits a route's numbers, as `express({ label })` does in the Node SDK, with the same rule for what a label may be. The Python, Go, Ruby and PHP SDKs send no route stats, so this is the way to a label there, where the instrumentation lets an app add an attribute (see `sdk/SERVER.md`).
 
 ### Changed
+- **A new interface** (UI v4, #1294). Every page starts with its main number or its main question, lists read the same way, and the detail opens in place.
+  - **Home** (it was the Focus board) opens with four measures: active people, churn, sessions with errors and performance. Pick one to see its chart day by day, against the 28 days before and your goal, and what explains it. Below: the features people use most, how many decisions wait and the last analysis.
+  - **One meaning for each colour**: green for better than the goal, orange for too close to call, red for worse or an error, magenta for lost, blue for how many use. A number takes the colour of a goal only when it has one.
+  - **The menu has a new order**: Home, Next actions, Ask, Releases, Live, Quality, Behaviour, People and Product, then the settings. Next actions shows how many decisions wait. The name of the project opens your other projects.
+  - **Search (Ctrl K, or ⌘K)** has the pages under *Go to* and the actions under *Do*, and still finds a page by its old name.
+  - **A shorter filter bar**: the environment, the period and one *Filters* button. Each filter in use is a word that you click to remove.
+- **Next actions shows one decision at a time**, as a card: the question, a curve, the facts, what your agent proposes. *Dismiss* asks why in one tap. Each recommendation has its own page, and the *History* tab has every decision by month.
+- **Goals** has one line per goal: its value, its range, the target and how it stands. One dialog sets or changes a goal, and the measures without a goal have a suggested target.
+- **Errors** starts with the share of the sessions that met an error, day by day. Then the errors that still happen, and apart those not seen since the newest release. A line opens on the browsers, sessions to watch and a text for your coding agent. The failed requests are together at the end.
+- **People**
+  - *Audience* is about the people who use the app: who came, who left, how often, and the people themselves with a search. *All visitors* (map, devices, languages) and *Accounts* have a page of their own.
+  - *Retention* answers three questions: how long people stay, whether they come back, and how often they use each feature.
+  - *Churn* shows who left day after day, when they leave, what differs from those who stayed, and who goes quiet. It no longer waits for its longest numbers: they are counted once a day, and each card says up to which day.
+  - *Acquisition* goes from a visit to a habit, then lists where people come from. *See every step* opens the whole lifecycle.
+  - *Revenue* starts with the month and the accounts that moved. Its tab shows once the project has had a payment in production; the address and Search always lead to it.
+- **Features** lists each feature with the share of people who use it, how many finish and how much its code changed. The page of a feature starts with four numbers and has no tabs: *More about* leads to the rest. The feature map is behind the button *Map*.
+- **Releases** compares the live release with the one before: what is clearly better, what is clearly worse, and the rest in one click. You can compare any two. A release that a newer one took over is called *Replaced*. The deploy hook is in *Project settings › Install*.
+- **Live** starts with how many people are here now, then three checks: the app answers, the errors, the alerts. **Uptime** first says whether the app is up and how much time down your goal still allows. **Timeline** shows the active people of each day, then everything that happened, up to 90 days back.
+- **Alert rules** has one line per rule, with the value now and its limit. The suggested rules show without asking, and a rule opens in a dialog that you can check on the last 28 days. What OpenLens may do by itself (the standing orders) is at the end of this page; it was on Next actions.
+- **Events** starts with how many events the filters keep and a bar for each day, then the lines. **The page of a person** starts with their last 28 days, then what they use and their latest session; an admin finds *Take out the data* and *Forget this person* beside the title. Both pages read today too.
+- **Routes, Replays, Pages, Forms, Flags, Surveys and Feedback** are lists that open in place. Replays draws each session with what happened in it. Forms names the field where most people stop. Flags and Surveys have their switch on the line. Feedback starts with what comes back.
+- **The heatmap** has three views on a sketch of the page: *Clicks*, *Without effect* (it was *Rage clicks*) and *How far*. **Feature flow** draws three steps, with the way to a first success. **Handbook** has a line per feature.
+- **Ask** shows the curve behind an answer, where each number comes from and what the numbers do not prove. A change it proposes is said in words, and *No thanks* removes it.
+- **Project settings and Administration** are lines that you edit one at a time, so saving one setting never touches another. *Install* says first what arrives. *Alerts* says where alerts go and whether the last message worked. *Environments* sorts an address in one click. API tokens say in words what they may do and when they were last used.
+- **Administration: *Status page*** has one switch for each project. ***Storage*** says the backups, the space and the copy on S3, and moving old days to S3 now asks to type a word, because S3 becomes their only copy. ***Audit log*** reads as sentences, by day, with a search. ***About*** says since when the server runs.
+- **The Monday email looks like the Digest page**, beside the plain text. It holds no image, no address outside your server and no text of a user.
+- **The default period is the last 28 whole days**, the last one yesterday, on Home and on Errors, and in the API and the agent tools too (D-373). Today is given apart. It was the last 7 days on Home and the last 30 days on Errors. `window=rolling` on `board` and `window=fixed` on `errors` give the old ones. A shared Home reads the same 28 days; it read the last 7 and 30.
+- **Simpler names**: *Focus board* is *Home*, *Churn rate* is *Churn*, *Task completion* is *Finished*, *Active users* is *Active people*. The digest, the alerts and the goals use them too. Addresses, API fields, commands, saved goals and rules do not change. An objective closed before 0.21 keeps the name it had then, and its percentage.
+- **The weekly digest covers a calendar week**, Monday to Sunday in UTC, against the week before, and no longer the last 7 days. It opens with a story of three sentences at most, and says which changes are clear. An admin sees up to two texts of the week, on the page only.
+- **For scripts and agents that read the API:**
+  - on `board`, `completed_users` of a feature counts only people who used it, so it is never more than its `users`;
+  - in the feature flow, a session that used more than 5 features ends in `goes on`, where it said `exit`;
+  - the feature flow reads the period of the board, 30 days at most;
+  - the environments cover 28 days, not 30; `use_shape` gives 12 weeks, not 8, for an app read by the week; the map of a page covers 28 whole days, not 30 days;
+  - `latest_text` of a survey has only what people wrote, and no longer repeats the choices; these texts are also in `feedback`, with the source `survey`, and change no rating;
+  - `first_seen` of an error looks back 90 days, in every role and release;
+  - the pages of a feature come the slowest first, and no longer by use;
+  - the timeline has every release of the last 90 days, 100 at most;
+  - `alerts.set` changes only the fields it is given, in one step, and answers all of them: two changes made at the same time both hold;
+  - `recurring_revenue` still gives the amounts when the events cannot be read, and says what is missing.
+- **The feature map is at `/p/{project}/map`.** `/p/{project}/features` is the list of the features.
 - **After a person is erased, the pages of a large app are fast again sooner** (#1277, D-349): the daily tables that the pages read are made again first, for all the days of that person, and those that only SQL queries read come after them.
 - **The *Flags* tab of a feature reads the users of that feature alone** (#1277), no longer the health of the whole map. When they cannot be counted, the flags still show, and the tab says that their share is missing.
 - **A board reads the same days once** (#1277): the people of the month, the known users and the visitors come from one read, and so do the new accounts and those from before. The revenue looks for a payment first, and counts the active people, from the daily tables, only when there is one. No number changes.
@@ -28,6 +90,12 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - The limit of 5 people in Ask counts the people with a daily id as many as on an average day of the group (D-369). A group with few of them a day is left out: ask about a shorter time or a wider group.
 
 ### Fixed
+- **Uptime: *Up since*** gives the end of the last outage. It gave the start of an open alert.
+- **The goals still show when the objectives cannot be read.**
+- **An App maintainer sees the forms of *Environments***, which they may use.
+- **The update check says when it last worked**, and a check that fails no longer hides an update already known.
+- **Another AI server no longer keeps the fast model of the one before.**
+- **The text of the red buttons is easy to read in dark mode.**
 - **The adoption ladder of an app that measures people anonymously** (#1277, D-340) follows the people measured in detail over 30 days. It compared features within one day, so a step done once, such as a setup, looked skipped. The numbers of the ladder change once: they are now people, and only those who chose to share detailed usage. The `requires` finding of map health does the same, and both say so.
 - **Who a follow-up question asks** (#1277): someone who finished a feature in a session, then used it again the same day outside any session, counts as having left it unfinished on the days that are over too.
 - **The days that count for nobody in People › Usage are named** (#1277). An old version rolled some days up without the time people were active. Once their events are gone, these days are in no number of the rhythm or of the shape of use. The page now says how many there are, and `rhythm` and `use_shape` list them in `uncounted_days`.
@@ -109,6 +177,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Comments of a recording that cannot be read say so** (#1277), no longer *None yet*
 - **The Events page keeps the period of the link that opened it** (#1277): *Apply* no longer changes 14 days into 24 hours
 - **A share link says when it expires, to the minute, in the reader's time zone** (#1277), no longer a day in UTC
+
+### Removed
+- **The Tickets page and its menu entry.** Its address leads to the *History* of Next actions, each ticket is on the page of its recommendation, and the GitHub connection is in *Project settings › Install*. The commands, the API, the CLI and the agent tools for tickets do not change.
+- **The line at the bottom of every page.** It comes back only when an update is available.
+
 <!-- 0.21 end -->
 
 ### Added

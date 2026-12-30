@@ -26,7 +26,7 @@ Coolify's Traefik is on a network the container is attached to, so OpenLens trus
 
 ## Updates
 
-**A restart does not pull the image again; a redeploy does.** Redeploy when the footer says *Update available*, or call Coolify's deploy API from a cron job on any machine: `curl -fsS -H "Authorization: Bearer $TOKEN" "$URL"`. The URL is `https://<coolify>/api/v1/deploy?uuid=<service uuid>`, and the token needs the *deploy* ability.
+**A restart does not pull the image again; a redeploy does.** Redeploy when the bottom of the pages says *Update available*, or call Coolify's deploy API from a cron job on any machine: `curl -fsS -H "Authorization: Bearer $TOKEN" "$URL"`. The URL is `https://<coolify>/api/v1/deploy?uuid=<service uuid>`, and the token needs the *deploy* ability.
 
 The template follows the minor channel of its release (for example `:0.18`), so a redeploy brings fixes, never a behaviour change. A minor gets no security fix once the next one is out. To move to the next minor, read its **Changed** section in the [CHANGELOG](../../CHANGELOG.md), change the tag and redeploy. `:latest` takes every release. To go back, see [Updates](README.md#updates-without-anyone).
 

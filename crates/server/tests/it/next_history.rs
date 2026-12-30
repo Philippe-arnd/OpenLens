@@ -86,12 +86,22 @@ async fn the_old_address_of_the_tickets_leads_to_the_history() {
         let page = get(&h, "/p/default/settings/install", Some(who), false).await;
         let html = body_text(page).await;
         assert!(html.contains("Not connected"), "{html}");
+        assert_eq!(html.contains("edit=github"), who == &admin, "{html}");
+        // The address of the open line opens nothing for a viewer.
+        let edit = "/p/default/settings/install?edit=github";
+        let html = body_text(get(&h, edit, Some(who), false).await).await;
         let form = html.contains("/p/default/tickets/target");
         assert_eq!(form, who == &admin, "{html}");
     }
     let target = "/p/default/tickets/target";
     let (s, _) = post_form_body(&h, target, &viewer, "repo=acme%2Fapp").await;
     assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, html) = post_form_body(&h, target, &admin, "repo=not-one").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(
+        html.contains("value=\"not-one\""),
+        "what was typed is kept: {html}"
+    );
     let (s, _) = post_form_body(&h, target, &admin, "repo=acme%2Fapp&token=ghp_x").await;
     assert_eq!(s, StatusCode::SEE_OTHER);
     let page = get(&h, "/p/default/settings/install", Some(&admin), false).await;

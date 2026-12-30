@@ -130,7 +130,7 @@ pub(crate) async fn target(
 ) -> Response {
     let input = TargetInput {
         project: id.clone(),
-        repo: f.repo,
+        repo: f.repo.clone(),
         token: f.token,
     };
     match cmd::SetTarget::run(&state, &Caller::default(), input).await {
@@ -138,10 +138,11 @@ pub(crate) async fn target(
             crate::privacy::audit(&state, &headers, Some(&id), "tickets.target", &repo);
             Redirect::to(&format!("/p/{id}/settings/install?done=github")).into_response()
         }
-        Err(Error::Invalid(e)) => html_page(
-            StatusCode::BAD_REQUEST,
-            openlens_ui::message("Not a repository", &e),
-        ),
+        Err(Error::Invalid(e)) => {
+            let errors =
+                openlens_ui::FormErrors::field("github-repo", &e).keep("github-repo", &f.repo);
+            crate::settings::github_failed(state, headers, id, errors).await
+        }
         Err(Error::NotFound) => html_page(
             StatusCode::NOT_FOUND,
             openlens_ui::message("Not found", "No such project."),

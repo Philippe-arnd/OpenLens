@@ -18,7 +18,9 @@ pub enum Confirm {
     /// Delete or remove the page's subject: a flag, a survey, an
     /// announcement, a team member, or the project (Settings → Data).
     Delete,
-    /// Sign out every other session (Settings → API tokens).
+    /// Erase what the project collected, and keep it (Settings → Data).
+    EraseData,
+    /// Sign out every other session (Administration → API tokens).
     SignOut,
     /// Remove one row: a goal, an objective, a scheduled job (#681).
     Remove,
@@ -26,6 +28,9 @@ pub enum Confirm {
     Revoke,
     /// Rotate a secret: the capture key or the deploy hook URL (#681).
     Rotate,
+    /// Move the old days of events to S3, which becomes their only copy
+    /// (Storage, #1429).
+    Move,
 }
 
 impl Confirm {
@@ -34,10 +39,12 @@ impl Confirm {
         match raw? {
             "forget" => Some(Self::Forget),
             "delete" => Some(Self::Delete),
+            "erase-data" => Some(Self::EraseData),
             "sign-out" => Some(Self::SignOut),
             "remove" => Some(Self::Remove),
             "revoke" => Some(Self::Revoke),
             "rotate" => Some(Self::Rotate),
+            "move" => Some(Self::Move),
             _ => None,
         }
     }
@@ -47,10 +54,12 @@ impl Confirm {
         match self {
             Self::Forget => "forget",
             Self::Delete => "delete",
+            Self::EraseData => "erase-data",
             Self::SignOut => "sign-out",
             Self::Remove => "remove",
             Self::Revoke => "revoke",
             Self::Rotate => "rotate",
+            Self::Move => "move",
         }
     }
 
@@ -486,6 +495,8 @@ mod tests {
             created: None,
             notice: None,
             error: None,
+            errors: crate::FormErrors::new(),
+            tz: "UTC".into(),
             confirm: None,
             pending: None,
             admin_token_agent: None,
@@ -528,6 +539,8 @@ mod tests {
             created: None,
             notice: None,
             error: None,
+            errors: crate::FormErrors::new(),
+            tz: "UTC".into(),
             confirm: None,
             pending: None,
             admin_token_agent: None,

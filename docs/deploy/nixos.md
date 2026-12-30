@@ -83,7 +83,7 @@ Loopback (`127.0.0.0/8` and `::1`) is always trusted, so this adds nothing beyon
 
 ## Updates
 
-The system's own upgrades update OpenLens: move the tag (`inputs.openlens.url = "github:Philippe-arnd/OpenLens/vX.Y.Z"`, or the archive URL), then `nixos-rebuild switch`. Pin a release tag, never `main`, which is the `edge` channel: the archive of a commit also changes when that commit becomes a release, and Nix then reports a hash mismatch until you run `nix flake update openlens`. Patches of a minor (`vX.Y.*`) bring fixes without behaviour changes; before the next minor, read its **Changed** section in the [CHANGELOG](../../CHANGELOG.md). The dashboard footer says *Update available* when a newer release is out.
+The system's own upgrades update OpenLens: move the tag (`inputs.openlens.url = "github:Philippe-arnd/OpenLens/vX.Y.Z"`, or the archive URL), then `nixos-rebuild switch`. Pin a release tag, never `main`, which is the `edge` channel: the archive of a commit also changes when that commit becomes a release, and Nix then reports a hash mismatch until you run `nix flake update openlens`. Patches of a minor (`vX.Y.*`) bring fixes without behaviour changes; before the next minor, read its **Changed** section in the [CHANGELOG](../../CHANGELOG.md). The bottom of the dashboard's pages says *Update available* when a newer release is out.
 
 On start, a new version backs up its data to `backups/upgrade/` and refuses data written by a newer release ([README.md](README.md#updates-without-anyone)). The packages of 0.12.0 to 0.19.0 all call themselves 0.12.0, so an update between two of them made no copy, and the footer always announced an update. The first update to a later release makes one.
 
@@ -93,7 +93,7 @@ On start, a new version backs up its data to `backups/upgrade/` and refuses data
 
 ## Backups
 
-From the dashboard (*Projects → Storage and backups*), or a timer or cron line as the `openlens` user:
+From the dashboard (*Administration → Storage*), or a timer or cron line as the `openlens` user:
 
 ```sh
 sudo -u openlens env OPENLENS_DATA_DIR=/var/lib/openlens openlens backup --into /var/lib/openlens/backups/daily --keep 7

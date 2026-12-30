@@ -32,21 +32,54 @@ fn failed(e: &Error) -> Response {
     html_page(status, openlens_ui::message(title, &e.to_string()))
 }
 
-/// `GET /audit` (admins).
-pub(crate) async fn page(_: crate::access::Admin, State(state): State<AppState>) -> Response {
-    let input = ListInput {
-        limit: Some(500),
-        ..ListInput::default()
-    };
-    let log = match List::run(&state, &Caller::default(), input).await {
-        Ok(log) => log.audit,
+/// Entries of the page, and how many more each *Show more* adds.
+const STEP: usize = 100;
+
+/// `GET /audit[?text=…&project=…&actor=…]` (admins).
+pub(crate) async fn page(
+    _: crate::access::Admin,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(mut input): Query<ListInput>,
+) -> Response {
+    use openlens_engine::commands::audit::PAGE_MAX;
+    use openlens_ui::AuditMore;
+    let limit = input.limit.unwrap_or(STEP);
+    input.limit = Some(limit);
+    let log = match List::run(&state, &Caller::default(), input.clone()).await {
+        Ok(log) => log,
         Err(e) => return failed(&e),
     };
-    let rows: Vec<(String, String, Option<String>, String, String)> = log
-        .into_iter()
-        .map(|e| (when(e.at), e.actor, e.project, e.action, e.detail))
-        .collect();
-    html_page(StatusCode::OK, openlens_ui::audit(&rows))
+    let read = state
+        .meta
+        .projects()
+        .and_then(|p| Ok((p, state.meta.users()?)));
+    let (projects, users) = match read {
+        Ok(read) => read,
+        Err(e) => return failed(&Error::Storage(e.to_string())),
+    };
+    let more = match log.before {
+        None => AuditMore::No,
+        Some(last) if limit >= PAGE_MAX => AuditMore::Before(last),
+        Some(_) => AuditMore::Limit((limit + STEP).min(PAGE_MAX)),
+    };
+    let person = |u: openlens_meta::User| {
+        let name = u.name.filter(|n| !n.is_empty());
+        (u.email.clone(), name.unwrap_or(u.email))
+    };
+    let view = openlens_ui::AuditView {
+        entries: log.audit,
+        filters: openlens_ui::AuditFilters {
+            text: input.text,
+            project: input.project,
+            actor: input.actor,
+        },
+        projects: projects.into_iter().map(|p| (p.id, p.name)).collect(),
+        people: users.into_iter().map(person).collect(),
+        more,
+        tz: crate::auth::tz_for(&state, &headers),
+    };
+    html_page(StatusCode::OK, openlens_ui::audit(&view))
 }
 
 /// `GET /api/audit` (bearer): `audit.list`.
