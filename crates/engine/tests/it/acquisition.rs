@@ -131,7 +131,8 @@ async fn a_campaign_names_a_landing_before_its_site_and_three_names_show() {
         ("host", "b.test", 3),
     ];
     assert_eq!(names, want);
-    assert_eq!((row.visitors, row.others), (13, 3), "{row:?}");
+    // An app that identifies nobody: everyone is a user.
+    assert_eq!((row.users, row.others), (13, 3), "{row:?}");
 }
 
 #[tokio::test]
