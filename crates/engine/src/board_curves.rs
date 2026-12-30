@@ -314,12 +314,18 @@ pub(crate) async fn features(
             r.people.rows_in(f, span)?
         ))
     };
+    // Nothing to read when there is nothing before the window (D-373).
+    let compared = plan.previous.start > plan.previous.end;
     let (now_sql, before_sql) = (users(plan.current)?, users(plan.previous)?);
-    let (daily, now, before) = futures::try_join!(
-        q.sql(project, &daily_sql),
-        q.sql(project, &now_sql),
-        q.sql(project, &before_sql)
-    )?;
+    let before = async {
+        if compared {
+            q.sql(project, &before_sql).await.map(|r| r.rows)
+        } else {
+            Ok(Vec::new())
+        }
+    };
+    let (daily, now, before) =
+        futures::try_join!(q.sql(project, &daily_sql), q.sql(project, &now_sql), before)?;
     let of = |rows: &[Map<String, Value>], k: &str| {
         rows.iter()
             .find(|row| text(row, "key").as_deref() == Some(k))
@@ -330,7 +336,7 @@ pub(crate) async fn features(
     Ok(keys
         .iter()
         .map(|k| {
-            let (now, before) = (of(&now.rows, k), of(&before.rows, k));
+            let (now, before) = (of(&now.rows, k), of(&before, k));
             let mine: Vec<Map<String, Value>> = daily
                 .rows
                 .iter()

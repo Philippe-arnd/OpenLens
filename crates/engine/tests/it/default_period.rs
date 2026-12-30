@@ -51,9 +51,13 @@ fn on(window: Window) -> Filters {
     }
 }
 
-/// Views and answers over ten weeks, none today.
+/// Views and answers over ten weeks, none today. Both people sign in the
+/// first time they come.
 fn weeks() -> Vec<Event> {
-    let mut evs = Vec::new();
+    let mut evs = vec![
+        ev("ann", "$identify", noon(60), "{}"),
+        ev("bob", "$identify", noon(10), "{}"),
+    ];
     for (user, days) in [
         ("ann", 60),
         ("ann", 40),
@@ -91,6 +95,7 @@ async fn an_event_of_today_changes_today_and_no_number_of_the_period() {
 
     // Just after midnight, so it is in the past at any hour.
     let start = noon(0) - Duration::hours(12);
+    evs.push(ev("cleo", "$identify", start, "{}"));
     evs.push(ev("cleo", "$pageview", start, "{}"));
     let (_after, q) = store(&evs);
     let busy = board(&q, "p", &on(Window::DEFAULT_PAGE), None)
