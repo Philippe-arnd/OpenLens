@@ -29,7 +29,7 @@ fn day_words(day: chrono::NaiveDate) -> String {
 }
 
 /// Whether the part `what` could not be read.
-pub(crate) fn unread(d: &Digest, what: &str) -> bool {
+pub(crate) fn not_read(d: &Digest, what: &str) -> bool {
     d.unread.iter().any(|u| u == what)
 }
 
@@ -136,7 +136,7 @@ fn the_numbers(d: &Digest) -> Markup {
         "the measures with a goal",
     ]
     .into_iter()
-    .filter(|what| unread(d, what))
+    .filter(|what| not_read(d, what))
     .collect();
     html! {
         section.card.pad aria-labelledby="dg-numbers" {
@@ -197,7 +197,7 @@ fn to_decide(pid: &str, d: &Digest) -> Markup {
                 p.dg-all { a.btn href=(actions) { @if w.waiting == 1 { "Decide" } @else { "See the " (w.waiting) } } }
             } @else if d.week.past() {
                 p.muted { "What waited that week is not kept. " a href=(actions) { "Next actions" } " has what waits now." }
-            } @else if unread(d, "the decisions waiting") {
+            } @else if not_read(d, "the decisions waiting") {
                 p.muted { "The decisions could not be read now." }
             } @else {
                 p { "Nothing waits for you." }
@@ -219,7 +219,7 @@ fn what_changed(pid: &str, d: &Digest) -> Markup {
     let nothing = d.releases.is_empty() && flags.is_empty() && alerts.is_empty();
     let missing: Vec<&str> = ["the releases", "the flags changed", "the open alerts"]
         .into_iter()
-        .filter(|what| unread(d, what))
+        .filter(|what| not_read(d, what))
         .collect();
     html! {
         section.card.pad aria-labelledby="dg-changed" {
@@ -258,7 +258,7 @@ fn what_people_said(pid: &str, v: &DigestView<'_>) -> Markup {
                     ", " (f.low) " rated 1 or 2."
                     @if let Some((k, n)) = &f.top { " Most about " code { (k) } " (" (n) ")." }
                 }
-            } @else if unread(d, "the feedback") {
+            } @else if not_read(d, "the feedback") {
                 p.muted { "The feedback could not be read now." }
             } @else {
                 p.muted { "Nobody sent feedback this week." }

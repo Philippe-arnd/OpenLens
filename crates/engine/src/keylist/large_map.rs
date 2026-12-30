@@ -126,7 +126,8 @@ async fn said(q: &QueryEngine, map: &FeatureMap, now: DateTime<Utc>) -> Value {
     let (ann, _, _) = crate::person_story::read(q, p, Some(map), "ann")
         .await
         .unwrap();
-    let digest = crate::digest(q, p, some).await.unwrap();
+    let week = crate::Week::default();
+    let digest = crate::digest(q, p, some, &week).await.unwrap();
     let releases = crate::releases::releases(q, p, "UTC", None, &[], &[])
         .await
         .unwrap();

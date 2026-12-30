@@ -4,7 +4,7 @@
 //! come from the engine (`digest_week`) and the findings' authors; app-sent
 //! text is escaped by maud.
 
-use crate::digest_page::unread;
+use crate::digest_page::not_read;
 use crate::*;
 use openlens_engine::Digest;
 
@@ -13,7 +13,7 @@ pub(crate) fn people(d: &Digest) -> Markup {
     let shape = d.use_shape.as_ref().map(|u| &u.sentences);
     let mood = d.mood.as_ref();
     let mood = mood.and_then(openlens_engine::digest_week::mood_sentence);
-    let lost = unread(d, "who came and who left");
+    let lost = not_read(d, "who came and who left");
     html! {
         @if shape.is_some() || lost {
             section.card.pad {
@@ -94,7 +94,7 @@ pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
                 html! {},
             ))
         }
-        @if unread(d, "the frictions") {
+        @if not_read(d, "the frictions") {
             section.card.pad { h2 { (icon("alert")) "Frictions in the recorded sessions" } p.muted { "They could not be read now." } }
         }
         @if !d.vitals.is_empty() {
@@ -114,7 +114,7 @@ pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
                 html! {},
             ))
         }
-        @if unread(d, "the accounts") {
+        @if not_read(d, "the accounts") {
             section.card.pad { h2 { (icon("users")) "Accounts" } p.muted { "They could not be read now." } }
         }
         @if let Some(a) = &d.accounts {
