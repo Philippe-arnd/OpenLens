@@ -448,6 +448,12 @@ async fn compute(
     if let openlens_engine::board_verdict::LatestRelease::Unavailable { reason } = &latest {
         tracing::warn!(project, %reason, "latest release not compared");
     }
+    if let Some(r) = latest.report()
+        && f.environment == openlens_engine::releases::PRODUCTION
+    {
+        let name = r.release.clone();
+        state.caches.latest_release.insert(project.to_owned(), name);
+    }
     board.latest_release = Some(latest);
     if let Some(fr) = &frictions
         && fr.underived > 0
@@ -533,6 +539,35 @@ fn derive_frictions(state: &AppState, project: &str, f: &Filters) {
             release.as_deref(),
         )
         .await;
+    });
+}
+
+/// Compare the releases of the list that lack their better and worse counts
+/// (#1367), in the background and once at a time per project and
+/// environment: the next list has them. A rollup pass goes first, since its
+/// tables make the comparison lighter.
+pub(crate) fn compare_releases(state: &AppState, project: &str, environment: &str) {
+    let (project, environment) = (project.to_owned(), environment.to_owned());
+    let work = Work::Releases(project.clone(), environment.clone());
+    let Some(busy) = Busy::with(&state.boards, work) else {
+        return;
+    };
+    let state = state.behind_pages();
+    tokio::spawn(async move {
+        let _busy = busy;
+        let _quiet = state.boards.inner.quiet.read().await;
+        let began = Instant::now();
+        let compared =
+            openlens_engine::commands::releases::compare_listed(&state, &project, &environment);
+        match compared.await {
+            Ok(releases) => tracing::info!(
+                project,
+                releases,
+                ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "releases compared"
+            ),
+            Err(err) => tracing::warn!(project, %err, "releases not compared"),
+        }
     });
 }
 

@@ -2,11 +2,17 @@
 //! changes and feature map pushes (from the audit log), alerts (incidents)
 //! and notes anyone signed in can add. Shown as markers on the active
 //! users chart and on one page.
+//!
+//! The page and the API ([`entries`]) also have the rollbacks, and one entry
+//! for the goals that one person set on one day (#1380). The markers of the
+//! board ([`collect`]) do not.
 
 use axum::Json;
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use openlens_engine::commands::releases::Shipped;
+use openlens_ui::{Mark, What, release_link, url_enc};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -35,7 +41,7 @@ pub(crate) fn collect(
     releases: &[(String, String)],
     days: i64,
     tz: &str,
-) -> openlens_meta::Result<Vec<openlens_ui::Mark>> {
+) -> openlens_meta::Result<Vec<Mark>> {
     let now = chrono::Utc::now();
     let since = now.timestamp() - days * 86400;
     let zone = tz.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
@@ -45,42 +51,65 @@ pub(crate) fn collect(
         })
     };
     let since_day = day_of(since);
-    let mut out: Vec<openlens_ui::Mark> = Vec::new();
+    let mut out: Vec<Mark> = Vec::new();
     for (release, first) in releases {
         let d = first.get(..10).unwrap_or(first).to_owned();
         if d >= since_day {
-            out.push(openlens_ui::Mark {
+            out.push(Mark {
                 day: d,
                 kind: "release".into(),
                 text: format!("Release {release} first seen"),
-                id: None,
-                by: None,
-                author_id: None,
+                what: What::Release,
+                link: Some(release_link(project, release)),
+                ..Mark::default()
             });
         }
     }
+    // A flag deleted since has no page of its own any more.
+    let flags = flag_keys(state, project)?;
     for (at, actor, _, action, detail) in state.meta.project_audit_of(project, since, &CHANGES)? {
-        let text = match action.as_str() {
-            // `beta: 50% to 100%` says what changed, `beta` nothing of it.
-            "flag.save" => match detail.split_once(": ") {
-                Some((flag, what)) => format!("Flag {flag} changed: {what}"),
-                None => format!("Flag {detail} changed"),
-            },
-            "flag.delete" => "A flag was deleted".to_owned(),
-            "survey.save" => format!("Survey {detail} changed"),
-            "survey.delete" => "A survey was deleted".to_owned(),
-            "feature_map.save" => format!("Feature map {detail}"),
-            "goal.set" => "A goal was set".to_owned(),
-            "goal.change" => "A goal was changed".to_owned(),
+        let page = |page: &str| format!("/p/{}/{page}", url_enc(project));
+        let (what, text, link) = match action.as_str() {
+            "flag.save" => {
+                // `beta: 50% to 100%` says what changed, `beta` nothing of it.
+                let (key, text) = match detail.split_once(": ") {
+                    Some((key, what)) => (key, format!("Flag {key} changed: {what}")),
+                    None => (detail.as_str(), format!("Flag {detail} changed")),
+                };
+                let to = if flags.iter().any(|f| f == key) {
+                    format!("flags-edit?key={}", url_enc(key))
+                } else {
+                    "flags".to_owned()
+                };
+                (What::Flag, text, page(&to))
+            }
+            "flag.delete" => (What::Flag, "A flag was deleted".to_owned(), page("flags")),
+            "survey.save" => {
+                let text = format!("Survey {detail} changed");
+                (What::Survey, text, page("surveys"))
+            }
+            "survey.delete" => {
+                let text = "A survey was deleted".to_owned();
+                (What::Survey, text, page("surveys"))
+            }
+            "feature_map.save" => {
+                let version = detail.strip_prefix("version ");
+                let to = version.map(|v| format!("map?v={}", url_enc(v)));
+                let to = page(to.as_deref().unwrap_or("map"));
+                (What::Map, format!("Feature map {detail}"), to)
+            }
+            "goal.set" => (What::Goal, GOAL_SET.to_owned(), page("goals")),
+            "goal.change" => (What::Goal, "A goal was changed".to_owned(), page("goals")),
             _ => continue,
         };
-        out.push(openlens_ui::Mark {
+        out.push(Mark {
             day: day_of(at),
             kind: "change".into(),
             text,
-            id: None,
             by: Some(actor),
-            author_id: None,
+            what,
+            link: Some(link),
+            ..Mark::default()
         });
     }
     for (rule, start, end, cause, _) in state.meta.incidents(project, since)? {
@@ -95,27 +124,102 @@ pub(crate) fn collect(
                 format!(" ({mins} min)")
             }
         );
-        out.push(openlens_ui::Mark {
+        out.push(Mark {
             day: day_of(start),
             kind: "alert".into(),
             text,
-            id: None,
-            by: None,
-            author_id: None,
+            what: What::Alert,
+            ends: end.map(day_of),
+            open: end.is_none(),
+            link: incident_page(&rule).map(|to| format!("/p/{}/{to}", url_enc(project))),
+            rule: Some(rule),
+            ..Mark::default()
         });
     }
     for (id, day, author, author_id, body) in state.meta.notes(project, &since_day)? {
-        out.push(openlens_ui::Mark {
+        out.push(Mark {
             day,
             kind: "note".into(),
             text: body,
             id: Some(id),
             by: Some(author),
             author_id: Some(author_id),
+            ..Mark::default()
         });
     }
-    out.sort_by(|a, b| b.day.cmp(&a.day).then(a.kind.cmp(&b.kind)));
+    newest_first(&mut out);
     Ok(out)
+}
+
+/// The timeline of the page and the API: [`collect`] over 90 days with the
+/// rollbacks of `shipped`, and the goals that one person set on one day as
+/// one entry with their number.
+fn entries(
+    state: &AppState,
+    project: &str,
+    shipped: &Shipped,
+    tz: &str,
+) -> openlens_meta::Result<Vec<Mark>> {
+    let mut out = collect(state, project, &shipped.releases, 90, tz)?;
+    out.extend(shipped.rollbacks.iter().map(|r| Mark {
+        day: r.day.clone(),
+        kind: "release".into(),
+        text: format!("Release {} rolled back to {}", r.release, r.back_to),
+        what: What::Rollback,
+        link: Some(release_link(project, &r.release)),
+        ..Mark::default()
+    }));
+    let mut out = goals_together(out);
+    newest_first(&mut out);
+    Ok(out)
+}
+
+/// `marks` with one entry for the goals that one person set on one day.
+fn goals_together(marks: Vec<Mark>) -> Vec<Mark> {
+    let is_set = |m: &Mark| m.what == What::Goal && (m.text == GOAL_SET || m.count.is_some());
+    let mut out: Vec<Mark> = Vec::with_capacity(marks.len());
+    for m in marks {
+        let same = out
+            .iter_mut()
+            .filter(|_| is_set(&m))
+            .find(|o| is_set(o) && (&o.day, &o.by) == (&m.day, &m.by));
+        if let Some(first) = same {
+            let n = first.count.unwrap_or(1) + 1;
+            first.count = Some(n);
+            first.text = format!("{n} goals were set");
+        } else {
+            out.push(m);
+        }
+    }
+    out
+}
+
+/// The latest day first, and a day's entries by kind.
+fn newest_first(marks: &mut [Mark]) {
+    marks.sort_by(|a, b| b.day.cmp(&a.day).then(a.kind.cmp(&b.kind)));
+}
+
+/// The keys of the flags of `project`.
+fn flag_keys(state: &AppState, project: &str) -> openlens_meta::Result<Vec<String>> {
+    let key = |flag: String| {
+        let flag: serde_json::Value = serde_json::from_str(&flag).ok()?;
+        Some(flag.get("key")?.as_str()?.to_owned())
+    };
+    Ok(state
+        .meta
+        .flags(project)?
+        .into_iter()
+        .filter_map(key)
+        .collect())
+}
+
+/// The releases of the timeline, days in `tz`: none when they could not be
+/// read, and a line in the log.
+async fn shipped(state: &AppState, project: &str, tz: &str) -> Option<Shipped> {
+    openlens_engine::commands::releases::shipped(state, project, tz)
+        .await
+        .inspect_err(|err| tracing::warn!(project, %err, "releases not read"))
+        .ok()
 }
 
 /// [`collect`], for what has no way to say that it could not be read:
@@ -126,11 +230,14 @@ pub(crate) fn collect_or_none(
     releases: &[(String, String)],
     days: i64,
     tz: &str,
-) -> Vec<openlens_ui::Mark> {
+) -> Vec<Mark> {
     collect(state, project, releases, days, tz)
         .inspect_err(|err| tracing::warn!(project, %err, "timeline not read"))
         .unwrap_or_default()
 }
+
+/// The entry of a goal that was set.
+const GOAL_SET: &str = "A goal was set";
 
 /// What says that the timeline is not known.
 const UNREAD: &str = "The timeline could not be read now";
@@ -150,27 +257,12 @@ pub(crate) async fn page(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let map = crate::load_map(&state, &p.id).await;
     // Days in the reader's zone (D-137).
-    let f = openlens_engine::Filters {
-        tz: crate::auth::tz_for(&state, &headers),
-        ..openlens_engine::Filters::default()
-    };
+    let tz = crate::auth::tz_for(&state, &headers);
     // Without them, the rest still shows, and the page says it.
-    let releases: Option<Vec<(String, String)>> =
-        crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
-            .await
-            .map(|b| {
-                b.newest_releases
-                    .iter()
-                    .map(|r| (r.release.clone(), r.first_seen.clone()))
-                    .collect()
-            })
-            .inspect_err(|err| tracing::warn!(project = %p.id, %err, "releases not read"))
-            .ok();
+    let releases = shipped(&state, &p.id, &tz).await;
     let unread = releases.is_none();
-    let releases = releases.unwrap_or_default();
-    let marks = match collect(&state, &p.id, &releases, 90, &f.tz) {
+    let marks = match entries(&state, &p.id, &releases.unwrap_or_default(), &tz) {
         Ok(m) => m,
         Err(e) => {
             return html_page(
@@ -184,7 +276,7 @@ pub(crate) async fn page(
         name: &p.name,
         key: &p.api_key,
     };
-    let zone = f.tz.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
+    let zone = tz.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
     let today = chrono::Utc::now().with_timezone(&zone);
     let today = today.format("%Y-%m-%d").to_string();
     html_page(
@@ -273,6 +365,27 @@ pub(crate) struct ApiNote {
     body: String,
 }
 
+/// One entry in the API. `ends`, `link` and `count` are there when known.
+fn entry(m: &Mark) -> serde_json::Value {
+    let mut out = json!({
+        "day": m.day,
+        "kind": m.kind,
+        "text": m.text,
+        "what": m.what.as_str(),
+        "open": m.open,
+    });
+    if let Some(ends) = &m.ends {
+        out["ends"] = json!(ends);
+    }
+    if let Some(link) = &m.link {
+        out["link"] = json!(link);
+    }
+    if let Some(count) = m.count {
+        out["count"] = json!(count);
+    }
+    out
+}
+
 /// `GET /api/projects/{id}/timeline` (bearer).
 pub(crate) async fn api_list(
     State(state): State<AppState>,
@@ -285,13 +398,16 @@ pub(crate) async fn api_list(
     if let Err(r) = crate::api::known_project(&state, &id).await {
         return *r;
     }
-    let marks = match collect(&state, &id, &[], 90, "UTC") {
+    let releases = shipped(&state, &id, "UTC").await;
+    let unread = releases.is_none();
+    let marks = match entries(&state, &id, &releases.unwrap_or_default(), "UTC") {
         Ok(m) => m,
         Err(e) => {
             return crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, format!("{UNREAD}: {e}"));
         }
     };
-    Json(json!({ "timeline": marks.iter().map(|m| json!({ "day": m.day, "kind": m.kind, "text": m.text })).collect::<Vec<_>>() })).into_response()
+    let timeline: Vec<_> = marks.iter().map(entry).collect();
+    Json(json!({ "timeline": timeline, "releases_unread": unread })).into_response()
 }
 
 /// `POST /api/projects/{id}/timeline` with `{day?, body}` (bearer): a note
@@ -335,9 +451,66 @@ fn incident_words(rule: &str) -> &'static str {
     }
 }
 
+/// The page of what an incident is about, under the project's address.
+fn incident_page(rule: &str) -> Option<String> {
+    let mut parts = rule.splitn(3, ':');
+    let page = match (parts.next()?, parts.next()) {
+        // An alert rule: its line on the Alert rules page.
+        ("rule", Some(key)) => return Some(format!("rules#rule-{}", url_enc(key))),
+        ("rule", None) | ("order", _) => "rules",
+        ("job", _) => "uptime#jobs",
+        ("error", _) => "errors",
+        ("guardrail", _) => "goals",
+        ("down" | "traffic" | "cert" | "cert_expired" | "env", _) => "uptime",
+        (r, _) if r.starts_with("budget_") => "uptime",
+        _ => return None,
+    };
+    Some(page.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::incident_words;
+    use super::{GOAL_SET, Mark, What, goals_together, incident_page, incident_words};
+
+    #[test]
+    fn an_incident_opens_the_page_of_its_rule() {
+        let page = |rule: &str| incident_page(rule).unwrap_or_default();
+        assert_eq!(page("down"), "uptime");
+        assert_eq!(page("env:staging:down"), "uptime");
+        assert_eq!(page("job:nightly:missed"), "uptime#jobs");
+        assert_eq!(page("rule:many-errors:checkout"), "rules#rule-many-errors");
+        assert_eq!(page("guardrail:g1:bounce_rate"), "goals");
+        assert_eq!(incident_page("something_else"), None);
+    }
+
+    #[test]
+    fn the_goals_one_person_sets_on_a_day_are_one_entry() {
+        let set = |day: &str, by: &str, text: &str| Mark {
+            day: day.into(),
+            text: text.into(),
+            by: Some(by.into()),
+            what: What::Goal,
+            ..Mark::default()
+        };
+        let all = goals_together(vec![
+            set("2026-12-01", "ann", GOAL_SET),
+            set("2026-12-01", "ann", GOAL_SET),
+            set("2026-12-01", "bob", GOAL_SET),
+            set("2026-12-01", "ann", "A goal was changed"),
+            set("2026-12-01", "ann", GOAL_SET),
+            set("2026-12-02", "ann", GOAL_SET),
+        ]);
+        let said: Vec<_> = all.iter().map(|m| (m.text.as_str(), m.count)).collect();
+        assert_eq!(
+            said,
+            [
+                ("3 goals were set", Some(3)),
+                (GOAL_SET, None),
+                ("A goal was changed", None),
+                (GOAL_SET, None),
+            ]
+        );
+    }
 
     #[test]
     fn only_a_guardrail_is_a_regression() {

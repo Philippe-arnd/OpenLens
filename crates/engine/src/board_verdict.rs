@@ -108,7 +108,7 @@ pub(crate) fn server_error(r: &Report, c: &Check) -> bool {
 /// shows (goals and guardrails).
 fn layer(r: &Report, c: &Check) -> Option<&'static str> {
     match c.kind {
-        "kpi" | "mood" | "vital" => Some("Browser"),
+        "kpi" | "mood" | "vital" | "performance" => Some("Browser"),
         "errors" if !server_error(r, c) => Some("Browser"),
         "feature" => Some("Features"),
         _ => None,

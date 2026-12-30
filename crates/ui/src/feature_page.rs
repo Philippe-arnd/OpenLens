@@ -75,7 +75,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
     let crumbs = Crumbs(vec![
         ("Projects".to_owned(), Some("/projects".to_owned())),
         (v.p.name.to_owned(), Some(format!("/p/{}", v.p.id))),
-        ("Feature map".to_owned(), Some(format!("/p/{}/map", v.p.id))),
+        ("Features".to_owned(), Some(format!("/p/{}/map", v.p.id))),
         (
             area.clone(),
             // The area's row in the map health's Areas table; a feature

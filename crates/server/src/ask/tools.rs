@@ -172,7 +172,7 @@ pub(super) async fn run_tool(
             match ask_cmd::Board::run(state, &caller, input).await {
                 Ok(b) => {
                     let facts = facts::board(&b, &base);
-                    Found::new(kpi::table(&b), "Focus board", base, facts)
+                    Found::new(kpi::table(&b), "Home", base, facts)
                 }
                 Err(e) => Found::words(failed(&e)),
             }

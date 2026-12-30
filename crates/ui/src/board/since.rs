@@ -81,7 +81,7 @@ mod tests {
     #[test]
     fn the_line_says_what_changed_and_can_be_dismissed() {
         let f = Filters::default();
-        let html = strip("p1", &f, &since(2, 3, 1, &["Task completion"])).into_string();
+        let html = strip("p1", &f, &since(2, 3, 1, &["Finished"])).into_string();
         let at = |t: &str| html.find(t).unwrap_or(usize::MAX);
         assert!(html.contains("Since your visit on "), "{html}");
         assert!(
@@ -89,7 +89,7 @@ mod tests {
             "{html}"
         );
         assert!(
-            at("3 releases, 1 found regressed") < at("Goal “Task completion” reached"),
+            at("3 releases, 1 found regressed") < at("Goal “Finished” reached"),
             "{html}"
         );
         assert!(html.contains("action=\"/p/p1/board/seen\""), "{html}");

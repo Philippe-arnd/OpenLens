@@ -13,7 +13,7 @@ use super::SESSION_USER;
 use crate::board_people;
 use crate::board_sessions::SessionRows;
 use crate::session_over::still;
-use crate::verdict::{FeatureUse, Side, VitalP75};
+use crate::verdict::{Side, VitalP75};
 use crate::{Filters, Result, Span, float, int, lookups, source, text};
 
 /// Days read at most: the releases' window and the longest period before
@@ -32,7 +32,7 @@ fn at(t: DateTime<Utc>) -> String {
 
 /// The numbers of `environment` from `from` to `to` (left out): users,
 /// sessions, bounces, errors, tasks, Web Vitals, answers to the mood check
-/// and the features with a success event. A session counts where its first
+/// and the features of the map. A session counts where its first
 /// event falls. No release and no server stats: those are per release.
 pub(super) async fn read(
     q: &QueryEngine,
@@ -108,31 +108,26 @@ pub(super) async fn read(
         crate::mood_score::level(),
         openlens_event::names::MOOD
     );
-    let features_sql = (!successes.is_empty()).then(|| {
-        let (skip, rolled) = board_people::split(&rolled_features, now, days, &f, &role);
-        let mut fr = format!(
-            "SELECT session_id, release, feature, \
-             sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS ok, {still} AS still \
-             FROM {src} WHERE {w}{skip} AND session_id IS NOT NULL \
-             AND feature IS NOT NULL GROUP BY session_id, release, feature, date",
-            still = still("timestamp", now)
-        );
-        if let Some(rw) = rolled {
-            fr.push_str(&format!(
-                " UNION ALL SELECT session_id, release, feature, successes AS ok, 0 AS still \
-                 FROM session_feature_day WHERE {rw}"
-            ));
-        }
-        format!(
-            "SELECT x.feature AS feature, count(*) AS sessions, \
-             sum(CASE WHEN x.ok > 0 THEN 1 ELSE 0 END) AS succeeded \
-             FROM (SELECT session_id, feature, sum(ok) AS ok FROM ({fr}) r \
-                   WHERE release IS NOT NULL GROUP BY session_id, feature \
-                   HAVING max(still) = 0) x \
-             JOIN {started} ON x.session_id = s.session_id WHERE {within} \
-             GROUP BY x.feature ORDER BY sessions DESC LIMIT {MAX_ROWS}"
-        )
-    });
+    let features_sql = map
+        .map(|_| {
+            let rows = super::used::Rows {
+                src: &src,
+                role: &role,
+                task: &task,
+                rolled: &rolled_features,
+            };
+            Ok::<_, crate::EngineError>(format!(
+                "SELECT x.feature AS feature, count(DISTINCT s.uid) AS users, {counts} \
+                 FROM (SELECT session_id, feature, sum(ok) AS ok, sum(bad) AS bad, \
+                       max(still) AS still FROM ({rows}) r \
+                       WHERE release IS NOT NULL GROUP BY session_id, feature) x \
+                 JOIN {started} ON x.session_id = s.session_id WHERE {within} \
+                 GROUP BY x.feature ORDER BY sessions DESC, used DESC, feature LIMIT {MAX_ROWS}",
+                counts = super::used::COUNTS,
+                rows = rows.sql(&f, days, now)?,
+            ))
+        })
+        .transpose()?;
     let features_fut = async {
         match &features_sql {
             Some(s) => Some(q.sql(project, s).await),
@@ -160,22 +155,11 @@ pub(super) async fn read(
     if let Some(r) = mood?.rows.first() {
         side.mood = crate::mood_score::answers_of(r).levels;
     }
-    if let Some(features) = features {
-        side.features = features?
-            .rows
-            .iter()
-            .filter_map(|r| {
-                let feature = text(r, "feature")?;
-                successes
-                    .iter()
-                    .any(|(k, _)| *k == feature)
-                    .then(|| FeatureUse {
-                        feature,
-                        sessions: int(r, "sessions"),
-                        succeeded: int(r, "succeeded"),
-                    })
-            })
-            .collect();
+    if let (Some(features), Some((m, _))) = (features, map) {
+        let ours = super::used::Features::of(m, &successes);
+        for r in &features?.rows {
+            super::used::put(&mut side, r, &ours);
+        }
     }
     Ok(side)
 }

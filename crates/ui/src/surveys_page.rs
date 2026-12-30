@@ -103,7 +103,7 @@ pub fn survey_edit(
                     label.field { "Feature" input type="text" name="target_feature" value=(t_feature) maxlength="64" placeholder="export"; small { "Left unfinished only: the feature's key in the map." } }
                     label.field { "Step event" input type="text" name="target_step" value=(t_step) maxlength="100" placeholder="export_started"; small { "Optional: the step they stopped after." } }
                     label.field { "Days without activity" input type="number" name="target_idle_days" min="1" max="30" value=(t_idle) placeholder="14"; small { "Account at risk only: nobody in it was active for this many days or more." } }
-                    label.field { "Points of active users lost" input type="number" name="target_min_drop" min="1" max="100" value=(t_drop) placeholder="30"; small { "Account at risk only: against the 30 days before. Give one of the two, or both." } }
+                    label.field { "Points of active people lost" input type="number" name="target_min_drop" min="1" max="100" value=(t_drop) placeholder="30"; small { "Account at risk only: against the 30 days before. Give one of the two, or both." } }
                 }
                 label.switch {
                     input type="checkbox" role="switch" name="enabled" checked[s.enabled];
@@ -139,7 +139,7 @@ fn asks(t: &openlens_flags::survey::Target) -> Markup {
                 "the users of accounts"
                 @if let Some(d) = t.idle_days { " without activity for " (d) " days or more" }
                 @if t.idle_days.is_some() && t.min_drop.is_some() { " and" }
-                @if let Some(p) = t.min_drop { " whose share of active users fell by " (p) " points or more" }
+                @if let Some(p) = t.min_drop { " whose share of active people fell by " (p) " points or more" }
             }
             ("churned", _) => { "people who sent the churn event" }
             ("not_great", _) => { "people whose last mood answer was Not great" }

@@ -160,6 +160,7 @@ pub mod recurring;
 pub mod relations;
 /// The features each release touched, from its changed files and the map's
 /// code paths (#576).
+pub mod release_changes;
 pub mod release_features;
 /// The git host link, read side: commits, pull requests and notes per
 /// release (#574, D-093).

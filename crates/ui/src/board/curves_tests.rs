@@ -1,4 +1,4 @@
-//! The Focus board's daily curves (#1059): the Trends card's chart, its
+//! Home's daily curves (#1059): the Trends card's chart, its
 //! metrics and its table, split from `tests.rs` to keep each file under
 //! 1000 lines (#307).
 
@@ -76,16 +76,16 @@ fn the_trends_card_offers_one_metric_at_a_time_without_script() {
     assert_eq!(card.matches(" checked").count(), 1, "{card}");
     assert_eq!(card.matches(r#"<svg class="tchart""#).count(), 3, "{card}");
     for m in [
-        "Active users",
+        "Active people",
         "Sessions with errors",
-        "Task completion",
+        "Finished",
         "Page load",
     ] {
         assert!(card.contains(&format!(">{m}</label>")), "{m}: {card}");
     }
     // Each chart says what it shows in words, and its day cards are drawn
     // for the eye only (the table holds the same numbers).
-    assert!(card.contains(r#"role="img" aria-label="Active users, last 10 days against the 10 days before. Ends at "#), "{card}");
+    assert!(card.contains(r#"role="img" aria-label="Active people, last 10 days against the 10 days before. Ends at "#), "{card}");
     assert_eq!(card.matches(r#"<g class="hv">"#).count(), 3 * 10, "{card}");
     // Whole days, said so: the tiles' rolling window is not cut the same.
     assert!(card.contains("Whole days from midnight"), "{card}");
@@ -129,7 +129,7 @@ fn a_past_window_is_named_by_its_own_days() {
         assert!(legend.contains("The 7 days before"), "{legend}");
         assert!(
             card.contains(&format!(
-                r#"aria-label="Active users, {said} against the 7 days before. "#
+                r#"aria-label="Active people, {said} against the 7 days before. "#
             )),
             "{card}"
         );

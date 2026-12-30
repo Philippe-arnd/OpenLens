@@ -219,3 +219,53 @@ async fn the_timeline_counts_days_in_the_readers_zone() {
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["timeline"][0]["day"], utc.as_str(), "{v}");
 }
+
+/// The API lists the releases and the rollback, each entry with what it is
+/// about, its page and its end (#1380).
+#[tokio::test]
+async fn the_timeline_of_the_api_has_the_releases_and_the_rollback() {
+    let h = harness();
+    let now = chrono::Utc::now();
+    let day = |ago: i64| (now - chrono::Duration::days(ago)).format("%Y-%m-%d");
+    // v2 replaces v1 six days ago, and v1 takes over again four days ago.
+    let mut batch = Vec::new();
+    for (ago, release) in [(8, "v1"), (6, "v2"), (5, "v2"), (4, "v1"), (3, "v1")] {
+        for user in 0..3 {
+            batch.push(serde_json::json!({
+                "event": "$pageview", "distinct_id": format!("u{user}"),
+                "timestamp": (now - chrono::Duration::days(ago)).to_rfc3339(),
+                "properties": {"$pathname": "/", "$release": release},
+            }));
+        }
+    }
+    let body = serde_json::json!({"key": h.key, "batch": batch});
+    post(&h, "/capture", body.to_string().into_bytes(), false).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    let meta = &h.state.meta;
+    let started = (now - chrono::Duration::days(2)).timestamp();
+    let id = meta.start_incident("default", "down", started, "HTTP 502");
+    assert!(id.unwrap() > 0);
+
+    let uri = "/api/projects/default/timeline";
+    let (s, v) = crate::team::api_as(&h, "GET", uri, "adm_test", "").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["releases_unread"], false);
+    let all = v["timeline"].as_array().unwrap();
+    let of = |what: &str| -> Vec<&serde_json::Value> {
+        all.iter().filter(|m| m["what"] == what).collect()
+    };
+    let releases = of("release");
+    assert_eq!(releases.len(), 2, "{v}");
+    assert_eq!(releases[0]["text"], "Release v2 first seen");
+    assert_eq!(releases[0]["kind"], "release");
+    assert_eq!(releases[0]["day"], day(6).to_string());
+    assert_eq!(releases[0]["link"], "/p/default/releases#release-v2");
+    let back = of("rollback");
+    assert_eq!(back.len(), 1, "{v}");
+    assert_eq!(back[0]["text"], "Release v2 rolled back to v1");
+    assert_eq!(back[0]["day"], day(4).to_string());
+    let down = of("alert");
+    assert_eq!(down[0]["open"], true, "{v}");
+    assert!(down[0].get("ends").is_none());
+    assert_eq!(down[0]["link"], "/p/default/uptime");
+}

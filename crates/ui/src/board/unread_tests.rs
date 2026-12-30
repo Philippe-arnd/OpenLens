@@ -46,7 +46,7 @@ fn revenue_or_accounts_that_could_not_be_read_have_a_tile_that_says_so() {
         assert!(tile.contains("could not be read now"), "{label}: {tile}");
     }
     // The churn rate keeps its place: it was read.
-    let churn = tile(&html, "Churn rate").unwrap();
+    let churn = tile(&html, "Churn").unwrap();
     assert!(!churn.contains("could not be read now"), "{churn}");
     let note = between(&html, "Could not be read now: ", "</p>");
     assert!(
