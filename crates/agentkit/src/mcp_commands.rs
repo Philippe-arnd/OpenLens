@@ -228,7 +228,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "incidents",
             effect: Effect::ReadOnly,
-            description: "Every incident of the project (kept as long as the project), newest first, page by page: limit (1-100, default 50) and before (the previous page's next). Each has its id, rule (down, cert, rule:<key> of an alert rule, job:<slug>:missed, env:<env>:down…), start, end (null while open), minutes and cause.",
+            description: "Every incident of the project (kept as long as the project), newest first, page by page: limit (1-100, default 50) and before (the previous page's next). Each has its id, rule (down, cert, rule:<key> of an alert rule, job:<slug>:missed, env:<env>:down…), start, end (null while open), minutes, cause, and told when an announcement follows it (the first one's id, and the minutes from the start to its publication). told_unread: true means that the announcements cannot be read, not that nobody was told.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "before":{"description":"The `next` of the previous page, to read the page after it","type":"integer"},
                 "limit":{"description":"Incidents per page, 1 to 100 (default: 50)","type":"integer","minimum":1,"maximum":100}
@@ -357,7 +357,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "live",
             effect: Effect::ReadOnly,
-            description: "Who is on the app right now: users (signed in) and all visitors (`all_visitors_5m`, `all_visitors_30m`: logged in or not) of the last 5 and 30 minutes; errors, and roles, releases, features and pages as [value, users, all visitors], of the last 30 minutes; and the latest events of these 30 minutes, or of the last 24 hours when nobody came in them.",
+            description: "Who is on the app right now: users (signed in) and all visitors (`all_visitors_5m`, `all_visitors_30m`: logged in or not) of the last 5 and 30 minutes; errors, and roles, releases, features and pages as [value, users, all visitors], of the last 30 minutes; `minutes`, the people of each of them (do not add them up); `today`, the people since midnight, at most a minute old; `error_sessions_30m` and `errors_by_feature` (feature null: on none); and the latest events of these 30 minutes, or of the last 24 hours when nobody came in them.",
             input_schema: json!({"type":"object","properties":filtered(json!({}))}),
         },
         ToolSpec {
