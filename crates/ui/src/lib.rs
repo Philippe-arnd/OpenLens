@@ -179,7 +179,7 @@ pub use goals::*;
 pub use goto::{GotoPlace, goto_results, goto_sections};
 pub use heatmap::*;
 pub use icons::icon;
-pub use live::live;
+pub use live::{LiveView, live};
 pub use maintainers::{MemberStart, SharedProject, invite_maintainers_page, member_start_page};
 pub use maintenance::{MaintenanceRow, MaintenanceView, maintenance_card};
 pub use manage::*;
@@ -470,7 +470,7 @@ mod tests {
     }
 
     /// Every card and tile of the board opens its detail (#409): a new one
-    /// must use `tile_to` / `to(...)`, or say `no_detail` on purpose.
+    /// leads somewhere, or says `no_detail` on purpose.
     #[test]
     fn every_board_card_and_tile_leads_somewhere() {
         let src = include_str!("board/mod.rs");
@@ -495,10 +495,7 @@ mod tests {
             let l = l.trim_start();
             l.starts_with("h2.") || l.starts_with("h2 ") || l.starts_with("h2#")
         }) {
-            assert!(
-                line.contains("(to(") || line.contains("no_detail"),
-                "card without a detail: {line}"
-            );
+            assert!(line.contains("no_detail"), "card without a detail: {line}");
         }
         // The other cards left for the pages that own them (#620): no
         // disclosure stays on the board, and the one block no card or tile

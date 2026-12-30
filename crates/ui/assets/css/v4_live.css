@@ -1,0 +1,27 @@
+/* UI v4: Live (#1371) */
+@layer components {
+  .live-who { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr); gap: 12px 32px; align-items: center; }
+  .live-who p { margin: 4px 0; }
+  .live-n { font-size: var(--step-2); overflow-wrap: anywhere; } .live-n strong { font-size: 40px; font-weight: 600; line-height: 1.1; letter-spacing: -.03em; }
+  .live-curve { display: block; }
+  .live-curve .base { stroke: var(--line); } .live-curve text { font-size: 12px; fill: var(--muted); }
+  :is(.live-curve, .live-key) .all { fill: color-mix(in oklab, var(--use) 62%, var(--surface)); } :is(.live-curve, .live-key) .known { fill: var(--use); }
+  .live-curve .now .all { fill: var(--surface); stroke: var(--use); stroke-width: 1.5; }
+  .live-key { display: flex; gap: 16px; } .live-key span { display: inline-flex; align-items: center; gap: 6px; }
+  :is(.live-checks, .live-checks ul, .live-last, .live-used) { list-style: none; margin: 0; padding: 0; }
+  .live-checks > li { display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line-2); } .live-checks > li:first-child { border-top: 0; }
+  .live-checks > li > .icon { flex: none; width: 20px; height: 20px; margin-top: 1px; color: var(--c); }
+  .live-checks strong { font-weight: 600; } .live-checks div { min-width: 0; overflow-wrap: anywhere; }
+  .live-last li { display: grid; grid-template-columns: 68px minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 0; border-top: 1px solid var(--line-2); overflow-wrap: anywhere; }
+  .live-last li:first-child, .live-used li:first-child { border-top: 0; }
+  .live-used li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; padding: 10px 0; border-top: 1px solid var(--line-2); }
+  .live-used .name { min-width: 0; font-weight: 500; overflow-wrap: anywhere; } .live-used .thin { flex: 1 0 100%; }
+  .live-fold { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--ink); font-weight: 600; }
+  .live-fold[aria-expanded=true] .icon { rotate: 180deg; }
+  .live-more .grid { margin-top: 12px; } .live-more h3 { margin: 0; font-size: var(--step-0); }
+  @media (max-width: 640px) {
+    .live-who { grid-template-columns: minmax(0, 1fr); }
+    .live-fold { min-height: 44px; }
+    .live-checks a, .live-last a, .live-used a { display: inline-flex; align-items: center; min-height: 44px; }
+  }
+}
