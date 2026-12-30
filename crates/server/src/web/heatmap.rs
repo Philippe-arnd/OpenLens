@@ -45,7 +45,7 @@ pub(super) async fn pages_for(
     let input = pages::ListInput {
         project: p.id.clone(),
         filters,
-        viewport: None,
+        ..pages::ListInput::default()
     };
     Ok(pages::List::run(state, &Caller::default(), input)
         .await?

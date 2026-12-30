@@ -7,17 +7,26 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
+use crate::page_speed::{self, Recordings};
 use crate::pages::{
-    self, ClickMap, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageStats, Viewport, ViewportClicks,
+    self, ClickMap, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageSort, PageStats, PagesAsk,
+    Viewport, ViewportClicks,
 };
-use crate::{EngineError, Filters};
+use crate::{EngineError, Filters, PagePeriod};
 
 /// The longest page path taken, in bytes.
 pub const MAX_PATH: usize = 2048;
+/// The longest period asked in days: it reads events, not daily tables.
+pub const MAX_DAYS: i64 = 90;
 
 /// What the numbers count when they are split by viewport class.
 const VIEWPORT_NOTE: &str = "Only clicks carry the viewport width: the hotspots and the click map \
      count the clicks of this viewport class; views, users and scroll depth count every device.";
+
+/// Whether a count is 0, for a field left out then.
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
 
 fn failed(e: EngineError) -> Error {
     match e {
@@ -55,16 +64,41 @@ pub struct ListInput {
     /// of that class. Every device when absent.
     #[serde(default)]
     pub viewport: Option<String>,
+    /// The last days read, 1 to 90; when absent, the period of `filters`,
+    /// else 30 days.
+    #[serde(default)]
+    pub days: Option<i64>,
+    /// Only the pages whose address holds this text, whatever its case.
+    #[serde(default)]
+    pub search: Option<String>,
+    /// `views` (when absent), `people` or `path`.
+    #[serde(default)]
+    pub sort: Option<String>,
+    /// Pages listed, 1 to 100 (15 when absent).
+    #[serde(default)]
+    pub limit: Option<usize>,
 }
 
-/// The most viewed pages.
+/// The pages of a period.
 #[derive(Debug, Clone, Serialize)]
 pub struct Pages {
+    /// The period read.
+    pub period: PagePeriod,
+    /// How many pages were viewed in it, or are found by the search: `pages`
+    /// may list fewer.
+    pub total: i64,
     /// The viewport class the hotspots count, when one was asked for.
     pub viewport: Option<Viewport>,
-    /// The 15 most viewed pages of the last 30 days, most viewed first,
-    /// each with its 5 most clicked elements.
+    /// The pages, in the order asked for, each with its 5 most clicked
+    /// elements.
     pub pages: Vec<PageStats>,
+    /// Recordings of the period whose moments are not read yet: no page
+    /// counts them.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub recordings_unread: usize,
+    /// The recordings could not be read: no page says how many it has.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub recordings_failed: bool,
     /// What the numbers count, or why the list is empty.
     pub note: Option<String>,
 }
@@ -80,22 +114,108 @@ impl Command for List {
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ListInput) -> Result<Pages, Error> {
         let viewport = viewport(input.viewport.as_deref())?;
+        let days = input.days.unwrap_or(pages::DAYS);
+        if !(1..=MAX_DAYS).contains(&days) {
+            return Err(Error::Invalid(format!(
+                "days must be between 1 and {MAX_DAYS}"
+            )));
+        }
+        let limit = input.limit.unwrap_or(pages::PAGES);
+        if !(1..=pages::MAX_PAGES).contains(&limit) {
+            return Err(Error::Invalid(format!(
+                "limit must be between 1 and {}",
+                pages::MAX_PAGES
+            )));
+        }
+        let given = |v: &Option<String>| {
+            let v = v.as_deref().map(str::trim).filter(|v| !v.is_empty());
+            v.map(str::to_owned)
+        };
+        let sort = match given(&input.sort) {
+            None => PageSort::default(),
+            Some(s) => PageSort::parse(&s)
+                .ok_or_else(|| Error::Invalid("sort must be views, people or path".to_owned()))?,
+        };
+        let search = given(&input.search);
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
-        let src = source(host, &p.id).await;
-        let pages = pages::pages(host.query(), &p.id, &src, &input.filters, viewport)
-            .await
-            .map_err(failed)?;
-        let note = if pages.is_empty() {
-            Some("No page view in the last 30 days.".to_owned())
-        } else {
-            viewport.map(|_| VIEWPORT_NOTE.to_owned())
+        let map = host.feature_map(&p.id).await.map(|(m, _)| m);
+        let src = crate::source(map.as_ref());
+        let q = host.query();
+        let f = Filters {
+            window: match input.days {
+                Some(_) => crate::Window::Fixed,
+                None => input.filters.window.clone(),
+            },
+            ..input.filters
+        };
+        let period = f.period(q, &p.id, days).await.map_err(failed)?;
+        let ask = PagesAsk {
+            period: &period,
+            viewport,
+            search: search.as_deref(),
+            sort,
+            limit,
+        };
+        let ((mut pages, total), recordings) = {
+            let (list, recordings) = futures::join!(
+                pages::listed(q, &p.id, &src, &f, &ask),
+                recordings(host, &p.id, &src, &f, &period),
+            );
+            (list.map_err(failed)?, recordings)
+        };
+        // Known pages all the same when the recordings cannot be read.
+        let recordings_failed = recordings.is_err();
+        let recordings = recordings.unwrap_or_default();
+        for page in &mut pages {
+            page.feature = map
+                .as_ref()
+                .and_then(|m| m.feature_for_path(&page.path))
+                .map(str::to_owned);
+            page.recorded = recordings.of(&page.path);
+        }
+        let note = match (pages.is_empty(), &search) {
+            (true, Some(_)) => Some("No page viewed in this period has this text.".to_owned()),
+            (true, None) if input.days.is_none() && f.window == crate::Window::Fixed => {
+                Some("No page view in the last 30 days.".to_owned())
+            }
+            (true, None) => Some("No page view in this period.".to_owned()),
+            (false, _) => viewport.map(|_| VIEWPORT_NOTE.to_owned()),
         };
         Ok(Pages {
+            period,
+            total,
             viewport,
             pages,
+            recordings_unread: recordings.unread,
+            recordings_failed,
             note,
         })
     }
+}
+
+/// What the files beside the recordings of `period` say of each page, those
+/// that `f` keeps.
+async fn recordings<H: Host>(
+    host: &H,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    period: &PagePeriod,
+) -> Result<Recordings, String> {
+    let (since, until) = period.bounds();
+    let (root, pid) = (host.data_dir().to_path_buf(), project.to_owned());
+    let list = tokio::task::spawn_blocking(move || openlens_replay::list_since(&root, &pid, since))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    let list = list.into_iter().filter(|s| s.started < until).collect();
+    let list = page_speed::kept_by(host.query(), project, src, f, period, list)
+        .await
+        .map_err(|e| e.to_string())?;
+    let (root, pid) = (host.data_dir().to_path_buf(), project.to_owned());
+    tokio::task::spawn_blocking(move || page_speed::scan(&root, &pid, &list))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// The input of `pages.click_map`.

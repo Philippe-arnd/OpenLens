@@ -52,7 +52,6 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/projects/{project}/audience", get(audience))
         .route("/api/projects/{project}/agent-visitors", get(agents))
         .route("/api/projects/{project}/live", get(live))
-        .route("/api/projects/{project}/pages", get(pages_list))
         .route("/api/projects/{project}/pages/map", get(pages_map))
         .route(
             "/api/projects/{project}/replays/{session}/digest",
@@ -594,25 +593,6 @@ struct PagesQuery {
     /// Cells of the click map, 1 to 3000 (a string: flattened queries
     /// take no numbers).
     cells: Option<String>,
-}
-
-/// `GET /api/projects/{id}/pages[?viewport=]`: `pages.list` (#961).
-async fn pages_list(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(q): Query<PagesQuery>,
-) -> Response {
-    let p = match open(&state, &headers, &id).await {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    let input = pages::ListInput {
-        filters: q.f.filters("UTC"),
-        project: p.id,
-        viewport: q.viewport,
-    };
-    answer(pages::List::run(&state, &Caller::default(), input).await)
 }
 
 /// `GET /api/projects/{id}/pages/map?path=[&viewport=][&cells=]`:

@@ -102,7 +102,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/pages",
         "read",
-        "The 15 most viewed pages of the last 30 days (`env`, `role`, `release`): views, all visitors (`all_visitors`, logged in or not), median scroll depth, the share that reached half and the end of the page, and the 5 most clicked elements (label, feature, clicks, rage clicks). `viewport` (`mobile` < 768 px, `tablet` < 1024 px, `desktop`) counts only that class's clicks; views and scroll count every device.",
+        "The pages of the last `days` (1 to 90, default 30), the most viewed first (`env`, `role`, `release`): `total`, how many there are, and `limit` of them (1 to 100, default 15), in the order of `sort` (`views`, `people` or `path`), only those whose address holds `search`. For each: its `feature`, views, all visitors (`all_visitors`, logged in or not), median scroll depth, the share that reached half and the end of the page, and the 5 most clicked elements (label, feature, clicks, rage clicks), `fast`, the visits that sent a Web Vital on it and those where none was over its good limit (absent when none sent one), and `recorded`, its recorded sessions and those with a click without effect on it (absent when none was recorded; `recordings_unread` counts the recordings not read yet). `viewport` (`mobile` < 768 px, `tablet` < 1024 px, `desktop`) counts only that class's clicks; views and scroll count every device.",
     ),
     (
         "GET",

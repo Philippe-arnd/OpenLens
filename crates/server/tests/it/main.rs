@@ -60,6 +60,7 @@ mod insight_candidates;
 mod instance_status_page;
 mod learnings;
 mod links;
+mod lists;
 mod maintainers;
 mod manage;
 mod mcp_http;

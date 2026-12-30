@@ -21,6 +21,18 @@ pub(crate) struct PagesArgs {
     /// With --path: click map cells, busiest first, 1 to 3000.
     #[arg(long)]
     cells: Option<u32>,
+    /// Without --path: the last days read, 1 to 90 (default 30).
+    #[arg(long)]
+    days: Option<u32>,
+    /// Without --path: only the pages whose address holds this text.
+    #[arg(long)]
+    search: Option<String>,
+    /// Without --path: the order: views (default), people or path.
+    #[arg(long)]
+    sort: Option<String>,
+    /// Without --path: pages listed, 1 to 100 (default 15).
+    #[arg(long)]
+    limit: Option<u32>,
     /// Environment (default production).
     #[arg(long)]
     env: Option<String>,
@@ -35,7 +47,13 @@ pub(crate) struct PagesArgs {
 /// `GET /api/projects/{project}/pages` or `…/pages/map`, printed.
 pub(crate) fn run(c: &Client, a: &PagesArgs) -> Result<bool, String> {
     let cells = a.cells.map(|n| n.to_string());
+    let days = a.days.map(|n| n.to_string());
+    let limit = a.limit.map(|n| n.to_string());
     let q = [
+        ("days", days.as_deref()),
+        ("search", a.search.as_deref()),
+        ("sort", a.sort.as_deref()),
+        ("limit", limit.as_deref()),
         ("path", a.path.as_deref()),
         ("viewport", a.viewport.as_deref()),
         ("cells", cells.as_deref()),
