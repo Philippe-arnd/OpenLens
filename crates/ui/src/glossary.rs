@@ -7,6 +7,32 @@ use maud::{Markup, html};
 /// (tile label, definition). Labels with a variable part (the currency of
 /// *Revenue*) are matched on the text before ` (`.
 pub(crate) const KPI: &[(&str, &str)] = &[
+    // The moves between plans (docs/kpis.md), on Revenue.
+    (
+        "Upgrades",
+        "Moves to a higher plan in the order of the feature map, or from a free plan to a paid one, over the last 30 days. A change within one plan is not a move.",
+    ),
+    (
+        "Downgrades",
+        "Moves to a lower plan in the order of the feature map, or from a paid plan to a free one, over the last 30 days.",
+    ),
+    // Audience and Acquisition.
+    (
+        "Countries",
+        "Countries with at least one visitor over the last 30 days, from the IP address, which is never stored.",
+    ),
+    (
+        "Top country",
+        "The country with the most visitors over the last 30 days, and its share of the visitors whose country is known.",
+    ),
+    (
+        "Top device",
+        "The kind of device most visitors used over the last 30 days, and its share of the visitors whose device is known.",
+    ),
+    (
+        "Users acquired",
+        "Users seen in the last 90 days, each counted once, under the source of their first or last touch.",
+    ),
     // The lifecycle (#708, docs/kpis.md).
     (
         "Visitors",
@@ -478,7 +504,11 @@ pub(crate) fn th_def(label: &str) -> Markup {
 /// The definition of a tile label, if there is one.
 pub(crate) fn definition(label: &str) -> Option<&'static str> {
     let key = label.split(" (").next().unwrap_or(label);
-    KPI.iter().find(|(k, _)| *k == key).map(|(_, d)| *d)
+    KPI.iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, d)| *d)
+        // The number of a column says the same on a tile.
+        .or_else(|| column(key))
 }
 
 /// The ⓘ button that opens a definition on click, Enter or tap.
@@ -527,6 +557,8 @@ mod tests {
             include_str!("board/findings.rs"),
             include_str!("board/tiles.rs"),
             include_str!("board/charts.rs"),
+            include_str!("board/moved.rs"),
+            include_str!("board/lifecycle.rs"),
             include_str!("vitals.rs"),
             include_str!("events.rs"),
             include_str!("uptime_page.rs"),
@@ -594,6 +626,28 @@ mod tests {
                     super::definition(label).is_some(),
                     "tile {label:?} has no glossary entry"
                 );
+            }
+            // kpi_tile(href, "Label", …) and plain_tile("Label", …): Home's
+            // blocks and the People pages (#1317). A label that is not a
+            // literal on the line of the call is checked where it is written.
+            for name in ["(kpi_tile(", "(plain_tile("] {
+                for call in src.split(name).skip(1) {
+                    let line = call.lines().next().unwrap_or_default();
+                    let label = line
+                        .split('"')
+                        .skip(1)
+                        .step_by(2)
+                        .find(|l| !l.starts_with(['/', '#']));
+                    // `Top {}`: its name is known only when the page is drawn.
+                    let Some(label) = label.filter(|l| !l.starts_with("Top {")) else {
+                        continue;
+                    };
+                    seen += 1;
+                    assert!(
+                        super::definition(label).is_some(),
+                        "tile {label:?} has no glossary entry"
+                    );
+                }
             }
             // A word boundary before `tile(`: `digest_tile(` and the like
             // are other helpers, not the board's tile.

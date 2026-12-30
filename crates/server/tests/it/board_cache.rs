@@ -350,13 +350,14 @@ async fn a_report_page_computes_no_board_for_its_filter_bar() {
     let before = h.state.boards.computed();
     for page in [
         "breakdown",
-        "acquisition",
         "forms",
         "churn",
-        "audience",
         "retention",
         "flows",
         "flows?to=success",
+        // These two show blocks of the board of Home (#1317).
+        "acquisition",
+        "audience",
     ] {
         let html = open(page).await;
         assert!(!html.contains("t show that"), "{page} was computed");
@@ -364,10 +365,12 @@ async fn a_report_page_computes_no_board_for_its_filter_bar() {
         // with the content (D-371).
         assert!(html.contains(r#"<option value="1.4.2""#), "{page}: {html}");
         assert!(!html.contains(qa), "{page} offers a hidden environment");
-        assert_eq!(
-            h.state.boards.computed(),
-            before,
-            "{page} computed a board for its filter bar"
+        // The board of Home, computed once for both, and none for the bar.
+        let of_home = u64::from(matches!(page, "acquisition" | "audience"));
+        let computed = h.state.boards.computed() - before;
+        assert!(
+            computed <= of_home,
+            "{page} computed a board for its filter bar: {computed}"
         );
     }
 }
