@@ -124,3 +124,48 @@ async fn a_tab_reads_only_what_it_shows_and_shows_what_it_did() {
         }
     }
 }
+
+/// The map has its own address (D-396): the one it had opens it with what
+/// was asked, a page opened before still saves, and a feature may be named
+/// `map`.
+#[tokio::test]
+async fn the_old_address_of_the_map_opens_it_and_still_saves() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let yaml = "features:\n  - key: map\n    name: City map\n    entry: { routes: ['/city'] }\n";
+    let form = format!("action=save&yaml={}", openlens_ui::url_enc(yaml));
+    for from in ["features", "map"] {
+        let saved = router(h.state.clone())
+            .oneshot(
+                Request::post(format!("/p/default/{from}"))
+                    .header("cookie", &owner)
+                    .header("origin", "http://localhost:8686")
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from(form.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(saved.status(), StatusCode::SEE_OTHER, "{from}");
+        let to = saved.headers()["location"].to_str().unwrap();
+        assert!(to.starts_with("/p/default/map?done="), "{from}: {to}");
+    }
+    for (old, new) in [
+        ("/p/default/features", "/p/default/map"),
+        ("/p/default/features?v=1", "/p/default/map?v=1"),
+        ("/p/default/features?done=1", "/p/default/map?done=1"),
+    ] {
+        let r = get(&h, old, Some(&owner), false).await;
+        assert!(r.status().is_redirection(), "{old}");
+        assert_eq!(r.headers()["location"], new, "{old}");
+        let page = body_text(get(&h, new, Some(&owner), false).await).await;
+        assert!(page.contains("<h1>Feature map</h1>"), "{new}: {page}");
+        assert!(page.contains("action=\"/p/default/map\""), "{new}: {page}");
+    }
+    // The feature with that key, not the map.
+    let r = get(&h, "/p/default/features/map", Some(&owner), false).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let page = body_text(r).await;
+    assert!(page.contains("City map"), "{page}");
+    assert!(!page.contains("<h1>Feature map</h1>"), "{page}");
+}

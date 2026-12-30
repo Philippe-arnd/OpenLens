@@ -70,17 +70,14 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
     let crumbs = Crumbs(vec![
         ("Projects".to_owned(), Some("/projects".to_owned())),
         (v.p.name.to_owned(), Some(format!("/p/{}", v.p.id))),
-        (
-            "Feature map".to_owned(),
-            Some(format!("/p/{}/features", v.p.id)),
-        ),
+        ("Feature map".to_owned(), Some(format!("/p/{}/map", v.p.id))),
         (
             area.clone(),
             // The area's row in the map health's Areas table; a feature
             // without an area opens the map itself.
             Some(match f.area.as_deref() {
-                Some(a) => format!("/p/{}/features#{}", v.p.id, crate::features::area_anchor(a)),
-                None => format!("/p/{}/features", v.p.id),
+                Some(a) => format!("/p/{}/map#{}", v.p.id, crate::features::area_anchor(a)),
+                None => format!("/p/{}/map", v.p.id),
             }),
         ),
         (f.name.clone(), None),
@@ -221,7 +218,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                                      td.num { (compact(r.users)) } td.num { (compact(r.uses)) }
                                      td.num { @if f.success.is_some() { (pct(r.success_rate.unwrap_or(0.0))) } @else { span.muted { "—" } } }
                                      td.small { @match r.map_version {
-                                         Some(n) => { a href={ "/p/" (v.p.id) "/features?v=" (n) } { "map v" (n) } @if r.before_first_map { span.muted { " (released before the first map)" } } @if r.not_in_map { span.muted { " · not in that map" } } },
+                                         Some(n) => { a href={ "/p/" (v.p.id) "/map?v=" (n) } { "map v" (n) } @if r.before_first_map { span.muted { " (released before the first map)" } } @if r.not_in_map { span.muted { " · not in that map" } } },
                                          None => span.muted { "current map" },
                                      } } }
                             } }
@@ -239,7 +236,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                             thead { tr { th { "Version" } th { "Saved" } th { "By" } th { span.sr-only { "Open" } } } }
                             tbody { @for (n, at, by) in v.versions {
                                 tr { td.num { (n) } td.mono { (at.get(..16).unwrap_or(at)) } td { (by.as_deref().unwrap_or("—")) }
-                                     td { a href={ "/p/" (v.p.id) "/features?v=" (n) } { "Open" } } }
+                                     td { a href={ "/p/" (v.p.id) "/map?v=" (n) } { "Open" } } }
                             } }
                         }
                     }

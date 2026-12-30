@@ -208,7 +208,7 @@ async fn the_feature_map_is_read_checked_and_saved_from_the_dashboard() {
     let h = harness();
     let owner = login_cookie(&h).await;
     assert_eq!(
-        get(&h, "/p/default/features", Some(&owner), false)
+        get(&h, "/p/default/map", Some(&owner), false)
             .await
             .status(),
         StatusCode::OK
@@ -216,7 +216,7 @@ async fn the_feature_map_is_read_checked_and_saved_from_the_dashboard() {
     assert_eq!(
         post_form(
             &h,
-            "/p/default/features",
+            "/p/default/map",
             &owner,
             "action=save&yaml=features%3A+%5B%7Bkey%3A+%22Bad+Key%22%7D%5D"
         )
@@ -229,7 +229,7 @@ async fn the_feature_map_is_read_checked_and_saved_from_the_dashboard() {
     let form = |action: &str| format!("action={action}&yaml={}", openlens_ui::url_enc(yaml));
     let check = router(h.state.clone())
         .oneshot(
-            Request::post("/p/default/features")
+            Request::post("/p/default/map")
                 .header("cookie", &owner)
                 .header("origin", "http://localhost:8686")
                 .header("content-type", "application/x-www-form-urlencoded")
@@ -245,11 +245,11 @@ async fn the_feature_map_is_read_checked_and_saved_from_the_dashboard() {
         "diff shown"
     );
     assert_eq!(
-        post_form(&h, "/p/default/features", &owner, &form("save")).await,
+        post_form(&h, "/p/default/map", &owner, &form("save")).await,
         StatusCode::SEE_OTHER
     );
     assert_eq!(h.state.meta.feature_map("default").unwrap().unwrap().0, 1);
-    let page = body_text(get(&h, "/p/default/features", Some(&owner), false).await).await;
+    let page = body_text(get(&h, "/p/default/map", Some(&owner), false).await).await;
     assert!(page.contains("not seen") && page.contains("Version 1"));
     let json = body_text(get(&h, "/p/default/features/map.json", Some(&owner), false).await).await;
     assert!(json.contains("\"search_done\""), "{json}");
@@ -265,10 +265,10 @@ async fn the_feature_map_is_read_checked_and_saved_from_the_dashboard() {
     )
     .await;
     assert_eq!(
-        post_form(&h, "/p/default/features", &viewer, &form("save")).await,
+        post_form(&h, "/p/default/map", &viewer, &form("save")).await,
         StatusCode::FORBIDDEN
     );
-    let ro = body_text(get(&h, "/p/default/features", Some(&viewer), false).await).await;
+    let ro = body_text(get(&h, "/p/default/map", Some(&viewer), false).await).await;
     assert!(!ro.contains("<textarea"), "read-only for viewers");
 }
 

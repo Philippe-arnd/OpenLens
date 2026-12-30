@@ -403,7 +403,7 @@ async fn map_health_finds_planted_defects_and_versions_keep_author_and_message()
     let page = body_text(get(&h, "/p/default/features/reading", Some(&owner), false).await).await;
     assert!(page.contains("aria-label=\"Breadcrumb\""), "{page}");
     assert!(
-        page.contains("href=\"/p/default/features\">Feature map"),
+        page.contains("href=\"/p/default/map\">Feature map"),
         "{page}"
     );
     assert!(page.contains("aria-current=\"page\">Overview"), "{page}");
@@ -459,7 +459,7 @@ async fn map_health_finds_planted_defects_and_versions_keep_author_and_message()
     let yaml = get(&h, "/p/default/features/map.yaml", Some(&owner), false).await;
     assert_eq!(yaml.status(), StatusCode::OK);
     // The map lists each feature as a link to its page.
-    let map = body_text(get(&h, "/p/default/features", Some(&owner), false).await).await;
+    let map = body_text(get(&h, "/p/default/map", Some(&owner), false).await).await;
     assert!(map.contains("href=\"/p/default/features/reading\""));
 
     let versions: serde_json::Value = serde_json::from_str(
@@ -471,7 +471,7 @@ async fn map_health_finds_planted_defects_and_versions_keep_author_and_message()
     assert_eq!(versions["versions"][0]["author"], "api (admin token)");
 
     let owner = login_cookie(&h).await;
-    let page = body_text(get(&h, "/p/default/features", Some(&owner), false).await).await;
+    let page = body_text(get(&h, "/p/default/map", Some(&owner), false).await).await;
     assert!(
         page.contains("Map health, last 30 days")
             && page.contains("Adoption ladder")
@@ -961,7 +961,7 @@ async fn a_map_stored_before_a_check_is_still_the_projects_map() {
     let health = get(&h, "/api/projects/default/feature-map/health", None, true).await;
     assert_eq!(health.status(), StatusCode::OK);
     let owner = login_cookie(&h).await;
-    let page = body_text(get(&h, "/p/default/features", Some(&owner), false).await).await;
+    let page = body_text(get(&h, "/p/default/map", Some(&owner), false).await).await;
     assert!(page.contains("/p/default/features/files"), "{page}");
     assert!(page.contains("features[0].entry.routes[1]"), "{page}");
     let one = get(&h, "/p/default/features/files", Some(&owner), false).await;

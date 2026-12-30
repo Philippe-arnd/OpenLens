@@ -88,7 +88,7 @@ pub(crate) const NAV: &[NavGroup] = &[
         label: "Product",
         icon: "layers",
         tabs: &[
-            ("/features", "Feature map", &["Feature map"]),
+            ("/map", "Feature map", &["Feature map"]),
             ("/handbook", "Handbook", &["Handbook"]),
             ("/goals", "Goals", &["Goals"]),
             ("/flags", "Flags", &["Flags"]),

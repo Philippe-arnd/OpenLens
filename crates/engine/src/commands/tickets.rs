@@ -356,7 +356,7 @@ pub async fn draft<H: Host>(
                 format!("Feature map: {}", one_line(&x.message)),
                 inert(&x.message),
                 vec![inert(&x.evidence)],
-                vec![format!("Feature map: {base}/features")],
+                vec![format!("Feature map: {base}/map")],
                 None,
                 "If we apply the change below, map health does not list it any more.".into(),
             )
@@ -419,7 +419,7 @@ pub async fn draft<H: Host>(
                 x.evidence(),
                 vec![
                     format!("Feature: {base}/features/{}", x.key),
-                    format!("Feature map: {base}/features"),
+                    format!("Feature map: {base}/map"),
                 ],
                 Some("task_completion".to_owned()),
                 format!(

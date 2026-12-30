@@ -40,7 +40,23 @@ pub(crate) struct PageQuery {
     done: Option<String>,
 }
 
-/// `GET /p/{id}/features[?v=N]`: the map (or version N) and its status.
+/// `GET /p/{id}/features`: where the map was. It opens the map, with what
+/// was asked: the version, the filters and the notice of a save.
+pub(crate) async fn moved(
+    _: crate::access::Session,
+    Path(id): Path<String>,
+    Query(asked): Query<Vec<(String, String)>>,
+) -> Response {
+    let mut to = format!("/p/{}/map", openlens_ui::url_enc(&id));
+    if let Ok(kept) = serde_urlencoded::to_string(&asked)
+        && !kept.is_empty()
+    {
+        to = format!("{to}?{kept}");
+    }
+    Redirect::to(&to).into_response()
+}
+
+/// `GET /p/{id}/map[?v=N]`: the map (or version N) and its status.
 pub(crate) async fn page(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
@@ -141,7 +157,8 @@ pub(crate) struct EditForm {
     message: Option<String>,
 }
 
-/// `POST /p/{id}/features`: check (lint and diff) or save an edit (admins).
+/// `POST /p/{id}/map`: check (lint and diff) or save an edit (admins). Also
+/// at `/features`, for a page opened before the map got its own address.
 pub(crate) async fn edit(
     _: crate::access::ProjectWire,
     State(state): State<AppState>,
@@ -198,7 +215,7 @@ pub(crate) async fn edit(
                     "feature_map.save",
                     &format!("version {v}"),
                 );
-                Redirect::to(&format!("/p/{}/features?done={done}", p.id)).into_response()
+                Redirect::to(&format!("/p/{}/map?done={done}", p.id)).into_response()
             }
             _ => html_page(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -293,7 +310,7 @@ pub(crate) async fn feature_or_download(
             StatusCode::NOT_FOUND,
             openlens_ui::message_html(
                 "No such feature",
-                maud::html! { "This key is not in the feature map. " a href={ "/p/" (id) "/features" } { "Back to the feature map" } },
+                maud::html! { "This key is not in the feature map. " a href={ "/p/" (id) "/map" } { "Back to the feature map" } },
             ),
         )
     };

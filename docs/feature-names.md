@@ -5,7 +5,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Name | What it is |
 | --- | --- |
 | Focus board | Home screen: the measures, then the findings recorded by the owner or their agent, by the priority they gave (#1148, D-212) |
-| Feature map | `openlens.features.yaml`, the declared features and roles of an app |
+| Feature map | `openlens.features.yaml`, the declared features and roles of an app. Its page is Product › Feature map, `/p/{id}/map` (D-396) |
 | Value moment | The early behaviour of those who stay: the `retention` comparisons of `insights`, for one use of a feature or several |
 | Retention comparisons | Kind `retention` of `insights`: who stayed among those who used a feature in their first week, against the others. Called *stick drivers* before 0.19 |
 | Visitors | The board's block for anonymous traffic, shown only when there is some: entry pages and channels with bounce and signup rate |
