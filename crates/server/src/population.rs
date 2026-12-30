@@ -43,6 +43,7 @@ const ANSWERS: &[&str] = &[
     "lifecycle",
     "next-actions",
     "pages",
+    "recurring-revenue",
     "releases",
     "rhythm",
     "routes",

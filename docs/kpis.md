@@ -287,6 +287,8 @@ Shown only when the app's server records its subscriptions (D-251): People › R
 | **Net revenue retention** | (start + expansion − contraction − churned) ÷ start. None when nobody paid at the start. |
 | **Gross revenue retention** | (start − contraction − churned) ÷ start. |
 | **Per account** | What it pays a month now, 30 days ago and at each month's end. Named from 3 known users; the others are counted together. |
+| **Accounts that moved** | The accounts whose amount a month is not the one of 30 days ago, the largest change first (D-393). **New**: it never paid before these 30 days. **Back**: it had stopped. **More** and **less**: it pays more, or less. **Left**: it pays nothing any more. With the date its amount last changed, its plan and paid seats now and 30 days ago, its known people and those active in the last 30 days. These are facts side by side, not a cause. An account that moved and came back to the same amount is not listed. Named from 3 known users, also when it left; the others are one total. |
+| **First payment** | When the project's first payment was seen in production: a subscription that pays, or a success event with an amount. OpenLens keeps the date, so it lasts longer than the events. |
 | **Features of accounts that pay more, and less** | Of the accounts that paid 90 days ago, those that pay more now and those that pay less: how many of each used each feature in those 90 days. Counts, no test. |
 
 ## Goals

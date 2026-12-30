@@ -475,7 +475,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "recurring_revenue",
             effect: Effect::ReadOnly,
-            description: "Recurring revenue, when the app's server records its subscriptions: per month (the last 12) what was new, resurrected, expanded, contracted and churned, the quick ratio, net and gross revenue retention, what each account pays with its trend, and the features used by the accounts that pay more against those that pay less. Empty, with a note, without a subscription; the wiring is in `guide`.",
+            description: "Recurring revenue, when the app's server records its subscriptions: per month (the last 12) what was new, resurrected, expanded, contracted and churned, the quick ratio, net and gross revenue retention, what each account pays with its trend, the accounts that `moved` in 30 days (new, back, more, less or left) with their plan, seats and people, and the features used by the accounts that pay more against those that pay less. Empty, with a note, without a subscription; the wiring is in `guide`.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "env":{"description":"The environment (default: production)","type":"string"},
                 "limit":{"description":"Accounts named per currency, 1 to 500 (default: 50)","type":"integer","minimum":1,"maximum":500}
