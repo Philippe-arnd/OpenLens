@@ -173,7 +173,11 @@ async fn content(
                 shape: shape.as_ref(),
                 list: list.as_ref(),
                 refused: refused.as_deref(),
-                accounts: accounts::sends_accounts(&state, &p.id),
+                accounts: block(
+                    &p.id,
+                    "whether the app sends accounts",
+                    accounts::sends_accounts(&state.meta, &p.id),
+                ),
                 home: &home,
             },
         ),
