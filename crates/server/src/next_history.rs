@@ -4,8 +4,8 @@
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use openlens_engine::commands::Error;
 use openlens_engine::commands::actions as cmd;
+use openlens_engine::commands::{Error, Host};
 use serde::Deserialize;
 
 use crate::AppState;

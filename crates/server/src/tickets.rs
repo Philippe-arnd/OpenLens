@@ -15,7 +15,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::commands::tickets::{
     self as cmd, FindingInput, MeasureInput, ProjectInput, RecordInput, TargetInput,
 };
-use openlens_engine::commands::{Caller, Command, Error, Host};
+use openlens_engine::commands::{Caller, Command, Error};
 use serde::Deserialize;
 use serde_json::json;
 

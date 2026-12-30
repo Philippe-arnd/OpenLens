@@ -121,5 +121,11 @@ mod tests {
         }
         let html = row("", true, true);
         assert!(html.contains("A token is stored") && !html.contains("Disconnect"));
+        // So nobody replaces it for want of seeing it.
+        assert!(html.contains("leave empty to keep it"), "{html}");
+        let html = row("acme/app", false, true);
+        assert!(html.contains("No token is stored"), "{html}");
+        assert!(!html.contains("leave empty to keep it"), "{html}");
+        assert!(row("", true, false).contains("An instance admin connects"));
     }
 }

@@ -6,7 +6,7 @@ use axum::extract::{Form, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::commands::goals::{self as cmd, GoalChange, NewGoal, NewGuardrail};
-use openlens_engine::commands::{Command, Error};
+use openlens_engine::commands::{Command, Error, Host};
 use openlens_engine::goals::{Goal, kpi_info};
 use openlens_ui::{FormErrors, GUARDS, GoalForm, RowActions, goal_number, goal_suggested};
 use serde::Deserialize;

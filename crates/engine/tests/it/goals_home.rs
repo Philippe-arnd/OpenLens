@@ -2,6 +2,7 @@
 //! value that Home and the pages of these measures show.
 
 use openlens_engine::churn::{Quiet, churn};
+use openlens_engine::commands::Host;
 use openlens_engine::commands::goals::{hourly, measured};
 use openlens_engine::goals::{self, Goal, Spread, Status};
 use openlens_engine::{Window, board};
