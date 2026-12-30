@@ -77,6 +77,16 @@ pub(crate) fn open(meta: &Meta, project: &str) -> Result<Vec<Goal>, Error> {
     Ok(all)
 }
 
+/// The goals of the measure `kpi` that still run.
+///
+/// # Errors
+/// As [`stored`].
+pub fn open_on(meta: &Meta, project: &str, kpi: &str) -> Result<Vec<Goal>, Error> {
+    let mut all = open(meta, project)?;
+    all.retain(|g| g.kpi == kpi);
+    Ok(all)
+}
+
 /// The open objectives whose period ended before `today`: whether there
 /// is one to archive.
 pub(super) fn ended(meta: &Meta, project: &str, today: &str) -> bool {

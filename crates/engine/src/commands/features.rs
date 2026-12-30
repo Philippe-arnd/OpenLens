@@ -402,7 +402,12 @@ impl Command for Handbook {
             findings: &findings,
             history: &history,
             users: &users,
-            digest_to: &host.digest_to(),
+            digest_to: &super::digest::addresses(
+                host.meta(),
+                host.digest_mail(),
+                host.digest_to(),
+                &p.id,
+            ),
         }))
     }
 }

@@ -189,6 +189,10 @@ impl Host for AppState {
         crate::digest::recipients()
     }
 
+    fn digest_mail(&self) -> openlens_engine::commands::digest::Mail {
+        crate::digest::readiness()
+    }
+
     async fn handbook_health(
         &self,
         project: &str,

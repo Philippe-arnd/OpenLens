@@ -856,7 +856,7 @@ async fn weekly_digest_compares_this_week_with_last() {
             .to_vec(),
     )
     .unwrap();
-    assert!(html.contains("This week vs last") && !html.contains(" style="));
+    assert!(html.contains("<h1>Digest</h1>") && !html.contains(" style="));
 }
 
 /// API errors carry a stable code from a closed list, with the message,

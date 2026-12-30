@@ -225,6 +225,7 @@ async fn a_proposal_on_a_flag_that_changed_since_is_refused() {
         page.contains("The flag changed since you read it"),
         "{page}"
     );
+    assert!(page.contains("Ask again"), "{page}");
 }
 
 /// Two changes proposed in one question are both there to confirm, each on
@@ -259,6 +260,91 @@ async fn every_change_a_question_proposes_can_be_confirmed() {
     }
     let page = body_text(get(&h, "/p/default/ask", Some(&owner), false).await).await;
     assert_eq!(page.matches("✓ Applied").count(), 2, "{page}");
+}
+
+/// *No thanks* removes one change and its token; the other of the same
+/// question still waits, also for somebody else's token (#1436).
+#[tokio::test]
+async fn no_thanks_removes_one_proposal_and_only_its_own() {
+    let h = harness();
+    put_flag(&h, "editor", 10).await;
+    put_flag(&h, "search", 10).await;
+    let propose = |key: &str| {
+        let args = serde_json::json!({ "key": key, "rollout": 100 });
+        ("propose_flag", args)
+    };
+    let both = calls(&[propose("editor"), propose("search")]);
+    let m = model(vec![both, says("Done.", 5)]).await;
+    m.go.add_permits(2);
+    let owner = ask_with(&h, &m).await;
+    let s = post_form(&h, "/p/default/ask", &owner, QUESTION).await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    let page = body_text(get(&h, "/p/default/ask", Some(&owner), false).await).await;
+    let said = "Flag editor: on for 10% of people → on for 100% of people";
+    assert!(page.contains(said), "{page}");
+    let tokens = offered(&page);
+    assert_eq!(tokens.len(), 2, "{page}");
+    assert_eq!((rollout(&h, "editor"), rollout(&h, "search")), (10, 10));
+
+    let other = serde_json::json!({
+        "email": format!("ben{}example.com", '\u{40}'), "role": "admin", "projects": ["default"],
+    });
+    let other = invite(&h, other).await;
+    for action in ["decline", "confirm"] {
+        let uri = format!("/p/default/ask/{action}");
+        let s = post_form(&h, &uri, &other, &format!("token={}", tokens[1])).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{action} by somebody else");
+    }
+
+    let first = format!("token={}", tokens[0]);
+    let s = post_form(&h, "/p/default/ask/decline", &owner, &first).await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    let page = body_text(get(&h, "/p/default/ask", Some(&owner), false).await).await;
+    assert_eq!(offered(&page), tokens[1..], "{page}");
+    for action in ["confirm", "decline"] {
+        let uri = format!("/p/default/ask/{action}");
+        let s = post_form(&h, &uri, &owner, &first).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{action}: it ended");
+    }
+    assert_eq!(rollout(&h, "editor"), 10);
+
+    let second = format!("token={}", tokens[1]);
+    let s = post_form(&h, "/p/default/ask/confirm", &owner, &second).await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    assert_eq!((rollout(&h, "editor"), rollout(&h, "search")), (10, 100));
+}
+
+/// A goal is proposed in words, and names the one already set on its
+/// measure; nothing is set before the click (#1436).
+#[tokio::test]
+async fn a_proposed_goal_names_the_one_already_set() {
+    let h = harness();
+    let set = serde_json::json!([{
+        "id": "g1", "kpi": "task_completion", "target": 0.8, "up": true,
+        "deadline": "2099-01-31", "baseline": 0.7, "created": "2026-01-01",
+    }])
+    .to_string();
+    let meta = &h.state.meta;
+    meta.set_project_setting("default", "goals", &set).unwrap();
+    let goal = serde_json::json!({
+        "kpi": "task_completion", "target": 0.84, "deadline": "2099-03-31",
+    });
+    let m = model(vec![calls(&[("propose_goal", goal)]), says("Done.", 5)]).await;
+    m.go.add_permits(2);
+    let owner = ask_with(&h, &m).await;
+    let s = post_form(&h, "/p/default/ask", &owner, QUESTION).await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    let page = body_text(get(&h, "/p/default/ask", Some(&owner), false).await).await;
+    for said in [
+        "Goal: Finished, 84% or more by 31 March 2099",
+        "adds a goal and replaces none",
+        "Finished, 80% or more by 31 January 2099",
+        "Set the goal",
+    ] {
+        assert!(page.contains(said), "{said}: {page}");
+    }
+    let now = meta.project_setting("default", "goals").unwrap();
+    assert_eq!(now.as_deref(), Some(set.as_str()), "nothing changed");
 }
 
 /// The turns kept for everybody who asked in the project.

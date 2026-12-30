@@ -3,7 +3,7 @@
 //! Replays render in their own modules with the same parts.
 
 use super::*;
-use crate::tables::{Col, TableCard, empty_art};
+use crate::tables::{Col, TableCard};
 
 /// Uptime's status line: a coloured dot, the state in words (the colour
 /// is never the only signal) and since when.
@@ -112,20 +112,14 @@ pub(crate) fn incidents_table(incidents: &[Incident], links: &[(String, &str)]) 
     .render()
 }
 
-/// Ask when no model is set up: one empty state saying what Ask does,
-/// with "Set up AI" for admins.
+/// Ask when no model is set up: one line, with where to set one up for
+/// admins and whom to ask for the others.
 pub(crate) fn ask_off(admin: bool) -> Markup {
     html! {
-        section.card.empty aria-labelledby="ask-off-h" {
-            (empty_art())
-            div {
-                h2 #ask-off-h { "Ask is off" }
-                p { "Ask answers questions about this project in your words, with the numbers and the pages behind each answer. It runs on a model you choose: an Anthropic key, or any OpenAI-compatible server (a LiteLLM proxy, OpenRouter, a local Ollama: then no data leaves your network)." }
-                @if admin {
-                    div.actions { a.btn.primary href="/settings/ai" { "Set up AI" } }
-                } @else {
-                    p { "An admin turns it on in Settings → AI." }
-                }
+        section.card.empty aria-label="Ask is off" {
+            p {
+                "Ask is off: it needs a model. "
+                @if admin { a href="/settings/ai" { "Set up AI" } } @else { "Ask an admin to set one up." }
             }
         }
     }
@@ -181,13 +175,16 @@ mod tests {
         let (admin, viewer) = (page(true), page(false));
         for h in [&admin, &viewer] {
             assert_eq!(h.matches("class=\"card empty\"").count(), 1);
-            assert!(!h.contains("textarea"), "no question field while off");
+            assert!(!h.contains("ask-q"), "no question field while off");
+            assert!(!h.contains("action=\"/p/d/ask\""), "no form while off");
+            assert!(h.contains("Ask is off"));
             assert!(
                 !h.contains("style=")
                     && !crate::palette_script::without_palette(h).contains("<script")
             );
         }
-        assert!(admin.contains("Set up AI"));
+        assert!(admin.contains("href=\"/settings/ai\">Set up AI"));
+        assert!(viewer.contains("Ask an admin"));
         assert!(!viewer.contains("Set up AI"));
     }
 
@@ -221,6 +218,144 @@ mod tests {
         };
         assert!(page("UTC").contains("2026-11-01 23:30"));
         assert!(page("Europe/Paris").contains("2026-11-02 00:30"));
+    }
+
+    /// The last question is open with what it proposes; the ones before are
+    /// closed, newest first, and an app's text is escaped (#1436).
+    #[test]
+    fn ask_shows_the_last_question_then_the_field_then_the_earlier_ones() {
+        let turns: Vec<crate::AskTurn> = serde_json::from_value(serde_json::json!([
+            { "at": "2026-11-01T10:00:00+00:00", "question": "First one?", "answer": "A." },
+            { "at": "2026-11-01T11:00:00+00:00", "question": "Second one?", "answer": "B." },
+            { "at": "2026-11-01T12:00:00+00:00", "question": "Last one?",
+              "answer": "<b>C</b>.\n\n- one\n- two\n\n? What next?\n\n✗ Not applied: it changed.",
+              "pending": ["t1", "Goal: Finished, 84% or more by 31 March\nIt adds a goal."],
+              "more_pending": [["t2", "Flag beta: off → on for 50% of people"]] },
+        ]))
+        .unwrap();
+        let p = ProjectInfo {
+            id: "d",
+            name: "D",
+            key: "k",
+        };
+        let page = |admin: bool, person_level: bool| {
+            render(crate::ask(&AskView {
+                p: &p,
+                on: Some("ollama · m1".into()),
+                turns: &turns,
+                from: Some("/p/d/errors"),
+                error: None,
+                used: 12_000,
+                budget: 400_000,
+                admin,
+                person_level,
+                tz: "UTC",
+            }))
+        };
+        let (admin, viewer) = (page(true, false), page(false, true));
+        let at = |h: &str, what: &str| h.find(what).unwrap_or_else(|| panic!("{what}: {h}"));
+        let order = [
+            "Last one?",
+            "Set the goal",
+            "Change the flag",
+            ">What next?</button>",
+            "id=\"ask-q\"",
+            "Earlier questions",
+            "Second one?",
+            "First one?",
+            "Forget this conversation",
+        ];
+        for two in order.windows(2) {
+            assert!(at(&admin, two[0]) < at(&admin, two[1]), "{two:?}");
+        }
+        assert!(admin.contains("&lt;b&gt;C&lt;/b&gt;") && !admin.contains("<b>C</b>"));
+        assert!(admin.contains("<li>one</li><li>two</li>"), "{admin}");
+        assert!(
+            admin.contains("Ask again"),
+            "a refused change is asked again"
+        );
+        assert_eq!(admin.matches("/ask/decline").count(), 2);
+        assert!(
+            admin.contains("Nothing changes until you click. The proposal ends in 30 minutes.")
+        );
+        assert!(admin.contains("up to two minutes"));
+        assert!(admin.contains("It reads nothing about one person"));
+        assert!(
+            admin.contains("12.0K of 400.0K tokens used today"),
+            "{admin}"
+        );
+        assert!(admin.contains("/ask/sent") && admin.contains("person_level"));
+
+        assert_eq!(viewer.matches("An admin can apply it.").count(), 2);
+        assert!(!viewer.contains("/ask/confirm") && !viewer.contains("/ask/decline"));
+        assert!(!viewer.contains("/ask/sent") && !viewer.contains("person_level"));
+        assert!(viewer.contains("it can also read user ids"));
+        for h in [&admin, &viewer] {
+            assert!(h.contains("It never reads a recorded session."));
+            assert!(h.contains("/ask/export.md"));
+        }
+    }
+
+    /// Under an answer: its curve in blue, its facts that open their page,
+    /// the query of one read with SQL, and what they do not prove. A turn
+    /// without facts keeps its list of evidence (#1437).
+    #[test]
+    fn an_answer_shows_its_curve_its_sources_and_its_limit() {
+        let turns: Vec<crate::AskTurn> = serde_json::from_value(serde_json::json!([
+            { "at": "2026-11-01T10:00:00+00:00", "question": "Old?", "answer": "A.",
+              "evidence": [["Home", "/p/d"], ["SQL", "SELECT 1"]] },
+            { "at": "2026-11-01T12:00:00+00:00", "question": "New?", "answer": "B.",
+              "evidence": [["Trend", "/p/d"]],
+              "limit": "Few <i>people</i>.",
+              "facts": [
+                { "id": "f1", "value": "31%", "text": "of people used <script>x</script>",
+                  "source": "Features", "period": "last 30 days",
+                  "link": "/p/d/features/export?env=production" },
+                { "id": "f2", "text": "2 rows", "source": "SQL", "query": "SELECT 2" },
+                { "id": "f3", "text": "elsewhere", "source": "X", "link": "https://x.example" },
+              ],
+              "chart": { "title": "People who used Export", "from": "2026-10-30",
+                "now": [4.0, null, 6.0], "before_from": "2026-10-27",
+                "before": [1.0, 2.0, 3.0], "releases": [[2, "v2.4"]] } },
+        ]))
+        .unwrap();
+        let p = ProjectInfo {
+            id: "d",
+            name: "D",
+            key: "k",
+        };
+        let h = render(crate::ask(&AskView {
+            p: &p,
+            on: Some("ollama · m1".into()),
+            turns: &turns,
+            from: None,
+            error: None,
+            used: 0,
+            budget: 1,
+            admin: false,
+            person_level: false,
+            tz: "UTC",
+        }));
+        for said in [
+            "href=\"/p/d/features/export?env=production\"",
+            "<strong class=\"num\">31%</strong>",
+            "Features, last 30 days",
+            "&lt;script&gt;x&lt;/script&gt;",
+            "Few &lt;i&gt;people&lt;/i&gt;.",
+            "<pre>SELECT 2</pre>",
+            "aria-label=\"People who used Export: from 4 on 30 October to 6 on 1 November.\"",
+            "Show as a table",
+            "3 days before",
+            "v2.4",
+            "tone-use",
+            "Evidence (2)",
+        ] {
+            assert!(h.contains(said), "{said}: {h}");
+        }
+        assert!(!h.contains("Evidence (1)"), "the facts say it");
+        assert!(!h.contains("https://x.example"), "only our pages");
+        assert!(!h.contains("tone-better") && !h.contains("tone-worse"));
+        assert!(!h.contains("<script>x"));
     }
 
     /// The box shows what is stored: unticked while it was on, a Save

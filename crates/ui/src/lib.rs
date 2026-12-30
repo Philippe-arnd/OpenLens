@@ -54,6 +54,7 @@ pub use form_errors::FormErrors;
 mod browser_zone;
 mod copy_button;
 mod dialog_script;
+mod digest_email;
 mod digest_page;
 mod digest_story;
 pub mod draw;
@@ -163,7 +164,7 @@ pub use alert_channels::{
 pub use announcements::{
     NOTICE_DELETE_WORD, NoticeForm, NoticeRow, NoticesView, OfferRow, linked, notice_page, notices,
 };
-pub use ask::{AskChart, AskFact, AskTurn, AskView, ask};
+pub use ask::{AskChart, AskFact, AskTurn, AskView, NOT_APPLIED, ask};
 pub use board::*;
 pub use board_job::{JobView, board_job};
 pub use check_ins::{CheckInRow, CheckInsView, check_ins_card};
@@ -171,6 +172,7 @@ pub use components::*;
 pub use connect_app::*;
 pub use cost::{board_confirm, period_confirm};
 pub use detail::{Confirm, Pending, RowActions};
+pub use digest_email::{EmailPart, EmailView, email_html};
 pub use digest_page::*;
 pub use entry::{
     WelcomeAccount, login, login_continue, message, message_html, welcome, welcome_account,
