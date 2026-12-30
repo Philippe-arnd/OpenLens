@@ -218,6 +218,7 @@ pub(crate) fn erased(state: &AppState, project: &str) {
     state.boards.forget(project);
     let c = &state.caches;
     c.board_jobs.forget(project);
+    c.forget_drafts(project);
     c.ask_briefs.remove(&project.to_owned());
     c.ask_last_sent.remove(&project.to_owned());
     // Kept per link and per map: every project's go.

@@ -24,9 +24,18 @@ pub(crate) struct ErrorsArgs {
     /// `browser` or `server`: only the errors raised there.
     #[arg(long)]
     origin: Option<String>,
-    /// Days of the period: 7, 28 (when absent) or 90.
+    /// The period: `28d` (when absent), `7d`, `rolling` or `fixed`.
     #[arg(long)]
-    days: Option<i64>,
+    window: Option<String>,
+    /// The period of this release.
+    #[arg(long)]
+    since: Option<String>,
+    /// The first day of the period, YYYY-MM-DD in UTC (with `--to`).
+    #[arg(long)]
+    from: Option<String>,
+    /// The last day of the period, YYYY-MM-DD in UTC (with `--from`).
+    #[arg(long)]
+    to: Option<String>,
     /// `users` (when absent) or `sessions`: the most first.
     #[arg(long)]
     sort: Option<String>,
@@ -34,7 +43,6 @@ pub(crate) struct ErrorsArgs {
 
 /// `GET /api/projects/{project}/errors`, printed.
 pub(crate) fn run(c: &Client, a: &ErrorsArgs) -> Result<bool, String> {
-    let days = a.days.map(|d| d.to_string());
     let path = with_query(
         format!("/api/projects/{}/errors", query_value(&a.project)),
         &[
@@ -42,7 +50,10 @@ pub(crate) fn run(c: &Client, a: &ErrorsArgs) -> Result<bool, String> {
             ("role", a.role.as_ref()),
             ("release", a.release.as_ref()),
             ("origin", a.origin.as_ref()),
-            ("days", days.as_ref()),
+            ("window", a.window.as_ref()),
+            ("since", a.since.as_ref()),
+            ("from", a.from.as_ref()),
+            ("to", a.to.as_ref()),
             ("sort", a.sort.as_ref()),
         ],
     );

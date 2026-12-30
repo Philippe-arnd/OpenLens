@@ -127,11 +127,12 @@ impl Command for Health {
                 None => None,
             }
         };
-        let (usage, errors, roles, speed, found, said, completion, mood, ai) = futures::join!(
+        let (usage, errors, roles, speed, visits, found, said, completion, mood, ai) = futures::join!(
             read::usage(q, &p.id, &map, &days, &f, &key, feature.success.as_deref()),
             read::errors(q, &p.id, &map, &days, &f, &key, &paths),
             read::roles(q, &p.id, &map, &days, &f, &key),
             read::speed(q, &p.id, &src, &f, &pages),
+            read::performance(q, &p.id, &src, &f, &pages),
             super::frictions::compute(host, &p, FRICTION_DAYS, &only, false),
             crate::feedback::feedback(
                 q,
@@ -163,6 +164,20 @@ impl Command for Health {
                 .collect();
             (pages, None)
         });
+        let performance = match visits {
+            // Without its pages, no visit is known to have been there.
+            Ok((mut by, all)) if !unread.contains(&Unread::Pages) => {
+                for page in &mut pages {
+                    page.performance = Some(by.remove(&page.path).unwrap_or_default());
+                }
+                Some(all)
+            }
+            Ok(_) => None,
+            Err(_) => {
+                unread.push(Unread::Performance);
+                None
+            }
+        };
         // Frictions and feedback are signals among others: without them
         // the answer says what it could not check.
         let struggle = found.ok().map(|r| {
@@ -228,6 +243,7 @@ impl Command for Health {
             struggle,
             pages,
             speed,
+            performance,
             said,
             roles,
             unread,
@@ -438,7 +454,7 @@ impl Command for Brief {
         }
         let tickets = super::tickets::read(host.meta(), &p.id)?;
         let history = crate::inforce::History::load(host.meta(), &p.id, &env);
-        let goals = super::goals::stored(host.meta(), &p.id);
+        let goals = super::goals::open(host.meta(), &p.id);
         let goals_unread = goals.is_err();
         let goals = goals.unwrap_or_default();
         let users = host.meta().users().unwrap_or_default();

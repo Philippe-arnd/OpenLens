@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
 use crate::errors::context::{self, WATCH_MAX, Watch};
-use crate::errors::list::{self, Ask, DEFAULT_DAYS, ErrorList, ListedError, PERIODS, Part, Unread};
+use crate::errors::list::{self, Ask, ErrorList, ListedError, Part, Unread};
 use crate::errors::{Origin, Sort};
 use crate::{EngineError, Filters, UnreadReason};
 
@@ -20,15 +20,12 @@ use crate::{EngineError, Filters, UnreadReason};
 pub struct ListInput {
     /// Project id.
     pub project: String,
-    /// The environment, role and release, and the zone of the days.
+    /// The environment, role and release, and the period, as the board's.
     pub filters: Filters,
     /// `browser` or `server`: only the errors raised there (all when
     /// absent).
     #[serde(default)]
     pub origin: Option<String>,
-    /// Days of the period: 7, 28 or 90 (28 when absent).
-    #[serde(default)]
-    pub days: Option<i64>,
     /// `users` or `sessions`: the most first (`users` when absent).
     #[serde(default)]
     pub sort: Option<String>,
@@ -44,10 +41,6 @@ impl Command for List {
     type Output = ErrorList;
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ListInput) -> Result<ErrorList, Error> {
-        let days = input.days.unwrap_or(DEFAULT_DAYS);
-        if !PERIODS.contains(&days) {
-            return Err(Error::Invalid("days must be 7, 28 or 90".to_owned()));
-        }
         let sort = match input.sort.as_deref().map(str::trim) {
             None | Some("") => Sort::default(),
             Some(s) => Sort::parse(s).ok_or_else(|| {
@@ -56,7 +49,6 @@ impl Command for List {
         };
         let ask = Ask {
             origin: Origin::parse(input.origin.as_deref()),
-            days,
             sort,
         };
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
@@ -87,7 +79,7 @@ impl Command for List {
             crate::release_git::segment(&input.filters.environment)
         );
         for g in &mut out.groups {
-            g.agent_text = context::agent_text(g, days, &page);
+            g.agent_text = context::agent_text(g, &out.period, &page);
         }
         Ok(out)
     }

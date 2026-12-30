@@ -43,11 +43,11 @@ const WORDS: usize = 5;
 /// The UTC days on which someone used something, as bits. Bit 0 is tomorrow,
 /// where a clock an hour ahead can put an event, 1 is today, 2 yesterday.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct ActiveDays([u64; WORDS]);
+pub(crate) struct ActiveDays([u64; WORDS]);
 
 impl ActiveDays {
     /// From the numbers of a row, the first one in the column `first`.
-    fn read(row: &Row<'_>, first: usize) -> Self {
+    pub(crate) fn read(row: &Row<'_>, first: usize) -> Self {
         let mut out = Self::default();
         for (i, word) in out.0.iter_mut().enumerate() {
             let bits = row.int(first + i).unwrap_or(0);
@@ -57,7 +57,7 @@ impl ActiveDays {
     }
 
     /// Whether the day of the bit `i` is one of them.
-    fn has(&self, i: i64) -> bool {
+    pub(crate) fn has(&self, i: i64) -> bool {
         let word = usize::try_from(i / WORD).ok().and_then(|w| self.0.get(w));
         word.is_some_and(|w| (w >> (i % WORD)) & 1 == 1)
     }
@@ -313,7 +313,7 @@ pub(crate) async fn features(
 }
 
 /// The day of `now`, in days since 1970 (UTC).
-fn day_of(now: DateTime<Utc>) -> i64 {
+pub(crate) fn day_of(now: DateTime<Utc>) -> i64 {
     now.timestamp().div_euclid(86_400)
 }
 
@@ -345,7 +345,7 @@ fn bit_sql(today: i64) -> String {
 
 /// The columns `w0`, `w1` … of [`ActiveDays`] over the times `t` (µs) of a
 /// group, for `words` numbers of days.
-fn days_sql(today: i64, words: usize) -> String {
+pub(crate) fn days_sql(today: i64, words: usize) -> String {
     let bit = bit_sql(today);
     let word = |(i, from): (usize, i64)| {
         let to = from + WORD;
@@ -363,7 +363,7 @@ fn days_sql(today: i64, words: usize) -> String {
 }
 
 /// The numbers that hold the last `back` days, tomorrow and today included.
-fn words_for(back: i64) -> usize {
+pub(crate) fn words_for(back: i64) -> usize {
     usize::try_from((back + 1) / WORD + 1).map_or(WORDS, |w| w.min(WORDS))
 }
 

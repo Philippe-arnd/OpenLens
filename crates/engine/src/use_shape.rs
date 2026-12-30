@@ -47,7 +47,7 @@ pub struct Ask<'a> {
 /// The change in active people, or accounts, from one period to the next.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Growth {
-    /// First day of the period (UTC).
+    /// First day of the period (UTC; on the board, the reader's).
     pub from: String,
     /// Its last day, included.
     pub to: String,
@@ -67,6 +67,27 @@ pub struct Growth {
     pub change: i64,
     /// (`new` + `back`) ÷ `left`; none when nobody left.
     pub quick_ratio: Option<f64>,
+}
+
+impl Growth {
+    /// The accounting of the period of `days` (its first and last), from the
+    /// people active in it, `now`, and in the one before, `before`.
+    pub(crate) fn between((from, to): (String, String), now: Change, before: Change) -> Self {
+        let new = now.active - now.stayed - now.back;
+        let (came, left) = (new + now.back, before.gone);
+        Self {
+            from,
+            to,
+            active: now.active,
+            before: before.active,
+            new,
+            back: now.back,
+            stayed: now.stayed,
+            left,
+            change: now.active - before.active,
+            quick_ratio: (left > 0).then_some(came as f64 / left.max(1) as f64),
+        }
+    }
 }
 
 /// The active days of the people of one role or feature.
@@ -179,13 +200,13 @@ pub(crate) fn days_read(c: Cadence) -> i64 {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Change {
     /// Active in it.
-    active: i64,
+    pub active: i64,
     /// Also active in the period before.
-    stayed: i64,
+    pub stayed: i64,
     /// Not in the one before, but earlier.
-    back: i64,
+    pub back: i64,
     /// Not active in the next one.
-    gone: i64,
+    pub gone: i64,
 }
 
 /// Add someone to `changes`, one per period of `c` and one before them, the
@@ -570,21 +591,8 @@ pub(crate) fn growth(changes: &[Change], today: i64, period: Cadence) -> Vec<Gro
     (0..periods(period))
         .rev()
         .map(|p| {
-            let (now, before) = (at(p), at(p + 1));
-            let new = now.active - now.stayed - now.back;
-            let (came, left) = (new + now.back, before.gone);
-            Growth {
-                from: date(today - n * (p + 1)),
-                to: date(today - n * p - 1),
-                active: now.active,
-                before: before.active,
-                new,
-                back: now.back,
-                stayed: now.stayed,
-                left,
-                change: now.active - before.active,
-                quick_ratio: (left > 0).then_some(came as f64 / left.max(1) as f64),
-            }
+            let days = (date(today - n * (p + 1)), date(today - n * p - 1));
+            Growth::between(days, at(p), at(p + 1))
         })
         .skip_while(|g| g.active == 0 && g.before == 0)
         .collect()

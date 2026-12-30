@@ -8,9 +8,10 @@
 //! any map. The groups come from the `$error` events, the only place with a
 //! message.
 //!
-//! The sessions of a period are those of its whole days, the last one being
-//! yesterday, and today is apart. The groups also hold those of today: an
-//! error of this morning is one to see.
+//! The period is the one of the board for the same filters (D-373): the last
+//! 28 whole days unless another is asked for. The sessions are those of its
+//! days, against as many days before, and today is apart when the period ends
+//! just before it.
 
 use std::collections::HashMap;
 
@@ -21,41 +22,28 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::context::{AboutError, Browser, Groups, Watch, only};
-use super::{ErrorGroup, FailedRequests, Origin, Sort, events_sql, failed_in, groups_in, having};
+use super::{
+    ErrorGroup, FIXED_DAYS, FailedRequests, Origin, Sort, events_sql, failed_in, groups_in, having,
+};
 use crate::board_detail::role_of;
-use crate::board_range::{start_of, zone};
 use crate::board_sessions::{SessionRows, task_of};
 use crate::ranges::Range;
-use crate::{EngineError, Filters, Result, Span, UnreadReason, board_curves, float, int, text};
+use crate::{
+    EngineError, Filters, PagePeriod, Result, Span, UnreadReason, board_curves, float, int, text,
+};
 
-/// The periods that can be read, in days.
-pub const PERIODS: [i64; 3] = [7, 28, 90];
-/// The period read when none is asked for.
-pub const DEFAULT_DAYS: i64 = 28;
 /// How far back the first time of a group is looked for, in days.
 pub const FIRST_SEEN_DAYS: i64 = 90;
 /// Seconds in a day.
 const DAY: i64 = 86_400;
 
 /// What to read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Ask {
     /// The groups raised in the browser, on a server, or all.
     pub origin: Origin,
-    /// One of [`PERIODS`].
-    pub days: i64,
     /// The order of the groups.
     pub sort: Sort,
-}
-
-impl Default for Ask {
-    fn default() -> Self {
-        Self {
-            origin: Origin::All,
-            days: DEFAULT_DAYS,
-            sort: Sort::Users,
-        }
-    }
 }
 
 /// The sessions of some days, and those with an error.
@@ -80,14 +68,16 @@ pub struct Share {
 pub struct Sessions {
     /// The whole period.
     pub period: Share,
-    /// As many days before it.
-    pub previous: Share,
-    /// Today so far, in neither.
-    pub today: Share,
+    /// As many days before it; none when the data do not go back that far.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous: Option<Share>,
+    /// Today so far, in neither: when the period ends just before it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub today: Option<Share>,
     /// The period in points, the oldest first: a point is a day, or a week
-    /// over 90 days (the first one is then what is left of the period).
+    /// for a long period (the first one is then what is left of it).
     pub series: Vec<Share>,
-    /// The period before in as many points.
+    /// The period before in as many points; empty without one.
     pub previous_series: Vec<Share>,
 }
 
@@ -112,8 +102,9 @@ pub struct ListedError {
     /// The group was already there on the first day that was read: it is
     /// older than `first_seen` says, or as old.
     pub first_seen_before: bool,
-    /// Whether it was seen since the first event of the newest release; none
-    /// without a release.
+    /// Whether it was seen since the first event of the newest release, today
+    /// included, by any role in any release; none without a release, or when
+    /// that could not be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seen_since_release: Option<bool>,
     /// Where its latest stack comes from in the source, when the maps of its
@@ -141,7 +132,8 @@ pub enum Part {
     Sessions,
     /// [`ErrorList::newest_release`].
     NewestRelease,
-    /// The first time of a group before the period.
+    /// The first time of a group before the period, and whether it was seen
+    /// since the newest release.
     FirstSeen,
     /// [`ErrorList::groups_total`].
     GroupsTotal,
@@ -167,8 +159,8 @@ pub struct Unread {
 /// What `errors.list` returns.
 #[derive(Debug, Clone, Serialize)]
 pub struct ErrorList {
-    /// Days of the period.
-    pub days: i64,
+    /// The period, as the board's for the same filters.
+    pub period: PagePeriod,
     /// The groups listed: raised in the browser, on a server, or all.
     pub origin: Origin,
     /// Their order.
@@ -194,37 +186,31 @@ pub struct ErrorList {
 
 /// The days of a period and of the one before it.
 struct Days {
-    zone: chrono_tz::Tz,
-    /// The first day of the period before.
-    before: NaiveDate,
+    /// The first day of the period before, when there is one.
+    before: Option<NaiveDate>,
     /// The first day of the period.
     first: NaiveDate,
-    /// Its last day: yesterday.
+    /// Its last day.
     last: NaiveDate,
     today: NaiveDate,
+    /// From when the sessions are read: whole days of UTC, so a session of
+    /// another day of the reader's zone can be there, and is in no point.
+    start: DateTime<Utc>,
 }
 
 impl Days {
-    fn at(tz: &str, days: i64, now: DateTime<Utc>) -> Result<Self> {
-        let zone = zone(tz)?;
-        let today = now.with_timezone(&zone).date_naive();
-        let ago = |n: i64| {
-            today
-                .checked_sub_signed(Duration::days(n))
-                .ok_or(EngineError::InvalidFilter("days"))
-        };
-        Ok(Self {
-            zone,
-            before: ago(2 * days)?,
-            first: ago(days)?,
-            last: ago(1)?,
+    fn of(period: &PagePeriod) -> Self {
+        let (first, last, today) = period.dates();
+        let n = (last - first).num_days() + 1;
+        let before = first.checked_sub_signed(Duration::days(n));
+        let before = before.filter(|_| period.compared());
+        Self {
+            start: midnight(period.start_of(before.unwrap_or(first))),
+            before,
+            first,
+            last,
             today,
-        })
-    }
-
-    /// The span from the start of the day `d` to now.
-    fn since(&self, d: NaiveDate, now: DateTime<Utc>) -> Span {
-        until_now(start_of(self.zone, d), now)
+        }
     }
 }
 
@@ -255,16 +241,15 @@ pub async fn read(
     f: &Filters,
     ask: Ask,
 ) -> Result<ErrorList> {
-    if !PERIODS.contains(&ask.days) {
-        return Err(EngineError::InvalidFilter("days"));
-    }
+    let period = f.period(q, project, FIXED_DAYS).await?;
+    // The days of the sessions are those of the period, in UTC too when the
+    // app has anonymous users.
+    let f = &f.on_days_of(q.daily(project).await?);
     // Whole seconds, so that a span starts on a midnight.
-    let now = Utc::now();
-    let now = DateTime::from_timestamp(now.timestamp(), 0).unwrap_or(now);
-    let days = Days::at(&f.tz, ask.days, now)?;
+    let now = crate::period::clock();
+    let days = Days::of(&period);
     let src = crate::source(map);
-    let span = days.since(days.first, now);
-    let w = f.clause_span(span, now)?;
+    let w = period.clause(f)?;
     let own = q.with_params(&f.params()?);
     let total_sql = format!(
         "{} SELECT count(*) AS n FROM (SELECT fp FROM g GROUP BY fp{}) AS t",
@@ -273,21 +258,21 @@ pub async fn read(
     );
     let beside = beside(q, project, map, &src, f, &days, now);
     let (groups, total, failed, (sessions, newest)) = futures::join!(
-        groups_in(&own, project, &src, &w, ask.origin, ask.sort),
+        groups_in(q, project, &src, f, &period, (ask.origin, ask.sort)),
         own.sql(project, &total_sql),
-        failed_in(&own, project, &src, &w, span),
+        failed_in(q, project, &src, f, &period),
         beside,
     );
     let groups = groups?;
     let mut params = f.params()?;
-    let about = only(&mut params, groups.iter().map(|(g, _)| g));
+    let about = only(&mut params, &groups);
     // A page view can lack the role or the release of the error.
     let views = Filters {
         role: None,
         release: None,
         ..f.clone()
     };
-    let views = views.clause_span(span, now)?;
+    let views = period.clause(&views)?;
     let context = async {
         let about = Groups {
             src: &src,
@@ -300,8 +285,8 @@ pub async fn read(
             about.latest(q, project)
         ))
     };
-    let (first, context) =
-        futures::join!(first_seen(q, project, &src, f, &groups, span, now), context);
+    let first = first_seen(q, project, &src, f, &groups, period.span(), now);
+    let (first, context) = futures::join!(first, context);
     let (browsers, latest) = match context {
         Ok(both) => both,
         Err(e) => {
@@ -321,14 +306,15 @@ pub async fn read(
     let mut latest = kept(latest, Part::Watch, &mut unread).unwrap_or_default();
     let groups = groups
         .into_iter()
-        .map(|(mut group, last_at)| {
+        .map(|mut group| {
             let seen = first.get(&group.fingerprint);
             if let Some(seen) = seen {
                 group.first_seen.clone_from(&seen.at);
             }
             ListedError {
                 first_seen_before: seen.is_some_and(|s| s.before),
-                seen_since_release: newest.as_ref().map(|(_, at)| last_at >= *at),
+                seen_since_release: (newest.as_ref().zip(seen))
+                    .map(|((_, at), seen)| seen.last_at >= *at),
                 browsers: browsers
                     .as_mut()
                     .map(|b| b.remove(&group.fingerprint).unwrap_or_default()),
@@ -341,7 +327,7 @@ pub async fn read(
         })
         .collect();
     Ok(ErrorList {
-        days: ask.days,
+        period,
         origin: ask.origin,
         sort: ask.sort,
         groups,
@@ -370,7 +356,7 @@ fn kept<T>(r: Result<T>, part: Part, unread: &mut Vec<Unread>) -> Option<T> {
 /// The newest release with its first event, in seconds since 1970.
 type Newest = Option<(NewestRelease, f64)>;
 
-/// The sessions of the period and the newest release.
+/// The sessions of the period and of the one before, and the newest release.
 async fn beside(
     q: &QueryEngine,
     project: &str,
@@ -380,9 +366,7 @@ async fn beside(
     days: &Days,
     now: DateTime<Utc>,
 ) -> (Result<Sessions>, Result<Newest>) {
-    // Days of UTC, whole: a session of another day of the reader's zone is
-    // in none of the points.
-    let span = until_now(midnight(start_of(days.zone, days.before)), now);
+    let span = until_now(days.start, now);
     let back = (span.start / DAY).max(crate::releases::WINDOW_DAYS) + 1;
     let rolled = match rolled_days(q, project, now, back).await {
         Ok(rolled) => rolled,
@@ -479,13 +463,14 @@ impl Sessions {
             out.reverse();
             out
         };
-        let end_before = days.first - Duration::days(1);
+        let before = days.before.zip(days.first.pred_opt());
+        let next = days.last.succ_opt();
         Self {
             period: share(days.first, days.last),
-            previous: share(days.before, end_before),
-            today: share(days.today, days.today),
+            previous: before.map(|(from, to)| share(from, to)),
+            today: (next == Some(days.today)).then(|| share(days.today, days.today)),
             series: points(days.first, days.last),
-            previous_series: points(days.before, end_before),
+            previous_series: before.map_or_else(Vec::new, |(from, to)| points(from, to)),
         }
     }
 }
@@ -537,16 +522,18 @@ struct FirstSeen {
     at: String,
     /// It was there on the first day read.
     before: bool,
+    /// The last time, in seconds since 1970.
+    last_at: f64,
 }
 
-/// The first time each of `groups` was seen in the last [`FIRST_SEEN_DAYS`]
+/// The first and the last time each of `groups` was seen in the last [`FIRST_SEEN_DAYS`]
 /// days, or since the start of the period `span` when it is longer.
 async fn first_seen(
     q: &QueryEngine,
     project: &str,
     src: &str,
     f: &Filters,
-    groups: &[(ErrorGroup, f64)],
+    groups: &[ErrorGroup],
     span: Span,
     now: DateTime<Utc>,
 ) -> Result<HashMap<String, FirstSeen>> {
@@ -559,12 +546,13 @@ async fn first_seen(
         ..f.clone()
     };
     let mut params = all.params()?;
-    let only = only(&mut params, groups.iter().map(|(g, _)| g))?;
+    let only = only(&mut params, groups)?;
     let start = span.start.max(FIRST_SEEN_DAYS * DAY);
     let w = all.clause_span(Span { start, end: 0 }, now)?;
     let sql = format!(
         "{} SELECT fp, CAST(min(timestamp) AS VARCHAR) AS first_seen, \
-         date_part('epoch', min(timestamp)) AS first_at FROM g WHERE {only} GROUP BY fp",
+         date_part('epoch', min(timestamp)) AS first_at, \
+         date_part('epoch', max(timestamp)) AS last_at FROM g WHERE {only} GROUP BY fp",
         events_sql(src, &w),
     );
     let rows = q.with_params(&params).sql(project, &sql).await?.rows;
@@ -575,6 +563,7 @@ async fn first_seen(
             let seen = FirstSeen {
                 at: text(r, "first_seen")?,
                 before: float(r, "first_at") < second_day,
+                last_at: float(r, "last_at"),
             };
             Some((text(r, "fp")?, seen))
         })
@@ -586,26 +575,35 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The `n` days that end yesterday, and as many before.
     fn days(n: i64) -> Days {
-        let now = DateTime::parse_from_rfc3339("2026-12-30T09:00:00Z").unwrap();
-        Days::at("UTC", n, now.with_timezone(&Utc)).unwrap()
+        let today = NaiveDate::from_ymd_opt(2026, 12, 30).unwrap();
+        let ago = |n: i64| today - Duration::days(n);
+        Days {
+            before: Some(ago(2 * n)),
+            first: ago(n),
+            last: ago(1),
+            today,
+            start: DateTime::UNIX_EPOCH,
+        }
     }
 
     /// The points hold every session of the period once, by the day or by
     /// the week, and today is in none.
     #[test]
     fn the_points_add_up_to_the_period() {
-        for n in PERIODS {
+        for n in [7, 28, 90] {
             let days = days(n);
-            let rows: Vec<Map<String, Value>> = days
-                .before
+            let first = days.before.unwrap();
+            let rows: Vec<Map<String, Value>> = first
                 .iter_days()
                 .take_while(|d| *d <= days.today)
                 .map(|d| json!({"date": d.to_string(), "sessions": 10, "errored": 2}))
                 .filter_map(|v| v.as_object().cloned())
                 .collect();
             let s = Sessions::of(&rows, &days);
-            for (all, points) in [(&s.period, &s.series), (&s.previous, &s.previous_series)] {
+            let (previous, today) = (s.previous.as_ref().unwrap(), s.today.as_ref().unwrap());
+            for (all, points) in [(&s.period, &s.series), (previous, &s.previous_series)] {
                 let sum: i64 = points.iter().map(|p| p.sessions).sum();
                 assert_eq!((all.sessions, sum), (10 * n, 10 * n), "{n}");
                 let ends = (points.first(), points.last());
@@ -614,7 +612,7 @@ mod tests {
                 assert!(points.len() as i64 <= board_curves::MAX_DAYS);
             }
             assert_eq!(s.series.len(), s.previous_series.len());
-            assert!(s.previous.to < s.period.from && s.period.to < s.today.from);
+            assert!(previous.to < s.period.from && s.period.to < today.from);
         }
     }
 
@@ -624,5 +622,24 @@ mod tests {
         assert_eq!(s.series.len(), 7);
         assert!(s.series.iter().all(|p| p.error_rate.is_none()));
         assert!(s.period.error_range.is_none());
+    }
+
+    /// A period that holds today has no today beside it, and one without the
+    /// data before it is compared with nothing.
+    #[test]
+    fn a_young_app_is_compared_with_nothing() {
+        let today = days(1).today;
+        let s = Sessions::of(
+            &[],
+            &Days {
+                before: None,
+                first: today,
+                last: today,
+                today,
+                start: DateTime::UNIX_EPOCH,
+            },
+        );
+        assert!(s.previous.is_none() && s.previous_series.is_empty());
+        assert!(s.today.is_none() && s.series.len() == 1);
     }
 }

@@ -357,6 +357,8 @@ mod tests {
                 started: "2026-12-22 11:15:00".into(),
                 secs: 540,
                 tally: None,
+                features: Vec::new(),
+                reached: Vec::new(),
                 replay: "/p/x/replays/s2".into(),
             }],
             moments,

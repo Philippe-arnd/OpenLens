@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::list::ListedError;
 use super::{ErrorGroup, events_sql};
 use crate::app_text::code;
-use crate::{EngineError, Result, int, text};
+use crate::{EngineError, PagePeriod, Result, int, text};
 
 /// Recorded sessions given per group.
 pub const WATCH_MAX: usize = 3;
@@ -55,10 +55,7 @@ pub struct AboutError {
 /// The condition that keeps `groups`, over rows with their group `fp`. A
 /// value of a query is short: a long fingerprint is told by its start, so
 /// another group can pass.
-pub(super) fn only<'a>(
-    params: &mut Params,
-    groups: impl Iterator<Item = &'a ErrorGroup>,
-) -> Result<String> {
+pub(super) fn only(params: &mut Params, groups: &[ErrorGroup]) -> Result<String> {
     let mut any = Vec::new();
     for group in groups {
         let start = params
@@ -172,13 +169,13 @@ fn place(path: &str) -> String {
 }
 
 /// What to paste into a coding agent to have the error of `g` repaired, read
-/// over `days` days: `page` is the address of the Errors page.
+/// over `period`: `page` is the address of the Errors page.
 ///
 /// It leaves OpenLens, so it says nothing of a person: no id of a user or of
 /// a session, no account, and the message as its group has it, with the
 /// numbers and the quoted values masked.
 #[must_use]
-pub fn agent_text(g: &ListedError, days: i64, page: &str) -> String {
+pub fn agent_text(g: &ListedError, period: &PagePeriod, page: &str) -> String {
     let e = &g.group;
     let (message, file) = e
         .fingerprint
@@ -224,10 +221,12 @@ pub fn agent_text(g: &ListedError, days: i64, page: &str) -> String {
          - Raised {origin}, in {at}\n\
          - Releases: {releases}\n\
          - Places: {places}\n\
-         - Over {days} days: {count} (times), {sessions} (sessions), {users} (users)\n\
+         - From {from} to {to}: {count} (times), {sessions} (sessions), {users} (users)\n\
          - First seen {first}{older}, last seen {last} (UTC){since}\n\n\
          Its page in OpenLens: {page}\n",
         message = said(message),
+        from = period.from,
+        to = period.to,
         origin = if e.server {
             "on a server"
         } else {

@@ -1,0 +1,31 @@
+/* UI v4: the info bubble and the dialogs (#1304) */
+@layer components {
+  .kpi-info { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; margin: -4px 0; padding: 0; border: 0; border-radius: 50%;
+    background: none; color: var(--muted); cursor: pointer; vertical-align: middle; }
+  .kpi-info .icon { vertical-align: 0; }
+  .kpi-info:is(:hover, :focus-visible, :has(+ :popover-open)) { background: var(--line-2); color: var(--ink); }
+  .kpi-info:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  /* Native popover (#682): dark in light mode, light in dark mode. */
+  .kpi-def[popover] { inset: auto; margin: 0; max-width: min(320px, calc(100vw - 24px)); padding: 10px 13px; border: 0; border-radius: 10px;
+    background: var(--ink); color: var(--bg); font-size: 13px; font-weight: 400; line-height: 1.5; letter-spacing: 0; text-align: left; white-space: normal;
+    overflow-wrap: anywhere; box-shadow: 0 12px 32px -12px #0008; }
+  .kpi-def a { color: inherit; text-decoration: underline; }
+  .kpi-def[popover]:popover-open { position: fixed; left: 50%; top: 50%; translate: -50% -50%; }
+  @supports (position-area: block-end) {
+    .kpi-def[popover]:popover-open { translate: none; left: auto; top: auto; position-area: block-end span-inline-end; margin-top: 4px;
+      position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline; }
+  }
+  .action-dialog > h2 { padding-right: 40px; }
+  .action-dialog .dialog-x { position: absolute; top: 14px; right: 14px; margin: 0; }
+  .dialog-x .btn { width: 36px; padding: 0; }
+  /* A phone: larger targets, and the bubble takes the width under its button. */
+  @media (max-width: 640px) {
+    .kpi-info { width: 44px; height: 44px; margin: -12px -8px; }
+    .kpi-def[popover] { font-size: 14px; }
+    .dialog-x .btn { width: 44px; min-height: 44px; }
+    @supports (position-area: block-end) {
+      .kpi-def[popover]:popover-open { position-area: block-end span-all; justify-self: stretch; width: auto; max-width: none; margin-inline: 12px;
+        position-try-fallbacks: flip-block; }
+    }
+  }
+}

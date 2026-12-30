@@ -27,6 +27,7 @@ mod export;
 mod findings;
 mod flags;
 mod frictions;
+mod goals;
 mod handbook;
 mod impact;
 mod import;
@@ -355,6 +356,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             out(&v);
             Ok(status == 200)
         }
+        Command::UpdateGoal(g) => goals::update(&client()?, g),
         Command::Onboarding => {
             let (status, v) = client()?.call("GET", "/api/setup", None)?;
             out(&v);

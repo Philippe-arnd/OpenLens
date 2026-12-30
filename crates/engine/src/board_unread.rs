@@ -18,8 +18,16 @@ use super::*;
 pub enum BoardBlock {
     /// [`Board::vitals`].
     Vitals,
+    /// [`Board::performance`].
+    Performance,
     /// [`Board::curves`], those of the features included.
     Curves,
+    /// [`Board::movement`].
+    Movement,
+    /// [`Board::feature_moves`], and the period before of every feature.
+    FeatureMoves,
+    /// [`Board::top_errors`].
+    TopErrors,
     /// [`Board::lifecycle`].
     Lifecycle,
     /// [`Board::visitors`].
@@ -48,7 +56,11 @@ impl BoardBlock {
     pub fn key(self) -> &'static str {
         match self {
             Self::Vitals => "vitals",
+            Self::Performance => "performance",
             Self::Curves => "curves",
+            Self::Movement => "movement",
+            Self::FeatureMoves => "feature_moves",
+            Self::TopErrors => "top_errors",
             Self::Lifecycle => "lifecycle",
             Self::Visitors => "visitors",
             Self::Mood => "mood",

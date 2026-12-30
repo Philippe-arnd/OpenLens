@@ -43,6 +43,7 @@ pub(crate) async fn run_jobs(state: AppState, digest: Job, digest_first: Duratio
     // boards are computed ahead only after the start-up work, so the two
     // do not add up in memory (D-074).
     let (started, mut started_rx) = tokio::sync::watch::channel(false);
+    crate::churn_daily::spawn(state.clone(), started.subscribe());
     let every = |first: Duration, period: Duration| {
         let mut t = interval_at(tokio::time::Instant::now() + first, period);
         t.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -83,6 +84,7 @@ pub(crate) async fn run_jobs(state: AppState, digest: Job, digest_first: Duratio
             // The route-stats window, after a disk measurement (#628).
             caught("route-stats window", capacity::refresh_window(&st)).await;
             caught("rollups", roll_up(&st, chrono::Utc::now(), &mut retries)).await;
+            caught("churn per day", crate::churn_daily::pass(&st)).await;
             started.send_replace(true);
         }
     });

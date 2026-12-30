@@ -133,6 +133,8 @@ mod tests {
             success_rate: None,
             success_of: users,
             declared,
+            before: None,
+            no_before: None,
         }
     }
 

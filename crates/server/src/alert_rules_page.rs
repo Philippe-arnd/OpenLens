@@ -10,8 +10,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use openlens_engine::commands::rules::{
-    self as cmd, DeclineInput, DraftsInput, HistoryInput, ListInput, MAX_REASON, PauseInput,
-    RemoveInput, ReplayInput, RestoreInput, SetInput,
+    self as cmd, DeclineInput, HistoryInput, ListInput, MAX_REASON, PauseInput, RemoveInput,
+    ReplayInput, RestoreInput, SetInput,
 };
 use openlens_engine::commands::{Command, Error, Host};
 use openlens_engine::rules::Rule;
@@ -44,6 +44,10 @@ fn info(p: &Project) -> ProjectInfo<'_> {
     }
 }
 
+fn zone(tz: &str) -> chrono_tz::Tz {
+    tz.parse().unwrap_or(chrono_tz::UTC)
+}
+
 fn missing() -> Response {
     html_page(
         StatusCode::NOT_FOUND,
@@ -69,7 +73,7 @@ fn back(id: &str, done: &str) -> Response {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct PageQuery {
-    /// Compute the drafts.
+    /// Show the drafts, and read them when it is time.
     drafts: Option<String>,
     /// The dismissed ones too.
     dismissed: Option<String>,
@@ -112,25 +116,27 @@ async fn page(
             Err(e) => return oops(&e),
         }
     }
+    let tz = crate::auth::tz_for(&state, &headers);
+    let mut reading = false;
     let drafts = if q.drafts.is_some() {
-        let input = DraftsInput {
-            project: p.id.clone(),
-            dismissed: q.dismissed.is_some(),
-            tz: None,
-        };
-        match cmd::GetDrafts::run(&state, &caller, input).await {
+        let (kept, runs) = crate::rule_drafts::get(&state, &p, zone(&tz));
+        reading = runs;
+        let now = chrono::Utc::now().timestamp();
+        // Before the first read, the stored ones alone.
+        let kept = kept.unwrap_or_default();
+        match kept.shown(&state, &p.id, q.dismissed.is_some(), now) {
             Ok(d) => Some(d),
             Err(e) => return oops(&e),
         }
     } else {
         None
     };
-    let tz = crate::auth::tz_for(&state, &headers);
     let view = RulesPage {
         rules: &rules,
         unreadable: &unreadable,
         changes: &changes,
         drafts: drafts.as_ref(),
+        reading,
         declined: declined.as_ref(),
         stopped: openlens_engine::rules::upgrade::to_review(&state.meta, &p.id),
         dismissed: q.dismissed.is_some(),
@@ -457,12 +463,21 @@ async fn change(
                 audit(&state, &headers, &p.id, "rules.remove", &key);
                 "removed"
             }),
-        "dismiss" => cmd::Dismiss::run(&state, &caller, remove(reason("not needed here")))
-            .await
-            .map(|_| {
+        "dismiss" => {
+            let input = remove(reason("not needed here"));
+            let tz = zone(&crate::auth::tz_for(&state, &headers));
+            // The draft that was shown: its history is not read again.
+            let shown = crate::rule_drafts::proposed(&state, &p.id, tz, &key);
+            let done = if shown.is_some() {
+                cmd::dismiss(&state, &p.id, &input, shown)
+            } else {
+                cmd::Dismiss::run(&state, &caller, input).await
+            };
+            done.map(|_| {
                 audit(&state, &headers, &p.id, "rules.dismiss", &key);
                 "dismissed"
-            }),
+            })
+        }
         "restore" => {
             // Only an empty one is the latest change.
             let undone = match given("change").map(|c| c.parse()) {

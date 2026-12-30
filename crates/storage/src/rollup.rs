@@ -138,26 +138,28 @@ pub fn person_day_schema() -> SchemaRef {
 }
 
 /// The tables that gained columns after days were rolled up, with the
-/// last column each gained (#937, D-148): a day whose file lacks it is
-/// rolled up again, as if the table were missing, while it still has its
-/// events.
-const WIDENED: [(&str, &str); 2] = [
+/// last column each gained, each time (#937, D-148): a day whose file lacks
+/// one is rolled up again, as if the table were missing, while it still has
+/// its events.
+const WIDENED: [(&str, &str); 3] = [
     ("person_day", "last_interaction_ts"),
     ("session_day", "landing_channel"),
+    ("session_day", "vitals"),
 ];
 
 /// Whether the file of table `name` in the day directory `dir` was
 /// written before the table gained columns ([`WIDENED`]). A file that
 /// cannot be read counts as such, so it is rolled up again.
 fn narrow(dir: &Path, name: &str) -> bool {
-    let Some((_, column)) = WIDENED.iter().find(|(n, _)| *n == name) else {
+    let mut columns = WIDENED.iter().filter(|(n, _)| *n == name).peekable();
+    if columns.peek().is_none() {
         return false;
-    };
+    }
     let Ok(file) = fs::File::open(dir.join(format!("{name}.parquet"))) else {
         return true;
     };
     match ParquetRecordBatchReaderBuilder::try_new(file) {
-        Ok(b) => b.schema().field_with_name(column).is_err(),
+        Ok(b) => columns.any(|(_, c)| b.schema().field_with_name(c).is_err()),
         Err(_) => true,
     }
 }
@@ -177,6 +179,12 @@ fn narrow(dir: &Path, name: &str) -> bool {
 /// `landing_channel` are its first page view (null without one). A reader
 /// tells a day rolled up before them by a null `first_id`. They leave with
 /// the day's events ([`forget_starts`]).
+///
+/// So did the worst `lcp`, `inp` and `cls` the session sent that day (D-374),
+/// null when it sent none, and `vitals`, how many of these measures it sent:
+/// 0 without one, null on a day rolled up before them. They are numbers
+/// alone, without the page they were measured on, so they stay with the
+/// counts.
 pub fn session_day_schema() -> SchemaRef {
     Arc::new(Schema::new(vec![
         Field::new("session_id", DataType::Utf8, true),
@@ -194,6 +202,10 @@ pub fn session_day_schema() -> SchemaRef {
         Field::new("landing_ts", ts(), true),
         Field::new("landing_path", DataType::Utf8, true),
         Field::new("landing_channel", DataType::Utf8, true),
+        Field::new("lcp", DataType::Float64, true),
+        Field::new("inp", DataType::Float64, true),
+        Field::new("cls", DataType::Float64, true),
+        Field::new("vitals", DataType::Int64, true),
     ]))
 }
 
@@ -869,7 +881,7 @@ mod tests {
     /// whose events are not here any more.
     #[test]
     fn erasing_an_id_takes_the_sessions_that_started_with_it() {
-        use arrow::array::{ArrayRef, Int64Array, TimestampMicrosecondArray};
+        use arrow::array::{ArrayRef, Float64Array, Int64Array, TimestampMicrosecondArray};
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let schema = session_day_schema();
@@ -880,6 +892,7 @@ mod tests {
                 ("first_id", _) => Arc::new(StringArray::from(vec!["anon", "bob"])),
                 (_, DataType::Utf8) => Arc::new(StringArray::from(vec!["x"; 2])),
                 (_, DataType::Int64) => Arc::new(Int64Array::from(vec![1; 2])),
+                (_, DataType::Float64) => Arc::new(Float64Array::from(vec![1.0; 2])),
                 _ => Arc::new(TimestampMicrosecondArray::from(vec![0; 2]).with_timezone("UTC")),
             }
         });

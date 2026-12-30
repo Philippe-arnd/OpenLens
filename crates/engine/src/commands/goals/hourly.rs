@@ -6,12 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use openlens_meta::{Meta, Project};
 use serde_json::json;
 
-use super::store::{self, OBJECTIVES, edit, read, stored};
-use super::{Error, Evaluated, Host, choice, goal_row, now, objective_rows};
+use super::store::{self, OBJECTIVES, edit, open, read, stored};
+use super::{Error, Evaluated, GoalRow, Host, choice, ended, goal_row, now, objective_rows};
+use crate::commands::actions::Settled;
 use crate::commands::in_flight;
-use crate::goals::{self, Behind, Objective};
+use crate::goals::{self, Behind, Goal, Objective, Status};
 
-/// The hourly pass (#272) over the goals of `p`: the objectives past their
+/// The hourly pass (#272) over the goals of `p`: those past their last day
+/// keep its value and are measured no more (D-381), the objectives past their
 /// period are archived with the final values, a snapshot is kept for the
 /// board and the digest, and the guardrails are returned, for their
 /// incidents to open or close.
@@ -27,7 +29,8 @@ pub async fn hourly<H: Host>(host: &H, p: &Project) -> Result<Vec<GuardCheck>, E
     if nothing_to_follow(host.meta(), &p.id) {
         return Ok(Vec::new());
     }
-    let ev = Box::pin(followed(host, p)).await?;
+    let mut ev = Box::pin(followed(host, p)).await?;
+    Box::pin(ended::close(host, &p.id, &mut ev)).await?;
     close_periods(host.meta(), &p.id, &ev);
     Ok(guard_checks(&ev))
 }
@@ -36,7 +39,9 @@ pub async fn hourly<H: Host>(host: &H, p: &Project) -> Result<Vec<GuardCheck>, E
 /// gives them, without what the pass has no use for: the series, the
 /// projections, what moved a goal, and the targets to suggest beside goals.
 pub(super) async fn followed<H: Host>(host: &H, p: &Project) -> Result<Evaluated, Error> {
-    let goals = stored(host.meta(), &p.id)?;
+    let (goals, over): (Vec<Goal>, Vec<Goal>) = stored(host.meta(), &p.id)?
+        .into_iter()
+        .partition(Goal::open);
     let planned: Vec<Objective> = read(host.meta(), &p.id, OBJECTIVES)?;
     let kpis: BTreeSet<String> = goals
         .iter()
@@ -59,9 +64,14 @@ pub(super) async fn followed<H: Host>(host: &H, p: &Project) -> Result<Evaluated
         })
         .collect();
     let suggested = read.value(now::SUGGESTED).filter(|_| suggest);
+    let past: Vec<GoalRow> = over
+        .into_iter()
+        .map(|g| ended::past_row(g, today))
+        .collect();
     Ok(Evaluated {
-        objectives: objective_rows(planned, &rows),
+        objectives: objective_rows(planned, &rows, &past),
         rows,
+        past,
         choices: suggested
             .map(|v| choice(now::SUGGESTED.to_owned(), v, &read.error_rates()))
             .into_iter()
@@ -87,12 +97,12 @@ fn guard_rule(goal: &str, kpi: &str) -> String {
     format!("guardrail:{goal}:{kpi}")
 }
 
-/// The incident rules of every guardrail of the project's goals.
+/// The incident rules of every guardrail of the project's goals that run.
 ///
 /// # Errors
 /// The goals cannot be read.
 pub(crate) fn guard_rules(meta: &Meta, project: &str) -> Result<Vec<String>, Error> {
-    Ok(stored(meta, project)?
+    Ok(open(meta, project)?
         .iter()
         .flat_map(|g| g.guardrails.iter().map(|gr| guard_rule(&g.id, &gr.kpi)))
         .collect())
@@ -131,15 +141,12 @@ fn archived(o: &Objective, ev: &Evaluated, today: &str) -> goals::Archived {
     let results: Vec<(String, String, Option<f64>, f64, bool)> = ev
         .rows
         .iter()
+        .chain(&ev.past)
         .filter(|r| o.goals.contains(&r.goal.id))
         .map(|r| {
-            let reached = r.current.is_some_and(|c| {
-                if r.goal.up {
-                    c >= r.goal.target
-                } else {
-                    c <= r.goal.target
-                }
-            });
+            let reached = r
+                .current
+                .is_some_and(|c| goals::reached(c, r.goal.target, r.goal.up));
             (
                 r.goal.id.clone(),
                 r.label.clone(),
@@ -185,22 +192,17 @@ pub(super) fn close_periods(meta: &Meta, project: &str, ev: &Evaluated) {
         .filter(|o| o.objective.archived.is_none() && o.objective.end >= today && o.bad)
         .map(|o| format!("{} ({})", o.objective.title, o.status))
         .collect();
+    // A missed goal is said until somebody decides on it (D-381).
+    let settled = Settled::read(meta, project).ok();
+    let undecided = |r: &&GoalRow| {
+        let decided = settled.as_ref().is_some_and(|s| s.decided(&r.goal.id));
+        r.state == Status::Missed && !decided
+    };
     let snapshot: Vec<(String, String)> = ev
         .rows
         .iter()
-        .map(|r| {
-            (
-                format!(
-                    "{}: {} now, target {} by {}",
-                    r.label,
-                    r.current
-                        .map_or_else(|| "—".into(), |c| beside(c, r.goal.target, r.share).0),
-                    beside(r.goal.target, r.goal.target, r.share).1,
-                    r.goal.deadline
-                ),
-                r.status.clone(),
-            )
-        })
+        .chain(ev.past.iter().filter(undecided))
+        .map(|r| (line(r), r.status.clone()))
         .collect();
     // The numbers behind the lines, for the board's In flight card
     // (#617): each goal's value and status, and the first suggested
@@ -231,6 +233,23 @@ pub(super) fn close_periods(meta: &Meta, project: &str, ev: &Evaluated) {
     }
 }
 
+/// A goal in a line: its value now, or on its last day, and its target.
+fn line(r: &GoalRow) -> String {
+    let when = r
+        .goal
+        .ended
+        .as_ref()
+        .map_or_else(|| "now".to_owned(), |e| format!("on {}", e.day));
+    format!(
+        "{}: {} {when}, target {} by {}",
+        r.label,
+        r.current
+            .map_or_else(|| "—".into(), |c| beside(c, r.goal.target, r.share).0),
+        beside(r.goal.target, r.goal.target, r.share).1,
+        r.goal.deadline
+    )
+}
+
 /// The last hourly snapshot as stored; null before the first pass.
 pub(super) fn last_pass(meta: &Meta, project: &str) -> Result<serde_json::Value, Error> {
     let json = meta
@@ -249,7 +268,7 @@ pub(super) fn last_pass(meta: &Meta, project: &str) -> Result<serde_json::Value,
 #[must_use]
 pub(super) fn nothing_to_follow(meta: &Meta, project: &str) -> bool {
     let (Ok(goals), Ok(planned), Ok(last)) = (
-        stored(meta, project),
+        open(meta, project),
         read::<Objective>(meta, project, OBJECTIVES),
         last_pass(meta, project),
     ) else {

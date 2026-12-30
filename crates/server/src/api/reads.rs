@@ -35,21 +35,12 @@ pub(super) async fn sql(
     }
 }
 
-/// The period and the order of the errors, beside their filters: a number
-/// cannot be read next to flattened fields.
-#[derive(Deserialize)]
-pub(super) struct ErrorsAsked {
-    days: Option<i64>,
-    sort: Option<String>,
-}
-
-/// `GET /api/projects/{id}/errors[?origin=][&days=][&sort=]`: `errors.list`.
+/// `GET /api/projects/{id}/errors[?origin=][&sort=]`, with the period of the board: `errors.list`.
 pub(super) async fn errors(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(project): Path<String>,
     axum::extract::Query(q): axum::extract::Query<ErrorsQuery>,
-    axum::extract::Query(asked): axum::extract::Query<ErrorsAsked>,
 ) -> Response {
     if let Some(r) = guard(&state, &headers) {
         return r;
@@ -59,12 +50,15 @@ pub(super) async fn errors(
         Err(r) => return *r,
     };
     use openlens_engine::commands::{Caller, Command, errors};
+    let filters = match q.board.filters("UTC") {
+        Ok(f) => f,
+        Err(e) => return err(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
     let input = errors::ListInput {
         project: p.id,
-        filters: q.filters.filters("UTC"),
+        filters,
         origin: q.origin,
-        days: asked.days,
-        sort: asked.sort,
+        sort: q.sort,
     };
     match errors::List::run(&state, &Caller::default(), input).await {
         Ok(list) => Json(list).into_response(),
