@@ -16,7 +16,9 @@ mod actions;
 mod board;
 mod evidence;
 mod feature_map;
+mod feature_trend;
 pub(crate) mod limits;
+mod mood;
 mod projects;
 mod reads;
 pub(crate) mod signals;
@@ -67,6 +69,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/projects/{project}/feature-map",
             get(get_map).put(put_map),
+        )
+        .route(
+            "/api/projects/{project}/feature-map/churn-window",
+            axum::routing::put(put_churn_window),
         )
         .route(
             "/api/projects/{project}/feature-map/health",
@@ -147,7 +153,7 @@ pub(crate) fn routes() -> Router<AppState> {
             "/api/projects/{project}/people/{who}/forget",
             axum::routing::delete(crate::privacy::api_forget),
         )
-        .route("/api/audit", get(crate::privacy::api_audit))
+        .route("/api/audit", get(crate::audit_log::api))
         .route("/api/tokens", get(list_tokens).post(create_token))
         .route("/api/tokens/{id}", axum::routing::delete(revoke_token))
         .route("/api/tokens/{id}/owner", axum::routing::put(assign_token))
@@ -166,6 +172,8 @@ pub(crate) fn routes() -> Router<AppState> {
         .merge(signals::routes())
         .merge(uptime::routes())
         .merge(evidence::routes())
+        .merge(feature_trend::routes())
+        .merge(mood::routes())
 }
 
 /// Largest import chunk, in bytes (the CLI sends ~5,000 lines per chunk).
@@ -244,12 +252,14 @@ impl FilterQuery {
 }
 
 /// The filters and the period of the error groups, as the board's (D-373),
-/// and their origin (#624): `browser`, `server`, or every group.
+/// their origin (#624): `browser`, `server`, or every group, and their order,
+/// which the API alone reads.
 #[derive(Deserialize, Default)]
 pub(crate) struct ErrorsQuery {
     #[serde(flatten)]
     pub(crate) board: crate::board_query::BoardQuery,
     pub(crate) origin: Option<String>,
+    pub(crate) sort: Option<String>,
 }
 
 impl ErrorsQuery {

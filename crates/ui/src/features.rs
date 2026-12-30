@@ -478,7 +478,7 @@ pub fn feature_map(v: &MapView<'_>) -> Markup {
                     p.muted {
                         @match (v.draft.is_some(), v.version, v.latest) {
                             (true, _, _) => "Checking an edit, not saved yet.",
-                            (_, Some(n), Some(l)) if n != l => { "Version " (n) " (latest is " a href={ "/p/" (p.id) "/features" } { (l) } ")." },
+                            (_, Some(n), Some(l)) if n != l => { "Version " (n) " (latest is " a href={ "/p/" (p.id) "/map" } { (l) } ")." },
                             (_, Some(n), _) => { "Version " (n) ", used by every board." },
                             _ => "None yet: agents push it with openlens-cli features push, or write it below.",
                         }
@@ -561,7 +561,7 @@ pub fn feature_map(v: &MapView<'_>) -> Markup {
             @if v.admin {
                 section.card.wide {
                     h2.mint { (icon("code")) "Edit" }
-                    form.sqlbox method="post" action={ "/p/" (p.id) "/features" } {
+                    form.sqlbox method="post" action={ "/p/" (p.id) "/map" } {
                         label for="map-yaml" { "openlens.features.yaml" }
                         textarea #map-yaml name="yaml" rows="18" spellcheck="false" { (v.yaml) }
                         label for="map-message" { "Why (kept with the version)" }
@@ -578,7 +578,7 @@ pub fn feature_map(v: &MapView<'_>) -> Markup {
                 section.card.wide {
                     h2 { (icon("clock")) "History" }
                     ul.plain-list.small { @for h in v.history {
-                        li { a href={ "/p/" (p.id) "/features?v=" (h.version) } { "Version " (h.version) } " · " (h.created_at.get(..16).unwrap_or(&h.created_at).replace('T', " ")) " UTC · " (h.bytes) " bytes"
+                        li { a href={ "/p/" (p.id) "/map?v=" (h.version) } { "Version " (h.version) } " · " (h.created_at.get(..16).unwrap_or(&h.created_at).replace('T', " ")) " UTC · " (h.bytes) " bytes"
                             @if let Some(a) = &h.author { " · " (a) }
                             @if Some(h.version) == v.latest { " · " span.status.good { "current" } }
                             @if let Some(m) = &h.message { br; span.muted { (m) } } }

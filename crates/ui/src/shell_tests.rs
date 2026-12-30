@@ -100,7 +100,7 @@ fn the_sidebar_has_distinct_icons_and_every_page_keeps_its_url() {
         "/releases",
         "/revenue",
         "/flows",
-        "/features",
+        "/map",
         "/digest",
         "/settings",
     ] {
@@ -324,7 +324,7 @@ fn moved_pages_have_their_new_section_in_the_trail_the_tabs_and_the_sidebar() {
     for (title, section, first, path) in [
         ("Timeline", "Releases", "/releases", "/timeline"),
         ("Releases", "Releases", "/releases", "/releases"),
-        ("Goals", "Product", "/features", "/goals"),
+        ("Goals", "Product", "/map", "/goals"),
         ("Revenue", "People", "/audience", "/revenue"),
     ] {
         let c = Crumbs::of(title, Some(&p)).render().into_string();

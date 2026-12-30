@@ -412,6 +412,11 @@ async fn operators_get_metrics_readiness_and_request_ids() {
     let cap: serde_json::Value =
         serde_json::from_str(&body_text(get(&h, "/api/capacity", None, true).await).await).unwrap();
     assert!(cap["history"][0]["restarts"].as_i64() > Some(0), "{cap}");
+    let room = &cap["room"];
+    assert!(
+        room["days_left"].is_null() && room["reason"].is_string(),
+        "{cap}"
+    );
     if std::path::Path::new("/proc/self/status").exists() {
         assert!(cap["memory"]["rss_bytes"].as_u64() > Some(0), "{cap}");
     }

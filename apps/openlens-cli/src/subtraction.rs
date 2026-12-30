@@ -15,13 +15,21 @@ pub(crate) struct SubtractionArgs {
     /// The environment to review (production when absent).
     #[arg(long)]
     env: Option<String>,
+    /// Days of releases the effort is read over, 1 to 90 (default 60).
+    #[arg(long)]
+    days: Option<i64>,
 }
 
 /// `GET /api/projects/{project}/subtraction`, printed.
 pub(crate) fn run(c: &Client, a: &SubtractionArgs) -> Result<bool, String> {
     let mut path = format!("/api/projects/{}/subtraction", query_value(&a.project));
+    let mut sep = '?';
     if let Some(env) = &a.env {
-        path.push_str(&format!("?env={}", query_value(env)));
+        path.push_str(&format!("{sep}env={}", query_value(env)));
+        sep = '&';
+    }
+    if let Some(days) = a.days {
+        path.push_str(&format!("{sep}days={days}"));
     }
     let (status, v) = c.call("GET", &path, None)?;
     out(&v);

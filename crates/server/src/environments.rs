@@ -204,7 +204,8 @@ fn bad(status: StatusCode, msg: &str) -> Response {
 }
 
 /// `GET /api/projects/{id}/environments`: hosts per environment over the
-/// last 30 days, the rules, and the hosts still unclassified.
+/// last 28 days, the rules, the hosts still unclassified, and the state of
+/// each environment now.
 pub(crate) async fn api_list(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -231,8 +232,25 @@ pub(crate) async fn api_list(
     if !p.seeded {
         spawn_seed(&state, &project);
     }
-    match env::environments(&state.query, &project, &p.rules).await {
-        Ok(e) => Json(json!({
+    let e = match env::environments(&state.query, &project, &p.rules).await {
+        Ok(e) => e,
+        Err(e) => return bad(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
+    let seen: Vec<String> = e.hosts.iter().map(|h| h.environment.clone()).collect();
+    let (st, id, rules) = (state.clone(), project.clone(), p.rules.clone());
+    let states = tokio::task::spawn_blocking(move || {
+        openlens_engine::commands::status_page::environment_states(
+            &st.meta,
+            &id,
+            &rules,
+            &seen,
+            chrono::Utc::now(),
+        )
+    })
+    .await;
+    match states {
+        Ok(Ok(states)) => Json(json!({
+            "states": states,
             "days": e.days,
             "hosts": e.hosts,
             "rules": e.rules,
@@ -244,7 +262,10 @@ pub(crate) async fn api_list(
             "allow": crate::allowlist::report(&state, &project, &p.rules.allow),
         }))
         .into_response(),
-        Err(e) => bad(StatusCode::BAD_REQUEST, &e.to_string()),
+        _ => bad(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "metadata store unavailable",
+        ),
     }
 }
 
