@@ -2,6 +2,8 @@
 //! It reads what is stored and no analytics: the goals are those that the
 //! hourly pass saw missed. The rest is the inbox's own rule.
 
+use openlens_featuremap::FeatureMap;
+
 use super::*;
 use crate::commands::goals;
 
@@ -12,10 +14,19 @@ use crate::commands::goals;
 /// # Errors
 /// Something stored cannot be read: the number is then not known, and not 0.
 pub fn waiting(meta: &Meta, project: &str) -> Result<usize, Error> {
+    Ok(stored(meta, project, None)?.len())
+}
+
+/// Those actions, from what is stored.
+pub(super) fn stored(
+    meta: &Meta,
+    project: &str,
+    map: Option<&FeatureMap>,
+) -> Result<Vec<Action>, Error> {
     let tracked = read(meta, project)?;
     let tickets = tickets::read(meta, project)?;
     let settled = Settled::of(project, &tracked, &tickets);
-    let mut now = noted::all(meta, project, None).map_err(Error::Storage)?;
+    let mut now = noted::all(meta, project, map).map_err(Error::Storage)?;
     let missed = goals::missed(meta, project)?;
     now.extend(
         missed
@@ -34,5 +45,5 @@ pub fn waiting(meta: &Meta, project: &str) -> Result<usize, Error> {
             }),
     );
     let all = assemble(project, now, &tracked, &tickets, today());
-    Ok(inbox::split(all, false).0.len())
+    Ok(inbox::split(all, false).0)
 }

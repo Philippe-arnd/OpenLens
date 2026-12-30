@@ -24,10 +24,6 @@ pub(crate) fn waiting_on_features(
     project: &str,
     map: &FeatureMap,
 ) -> Result<BTreeMap<String, usize>, Error> {
-    let tracked = read(meta, project)?;
-    let tickets = tickets::read(meta, project)?;
-    let settled = Settled::of(project, &tracked, &tickets);
-    let mut now = noted::all(meta, project, Some(map)).map_err(Error::Storage)?;
     // The feature of each action, by its id.
     let mut about: BTreeMap<String, &str> = BTreeMap::new();
     for f in crate::findings::open(meta, project).map_err(Error::Storage)? {
@@ -43,26 +39,9 @@ pub(crate) fn waiting_on_features(
         {
             about.insert(id_of(project, "goal", &g.id), key);
         }
-        let missed = g
-            .ended
-            .as_ref()
-            .is_some_and(|e| e.status() == Status::Missed);
-        if missed && !settled.over(&g.id) {
-            now.push(Finding {
-                kind: "goal".into(),
-                subject: g.id,
-                title: String::new(),
-                evidence: Vec::new(),
-                links: Vec::new(),
-                priority: None,
-                written: None,
-                app_outcomes: Vec::new(),
-            });
-        }
     }
-    let all = assemble(project, now, &tracked, &tickets, today());
     let mut out = BTreeMap::new();
-    for a in inbox::split(all, false).0 {
+    for a in waiting::stored(meta, project, Some(map))? {
         if let Some(key) = about.get(&a.id) {
             *out.entry((*key).to_owned()).or_insert(0) += 1;
         }
