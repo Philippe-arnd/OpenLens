@@ -40,7 +40,23 @@ pub(crate) struct PageQuery {
     done: Option<String>,
 }
 
-/// `GET /p/{id}/features[?v=N]`: the map (or version N) and its status.
+/// `GET /p/{id}/features`: where the map was. It opens the map, with what
+/// was asked: the version, the filters and the notice of a save.
+pub(crate) async fn moved(
+    _: crate::access::Session,
+    Path(id): Path<String>,
+    Query(asked): Query<Vec<(String, String)>>,
+) -> Response {
+    let mut to = format!("/p/{}/map", openlens_ui::url_enc(&id));
+    if let Ok(kept) = serde_urlencoded::to_string(&asked)
+        && !kept.is_empty()
+    {
+        to = format!("{to}?{kept}");
+    }
+    Redirect::to(&to).into_response()
+}
+
+/// `GET /p/{id}/map[?v=N]`: the map (or version N) and its status.
 pub(crate) async fn page(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
@@ -141,7 +157,8 @@ pub(crate) struct EditForm {
     message: Option<String>,
 }
 
-/// `POST /p/{id}/features`: check (lint and diff) or save an edit (admins).
+/// `POST /p/{id}/map`: check (lint and diff) or save an edit (admins). Also
+/// at `/features`, for a page opened before the map got its own address.
 pub(crate) async fn edit(
     _: crate::access::ProjectWire,
     State(state): State<AppState>,
@@ -198,7 +215,7 @@ pub(crate) async fn edit(
                     "feature_map.save",
                     &format!("version {v}"),
                 );
-                Redirect::to(&format!("/p/{}/features?done={done}", p.id)).into_response()
+                Redirect::to(&format!("/p/{}/map?done={done}", p.id)).into_response()
             }
             _ => html_page(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -293,7 +310,7 @@ pub(crate) async fn feature_or_download(
             StatusCode::NOT_FOUND,
             openlens_ui::message_html(
                 "No such feature",
-                maud::html! { "This key is not in the feature map. " a href={ "/p/" (id) "/features" } { "Back to the feature map" } },
+                maud::html! { "This key is not in the feature map. " a href={ "/p/" (id) "/map" } { "Back to the feature map" } },
             ),
         )
     };
@@ -328,10 +345,10 @@ pub(crate) async fn feature_or_download(
         .and_then(|t| openlens_ui::TABS.iter().find(|x| **x == t))
         .copied()
         .unwrap_or("overview");
-    // Its funnel and paths to success (#620), on the Overview tab only,
-    // beside its context.
+    // Its funnel and paths to success (#620), on *How it is used* only
+    // (#1364), beside its context.
     let paths = async {
-        if tab == "overview" {
+        if tab == "use" {
             openlens_engine::feature_paths(&state.query, &p.id, &m, &history, &f, &current)
                 .await
                 .ok()
@@ -342,7 +359,7 @@ pub(crate) async fn feature_or_download(
     // How long its tasks take (#1198), read apart: without it, the funnel
     // still shows.
     let task_time = async {
-        if tab != "overview" {
+        if tab != "use" {
             return None;
         }
         openlens_engine::feature_task_time(&state.query, &p.id, &m, &f, &current)
@@ -350,7 +367,7 @@ pub(crate) async fn feature_or_download(
             .inspect_err(|err| tracing::warn!(project = %p.id, %err, "task time not read"))
             .ok()
     };
-    // What its users said (#718), on the Overview tab: texts for admins.
+    // What its users said (#718), on the overview: texts for admins.
     let said = async {
         if tab == "overview" {
             crate::feedback::of_feature(&state, &headers, &p.id, &current, &f.environment).await
@@ -358,7 +375,7 @@ pub(crate) async fn feature_or_download(
             None
         }
     };
-    // Its health in words (#1062), on the Overview tab: the command
+    // Its health in words (#1062), on the overview: the command
     // agents run too.
     let health = async {
         if tab == "overview" {
@@ -376,14 +393,32 @@ pub(crate) async fn feature_or_download(
     };
     // Its searches with no result and the help asked for (#1104).
     let searches = async {
-        if tab == "overview" {
+        if tab == "use" {
             let env = &f.environment;
             crate::api::signals::searches_for(&state, &headers, &p.id, Some(&current), env).await
         } else {
             None
         }
     };
-    let (ctx, paths, task_time, said, health, searches) = tokio::join!(
+    // What becomes of its AI answers (#1101): the command agents run too.
+    let ai = async {
+        if tab != "use" {
+            return None;
+        }
+        use openlens_engine::commands::{Command, ai_outcomes};
+        let input = ai_outcomes::OutcomesInput {
+            project: p.id.clone(),
+            feature: Some(current.clone()),
+            days: Some(openlens_engine::feature_health::DAYS),
+            environment: Some(f.environment.clone()),
+        };
+        let caller = crate::commands::caller(&state, &headers);
+        ai_outcomes::Outcomes::run(&state, &caller, input)
+            .await
+            .ok()
+            .and_then(|x| x.features.into_iter().next())
+    };
+    let (ctx, paths, task_time, said, health, searches, ai) = tokio::join!(
         // What the tab shows, and no more: the rest is not read.
         openlens_engine::maphealth::feature_context_of(
             &state.query,
@@ -398,7 +433,8 @@ pub(crate) async fn feature_or_download(
         task_time,
         said,
         health,
-        searches
+        searches,
+        ai
     );
     let mut ctx = match ctx {
         Ok(Some(c)) => {
@@ -472,6 +508,7 @@ pub(crate) async fn feature_or_download(
             feedback: said.as_ref(),
             health: health.as_ref(),
             searches: searches.as_ref(),
+            ai: ai.as_ref(),
         }),
     )
 }

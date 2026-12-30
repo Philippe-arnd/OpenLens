@@ -98,3 +98,44 @@ pub(crate) fn health(c: &Client, a: &FeatureHealthArgs) -> Result<bool, String> 
     );
     views::get(c, &a.project, &tail, &[("env", a.env.as_deref())])
 }
+
+/// The arguments of `openlens-cli feature-trend`.
+#[derive(clap::Args, Debug)]
+pub(crate) struct FeatureTrendArgs {
+    /// Project id.
+    #[arg(long, default_value = "default")]
+    project: String,
+    /// The feature's key.
+    key: String,
+    /// First day, YYYY-MM-DD (default: the last 28 whole days).
+    #[arg(long)]
+    from: Option<String>,
+    /// Last day, YYYY-MM-DD (today when only --from is given).
+    #[arg(long)]
+    to: Option<String>,
+    /// The environment (production when absent).
+    #[arg(long)]
+    env: Option<String>,
+    /// Only this role.
+    #[arg(long)]
+    role: Option<String>,
+    /// Only this release.
+    #[arg(long)]
+    release: Option<String>,
+}
+
+/// `GET /api/projects/{project}/features/{key}/trend`, printed.
+pub(crate) fn trend(c: &Client, a: &FeatureTrendArgs) -> Result<bool, String> {
+    let tail = format!(
+        "features/{}/trend",
+        openlens_agentkit::query_value(a.key.trim())
+    );
+    let pairs = [
+        ("from", a.from.as_deref()),
+        ("to", a.to.as_deref()),
+        ("env", a.env.as_deref()),
+        ("role", a.role.as_deref()),
+        ("release", a.release.as_deref()),
+    ];
+    views::get(c, &a.project, &tail, &pairs)
+}

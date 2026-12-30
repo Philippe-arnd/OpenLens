@@ -581,7 +581,7 @@ pub(super) fn outcomes(
             }
             div.kpis {
                 (kpi_to(&detail_url(pid, "/audience", f), "Active users", reach, tile_curve(b, |d| Some(d.users as f64))))
-                (kpi_to(&detail_url(pid, "/features", f), if v.completion { "Task completion" } else { "Sessions with a completed task" }, value, tile_curve(b, |d| d.value.rate)))
+                (kpi_to(&detail_url(pid, "/map", f), if v.completion { "Task completion" } else { "Sessions with a completed task" }, value, tile_curve(b, |d| d.value.rate)))
                 // Active accounts in the third place when the app sends
                 // accounts (#1060, the v3 mockup), else the churn rate; both
                 // when the accounts could not be read (D-281).

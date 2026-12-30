@@ -278,7 +278,7 @@ pub fn routes_page(p: &ProjectInfo<'_>, b: &Board, f: &Filters, r: &Routes) -> M
                     foot: html! {
                         div.pager {
                             span { (r.routes.len()) " routes · key actions first, then most requests" }
-                            a.btn.sm href={ "/p/" (p.id) "/features" } { "Declare key actions" }
+                            a.btn.sm href={ "/p/" (p.id) "/map" } { "Declare key actions" }
                         }
                         @if !with_stores {
                             p.muted.small {

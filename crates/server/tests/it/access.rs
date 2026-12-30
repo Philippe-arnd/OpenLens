@@ -89,6 +89,34 @@ fn sample(path: &str) -> String {
         .join("/")
 }
 
+/// Whether the route that answers `path` takes someone with `role` who sees
+/// the project, as the table says.
+pub(crate) fn accepts(method: &str, path: &str, role: &str) -> bool {
+    let asked: Vec<&str> = path.split('/').collect();
+    let fits = |route: &str| {
+        let parts: Vec<&str> = route.split('/').collect();
+        parts.len() == asked.len()
+            && parts
+                .iter()
+                .zip(&asked)
+                .all(|(p, a)| p.starts_with('{') || p == a)
+    };
+    // As the router does: a fixed segment before a named one.
+    let route = ROUTES
+        .iter()
+        .filter(|(m, p, _)| *m == method && fits(p))
+        .min_by_key(|(_, p, _)| p.matches('{').count());
+    let Some((_, _, access)) = route else {
+        panic!("no route for {method} {path}");
+    };
+    match access {
+        Public | Signed | Read | Shared => true,
+        Wire => role != "viewer",
+        Write | Admin => role == "admin",
+        Api => false,
+    }
+}
+
 /// Whether the response refuses: a 4xx, or a redirect to the login page.
 async fn refused_as(
     h: &Harness,

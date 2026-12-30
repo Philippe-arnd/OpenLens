@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{Filters, PagePeriod, Result, float, int, text, unescaped};
+use openlens_event::daily_id;
 use openlens_query::QueryEngine;
 
 /// The device class of a click, from the viewport width the SDK sends
@@ -297,6 +298,61 @@ pub async fn click_map(
         clicks: t.first().map_or(0, |r| int(r, "n")),
         viewport: t.first().map_or(0, |r| float(r, "vw") as i64),
     })
+}
+
+/// An element of a page with the people who clicked it, for who may not see
+/// what only a few did.
+pub(crate) struct ClickedBy {
+    /// The element.
+    pub(crate) spot: Hotspot,
+    /// Its label is the feature it names.
+    pub(crate) is_feature: bool,
+    /// The people who clicked it, users or not. Those with another id every
+    /// day count as many as on an average day it was clicked (D-369).
+    pub(crate) people: i64,
+}
+
+/// Elements [`clicked`] reads, at most.
+const CLICKED: usize = 100;
+
+/// The most clicked elements of `path` over `span`, most first.
+pub(crate) async fn clicked(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    path: &str,
+    span: crate::Span,
+) -> Result<Vec<ClickedBy>> {
+    let mut params = f.params()?;
+    let w = f.clause_span(span, chrono::Utc::now())?;
+    let p = crate::bind(&mut params, path)?;
+    let q = &q.with_params(&params);
+    let sql = format!(
+        "SELECT label, feat, own, count(*) AS clicks, sum(rage) AS rage, \
+           count(DISTINCT CASE WHEN NOT day_id THEN distinct_id END) \
+           + count(DISTINCT CASE WHEN day_id THEN distinct_id END) \
+             / greatest(count(DISTINCT CASE WHEN day_id THEN date END), 1) AS people FROM ( \
+           SELECT {label} AS label, feature AS feat, {own} IS NOT NULL AS own, {RAGE} AS rage, \
+             distinct_id, date, (starts_with(distinct_id, '{visitor}') \
+             OR starts_with(distinct_id, '{user}')) AS day_id \
+           FROM {src} WHERE {w} AND event = '$click' AND path = {p}) c \
+         GROUP BY label, feat, own ORDER BY clicks DESC, label LIMIT {CLICKED}",
+        label = label(src),
+        own = crate::own_feature(src),
+        visitor = daily_id::VISITOR,
+        user = daily_id::USER,
+    );
+    let read = q.sql(project, &sql).await?;
+    Ok(read
+        .rows
+        .iter()
+        .map(|r| ClickedBy {
+            spot: hotspot(r),
+            is_feature: r.get("own").and_then(Value::as_bool).unwrap_or_default(),
+            people: int(r, "people"),
+        })
+        .collect())
 }
 
 /// Recent sessions that viewed `path` (newest first, at most 200), to find a

@@ -244,6 +244,7 @@ pub fn sentence(action: &str, detail: &str) -> String {
         "objective.set" => "Set an objective".to_owned(),
         "alerts.update" => "Changed the alert settings".to_owned(),
         "alert_channels.add" | "alert_channels.update" => "Set an alert channel".to_owned(),
+        "alert_channels.test" => "Sent a test alert".to_owned(),
         "environments.set" | "environments.update" | "environments.relabel" => {
             "Set the environments".to_owned()
         }
