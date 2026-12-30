@@ -783,13 +783,11 @@ async fn the_board_tells_admins_what_setup_is_left() {
     openlens_server::flush_now(&h.state).unwrap();
     let owner = login_cookie(&h).await;
     let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    // The status strip's Setup cell (#614): steps left, linked to Settings.
-    let cell = &board[board.find(r#"aria-label="Production right now""#).unwrap()..];
-    let cell = &cell[cell.find(r#"href="/p/default/settings""#).unwrap()..];
-    let cell = &cell[..cell.find("</a>").unwrap()];
+    // One line on Home, while a required step is left (#1316).
     assert!(
-        cell.contains("Setup") && cell.contains("Required steps left"),
-        "no alert channel yet: {cell}"
+        board.contains(" required setup steps are done.")
+            && board.contains(r#"href="/p/default/setup">Finish the setup</a>"#),
+        "no alert channel yet: {board}"
     );
 }
 
@@ -828,7 +826,7 @@ async fn a_cold_board_streams_its_shell_first_and_a_warm_one_does_not() {
     // the board in the same page.
     let cold = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
     let loading = cold.find("board-waiting").unwrap();
-    let kpis = cold.find(r#"id="out-h""#).unwrap();
+    let kpis = cold.find(r#"class="mtiles""#).unwrap();
     assert!(loading < kpis, "the waiting panel comes before the board");
     // Its filters are there before it, and their lists after (D-371).
     let bar = cold.find(r#"id="ctx-env""#).unwrap();
@@ -840,7 +838,7 @@ async fn a_cold_board_streams_its_shell_first_and_a_warm_one_does_not() {
     assert!(cold.trim_end().ends_with("</html>"));
     // Warm: the cached board, with no waiting panel.
     let warm = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    assert!(warm.contains(r#"id="out-h""#) && !warm.contains("board-waiting"));
+    assert!(warm.contains(r#"class="mtiles""#) && !warm.contains("board-waiting"));
     assert!(!warm.contains("Computing the board"));
 }
 

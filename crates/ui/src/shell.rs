@@ -280,7 +280,7 @@ pub fn set_waiting_source(source: fn(&str) -> Option<usize>) {
     let _ = WAITING.set(source);
 }
 
-fn waiting_in(project: &str) -> Option<usize> {
+pub(crate) fn waiting_in(project: &str) -> Option<usize> {
     WAITING.get().and_then(|f| f(project))
 }
 
@@ -361,7 +361,7 @@ pub(crate) fn me_button(name: Option<&str>) -> Markup {
                 // ("Settings, profi"); the menu says the rest.
                 None => span.label { "Account" },
             }
-            span.chev aria-hidden="true" { (icon("down")) }
+            span.chev aria-hidden="true" { (icon("chev")) }
         }
     }
 }
@@ -687,7 +687,7 @@ fn page(
                             button.switch type="button" popovertarget="switch-menu" title={ "Project: " (p.name) " (switch)" } {
                                 (project_mark(p))
                                 span.label { span.sr-only { "Switch project, now " } (p.name) }
-                                span.chev aria-hidden="true" { (icon("down")) }
+                                span.chev aria-hidden="true" { (icon("chev")) }
                             }
                             div.me-menu.switch-menu #switch-menu popover aria-label="Switch project" { (switch_links(p, title)) }
                             (goto::search_link(p))

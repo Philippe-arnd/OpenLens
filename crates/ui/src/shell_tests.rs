@@ -515,9 +515,12 @@ fn pages_carry_no_inline_style_and_no_script() {
         setup: Some((1, 3)),
         ..Board::default()
     };
-    let board = crate::board(&demo(), &b, &Filters::default(), "http://x", None, &[]).into_string();
-    // The alerts and the setup are one status strip (#614).
-    assert_eq!(board.matches(r#"class="card now""#).count(), 1);
+    let board = crate::board(&demo(), &b, &Filters::default(), "http://x", None).into_string();
+    // The incident and the setup have a line each (#1316).
+    for line in ["1 incident is open", "1 of 3 required setup steps are done"] {
+        let text = board.replace("<strong>", "").replace("</strong>", "");
+        assert_eq!(text.matches(line).count(), 1, "{line}: {text}");
+    }
     assert!(board.contains("class=\"topbar\"") && board.contains("aria-label=\"Breadcrumb\""));
     let pages = [
         board,

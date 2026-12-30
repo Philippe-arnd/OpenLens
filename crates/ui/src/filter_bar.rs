@@ -144,7 +144,7 @@ fn hidden_fields(pairs: &[(String, String)]) -> Markup {
 fn pop(id: &str, title: &str, label: Markup, body: Markup) -> Markup {
     html! {
         button.chip type="button" id={ "ctx-" (id) "-btn" } popovertarget={ "ctx-" (id) } aria-haspopup="dialog" {
-            span.sr-only { (title) ": " } (label) (icon("down"))
+            span.sr-only { (title) ": " } (label) (icon("chev"))
         }
         div.pop popover="auto" id={ "ctx-" (id) } role="dialog" aria-labelledby={ "ctx-" (id) "-btn" } { (body) }
     }
@@ -242,6 +242,13 @@ struct Bar<'a> {
     accepts: Accepts,
 }
 
+/// "Since 2026-12-24" with its day as people say it; none for another label.
+fn since_day(label: &str) -> Option<String> {
+    let day = label.strip_prefix("Since ")?;
+    day.parse::<chrono::NaiveDate>().ok()?;
+    Some(format!("Since {}", crate::page_head::days_read(day, day)))
+}
+
 impl Bar<'_> {
     fn kept(&self, own: Ctx) -> Vec<(String, String)> {
         kept_filters(self.f, own, self.page)
@@ -312,7 +319,8 @@ impl Bar<'_> {
             }
             (_, Some(w)) => match &w.release {
                 Some(r) => (format!("Since {r}"), Some(days(w.days))),
-                None => (w.label.clone(), None),
+                // Data younger than the period: "Since 24 December".
+                None => (since_day(&w.label).unwrap_or_else(|| w.label.clone()), None),
             },
             (Window::Since { release }, None) => (format!("Since {release}"), None),
             (Window::Whole { days }, None) => (format!("Last {days} days"), None),

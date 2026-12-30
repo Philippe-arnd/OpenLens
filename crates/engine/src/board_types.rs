@@ -244,18 +244,13 @@ pub struct Board {
     #[serde(skip)]
     pub newest_releases: Vec<ReleaseMarker>,
     /// Set by the server (#614): the app's state now and its open
-    /// incidents, for the status strip ("Production right now").
+    /// incidents, one line each on Home (#1316).
     #[serde(skip)]
     pub alerts: Option<commands::alerts::Status>,
     /// Set by the server for admins (#403, #614): required setup steps
-    /// (done, total), for the status strip's Setup cell.
+    /// (done, total), a line on Home while one is left (#1316).
     #[serde(skip)]
     pub setup: Option<(usize, usize)>,
-    /// Set by the server with [`Self::setup`]: every setup step, the
-    /// optional ones included (done, total), for the page header's chip
-    /// once the required ones are done (#1028 B6).
-    #[serde(skip)]
-    pub setup_steps: Option<(usize, usize)>,
     /// Set by the server for admins of every project (#777): *Get
     /// started* (done, total) while it is not done, for the compact line.
     #[serde(skip)]
@@ -300,10 +295,6 @@ pub struct Board {
     /// and could not.
     #[serde(skip)]
     pub unread_beside: UnreadBeside,
-    /// Set by the server for the viewer of the board page (#1060,
-    /// D-168): what changed since their last visit.
-    #[serde(skip)]
-    pub since_visit: Option<board_visit::SinceVisit>,
     /// Environments seen; the server keeps the ones to offer
     /// ([`environments::offered`], #802).
     pub environments: Vec<String>,

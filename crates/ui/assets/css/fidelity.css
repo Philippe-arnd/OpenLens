@@ -1,7 +1,7 @@
 /* Board fidelity (#588) */
 @layer components {
   /* The lead and the ranked list, the chart and in flight: equal heights. */
-  .board .focus-grid, .board > .split { align-items: stretch; }
+  .board .focus-grid { align-items: stretch; }
   /* Features and funnels: the adoption bar takes the room. */
   table.pulse td.adopt { width: 40%; }
 }
