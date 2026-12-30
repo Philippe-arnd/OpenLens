@@ -8,7 +8,9 @@ use openlens_engine::{FeatureContext, Filters, History};
 use openlens_ui::{FeaturePage, ProjectInfo, TABS, tab_parts};
 use serde_json::json;
 
-use super::{Harness, body_text, get, harness, login_cookie, post};
+use super::{
+    Body, Harness, Request, ServiceExt, body_text, get, harness, login_cookie, post, router,
+};
 
 const MAP: &str = "features:\n  - key: reading\n    name: Reading\n    success: doc_read\n    entry: { routes: ['/docs/*'] }\n  - key: edit\n    name: Edit\n    requires: [reading]\n    entry: { routes: ['/edit/*'] }\n";
 
