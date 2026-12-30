@@ -9,8 +9,10 @@ use openlens_engine::churn::{Daily, State};
 use openlens_engine::commands::people::Beside;
 use openlens_engine::goals::{GoalStanding, Standing};
 
-use super::{card, plain_tile, share_rows};
+use super::{card, plain_tile, titled};
+use crate::bars::{Column, Part, columns};
 use crate::board::{Kpi, kpi_tile};
+use crate::draw::Tone;
 use crate::measure::{Chart, Day, GoalLine, Release, big_chart};
 use crate::*;
 
@@ -73,11 +75,9 @@ pub(super) fn being_counted(
     )
 }
 
-/// The last day that the numbers of the long count cover.
+/// The last day that the numbers of the long count cover, in a sentence.
 pub(super) fn counted_to(c: &ChurnReport) -> Markup {
-    html! { @if let Some(day) = &c.counted_to {
-        p.muted.small { "Counted once a day, up to " (day) " (UTC)." }
-    } }
+    html! { @if let Some(day) = &c.counted_to { "Counted once a day, up to " (day) " (UTC)." } }
 }
 
 /// A secondary section, folded.
@@ -128,6 +128,9 @@ pub fn churn(
                 title: "Churn",
                 about: Some(html! {
                     "A person has left after " (c.window) " days without activity. The feature map sets this delay (" code { "churn_after_days" } "). Only people who are logged in count."
+                    @if let Some(s) = c.suggested.filter(|s| *s != c.window) {
+                        " 9 gaps out of 10 between your users' active days last " strong { (s) " days" } " at most, over " (compact(c.suggested_from)) (if c.suggested_from == 1 { " gap" } else { " gaps" }) ". To follow them, set " code { "churn_after_days: " (s) } "."
+                    }
                 }),
                 line: html! {
                     strong { (compact(left)) } " of " (compact(of)) (if of == 1 { " person" } else { " people" }) " left: "
@@ -136,13 +139,10 @@ pub fn churn(
                 actions: html! {},
             }))
             div.board.people {
-                @if let Some(s) = c.suggested.filter(|s| *s != c.window) {
-                    p.notice { "9 gaps out of 10 between your users' active days last " strong { (s) " days" } " at most, over " (compact(c.suggested_from)) @if c.suggested_from == 1 { " gap" } @else { " gaps" } ". To follow them, set " code { "churn_after_days: " (s) } ". Nothing changes until the feature map says so." }
-                }
                 (curve(b, c, x.goal.as_ref()))
-                (when_they_leave(c))
-                (super::churn_compare::compare(pid, f, c))
+                div.fv-pair { (when_they_leave(c)) (super::churn_compare::compare(f, c)) }
                 (super::quiet::quiet(pid, f, c, x))
+                (super::churn_compare::folded(pid, f, c))
                 (secondary(pid, f, c, x))
             }
         },
@@ -262,18 +262,33 @@ fn when_they_leave(c: &ChurnReport) -> Markup {
             .map(|x| x.1)
             .sum()
     };
-    let mut bars: Vec<(String, i64)> = (0..WEEKS)
+    let mut weeks: Vec<(String, i64)> = (0..WEEKS)
         .map(|w| (format!("Week {}", w + 1), in_week(&|week| week == w)))
         .collect();
-    bars.push((
-        format!("Week {} and later", WEEKS + 1),
-        in_week(&|week| week >= WEEKS),
-    ));
-    card(
-        "ch-leave",
-        "When they leave",
-        html! {},
-        html! {
+    weeks.push(("Later".to_owned(), in_week(&|week| week >= WEEKS)));
+    let texts: Vec<String> = weeks.iter().map(|w| compact(w.1)).collect();
+    let bars: Vec<Column<'_>> = weeks
+        .iter()
+        .zip(&texts)
+        .map(|((label, n), text)| Column {
+            label,
+            value: text,
+            up: vec![Part {
+                name: "left",
+                value: *n as f64,
+                text: text.clone(),
+                tone: Tone::Lost,
+            }],
+            down: Vec::new(),
+        })
+        .collect();
+    html! {
+        section.card.pad.stack aria-labelledby="ch-leave" {
+            (titled("ch-leave", "When they leave", html! {
+                "Weeks between the first visit and the last one"
+                @if total > 0 { ", for the " (compact(total)) (if total == 1 { " person" } else { " people" }) " who arrived in the last 90 days and left" }
+                ". Later: in week " (WEEKS + 1) " or after. The number at the top also counts those who arrived earlier."
+            }, html! {}))
             @if total == 0 {
                 p.muted { "Nobody who arrived in the last 90 days has left." }
             } @else {
@@ -281,11 +296,10 @@ fn when_they_leave(c: &ChurnReport) -> Markup {
                     strong { (compact(in_week(&|week| week == 0))) " of " (compact(total)) }
                     " left in their first week."
                 }
-                (share_rows(&bars, total as f64))
-                p.muted.small { "Weeks between the first visit and the last one, for the " (compact(total)) (if total == 1 { " person" } else { " people" }) " who arrived in the last 90 days and left. The number at the top also counts those who arrived earlier." }
+                (columns("People who left, by week of their life in the app", &bars))
             }
-        },
-    )
+        }
+    }
 }
 
 /// The measures beside the rate, and how people left week after week.
@@ -323,7 +337,7 @@ fn friction(pid: &str, c: &ChurnReport) -> Markup {
             } }
         } }
         p.small { a href={ "/p/" (pid) "/errors" } { "Errors →" } " · " a href={ "/p/" (pid) "/flows" } { "Feature flow (exits) →" } }
-        (counted_to(c))
+        p.muted.small { (counted_to(c)) }
     }
 }
 
@@ -437,7 +451,7 @@ fn came_back(c: &ChurnReport) -> Markup {
             p { strong { (c.winback.users) } " users came back in the last 30 days, active " (format!("{:.1}", c.winback.mean_active_days)) " days since on average." }
             p.small { "On release: " (of(&c.winback.by_release)) }
             p.small { "First used: " (of(&c.winback.by_feature)) }
-            (counted_to(c))
+            p.muted.small { (counted_to(c)) }
         }
     }
 }

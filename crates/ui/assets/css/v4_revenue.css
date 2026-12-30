@@ -1,7 +1,7 @@
 /* UI v4: People › Revenue (#1357) */
 @layer components {
-  .rev-now, .rev-by { flex: 0 0 120px; text-align: right; } .rev-people { flex: 0 0 150px; color: var(--ink-2); }
+  .rev-now { flex: 0 1 220px; display: flex; align-items: center; gap: 12px; } .rev-now .num { flex: 0 0 84px; text-align: right; } .err-heads .rev-now { padding-left: 96px; } .rev-by { flex: 0 0 100px; text-align: right; } .rev-people { flex: 0 0 150px; color: var(--ink-2); }
   @media (max-width: 640px) {
-    .rev-now, .rev-by { flex: 0 1 auto; } .rev-people { flex: 1 0 100%; }
+    .rev-now { flex: 1 1 55%; } .rev-now .num { flex: none; } .rev-by { flex: 0 1 auto; } .rev-people { flex: 1 0 100%; }
   }
 }

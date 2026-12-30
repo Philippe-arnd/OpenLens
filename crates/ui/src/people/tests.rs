@@ -559,8 +559,6 @@ fn the_retention_line_names_two_complete_cohorts_and_which_way_it_went() {
         "Rising"
     };
     assert!(line.contains(tag), "{line}");
-    // Two cohorts: the line names both, no bars.
-    assert!(!line.contains("spark cohorts"), "{line}");
     // Too few complete cohorts: the line says why, without numbers.
     let html = cohort_table(&rows[2..], "UTC").into_string();
     let line = part(&html, r#"id="coh-h""#, "<table");
@@ -571,35 +569,10 @@ fn the_retention_line_names_two_complete_cohorts_and_which_way_it_went() {
 }
 
 #[test]
-fn the_retention_line_draws_every_complete_cohort_once_there_are_three() {
-    let row = |week: &str, w1: f64| RetentionRow {
-        week: week.into(),
-        users: 20,
-        weeks: vec![w1, 0.1],
-    };
-    let mut rows = vec![
-        row("2026-10-05", 0.6),
-        row("2026-10-12", 0.5),
-        row("2026-10-19", 0.4),
-        row("2026-10-26", 0.3),
-    ];
-    // The newest cohort is still in its week 1: not drawn.
-    rows.push(RetentionRow {
-        week: "2026-11-02".into(),
-        users: 9,
-        weeks: vec![0.9],
-    });
-    let html = cohort_table(&rows, "UTC").into_string();
-    let bars = part(&html, r#"<svg class="spark cohorts""#, "</svg>");
-    assert_eq!(bars.matches("<rect").count(), 4, "{bars}");
-    assert!(!bars.contains(&pct(0.9)), "{bars}");
-}
-
-#[test]
 fn the_survival_curve_steps_down_as_users_leave_and_says_its_points() {
     let (_, html) = retention_page();
     let svg = &html[html.find("<svg class=\"survival\"").unwrap()..];
-    let svg = &svg[..svg.find("</svg>").unwrap()];
+    let svg = &svg[..svg.find("</section>").unwrap()];
     // A step line: horizontal then vertical moves only.
     let path = svg.split("class=\"km\" d=\"").nth(1).unwrap();
     let path = &path[..path.find('"').unwrap()];

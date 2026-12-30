@@ -40,12 +40,16 @@ pub(super) fn moves(label: &str, growth: &[Growth]) -> Markup {
             down: vec![part("left", g.left, Tone::Lost)],
         })
         .collect();
+    columns(label, &all)
+}
+
+/// What each colour of [`moves`] is, beside the title of its card.
+pub(super) fn legend() -> Markup {
     html! {
-        p.legend aria-hidden="true" {
+        div.legend aria-hidden="true" {
             @for (name, tone) in [("New or back", Tone::Better), ("Stayed", Tone::Use), ("Left", Tone::Lost)] {
                 span { svg class={ "colbars " (tone.class()) } width="12" height="12" { rect width="12" height="12" rx="3" {} } (name) }
             }
         }
-        (columns(label, &all))
     }
 }

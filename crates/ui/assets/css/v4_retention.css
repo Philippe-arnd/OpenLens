@@ -1,14 +1,13 @@
 /* UI v4: People › Retention (#1350) */
 @layer components {
-  .stay-values { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 8px 0; } .stay-values dt { font-size: 12.5px; color: var(--muted); } .stay-values dd { margin: 0; font-weight: 600; }
   .heat .now .hc { outline: 1px dashed var(--muted); outline-offset: -1px; }
   .coh-all { display: none; } .coh-all summary { min-height: 44px; align-content: center; cursor: pointer; }
   .coh-all ul { margin: 0; padding: 0; list-style: none; font-size: 13px; } .coh-all li { padding: 8px 0; border-top: 1px solid var(--line-2); }
-  .rh-n { flex: 0 0 40px; text-align: right; } .rh-line { flex: 1 1 200px; } .rh-expected { flex: 0 0 96px; } .rh-people { flex: 0 0 130px; }
+  .rh-n { flex: 0 0 40px; text-align: right; } .rh-line { flex: 1 1 200px; } :is(.rh-line, .rh-mark) .expected { stroke: var(--ink); stroke-dasharray: none; } .rh-expected { flex: 0 0 90px; color: var(--ink-2); } .rh-people { flex: 0 0 90px; text-align: right; }
   @media (max-width: 640px) {
     /* The weeks 1, 2, 4 and 6; the list under the table has them all. */
     .heat :is(th, td):is(:nth-child(2), :nth-child(5), :nth-child(7), :nth-child(n+9)) { display: none; }
     .coh-all { display: block; }
-    .rh-list .ll-title { flex: 1 1 60%; } .rh-line { flex: 1 0 100%; order: 1; } .rh-line:empty { display: none; } .rh-expected, .rh-people { flex: 0 0 auto; order: 2; color: var(--muted); }
+    .rh-list .ll-title { flex: 1 1 60%; } .rh-n { order: 1; text-align: left; } .rh-line { flex: 1 0 70%; order: 1; } .rh-line:empty { display: none; } .rh-expected, .rh-people { flex: 0 0 auto; order: 2; color: var(--muted); }
   }
 }

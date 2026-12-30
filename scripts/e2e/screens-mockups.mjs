@@ -36,6 +36,13 @@ const written = async (tab) => {
   }
   await press("#f-checkout > summary")(tab);
 };
+/** Churn once its rates are counted in the background. */
+const churned = async (tab) => {
+  for (let i = 0; i < 30 && (await tab.getByText("These numbers are being counted").count()); i++) {
+    await tab.waitForTimeout(1_000);
+    await tab.reload();
+  }
+};
 /** Drag the first decision to the left, as a thumb does. */
 const swipe = async (tab) => {
   const box = await tab.locator(".ncard").first().boundingBox();
@@ -81,7 +88,7 @@ const SCREENS = [
   ["AcquisitionLifecycle", `${P}/acquisition?view=lifecycle`],
   ["Person", `${P}/people/u2`],
   ["Retention", `${P}/retention`],
-  ["Churn", `${P}/churn`],
+  ["Churn", `${P}/churn`, churned],
   ["Acquisition", `${P}/acquisition`],
   ["Revenue", `${P}/revenue`],
   ["Features", `${P}/features`],

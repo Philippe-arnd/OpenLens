@@ -29,13 +29,10 @@
   /* A person's story (#1063): facts, latest session. */
   :is(.person-left, .person-meta) { margin: 0 0 18px; }
   .person-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 13px; }
-  .person-head, .person-when { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-  .person-session { display: flex; flex-direction: column; gap: 12px; } .person-when { font-weight: 500; }
-  .person-moments { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
-  .person-moments li { display: flex; gap: 10px; } .person-moments li > span:nth-child(2) { flex: 1; }
-  .person-moments .dot { flex: none; width: 8px; height: 8px; margin-top: 7px; border-radius: 50%; background: var(--muted); }
-  .person-moments .is-warn .dot { background: var(--warn); } .person-moments .is-bad .dot { background: var(--bad); }
-  .person-moments .is-bad > span:nth-child(2) { color: var(--bad); }
+  .person-session { display: flex; flex-direction: column; gap: 14px; margin-top: 12px; } .person-session .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .person-moments { margin: 0; padding: 0; list-style: none; }
+  .person-moments li { display: flex; gap: 12px; padding: 8px 0; } .person-moments li + li { border-top: 1px solid var(--line-2); } .person-moments li > :first-child { flex: 0 0 44px; } .person-moments li > :last-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .person-moments .is-bad > :last-child { color: var(--worse-text); }
   .person-session .btn { min-height: 44px; justify-content: center; }
 
   /* Where people struggle, on the Pages page (#1062). */

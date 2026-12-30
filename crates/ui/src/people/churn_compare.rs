@@ -7,9 +7,9 @@ use openlens_engine::ChurnReport;
 use openlens_engine::candidates::{Candidate, Group};
 
 use super::churn::{being_counted, counted_to, disclose};
-use crate::bars::{Pair, pairs};
+use super::titled;
+use crate::bars::{Pair, pairs, pairs_legend};
 use crate::draw::Tone;
-use crate::tables::{Col, TableCard};
 use crate::*;
 
 const TITLE: &str = "What differs from those who stayed";
@@ -58,34 +58,38 @@ fn name(c: &Candidate) -> String {
     }
 }
 
-/// The card: four pairs, the way to a session, then everything.
-pub(super) fn compare(pid: &str, f: &Filters, c: &ChurnReport) -> Markup {
+/// The card: four pairs, or why there is none.
+pub(super) fn compare(f: &Filters, c: &ChurnReport) -> Markup {
     if let Some(now) = c.counting {
-        return html! {
-            (being_counted("diff-h", TITLE, now, &f.tz))
-            (being_counted("lp-h", "The last thing they did", now, &f.tz))
-        };
+        return being_counted("diff-h", TITLE, now, &f.tz);
     }
+    let some = c.comparisons.iter().any(left_and_stayed);
     html! {
-        section.card aria-labelledby="diff-h" {
-            div.title-row {
-                h2 id="diff-h" { (TITLE) }
-                (crate::glossary::bubble("diff-about", "these comparisons", html! {
-                    "Differences, not causes: watch a session that ended there to check. In colour when the 95% range of the difference leaves out zero. "
-                    (c.compared) " were compared, and the more comparisons, the more of them look large by chance."
-                }))
-            }
+        section.card.pad.stack aria-labelledby="diff-h" {
+            (titled("diff-h", TITLE, html! {
+                "Differences, not causes: watch a session that ended there to check. In colour when the 95% range of the difference leaves out zero. "
+                (c.compared) " were compared, and the more comparisons, the more of them look large by chance. "
+                (counted_to(c))
+            }, html! { @if some { (pairs_legend("Left", "Stayed", Tone::Lost)) } }))
             @if c.comparisons.is_empty() {
                 p.muted { "Nothing to compare yet: it needs users who left and users who stayed." }
             } @else {
                 (drawn(c))
             }
-            (counted_to(c))
         }
+    }
+}
+
+/// Every comparison and the last places, folded.
+pub(super) fn folded(pid: &str, f: &Filters, c: &ChurnReport) -> Markup {
+    if let Some(now) = c.counting {
+        return being_counted("lp-h", "The last thing they did", now, &f.tz);
+    }
+    html! {
         @if !c.comparisons.is_empty() {
             (disclose("All comparisons", &format!("{} of {} compared", c.comparisons.len(), c.compared), every(c)))
         }
-        div #last-place { (last_place(pid, f, c)) }
+        (last_place(pid, f, c))
     }
 }
 
@@ -158,20 +162,27 @@ fn last_place(pid: &str, f: &Filters, c: &ChurnReport) -> Markup {
     if c.last_place.is_empty() {
         return html! {};
     }
-    TableCard {
-                    label: "The last thing they did",
-                    head: html! { h2 { "The last thing they did" } },
-                    cols: &[Col::Shown("Feature or page"), Col::Num("Churned users"), Col::Num("Share"), Col::Num("Users who stayed"), Col::Hidden("Replay")],
-                    body: html! { @for (place, n, share, base) in &c.last_place {
-                        tr {
-                            th scope="row" { span.mono { (place) } }
-                            td.num { (compact(*n)) }
-                            td.num { strong { (pct(*share)) } }
-                            td.num { (pct(*base)) }
-                            td { @if place != "(none)" && !shared() { a href=(crate::explore::filtered_href(pid, "/watch", f, &[("churned_at", place.as_str())])) { "Watch one" } } }
-                        }
-                    } },
-                    foot: html! { div.pad { p.muted.small { "Where churned users were last active, against where users who stayed were last seen. Watch one opens a session that churned there." } (counted_to(c)) } },
-                }
-    .render()
+    disclose(
+        "The last thing they did",
+        "where they were last active, with a session to watch",
+        html! {
+            div.scroll { table.plain {
+                thead { tr {
+                    th scope="col" { "Feature or page" }
+                    (th_num("Churned users")) (th_num("Share")) (th_num("Users who stayed"))
+                    th scope="col" { span.sr-only { "Replay" } }
+                } }
+                tbody { @for (place, n, share, base) in &c.last_place {
+                    tr {
+                        th scope="row" { span.mono { (place) } }
+                        td.num { (compact(*n)) }
+                        td.num { strong { (pct(*share)) } }
+                        td.num { (pct(*base)) }
+                        td { @if place != "(none)" && !shared() { a href=(crate::explore::filtered_href(pid, "/watch", f, &[("churned_at", place.as_str())])) { "Watch one" } } }
+                    }
+                } }
+            } }
+            p.muted.small { "Where churned users were last active, against where users who stayed were last seen. Watch one opens a session that churned there. " (counted_to(c)) }
+        },
+    )
 }

@@ -42,6 +42,7 @@ const FIXED_PERIODS: &[(&str, &str)] = &[
     ("/breakdown", "Last 30 days"),
     ("/churn", "Last 90 days"),
     ("/replays", "Last 28 days"),
+    ("/retention", "Last 90 days"),
     ("/routes", "Last 28 days"),
 ];
 
