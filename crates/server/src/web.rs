@@ -171,6 +171,11 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/p/{project}/tickets/target", post(crate::tickets::target))
         // Next actions (#715, D-114).
         .route("/p/{project}/actions", get(crate::next_actions::page))
+        // Before the pages by id: an id is a hash, never this word.
+        .route(
+            "/p/{project}/actions/history",
+            get(crate::next_history::page),
+        )
         .route(
             "/p/{project}/actions/{action}",
             get(crate::next_action_page::page),

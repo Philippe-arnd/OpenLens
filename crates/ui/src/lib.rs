@@ -192,7 +192,9 @@ pub use maintainers::{MemberStart, SharedProject, invite_maintainers_page, membe
 pub use maintenance::{MaintenanceRow, MaintenanceView, maintenance_card};
 pub use manage::*;
 pub use my_tokens::{MyTokensView, my_tokens};
-pub use next_actions::{ActionsAt, RecommendationAt, next_actions, recommendation};
+pub use next_actions::{
+    ActionsAt, PastView, RecommendationAt, next_actions, next_history, recommendation,
+};
 use openlens_engine::{Board, EventRow, Filters};
 pub use pages_page::*;
 pub use people::*;

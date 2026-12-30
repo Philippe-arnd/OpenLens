@@ -74,7 +74,7 @@ pub use removal::Removal;
 pub use route::from_drift;
 pub(crate) use settled::Settled;
 pub use terms::Expected;
-pub use undo::{Just, Last, Made, Undo, UndoInput, just_decided, just_undone};
+pub use undo::{Just, Last, Made, Undo, UndoInput, just_decided, just_undone, undoable};
 pub use waiting::waiting;
 
 /// Actions a list gives at most.

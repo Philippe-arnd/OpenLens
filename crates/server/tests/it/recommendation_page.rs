@@ -1,6 +1,6 @@
 //! The page of one recommendation (#1331), and the issue recorded by hand.
 
-use openlens_meta::findings::{FindingSubject, FindingVersion};
+use openlens_meta::findings::{FindingSubject, FindingVersion, Recorded};
 
 use super::*;
 
@@ -18,7 +18,10 @@ fn finding(h: &Harness, project: &str) -> String {
         author: "weekly review".into(),
         json: said.into(),
     };
-    let id = h.state.meta.record_finding(project, app, &version).unwrap();
+    let meta = &h.state.meta;
+    let Recorded::New(id) = meta.record_finding(project, app, &version).unwrap() else {
+        panic!("a new finding");
+    };
     openlens_engine::commands::actions::id_of(project, "finding", &id.to_string())
 }
 
@@ -55,6 +58,10 @@ async fn an_issue_opened_by_hand_is_recorded() {
     let good = "url=https://git.example/i/7&closed=";
     let (s, _) = post_form_body(&h, &record, &admin, good).await;
     assert_eq!(s, StatusCode::SEE_OTHER);
+    // History leads to this page.
+    let past = "/p/default/actions/history";
+    let past = body_text(get(&h, past, Some(&admin), false).await).await;
+    assert!(past.contains(&format!("href=\"{page}\"")), "{past}");
     let html = read().await;
     let link = "href=\"https://git.example/i/7\" rel=\"noopener noreferrer\"";
     assert!(
@@ -81,7 +88,10 @@ async fn an_address_of_nothing_here_is_not_found() {
         let page = format!("/p/default/actions/{id}");
         let r = get(&h, &page, Some(&admin), false).await;
         assert_eq!(r.status(), StatusCode::NOT_FOUND, "{id}");
-        assert!(body_text(r).await.contains("/p/default/actions\""), "{id}");
+        assert!(
+            body_text(r).await.contains("/p/default/actions/history\""),
+            "{id}"
+        );
         let (s, _) = post_form_body(&h, &format!("{page}/record"), &admin, "url=x").await;
         assert_eq!(s, StatusCode::NOT_FOUND, "{id}");
     }

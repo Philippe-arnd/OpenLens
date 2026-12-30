@@ -14,8 +14,10 @@ use openlens_engine::commands::learnings::Choice;
 use crate::page_head::{PageHead, page_head};
 
 mod card;
+mod history;
 mod page;
-use card::{label, question};
+use card::question;
+pub use history::{PastView, next_history};
 pub use page::{RecommendationAt, recommendation};
 
 /// How the page opens.
@@ -42,81 +44,9 @@ const REASONS: [&str; 4] = [
     "I do not believe it",
 ];
 
-/// The tag tone of a state.
-fn tone(s: State) -> &'static str {
-    match s {
-        State::New => "info",
-        State::Proposed | State::NeedsEvidence => "warn",
-        State::Approved | State::Shipped => "good",
-        State::Learned => "accent",
-        State::Dismissed => "muted",
-    }
-}
-
 /// What the person reads, sent back with their decision (D-325).
 fn seen(a: &Action) -> Markup {
     html! { input type="hidden" name="seen" value=(a.mark); }
-}
-
-fn row(a: &Action, pid: &str, admin: bool) -> Markup {
-    let base = format!("/p/{pid}/actions/{}", a.id);
-    html! {
-        tr {
-            th scope="row" {
-                a href=(base) { (a.finding.title) }
-                @for e in &a.finding.evidence { br; span.muted.small { (e) } }
-                @if !a.finding.app_outcomes.is_empty() {
-                    br; span.small { "Serves " @for (i, o) in a.finding.app_outcomes.iter().enumerate() { @if i > 0 { ", " } strong { (o.name) } } }
-                }
-                @if let Some((day, note)) = &a.proposed {
-                    br; span.small { "Proposed by an agent on " (day) @if !note.is_empty() { ": " (note) } }
-                }
-                @if let Some(q) = &a.asked {
-                    br; span.small { "You asked on " (q.day) ": " (q.note) ". It comes back above once your agent answers." }
-                }
-                @if let Some(md) = &a.draft {
-                    details { summary.small { "Drafted ticket" } pre.mono.small { (md) } }
-                }
-                br;
-                span.small {
-                    @for (i, l) in a.finding.links.iter().enumerate() {
-                        @if i > 0 { " · " }
-                        a href=(l) { (label(l)) }
-                    }
-                    @if let Some(u) = a.ticket.as_ref().and_then(|t| t.url.as_ref()) {
-                        " · " a href=(u) rel="noopener noreferrer" { "Issue" }
-                    }
-                }
-                @if a.state == State::Approved && a.ticket.is_none() {
-                    br; span.muted.small { "Ask your agent to file it; it will appear here." }
-                }
-            }
-            td { span.tag.tone-info { (a.finding.kind) } }
-            td {
-                span class={ "tag tone-" (tone(a.state)) } { (a.state.label()) }
-                @if let Some(rel) = a.ticket.as_ref().and_then(|t| t.shipped_in.as_ref()) { br; span.muted.small { "in " a href=(crate::releases::link(pid, rel)) { code { (rel) } } } }
-                @if let Some((w, _)) = a.ticket.as_ref().and_then(|t| t.outcome.as_ref()) { br; span.muted.small { (openlens_engine::findings::words(w)) } }
-            }
-            td { @match a.finding.priority { Some(p) => (p.word()), None => span.muted { "—" } } }
-            @if admin {
-                td.small {
-                    @if a.state == State::NeedsEvidence {
-                        form method="post" action={ (base) "/approve" } {
-                            (seen(a))
-                            (crate::product_memory::expect_fields())
-                            button.btn.primary type="submit" { "Approve" }
-                        }
-                    }
-                    form method="post" action={ (base) "/dismiss" } {
-                        (seen(a))
-                        label.sr-only for={ "why-" (a.id) } { "Why dismiss it" }
-                        input id={ "why-" (a.id) } type="text" name="reason" required maxlength="500" placeholder="Why (hidden 30 days)";
-                        button.btn type="submit" { "Dismiss" }
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// Where a card is among those shown.
@@ -317,8 +247,13 @@ fn nothing(p: &ProjectInfo<'_>, v: &Inbox, last: &str) -> Markup {
     }
 }
 
+/// What the page is for: the same words on both tabs.
+fn about() -> Markup {
+    html! { "OpenLens measures, your agent proposes, you decide. Nothing is filed until you approve: then your agent opens the ticket." }
+}
+
 /// The page (#1091, D-236): the decisions waiting, a few at a time, then
-/// what waits for the agent, what was already decided and the standing orders
+/// what waits for the agent and the standing orders
 /// ([`orders_section`]).
 pub fn next_actions(
     p: &ProjectInfo<'_>,
@@ -328,15 +263,6 @@ pub fn next_actions(
     admin: bool,
     orders: &Markup,
 ) -> Markup {
-    let cols: Vec<crate::tables::Col<'_>> = [
-        crate::tables::Col::Shown("Action"),
-        crate::tables::Col::Shown("From"),
-        crate::tables::Col::Signal("State"),
-        crate::tables::Col::Shown("Priority"),
-    ]
-    .into_iter()
-    .chain(admin.then_some(crate::tables::Col::Shown("Decide")))
-    .collect();
     let unread = v.unavailable.iter().any(|u| u.starts_with("findings:"));
     let last = crate::analysed::last(v.last_analysis.as_ref(), unread);
     let all: Vec<(String, String)> = v
@@ -348,13 +274,13 @@ pub fn next_actions(
         .refused
         .as_ref()
         .filter(|_| all.iter().all(|c| Some(&c.0) != at.card.as_ref()));
-    let about = html! { "OpenLens measures, your agent proposes, you decide. Nothing is filed until you approve: then your agent opens the ticket." };
     layout(
         "Next actions",
         Some(p),
         html! {
             div.actions-page {
-                (page_head(&PageHead { title: "Next actions", about: Some(about), line: html! { (last) }, actions: html! {} }))
+                (page_head(&PageHead { title: "Next actions", about: Some(about()), line: html! { (last) }, actions: html! {} }))
+                (history::sides(p.id, Some(v.waiting.len() + v.more), false))
                 @if let Some(j) = &at.just { (done(p.id, j, admin)) }
                 // About an action that is not on the list any more.
                 @if let Some(r) = lost { p.alert role="alert" { (r) } }
@@ -372,21 +298,6 @@ pub fn next_actions(
                     @if v.dismissed > 0 { p.muted.small.nc-after { (v.dismissed) " dismissed for now." } }
                 }
                 (asked(p.id, v.decided.iter()))
-                @if !v.decided.is_empty() {
-                    details {
-                        summary { "Already decided (" (v.decided.len() + v.decided_more) ")" }
-                        (crate::tables::TableCard {
-                            label: "Already decided",
-                            head: html! {},
-                            cols: &cols,
-                            body: html! { @for a in &v.decided { (row(a, p.id, admin)) } },
-                            foot: html! {
-                                @if v.decided_more > 0 { p.muted.small { (v.decided_more) " more after the first " (v.decided.len()) "." } }
-                            },
-                        }
-                        .render())
-                    }
-                }
                 (orders)
             }
         },

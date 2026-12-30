@@ -73,6 +73,7 @@ mod metrics;
 mod network;
 mod next_action_page;
 mod next_actions;
+mod next_history;
 mod oidc;
 mod openapi;
 mod orders;

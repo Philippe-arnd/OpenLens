@@ -123,7 +123,7 @@ async fn ask_for_more_reaches_the_agent_and_its_answer_comes_back() {
         StatusCode::SEE_OTHER
     );
     let page = body_text(get(&h, PAGE, Some(&admin), false).await).await;
-    assert!(page.contains("Already decided (1)"), "{page}");
+    assert!(page.contains("Nothing left to decide"), "{page}");
     let (_, v) = api_as(&h, "GET", "/api/projects/default/learnings", &token, "").await;
     assert_eq!(v["decided"][0]["decision"], "approved", "{v}");
     assert_eq!(v["decided"][1]["reason"], "Which browsers?", "{v}");

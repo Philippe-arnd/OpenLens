@@ -32,7 +32,7 @@ fn sentence(a: &Action) -> Option<&str> {
 }
 
 /// A link's label: the page it opens.
-pub(super) fn label(link: &str) -> &str {
+fn label(link: &str) -> &str {
     let path = link.split('?').next().unwrap_or(link);
     if path.contains("/features/") {
         return "Feature";

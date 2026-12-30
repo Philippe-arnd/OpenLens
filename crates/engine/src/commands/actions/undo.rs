@@ -2,6 +2,8 @@
 //! dismissal, and the action is as it was before. The journal keeps both
 //! lines (D-235): the decision, and that it was undone.
 
+use std::collections::BTreeMap;
+
 use super::*;
 
 /// The last approval or dismissal of an action, and what it replaced.
@@ -81,6 +83,21 @@ pub(super) fn made(t: &Tracked, ticket: Option<&Ticket>, today: NaiveDate) -> Op
         day: chrono::DateTime::from_timestamp(last.at, 0)
             .map_or_else(String::new, |d| ymd(d.date_naive())),
     })
+}
+
+/// The decisions of a project that can be undone now, by action.
+///
+/// # Errors
+/// As [`just_decided`].
+pub fn undoable(meta: &Meta, project: &str) -> Result<BTreeMap<String, Made>, Error> {
+    let tracked = read(meta, project)?;
+    let recorded = tickets::read(meta, project)?;
+    let (tickets, now) = (tickets_by_fp(&recorded), today());
+    let of = |t: &Tracked| {
+        let made = made(t, tickets.get(t.id.as_str()).copied(), now)?;
+        Some((t.id.clone(), made))
+    };
+    Ok(tracked.iter().filter_map(of).collect())
 }
 
 /// What a person just did, for the page that follows.

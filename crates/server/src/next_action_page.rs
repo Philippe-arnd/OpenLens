@@ -67,7 +67,7 @@ async fn show(
 fn unknown(project: &str) -> Response {
     let body = maud::html! {
         "No recommendation has this address in this project. "
-        a href={ "/p/" (project) "/actions" } { "Open Next actions" }
+        a href={ "/p/" (project) "/actions/history" } { "Open History" }
     };
     html_page(
         StatusCode::NOT_FOUND,
