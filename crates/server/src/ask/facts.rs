@@ -307,9 +307,14 @@ pub(super) fn errors(groups: &[ErrorGroup], a_day: bool, link: &str) -> Vec<AskF
         .collect()
 }
 
+/// The page that shows the Web Vitals.
+pub(super) fn vitals_page(base: &str) -> String {
+    format!("{base}/pages?env={PRODUCTION}")
+}
+
 /// The Web Vitals measured, for the tool `vitals`.
 pub(super) fn vitals(reports: &[VitalReport], base: &str) -> Vec<AskFact> {
-    let link = format!("{base}/pages?env={PRODUCTION}");
+    let link = vitals_page(base);
     reports
         .iter()
         .filter_map(|v| {

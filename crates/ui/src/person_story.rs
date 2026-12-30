@@ -113,7 +113,7 @@ fn friction_words(f: &Friction) -> (Markup, bool) {
         Kind::FailedRequest => (html! { "Request failed on " code { (page) } }, true),
         Kind::SearchNoResult => (html! { "Search with no result on " code { (page) } }, false),
         Kind::Help => (html! { "Asked for help on " code { (page) } }, false),
-        _ => (html! { "Struggle on " code { (page) } }, false),
+        _ => (html! { "Friction on " code { (page) } }, false),
     }
 }
 
@@ -157,7 +157,7 @@ fn latest_card(pid: &str, l: &LatestSession, tz: &str) -> Markup {
                             li { span.dot {} span.muted { (l.friction_count - SHOWN) " more in the replay" } }
                         }
                     },
-                    None => { li { span.dot {} span.muted { "Its recording could not be read: struggles unknown." } } }
+                    None => { li { span.dot {} span.muted { "Its recording could not be read: frictions unknown." } } }
                 }
                 li { span.dot {} span { "Left the site" } span.muted.num { (clock(&l.ended, tz)) } }
             }
@@ -213,12 +213,12 @@ pub(crate) fn story_parts(
         }
         section.person-section aria-labelledby="p-latest" {
             div.person-head {
-                h2 #p-latest { "Latest session" @if let Some(n) = frictions { " · " (n) @if n == 1 { " struggle" } @else { " struggles" } } }
+                h2 #p-latest { "Latest session" @if let Some(n) = frictions { " · " (n) @if n == 1 { " friction" } @else { " frictions" } } }
                 @if recordings > 0 { a href={ "/p/" (pid) "/replays?u=" (url_enc(who)) } aria-label={ "All " (recordings) (if recordings == 1 { " recording" } else { " recordings" }) } { "All " (recordings) } }
             }
             @match &s.latest {
                 Some(l) => (latest_card(pid, l, tz)),
-                None => p.empty-line { "No recorded session in the last 14 days. Struggles come from recordings, kept 30 days." },
+                None => p.empty-line { "No recorded session in the last 14 days. Frictions come from recordings, kept 30 days." },
             }
         }
         section.person-section aria-labelledby="p-features" {
@@ -329,7 +329,7 @@ mod tests {
             "Active on 2 of the last 14 days, 10 of the 14 before",
             "Account: Acme, 2 of 5 users active",
             "Errors seen",
-            "Latest session · 2 struggles",
+            "Latest session · 2 frictions",
             "Opened <code>/products</code>",
             "Error on <code>/checkout</code>",
             "Left the site",
@@ -369,14 +369,14 @@ mod tests {
         let html = render(Some(&s));
         assert!(!html.contains("person-risk"));
         assert!(html.contains("3 more in the replay"));
-        // A recording that could not be read: unknown, not "0 struggles".
+        // A recording that could not be read: unknown, not "0 frictions".
         s.latest = s.latest.map(|l| LatestSession {
             frictions: None,
             friction_count: 0,
             ..l
         });
         let html = render(Some(&s));
-        assert!(html.contains("struggles unknown") && !html.contains("0 struggles"));
+        assert!(html.contains("frictions unknown") && !html.contains("0 frictions"));
         s.latest = None;
         s.features.clear();
         s.first_touch = None;
