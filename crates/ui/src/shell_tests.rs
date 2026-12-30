@@ -531,11 +531,9 @@ fn pages_carry_no_inline_style_and_no_script() {
     for html in pages {
         assert!(!html.contains("style="), "inline style");
         // Only the first-party enhancements: the Ctrl K palette (#1028 B3),
-        // the filters and the toasts (B4), D-136.
-        let rest = crate::palette_script::without_palette(&html);
-        // And the copy button of the prompt that asks for a feature map
-        // (#1316), our own file too.
-        let rest = rest.replace(crate::copy_tag(), "");
+        // the filters and the toasts (B4), and the Copy button of Home
+        // without a feature map (#841), D-136.
+        let rest = crate::palette_script::without_palette(&html).replacen(crate::copy_tag(), "", 1);
         assert!(!rest.contains("<script"), "script");
     }
 }
