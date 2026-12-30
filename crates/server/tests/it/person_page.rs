@@ -104,6 +104,10 @@ async fn a_name_that_the_app_gives_is_on_the_pages_alone() {
     for uri in [PAGE, "/p/default/events", "/p/default/live"] {
         let html = body_text(get(&h, uri, Some(&owner), false).await).await;
         assert!(html.contains("Lena Fischer"), "{uri}: {html}");
+        assert!(
+            html.contains(">ana<"),
+            "{uri}: a name never hides the id: {html}"
+        );
     }
     let export = format!("{PAGE}/export.json");
     let text = body_text(get(&h, &export, Some(&owner), false).await).await;

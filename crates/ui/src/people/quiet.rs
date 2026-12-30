@@ -10,7 +10,7 @@ use super::{ChurnExtras, came_on};
 use crate::components::action_dialog;
 use crate::explore::{filtered_href, kept_pairs};
 use crate::page_parts::more_menu;
-use crate::rows::{line_title, link_line};
+use crate::rows::link_line;
 use crate::shapes::{DayMark, day_squares};
 use crate::*;
 
@@ -175,7 +175,7 @@ fn line(pid: &str, one: &QuietUser, x: &ChurnExtras) -> Markup {
     link_line(
         &format!("/p/{pid}/people/{}", url_enc(&one.distinct_id)),
         html! {
-            (line_title(crate::tables::name_or_id(&x.people, &one.distinct_id), &note))
+            (crate::tables::person_title(&x.people, &one.distinct_id, &note))
             @if let Some(b) = known { span.ppl-days { (squares(&b.days)) } }
             span.quiet-n { (one.recent_days) (if one.recent_days == 1 { " active day, " } else { " active days, " }) (one.before_days) " before" }
             span.quiet-idle { (silence(one.idle_days)) }

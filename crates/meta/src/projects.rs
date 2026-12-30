@@ -636,13 +636,14 @@ pub(crate) fn identify_in(c: &Connection, project: &str, s: &Seen<'_>) -> Result
     let role_changed = changed(stored.as_ref().map(|p| &p.0), s.role);
     let plan_changed = changed(stored.as_ref().map(|p| &p.1), s.plan);
     c.prepare_cached(
-        "INSERT INTO persons (project, distinct_id, role, account, plan, first_seen, last_seen, signed_up, display_name)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?9)
+        "INSERT INTO persons (project, distinct_id, role, account, plan, first_seen, last_seen, signed_up, display_name, named_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?9, ?10)
          ON CONFLICT (project, distinct_id) DO UPDATE SET
            role = CASE WHEN ?8 THEN COALESCE(excluded.role, role) ELSE COALESCE(role, excluded.role) END,
            account = CASE WHEN ?8 THEN COALESCE(excluded.account, account) ELSE COALESCE(account, excluded.account) END,
            plan = CASE WHEN ?8 THEN COALESCE(excluded.plan, plan) ELSE COALESCE(plan, excluded.plan) END,
            display_name = CASE WHEN ?8 THEN COALESCE(excluded.display_name, display_name) ELSE COALESCE(display_name, excluded.display_name) END,
+           named_at = CASE WHEN ?8 OR display_name IS NULL THEN COALESCE(excluded.named_at, named_at) ELSE named_at END,
            first_seen = min(first_seen, excluded.first_seen),
            last_seen = CASE WHEN ?8 THEN excluded.last_seen ELSE last_seen END,
            signed_up = CASE WHEN excluded.signed_up IS NULL THEN signed_up
@@ -658,7 +659,9 @@ pub(crate) fn identify_in(c: &Connection, project: &str, s: &Seen<'_>) -> Result
         at,
         signed_up,
         newer,
-        s.name
+        s.name,
+        // Received now, however old the identify is: an import has old ones.
+        s.name.map(|_| Utc::now().to_rfc3339())
     ])?;
     if let (true, Some(r)) = (role_changed, s.role) {
         c.prepare_cached(

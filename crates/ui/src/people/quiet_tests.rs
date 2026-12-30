@@ -177,7 +177,7 @@ fn a_refused_flag_opens_its_dialog_with_the_reason_and_what_was_typed() {
     );
 }
 
-/// A name that the app gave stands in place of the id; the link keeps it.
+/// A name that the app gave comes first, and the id stays beside it.
 #[test]
 fn a_person_with_a_name_is_called_by_it() {
     let x = ChurnExtras {
@@ -187,9 +187,11 @@ fn a_person_with_a_name_is_called_by_it() {
     let html = page(2, Quiet::default(), &x);
     let card = card(&html);
     assert!(
-        card.contains("<strong>Lena &lt;Fischer&gt;</strong>"),
+        card.contains("<strong><bdi>Lena &lt;Fischer&gt;</bdi></strong>"),
         "{card}"
     );
     assert!(card.contains("/p/d/people/user-0") && !card.contains("<strong>user-0"));
+    let id = r#"<bdi class="who-id muted small" title="user-0">user-0</bdi>"#;
+    assert!(card.contains(id), "a name never hides the id: {card}");
     assert!(card.contains("<strong>user-1</strong>"), "{card}");
 }
