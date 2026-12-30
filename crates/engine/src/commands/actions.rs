@@ -51,6 +51,7 @@ mod seen;
 mod settled;
 mod terms;
 mod undo;
+mod waiting;
 pub use ask_more::{AskInput, AskMore, Asked};
 pub use curve::{ActionCurve, Curve, CurveInput};
 use decide::unkept;
@@ -63,6 +64,7 @@ pub use route::from_drift;
 pub(crate) use settled::Settled;
 pub use terms::Expected;
 pub use undo::{Last, Made, Undo, UndoInput};
+pub use waiting::waiting;
 
 /// Actions a list gives at most.
 pub const MAX_LISTED: usize = 20;

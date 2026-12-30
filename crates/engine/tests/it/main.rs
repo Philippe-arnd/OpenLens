@@ -15,6 +15,7 @@ mod accounts;
 mod actions_numbers;
 mod actions_removal;
 mod actions_undo;
+mod actions_waiting;
 mod agent_visitors;
 mod alert_channels;
 mod alert_drafts;
