@@ -79,7 +79,7 @@ impl<'a> Measure<'a> {
     }
 
     /// The measure `kpi` that somebody picked, called `name`, when no measure
-    /// can be read: what they typed is not lost.
+    /// or no goal can be read: what they typed is not lost.
     fn typed(kpi: &'a str, (name, up, share): &'a (String, bool, bool)) -> Self {
         Self {
             kpi,
@@ -160,18 +160,33 @@ pub(super) fn dialog(pid: &str, ev: &Evaluated, deadline: &str, form: Option<&Go
         .find(|c| Some(c.kpi.as_str()) == asked)
         .or_else(|| ev.choices.iter().find(free))
         .or(ev.choices.first());
-    let picked = asked.filter(|kpi| !kpi.is_empty() && !f.errors.is_empty());
-    let info = openlens_engine::goals::kpi_info(picked.unwrap_or_default());
+    // The goal to change, when no goal can be read: only its form is known.
+    let lost = f
+        .change
+        .as_deref()
+        .filter(|_| ev.goals_unread.is_some() && !f.errors.is_empty());
+    let picked = asked
+        .or(lost.map(|_| ""))
+        .filter(|kpi| (!kpi.is_empty() || lost.is_some()) && !f.errors.is_empty());
+    let mut info = openlens_engine::goals::kpi_info(picked.unwrap_or_default());
+    if info.0.is_empty() {
+        "The measure of this goal".clone_into(&mut info.0);
+    }
     let measure = match (row, choice, picked) {
         (Some(r), ..) => Measure::of_goal(r, ev),
         (None, Some(c), _) => Measure::of(c),
         (None, None, Some(kpi)) => Measure::typed(kpi, &info),
         (None, None, None) => return html! {},
     };
-    let (label, action, submit) = match row {
-        Some(r) => (
-            format!("Change the goal on {}", r.name),
-            format!("/p/{pid}/goals/{}/change", crate::url_enc(&r.goal.id)),
+    let changed = row.map(|r| r.goal.id.as_str()).or(lost);
+    let (label, action, submit) = match changed {
+        Some(id) => (
+            if measure.kpi.is_empty() {
+                "Change the goal".to_owned()
+            } else {
+                format!("Change the goal on {}", measure.name)
+            },
+            format!("/p/{pid}/goals/{}/change", crate::url_enc(id)),
             "Save the goal",
         ),
         None => (
@@ -182,7 +197,7 @@ pub(super) fn dialog(pid: &str, ev: &Evaluated, deadline: &str, form: Option<&Go
     };
     let fields = html! {
         (f.errors.summary())
-        (fields(ev, &measure, row, deadline, &f.errors))
+        (fields(ev, &measure, (row, changed.is_some()), deadline, &f.errors))
     };
     dialog_box(
         &ActionDialog {
@@ -192,7 +207,7 @@ pub(super) fn dialog(pid: &str, ev: &Evaluated, deadline: &str, form: Option<&Go
             action: &action,
             submit,
             note: html! {},
-            open: form.is_some() && (row.is_some() || f.change.is_none()),
+            open: form.is_some() && (changed.is_some() || f.change.is_none()),
         },
         fields,
         html! {},
@@ -235,10 +250,12 @@ fn readings() -> Markup {
     }
 }
 
+/// The fields, for a new goal or for one that `changes`: `row`, or none when
+/// it could not be read.
 fn fields(
     ev: &Evaluated,
     m: &Measure<'_>,
-    row: Option<&GoalRow>,
+    (row, changes): (Option<&GoalRow>, bool),
     deadline: &str,
     e: &FormErrors,
 ) -> Markup {
@@ -247,8 +264,8 @@ fn fields(
     let target = e.value("goal-target", Some(&offered));
     html! {
         label.field { "Measure"
-            select #goal-kpi name="kpi" disabled[row.is_some()] aria-invalid=[e.invalid("goal-kpi")] aria-describedby=[e.described_by("goal-kpi")] {
-                @if row.is_some() || ev.choices.is_empty() { (option(m, true)) } @else {
+            select #goal-kpi name="kpi" disabled[changes] aria-invalid=[e.invalid("goal-kpi")] aria-describedby=[e.described_by("goal-kpi")] {
+                @if changes || ev.choices.is_empty() { (option(m, true)) } @else {
                     @for c in &ev.choices { (option(&Measure::of(c), c.kpi == m.kpi)) }
                 }
             }
@@ -256,11 +273,14 @@ fn fields(
         }
         // What the target was filled with: without a script, a target left
         // as it was after another measure is picked is that one's own.
-        @if row.is_none() { input type="hidden" name="offered" value={ (m.kpi) " " (offered) }; }
+        @if !changes { input type="hidden" name="offered" value={ (m.kpi) " " (offered) }; }
+        // A list that is disabled is not sent. The measure of a goal does not
+        // change: this one only names it if the goals cannot be read by then.
+        @if changes { input type="hidden" name="kpi" value=(m.kpi); }
         div.goal-two {
             div.field {
                 label for="goal-target" {
-                    span data-side { @if row.is_some() { (m.side()) } @else { "Target" } }
+                    span data-side { @if changes && !m.kpi.is_empty() { (m.side()) } @else { "Target" } }
                     span data-unit hidden[!m.share] { " (%)" }
                 }
                 span.goal-step {

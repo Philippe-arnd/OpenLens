@@ -190,48 +190,46 @@ pub(super) async fn login_email(
             "If this address was invited, a login link is on its way. It works once, within 15 minutes.",
         ),
     );
-    let Some((smtp, from, base)) = email_login() else {
+    let Some(by) = email_login() else {
         return done;
     };
     let email = f.email.trim().to_lowercase();
     if email.len() > 200 || !email.contains('@') {
         return done;
     }
-    tokio::spawn(async move {
-        let meta = state.meta.clone();
-        let e = email.clone();
-        let st = state.clone();
-        // Only a real, active account counts against the sending budget, so
-        // made-up addresses cannot use it up (review of v0.3.0).
-        let link = tokio::task::spawn_blocking(move || {
-            let u = meta.user_by_email(&e).ok()??;
-            if u.disabled || !email_allowed(&st, &e) {
-                return None;
-            }
-            meta.create_login_link_for(Some(&u.id), 15 * 60).ok()
-        })
-        .await
-        .ok()
-        .flatten();
-        if let Some(token) = link {
-            let body = format!(
-                "Here is your OpenLens login link. It works once, within 15 minutes:\n\n{base}/l/{token}\n\nIf you did not ask for it, ignore this email.\n"
-            );
-            if let Err(err) = crate::digest::send_mail(
-                &smtp,
-                &from,
-                &[email],
-                "Your OpenLens login link",
-                &body,
-                None,
-            )
-            .await
-            {
-                tracing::warn!(%err, "login email failed");
-            }
-        }
-    });
+    tokio::spawn(async move { send_login_link(&state, by, email).await });
     done
+}
+
+/// Email a login link to the account with the address `email`, if there is
+/// one, `by` what [`email_login`] gives. Plain text alone: the link is written
+/// out whole, so the reader sees where it goes.
+pub(crate) async fn send_login_link(
+    state: &AppState,
+    (smtp, from, base): (String, String, String),
+    email: String,
+) {
+    let (st, e) = (state.clone(), email.clone());
+    // Only a real, active account counts against the sending budget, so
+    // made-up addresses cannot use it up (review of v0.3.0).
+    let link = tokio::task::spawn_blocking(move || {
+        let u = st.meta.user_by_email(&e).ok()??;
+        if u.disabled || !email_allowed(&st, &e) {
+            return None;
+        }
+        st.meta.create_login_link_for(Some(&u.id), 15 * 60).ok()
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(token) = link else { return };
+    let body = format!(
+        "Here is your OpenLens login link. It works once, within 15 minutes:\n\n{base}/l/{token}\n\nIf you did not ask for it, ignore this email.\n"
+    );
+    let subject = "Your OpenLens login link";
+    if let Err(err) = crate::digest::send_mail(&smtp, &from, &[email], subject, &body, None).await {
+        tracing::warn!(%err, "login email failed");
+    }
 }
 
 /// `POST /logout`: ends every session of the signed-in person on the
