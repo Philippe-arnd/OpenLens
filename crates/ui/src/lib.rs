@@ -48,6 +48,7 @@ mod feature_health;
 mod feature_page;
 mod features;
 mod form_errors;
+mod person_page;
 mod person_story;
 mod struggle;
 pub use form_errors::FormErrors;
@@ -69,13 +70,15 @@ mod get_started;
 mod glossary;
 mod goals;
 mod goto;
-pub use feedback_page::feedback_page;
+pub use feedback_page::{FeedbackView, feedback_page};
 mod handbook;
 pub use handbook::handbook_page;
 mod heatmap;
 mod icons;
 mod info_script;
 pub use info_script::{INFO_JS, info_file, info_src, info_tag};
+mod list_cells;
+pub use list_cells::Days;
 mod live;
 mod live_screens;
 mod maintainers;
@@ -176,7 +179,7 @@ pub use digest_page::*;
 pub use entry::{
     WelcomeAccount, login, login_continue, message, message_html, welcome, welcome_account,
 };
-pub use events::events;
+pub use events::{Curve, EventCount, EventsView, events};
 pub use explore::*;
 pub use feature_page::*;
 pub use features::*;
@@ -198,12 +201,13 @@ pub use next_actions::next_actions;
 use openlens_engine::{Board, EventRow, Filters};
 pub use pages_page::*;
 pub use people::*;
+pub use person_page::{PersonPage, person};
 pub use portfolio::portfolio;
 pub use profile::*;
 pub use project_settings::*;
 pub use releases::*;
 pub use replays_page::*;
-pub use routes_page::routes_page;
+pub use routes_page::{RoutesAsk, routes_page};
 pub use rule_dialog::{DaysAndHours, RuleForm, Watch};
 pub use rules_page::{AlwaysOn, RulesPage, rules_page};
 pub use s3_holdings::S3Holdings;
@@ -544,6 +548,9 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod pages_page_tests;
 
 #[cfg(test)]
 mod behaviour_tests;

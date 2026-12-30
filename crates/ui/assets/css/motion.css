@@ -62,7 +62,7 @@
     .spark .bar:nth-child(n+14) { animation-delay: 260ms; }
     @keyframes grow-y { from { scale: 1 0; } }
 
-    .barcell .fg, .fill rect, svg.progress .bar, svg.budget-meter .fill {
+    .barcell .fg, svg.progress .bar, svg.budget-meter .fill {
       transform-box: fill-box; transform-origin: left; animation: grow-x 700ms 200ms var(--ease-out) both;
     }
     @keyframes grow-x { from { scale: 0 1; } }

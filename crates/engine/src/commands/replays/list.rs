@@ -45,6 +45,18 @@ pub struct ListInput {
     /// saw a page whose address holds this text.
     #[serde(default)]
     pub search: Option<String>,
+    /// Only the sessions of this person, by their exact id; those of their
+    /// visits before they signed in included.
+    #[serde(default)]
+    pub person: Option<String>,
+    /// Only the sessions with more than this many minutes of activity, among
+    /// the 200 latest: the time without anything done is not in them.
+    #[serde(default)]
+    pub active: Option<u64>,
+    /// `recent` (when absent), or `active`: the most active first, among the
+    /// 200 latest and without a `next`.
+    #[serde(default)]
+    pub sort: Option<String>,
     /// Only the sessions with an event in this environment; every
     /// environment when absent.
     #[serde(default)]
@@ -279,6 +291,40 @@ fn marks(d: &Derived) -> Vec<Mark> {
     all
 }
 
+/// Which recordings are looked at, before their moments.
+#[derive(Debug, Clone, Default)]
+struct Among {
+    /// The ids of one person; everyone when absent.
+    who: Option<Vec<String>>,
+    /// The order and the least activity, `replays.list`'s own.
+    view: openlens_replay::View,
+}
+
+/// Those of `among` started in the last `days`, in the order of the list.
+/// How long each was active is only kept of the latest: asked for it, the
+/// list is made of those. Blocking file work.
+fn chosen(
+    root: &std::path::Path,
+    project: &str,
+    days: i64,
+    now: DateTime<Utc>,
+    among: &Among,
+) -> openlens_replay::Result<Vec<Summary>> {
+    if among.view == openlens_replay::View::default() {
+        let mut list = recorded(root, project, days, now)?;
+        if let Some(ids) = &among.who {
+            list.retain(|s| ids.contains(&s.distinct_id));
+        }
+        return Ok(list);
+    }
+    let mut list = openlens_replay::list_view(root, project, among.who.as_deref(), among.view)?;
+    list.retain(|s| s.started >= now - Duration::days(days));
+    if !among.view.by_active {
+        list.sort_by_key(|s| std::cmp::Reverse(cursor_of(s)));
+    }
+    Ok(list)
+}
+
 /// The recordings started in the last `days`, newest first. Blocking file
 /// work.
 fn recorded(
@@ -301,9 +347,10 @@ async fn recordings<H: Host>(
     project: &str,
     days: i64,
     now: DateTime<Utc>,
+    among: Among,
 ) -> Result<Vec<Summary>, Error> {
     let (root, pid) = (host.data_dir().to_path_buf(), project.to_owned());
-    tokio::task::spawn_blocking(move || recorded(&root, &pid, days, now))
+    tokio::task::spawn_blocking(move || chosen(&root, &pid, days, now, &among))
         .await
         .map_err(unavailable)?
         .map_err(unavailable)
@@ -344,10 +391,26 @@ impl Command for List {
             })?),
         };
         let search = text(input.search.as_deref(), "search")?;
+        let person = text(input.person.as_deref(), "person")?;
+        let by_active = match text(input.sort.as_deref(), "sort")?.as_deref() {
+            None | Some("recent") => false,
+            Some("active") => true,
+            Some(_) => return Err(Error::Invalid("sort must be recent or active".to_owned())),
+        };
+        // A cursor is a place in time.
+        let after = after.filter(|_| !by_active);
         let environment = text(input.environment.as_deref(), "environment")?;
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         let now = Utc::now();
-        let mut list = recordings(host, &p.id, days, now).await?;
+        let ids = |who: &str| crate::commands::explore::ids_of(host.meta(), &p.id, who);
+        let among = Among {
+            who: person.as_deref().map(ids),
+            view: openlens_replay::View {
+                by_active,
+                min_active_secs: input.active.unwrap_or(0).saturating_mul(60),
+            },
+        };
+        let mut list = recordings(host, &p.id, days, now, among).await?;
         if let Some(env) = &environment {
             // Another environment's sessions never show instead.
             let kept: BTreeSet<String> =
@@ -361,7 +424,7 @@ impl Command for List {
         }
         let search = search.map(|s| Search {
             text: s.to_lowercase(),
-            ids: crate::commands::explore::ids_of(host.meta(), &p.id, &s),
+            ids: ids(&s),
         });
         let (root, pid): (PathBuf, _) = (host.data_dir().to_path_buf(), p.id.clone());
         let found = tokio::task::spawn_blocking(move || {
@@ -379,7 +442,7 @@ impl Command for List {
         let next = found
             .page
             .last()
-            .filter(|_| found.more)
+            .filter(|_| found.more && !by_active)
             .map(|(s, _)| cursor_of(s))
             .map(|(at, session)| format!("{at}-{session}"));
 
@@ -455,7 +518,7 @@ pub async fn waiting<H: Host>(host: &H, project: &str) -> Result<Vec<Summary>, E
     let now = Utc::now();
     // A recording is kept for days after its last chunk, not its first.
     let days = openlens_replay::RETENTION_DAYS + 1;
-    let list = recordings(host, project, days, now).await?;
+    let list = recordings(host, project, days, now, Among::default()).await?;
     let settled = now - Duration::minutes(derive::SETTLE_MINUTES);
     let (root, pid) = (host.data_dir().to_path_buf(), project.to_owned());
     tokio::task::spawn_blocking(move || {
@@ -567,6 +630,36 @@ mod tests {
         // By person, with the visits before they signed in.
         let person = of(Show::All, Some(&search("dora", &["cat", "dora"])));
         assert_eq!(ids(&person), ["new"]);
+    }
+
+    #[test]
+    fn a_person_and_an_order_choose_among_the_recordings() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        record(root, "one", "ann", 50, None);
+        record(root, "two", "bob", 40, None);
+        let of = |among: Among| -> Vec<String> {
+            let list = chosen(root, "p", 28, Utc::now(), &among).unwrap();
+            list.into_iter().map(|s| s.session_id).collect()
+        };
+        let who = Some(vec!["ann".to_owned()]);
+        let ann = Among {
+            who: who.clone(),
+            ..Among::default()
+        };
+        assert_eq!(of(ann), ["one"]);
+        let view = |by_active, min_active_secs| openlens_replay::View {
+            by_active,
+            min_active_secs,
+        };
+        let active = |view| Among { who: None, view };
+        assert_eq!(of(active(view(true, 0))).len(), 2);
+        assert!(of(active(view(false, 60))).is_empty(), "none that long");
+        let both = Among {
+            who,
+            view: view(true, 0),
+        };
+        assert_eq!(of(both), ["one"]);
     }
 
     #[test]

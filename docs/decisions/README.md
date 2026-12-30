@@ -354,6 +354,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-412](D-412.md) | 2026-12-30 | A flag remembers when it was first on, when it was last switched and since when everyone gets it; no date is made up for older flags (to confirm by the owner) | accepted |
 | [D-413](D-413.md) | 2026-12-30 | The surveys have their command (`surveys.list`), and their answers in words are read with the feedback, under its access rule (to confirm by the owner) | accepted |
 | [D-415](D-415.md) | 2026-12-30 | One person over the days asked: each feature's uses now and before, as two numbers, and the first release after their last use (to confirm by the owner) | accepted |
+| [D-416](D-416.md) | 2026-12-30 | The Events page and the page of a person read today too, where the other pages end yesterday (to confirm by the owner) | accepted |
 | [D-420](D-420.md) | 2026-12-30 | `churn_after_days` can change without pushing the feature map: one line of the stored map changes and the comments stay (to confirm by the owner) | accepted |
 | [D-421](D-421.md) | 2026-12-30 | How long before the disk is full comes from the median of the daily changes over 28 measured days; no colour and no alert (to confirm by the owner) | accepted |
 | [D-422](D-422.md) | 2026-12-30 | A share link can have a note of 80 characters, and its address is shown once (to confirm by the owner) | accepted |

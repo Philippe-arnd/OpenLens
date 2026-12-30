@@ -1,6 +1,17 @@
 //! The Surveys page and the form of one survey.
 
+use std::collections::BTreeMap;
+
+use openlens_engine::cohorts::Size;
+use openlens_engine::commands::surveys::Listed;
+use openlens_engine::surveys::SurveyResults;
+use openlens_featuremap::FeatureMap;
+use openlens_flags::survey::Survey;
+
 use super::*;
+use crate::draw::Tone;
+use crate::list_cells::{Column, cell, count_of, names, on_off, switch_button, switched};
+use crate::rows::{ListLine, line_title, list_line};
 
 /// The answer types of a survey: (form value, label).
 pub(crate) const SURVEY_KINDS: [(&str, &str); 4] = [
@@ -66,7 +77,7 @@ pub fn survey_edit(
         Some(p),
         html! {
             div.heading { div {
-                h1 { @if new { "New survey" } @else { "Survey " code { (s.key) } } }
+                h1 { @if new { "New question" } @else { "Survey " code { (s.key) } } }
                 p.muted { a href={ "/p/" (p.id) "/surveys" } { "← Surveys" } " · one question, right after a moment of value, once per user" }
             } }
             @if let Some(e) = error { p.alert role="alert" { (e) } }
@@ -107,7 +118,7 @@ pub fn survey_edit(
                 }
                 label.switch {
                     input type="checkbox" role="switch" name="enabled" checked[s.enabled];
-                    span { b { "On" } small { "Off: nobody is asked. A follow-up question is saved off: an admin switches it on from the Surveys page." } }
+                    span { b { "On" } small { "Off: nobody is asked. A follow-up question is saved off: an admin switches it on in the list of surveys." } }
                 }
                 (crate::project_settings::form_foot(if new { "Create" } else { "Save" }, html! {
                     "Answers are " code { "$survey" } " events: " a href={ "/p/" (p.id) "/events?event=%24survey" } { "see them in Events" } ", export them from Settings."
@@ -157,33 +168,279 @@ pub(crate) fn kept_back(r: &openlens_engine::surveys::SurveyResults) -> Option<S
     })
 }
 
-/// Micro-surveys and their answers. A follow-up question (#1131, D-186)
-/// says who it asks and how many people that is now (`sizes`); only an
-/// admin switches one on. `may_change`: an admin or an App maintainer;
-/// anyone else reads the page without its forms. `results`: the answers, or
-/// why they could not be read.
-pub fn surveys(
-    p: &ProjectInfo<'_>,
-    list: &[openlens_flags::survey::Survey],
-    results: Result<&[openlens_engine::surveys::SurveyResults], &str>,
-    sizes: &std::collections::BTreeMap<String, openlens_engine::cohorts::Size>,
-    admin: bool,
-    may_change: bool,
-) -> Markup {
+/// What the Surveys page shows.
+#[derive(Debug, Clone, Copy)]
+pub struct SurveysView<'a> {
+    /// The surveys, by key.
+    pub surveys: &'a [Listed],
+    /// Their answers, or why they could not be read.
+    pub results: Result<&'a [SurveyResults], &'a str>,
+    /// The days of the answers.
+    pub days: &'a crate::list_cells::Days,
+    /// Whether the reader is given the free answers.
+    pub texts: bool,
+    /// The names of the features.
+    pub map: Option<&'a FeatureMap>,
+    /// How many people a follow-up question asks now, by survey.
+    pub sizes: &'a BTreeMap<String, Size>,
+    /// Only an admin switches a follow-up question on (#1131, D-186).
+    pub admin: bool,
+    /// An admin or an App maintainer; anyone else reads the page without its
+    /// forms.
+    pub may_change: bool,
+}
+
+impl SurveysView<'_> {
+    fn results(&self, key: &str) -> Option<&SurveyResults> {
+        self.results.ok()?.iter().find(|r| r.key == key)
+    }
+
+    /// Whether the reader may turn `s` on or off.
+    fn may_switch(&self, s: &Survey) -> bool {
+        self.may_change && (self.admin || s.enabled || s.target.is_none())
+    }
+}
+
+/// "1 person in 10", as the sample says it.
+fn asked(sample: u8) -> String {
+    match sample {
+        0 => "nobody".into(),
+        100.. => "everyone".into(),
+        n if 100 % n == 0 => format!("1 person in {}", 100 / n),
+        n => format!("{n}% of people"),
+    }
+}
+
+/// When and whom a survey asks: "After Checkout, 1 person in 10".
+fn when(x: &Listed, map: Option<&FeatureMap>) -> String {
+    let s = &x.survey;
+    let feature = x.feature.as_deref().map(|key| {
+        let known = map.and_then(|m| m.features.iter().find(|f| f.key == key));
+        known.map_or(key, |f| f.name.as_str())
+    });
+    let after = match (feature, s.trigger.as_str()) {
+        (Some(name), _) => name,
+        (None, "$pageview") => "a page view",
+        (None, event) => event,
+    };
+    let only = if s.roles.is_empty() {
+        String::new()
+    } else {
+        format!(", only {}", s.roles.join(", "))
+    };
+    let follow_up = if s.target.is_some() {
+        ", a follow-up question"
+    } else {
+        ""
+    };
+    format!("After {after}, {}{only}{follow_up}", asked(s.sample))
+}
+
+/// A mark as people read it.
+fn mark_word(mark: &str) -> &str {
+    match mark {
+        "yes" => "Yes",
+        "no" => "No",
+        m => m,
+    }
+}
+
+/// How many gave a mark or a choice, not a text.
+fn marked(r: &SurveyResults) -> i64 {
+    r.answered - r.texts
+}
+
+/// What came out of a survey, in one cell.
+fn outcome(s: &Survey, r: Option<&SurveyResults>) -> Markup {
+    let none = html! { span.muted { "No answer yet" } };
+    let Some(r) = r.filter(|r| r.answered > 0) else {
+        return none;
+    };
+    if s.kind == "text" || marked(r) == 0 {
+        return html! { (kept_back(r).unwrap_or_else(|| count_of(r.texts, "text", "texts"))) };
+    }
+    if let Some(mean) = r.mean {
+        let bars: Vec<Option<f64>> = r.marks.iter().map(|m| Some(m.1 as f64)).collect();
+        let each: Vec<String> = r
+            .marks
+            .iter()
+            .map(|(m, n)| format!("{m}: {}", count_of(*n, "answer", "answers")))
+            .collect();
+        return html! {
+            span.ll-bar {
+                strong.num { (format!("{mean:.1}")) }
+                (crate::shapes::day_bars(&each.join(", "), &bars, Tone::Use))
+            }
+        };
+    }
+    // The first of those that were given the most.
+    let most = r.marks.iter().map(|m| m.1).max().unwrap_or(0);
+    match r.marks.iter().find(|m| m.1 == most && most > 0) {
+        Some((name, n)) => {
+            html! { strong { (mark_word(name)) } " " (pct(*n as f64 / marked(r) as f64)) }
+        }
+        None => none,
+    }
+}
+
+/// What the line of a survey opens on.
+fn facts(x: &Listed, v: &SurveysView<'_>) -> Vec<(&'static str, Markup)> {
+    let s = &x.survey;
+    let mut out = vec![(
+        "Asked",
+        html! { "Right after " code { (s.trigger) } ", once per person" },
+    )];
+    if let Some(t) = &s.target {
+        let size = v.sizes.get(&s.key);
+        out.push((
+            "Only",
+            html! {
+                (asks(t))
+                @if let Some(z) = size {
+                    ": " strong { (compact(z.people as i64)) } " people now"
+                    @if z.capped { " (the first " (compact(openlens_engine::cohorts::MAX_MEMBERS as i64)) ")" }
+                }
+                @if let Some(note) = size.and_then(|z| z.note.as_deref()) { br; span.small.muted { (note) } }
+                @if !v.admin && !s.enabled { br; span.small.muted { "Only an admin switches a follow-up question on." } }
+            },
+        ));
+    }
+    let Some(r) = v.results(&s.key) else {
+        return out;
+    };
+    if marked(r) > 0 {
+        out.push((
+            "Answers",
+            html! { ul.plain-list {
+                @for (m, n) in &r.marks { li { (mark_word(m)) ": " strong.num { (compact(*n)) } } }
+            } },
+        ));
+    }
+    if !r.by_role.is_empty() {
+        out.push((
+            "By role",
+            html! { ul.plain-list {
+                @for (role, mean, n) in &r.by_role {
+                    li { (role) ": " strong.num { (format!("{mean:.1}")) } " " span.muted { "from " (count_of(*n, "answer", "answers")) } }
+                }
+            } },
+        ));
+    }
+    if r.dismissed > 0 {
+        out.push((
+            "Closed",
+            html! { (count_of(r.dismissed, "person", "people")) " closed it without an answer" },
+        ));
+    }
+    if let Some(n) = kept_back(r) {
+        out.push(("Texts", html! { (n) }));
+    } else if !r.latest_text.is_empty() {
+        out.push((
+            "Latest texts",
+            html! { ul.plain-list { @for t in &r.latest_text { li { q { (t) } } } } },
+        ));
+    }
+    out
+}
+
+/// A survey: its line, and its switch beside it for who may use it.
+fn survey_line(pid: &str, x: &Listed, v: &SurveysView<'_>) -> Markup {
+    let s = &x.survey;
+    let r = v.results(&s.key);
+    let base = format!("/p/{pid}/surveys/{}", url_enc(&s.key));
+    let unread = v.results.is_err();
+    let texts = v.texts && r.is_some_and(|r| r.texts > 0);
+    let line = list_line(&ListLine {
+        id: None,
+        cells: html! {
+            (line_title(&s.question, &when(x, v.map)))
+            @if unread {
+                (cell(RESULT, html! { span.muted { "Not read" } }))
+                (cell(ANSWERS, html! { span.muted { "Not read" } }))
+            } @else {
+                (cell(RESULT, outcome(s, r)))
+                (cell(ANSWERS, html! { (count_of(r.map_or(0, |r| r.answered), "answer", "answers")) }))
+            }
+        },
+        facts: facts(x, v),
+        actions: html! {
+            @if texts { a.btn.sm href={ "/p/" (pid) "/feedback" } { "Read them in Feedback" } }
+            @if v.may_change {
+                a.btn.sm href={ "/p/" (pid) "/surveys-edit?key=" (url_enc(&s.key)) } { "Edit" }
+                form.inline method="post" action=(base) {
+                    @if s.enabled { input type="hidden" name="enabled" value="on"; }
+                    label { "Ask " input type="number" name="sample" min="0" max="100" value=(s.sample); " % of people" }
+                    button.btn.sm type="submit" { "Save" }
+                }
+            }
+        },
+        open: false,
+    });
+    let switch = if v.may_switch(s) {
+        switch_button(
+            &base,
+            "enabled",
+            s.enabled,
+            &format!("Ask “{}”", s.question),
+            html! {},
+        )
+    } else {
+        on_off(s.enabled)
+    };
+    switched(line, switch)
+}
+
+const RESULT: Column<'static> = ("Result", true);
+const ANSWERS: Column<'static> = ("Answers", false);
+
+/// The survey whose ratings have the lowest mean, when at least two have one
+/// and they are not the same as shown.
+fn lowest(v: &SurveysView<'_>) -> Markup {
+    let shown = |mean: f64| (mean * 10.0).round() as i64;
+    let rated: Vec<(&Survey, &SurveyResults, f64)> = v
+        .surveys
+        .iter()
+        .filter_map(|x| {
+            let r = v.results(&x.survey.key)?;
+            Some((&x.survey, r, r.mean?))
+        })
+        .collect();
+    let Some(low) = rated.iter().map(|x| shown(x.2)).min() else {
+        return html! {};
+    };
+    let mut at = rated.iter().filter(|x| shown(x.2) == low);
+    match (at.next(), at.next()) {
+        (Some((s, r, mean)), None) if rated.len() > 1 => list_sentence(html! {
+            strong { "“" (s.question) "”" } " has the lowest mark: " (format!("{mean:.1}")) " of 5, from "
+            (count_of(marked(r), "answer", "answers")) "."
+        }),
+        _ => html! {},
+    }
+}
+
+/// The surveys of a project, one line each.
+pub fn surveys(p: &ProjectInfo<'_>, v: &SurveysView<'_>) -> Markup {
+    let list = v.surveys;
+    let on = list.iter().filter(|x| x.survey.enabled).count();
+    let new = html! {
+        @if v.may_change { a.btn.primary href={ "/p/" (p.id) "/surveys-edit" } { (icon("plus")) "New question" } }
+    };
+    let days = crate::days_read(&v.days.from, &v.days.to);
     layout(
         "Surveys",
         Some(p),
         html! {
-            div.heading {
-                div {
-                    h1 { "Micro-surveys" }
-                    p.muted { "One question, right after a moment of value, to a sample of users, once each. Create them here or let agents do it (" code { "set_survey" } "); answers are " code { "$survey" } " events." }
-                }
-                @if may_change { a.btn href={ "/p/" (p.id) "/surveys-edit" } { (icon("plus")) "New survey" } }
-            }
-            @if let (Err(e), false) = (results, list.is_empty()) {
-                p.alert role="alert" { "The answers could not be read now: " (e) }
-            }
+            (page_head(&PageHead {
+                title: "Surveys",
+                about: Some(html! {
+                    "One question, right after a moment in your app, once per person. You write it here, or an agent does with "
+                    code { "set_survey" } ". Each answer is also a " code { "$survey" } " event."
+                }),
+                line: html! {
+                    @if !list.is_empty() { (on) " on, " (list.len() - on) " off. Answers from " (days) "." }
+                },
+                actions: if list.is_empty() { html! {} } else { new.clone() },
+            }))
             @if list.is_empty() {
                 section.card.empty aria-labelledby="no-surveys" {
                     (crate::tables::empty_art())
@@ -191,65 +448,30 @@ pub fn surveys(
                         h2 #no-surveys { "No survey yet" }
                         p { "Ask your agent, in plain words, for example:" }
                         pre.snippet { code { "After entry_saved, ask 10% of users how useful writing felt, 1 to 5." } }
-                        p { "It sets the survey up with " code { "set_survey" } ". Answers then arrive here, and in Events as " code { "$survey" } "." }
-                        @if may_change { div.actions { a.btn.primary href={ "/p/" (p.id) "/surveys-edit" } { (icon("plus")) "New survey" } } }
+                        p { "It sets the survey up with " code { "set_survey" } ". The answers then arrive here." }
+                        div.actions { (new) }
                     }
                 }
-            }
-            @for s in list {
-                @let r = results.ok().and_then(|all| all.iter().find(|r| r.key == s.key));
-                @let answered = r.map_or(0, |r| r.answered);
-                @let max = r.map_or(1, |r| r.answers.iter().map(|a| a.1).max().unwrap_or(1)).max(1) as f64;
-                section.card.wide.survey {
-                    div.section-head {
-                        h2 { (icon("idea")) (s.question) }
-                        @if may_change { a href={ "/p/" (p.id) "/surveys-edit?key=" (url_enc(&s.key)) } { "Edit" } }
+            } @else {
+                @if let Err(why) = v.results {
+                    p.alert role="alert" { "The answers could not be read now: " (why) }
+                }
+                section.card {
+                    div.title-row {
+                        h2 { "All questions" }
+                        (crate::glossary::bubble("surveys-list", "this list", html! {
+                            "The mark is the average, from 1 to 5. The bars count the answers for each mark, from 1 on the left. For a choice, the answer given most often and its share."
+                        }))
                     }
-                    p.meta {
-                        @if s.enabled { span.tag.tone-good { (icon("task")) "on" } } @else { span.tag { (icon("ban")) "off" } }
-                        span.tag.tone-info { (s.kind) }
-                        span { "after " code { (s.trigger) } " · " (s.sample) "% of "
-                            @if s.roles.is_empty() { "everyone" } @else { (s.roles.join(", ")) }
-                            @if results.is_ok() { " · " (compact(answered)) " answers" }
-                            @if let Some(r) = r { " · " (compact(r.dismissed)) " dismissed" } }
-                    }
-                    @if let Some(t) = &s.target {
-                        @let size = sizes.get(&s.key);
-                        p.small {
-                            span.tag.tone-info { "follow-up" } " Asks only " (asks(t))
-                            @if let Some(z) = size {
-                                " · " strong { (compact(z.people as i64)) } " people now"
-                                @if z.capped { " (the first " (compact(openlens_engine::cohorts::MAX_MEMBERS as i64)) ")" }
-                            }
-                            "."
-                        }
-                        @if let Some(note) = size.and_then(|z| z.note.as_deref()) { p.small.muted { (note) } }
-                        @if !admin && !s.enabled { p.small.muted { "Only an admin switches a follow-up question on." } }
-                    }
-                    @let locked = s.target.is_some() && !s.enabled && !admin;
-                    @if may_change { form.inline method="post" action={ "/p/" (p.id) "/surveys/" (url_enc(&s.key)) } {
-                        label { input type="checkbox" role="switch" name="enabled" checked[s.enabled] disabled[locked]; " on" }
-                        label { "sample " input type="number" name="sample" min="0" max="100" value=(s.sample); "%" }
-                        button.soft type="submit" { "Save" }
-                    } }
-                    @if let Some(r) = r {
-                        @if let Some(m) = r.mean { p { "Mean " strong { (format!("{m:.1}")) } " / 5" } }
-                        @if s.kind != "text" && !r.answers.is_empty() {
-                            table.bars { tbody { @for (a, n) in &r.answers {
-                                tr { th scope="row" { (a) } td.meter { (meter(*n as f64 / max)) } td.num { (compact(*n)) } }
-                            } } }
-                        }
-                        @if !r.by_role.is_empty() {
-                            p.small { "By role: " @for (i, (role, m, n)) in r.by_role.iter().enumerate() { @if i > 0 { " · " } strong { (role) } " " (format!("{m:.1}")) span.muted { " (" (n) ")" } } }
-                        }
-                        @if !r.latest_text.is_empty() {
-                            h3.small { "Latest answers" }
-                            ul { @for t in &r.latest_text { li { q { (t) } } } }
-                        }
-                        @if let Some(n) = kept_back(r) { p.small.muted { (n) } }
-                    }
+                    (lowest(v))
+                    (switched(names("Question", &[RESULT, ANSWERS]), html! { span.muted.small aria-hidden="true" { "State" } }))
+                    @for x in list { (survey_line(p.id, x, v)) }
                 }
             }
         },
     )
 }
+
+#[cfg(test)]
+#[path = "surveys_page_tests.rs"]
+mod tests;

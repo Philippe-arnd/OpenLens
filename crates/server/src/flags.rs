@@ -30,6 +30,7 @@ use axum::{Json, Router};
 use openlens_engine::commands::flags::{self as cmd, Saved, UpdateInput};
 use openlens_engine::commands::{Caller, Command, Error};
 use openlens_flags::{Flag, Subject};
+use openlens_ui::FlagEffects;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -416,20 +417,51 @@ async fn page(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let flags = match read(&state, &p.id).await {
-        Ok(f) => f,
-        Err(e) => return unread(&e),
+    let input = cmd::ListInput {
+        project: p.id.clone(),
     };
-    let info = openlens_ui::ProjectInfo {
-        id: &p.id,
-        name: &p.name,
-        key: &p.api_key,
+    let flags = match cmd::List::run(&state, &Caller::default(), input).await {
+        Ok(f) => f,
+        Err(e) => return unread(&e.to_string()),
     };
     let may_change = auth::viewer(&state, &headers).is_some_and(|v| v.can_wire());
-    crate::web::html_page(
-        StatusCode::OK,
-        openlens_ui::flags(&info, &flags, may_change),
-    )
+    let tz = auth::tz_for(&state, &headers);
+    let shown = move |p: &openlens_meta::Project, effects: FlagEffects<'_>| {
+        let info = openlens_ui::ProjectInfo {
+            id: &p.id,
+            name: &p.name,
+            key: &p.api_key,
+        };
+        let view = openlens_ui::FlagsView {
+            flags: &flags,
+            effects,
+            may_change,
+            tz: &tz,
+        };
+        (openlens_ui::flags(&info, &view), flags.is_empty())
+    };
+    let (list, none) = shown(&p, FlagEffects::Comparing);
+    if none {
+        let page = shown(&p, FlagEffects::Unread).0;
+        return crate::web::html_page(StatusCode::OK, page);
+    }
+    // The list and its switches do not wait for the effects.
+    crate::streamed::page(list, async move {
+        let input = cmd::EffectsInput {
+            project: p.id.clone(),
+            ..cmd::EffectsInput::default()
+        };
+        let read = cmd::GetEffects::run(&state, &Caller::default(), input).await;
+        let effects = match &read {
+            Ok(e) => FlagEffects::Read(e),
+            Err(err) => {
+                tracing::warn!(project = %p.id, %err, "the effects of the flags could not be read");
+                FlagEffects::Unread
+            }
+        };
+        crate::web::html_page(StatusCode::OK, shown(&p, effects).0)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -441,7 +473,7 @@ struct FlagForm {
     seen: String,
 }
 
-/// `POST /p/{id}/flags/{key}`: `flags.update`, from the list's two forms.
+/// `POST /p/{id}/flags/{key}`: `flags.update`, from the switch of its line.
 async fn page_update(
     _: crate::access::Session,
     _: crate::access::ProjectWire,

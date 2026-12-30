@@ -208,16 +208,12 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "The KPI's current value, over the window the goal is measured on.",
     ),
     (
-        "Last before leaving",
-        "Times the form was left unsent with this field as the last one touched: where people gave up.",
+        "Gave up here",
+        "Times the form was left unsent with this field as the last one touched: where the fill stopped.",
     ),
     (
         "Came back to it",
         "Times the form was filled by someone who returned to this field after another one: a sign of hesitation. One fill counts once.",
-    ),
-    (
-        "Time spent",
-        "Median time spent in this field, from focus to blur.",
     ),
     ("Features", "Features declared in this area of the map."),
     (

@@ -41,8 +41,8 @@ const FIXED_PERIODS: &[(&str, &str)] = &[
     ("/audience/visitors", "Last 30 days"),
     ("/breakdown", "Last 30 days"),
     ("/churn", "Last 90 days"),
-    ("/forms", "Last 30 days"),
-    ("/pages", "Last 30 days"),
+    ("/replays", "Last 28 days"),
+    ("/routes", "Last 28 days"),
 ];
 
 /// What a page does with the period.

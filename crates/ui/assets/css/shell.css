@@ -91,8 +91,8 @@
     .stacked tr.group td { padding: 0; }
     .stacked [data-label]:not(:first-child)::before { content: attr(data-label) " "; color: var(--muted); font-size: 12.5px; }
     /* Filters: one line that scrolls. */
-    :is(.filters, .refine, .active-filters) { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
-    :is(.filters, .refine) label { flex: none; }
+    .filters { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
+    .filters label { flex: none; }
   }
 }
 

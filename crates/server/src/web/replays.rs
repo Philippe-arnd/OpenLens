@@ -58,24 +58,43 @@ pub(super) async fn player_hashed(Path(file): Path<String>) -> Response {
         .into_response()
 }
 
+/// What the player's address asks.
 #[derive(Deserialize)]
 pub(super) struct ReplayQuery {
-    u: Option<String>,
     at: Option<String>,
     /// Playback position to open at, milliseconds (comment links).
     t: Option<u64>,
+}
+
+/// What the address of the list asks.
+#[derive(Deserialize)]
+pub(super) struct ListQuery {
+    #[serde(flatten)]
+    f: FilterQuery,
+    /// Only this person's.
+    u: Option<String>,
+    search: Option<String>,
+    /// `troubled`, `errors` or `all`.
+    show: Option<String>,
     /// List order: `active` for most active first (#404).
     sort: Option<String>,
     /// List filter: more than this many minutes of active time (#404).
     active: Option<String>,
+    cursor: Option<String>,
 }
 
+/// Recordings of the page before *Show more*.
+const LINES: usize = 25;
+
+/// `GET /p/{id}/replays` (#1390): `replays.list`. It opens on the sessions
+/// where something went wrong; on all of them when there is none, or when the
+/// address chooses in another way.
 pub(super) async fn replays_page(
     _: crate::access::Session,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Query(q): Query<ReplayQuery>,
+    Query(q): Query<ListQuery>,
 ) -> Response {
     let Some(p) = project(&state, id).await else {
         return html(
@@ -83,46 +102,104 @@ pub(super) async fn replays_page(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let root = state.data_dir.clone();
-    let (meta, pid) = (state.meta.clone(), p.id.clone());
-    let who = q.u.clone();
+    let f = q.f.filters(&auth::tz_for(&state, &headers));
+    let shell = openlens_ui::waiting_shell(
+        "Replays",
+        &openlens_ui::ProjectInfo {
+            id: &p.id,
+            name: &p.name,
+            key: &p.api_key,
+        },
+        "Listing the recordings…",
+        None,
+        &openlens_ui::ShellFilters {
+            filters: &f,
+            path: "/replays",
+            page: &[],
+            with_period: false,
+        },
+    );
+    crate::streamed::page(shell, replays_content(state, p, f, q)).await
+}
+
+async fn replays_content(
+    state: AppState,
+    p: openlens_meta::Project,
+    f: openlens_engine::Filters,
+    q: ListQuery,
+) -> Response {
+    use openlens_engine::commands::replays::{List, ListInput};
+    let given = |v: Option<String>| v.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    let who = given(q.u);
+    let search = given(q.search);
+    let show = given(q.show);
+    let cursor = given(q.cursor);
     let view = openlens_replay::View::from_query(q.sort.as_deref(), q.active.as_deref());
-    let (list, rate) = tokio::join!(
-        tokio::task::spawn_blocking(move || {
-            let ids = who.map(|w| openlens_engine::commands::explore::ids_of(&meta, &pid, &w));
-            openlens_replay::list_view(&root, &pid, ids.as_deref(), view)
-        }),
+    let map = crate::load_map(&state, &p.id).await;
+    let (b, rate) = tokio::join!(
+        openlens_engine::filter_options(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m)),
         crate::replay::rate(&state, &p.id, "UTC")
     );
-    // Each row's frictions, from the cache next to its recording only
-    // (#1061): a row not derived yet shows none.
-    let tallies = match &list {
-        Ok(Ok(l)) => openlens_engine::commands::replays::tallies(&state, &p.id, l).await,
-        _ => Default::default(),
+    let mut b = match b {
+        Ok(b) => b,
+        Err(e) => return refused(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
+    crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
+    // With one environment, every recording is its own: nothing to look up.
+    let several = b.environments.iter().any(|e| *e != f.environment);
+    let chosen = show.is_some() || who.is_some() || view != openlens_replay::View::default();
+    let first = if chosen { None } else { Some("troubled") };
+    let input = ListInput {
+        project: p.id.clone(),
+        show: show.clone().or(first.map(str::to_owned)),
+        search: search.clone(),
+        person: who.clone(),
+        active: Some(view.min_active_secs / 60),
+        sort: view.by_active.then(|| "active".to_owned()),
+        environment: several.then(|| f.environment.clone()),
+        limit: Some(LINES),
+        cursor: cursor.clone(),
+        ..ListInput::default()
+    };
+    let caller = openlens_engine::commands::Caller::default();
+    let mut read = List::run(&state, &caller, input.clone()).await;
+    // Nothing went wrong anywhere: the list is that of all of them.
+    if first.is_some() && matches!(&read, Ok(r) if r.counts.troubled == 0 && r.counts.all > 0) {
+        let all = ListInput {
+            show: None,
+            ..input
+        };
+        read = List::run(&state, &caller, all).await;
+    }
+    let read = match read {
+        Ok(r) => r,
+        Err(openlens_engine::commands::Error::Invalid(e)) => {
+            return refused(StatusCode::BAD_REQUEST, &e);
+        }
+        Err(err) => {
+            tracing::warn!(project = %p.id, %err, "recordings not listed");
+            return cannot_read();
+        }
     };
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
         key: &p.api_key,
     };
-    match list {
-        Ok(Ok(l)) => html(
-            StatusCode::OK,
-            openlens_ui::replays(
-                &info,
-                &l,
-                q.u.as_deref(),
-                view,
-                &auth::tz_for(&state, &headers),
-                openlens_ui::ReplayRows {
-                    comments: &state.meta.replay_comment_counts(&p.id).unwrap_or_default(),
-                    tallies: &tallies,
-                },
-                &rate,
-            ),
-        ),
-        _ => cannot_read(),
-    }
+    let view = openlens_ui::ReplaysView {
+        read: &read,
+        show: show.as_deref(),
+        who: who.as_deref(),
+        search: search.as_deref().unwrap_or_default(),
+        view,
+        older: cursor.is_some(),
+        rate: &rate,
+    };
+    html(StatusCode::OK, openlens_ui::replays(&info, &b, &f, &view))
+}
+
+fn refused(status: StatusCode, why: &str) -> Response {
+    html(status, openlens_ui::message("Can't show that", why))
 }
 
 /// A failed read is not "no recording".
