@@ -6,6 +6,8 @@
   :is(.ll-names > span, .ll-cell).wide { flex-basis: 176px; }
   .ll-cell { overflow-wrap: anywhere; }
   .ll-bar { display: flex; align-items: center; gap: 10px; } .ll-bar strong { flex: 0 0 48px; }
+  /* A list sent before its slow column: the whole page takes its place. */
+  .list-waiting:not(:last-child) { display: none; }
   /* A line and its switch, a button that posts. */
   .ll-switched { display: grid; grid-template-columns: minmax(0, 1fr) 78px; gap: 0 14px; border-top: 1px solid var(--line-2); }
   .ll-switched:has(> .ll-names) { border-top: 0; } .ll-switched > .lline { border-top: 0; }

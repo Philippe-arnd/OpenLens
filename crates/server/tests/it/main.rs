@@ -50,6 +50,7 @@ mod feature_tabs;
 mod features;
 mod findings;
 mod flag_marks;
+mod flags_list;
 mod followup;
 mod forms_page;
 mod frictions;

@@ -1,91 +1,238 @@
 //! The Flags page and the form of one flag.
 
-use super::*;
-use crate::tables::Col;
+use openlens_engine::commands::flags::{Difference, Effect, Effects, Listed, NoEffect};
 
-/// A flag's rollout as a bar and its share (#551): the bar's width is an
-/// SVG attribute (the CSP forbids `style`), 100 % fills the track.
-fn rollout_bar(rollout: u8) -> Markup {
-    let w = f64::from(rollout.min(100)).max(1.5);
+use super::*;
+use crate::draw::Tone;
+use crate::list_cells::{Column, bar_cell, cell, count_of, names, on_off, switch_button, switched};
+use crate::rows::{SettingRow, line_title, link_line, setting_rows, state};
+
+/// What is known of what the flags change.
+#[derive(Debug, Clone, Copy)]
+pub enum FlagEffects<'a> {
+    /// Being read: the list goes out before it.
+    Comparing,
+    /// Read.
+    Read(&'a Effects),
+    /// It could not be read.
+    Unread,
+}
+
+/// What the Flags page shows.
+#[derive(Debug, Clone, Copy)]
+pub struct FlagsView<'a> {
+    /// The flags, by key.
+    pub flags: &'a [Listed],
+    /// What each changes.
+    pub effects: FlagEffects<'a>,
+    /// An admin or an App maintainer; anyone else reads the list without its
+    /// switches.
+    pub may_change: bool,
+    /// The reader's time zone.
+    pub tz: &'a str,
+}
+
+const PEOPLE: Column<'static> = ("People who get it", true);
+const EFFECT: Column<'static> = ("Effect", true);
+
+/// "+8 points": a difference of two shares, with a decimal under one point.
+fn points(by: f64) -> String {
+    let p = by * 100.0;
+    let sign = if p < 0.0 { "\u{2212}" } else { "+" };
+    let p = p.abs();
+    if p < 1.0 {
+        format!("{sign}{p:.1} points")
+    } else {
+        format!("{sign}{p:.0} points")
+    }
+}
+
+/// A difference in words. It has a direction only when its 95% range leaves
+/// out zero.
+fn difference(d: &Difference) -> Markup {
+    let tone = if d.low > 0.0 {
+        Tone::Better
+    } else if d.high < 0.0 {
+        Tone::Worse
+    } else {
+        return state("Too close to call", Tone::Close);
+    };
+    state(&format!("{} finished", points(d.by)), tone)
+}
+
+/// Why a flag has no difference, in words.
+fn no_effect(x: &Listed, e: &Effect) -> String {
+    match e.why_none {
+        Some(NoEffect::Variants) => {
+            format!(
+                "{}, on its page",
+                count_of(e.variants as i64, "variant", "variants")
+            )
+        }
+        Some(NoEffect::NobodyWith) if x.dates.never_on => "Never on".into(),
+        Some(NoEffect::NobodyWith) => "Nobody with it".into(),
+        Some(NoEffect::NobodyWithout) => "Nobody without it yet".into(),
+        Some(NoEffect::NothingToCompare) => "Nothing to compare yet".into(),
+        Some(NoEffect::Unread) | None => "Not read".into(),
+    }
+}
+
+/// What a flag changes, in one cell.
+fn effect(x: &Listed, effects: FlagEffects<'_>) -> Markup {
+    let read = match effects {
+        FlagEffects::Comparing => return html! { span.muted { "Being compared" } },
+        FlagEffects::Unread => None,
+        FlagEffects::Read(all) => all.flags.iter().find(|e| e.flag == x.flag.key),
+    };
+    let Some(e) = read else {
+        return html! { span.muted { "Not read" } };
+    };
     html! {
-        div.barcell {
-            svg viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" focusable="false" {
-                rect.bg width="100" height="6" rx="3" {}
-                rect.fg width=(format!("{w:.1}")) height="6" rx="3" {}
+        @match &e.finished {
+            Some(d) => {
+                (difference(d))
+                @if !e.random_split { " " span.muted.small { "Not a random split" } }
             }
-            span.num { (rollout) " %" }
+            None => span.muted { (no_effect(x, e)) },
         }
     }
 }
 
-/// Feature flags (#551): a table with an on/off tag and the rollout as a
-/// bar, each row keeping its two forms (the rollout, the switch).
-/// Creating flags is done by agents (API/CLI/MCP) with the code that uses
-/// them, or from the editor. `may_change`: an admin or an App maintainer;
-/// anyone else reads the table without its forms.
-pub fn flags(p: &ProjectInfo<'_>, flags: &[openlens_flags::Flag], may_change: bool) -> Markup {
+fn flag_line(pid: &str, x: &Listed, v: &FlagsView<'_>) -> Markup {
+    let f = &x.flag;
+    let share = f64::from(f.rollout.min(100)) / 100.0;
+    let line = link_line(
+        &format!("/p/{pid}/flags-edit?key={}", url_enc(&f.key)),
+        html! {
+            (line_title(&f.key, &f.description))
+            (bar_cell(PEOPLE.0, &format!("{}%", f.rollout), share, Tone::Use))
+            (cell(EFFECT, effect(x, v.effects)))
+        },
+    );
+    let switch = if v.may_change {
+        // What it changes: refused if it is another flag by then (D-351).
+        switch_button(
+            &format!("/p/{pid}/flags/{}", url_enc(&f.key)),
+            "enabled",
+            f.enabled,
+            &format!("Flag {}", f.key),
+            html! { input type="hidden" name="seen" value=(x.mark); },
+        )
+    } else {
+        on_off(f.enabled)
+    };
+    switched(line, switch)
+}
+
+/// The flag that everyone has had for the longest time.
+fn everyone_has_it(v: &FlagsView<'_>) -> Markup {
+    let first = v
+        .flags
+        .iter()
+        .filter_map(|x| Some((x.dates.everyone_since.as_deref()?, &x.flag.key)))
+        .min();
+    let Some((since, key)) = first else {
+        return html! {};
+    };
+    let at = local_time(since, v.tz, false);
+    let day = at.get(..10).unwrap_or(&at);
+    list_sentence(html! {
+        strong { code { (key) } } " has reached everyone since " (crate::days_read(day, day))
+        ". Its old version may still be in the code."
+    })
+}
+
+/// The flags of a project, one line each (#551, #1397). Agents create most of
+/// them with the code that checks them. While the effects are read, the list
+/// is in the panel that the whole page takes the place of (D-073).
+pub fn flags(p: &ProjectInfo<'_>, v: &FlagsView<'_>) -> Markup {
+    let comparing = matches!(v.effects, FlagEffects::Comparing);
+    let content = flags_content(p, v, comparing);
     layout(
         "Flags",
         Some(p),
-        html! {
-            div.heading {
+        html! { @if comparing { div.list-waiting { (content) } } @else { (content) } },
+    )
+}
+
+/// `comparing`: without the ⓘ, whose ids the whole page holds too.
+fn flags_content(p: &ProjectInfo<'_>, v: &FlagsView<'_>, comparing: bool) -> Markup {
+    let on = v.flags.iter().filter(|x| x.flag.enabled).count();
+    let new = html! {
+        @if v.may_change { a.btn.primary href={ "/p/" (p.id) "/flags-edit" } { (icon("plus")) "New flag" } }
+    };
+    html! {
+        (page_head(&PageHead {
+            title: "Flags",
+            about: (!comparing).then(|| html! {
+                "Show a change to some people first, compare, then decide. An agent creates a flag with the code that checks it."
+            }),
+            line: html! { @if !v.flags.is_empty() { (on) " on, " (v.flags.len() - on) " off." } },
+            actions: if v.flags.is_empty() { html! {} } else { new.clone() },
+        }))
+        @if v.flags.is_empty() {
+            section.card.empty aria-labelledby="no-flags" {
+                (crate::tables::empty_art())
                 div {
-                    h1 { "Flags" }
-                    p.muted { "Ship a change to some users first, then compare. Each flag's users show up as their own cohort." }
+                    h2 #no-flags { "No flags yet" }
+                    p { "Your agent creates them together with the code that checks them, for example:" }
+                    pre.snippet { code { "openlens-cli flags set new-editor --rollout 10" } }
+                    div.actions { (new) }
                 }
-                @if may_change { a.btn href={ "/p/" (p.id) "/flags-edit" } { (icon("plus")) "New flag" } }
             }
-            @if flags.is_empty() {
-                section.card.empty aria-labelledby="no-flags" {
-                    (crate::tables::empty_art())
-                    div {
-                        h2 #no-flags { "No flags yet" }
-                        p { "Your agent creates them together with the code that checks them, for example:" }
-                        pre.snippet { code { "openlens-cli flags set new-editor --rollout 10" } }
-                        @if may_change { div.actions { a.btn.primary href={ "/p/" (p.id) "/flags-edit" } { (icon("plus")) "New flag" } } }
+        } @else {
+            section.card {
+                div.title-row {
+                    h2 { "All flags" }
+                    @if !comparing {
+                        (crate::glossary::bubble("flags-list", "this list", html! {
+                            "The bar is the share of people who get it. The effect is the share of tasks finished in the sessions with the flag, less the share in the others, over the last 30 days in production. "
+                            "It is too close to call when its 95% range holds zero. When a flag names roles, accounts or rules, chance does not choose who gets it: another difference between these people may explain the effect."
+                        }))
                     }
                 }
-            } @else {
-                (crate::tables::TableCard {
-                    label: "Flags",
-                    head: html! {},
-                    cols: &[
-                        Col::Shown("Flag"), Col::Shown("Who"), Col::Shown("Rollout"),
-                        Col::Shown("State"), Col::Hidden("Actions"),
-                    ],
-                    body: html! { @for f in flags {
-                        // What the forms change: refused if it is another
-                        // flag by then (D-351).
-                        @let seen = openlens_engine::commands::flags::mark(f);
-                        tr {
-                            th scope="row" { a href={ "/p/" (p.id) "/flags-edit?key=" (url_enc(&f.key)) } title=(if may_change { "Edit" } else { "Open" }) { code { (f.key) } } @if !f.description.is_empty() { br; span.muted.small { (f.description) } } }
-                            td.small { @if f.roles.is_empty() { "every role" } @else { (f.roles.join(", ")) }
-                                @if !f.accounts.is_empty() { br; span.muted { "+ " (f.accounts.len()) (if f.accounts.len() == 1 { " account" } else { " accounts" }) } }
-                                @for r in &f.rules { br; code { (r) } } }
-                            td.rollout {
-                                (rollout_bar(f.rollout))
-                                @if may_change { form.inline method="post" action={ "/p/" (p.id) "/flags/" (url_enc(&f.key)) } {
-                                    input type="hidden" name="seen" value=(seen);
-                                    @if f.enabled { input type="hidden" name="enabled" value="on"; }
-                                    input type="number" name="rollout" min="0" max="100" value=(f.rollout) aria-label={ "Rollout percentage of " (f.key) };
-                                    " % " button.ghost type="submit" { "Save" }
-                                } }
-                            }
-                            td { @if f.enabled { span.tag.tone-good { (icon("task")) "on" } } @else { span.tag { (icon("ban")) "off" } } }
-                            td { @if may_change { form.inline method="post" action={ "/p/" (p.id) "/flags/" (url_enc(&f.key)) } {
-                                input type="hidden" name="seen" value=(seen);
-                                @if !f.enabled { input type="hidden" name="enabled" value="on"; }
-                                input type="hidden" name="rollout" value=(f.rollout);
-                                button type="submit" { (if f.enabled { "Switch off" } else { "Switch on" }) }
-                            } } }
-                        }
-                    } },
-                    foot: html! { div.pager { span { (flags.len()) " flags · the rollout is the share of eligible users who get the flag" } } },
+                @if matches!(v.effects, FlagEffects::Unread) {
+                    p.muted { "The effects could not be read now. The flags are as they are." }
                 }
-                .render())
+                (everyone_has_it(v))
+                (switched(names("Flag", &[PEOPLE, EFFECT]), html! { span.muted.small aria-hidden="true" { "State" } }))
+                @for x in v.flags { (flag_line(p.id, x, v)) }
             }
-        },
-    )
+        }
+    }
+}
+
+/// Who gets a flag, for a reader who may not change it.
+fn who_gets(f: &openlens_flags::Flag) -> Markup {
+    let row = |label: &'static str, value: Markup| SettingRow {
+        label,
+        value,
+        note: "",
+        action: html! {},
+    };
+    let mut rows = vec![
+        row("State", on_off(f.enabled)),
+        row("People who get it", html! { (f.rollout) "%" }),
+        row(
+            "Roles",
+            html! {
+                @if f.roles.is_empty() { "Every role" } @else { (f.roles.join(", ")) }
+            },
+        ),
+    ];
+    if !f.accounts.is_empty() {
+        let n = count_of(f.accounts.len() as i64, "account", "accounts");
+        rows.push(row("Always on for", html! { (n) }));
+    }
+    if !f.rules.is_empty() {
+        rows.push(row(
+            "Rules",
+            html! {
+                ul.plain-list { @for r in &f.rules { li { code { (r) } } } }
+            },
+        ));
+    }
+    setting_rows(&rows)
 }
 
 /// A flag form that was not saved, to show it again.
@@ -147,7 +294,10 @@ pub fn flag_edit(
             } }
             @if let Some(r) = refused { p.alert role="alert" { (r.why) } }
             @if !may_change {
-                section.card { p.muted { "Admins and App maintainers create and change flags." } }
+                section.card {
+                    @if let Some(f) = flag { (who_gets(f)) }
+                    p.muted { "Admins and App maintainers create and change flags." }
+                }
             } @else { section.card.wide {
                 form.settings method="post" action=(action) {
                     input type="hidden" name="original" value=(original);
@@ -200,3 +350,7 @@ pub fn flag_edit(
         },
     )
 }
+
+#[cfg(test)]
+#[path = "flags_page_tests.rs"]
+mod tests;

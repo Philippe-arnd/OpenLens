@@ -10,8 +10,6 @@
   .findings details.fix pre.diff { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
   /* Table cards: a search form or a status in the head. */
-  .table-card td.rollout { min-width: 180px; }
-  .table-card td.rollout form.inline { margin: 6px 0 0; }
   .table-card td.path { font-size: 12.5px; }
 
   /* Weekly digest: the board's parts, without links. */
