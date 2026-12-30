@@ -15,7 +15,7 @@ use axum::{Json, Router};
 use openlens_engine::commands::views::FilteredInput;
 use openlens_engine::commands::{
     Caller, Command, Error, agent_visitors, alerts, explore, features, frictions, goals, journeys,
-    mood, pages, replays, tickets, usage,
+    pages, replays, tickets, usage,
 };
 use openlens_meta::Project;
 use serde::Deserialize;
@@ -69,14 +69,14 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/projects/{project}/rhythm", get(rhythm))
         .route("/api/projects/{project}/use-shape", get(use_shape))
         .route("/api/projects/{project}/journeys", get(journeys_export))
-        .route(
-            "/api/projects/{project}/mood",
-            get(mood_state).put(mood_set),
-        )
 }
 
 /// The bearer check, then the project.
-async fn open(state: &AppState, headers: &HeaderMap, id: &str) -> Result<Project, Box<Response>> {
+pub(super) async fn open(
+    state: &AppState,
+    headers: &HeaderMap,
+    id: &str,
+) -> Result<Project, Box<Response>> {
     if let Some(r) = guard(state, headers) {
         return Err(Box::new(r));
     }
@@ -85,7 +85,7 @@ async fn open(state: &AppState, headers: &HeaderMap, id: &str) -> Result<Project
 
 /// A command's error as an API answer, as `POST /api/projects/{id}/goals`
 /// answers them.
-fn failed(e: Error) -> Response {
+pub(super) fn failed(e: Error) -> Response {
     match e {
         Error::NotFound => err(StatusCode::NOT_FOUND, "unknown project"),
         Error::Invalid(m) => err(StatusCode::UNPROCESSABLE_ENTITY, &m),
@@ -94,7 +94,7 @@ fn failed(e: Error) -> Response {
     }
 }
 
-fn answer<T: serde::Serialize>(r: Result<T, Error>) -> Response {
+pub(super) fn answer<T: serde::Serialize>(r: Result<T, Error>) -> Response {
     match r {
         Ok(v) => Json(v).into_response(),
         Err(e) => failed(e),
@@ -925,54 +925,6 @@ async fn journeys_export(
         environment: q.env,
     };
     answer(journeys::Export::run(&state, &Caller::default(), input).await)
-}
-
-/// `GET /api/projects/{id}/mood`: `mood.get` (#1083, D-177), whether
-/// the mood check is on and how it asks.
-async fn mood_state(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Response {
-    let p = match open(&state, &headers, &id).await {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    let input = mood::GetInput { project: p.id };
-    answer(mood::Get::run(&state, &Caller::default(), input).await)
-}
-
-/// The body of `PUT /api/projects/{id}/mood`.
-#[derive(Deserialize)]
-struct MoodBody {
-    on: bool,
-}
-
-/// `PUT /api/projects/{id}/mood` (admin scope): `mood.set` (#1083,
-/// D-177). It changes what the app's users see: an agent files it with
-/// `request_approval` instead, and a person approves it.
-async fn mood_set(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Json(b): Json<MoodBody>,
-) -> Response {
-    let p = match open(&state, &headers, &id).await {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    let input = mood::SetInput {
-        project: p.id.clone(),
-        on: b.on,
-    };
-    match mood::Set::run(&state, &Caller::default(), input).await {
-        Ok(on) => {
-            let d = if on { "on" } else { "off" };
-            crate::privacy::audit(&state, &headers, Some(&p.id), "mood.set", d);
-            Json(json!({ "on": on })).into_response()
-        }
-        Err(e) => failed(e),
-    }
 }
 
 #[cfg(test)]
