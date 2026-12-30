@@ -39,7 +39,24 @@ pub(crate) async fn latest_release(
     days: i64,
     now: DateTime<Utc>,
 ) -> Result<Option<LatestRelease>> {
-    let since = (now - Duration::days(days + BEFORE)).date_naive();
+    let from = now - Duration::days(days);
+    latest_release_in(q, project, environment, (from, None), now).await
+}
+
+/// [`latest_release`] of the period that starts at `from` and ends before
+/// `until` (none: now).
+///
+/// # Errors
+/// A bad environment or a failed query.
+pub(crate) async fn latest_release_in(
+    q: &QueryEngine,
+    project: &str,
+    environment: &str,
+    (from, until): (DateTime<Utc>, Option<DateTime<Utc>>),
+    now: DateTime<Utc>,
+) -> Result<Option<LatestRelease>> {
+    let start = from;
+    let since = (start - Duration::days(BEFORE)).date_naive();
     let last = openlens_query::last_closed(now);
     let mut params = openlens_sqlgen::Params::new();
     let env = params
@@ -74,9 +91,13 @@ pub(crate) async fn latest_release(
              WHERE {w} AND date IN ({closed}) GROUP BY release"
         ));
     }
+    // One that came after the period is not in it.
+    let ended = until.map_or_else(String::new, |t| {
+        format!(" HAVING min(first_ts) < {}", crate::before(t, 0))
+    });
     let sql = format!(
         "SELECT release, date_part('epoch', min(first_ts)) AS first FROM ({from}) r \
-         GROUP BY release ORDER BY min(first_ts) DESC, release LIMIT 1"
+         GROUP BY release{ended} ORDER BY min(first_ts) DESC, release LIMIT 1"
     );
     let rows = q.sql(project, &sql).await?.rows;
     let latest = rows.first().and_then(|r| {
@@ -87,7 +108,7 @@ pub(crate) async fn latest_release(
             at,
         })
     });
-    Ok(latest.filter(|l| l.at >= now - Duration::days(days)))
+    Ok(latest.filter(|l| l.at >= start))
 }
 
 #[cfg(test)]
@@ -121,5 +142,10 @@ mod tests {
         // Both were there before the last three days.
         assert_eq!(of("production", 3).await, None);
         assert_eq!(of("nowhere", 28).await, None);
+        // A period that ended before v2 came.
+        let ago = |d| Utc::now() - Duration::days(d);
+        let ended = (ago(28), Some(ago(10)));
+        let l = latest_release_in(&q, "p", "production", ended, Utc::now()).await;
+        assert_eq!(l.unwrap().map(|l| l.release).as_deref(), Some("v1"));
     }
 }

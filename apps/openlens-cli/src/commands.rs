@@ -321,6 +321,9 @@ pub(super) enum Command {
     /// One recorded session as a short timeline of moments (#961, JSON):
     /// pages, clicks, dead and rage clicks, fields, idle, errors, the end.
     SessionDigest(crate::session_digest::SessionDigestArgs),
+    /// How many events match (#1402, JSON): in all, on each day and since the
+    /// latest release.
+    EventsSummary(crate::events_summary::EventsSummaryArgs),
     /// What changes with each feature flag (#1395, JSON): finished tasks and
     /// errors with it and without it, with the range. No verdict.
     FlagEffects(crate::flag_effects::FlagEffectsArgs),

@@ -35,6 +35,7 @@ pub mod dependencies;
 pub mod deploys;
 pub mod documents;
 pub mod errors;
+pub mod events;
 pub mod evidence;
 pub mod explore;
 pub mod features;
@@ -329,6 +330,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<views::Insights>(),
     spec::<views::KpiReport>(),
     // Pages and their heatmap (#961).
+    spec::<events::Summary>(),
     spec::<pages::List>(),
     spec::<pages::GetClickMap>(),
     // One recorded session as moments (#961).

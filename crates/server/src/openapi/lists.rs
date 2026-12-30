@@ -70,6 +70,12 @@ pub(super) const ROUTES: &[super::Route] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/events/summary",
+        "read",
+        "How many events the filters of the Events page keep, over the last `days` (1 to 90, default 30) in `env`: `total`, `days` (every day with its `count`, 0 without an event; a day whose events are no longer kept is absent), `release` (the latest one that came in the period) and `since_release`, the events since it came, both absent without one (`release_unread` true: the releases could not be read). `event` (exact name), `family` (`page`, `click`, `form`, `feature`, `identify`, `error`, `vital`, `survey`, `custom` or `other`), `person` (exact id), `path` (a part of the address), `browser` (that of the session's page views, as `Firefox`) and `search`: an exact event name, an exact person id or a part of the address.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/flag-effects",
         "read",
         "Each feature flag against the sessions without it, over the last `days` (1 to 90, default 30) in `env`: `finished`, the difference in finished tasks (`by`, with its 95% range `low`..`high`, -1 to 1), and `errors`, the same for sessions with an error. `why_none` when there is no difference to give: `variants`, `nobody_with`, `nobody_without`, `nothing_to_compare`, `unread`. `random_split` false: the flag names roles, accounts, people or rules, so the two sides may differ for another reason. Sessions are compared, not people.",

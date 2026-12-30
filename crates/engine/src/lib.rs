@@ -82,6 +82,7 @@ pub mod environments;
 pub mod errors;
 mod event_source;
 mod events;
+pub mod events_summary;
 /// What the data allow to say, for an agent that concludes itself (#1095,
 /// D-243).
 pub mod evidence;

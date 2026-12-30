@@ -5,7 +5,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
-use openlens_engine::commands::{Caller, Command, explore, flags, pages, replays};
+use openlens_engine::commands::{Caller, Command, events, explore, flags, pages, replays};
 use serde::Deserialize;
 
 use super::actions::{answer, open};
@@ -14,6 +14,7 @@ use crate::AppState;
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/projects/{project}/events/summary", get(event_numbers))
         .route("/api/projects/{project}/forms", get(forms))
         .route("/api/projects/{project}/pages", get(pages_list))
         .route("/api/projects/{project}/recordings", get(recordings))
@@ -34,6 +35,47 @@ fn number<T: std::str::FromStr>(raw: Option<&str>, name: &str) -> Result<Option<
             })
         })
         .transpose()
+}
+
+#[derive(Deserialize)]
+struct EventsQuery {
+    #[serde(flatten)]
+    f: FilterQuery,
+    family: Option<String>,
+    person: Option<String>,
+    path: Option<String>,
+    browser: Option<String>,
+    search: Option<String>,
+    days: Option<String>,
+}
+
+/// `GET /api/projects/{id}/events/summary`: `events.summary` (#1402).
+async fn event_numbers(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<EventsQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let days = match number(q.days.as_deref(), "days") {
+        Ok(d) => d,
+        Err(r) => return *r,
+    };
+    let input = events::SummaryInput {
+        project: p.id,
+        filters: q.f.filters("UTC"),
+        days,
+        event: q.f.event,
+        family: q.family,
+        person: q.person,
+        path: q.path,
+        browser: q.browser,
+        search: q.search,
+    };
+    answer(events::Summary::run(&state, &Caller::default(), input).await)
 }
 
 #[derive(Deserialize)]

@@ -127,3 +127,49 @@ async fn the_fields_of_a_form_have_their_place() {
     let (status, _) = api(&h, "GET", &format!("{LIST}?days=400"), None).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+/// `events.summary`: the filters of the Events page, through the API and the
+/// agent tool, and in the address of the page.
+#[tokio::test]
+async fn the_events_are_counted_with_the_filters_of_their_page() {
+    const SUMMARY: &str = "/api/projects/default/events/summary";
+    let h = harness();
+    let page = |p: &str, b: &str| serde_json::json!({"$pathname": p, "$browser": b});
+    let none = serde_json::json!({});
+    send(
+        &h,
+        &[
+            ("$pageview", "ana", "s1", 30, page("/home", "Firefox")),
+            ("saved", "ana", "s1", 29, none.clone()),
+            ("$pageview", "ben", "s2", 28, page("/team", "Chrome")),
+            ("saved", "ben", "s2", 27, none.clone()),
+            ("saved", "ben", "s2", 26, none),
+        ],
+    )
+    .await;
+    let get = async |q: &str| api(&h, "GET", &format!("{SUMMARY}?{q}"), None).await;
+    for (q, n) in [
+        ("", 5),
+        ("event=saved", 3),
+        ("person=ana", 2),
+        ("path=/team", 1),
+        ("family=page", 2),
+        ("browser=Chrome", 3),
+        ("search=saved", 3),
+        ("search=ben", 3),
+        ("search=/ho", 1),
+        ("event=saved&browser=Firefox&days=7", 1),
+        ("role=nobody", 0),
+    ] {
+        let (status, v) = get(q).await;
+        assert_eq!(status, StatusCode::OK, "{q}: {v}");
+        assert_eq!(v["total"], n, "{q}: {v}");
+    }
+    for wrong in ["days=0", "days=91", "days=x", "family=nothing"] {
+        let status = get(wrong).await.0;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{wrong}");
+    }
+    let args = serde_json::json!({"search": "saved", "browser": "Chrome", "days": 7});
+    let mcp = over_mcp(&h, &reader(&h), "events_summary", args).await;
+    assert_eq!(mcp["total"], 2, "{mcp}");
+}

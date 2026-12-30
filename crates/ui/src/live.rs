@@ -121,6 +121,7 @@ mod tests {
             feature: None,
             release: None,
             session_id: None,
+            browser: None,
         }
     }
 

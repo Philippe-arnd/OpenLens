@@ -103,6 +103,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("flags.list", "flags"),
     ("flags.update", "update_flag"),
     ("flags.effects", "flag_effects"),
+    ("events.summary", "events_summary"),
     ("surveys.list", "surveys"),
     ("explore.person", "user_timeline"),
     ("explore.breakdown", "kpi_report"),
