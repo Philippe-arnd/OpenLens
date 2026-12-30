@@ -50,6 +50,12 @@ impl QueryEngine {
         }
     }
 
+    /// Whether no page waits for the queries of this copy
+    /// ([`Self::behind_pages`]).
+    pub fn is_behind_pages(&self) -> bool {
+        self.background
+    }
+
     /// This engine, for the second attempt at a query that ran out of
     /// memory (D-267): on one thread, once the other hot queries are done
     /// and before any new one starts.
