@@ -90,7 +90,7 @@ pub(crate) const NAV: &[NavGroup] = &[
             (
                 "/audience",
                 "Audience",
-                &["Audience", "Person", "All visitors"],
+                &["Audience", "Person", "All visitors", "Accounts"],
             ),
             ("/retention", "Retention", &["Retention"]),
             ("/churn", "Churn", &["Churn"]),
@@ -129,7 +129,7 @@ pub(crate) const NAV: &[NavGroup] = &[
 ];
 
 /// The pages that a tab's page leads to, by their title.
-const UNDER_A_TAB: &[&str] = &["All visitors"];
+const UNDER_A_TAB: &[&str] = &["All visitors", "Accounts"];
 
 /// The section a page title belongs to. Titles only, never the project's
 /// name: a project may be called "Errors" or "Releases".

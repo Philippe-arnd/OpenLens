@@ -10,11 +10,13 @@ use crate::*;
 
 mod accounts;
 mod churn;
+mod moves;
 mod recurring;
 mod retention;
 mod teams;
 mod usage;
 mod visitors;
+pub use accounts::{AccountsView, accounts};
 pub use churn::*;
 pub use retention::*;
 pub use visitors::visitors;
@@ -84,22 +86,19 @@ fn card(id: &str, title: &str, aside: Markup, body: Markup) -> Markup {
     }
 }
 
-/// The people who use the app (#225), with the accounts' health when the app
-/// sends `account` (#719).
-pub fn audience(
-    p: &ProjectInfo<'_>,
-    b: &Board,
-    f: &Filters,
-    accounts: Option<&openlens_engine::accounts::Accounts>,
-) -> Markup {
+/// The people who use the app (#225), and the pages beside them. `accounts`:
+/// the app sends `account`.
+pub fn audience(p: &ProjectInfo<'_>, b: &Board, f: &Filters, accounts: bool) -> Markup {
     layout_in(
         "Audience",
         Some(p),
         context_bar(p.id, b, f, "/audience", false),
         html! {
             div.board.people {
-                (head("Audience", html! { a href=(detail_url(p.id, "/audience/visitors", f)) { "All visitors" } ": countries, devices and languages, logged in or not." }))
-                @if let Some(x) = accounts { (accounts::section(p.id, f, x)) (teams::section(x)) }
+                (head("Audience", html! {
+                    a href=(detail_url(p.id, "/audience/visitors", f)) { "All visitors" } ": countries, devices and languages, logged in or not."
+                    @if accounts { " " a href=(detail_url(p.id, "/accounts", f)) { "Accounts" } ": the companies or teams of your people." }
+                }))
             }
         },
     )

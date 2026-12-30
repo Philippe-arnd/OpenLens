@@ -15,6 +15,7 @@ use crate::api::FilterQuery;
 use crate::auth;
 use crate::web::html_page;
 
+mod accounts;
 mod acquisition;
 mod audience;
 mod churn;
@@ -28,6 +29,7 @@ mod revenue;
 pub(crate) mod sql;
 mod visitors;
 
+pub(crate) use accounts::accounts;
 pub(crate) use acquisition::acquisition;
 pub(crate) use audience::audience;
 pub(crate) use churn::churn;

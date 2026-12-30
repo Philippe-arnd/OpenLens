@@ -1,0 +1,10 @@
+/* UI v4: People › Audience and Accounts (#1348, #1349) */
+@layer components {
+  .acc-n { flex: 0 0 190px; } .acc-n .small { display: block; }
+  .acc-limits { margin: 0 0 12px; } .acc-limits summary { min-height: 32px; align-content: center; cursor: pointer; color: var(--muted); }
+  .acc-limits form { padding: 8px 0 12px; }
+  @media (max-width: 640px) {
+    .acc-n { flex: 1 1 40%; } .acc-n:last-of-type { flex-basis: 100%; }
+    .acc-limits summary { min-height: 44px; }
+  }
+}

@@ -429,7 +429,7 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
     };
     let rows = [goal_row(4.0)];
     let pages = [
-        render(audience(&p, &b, &f, None)),
+        render(audience(&p, &b, &f, true)),
         render(visitors(
             &p,
             &b,

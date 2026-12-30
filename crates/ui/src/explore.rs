@@ -238,13 +238,20 @@ pub fn breakdown(
     )
 }
 
-/// A link to `path` (after `/p/{project}`) with the page's own pairs and
-/// every current filter of the context bar, so switching a tab keeps them.
-pub(crate) fn filtered_href(pid: &str, path: &str, f: &Filters, page: &[(&str, &str)]) -> String {
+/// The page's own pairs and every current filter, for a link or for the
+/// hidden fields of a form.
+pub(crate) fn kept_pairs(f: &Filters, page: &[(&str, &str)]) -> Vec<(String, String)> {
     let mut kv = kept_filters(f, Ctx::Team, page);
     if f.internal {
         kv.push(("internal".into(), "1".into()));
     }
+    kv
+}
+
+/// A link to `path` (after `/p/{project}`) with the page's own pairs and
+/// every current filter of the context bar, so switching a tab keeps them.
+pub(crate) fn filtered_href(pid: &str, path: &str, f: &Filters, page: &[(&str, &str)]) -> String {
+    let kv = kept_pairs(f, page);
     let q = kv
         .iter()
         .map(|(k, v)| format!("{}={}", url_enc(k), url_enc(v)))

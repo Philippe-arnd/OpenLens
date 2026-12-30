@@ -390,8 +390,14 @@ async fn an_account_whose_users_drop_says_by_how_much_and_small_ones_are_grouped
     assert!(none["accounts"].as_array().unwrap().is_empty(), "{none}");
     assert_eq!(none["small"]["accounts"], 0, "{none}");
     let owner = login_cookie(&h).await;
-    let page = body_text(get(&h, "/p/default/audience", Some(&owner), false).await).await;
-    assert!(!page.contains(r#"id="acc-h""#), "{page}");
+    let page = body_text(get(&h, "/p/default/accounts", Some(&owner), false).await).await;
+    assert!(
+        !page.contains(r#"id="acc-h""#) && page.contains("identify("),
+        "{page}"
+    );
+    // No account: Audience does not lead to them.
+    let audience = body_text(get(&h, "/p/default/audience", Some(&owner), false).await).await;
+    assert!(!audience.contains("/p/default/accounts?"), "{audience}");
 
     let ts = |d: i64| (chrono::Utc::now() - chrono::Duration::days(d)).to_rfc3339();
     let mut events = Vec::new();
@@ -438,13 +444,21 @@ async fn an_account_whose_users_drop_says_by_how_much_and_small_ones_are_grouped
     assert_eq!(acme["plan"], "pro", "{v}");
     assert_eq!(v["small"]["accounts"], 1, "{v}");
     assert!(!v.to_string().contains("duo"), "{v}");
-    let page = body_text(get(&h, "/p/default/audience", Some(&owner), false).await).await;
+    let page = body_text(get(&h, "/p/default/accounts", Some(&owner), false).await).await;
     let section = &page[page.find(r#"id="acc-h""#).unwrap()..];
     assert!(
         section.contains("acme") && section.contains("−50 pts") && !section.contains("at risk"),
         "{section}"
     );
     assert!(!section.contains("duo"), "{section}");
+    assert!(section.contains("1 small account"), "{section}");
+    // Audience leads to them, and an old link to the list too.
+    let r = get(&h, "/p/default/audience", Some(&owner), false).await;
+    assert!(body_text(r).await.contains("/p/default/accounts?"));
+    let old = "/p/default/audience?accounts_sort=change";
+    let r = get(&h, old, Some(&owner), false).await;
+    assert_eq!(r.status(), StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(r.headers()["location"], "/p/default/accounts?sort=change");
 
     // The caller filters and sorts; small accounts stay unnamed whatever
     // the filters.

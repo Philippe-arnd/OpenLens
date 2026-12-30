@@ -64,6 +64,12 @@ fn places() -> Vec<Page> {
         section: Some("People"),
         icon: "people",
     });
+    add(Page {
+        label: "Accounts",
+        path: "/accounts",
+        section: Some("People"),
+        icon: "people",
+    });
     out
 }
 
@@ -72,6 +78,7 @@ const ALIASES: &[(&str, &[&str])] = &[
     ("", &["focus board", "dashboard", "board"]),
     ("/map", &["feature map"]),
     ("/breakdown?by=role", &["breakdown"]),
+    ("/accounts", &["companies", "customers", "teams"]),
     ("/audience/visitors", &["countries", "devices", "languages"]),
 ];
 

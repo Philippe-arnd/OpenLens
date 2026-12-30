@@ -237,7 +237,7 @@ fn active_accounts_take_the_churn_rates_place_and_name_the_falls() {
     let t = tile(&html, "Active accounts").unwrap_or_else(|| panic!("{html}"));
     assert!(t.contains("25") && t.contains("of 28"), "{t}");
     assert!(t.contains("Acme ↓ 50 pts, Globex ↓ 12 pts"), "{t}");
-    assert!(t.contains("/audience"), "{t}");
+    assert!(t.contains("/accounts"), "{t}");
     // A number, never called a risk nor coloured (#1147).
     assert!(!t.contains("at-risk") && !t.contains("at risk"), "{t}");
     b.accounts = Some(AccountsTile {

@@ -565,8 +565,7 @@ pub(super) fn outcomes(
         .as_ref()
         .map(|m| mood_tile(m, &period("last 7 days")));
     use super::charts::tile_curve;
-    // The Accounts section of Audience.
-    let accounts_href = format!("{}#acc-h", detail_url(pid, "/audience", f));
+    let accounts_href = detail_url(pid, "/accounts", f);
     html! {
         section.outcomes.stack aria-labelledby="out-h" {
             div.section-head {
