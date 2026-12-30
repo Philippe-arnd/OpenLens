@@ -210,6 +210,7 @@ fn listed_filters_reach_the_server() {
         ),
         ("vitals", &["env=staging", "role=owner", "release=1.4"]),
         ("recurring_revenue", &["env=staging", "limit=7"]),
+        ("people", &["env=staging", "role=owner", "release=1.4"]),
         ("churn", &["env=staging", "role=owner", "release=1.4"]),
         (
             "create_winback_flag",

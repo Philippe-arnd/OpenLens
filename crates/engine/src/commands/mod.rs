@@ -54,6 +54,7 @@ pub mod maintenance;
 pub mod mood;
 pub mod orders;
 pub mod pages;
+pub mod people;
 pub mod portfolio;
 pub mod release_notes;
 pub mod releases;
@@ -336,6 +337,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<usage::Rhythm>(),
     // The shape of use (#1105).
     spec::<usage::Shape>(),
+    // The people of a period.
+    spec::<people::List>(),
     // The journeys people really take, as a test spec (#1093).
     spec::<journeys::Export>(),
 ];

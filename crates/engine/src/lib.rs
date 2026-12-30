@@ -129,6 +129,7 @@ pub mod outcomes;
 pub mod owners;
 mod pages;
 mod people;
+pub mod people_list;
 mod person_days;
 pub mod person_story;
 pub mod plans;

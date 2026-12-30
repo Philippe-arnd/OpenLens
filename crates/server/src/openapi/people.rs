@@ -4,6 +4,12 @@
 pub(super) const ROUTES: &[super::Route] = &[
     (
         "GET",
+        "/api/projects/{project}/people",
+        "read",
+        "The people of a period, 50 per page, the last ones active first, then by id. `period` is `week` (7 days), `month` (28, default) or `quarter` (84): whole UTC days ending yesterday. `state` keeps `all` (default: those active in the period), `new`, `back` (active again after a period or more without use) or `left` (active in the period before, not in this one). `q` keeps the people whose id starts with it, or whose account's name does, in any case (200 bytes at most); `search_cut` is true when these accounts have more than 1,000 people, and only the last ones seen were looked for. Each person has `id`, `role`, `account`, `days` (the days they were active in the period), `last_day` (today included) and `state`. An account with fewer than 3 known users is never named nor found (`small_account`). `totals` counts everyone in each state, whatever the search, as `use-shape` does. `page` goes from 1 to 200, `more` says that there is another one. `uncounted_days`: closed days in no number. `env`, `role`, `release` and `internal` filter.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/people/{distinct_id}",
         "read",
         "One person's profile and recent events.",

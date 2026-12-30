@@ -383,6 +383,7 @@ impl<A: Api> OpenLensTools<A> {
         tools.extend(crate::mcp_maintenance::specs());
         tools.extend(crate::mcp_findings::specs());
         tools.extend(crate::mcp_change::specs());
+        tools.extend(crate::mcp_people::specs());
         // Status announcements and incident updates (#562).
         tools.extend(crate::mcp_announcements::specs());
         // The public status page (#561).
@@ -954,6 +955,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 .or_else(|| crate::mcp_maintenance::call(c, name, args))
                 .or_else(|| crate::mcp_findings::call(c, name, args))
                 .or_else(|| crate::mcp_change::call(c, name, args))
+                .or_else(|| crate::mcp_people::call(c, name, args))
                 .or_else(|| crate::mcp_announcements::call(c, name, args))
                 .or_else(|| crate::mcp_status_page::call(c, name, args))
                 .or_else(|| crate::mcp_tokens::call(c, name, args))

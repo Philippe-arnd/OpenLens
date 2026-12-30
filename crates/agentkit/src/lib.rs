@@ -21,6 +21,7 @@ mod mcp_findings;
 mod mcp_learnings;
 mod mcp_maintenance;
 mod mcp_orders;
+mod mcp_people;
 mod mcp_profile;
 mod mcp_reading;
 mod mcp_schema;

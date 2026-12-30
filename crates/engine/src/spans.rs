@@ -13,7 +13,7 @@ use openlens_query::{Daily, QueryEngine, Row, STORED_PERSON_DAY};
 
 use crate::board_detail::role_of;
 use crate::person_days::PersonDays;
-use crate::population::{FOLLOWED, only_followed};
+use crate::population::only_followed;
 use crate::rhythm::{self, CADENCES, Cadence, DAYS, Interval};
 use crate::use_shape::{Change, count_changes, days_read};
 use crate::weeks::{Cohorts, Mondays, micros};
@@ -318,23 +318,23 @@ fn day_of(now: DateTime<Utc>) -> i64 {
 }
 
 /// `f` with the team, which the scans leave out once people are grouped.
-fn everyone(f: &Filters) -> Filters {
+pub(crate) fn everyone(f: &Filters) -> Filters {
     Filters {
         internal: true,
         ..f.clone()
     }
 }
 
-/// Whether the grouped `distinct_id` counts for `f`, as 1 or 0: these numbers
+/// Whether the grouped `id` counts for `f`, as 1 or 0: these numbers
 /// follow people from one day to the next (D-322). A column, not a condition. `DataFusion` tests a condition on the key of a group before
 /// it groups, so on each of its rows.
-fn counts(f: &Filters) -> String {
+pub(crate) fn counts(f: &Filters, id: &str) -> String {
     let team = if f.internal {
-        ""
+        String::new()
     } else {
-        " AND NOT is_internal(distinct_id)"
+        format!(" AND NOT is_internal({id})")
     };
-    format!("CASE WHEN {FOLLOWED}{team} THEN 1 ELSE 0 END")
+    format!("CASE WHEN is_followed({id}){team} THEN 1 ELSE 0 END")
 }
 
 /// The bit of [`ActiveDays`] of the time `t` (µs), `today` being a day since
@@ -376,7 +376,7 @@ fn features_sql(uses: &str, f: &Filters, today: i64, daily: Daily) -> String {
         "SELECT feature, {counts} AS counts, {names} FROM \
          (SELECT distinct_id, feature, {days} FROM ({uses}) AS d \
           WHERE TRUE{followed} GROUP BY distinct_id, feature) AS u",
-        counts = counts(f),
+        counts = counts(f, "distinct_id"),
         names = names.join(", "),
         days = days_sql(today, words),
         followed = only_followed(daily, "distinct_id"),
@@ -470,7 +470,7 @@ async fn people_sql(
         merged = each(&|n| format!("bit_or({n}) AS {n}")),
         names = names.join(", "),
         named = each(&|n| format!("u.{n}")),
-        counts = counts(f),
+        counts = counts(f, "distinct_id"),
         first = micros("p.first_seen"),
         signed = micros("p.signed_up"),
     ))

@@ -360,6 +360,9 @@ pub(super) enum Command {
     /// … N days of the last period, and per period how many are new, back,
     /// stayed or left.
     UseShape(crate::usage::ShapeArgs),
+    /// The people of a period (JSON), 50 per page: the days each was active,
+    /// their role and account, and who is new, back or left.
+    People(crate::people::PeopleArgs),
     /// The sessions browsing agents made (#1094, JSON), apart from people,
     /// with their task success, and the clicked controls with no
     /// accessible name.
