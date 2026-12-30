@@ -147,6 +147,7 @@ fn section_tabs(title: &str, p: &ProjectInfo<'_>) -> Markup {
     let items: Vec<(String, &str, bool)> = g
         .tabs
         .iter()
+        .filter(|(href, _, _)| *href != "/revenue" || has_payment(p.id))
         .map(|(href, label, titles)| {
             (
                 format!("/p/{}{href}", p.id),
@@ -289,6 +290,20 @@ pub fn set_waiting_source(source: fn(&str) -> Option<usize>) {
 
 fn waiting_in(project: &str) -> Option<usize> {
     WAITING.get().and_then(|f| f(project))
+}
+
+static PAYMENT: std::sync::OnceLock<fn(&str) -> bool> = std::sync::OnceLock::new();
+
+/// Where the tabs read whether a project ever had a payment (#1357): without
+/// one, *Revenue* is no tab, and keeps its address and its line in the
+/// search. Set once.
+pub fn set_payment_source(source: fn(&str) -> bool) {
+    let _ = PAYMENT.set(source);
+}
+
+/// True when nobody says: the page explains itself.
+fn has_payment(project: &str) -> bool {
+    PAYMENT.get().is_none_or(|f| f(project))
 }
 
 /// A project the reader may open.

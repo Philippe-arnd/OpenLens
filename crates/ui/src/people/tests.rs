@@ -50,6 +50,14 @@ fn goal_row(current: f64) -> GoalRow {
     }
 }
 
+/// The Revenue page without a subscription.
+fn paid(payments: Option<&openlens_engine::Revenue>) -> RevenueView<'_> {
+    RevenueView {
+        payments,
+        ..RevenueView::default()
+    }
+}
+
 /// The part of `html` from `from` to the next `to` after it.
 fn part<'a>(html: &'a str, from: &str, to: &str) -> &'a str {
     let rest = &html[html.find(from).unwrap()..];
@@ -394,7 +402,7 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
             false,
         )),
         churn_page(vec![("billing".into(), 12, 0.4, 0.1)]),
-        render(revenue(&p, &b, &f, Some(&rev), None)),
+        render(revenue(&p, &b, &f, &paid(Some(&rev)))),
         render(goals(
             &p,
             &rows,
@@ -425,7 +433,7 @@ fn revenue_says_when_its_amounts_were_counted() {
     let at = chrono::DateTime::parse_from_rfc3339("2026-12-28T13:05:00Z").unwrap();
     let paid = openlens_engine::Revenue::default();
     let dated = |b: &Board, r| {
-        let html = render(revenue(&project(), b, &Filters::default(), r, None));
+        let html = render(revenue(&project(), b, &Filters::default(), &paid(r)));
         html.contains("Numbers from") && html.contains(">13:05<")
     };
     let mut b = Board::default();
@@ -446,8 +454,7 @@ fn revenue_without_payments_shows_the_snippet() {
         &project(),
         &Board::default(),
         &Filters::default(),
-        None,
-        None,
+        &paid(None),
     ));
     assert_eq!(html.matches("class=\"card empty\"").count(), 1);
     let block = &html[html.find("<pre").unwrap_or(0)..];

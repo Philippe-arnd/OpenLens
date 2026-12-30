@@ -107,6 +107,21 @@ pub(crate) fn current_waiting(project: &str) -> Option<usize> {
 }
 
 tokio::task_local! {
+    /// The store of the server that answers this request.
+    static META: std::sync::Arc<openlens_meta::Meta>;
+}
+
+/// For `openlens_ui`: whether a project ever had a payment in production
+/// (#1357), one row by its key. True when it cannot be read: a tab too many
+/// is better than a page nobody finds.
+pub(crate) fn current_payment(project: &str) -> bool {
+    META.try_with(|m| m.first_payment(project))
+        .ok()
+        .and_then(Result::ok)
+        .is_none_or(|at| at.is_some())
+}
+
+tokio::task_local! {
     /// The reader's display name for the account button (#897): their
     /// name, else the part of their email before the `@`.
     static NAME: Option<String>;
@@ -167,7 +182,10 @@ pub(crate) async fn display_layer(
                 signed,
                 PROJECTS.scope(
                     projects,
-                    CACHES.scope(state.caches.clone(), NAME.scope(name, next.run(req))),
+                    CACHES.scope(
+                        state.caches.clone(),
+                        META.scope(state.meta.clone(), NAME.scope(name, next.run(req))),
+                    ),
                 ),
             ),
         )

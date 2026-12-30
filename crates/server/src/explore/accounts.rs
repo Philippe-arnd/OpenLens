@@ -18,6 +18,8 @@ struct Own {
     min_drop: Option<String>,
     #[serde(default)]
     all: Option<String>,
+    #[serde(default)]
+    account: Option<String>,
 }
 
 /// The number a field holds; none when it is empty.
@@ -42,7 +44,7 @@ impl Own {
     }
 }
 
-/// `GET /p/{id}/accounts[?sort=][&idle_days=][&min_drop=][&all=1]`.
+/// `GET /p/{id}/accounts[?sort=][&idle_days=][&min_drop=][&all=1][&account=]`.
 pub(crate) async fn accounts(
     _: crate::access::Session,
     State(state): State<AppState>,
@@ -119,6 +121,7 @@ pub(crate) async fn accounts(
                     growth_unread,
                     keep,
                     all,
+                    open: own.account.as_deref(),
                 },
             ),
         )

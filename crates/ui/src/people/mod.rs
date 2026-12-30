@@ -16,6 +16,7 @@ mod moves;
 mod quiet;
 mod recurring;
 mod retention;
+mod revenue;
 mod teams;
 mod usage;
 mod visitors;
@@ -25,6 +26,7 @@ pub use audience::{AudienceAsk, AudienceView, Counted, audience};
 pub use churn::*;
 pub use quiet::{HOLDOUT_FIELD, QUIET_DAYS};
 pub use retention::*;
+pub use revenue::{RevenueView, revenue};
 pub use visitors::visitors;
 
 #[cfg(test)]
@@ -33,6 +35,8 @@ mod acquisition_tests;
 mod churn_tests;
 #[cfg(test)]
 mod quiet_tests;
+#[cfg(test)]
+mod revenue_tests;
 #[cfg(test)]
 mod tests;
 
@@ -121,89 +125,4 @@ pub fn money(v: f64, cur: &str) -> String {
         format!("{v:.2}")
     };
     if cur == "?" { n } else { format!("{n} {cur}") }
-}
-
-/// Revenue on success events (#231), and recurring revenue when the app's
-/// server records its subscriptions (#1102).
-pub fn revenue(
-    p: &ProjectInfo<'_>,
-    b: &Board,
-    f: &Filters,
-    r: Option<&openlens_engine::Revenue>,
-    subscriptions: Option<&openlens_engine::recurring::Recurring>,
-) -> Markup {
-    // A breakdown: each amount as a bar, the share of its currency's total.
-    let table =
-        |id: &str, title: &str, rows: &[(String, String, f64)], r: &openlens_engine::Revenue| {
-            let of = |cur: &str| {
-                r.totals
-                    .iter()
-                    .find(|m| m.currency == cur)
-                    .map_or(1.0, |m| m.total)
-            };
-            let body = html! {
-                @if rows.is_empty() { p.muted.small { "Nothing yet." } }
-                @else {
-                    div.scroll { table.share-bars { tbody { @for (k, c, v) in rows {
-                        tr {
-                            th scope="row" { span.mono { (k) } }
-                            td.bar { (barcell(if of(c) > 0.0 { *v / of(c) } else { 0.0 })) }
-                            td.num { (money(*v, c)) }
-                        }
-                    } } } }
-                }
-            };
-            card(id, title, html! {}, body)
-        };
-    // The amounts may be older than the rest of the page (D-266): a first
-    // payment may have come since.
-    let counted = html! {
-        (crate::board::behind_lines(b, &f.tz))
-        @if let Some(at) = b.long_computed_at { (crate::board::long_line(at, &[], &f.tz)) }
-    };
-    layout_in(
-        "Revenue",
-        Some(p),
-        context_bar(p.id, b, f, "/revenue", false),
-        html! {
-            div.board.people {
-                (head("Revenue", html! { "Amounts carried by success events (" code { "revenue" } " or " code { "value" } ", with an optional " code { "currency" } "), last 30 days, " strong { (f.environment) } "." }))
-                @if let Some(x) = subscriptions { (recurring::section(x)) }
-                @match r {
-                    None if subscriptions.is_some() => {}
-                    // One explained empty state (#544): which event, with the snippet.
-                    None => {
-                        (counted)
-                        section.card.empty aria-labelledby="no-revenue" {
-                            (crate::tables::empty_art())
-                            div {
-                                h2 id="no-revenue" { "No payment recorded yet" }
-                                p { "Revenue comes from a feature's success event that carries an amount in " code { "revenue" } " (or " code { "value" } "), with an optional " code { "currency" } ". Send it from the app when the payment succeeds:" }
-                                pre.copy { code { "openlens.track(\"order_paid\", { revenue: 49, currency: \"EUR\" });" } }
-                                p { "Then declare " code { "order_paid" } " as that feature's success event in the feature map." }
-                                div.actions { a.btn.primary href={ "/p/" (p.id) "/map" } { "Open the feature map" } }
-                            }
-                        }
-                    },
-                    Some(r) => {
-                        (counted)
-                        (key_numbers(html! {
-                            @for m in &r.totals {
-                                (plain_tile(&format!("Revenue ({})", m.currency), html! { (money(m.total, &m.currency)) },
-                                    format!("{} orders · {} payers · {} per active user", compact(m.orders), compact(m.payers), money(m.per_active_user, &m.currency))))
-                            }
-                        }))
-                        @if r.totals.len() > 1 { p.muted.small { "Currencies are not summed. Set " code { "revenue: { currency: EUR, rates: { USD: 0.92 } }" } " in the feature map to show one total." } }
-                        @if r.converted { p.muted.small { "Converted into the display currency with the fixed rates of the feature map." } }
-                        @if r.partial { p.muted.small { "Some roles or releases are missing from the tables below: there are more of them than one read returns. The totals and the features count every payment." } }
-                        div.people-grid {
-                            (table("rev-feature", "By feature", &r.by_feature, r))
-                            (table("rev-role", "By role", &r.by_role, r))
-                            (table("rev-release", "By release", &r.by_release, r))
-                        }
-                    }
-                }
-            }
-        },
-    )
 }

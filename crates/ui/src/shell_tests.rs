@@ -131,6 +131,29 @@ thread_local! {
     static WAITING_NOW: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
+thread_local! {
+    static PAID: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// #1357: without a payment *Revenue* is no tab, and the search still finds
+/// it.
+#[test]
+fn revenue_is_a_tab_once_a_project_had_a_payment() {
+    set_payment_source(|_| PAID.with(std::cell::Cell::get));
+    let tab = "href=\"/p/d/revenue\"";
+    for paid in [true, false] {
+        PAID.with(|p| p.set(paid));
+        let tabs = section_tabs("Churn", &demo()).into_string();
+        assert_eq!(tabs.contains(tab), paid, "{tabs}");
+        assert!(tabs.contains("href=\"/p/d/churn\""), "{tabs}");
+        let page = layout("Churn", Some(&demo()), html! {}).into_string();
+        assert!(page.contains(tab), "the search keeps it");
+    }
+    PAID.with(|p| p.set(true));
+    let (found, _) = crate::goto_sections("d", "revenue");
+    assert!(found.iter().any(|p| p.href == "/p/d/revenue"), "{found:?}");
+}
+
 /// The page *Events* with `n` decisions waiting in the project.
 fn page_with_waiting(n: Option<usize>) -> String {
     set_waiting_source(|_| WAITING_NOW.with(std::cell::Cell::get));

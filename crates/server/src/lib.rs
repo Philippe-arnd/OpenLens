@@ -211,6 +211,7 @@ pub fn router(state: AppState) -> Router {
     openlens_ui::set_portfolio_source(web::current_portfolio);
     openlens_ui::set_projects_source(web::current_projects);
     openlens_ui::set_waiting_source(web::current_waiting);
+    openlens_ui::set_payment_source(web::current_payment);
     openlens_ui::set_latest_release_source(web::current_latest_release);
     openlens_ui::set_signed_source(web::current_signed);
     openlens_ui::set_name_source(web::current_name);

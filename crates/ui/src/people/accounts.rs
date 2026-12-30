@@ -25,6 +25,18 @@ pub struct AccountsView<'a> {
     pub keep: Keep,
     /// More than the first page of accounts was asked for.
     pub all: bool,
+    /// The account to show open: the one a link leads to.
+    pub open: Option<&'a str>,
+}
+
+/// The place in the page of the account that a link leads to.
+const OPEN: &str = "acc-open";
+
+/// The page with `account` open, filters kept.
+pub(super) fn link(pid: &str, f: &Filters, account: &str) -> String {
+    let page = [("account", account), ("all", "1")];
+    let href = crate::explore::filtered_href(pid, "/accounts", f, &page);
+    format!("{href}#{OPEN}")
 }
 
 /// The columns a list can be sorted by, with their name in the address.
@@ -179,7 +191,10 @@ fn listed(pid: &str, f: &Filters, v: &AccountsView<'_>, x: &Accounts) -> Markup 
                 p.muted { (if x.listed == 0 { "No account has enough known users for a line of its own." } else { "No account passes these limits." }) }
             } @else {
                 div.err-heads aria-hidden="true" { span { "Account" } span.acc-n { "Active, 30 days" } span.acc-n { "Change" } span.acc-n { "Last activity" } }
-                @for a in &x.accounts { (line(a, paid, asked)) }
+                @for a in &x.accounts { (line(a, paid, asked, v.open == Some(a.account.as_str()))) }
+                @if let Some(name) = v.open.filter(|n| x.accounts.iter().all(|a| a.account != *n)) {
+                    p.muted.small { strong { (name) } " is not in this list." }
+                }
             }
             @if more {
                 @if v.all {
@@ -275,8 +290,8 @@ fn felt(m: Option<&GroupMood>) -> Markup {
 }
 
 /// One account. `paid` and `asked`: the app records subscriptions, and asks
-/// people how they feel.
-fn line(a: &AccountHealth, paid: bool, asked: bool) -> Markup {
+/// people how they feel; `open`: a link led to it.
+fn line(a: &AccountHealth, paid: bool, asked: bool, open: bool) -> Markup {
     let cells = html! {
         (line_title(&a.account, a.plan.as_deref().unwrap_or("")))
         span.acc-n { strong.num { (compact(a.active)) } " of " (compact(a.users)) " " span.muted.small { (with_range(a.active_share, a.active_share_range)) } }
@@ -318,11 +333,11 @@ fn line(a: &AccountHealth, paid: bool, asked: bool) -> Markup {
         facts.extend(teams::facts(t));
     }
     list_line(&ListLine {
-        id: None,
+        id: open.then_some(OPEN),
         cells,
         facts,
         actions: html! {},
-        open: false,
+        open,
     })
 }
 
@@ -368,6 +383,7 @@ mod tests {
             growth_unread: false,
             keep,
             all: false,
+            open: None,
         };
         accounts(&p, &Board::default(), &Filters::default(), &view).into_string()
     }
