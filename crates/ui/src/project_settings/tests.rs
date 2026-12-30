@@ -122,6 +122,7 @@ pub(crate) fn view(tab: SettingsTab) -> SettingsView<'static> {
         host: "https://lens.example.com",
         arrivals: Some(arrived()),
         via: Via::Agent,
+        home: None,
         admin: true,
         wire: true,
         notice: None,

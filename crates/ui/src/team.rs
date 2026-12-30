@@ -58,7 +58,7 @@ pub fn projects(
                                 p.muted { "No events in the last 7 days" }
                             }
                             @if let Some(t) = &p.last_event { p.muted.small { "Last event " (t.get(..16).unwrap_or(t)) " UTC" } }
-                            // What Home's strip says first, from
+                            // What the Home page says first, from
                             // the metadata only (no query): is it up, is
                             // anything open.
                             @let (tone, word) = match p.app_state {

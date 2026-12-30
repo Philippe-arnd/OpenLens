@@ -33,6 +33,9 @@ pub(crate) struct BoardQuery {
     to: Option<String>,
     /// `1`: run a long window without asking again (D-061).
     confirm: Option<String>,
+    /// The page only: the measure whose chart shows first (`people`,
+    /// `churn`, `errors` or `performance`).
+    m: Option<String>,
 }
 
 impl BoardQuery {
@@ -50,6 +53,11 @@ impl BoardQuery {
             chrono::Utc::now(),
         )?;
         Ok(Filters { window, ..f })
+    }
+
+    /// The measure whose chart the page opens (`?m=`).
+    pub(crate) fn measure(&self) -> Option<&str> {
+        self.m.as_deref()
     }
 
     /// `from` and `to`, taken out when they are not days: the feature flow
@@ -98,6 +106,7 @@ impl BoardQuery {
             ("from", &self.from),
             ("to", &self.to),
             ("window", &self.window),
+            ("m", &self.m),
         ];
         pairs
             .iter()

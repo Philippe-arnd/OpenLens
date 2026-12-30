@@ -67,7 +67,7 @@ fn take_out(p: &ProjectInfo<'_>, v: &SettingsView<'_>) -> Markup {
             p.muted { "One line per event. Up to 500,000 events a day." }
             form.form-line method="get" action={ "/p/" (p.id) "/export" } {
                 label.field { "Day" input type="date" name="date" value=(v.yesterday) required; }
-                button.btn type="submit" { "Download the day" }
+                button.btn type="submit" { (icon("download")) "Download the day" }
             }
             p.muted.small { "A UTC day: from midnight to midnight, UTC." }
         }

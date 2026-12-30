@@ -834,14 +834,8 @@ async fn revenue_shows_only_when_success_events_carry_amounts() {
     let (status, _) = post(&h, "/capture", batch(&h.key), false).await;
     assert_eq!(status, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
-    let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    // The Revenue tile is known by its definition's ⓘ (the v3 tile has
-    // no question eyebrow, #1059).
-    let tile = r#"aria-label="Definition: Revenue""#;
-    assert!(
-        !board.contains(tile),
-        "nothing changes without amounts: no Revenue tile"
-    );
+    let without = body_text(get(&h, "/p/default/revenue", Some(&owner), false).await).await;
+    assert!(!without.contains(" EUR"), "nothing changes without amounts");
 
     h.state
         .meta
@@ -863,12 +857,11 @@ async fn revenue_shows_only_when_success_events_carry_amounts() {
     let (status, _) = post(&h, "/capture", body.into_bytes(), false).await;
     assert_eq!(status, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
-    let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    assert!(
-        board.contains(tile) && board.contains("28.45 EUR"),
-        "the Revenue tile (the card left the board, #620): 10 + 20.5 × 0.9, other events ignored"
-    );
     let page = body_text(get(&h, "/p/default/revenue", Some(&owner), false).await).await;
+    assert!(
+        page.contains("28.45 EUR"),
+        "10 + 20.5 × 0.9, other events ignored"
+    );
     assert!(page.contains("checkout") && page.contains("Converted") && !page.contains(" style="));
 }
 

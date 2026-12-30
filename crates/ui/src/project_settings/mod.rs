@@ -82,6 +82,8 @@ pub struct SettingsView<'a> {
     pub arrivals: Option<openlens_engine::commands::setup::Arrivals>,
     /// How to connect an app: the choice of the *Install* tab.
     pub via: Via,
+    /// The board that Home counted last, for what OpenLens sees (#1317).
+    pub home: Option<&'a Board>,
     /// Admins see the forms.
     pub admin: bool,
     /// Those who may wire the app, App maintainers too, see the forms of

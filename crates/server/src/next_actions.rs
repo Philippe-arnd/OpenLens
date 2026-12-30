@@ -74,6 +74,7 @@ fn decided(id: &str, a: &cmd::Action) -> Response {
 pub(crate) async fn page(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
     let Some(p) = state.project(&id).await else {
@@ -85,10 +86,21 @@ pub(crate) async fn page(
         .map_err(|e| e.to_string());
     let orders =
         openlens_ui::orders_line(&info(&p), orders.as_ref().copied().map_err(String::as_str));
+    // Every open finding (#1148, #1317), read now, with the names and the
+    // measures that Home counted last: nothing is counted for this page.
+    let zone = crate::auth::tz_for(&state, &headers);
+    let kept = crate::boards::kept_default(&state, &p, Some(&zone)).await;
+    let mut board = kept.board.map(|(b, _)| (*b).clone()).unwrap_or_default();
+    let f = openlens_engine::Filters::default();
+    board.read_findings(&state.meta, &p.id, &f.environment, &zone);
+    let below = maud::html! {
+        (openlens_ui::findings_section(&p.id, &f, &board))
+        (orders)
+    };
     match cmd::inbox(&state, &p.id).await {
         Ok(out) => html_page(
             StatusCode::OK,
-            openlens_ui::next_actions(&info(&p), &out, v.admin, &orders),
+            openlens_ui::next_actions(&info(&p), &out, v.admin, &below),
         ),
         Err(e) => {
             let title = "Next actions are not available now";

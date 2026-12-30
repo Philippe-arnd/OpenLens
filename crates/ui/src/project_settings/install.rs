@@ -265,6 +265,7 @@ pub(super) fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> 
     html! {
         (arrives(v, &page))
         (connect(p, v, &page))
+        (crate::board::moved::install(p.id, v.home))
         @if v.admin {
             section.card.wide.danger aria-labelledby="key-h" {
                 (card_head("key-h", "Danger zone", None, html! {}))

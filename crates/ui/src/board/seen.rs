@@ -1,5 +1,5 @@
-//! What OpenLens sees (#1099, D-241): one line under the board's tiles,
-//! which every number of the board shares, and the pages behind it.
+//! What OpenLens sees (#1099, D-241): one line, which every
+//! number shares, and the pages behind it.
 
 use openlens_engine::capture_coverage::{CaptureCoverage, Part};
 
@@ -17,7 +17,7 @@ pub(super) fn seen(b: &Board) -> Markup {
             @if let Some(r) = c.seen.share_range { span title={ "95% range: " (range_words(r)) } { (c.sentence()) } }
             @else { (c.sentence()) }
             @if let Some(p) = c.previous.as_ref().and_then(|p| p.share) { ", " (pct(p)) " over the period before" }
-            @if c.seen.share.is_some() { ". The numbers above are as received, not corrected." }
+            @if c.seen.share.is_some() { ". The numbers of OpenLens are as received, not corrected." }
         }
         details {
             summary.small.muted { "What OpenLens cannot see" }

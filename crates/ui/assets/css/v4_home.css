@@ -1,0 +1,26 @@
+/* UI v4: Home (#1314) */
+@layer components {
+  .measures { display: flex; flex-direction: column; gap: 18px; padding: 16px; }
+  .mtiles { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+  .mpanel { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .mpanel + .mpanel { padding-top: 18px; border-top: 1px solid var(--line-2); }
+  .mpanel h2, .home-card h2 { font-size: var(--step-1); font-weight: 600; }
+  .mlink { display: inline-flex; align-items: center; min-height: 24px; margin-left: auto; }
+  .mrows { padding-top: 12px; border-top: 1px solid var(--line-2); }
+  .mrows h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+  .home-card { display: flex; flex-direction: column; gap: 10px; }
+  .home-card p { margin: 0; }
+  .last-line { flex-flow: row wrap; align-items: center; justify-content: space-between; }
+  /* One panel at a time, the one of the tile that is checked. A browser
+     without :has() shows them all. */
+  @supports selector(:has(a)) {
+    .measures > .mpanel { display: none; padding-top: 0; border-top: 0; }
+    .measures:has(#m-people:checked) > #p-people, .measures:has(#m-churn:checked) > #p-churn,
+    .measures:has(#m-errors:checked) > #p-errors, .measures:has(#m-performance:checked) > #p-performance { display: flex; }
+  }
+  @media (max-width: 900px) { .mtiles { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 640px) {
+    .measures { padding: 12px; } .mtiles { gap: 10px; }
+    .mlink { min-height: 44px; }
+  }
+}

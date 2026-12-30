@@ -236,6 +236,37 @@ pub(crate) fn collect_or_none(
         .unwrap_or_default()
 }
 
+/// The newest releases a visit remembers.
+const VISITED: usize = 5;
+
+/// What changed in production since the visit of `user` before this one,
+/// which is recorded (#1060, D-168): the releases, the goals reached and the
+/// findings. It reads what is stored, and counts nothing.
+fn visited(
+    state: &AppState,
+    project: &str,
+    user: &str,
+    shipped: &Shipped,
+) -> Option<openlens_engine::board_visit::SinceVisit> {
+    let newest = shipped.releases.iter().take(VISITED);
+    let marker = |(release, first): &(String, String)| openlens_engine::ReleaseMarker {
+        release: release.clone(),
+        first_seen: first.clone(),
+    };
+    let mut b = openlens_engine::Board {
+        newest_releases: newest.map(marker).collect(),
+        ..openlens_engine::Board::default()
+    };
+    b.in_flight = openlens_engine::commands::in_flight::in_flight(&state.meta, project, &b);
+    let production = openlens_engine::releases::PRODUCTION;
+    b.read_findings(&state.meta, project, production, "UTC");
+    let who = (user, project, production);
+    openlens_engine::board_visit::visit(&state.meta, who, &b, chrono::Utc::now())
+        .inspect_err(|err| tracing::warn!(project, %err, "visit not recorded"))
+        .ok()
+        .flatten()
+}
+
 /// The entry of a goal that was set.
 const GOAL_SET: &str = "A goal was set";
 
@@ -262,7 +293,12 @@ pub(crate) async fn page(
     // Without them, the rest still shows, and the page says it.
     let releases = shipped(&state, &p.id, &tz).await;
     let unread = releases.is_none();
-    let marks = match entries(&state, &p.id, &releases.unwrap_or_default(), &tz) {
+    let releases = releases.unwrap_or_default();
+    // Releases that are not read are not new ones: the visit waits.
+    let since = (!unread)
+        .then(|| visited(&state, &p.id, &v.id, &releases))
+        .flatten();
+    let marks = match entries(&state, &p.id, &releases, &tz) {
         Ok(m) => m,
         Err(e) => {
             return html_page(
@@ -285,10 +321,10 @@ pub(crate) async fn page(
             &info,
             &marks,
             unread,
-            &v.id,
-            v.admin,
+            (&v.id, v.admin),
             &today,
             q.pending().as_ref(),
+            since.as_ref().map(|s| (s, tz.as_str())),
         ),
     )
 }

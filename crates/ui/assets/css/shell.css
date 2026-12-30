@@ -67,18 +67,6 @@
   /* A pill in the top bar (Live's refresh). */
   .signal { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 32px; padding: 4px 12px; border: 1px solid var(--line);
     border-radius: var(--r-pill); background: var(--surface); color: var(--ink-2); font-size: 13px; }
-  /* Production right now (#614): a dot, a word, a line, per cell; they stack on a phone. */
-  .now { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); }
-  .now > * { display: flex; flex-direction: column; gap: 4px; padding: 14px 18px; color: inherit; min-width: 0; }
-  .now > * + * { border-left: 1px solid var(--line-2); }
-  .now a:hover { background: var(--raised); text-decoration: none; }
-  .now .k { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
-  .now .v { font-size: var(--step-1); font-weight: 600; }
-  .now .tone-bad .v { color: var(--bad); }
-  .now .s { font-size: 12.5px; color: var(--muted); }
-  .now .state-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--tone, var(--muted)); }
-  /* Phone: two cells a row, so the strip stays about one screen tall. */
-  @media (max-width: 760px) { .now { grid-template-columns: repeat(2, minmax(0, 1fr)); } .now > * { padding: 10px 12px; } .now > * + * { border-left: 0; } .now > :nth-child(even) { border-left: 1px solid var(--line-2); } .now > :nth-child(n+3) { border-top: 1px solid var(--line-2); } }
 
   /* Phones (#801, B3): a 56 px bar with its border; the menu is a drawer, Filters a sheet. */
   .logo-btn, .bar-btn { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--ink); }

@@ -21,6 +21,7 @@ pub fn feedback_page(
     tz: &str,
     error: Option<&str>,
     themes: Option<&Status>,
+    home: &crate::FromHome,
 ) -> Markup {
     layout(
         "Feedback",
@@ -36,6 +37,7 @@ pub fn feedback_page(
                 },
                 html! {},
             ))
+            (crate::board::moved::feedback(home))
             @if let Some(s) = themes { (switch(p, s)) }
             @match r {
                 None => {
@@ -312,16 +314,32 @@ mod tests {
     #[test]
     fn an_admin_reads_the_texts_grouped_by_feature_and_a_viewer_the_counts() {
         let names = vec![("editor".to_owned(), "Editor".to_owned())];
-        let admin =
-            feedback_page(&demo(), Some(&report(true)), &names, "UTC", None, None).into_string();
+        let admin = feedback_page(
+            &demo(),
+            Some(&report(true)),
+            &names,
+            "UTC",
+            None,
+            None,
+            &FromHome::BeingCounted,
+        )
+        .into_string();
         assert!(admin.contains("Saving lost my day") && admin.contains("Slow to open"));
         assert!(admin.contains(">Editor</a>") && admin.contains("Not great: 1"));
         assert!(admin.contains("2 / 5: 1") && admin.contains("Its page"));
         // What an agent recorded says where it was heard, and links no one.
         assert!(admin.contains("Export keeps timing out") && admin.contains("(from an email)"));
         assert!(admin.contains("Recorded: 1") && !admin.contains("/people/\""));
-        let viewer =
-            feedback_page(&demo(), Some(&report(false)), &names, "UTC", None, None).into_string();
+        let viewer = feedback_page(
+            &demo(),
+            Some(&report(false)),
+            &names,
+            "UTC",
+            None,
+            None,
+            &FromHome::BeingCounted,
+        )
+        .into_string();
         assert!(!viewer.contains("Saving lost my day") && !viewer.contains("Slow to open"));
         assert!(viewer.contains("Only admins read what users wrote."));
         assert!(viewer.contains("Not great: 1"));
@@ -329,7 +347,16 @@ mod tests {
             days: 30,
             ..FeedbackReport::default()
         };
-        let none = feedback_page(&demo(), Some(&empty), &names, "UTC", None, None).into_string();
+        let none = feedback_page(
+            &demo(),
+            Some(&empty),
+            &names,
+            "UTC",
+            None,
+            None,
+            &FromHome::BeingCounted,
+        )
+        .into_string();
         assert!(none.contains("No feedback in the last 30 days."));
         assert!(!none.contains("Turn on"), "no switch for a viewer");
     }
@@ -359,7 +386,16 @@ mod tests {
             }),
         }];
         let off = Status::default();
-        let page = feedback_page(&demo(), Some(&r), &names, "UTC", None, Some(&off)).into_string();
+        let page = feedback_page(
+            &demo(),
+            Some(&r),
+            &names,
+            "UTC",
+            None,
+            Some(&off),
+            &FromHome::BeingCounted,
+        )
+        .into_string();
         assert!(page.contains("Turn on") && page.contains("No AI model is set yet"));
         assert!(page.contains("Saving loses work") && page.contains("1 → 2"));
         // #1128: both rates, the difference and both sizes.
@@ -378,7 +414,16 @@ mod tests {
             note: Some("Export: the model's answer was refused.".into()),
             ..Status::default()
         };
-        let page = feedback_page(&demo(), Some(&r), &names, "UTC", None, Some(&on)).into_string();
+        let page = feedback_page(
+            &demo(),
+            Some(&r),
+            &names,
+            "UTC",
+            None,
+            Some(&on),
+            &FromHome::BeingCounted,
+        )
+        .into_string();
         assert!(page.contains("Turn off") && page.contains("qwen3"));
         assert!(page.contains("Last pass: 2026-12-22") && page.contains("answer was refused"));
         assert!(page.contains("/p/d/feedback/sent"));
@@ -387,8 +432,16 @@ mod tests {
             unread: true,
             ..Status::default()
         };
-        let page =
-            feedback_page(&demo(), Some(&r), &names, "UTC", None, Some(&unread)).into_string();
+        let page = feedback_page(
+            &demo(),
+            Some(&r),
+            &names,
+            "UTC",
+            None,
+            Some(&unread),
+            &FromHome::BeingCounted,
+        )
+        .into_string();
         assert!(page.contains("could not be read now"), "{page}");
         assert!(!page.contains("Turn on") && !page.contains("Turn off"));
     }
