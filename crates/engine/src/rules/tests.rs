@@ -53,7 +53,7 @@ fn a_rule_says_itself_in_plain_words() {
     };
     assert_eq!(
         r.words(),
-        "Active users down by more than 50% over 24 h, against the same time a week before"
+        "Active people down by more than 50% over 24 h, against the same time a week before"
     );
     let draft = Rule {
         value: None,
@@ -234,7 +234,7 @@ fn a_target_of_the_map_is_a_rule_someone_can_accept() {
         }
     };
     let all = [
-        ("completion", 0.8, "Task completion of checkout below 80%"),
+        ("completion", 0.8, "Finished on checkout below 80%"),
         (
             "error_free_sessions",
             0.995,

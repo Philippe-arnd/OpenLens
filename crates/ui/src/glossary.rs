@@ -33,27 +33,27 @@ pub(crate) const KPI: &[(&str, &str)] = &[
         "Accounts created in the period before the churn window started, active in the last 7 days. Churned: inactive for longer than the churn window. People who signed up before the period are counted apart, as existing users.",
     ),
     (
-        "Active users",
+        "Active people",
         "Distinct identified users with at least one event over the board's period: the last 28 whole days by default (a release or a date range when picked), or the last 30 days on a shared board or one release. Known users: identified users seen in the last 90 days. Today, so far: users with an event today. Robots and, unless ticked, the team are left out. When some users are measured anonymously, the number of a period is the average of its days.",
     ),
     (
         "Stickiness",
-        "Daily active users ÷ monthly active users (last 30 days). Higher means people come back more often.",
+        "Daily active people ÷ monthly active people (last 30 days). Higher means people come back more often.",
     ),
     (
-        "Task completion",
+        "Finished",
         "Started tasks that were completed, over the board's period (the last 28 whole days by default): a session that uses a feature with a success event starts one task, completed when it reaches that event. A session counts 30 minutes after its last event. Against the same length before.",
     ),
     (
         "Sessions with a completed task",
-        "Share of the board's period's sessions (the last 28 whole days by default) with a feature use. A session counts 30 minutes after its last event. Shown instead of task completion when the feature map declares no success event: add one to a feature to measure completion.",
+        "Share of the board's period's sessions (the last 28 whole days by default) with a feature use. A session counts 30 minutes after its last event. Shown instead of Finished when the feature map declares no success event: add one to a feature to measure completion.",
     ),
     (
         "Sessions with errors",
         "Share of the board's period's sessions (the last 28 whole days by default) with at least one captured error.",
     ),
     (
-        "Largest paint p75",
+        "Performance",
         "Largest Contentful Paint at the 75th percentile, last 7 days: how long until the main content is on screen. Good up to 2.5 s, poor over 4 s (the public thresholds).",
     ),
     (
@@ -106,10 +106,10 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Active accounts",
-        "Of the accounts with 3 known users or more, those with a user active in the last 30 days, and the largest falls of the share of active users against the 30 days before. Smaller accounts are never named.",
+        "Of the accounts with 3 known users or more, those with a user active in the last 30 days, and the largest falls of the share of active people against the 30 days before. Smaller accounts are never named.",
     ),
     (
-        "Churn rate",
+        "Churn",
         "Users active at the start of the window who have had no event since, ÷ users active at the start.",
     ),
     (
@@ -355,7 +355,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ("Bounce", "Share of sessions with at most one interaction."),
     (
         "Adoption",
-        "Share of the period's active users who used the feature; hover for the count.",
+        "Share of the period's active people who used the feature; hover for the count.",
     ),
     (
         "Task time",

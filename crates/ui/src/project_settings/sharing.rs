@@ -16,7 +16,7 @@ pub(super) fn sharing(v: &SettingsView<'_>, base: &str) -> Markup {
         @if let Some(card) = &v.status_page { (card) }
         @if !v.admin { section.card { p.muted { "Admins make and revoke share links." } } }
         @if v.admin {
-            p.small #share { "A read-only link to the Focus board or the weekly digest, for people without an account: no SQL, people, replays or settings behind it. Filters are fixed when the link is made." }
+            p.small #share { "A read-only link to Home or the weekly digest, for people without an account: no SQL, people, replays or settings behind it. Filters are fixed when the link is made." }
             (crate::components::action_dialog(
                 &crate::components::ActionDialog {
                     id: "share-new",
@@ -33,7 +33,7 @@ pub(super) fn sharing(v: &SettingsView<'_>, base: &str) -> Markup {
                         fieldset.field {
                             legend { "What" }
                             div.seg {
-                                label { input type="radio" name="scope" value="board" checked[scope != "digest"]; "Focus board" }
+                                label { input type="radio" name="scope" value="board" checked[scope != "digest"]; "Home" }
                                 label { input type="radio" name="scope" value="digest" checked[scope == "digest"]; "Weekly digest" }
                             }
                         }

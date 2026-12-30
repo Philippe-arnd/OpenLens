@@ -1,4 +1,4 @@
-//! The Focus board's Outcomes tiles (#616, #613), split from `tests.rs`
+//! Home's Outcomes tiles (#616, #613), split from `tests.rs`
 //! to keep each file under 1000 lines (#307).
 
 use super::tests::{between, full, page, project, shared_page};
@@ -35,7 +35,7 @@ fn reach_counts_the_window_and_today_comes_second() {
         "the two must differ to tell them apart"
     );
     let html = page(&b);
-    let reach = outcome(&html, "Active users");
+    let reach = outcome(&html, "Active people");
     let headline = between(reach, r#"class="kpi-value""#, "</div>");
     assert!(
         headline.ends_with(&format!(">{}", compact(window))),
@@ -84,7 +84,7 @@ fn a_tile_without_a_comparison_shows_no_delta() {
         samples: 121,
     }];
     let html = page(&b);
-    let retention = outcome(&html, "Churn rate");
+    let retention = outcome(&html, "Churn");
     assert!(!retention.contains(r#"class="delta "#), "{retention}");
     assert!(
         retention.contains(&pct(churn.rate().unwrap())),
@@ -97,7 +97,7 @@ fn a_tile_without_a_comparison_shows_no_delta() {
         )),
         "{retention}"
     );
-    let speed = outcome(&html, "Largest paint p75");
+    let speed = outcome(&html, "Performance");
     let good = openlens_engine::vitals_guide("LCP").unwrap().good;
     assert!(!speed.contains(r#"class="delta "#), "{speed}");
     assert!(
@@ -109,7 +109,7 @@ fn a_tile_without_a_comparison_shows_no_delta() {
     b.churn = None;
     b.vitals.clear();
     let html = page(&b);
-    for label in ["Churn rate", "Largest paint p75"] {
+    for label in ["Churn", "Performance"] {
         let tile = outcome(&html, label);
         assert!(!tile.contains(r#"class="delta "#), "{tile}");
         assert!(tile.contains("—") && !tile.contains(">0%"), "{tile}");
@@ -254,7 +254,7 @@ fn the_users_of_a_day_say_which_day_with_anonymous_users() {
     b.users.dau = 900;
     let said = |b: &Board| {
         let html = page(b);
-        let reach = outcome(&html, "Active users");
+        let reach = outcome(&html, "Active people");
         [
             reach.contains("900 today, so far"),
             reach.contains("900 on the fuller of today and yesterday"),
@@ -301,7 +301,10 @@ fn a_share_link_tells_nothing_about_one_or_two_people() {
             ..Default::default()
         }],
     });
-    b.in_flight.goals = vec![goal("Stickiness (DAU ÷ MAU)"), goal("Monthly active users")];
+    b.in_flight.goals = vec![
+        goal("Stickiness (DAU ÷ MAU)"),
+        goal("Monthly active people"),
+    ];
     let of = |people: Option<i64>| {
         let mut b = b.clone();
         b.population = Some(openlens_engine::population::Population {
@@ -314,7 +317,7 @@ fn a_share_link_tells_nothing_about_one_or_two_people() {
     let theirs = [
         "2 known in detail",
         "nurse: 1",
-        "Churn rate",
+        "Definition: Churn\"",
         "Signup rate",
         "Stickiness",
         "Based on them.",
@@ -327,7 +330,7 @@ fn a_share_link_tells_nothing_about_one_or_two_people() {
         }
         assert!(html.contains(why), "{people:?}: {html}");
         // Everybody makes these.
-        for kept in [">search<", "Task completion", "Monthly active users"] {
+        for kept in [">search<", "Finished", "Monthly active people"] {
             assert!(html.contains(kept), "{people:?}, {kept}: {html}");
         }
         assert!(html.contains("2 goals") && html.contains("And 1 more."));
@@ -348,7 +351,7 @@ fn reach_moves_as_its_averages_did_before_they_were_rounded() {
     let w = b.window.as_mut().unwrap();
     w.current.users = 2;
     w.previous.as_mut().unwrap().users = 1;
-    let moved = |b: &Board| outcome(&page(b), "Active users").to_owned();
+    let moved = |b: &Board| outcome(&page(b), "Active people").to_owned();
     assert!(moved(&b).contains("+100%"), "{}", moved(&b));
     b.window.as_mut().unwrap().users_change = Some(0.1);
     let reach = moved(&b);

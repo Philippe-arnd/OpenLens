@@ -30,7 +30,7 @@ pub fn timeline(
         html! {
             div.heading { div {
                 h1 { "Timeline" }
-                p.muted { "What changed, last 90 days: releases, flag and survey changes, feature map pushes, alerts, and notes. Each day with a change is marked on the active users chart." }
+                p.muted { "What changed, last 90 days: releases, flag and survey changes, feature map pushes, alerts, and notes. Each day with a change is marked on the active people chart." }
             } }
             (crate::components::action_dialog(
                 &crate::components::ActionDialog {
@@ -39,7 +39,7 @@ pub fn timeline(
                     label: "Add a note",
                     action: &format!("/p/{}/timeline", p.id),
                     submit: "Add the note",
-                    note: html! { "Anyone signed in can add one. It shows here and on the active users chart." },
+                    note: html! { "Anyone signed in can add one. It shows here and on the active people chart." },
                     open: false,
                 },
                 html! {
@@ -54,7 +54,7 @@ pub fn timeline(
             }
             (crate::live_screens::timeline_table(p.id, marks, me, admin))
             @if let Some((m, id)) = deleting {
-                (crate::detail::word_dialog("Delete this note?", html! { "“" (m.text) "” leaves the timeline and the active users chart." },
+                (crate::detail::word_dialog("Delete this note?", html! { "“" (m.text) "” leaves the timeline and the active people chart." },
                     &format!("/p/{}/timeline/{id}/delete", p.id), Confirm::Delete, "Delete", &page))
             }
         },

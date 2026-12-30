@@ -161,7 +161,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
     (
         "record_ticket",
         &[
-            "OpenLens keeps the metric and its value now, and follows the issue to the release that ships it. It never says what the change did: read `measure_ticket` when you want, then conclude with `record_finding` (kind `ticket`, subject the ticket's `fp`). That conclusion goes to the learning log (`tickets`), to the Focus board, and to the issue as a comment when it is on the project's GitHub repository.",
+            "OpenLens keeps the metric and its value now, and follows the issue to the release that ships it. It never says what the change did: read `measure_ticket` when you want, then conclude with `record_finding` (kind `ticket`, subject the ticket's `fp`). That conclusion goes to the learning log (`tickets`), to Home, and to the issue as a comment when it is on the project's GitHub repository.",
         ],
     ),
     (

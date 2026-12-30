@@ -36,7 +36,7 @@ fn label(link: &str) -> &str {
         "releases" => "Releases",
         "replays" => "Replays",
         "tickets" => "Tickets",
-        _ => "Focus board",
+        _ => "Home",
     }
 }
 
@@ -216,7 +216,7 @@ pub fn next_actions(p: &ProjectInfo<'_>, v: &Inbox, admin: bool, orders: &Markup
                         p { "No finding waits for a decision right now"
                             @if v.dismissed > 0 { " (" (v.dismissed) " dismissed for now)" } ". That does not say that all is well: only that nobody asks you anything." }
                         div.actions {
-                            a.btn.primary href={ "/p/" (p.id) } { "Open the Focus board" }
+                            a.btn.primary href={ "/p/" (p.id) } { "Open Home" }
                             a.btn href={ "/p/" (p.id) "/tickets" } { "Tickets" }
                         }
                     }

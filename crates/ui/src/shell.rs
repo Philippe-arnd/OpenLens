@@ -33,7 +33,7 @@ pub(crate) const NAV: &[NavGroup] = &[
     NavGroup {
         label: HOME,
         icon: "board",
-        tabs: &[("", HOME, &[HOME, "Focus board"])],
+        tabs: &[("", HOME, &[HOME])],
     },
     NavGroup {
         label: ACTIONS,

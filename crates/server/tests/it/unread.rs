@@ -90,7 +90,7 @@ async fn a_board_shows_the_blocks_it_could_read_and_names_the_other() {
     let r = get(&h, "/p/default", Some(&owner), false).await;
     let html = body_text(r).await;
     assert!(html.contains("Could not be read now: Web Vitals"), "{html}");
-    assert!(html.contains(why) && html.contains("Active users"));
+    assert!(html.contains(why) && html.contains("Active people"));
     // Behind a link: the same, but why, and it is not kept.
     for _ in 0..2 {
         let r = get(&h, &link, None, false).await;

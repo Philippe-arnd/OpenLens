@@ -158,7 +158,7 @@ impl Metric {
 fn metrics(b: &Board) -> [Metric; 4] {
     [
         Metric {
-            name: "Active users",
+            name: "Active people",
             of: |d| Some(d.users as f64),
             range: |_| None,
             unit: "",

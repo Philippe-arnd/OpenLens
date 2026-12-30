@@ -212,7 +212,7 @@ fn setup_chip(steps: &[SetupStep], href: &str) -> Option<Markup> {
     })
 }
 
-/// The chip of [`setup_chip`] from its counts (the Focus board keeps only
+/// The chip of [`setup_chip`] from its counts (Home keeps only
 /// them).
 pub(crate) fn steps_chip(done: usize, total: usize, href: &str) -> Markup {
     html! {

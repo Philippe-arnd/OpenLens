@@ -252,7 +252,7 @@ async fn run_tool(
                 role: arg("role"),
             };
             match ask_cmd::Board::run(state, &caller, input).await {
-                Ok(b) => (kpi::table(&b), Some(("Focus board".into(), base))),
+                Ok(b) => (kpi::table(&b), Some(("Home".into(), base))),
                 Err(e) => (failed(&e), None),
             }
         }

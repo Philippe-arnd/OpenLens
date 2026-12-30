@@ -1,4 +1,4 @@
-/* Focus board v2 (#543) */
+/* The board of Home (#543) */
 @layer components {
   /* The mockup's rhythm (#588): 32px between parts. */
   .board { display: flex; flex-direction: column; gap: 32px; padding-top: 12px; }
@@ -99,14 +99,14 @@
     border-radius: var(--r-s); background: var(--surface); color: var(--ink); font-size: 12.5px; line-height: 1.45;
     box-shadow: var(--shadow-pop); }
   /* Each ⓘ anchors its own popover (ids: the CSP forbids style=). */
-  #kpi-active-users-btn { anchor-name: --kpi-active-users; }
-  #kpi-active-users { position-anchor: --kpi-active-users; }
-  #kpi-task-completion-btn { anchor-name: --kpi-task-completion; }
-  #kpi-task-completion { position-anchor: --kpi-task-completion; }
+  #kpi-active-people-btn { anchor-name: --kpi-active-people; }
+  #kpi-active-people { position-anchor: --kpi-active-people; }
+  #kpi-finished-btn { anchor-name: --kpi-finished; }
+  #kpi-finished { position-anchor: --kpi-finished; }
   #kpi-sessions-with-a-completed-task-btn { anchor-name: --kpi-sessions-with-a-completed-task; }
   #kpi-sessions-with-a-completed-task { position-anchor: --kpi-sessions-with-a-completed-task; }
-  #kpi-largest-paint-p75-btn { anchor-name: --kpi-largest-paint-p75; }
-  #kpi-largest-paint-p75 { position-anchor: --kpi-largest-paint-p75; }
+  #kpi-performance-btn { anchor-name: --kpi-performance; }
+  #kpi-performance { position-anchor: --kpi-performance; }
   #kpi-revenue-btn { anchor-name: --kpi-revenue; }
   #kpi-revenue { position-anchor: --kpi-revenue; }
   #kpi-sessions-with-errors-btn { anchor-name: --kpi-sessions-with-errors; }

@@ -1,6 +1,6 @@
 //! *Get started* (#777): the engine's `setup.status` as the card on `/`
 //! (before the first project) and `/setup`, the compact line atop the
-//! projects and the Focus board, and `/setup/agent`, which makes the
+//! projects and Home, and `/setup/agent`, which makes the
 //! coding agent's `write` token (#776) and shows the one block to paste
 //! into the agent (#799). Admins of every project only: the steps are the
 //! instance's. For agents, the REST routes of `setup.activity` and
