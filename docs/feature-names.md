@@ -5,7 +5,8 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Name | What it is |
 | --- | --- |
 | Home | The first page of a project (Focus board before 0.21): the measures, then the findings recorded by the owner or their agent, by the priority they gave (#1148, D-212) |
-| Feature map | `openlens.features.yaml`, the declared features and roles of an app. Its page is Product › Features, `/p/{id}/map` (D-396) |
+| Feature map | `openlens.features.yaml`, the declared features and roles of an app. Its page is `/p/{id}/map` (D-396), behind the button *Map* of the Features page |
+| Features (page) | Product › Features, `/p/{id}/features` (#1361): every feature of the map over the period, with the share of the active people who used it, the share of them who finished, and the files that releases changed in it (`features.subtraction`'s effort, over the same days). A drawing sets the changes against the use; without known changes it gives way to the reason. No limit and no verdict on it |
 | Value moment | The early behaviour of those who stay: the `retention` comparisons of `insights`, for one use of a feature or several |
 | Retention comparisons | Kind `retention` of `insights`: who stayed among those who used a feature in their first week, against the others. Called *stick drivers* before 0.19 |
 | Visitors | The board's block for anonymous traffic, shown only when there is some: entry pages and channels with bounce and signup rate |
@@ -141,7 +142,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Mood check | One question to the app's users, *How's it going today?*, with three answers in one tap (`$mood`), at most once every 30 days per browser, off until a person approves it (#1083, D-177) |
 | What unhappy sessions have in common | The `unhappy` candidates of `insights` (#1085, D-181, D-218): what the sessions whose latest mood-check answer was *Not great* met before answering, against the others' (an error, a failed request, a page rated poor, a feature used, a recorded friction), with both shares, both group sizes, the difference and up to 3 recorded *Not great* sessions; `readiness.unhappy` says why nothing is compared |
 | Candidate | One comparison OpenLens made, in `insights` and the map's `candidates` (#1149, D-218): both groups with their sizes, the difference, its 95% interval and p. Not a conclusion: the owner or their agent filters and judges |
-| How features are cut | On the Features page and a feature's page: the features that sessions split, use together or walk in another order, as numbers to weigh (#1149) |
+| How features are cut | On the page of the feature map and a feature's page: the features that sessions split, use together or walk in another order, as numbers to weigh (#1149) |
 | Range | `<rate>_range` in `board`, `kpi_report`, `accounts` and `map_overview`, the hover text of a rate, the band of *Trends* (#1097, D-240): the 95% range of a rate, wider with fewer people |
 | Capture coverage | `capture_coverage` in `board`, `kpi_report` and `verify`, the *Seen* line under the board's tiles (#1099, D-241): the share of the pages the server served that a browser reported, unknown without a server SDK |
 | Findings | `findings.*`, `findings`, `record_finding` and `close_finding` in MCP, `openlens-cli findings` (#1144, D-209): what the agent or the owner concluded about a release, a ticket, a feature, an account or the app, with the reason, the numbers OpenLens read, the author, the date and every version. *Not analysed yet* is the state without one. How to reach one is in [the analysis guide](agents/analyze.md) |

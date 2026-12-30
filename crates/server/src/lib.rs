@@ -47,6 +47,7 @@ mod environments;
 mod errpages;
 mod explore;
 mod features;
+mod features_list;
 mod feedback;
 mod feedback_themes;
 mod findings;

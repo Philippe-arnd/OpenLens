@@ -16,7 +16,7 @@ const MAP: &str = "features:\n  - key: reading\n    name: Reading\n    success: 
 
 /// Four people who use *reading* in the release 1.2.0 with a flag on. Two of
 /// them reach its success, and one meets an error.
-async fn seeded() -> Harness {
+pub(super) async fn seeded() -> Harness {
     let h = harness();
     h.state.meta.save_feature_map("default", MAP).unwrap();
     let mut events = Vec::new();
@@ -155,7 +155,6 @@ async fn the_old_address_of_the_map_opens_it_and_still_saves() {
         assert!(to.starts_with("/p/default/map?done="), "{from}: {to}");
     }
     for (old, new) in [
-        ("/p/default/features", "/p/default/map"),
         ("/p/default/features?v=1", "/p/default/map?v=1"),
         ("/p/default/features?done=1", "/p/default/map?done=1"),
     ] {

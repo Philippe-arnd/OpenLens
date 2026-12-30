@@ -53,6 +53,12 @@ fn places() -> Vec<Page> {
         }
     }
     add(Page {
+        label: "Feature map",
+        path: "/map",
+        section: Some("Product"),
+        icon: "layers",
+    });
+    add(Page {
         label: "Break down",
         path: "/breakdown?by=role",
         section: Some("Behaviour"),
@@ -64,7 +70,6 @@ fn places() -> Vec<Page> {
 /// Other words that find a page, such as the name it had: (path, words).
 const ALIASES: &[(&str, &[&str])] = &[
     ("", &["focus board", "dashboard", "board"]),
-    ("/map", &["feature map"]),
     ("/breakdown?by=role", &["breakdown"]),
 ];
 

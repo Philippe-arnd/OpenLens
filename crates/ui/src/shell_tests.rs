@@ -102,7 +102,7 @@ fn the_sidebar_has_distinct_icons_and_every_page_keeps_its_url() {
         "/releases",
         "/revenue",
         "/flows",
-        "/map",
+        "/features",
         "/digest",
         "/settings",
         "/routes",
@@ -121,6 +121,8 @@ fn the_sidebar_has_distinct_icons_and_every_page_keeps_its_url() {
         let link = format!("href=\"/p/d{old}\"");
         assert!(page.contains(&link), "{old} is linked");
     }
+    // The map has no tab: the palette and the Features page lead to it.
+    assert!(page.contains("href=\"/p/d/map\""), "the map is linked");
     // The pages of all projects are in the project switch.
     let switch = &page[page.find("id=\"switch-menu\"").unwrap()..];
     let switch = &switch[..switch.find("</div>").unwrap()];
@@ -394,7 +396,7 @@ fn moved_pages_have_their_new_section_in_the_trail_the_tabs_and_the_sidebar() {
     for (title, section, first, path) in [
         ("Timeline", "Releases", "/releases", "/timeline"),
         ("Releases", "Releases", "/releases", "/releases"),
-        ("Goals", "Product", "/map", "/goals"),
+        ("Goals", "Product", "/features", "/goals"),
         ("Revenue", "People", "/audience", "/revenue"),
     ] {
         let c = Crumbs::of(title, Some(&p)).render().into_string();

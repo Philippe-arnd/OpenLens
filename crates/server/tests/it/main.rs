@@ -48,6 +48,7 @@ mod evidence;
 mod feature_health;
 mod feature_tabs;
 mod features;
+mod features_list;
 mod findings;
 mod flag_marks;
 mod followup;

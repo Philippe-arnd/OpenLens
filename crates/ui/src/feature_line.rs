@@ -129,7 +129,7 @@ pub fn ring(share: f64) -> Markup {
 
 /// The bar of a share, on the scale of the whole list (`longest`). A clear
 /// gain is its end in green; a clear loss is a dashed outline after it.
-fn bar(share: f64, change: Option<Change>, longest: f64) -> Markup {
+pub(crate) fn bar(share: f64, change: Option<Change>, longest: f64) -> Markup {
     let way = way(share, change);
     let before = change.map_or(share, |c| c.before);
     let at = |v: f64| ratio(v, longest);
@@ -157,12 +157,11 @@ fn bar(share: f64, change: Option<Change>, longest: f64) -> Markup {
 }
 
 /// The largest share the list draws: now, or before when it is outlined.
-fn longest(lines: &[FeatureLine<'_>]) -> f64 {
-    lines
-        .iter()
-        .map(|l| match l.change.filter(|c| c.clear) {
-            Some(c) => l.share.max(c.before),
-            None => l.share,
+pub(crate) fn longest_of(shares: impl Iterator<Item = (f64, Option<Change>)>) -> f64 {
+    shares
+        .map(|(share, change)| match change.filter(|c| c.clear) {
+            Some(c) => share.max(c.before),
+            None => share,
         })
         .filter(|v| v.is_finite())
         .fold(0.0, f64::max)
@@ -173,7 +172,7 @@ fn longest(lines: &[FeatureLine<'_>]) -> f64 {
 /// words. A screen reader gets one sentence per line.
 #[must_use]
 pub fn feature_lines(lines: &[FeatureLine<'_>]) -> Markup {
-    let longest = longest(lines);
+    let longest = longest_of(lines.iter().map(|l| (l.share, l.change)));
     html! {
         div.flines {
             @for l in lines { (feature_line(l, longest)) }

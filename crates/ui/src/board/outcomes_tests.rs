@@ -153,7 +153,7 @@ fn each_outcome_opens_its_page_with_the_board_filters() {
     };
     let html = board(&project(), &full(), &f, "h", None, &[]).into_string();
     let tiles = between(&html, r#"id="out-h""#, "</section>");
-    for path in ["/audience", "/map", "/churn", "/errors", "/pages"] {
+    for path in ["/audience", "/features", "/churn", "/errors", "/pages"] {
         let href = detail_url("p1", path, &f).replace('&', "&amp;");
         assert!(
             tiles.contains(&format!(r#"href="{href}""#)),

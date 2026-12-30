@@ -11,7 +11,7 @@ use crate::AppState;
 use crate::auth;
 use crate::web::html_page;
 
-async fn project(state: &AppState, id: &str) -> Option<openlens_meta::Project> {
+pub(crate) async fn project(state: &AppState, id: &str) -> Option<openlens_meta::Project> {
     let meta = state.meta.clone();
     let id = id.to_owned();
     tokio::task::spawn_blocking(move || meta.project(&id))
@@ -22,7 +22,7 @@ async fn project(state: &AppState, id: &str) -> Option<openlens_meta::Project> {
 
 /// What says that the map is not known: it does not look like a project
 /// without one (#1277).
-const UNREAD: &str = "The feature map could not be read now";
+pub(crate) const UNREAD: &str = "The feature map could not be read now";
 
 /// The page, when the map or its versions cannot be read.
 fn unread(err: &openlens_meta::MetaError) -> Response {
@@ -40,8 +40,9 @@ pub(crate) struct PageQuery {
     done: Option<String>,
 }
 
-/// `GET /p/{id}/features`: where the map was. It opens the map, with what
-/// was asked: the version, the filters and the notice of a save.
+/// An address the map had before it had its own (`/p/{id}/features?v=2`): it
+/// opens the map with what was asked, the version, the filters and the notice
+/// of a save.
 pub(crate) async fn moved(
     _: crate::access::Session,
     Path(id): Path<String>,
