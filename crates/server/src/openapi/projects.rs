@@ -45,6 +45,12 @@ pub(super) const ROUTES: &[super::Route] = &[
         "Delete a project and all its data (`?confirm=`).",
     ),
     (
+        "DELETE",
+        "/api/projects/{project}/data",
+        "admin",
+        "Erase what a project collected and keep the project, its key and its settings. `?confirm=` the project's name. People who were forgotten stay forgotten. When a part could not go, the error names it: run it again. Backups made before still hold the data.",
+    ),
+    (
         "POST",
         "/api/projects/{project}/sql",
         "read",
