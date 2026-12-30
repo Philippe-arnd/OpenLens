@@ -321,7 +321,7 @@ async fn storage_and_backups_from_the_dashboard() {
     )
     .await;
     assert_eq!(h.state.meta.setting("s3:secret").unwrap().unwrap(), sealed);
-    // A refused save (#1028 B6): a 400 with the S3 dialog open, the error
+    // A refused save (#1028 B6): a 400 with the line of the copy open, the error
     // inside, the endpoint as typed; the secret is never echoed nor kept.
     let (status, page) = post_form_body(
         &h,
@@ -331,16 +331,11 @@ async fn storage_and_backups_from_the_dashboard() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let at = page.find(r#"id="s3-edit""#).unwrap();
-    let dialog = &page[page[..at].rfind("<dialog").unwrap()..];
-    let dialog = &dialog[..dialog.find("</dialog>").unwrap()];
-    assert!(dialog.contains(" open"), "{dialog}");
-    assert!(
-        dialog.contains("The endpoint starts with https://"),
-        "{dialog}"
-    );
-    assert!(dialog.contains(r#"value="ftp://minio.local""#), "{dialog}");
-    assert!(dialog.contains(r#"value="other-bucket""#), "{dialog}");
+    let line = &page[page.find(r#"id="line-copy""#).unwrap()..];
+    let line = &line[..line.find("</form>").unwrap()];
+    assert!(line.contains("The endpoint starts with https://"), "{line}");
+    assert!(line.contains(r#"value="ftp://minio.local""#), "{line}");
+    assert!(line.contains(r#"value="other-bucket""#), "{line}");
     assert!(!page.contains("Hush123456"));
     assert_eq!(h.state.meta.setting("s3:secret").unwrap().unwrap(), sealed);
     let test = router(h.state.clone())
@@ -379,7 +374,7 @@ async fn storage_and_backups_from_the_dashboard() {
             .unwrap(),
     )
     .await;
-    assert!(bad.contains("keep 1 to 60"));
+    assert!(bad.contains("Keep 1 to 60"));
     post_form(
         &h,
         "/settings/storage/backups",
@@ -503,6 +498,15 @@ async fn the_feature_flow_page_and_api() {
     let v: serde_json::Value = serde_json::from_str(&v).unwrap();
     assert_eq!(v["period"]["from"], first.to_string(), "{v}");
     assert_eq!(v["steps"][0][0][0], "cart", "{v}");
+    // The page keeps both, as its forms send them.
+    let both = format!("/p/default/flows?from={first}&to={today}&from=cart");
+    let page = body_text(get(&h, &both, Some(&owner), false).await).await;
+    let kept = r#"<option value="cart" selected>"#;
+    assert!(page.contains("The way to a first success"), "{page}");
+    assert!(
+        page.contains(r#"name="from" value="cart""#) || page.contains(kept),
+        "{page}"
+    );
 }
 
 #[tokio::test]

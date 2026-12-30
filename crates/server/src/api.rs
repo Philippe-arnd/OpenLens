@@ -14,6 +14,7 @@ use crate::{AppState, auth};
 
 mod actions;
 mod board;
+mod digest_email;
 mod evidence;
 mod feature_map;
 mod feature_trend;
@@ -28,7 +29,9 @@ mod tokens;
 mod transfer;
 mod uptime;
 mod users;
+pub(crate) use feature_map::save_churn_window;
 use feature_map::*;
+pub(crate) use projects::erase_collected;
 use projects::*;
 use reads::*;
 use tokens::*;
@@ -186,6 +189,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .merge(feature_trend::routes())
         .merge(pages::routes())
         .merge(mood::routes())
+        .merge(digest_email::routes())
 }
 
 /// Largest import chunk, in bytes (the CLI sends ~5,000 lines per chunk).

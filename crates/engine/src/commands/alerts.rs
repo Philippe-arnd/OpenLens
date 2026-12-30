@@ -27,6 +27,7 @@ use super::{Access, Caller, Command, Error, Host};
 use crate::environments::{NOTIFY, incident_rule, split_incident_rule};
 use crate::maintenance::{PRODUCTION, counted, overlap_seconds, running_at};
 
+pub mod change;
 pub mod email;
 pub mod health;
 mod quiet;
@@ -95,11 +96,18 @@ impl Settings {
     /// # Errors
     /// They cannot be read: that is not a project that set none.
     pub fn read(meta: &Meta, project: &str) -> Result<Self, MetaError> {
-        match meta.project_setting(project, "alerts")? {
-            None => Ok(Self::default()),
-            Some(j) => serde_json::from_str(&j)
-                .map_err(|_| MetaError::Invalid("the stored alert settings cannot be read")),
-        }
+        Self::parse(meta.project_setting(project, "alerts")?)
+    }
+
+    /// The settings from what is stored.
+    fn parse(stored: Option<String>) -> Result<Self, MetaError> {
+        stored.map_or_else(
+            || Ok(Self::default()),
+            |j| {
+                serde_json::from_str(&j)
+                    .map_err(|_| MetaError::Invalid("the stored alert settings cannot be read"))
+            },
+        )
     }
 
     /// [`Self::read`] for the passes, which go on with the defaults.
@@ -479,28 +487,28 @@ impl Command for GetSettings {
 pub struct SetSettingsInput {
     /// Project id.
     pub project: String,
-    /// The new settings.
+    /// The settings to change, by name; the others stay as they are.
     #[serde(flatten)]
-    pub settings: Settings,
+    pub change: serde_json::Map<String, serde_json::Value>,
 }
 
-/// `alerts.set`: store a project's alert settings, once checked.
+/// `alerts.set`: change some of a project's alert settings, once checked,
+/// and answer them all.
 pub struct SetSettings;
 
 impl Command for SetSettings {
     const NAME: &'static str = "alerts.set";
     const ACCESS: Access = Access::Write;
     type Input = SetSettingsInput;
-    type Output = ();
+    type Output = Settings;
 
-    async fn run<H: Host>(host: &H, _: &Caller, input: SetSettingsInput) -> Result<(), Error> {
+    async fn run<H: Host>(
+        host: &H,
+        _: &Caller,
+        input: SetSettingsInput,
+    ) -> Result<Settings, Error> {
         let p = project(host, &input.project).await?;
-        input.settings.validate().map_err(Error::Invalid)?;
-        let j =
-            serde_json::to_string(&input.settings).map_err(|e| Error::Storage(e.to_string()))?;
-        host.meta()
-            .set_project_setting(&p.id, "alerts", &j)
-            .map_err(|e| Error::Storage(e.to_string()))
+        change::store(host.meta(), &p.id, &input.change)
     }
 }
 

@@ -504,7 +504,7 @@ pub fn set_icon_source(source: fn(&str) -> bool) {
     let _ = ICON.set(source);
 }
 
-fn has_icon(id: &str) -> bool {
+pub(crate) fn has_icon(id: &str) -> bool {
     ICON.get().is_some_and(|f| f(id))
 }
 

@@ -198,7 +198,7 @@ async fn quiet_hours_hold_non_urgent_alerts_and_down_shows_on_the_board() {
         &h,
         "/p/default/settings/alerts",
         &owner,
-        "down=on&down_wait=2&health_path=%2F",
+        "quiet_start=&quiet_end=",
     )
     .await;
     openlens_server::alert_tick(&h.state, 3).await;

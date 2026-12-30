@@ -163,6 +163,7 @@ pub(crate) fn routes() -> Router<AppState> {
             get(crate::ask::page).post(crate::ask::ask),
         )
         .route("/p/{project}/ask/confirm", post(crate::ask::confirm))
+        .route("/p/{project}/ask/decline", post(crate::ask::decline))
         .route("/p/{project}/ask/clear", post(crate::ask::clear))
         .route("/p/{project}/ask/privacy", post(crate::ask::privacy))
         .route("/p/{project}/ask/sent", get(crate::ask::sent))
@@ -304,6 +305,8 @@ pub(crate) fn routes() -> Router<AppState> {
             "/p/{project}/settings",
             get(crate::settings::page).post(crate::settings::save),
         )
+        .route("/p/{project}/settings/left", post(crate::settings::left))
+        .route("/p/{project}/settings/icon", post(crate::settings::icon))
         .route(
             "/p/{project}/settings/rotate-key",
             post(crate::settings::rotate),
@@ -312,8 +315,17 @@ pub(crate) fn routes() -> Router<AppState> {
             "/p/{project}/settings/delete",
             post(crate::settings::delete),
         )
+        .route(
+            "/p/{project}/settings/erase-data",
+            post(crate::settings::erase_data),
+        )
+        .route(
+            "/p/{project}/settings/person",
+            get(crate::settings::find_person),
+        )
         .route("/p/{project}/export", get(crate::settings::export))
         .route("/p/{project}/digest", get(digest_page))
+        .route("/p/{project}/digest/email", post(digest_email))
         .route("/p/{project}/heatmap.json", get(heatmap_json))
         .route("/p/{project}/heatmap/overlay", get(heatmap_overlay))
         .route("/assets/player.js", get(player_js))

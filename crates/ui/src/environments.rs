@@ -1,12 +1,14 @@
-//! The *Environments* tab of project settings (#410): hosts per
-//! environment, host rules, aliases, hidden environments and the monitors
-//! of non-production environments. Every form posts to the same handler,
-//! which runs the engine commands the API runs.
+//! The *Environments* tab of project settings (#410, #1422): the addresses
+//! to sort, the environments with their check, and the rules. Every form
+//! posts to the same handler, which runs the engine commands the API runs.
 
 use super::*;
-use crate::project_settings::form_foot;
+use crate::components::{ActionDialog, dialog_box};
+use crate::draw::Tone;
+use crate::rows::SettingRow;
+use crate::setting_line::{card_head, columns};
 use openlens_engine::environments::{
-    ACTIVE_DAYS, AllowPreview, AllowReport, AllowStatus, Environments, LOG, MAX_ALLOWED,
+    ACTIVE_DAYS, AllowPreview, AllowReport, AllowStatus, Environments, HostRow, LOG, MAX_ALLOWED,
     MAX_RELABEL_DAYS, NOTIFY, RELABEL_DAYS, Relabelled,
 };
 
@@ -85,326 +87,522 @@ fn env_select(p: &EnvPick<'_>, e: &Environments, er: &crate::FormErrors, hint: M
     }
 }
 
-/// The tab's content, from the settings page's view: the project's time
-/// zone (for the times shown), the dry runs, the allow-list and the
-/// errors of a host rule just posted (#683).
+/// The usual names in a picker's hint.
+fn ignore_hint() -> Markup {
+    html! { code { "ignore" } " drops its events." }
+}
+
+/// "1 event", "1.2k events".
+fn events(n: i64) -> String {
+    match n {
+        1 => "1 event".to_owned(),
+        n => format!("{} events", compact(n)),
+    }
+}
+
+/// The tab's content, from the settings page's view (#1422): the addresses
+/// to sort, the environments, then the rules. The route takes an App
+/// maintainer too (#1416).
 pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> Markup {
-    // The route takes an App maintainer too (#1416).
-    let (wire, tz, er) = (v.wire, v.timezone, &v.errors);
-    let relabel = v.relabel.as_ref();
-    let allow = v.allow.as_ref();
-    let allow_preview = v.allow_preview.as_ref();
-    // Where the add dialogs post: the tab's handler.
-    let action = format!("{base}/environments");
-    let mut seen: Vec<&str> = Vec::new();
-    for h in &e.hosts {
-        if !seen.contains(&h.environment.as_str()) {
-            seen.push(&h.environment);
-        }
-    }
-    for h in &e.hidden {
-        if !seen.contains(&h.as_str()) {
-            seen.push(h);
-        }
-    }
     html! {
-        section.card.wide #environments {
-            h2.mint { (icon("route")) "Environments" }
-            p.small { "Each event's environment comes from its page address. The app's own setting wins, then a host rule below, then the usual hostname patterns (localhost, staging., …). A host that nothing matches is stored as " code { "unknown" } " and never counted as production. " code { "ignore" } " drops a host's events at ingestion. Aliases rename an environment the app sends. Rules and aliases apply to events received from now on." }
-            @if !e.unclassified.is_empty() {
-                (unclassified(base, wire, e))
+        @if !e.unclassified.is_empty() { (to_sort(base, v, e)) }
+        (yours(base, v, e))
+        (rules(base, v, e))
+    }
+}
+
+/// Addresses to sort shown at first; the others are counted, with a link.
+const TO_SORT: usize = 10;
+/// The line that shows them all (`?edit=addresses`).
+const ALL: &str = "addresses";
+
+/// *Which one is it?*: the addresses stored as `unknown` that no rule sorts.
+fn to_sort(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> Markup {
+    let n = e.unclassified.len();
+    let shown = if v.edit == Some(ALL) { n } else { TO_SORT };
+    html! {
+        section.card.wide #env-sort aria-labelledby="env-sort-h" {
+            (card_head("env-sort-h", "Which one is it?", None, html! {}))
+            p.muted {
+                @if n == 1 { strong { "1 address" } " is not sorted. It sends events, and no rule says what it is. " }
+                @else { strong { (n) " addresses" } " are not sorted. They send events, and no rule says what they are. " }
+                "These events count nowhere until you choose. What was already sent moves too."
             }
-            @if wire {
-                // Only the host rule reports errors on its fields (#683).
-                (crate::components::action_dialog(
-                    &crate::components::ActionDialog {
-                        id: "add-rule",
-                        icon: "plus",
-                        label: "Add a host rule",
-                        action: &action,
-                        submit: "Save the rule",
-                        note: html! { "It applies to events received from now on, and to the past ones when ticked." },
-                        open: !er.is_empty(),
-                    },
-                    html! {
-                        input type="hidden" name="action" value="rule";
-                        div.form-grid {
-                            label.field { "Host" (er.message("rule-host"))
-                                input #rule-host type="text" name="host" required maxlength="253" placeholder="app.example.com or *.example.com" list="env-hosts"
-                                    value=[er.value("rule-host", None)] aria-invalid=[er.invalid("rule-host")] aria-describedby=[er.described_by("rule-host")];
-                                small { "A hostname, or *.example.com for its sub-domains." } }
-                            (env_select(&EnvPick { name: "env", id: "rule-env", label: "Environment", ignore: true, production: true }, e, er, html! { code { "ignore" } " drops its events." }))
-                        }
-                        datalist id="env-hosts" { @for h in &e.unclassified { option value=(h) {} } }
-                        label.check { input type="checkbox" name="relabel" value="1" checked; " Also re-classify the host's events already received (last " (RELABEL_DAYS) " days; per host in " em { "Hosts seen" } " below)" }
-                    },
-                ))
+            @for (i, host) in e.unclassified.iter().take(shown).enumerate() {
+                (one_to_sort(base, v, e, i, host))
             }
-            h3 { "Rules" }
-            @if e.rules.is_empty() { p.muted.small { "No rule yet." } } @else {
-                div.table-scroll { table.plain {
-                    thead { tr { th { "Host" } th { "Environment" } @if wire { th { span.sr-only { "Actions" } } } } }
-                    tbody { @for r in &e.rules {
-                        tr {
-                            td.mono { (r.host) } td { (r.env) }
-                            @if wire { td { (action_form(base, "remove", &[("host", r.host.as_str())], "Remove")) } }
-                        }
-                    } }
-                } }
+            @if n > shown {
+                p { a href={ (base) "/environments?edit=" (ALL) "#env-sort" } { (n - shown) " more to sort" } }
             }
-            h3 { "Hosts seen (last " (e.days) " days)" }
-            @if e.hosts.is_empty() { p.muted.small { "No events in the window." } } @else {
-                div.table-scroll { table.plain {
-                    thead { tr { th { "Environment" } th { "Host" } (crate::glossary::th_num("Events")) th { "Last seen" } th { "Rule" } } }
-                    tbody { @for h in &e.hosts {
-                        tr {
-                            td { (h.environment) }
-                            td.mono { @if h.host.is_empty() { span.muted { "(no page address)" } } @else { (h.host) } }
-                            td.num { (compact(h.events)) }
-                            td.small { (local_time(&h.last_seen, tz, false)) }
-                            td.small { (h.rule.as_deref().unwrap_or("—")) }
-                        }
-                    } }
-                } }
-            }
-        }
-        @if wire { (relabel_card(base, e, relabel)) }
-        @if let Some(a) = allow { (allow_card(base, wire, tz, a, allow_preview)) }
-        section.card.wide #env-aliases {
-            h2.sky { (icon("route")) "Aliases and visibility" }
-            p.small { "An alias stores an environment the app sends under another name (" code { "live-eu" } " → " code { "production" } "), on top of the usual ones (" code { "prod" } ", " code { "stage" } ", " code { "dev" } "); " code { "ignore" } " drops its events. A hidden environment keeps its events and stays readable by name (" code { "?env=" } "), but leaves the environment selector. Production is never aliased or hidden." }
-            @if wire {
-                (crate::components::action_dialog(
-                    &crate::components::ActionDialog {
-                        id: "add-alias",
-                        icon: "plus",
-                        label: "Add an alias",
-                        action: &action,
-                        submit: "Save the alias",
-                        note: html! { "It applies to events received from now on." },
-                        open: false,
-                    },
-                    html! {
-                        input type="hidden" name="action" value="alias";
-                        div.form-grid {
-                            label.field { "Sent as" input type="text" name="from" required maxlength="64" placeholder="live-eu"; small { "The name the app sends." } }
-                            (env_select(&EnvPick { name: "to", id: "alias-to", label: "Store as", ignore: true, production: true }, e, er, html! { code { "ignore" } " drops its events." }))
-                        }
-                    },
-                ))
-            }
-            @if e.aliases.is_empty() { p.muted.small { "No alias." } } @else {
-                div.table-scroll { table.plain {
-                    thead { tr { th { "Sent as" } th { "Stored as" } @if wire { th { span.sr-only { "Actions" } } } } }
-                    tbody { @for a in &e.aliases {
-                        tr {
-                            td.mono { (a.from) } td { (a.to) }
-                            @if wire { td { (action_form(base, "unalias", &[("from", a.from.as_str())], "Remove")) } }
-                        }
-                    } }
-                } }
-            }
-            @if !seen.is_empty() {
-                div.table-scroll { table.plain {
-                    thead { tr { th { "Environment" } th { "Selector" } @if wire { th { span.sr-only { "Actions" } } } } }
-                    tbody { @for env in &seen {
-                        @let hidden = e.hidden.iter().any(|h| h == env);
-                        tr {
-                            td { (env) }
-                            td.small { @if hidden { "hidden" } @else { "shown" } }
-                            @if wire && *env != "production" { td {
-                                @if hidden { (action_form(base, "show", &[("env", *env)], "Show")) }
-                                @else { (action_form(base, "hide", &[("env", *env)], "Hide")) }
-                            } } @else if wire { td {} }
-                        }
-                    } }
-                } }
-            }
-        }
-        section.card.wide #env-monitors {
-            h2.coral { (icon("bolt")) "Checks per environment" }
-            p.small { "Production is checked at the app address (General) and gets every alert. Give another environment its own address: it is checked every minute with the same health path, and its certificate daily. At " strong { "notify" } " its incidents are announced like production's; at " strong { "log" } " they are only recorded on Uptime." }
-            @if wire {
-                (crate::components::action_dialog(
-                    &crate::components::ActionDialog {
-                        id: "add-check",
-                        icon: "plus",
-                        label: "Check an environment",
-                        action: &action,
-                        submit: "Save the check",
-                        note: html! { "Its incidents show on Uptime." },
-                        open: false,
-                    },
-                    html! {
-                        input type="hidden" name="action" value="monitor";
-                        div.form-grid {
-                            (env_select(&EnvPick { name: "env", id: "monitor-env", label: "Environment", ignore: false, production: false }, e, er, html! { "Not production: it uses the app address." }))
-                            label.field { "Address" input type="url" name="url" required maxlength="200" placeholder="https://staging.example.com"; small { "Checked every minute, with the same health path." } }
-                            fieldset.field {
-                                legend { "Alerts" }
-                                div.seg {
-                                    label { input type="radio" name="level" value=(LOG) checked; "log only" }
-                                    label { input type="radio" name="level" value=(NOTIFY); "notify" }
-                                }
-                            }
-                        }
-                    },
-                ))
-            }
-            @if e.monitors.is_empty() { p.muted.small { "No environment besides production is checked." } } @else {
-                div.table-scroll { table.plain {
-                    thead { tr { th { "Environment" } th { "Address" } th { "Alerts" } @if wire { th { span.sr-only { "Actions" } } } } }
-                    tbody { @for m in &e.monitors {
-                        tr {
-                            td { (m.env) } td.mono { (m.url) }
-                            td.small { @if m.level == NOTIFY { "notify" } @else { "log only" } }
-                            @if wire { td { (action_form(base, "unmonitor", &[("env", m.env.as_str())], "Remove")) } }
-                        }
-                    } }
-                } }
-            }
-            p.muted.small { "Agents: " code { "openlens-cli env list" } ", " code { "env rule <host> <env>" } ", " code { "env relabel <host> --dry-run" } ", " code { "env alias <from> <to>" } ", " code { "env hide <env>" } ", " code { "env monitor <env> <url> --level notify" } ", " code { "env allow <hosts…>" } ", or the MCP tool " code { "environments" } "." }
         }
     }
 }
 
-/// Hosts listed on the notice of hosts without a rule, at most.
-const UNCLASSIFIED_FORMS: usize = 10;
-
-/// The hosts stored as `unknown` with no rule (#802): for who may wire, each
-/// with its environment and the re-classification of the events it
-/// already sent (ticked, with their count); for others, the list.
-fn unclassified(base: &str, wire: bool, e: &Environments) -> Markup {
-    let events = |host: &str| -> i64 {
-        e.hosts
-            .iter()
-            .filter(|h| h.host == host && h.environment == "unknown")
-            .map(|h| h.events)
-            .sum()
+/// One address to sort, with one button for each usual answer.
+fn one_to_sort(
+    base: &str,
+    v: &crate::SettingsView<'_>,
+    e: &Environments,
+    i: usize,
+    host: &str,
+) -> Markup {
+    let seen: Vec<&HostRow> = e
+        .hosts
+        .iter()
+        .filter(|h| h.host == host && h.environment == "unknown")
+        .collect();
+    let sent: i64 = seen.iter().map(|h| h.events).sum();
+    let since = match seen.iter().min_by_key(|h| &h.first_seen) {
+        Some(h) if !h.since_before => {
+            format!(
+                "since {}",
+                crate::person_story::short_day(&h.first_seen, v.timezone)
+            )
+        }
+        _ => format!("in the last {} days", e.days),
+    };
+    let action = format!("{base}/environments");
+    let (other, ignore) = (format!("sort-other-{i}"), format!("sort-ignore-{i}"));
+    let pick = format!("sort-env-{i}");
+    let none = crate::FormErrors::new();
+    let dialog = |id, icon, label, submit| ActionDialog {
+        id,
+        icon,
+        label,
+        action: &action,
+        submit,
+        note: html! {},
+        open: false,
+    };
+    let to = |env: &str, label: &str| {
+        let fields = [("host", host), ("env", env), ("relabel", "1")];
+        action_form(base, "rule", &fields, label)
     };
     html! {
-        div.notice role="status" {
-            p { (e.unclassified.len()) " host(s) without a rule, stored as unknown. Say which environment each one is:" }
-            @if wire {
-                @for h in e.unclassified.iter().take(UNCLASSIFIED_FORMS) {
-                    form.inline method="post" action={ (base) "/environments" } {
-                        input type="hidden" name="action" value="rule";
-                        input type="hidden" name="host" value=(h);
-                        span.mono { (h) } " "
-                        select name="env" aria-label={ "Environment of " (h) } {
-                            @for n in ["production", "staging", "preview", "development", "ignore"] { option value=(n) { (n) } }
-                        }
-                        " "
-                        label.check { input type="checkbox" name="relabel" value="1" checked; " also re-classify the " (compact(events(h))) " events already received" }
-                        " "
-                        button.ghost type="submit" { "Save" }
-                    }
+        div.env-sort {
+            (crate::rows::line_title(host, &format!("{} {since}", events(sent))))
+            @if v.wire {
+                div.env-sort-acts role="group" aria-label={ "What " (host) " is" } {
+                    (to("production", "production"))
+                    (to("staging", "staging"))
+                    button.btn.ghost type="button" popovertarget=(other) { "Other" }
+                    button.btn.ghost type="button" popovertarget=(ignore) { "Ignore it" }
                 }
-            } @else {
-                p.small { @for (i, h) in e.unclassified.iter().enumerate() { @if i > 0 { ", " } span.mono { (h) } } }
+                (dialog_box(&dialog(&other, "route", "Which one is it?", "Save"), html! {
+                    input type="hidden" name="action" value="rule";
+                    input type="hidden" name="host" value=(host);
+                    input type="hidden" name="relabel" value="1";
+                    p { strong { (host) } }
+                    (env_select(&EnvPick { name: "env", id: &pick, label: "Environment", ignore: false, production: true }, e, &none, html! { "The events it already sent move there too." }))
+                }, html! {}))
+                (dialog_box(&dialog(&ignore, "route", "Ignore this address?", "Ignore it"), html! {
+                    input type="hidden" name="action" value="rule";
+                    input type="hidden" name="host" value=(host);
+                    input type="hidden" name="env" value="ignore";
+                    p { "OpenLens will drop the events that " strong { (host) } " sends from now on. What was received stays." }
+                    p { "Remove its rule to receive its events again." }
+                }, html! {}))
             }
         }
     }
 }
 
-/// *Re-label past events* (#484): a dry run first (a plain GET of the
-/// page), then a confirm button that posts the rewrite.
-fn relabel_card(
-    base: &str,
-    e: &Environments,
-    relabel: Option<&Result<Relabelled, String>>,
-) -> Markup {
+/// An environment with what the page says of it.
+struct Yours<'a> {
+    name: &'a str,
+    hosts: Vec<&'a HostRow>,
+    events: i64,
+    hidden: bool,
+    level: Option<&'a str>,
+}
+
+/// The environments seen, hidden or checked: production first, then the one
+/// that sends the most.
+fn listed(e: &Environments) -> Vec<Yours<'_>> {
+    let mut names: Vec<&str> = vec!["production"];
+    let all = e
+        .hosts
+        .iter()
+        .map(|h| h.environment.as_str())
+        .chain(e.monitors.iter().map(|m| m.env.as_str()))
+        .chain(e.hidden.iter().map(String::as_str));
+    for n in all {
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    let mut out: Vec<Yours<'_>> = names
+        .into_iter()
+        .map(|name| {
+            let hosts: Vec<&HostRow> = e.hosts.iter().filter(|h| h.environment == name).collect();
+            Yours {
+                name,
+                events: hosts.iter().map(|h| h.events).sum(),
+                hosts,
+                hidden: e.hidden.iter().any(|h| h == name),
+                level: e
+                    .monitors
+                    .iter()
+                    .find(|m| m.env == name)
+                    .map(|m| m.level.as_str()),
+            }
+        })
+        .collect();
+    out.sort_by_key(|y| (y.name != "production", std::cmp::Reverse(y.events)));
+    out
+}
+
+/// The state of an environment that is checked, in words.
+fn checked(y: &Yours<'_>, v: &crate::SettingsView<'_>) -> Markup {
+    let now = v.env_states.iter().find(|s| s.environment == y.name);
+    let (words, tone) = match now.map(|s| s.state) {
+        Some("operational") => ("Up", Tone::Better),
+        Some("degraded") => ("Failing", Tone::Close),
+        Some("down") => ("Down", Tone::Worse),
+        Some("maintenance") => ("Maintenance", Tone::Quiet),
+        _ if y.level.is_some() => ("No check yet", Tone::Quiet),
+        _ => ("Not checked", Tone::Quiet),
+    };
+    crate::rows::state(words, tone)
+}
+
+/// Addresses written in the line of an environment; the others open.
+const ADDRESSES: usize = 5;
+
+fn addresses(y: &Yours<'_>) -> Markup {
+    let named: Vec<&str> = y
+        .hosts
+        .iter()
+        .map(|h| h.host.as_str())
+        .filter(|h| !h.is_empty())
+        .collect();
+    let no_page = named.len() < y.hosts.len();
+    html! {
+        @for h in named.iter().take(ADDRESSES) { span.muted.small { (h) } }
+        @if named.len() > ADDRESSES {
+            details.small {
+                summary { (named.len() - ADDRESSES) " more" }
+                @for h in named.iter().skip(ADDRESSES) { div.muted { (h) } }
+            }
+        }
+        @if no_page { span.muted.small { "Events without a page address" } }
+    }
+}
+
+/// The ⋯ menu of an environment; production has none.
+fn env_menu(base: &str, i: usize, y: &Yours<'_>) -> Markup {
+    let env = [("env", y.name)];
+    html! {
+        @if y.name != "production" {
+            (crate::page_parts::more_menu(&format!("env-more-{i}"), &format!("More for {}", y.name), html! {
+                @if y.hidden { (action_form(base, "show", &env, "Show it in the filter")) }
+                @else { (action_form(base, "hide", &env, "Hide it from the filter")) }
+                @if y.level.is_some() { (action_form(base, "unmonitor", &env, "Stop checking it")) }
+            }))
+        }
+    }
+}
+
+/// *Your environments*.
+fn yours(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> Markup {
+    let list = listed(e);
+    let most = list.iter().map(|y| y.events).max().unwrap_or(0).max(1);
+    let window = format!("Events in {} days", e.days);
+    let heads = [
+        "Environment",
+        window.as_str(),
+        "Checked every minute",
+        "Alerts",
+        "",
+    ];
+    html! {
+        section.card.wide #environments aria-labelledby="environments-h" {
+            (card_head("environments-h", "Your environments", Some(html! {
+                "OpenLens reads the environment of an event from the address of its page. What the app sets itself comes first, then your rules, then the usual names. "
+                "A hidden environment keeps its events: it only leaves the filter. "
+                "Production is checked at the app address. An environment that sends no alerts still has its incidents on Uptime."
+            }), html! {}))
+            p.muted { "Every page shows production, unless you pick another one." }
+            (columns("envs", &heads, html! {
+                @for (i, y) in list.iter().enumerate() {
+                    div.lrow {
+                        div.ll-title {
+                            strong { (y.name) }
+                            (addresses(y))
+                            @if y.hidden { span.muted.small { "Hidden from the filter" } }
+                            @if y.name == "unknown" && y.events > 0 { span.muted.small { "Not sorted: these events count nowhere" } }
+                        }
+                        span.env-events {
+                            span.num { (compact(y.events)) span.sr-only { " events" } }
+                            (crate::draw::thin_bar(crate::draw::ratio(y.events as f64, most as f64), Tone::Use))
+                        }
+                        (checked(y, v))
+                        span {
+                            span.muted.env-label { "Alerts: " }
+                            @if y.name == "production" || y.level == Some(NOTIFY) { "All of them" }
+                            @else if y.level.is_some() { "None sent" }
+                            @else { "None" }
+                        }
+                        @if v.wire { (env_menu(base, i, y)) }
+                    }
+                }
+            }))
+            @if v.wire { (check_one_more(base, e)) }
+            @if !e.hosts.is_empty() { (every_address(v, e)) }
+        }
+    }
+}
+
+/// *Check one more*.
+fn check_one_more(base: &str, e: &Environments) -> Markup {
+    let none = crate::FormErrors::new();
+    crate::components::action_dialog(
+        &ActionDialog {
+            id: "add-check",
+            icon: "plus",
+            label: "Check one more",
+            action: &format!("{base}/environments"),
+            submit: "Save the check",
+            note: html! { "Its incidents show on Uptime." },
+            open: false,
+        },
+        html! {
+            input type="hidden" name="action" value="monitor";
+            div.form-grid {
+                (env_select(&EnvPick { name: "env", id: "monitor-env", label: "Environment", ignore: false, production: false }, e, &none, html! { "Production is checked already, at the app address." }))
+                label.field { "Address" input type="url" name="url" required maxlength="200" placeholder="https://staging.example.com"; small { "Checked every minute, on the same health path as production." } }
+                fieldset.field {
+                    legend { "Alerts" }
+                    div.seg {
+                        label { input type="radio" name="level" value=(LOG) checked; "None sent" }
+                        label { input type="radio" name="level" value=(NOTIFY); "All of them" }
+                    }
+                }
+            }
+        },
+    )
+}
+
+/// Each address, with when it last sent an event.
+fn every_address(v: &crate::SettingsView<'_>, e: &Environments) -> Markup {
+    html! {
+        details {
+            summary { "Every address" }
+            div.table-scroll { table.plain {
+                thead { tr { th { "Address" } th { "Environment" } (crate::glossary::th_num("Events")) th { "Last event" } } }
+                tbody { @for h in &e.hosts {
+                    tr {
+                        td { @if h.host.is_empty() { span.muted { "No page address" } } @else { (h.host) } }
+                        td { (h.environment) }
+                        td.num { (compact(h.events)) }
+                        td.small { (local_time(&h.last_seen, v.timezone, false)) }
+                    }
+                } }
+            } }
+        }
+    }
+}
+
+/// *Rules*: the addresses and the names sent by the app, in one list, then
+/// what the rules do to past events and to other addresses.
+fn rules(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> Markup {
+    let to = |env: &str| match env {
+        "ignore" => html! { "Its events are dropped" },
+        env => html! { (env) },
+    };
+    let hosts = e
+        .rules
+        .iter()
+        .map(|r| (r.host.clone(), &r.env, "remove", ("host", r.host.as_str())));
+    let names = e.aliases.iter().map(|a| {
+        let said = format!("{}, sent by the app", a.from);
+        (said, &a.to, "unalias", ("from", a.from.as_str()))
+    });
+    let all: Vec<_> = hosts.chain(names).collect();
+    let rows: Vec<SettingRow<'_>> = all
+        .iter()
+        .map(|(label, env, action, field)| SettingRow {
+            label,
+            value: to(env),
+            note: "",
+            action: html! { @if v.wire { (action_form(base, action, &[*field], "Remove")) } },
+        })
+        .collect();
+    let page = format!("{base}/environments");
+    html! {
+        section.card.wide #env-rules aria-labelledby="env-rules-h" {
+            (card_head("env-rules-h", "Rules", Some(html! {
+                "A rule says which environment an address is. " code { "*.example.com" } " covers its sub-domains. A rule can also rename an environment that the app sends. " code { "ignore" } " drops the events. "
+                "A coding agent changes them with " code { "openlens-cli env" } " or the MCP tool " code { "environments" } "."
+            }), html! {}))
+            p.muted { "The usual names are known already: localhost, staging, preview." }
+            @if rows.is_empty() { p.muted { "No rule yet." } } @else { (crate::rows::setting_rows(&rows)) }
+            @if v.wire { (add_rule(&page, v, e)) }
+            dl.srows {
+                @if v.wire { (relabel_line(&page, v, e)) }
+                @if let Some(a) = &v.allow { (allow_line(base, &page, v, a)) }
+            }
+        }
+    }
+}
+
+/// *Add a rule*, for an address or for a name that the app sends.
+fn add_rule(action: &str, v: &crate::SettingsView<'_>, e: &Environments) -> Markup {
+    let (er, none) = (&v.errors, crate::FormErrors::new());
+    html! {
+        div.env-add {
+            // Only the rule of an address reports errors on its fields (#683).
+            (crate::components::action_dialog(
+                &ActionDialog {
+                    id: "add-rule",
+                    icon: "plus",
+                    label: "Add a rule",
+                    action,
+                    submit: "Save the rule",
+                    note: html! {},
+                    open: !er.is_empty(),
+                },
+                html! {
+                    input type="hidden" name="action" value="rule";
+                    div.form-grid {
+                        label.field { "Address" (er.message("rule-host"))
+                            input #rule-host type="text" name="host" required maxlength="253" placeholder="app.example.com or *.example.com" list="env-hosts"
+                                value=[er.value("rule-host", None)] aria-invalid=[er.invalid("rule-host")] aria-describedby=[er.described_by("rule-host")];
+                            small { "Or *.example.com for all its sub-domains." } }
+                        (env_select(&EnvPick { name: "env", id: "rule-env", label: "Environment", ignore: true, production: true }, e, er, ignore_hint()))
+                    }
+                    datalist id="env-hosts" { @for h in &e.unclassified { option value=(h) {} } }
+                    label.check { input type="checkbox" name="relabel" value="1" checked; " Also move the events it already sent (last " (RELABEL_DAYS) " days)" }
+                },
+            ))
+            (crate::components::action_dialog(
+                &ActionDialog {
+                    id: "add-alias",
+                    icon: "plus",
+                    label: "Rename what the app sends",
+                    action,
+                    submit: "Save the rule",
+                    note: html! { "For the events received from now on." },
+                    open: false,
+                },
+                html! {
+                    input type="hidden" name="action" value="alias";
+                    div.form-grid {
+                        label.field { "Name sent by the app" input type="text" name="from" required maxlength="64" placeholder="live-eu"; }
+                        (env_select(&EnvPick { name: "to", id: "alias-to", label: "Environment", ignore: true, production: true }, e, &none, ignore_hint()))
+                    }
+                },
+            ))
+        }
+    }
+}
+
+/// *Re-label past events* (#484), a line that opens in place: a dry run
+/// first (a plain GET of the page), then a button that posts the rewrite.
+fn relabel_line(page: &str, v: &crate::SettingsView<'_>, e: &Environments) -> Markup {
+    const KEY: &str = "relabel";
+    let relabel = v.relabel.as_ref();
+    if relabel.is_none() && v.edit != Some(KEY) {
+        return crate::setting_line::closed(
+            page,
+            KEY,
+            "Re-label past events",
+            html! { "After a rule changed" },
+            "Preview",
+        );
+    }
     let (host, days) = match relabel {
         Some(Ok(r)) => (r.host.clone(), r.days),
         _ => (String::new(), RELABEL_DAYS),
     };
-    html! {
-        section.card.wide #env-relabel {
-            h2.violet { (icon("route")) "Re-label past events" }
-            p.small { "Rules apply to new events. After changing a host's rule, move that host's events of the last days (at most " (MAX_RELABEL_DAYS) ") to the environment the rules give now. Bots stay bots, and a host the rules ignore keeps its events. What the app set itself moves too: check the preview first." }
-            form.form-body method="get" action={ (base) "/environments" } {
+    crate::setting_line::opened(
+        KEY,
+        "Re-label past events",
+        html! {
+            p { "Moves the events that an address already sent to the environment its rule gives now. An event of a bot stays there. What the app set itself moves too, so read the preview first." }
+            form method="get" action={ (page) "#line-relabel" } {
                 div.form-grid {
-                    label.field { "Host" input type="text" name="relabel" required maxlength="253" value=(host) placeholder="app.example.com or *.example.com" list="env-rule-hosts"; small { "A host with a rule." } }
+                    label.field { "Address" input type="text" name="relabel" required maxlength="253" value=(host) placeholder="app.example.com or *.example.com" list="env-rule-hosts"; small { "An address with a rule." } }
                     label.field { "Days" input type="number" name="days" min="1" max=(MAX_RELABEL_DAYS) value=(days); small { "At most " (MAX_RELABEL_DAYS) "." } }
                 }
                 datalist id="env-rule-hosts" { @for r in &e.rules { option value=(r.host) {} } }
-                (form_foot("Preview", html! { "Nothing moves until you confirm." }))
+                (preview_foot(page))
             }
             @match relabel {
                 Some(Err(msg)) => { p.alert role="alert" { (msg) } }
-                Some(Ok(r)) if r.events == 0 => {
-                    p.notice role="status" { "Nothing to move: the events of " span.mono { (r.host) } " over the last " (r.days) " days already have the environment the rules give." }
-                }
-                Some(Ok(r)) => {
-                    p.notice role="status" { (r.events) " event(s) of " span.mono { (r.host) } " over the last " (r.days) " days would move:" }
-                    div.table-scroll { table.plain {
-                        thead { tr { th { "Stored as" } th { "Moves to" } (crate::glossary::th_num("Events")) } }
-                        tbody { @for m in &r.moves {
-                            tr { td { (m.from) } td { (m.to) } td.num { (m.events) } }
-                        } }
-                    } }
-                    form.inline method="post" action={ (base) "/environments" } {
-                        input type="hidden" name="action" value="relabel";
-                        input type="hidden" name="host" value=(r.host);
-                        input type="hidden" name="days" value=(r.days);
-                        button type="submit" { "Re-label " (r.events) " event(s)" }
-                    }
-                }
+                Some(Ok(r)) => (relabel_preview(page, r)),
                 None => {}
             }
+        },
+    )
+}
+
+/// The foot of a preview form: nothing changes yet.
+fn preview_foot(page: &str) -> Markup {
+    html! {
+        div.line-foot {
+            button.btn type="submit" { "Preview" }
+            a.btn.ghost href=(page) { "Cancel" }
         }
     }
 }
 
-/// *Allowed hosts* (#485): the list, whether it drops anything now, what
-/// it dropped, and for who may wire a preview of a new list over the last 24
-/// hours before it is saved.
-fn allow_card(
-    base: &str,
-    wire: bool,
-    tz: &str,
-    a: &AllowReport,
-    preview: Option<&Result<AllowPreview, String>>,
-) -> Markup {
-    let since = local_time(&a.dropped_since, tz, false);
+fn relabel_preview(page: &str, r: &Relabelled) -> Markup {
+    if r.events == 0 {
+        return html! {
+            p.notice role="status" { "Nothing to move: the events of " strong { (r.host) } " in the last " (r.days) " days are already where the rules say." }
+        };
+    }
+    let n = i64::try_from(r.events).unwrap_or(i64::MAX);
+    html! {
+        p.notice role="status" { (events(n)) " of " strong { (r.host) } " in the last " (r.days) " days would move:" }
+        div.table-scroll { table.plain {
+            thead { tr { th { "From" } th { "To" } (crate::glossary::th_num("Events")) } }
+            tbody { @for m in &r.moves {
+                tr { td { (m.from) } td { (m.to) } td.num { (m.events) } }
+            } }
+        } }
+        form method="post" action=(page) {
+            input type="hidden" name="action" value="relabel";
+            input type="hidden" name="host" value=(r.host);
+            input type="hidden" name="days" value=(r.days);
+            div { button.btn.primary type="submit" { "Re-label " (events(n)) } }
+        }
+    }
+}
+
+/// *Allowed addresses* (#485), a line that opens in place: the list,
+/// whether it drops anything now, what it dropped, and for who may wire a
+/// preview of a new list over the last hours before it is saved.
+fn allow_line(base: &str, page: &str, v: &crate::SettingsView<'_>, a: &AllowReport) -> Markup {
+    const KEY: &str = "allow";
+    const LABEL: &str = "Allowed addresses";
+    let preview = v.allow_preview.as_ref();
+    if preview.is_none() && v.edit != Some(KEY) {
+        let value = html! {
+            @match a.status {
+                AllowStatus::Off => "Every address",
+                AllowStatus::Pending => { (a.hosts.join(", ")) ". Waiting for a first event: nothing is dropped" }
+                AllowStatus::Active => { (a.hosts.join(", ")) ". The events of others are dropped" }
+            }
+        };
+        let action = if v.wire { "Edit" } else { "See" };
+        return crate::setting_line::closed(page, KEY, LABEL, value, action);
+    }
     let draft = match preview {
         Some(Ok(p)) => p.hosts.join(" "),
         _ => a.hosts.join(" "),
     };
-    html! {
-        section.card.wide #env-allow {
-            h2.sun { (icon("shield")) "Allowed hosts" }
-            p.small { "When set, events whose page address is on another host are dropped at ingestion, so a copied snippet or a scraper cannot write into this project. Events without a page address (server SDKs) always pass. The list only drops events while one of its hosts has sent events in the last " (ACTIVE_DAYS) " days: until then it is pending and drops nothing, so a typo never locks out the app. A list is saved after a preview of what it would have dropped over the last 24 hours. At most " (MAX_ALLOWED) " hosts; " code { "*.example.com" } " covers the sub-domains." }
-            @match a.status {
-                AllowStatus::Off => { p.muted.small { "Off: every host is accepted." } }
-                AllowStatus::Pending => {
-                    p.notice role="status" { "Pending: no host on the list has sent events in the last " (ACTIVE_DAYS) " days, so nothing is dropped. Check the list for a typo." }
-                }
-                AllowStatus::Active => {
-                    p.small { "Active: events of other hosts are dropped." @if let Some(t) = &a.last_listed { " A listed host last sent events at " (local_time(t, tz, false)) "." } }
-                }
-            }
-            @if !a.hosts.is_empty() {
-                p { @for (i, h) in a.hosts.iter().enumerate() { @if i > 0 { ", " } span.mono { (h) } } }
-            }
-            @if !a.dropped.is_empty() || a.dropped_other > 0 {
-                h3 { "Dropped since " (since) }
-                div.table-scroll { table.plain {
-                    thead { tr { th { "Host" } (crate::glossary::th_num("Events")) } }
-                    tbody {
-                        @for d in &a.dropped { tr { td.mono { (d.host) } td.num { (d.events) } } }
-                        @if a.dropped_other > 0 { tr { td.muted { "other hosts" } td.num { (a.dropped_other) } } }
-                    }
-                } }
-            } @else if a.status == AllowStatus::Active {
-                p.muted.small { "Nothing dropped since " (since) "." }
-            }
-            @if wire {
-                form.form-body method="get" action={ (base) "/environments" } {
-                    div.form-grid {
-                        label.field.wide { "Hosts" input type="text" name="allow" maxlength="4000" value=(draft) placeholder="app.example.com *.example.com"; small { "Separated by spaces. Empty: every host is accepted." } }
-                    }
-                    (form_foot("Preview", html! { "Nothing is saved until you confirm." }))
+    crate::setting_line::opened(
+        KEY,
+        LABEL,
+        html! {
+            p { "With a list, OpenLens drops the events of every other address. A copy of your site can then not write here. Events without a page address always pass. The list works only while one of its addresses has sent events in the last " (ACTIVE_DAYS) " days, so a typing mistake never locks your app out." }
+            (allow_now(a, v.timezone))
+            @if v.wire {
+                form method="get" action={ (page) "#line-allow" } {
+                    label.field { "Addresses" input type="text" name="allow" maxlength="4000" value=(draft) placeholder="app.example.com *.example.com"; small { "Separated by spaces, at most " (MAX_ALLOWED) ". Empty: every address is accepted." } }
+                    (preview_foot(page))
                 }
                 @match preview {
                     Some(Err(msg)) => { p.alert role="alert" { (msg) } }
@@ -414,7 +612,38 @@ fn allow_card(
                 @if !a.hosts.is_empty() {
                     (action_form(base, "allow", &[("hosts", "")], "Turn off"))
                 }
+            } @else {
+                p { a href=(page) { "Close" } }
             }
+        },
+    )
+}
+
+/// What the list does now, and what it dropped.
+fn allow_now(a: &AllowReport, tz: &str) -> Markup {
+    let since = local_time(&a.dropped_since, tz, false);
+    html! {
+        @match a.status {
+            AllowStatus::Off => { p { "No list now: every address is accepted." } }
+            AllowStatus::Pending => {
+                p.notice role="status" { "No address of the list has sent events in the last " (ACTIVE_DAYS) " days, so nothing is dropped. Check the list for a typing mistake." }
+            }
+            AllowStatus::Active => {
+                p { "The list works." @if let Some(t) = &a.last_listed { " One of its addresses last sent events at " (local_time(t, tz, false)) "." } }
+            }
+        }
+        @if !a.hosts.is_empty() { p { strong { (a.hosts.join(", ")) } } }
+        @if !a.dropped.is_empty() || a.dropped_other > 0 {
+            p { "Dropped since " (since) ":" }
+            div.table-scroll { table.plain {
+                thead { tr { th { "Address" } (crate::glossary::th_num("Events")) } }
+                tbody {
+                    @for d in &a.dropped { tr { td { (d.host) } td.num { (d.events) } } }
+                    @if a.dropped_other > 0 { tr { td.muted { "Other addresses" } td.num { (a.dropped_other) } } }
+                }
+            } }
+        } @else if a.status == AllowStatus::Active {
+            p.muted { "Nothing dropped since " (since) "." }
         }
     }
 }
@@ -424,34 +653,37 @@ fn allow_preview_block(base: &str, p: &AllowPreview) -> Markup {
     let hosts = p.hosts.join(" ");
     html! {
         @if p.hosts.is_empty() {
-            p.notice role="status" { "An empty list turns the allow-list off: every host is accepted." }
+            p.notice role="status" { "Without a list, every address is accepted." }
         } @else {
             p.notice role="status" {
-                "Over the last " (p.hours) " hours, this list keeps " (p.kept_events) " event(s) and would have dropped " (p.dropped_events) " from " (p.dropped.len()) " other host(s). "
+                "In the last " (p.hours) " hours, this list keeps " (p.kept_events) " events and would have dropped " (p.dropped_events) ". "
                 @match p.status {
-                    AllowStatus::Active => { "A listed host sent events recently: the list takes effect once saved." }
-                    _ => { strong { "No host on this list sent events in the last " (ACTIVE_DAYS) " days" } ": it stays pending and drops nothing until one does." }
+                    AllowStatus::Active => { "It works as soon as you save it." }
+                    _ => { strong { "No address of this list sent events in the last " (ACTIVE_DAYS) " days" } ": it drops nothing until one does." }
                 }
             }
             @if !p.dropped.is_empty() {
                 div.table-scroll { table.plain {
-                    thead { tr { th { "Host outside the list" } (crate::glossary::th_num("Events")) } }
+                    thead { tr { th { "Address outside the list" } (crate::glossary::th_num("Events")) } }
                     tbody { @for d in &p.dropped { tr { td.mono { (d.host) } td.num { (d.events) } } } }
                 } }
             }
         }
-        form.inline method="post" action={ (base) "/environments" } {
+        form method="post" action={ (base) "/environments" } {
             input type="hidden" name="action" value="allow";
             input type="hidden" name="hosts" value=(hosts);
-            button type="submit" { @if p.hosts.is_empty() { "Turn off" } @else { "Save the list" } }
+            div { button.btn.primary type="submit" { @if p.hosts.is_empty() { "Turn off" } @else { "Save the list" } } }
         }
     }
 }
 
 #[cfg(test)]
+#[path = "environments_tests.rs"]
+mod page_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use openlens_engine::environments::HostRow;
 
     #[test]
     fn the_times_are_read_in_the_project_zone_not_as_iso_strings() {
@@ -484,6 +716,7 @@ mod tests {
         let mut v = crate::project_settings::tests::view(crate::SettingsTab::Environments);
         v.timezone = "Europe/Paris";
         v.allow = Some(a);
+        v.edit = Some("allow");
         let html = tab("/p/p1/settings", &v, &e).into_string();
         assert!(!crate::tests::has_iso_time(&html), "{html}");
         // Shown in the reader's zone (Paris is ahead of UTC in November).

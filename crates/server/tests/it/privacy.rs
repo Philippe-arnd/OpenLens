@@ -126,7 +126,7 @@ async fn a_forgotten_person_is_gone_everywhere_and_stays_gone() {
     );
     // The audit log has the export and the erasure; viewers can't see it.
     let log = body_text(get(&h, "/audit", Some(&owner), false).await).await;
-    assert!(log.contains("person.forget") && log.contains("person.export"));
+    assert!(log.contains("Erasure of a person") && log.contains("Exported the data of a person"));
     let viewer = invite(
         &h,
         serde_json::json!({"email": "v@example.com", "role": "viewer"}),
@@ -186,7 +186,7 @@ async fn share_links_expire_after_30_days_unless_never_is_chosen() {
     assert!((29 * 86400..=30 * 86400).contains(&left), "{left}");
     assert_eq!(by("digest").expires_at, None, "days=0 is never");
     let page = body_text(get(&h, "/p/default/settings/sharing", Some(&owner), false).await).await;
-    assert!(page.contains(">never<"), "the list says never");
+    assert!(page.contains("No end date"), "the list says so");
 }
 
 #[tokio::test]
@@ -464,6 +464,10 @@ async fn confirm_dialogs_post_the_same_forms_and_an_empty_confirmation_is_refuse
             "/p/default/settings/data?confirm=delete",
             "/p/default/settings/delete",
         ),
+        (
+            "/p/default/settings/data?confirm=erase-data",
+            "/p/default/settings/erase-data",
+        ),
     ] {
         let html = body_text(get(&h, uri, Some(&owner), false).await).await;
         assert_eq!(html.matches("<dialog").count(), 1, "{uri}");
@@ -500,6 +504,8 @@ async fn confirm_dialogs_post_the_same_forms_and_an_empty_confirmation_is_refuse
         ("/p/default/people/ana/forget", "confirm="),
         ("/p/default/flags/editor/delete", ""),
         ("/p/default/settings/delete", "confirm=+"),
+        ("/p/default/settings/erase-data", ""),
+        ("/p/default/settings/erase-data", "confirm=nope"),
     ] {
         assert_eq!(
             post_form(&h, uri, &owner, body).await,

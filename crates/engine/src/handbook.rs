@@ -157,6 +157,24 @@ pub struct Owner {
     pub not_routed: Option<&'static str>,
 }
 
+impl Owner {
+    /// Who it is, in words, and why it is not routed. An address the map
+    /// writes is never in them: the page and the Markdown go further than
+    /// the map does.
+    #[must_use]
+    pub fn words(&self) -> String {
+        let who = match &self.member {
+            Some(member) => member.as_str(),
+            None if self.written.contains('@') => "An email address in the map",
+            None => self.written.as_str(),
+        };
+        self.not_routed.map_or_else(
+            || who.to_owned(),
+            |why| format!("{who} (not routed: {why})"),
+        )
+    }
+}
+
 /// Whether `u` may see `project`.
 fn sees(u: &User, project: &str) -> bool {
     u.projects
@@ -623,13 +641,8 @@ pub fn markdown(h: &Handbook) -> String {
             if let Some(o) = &e.owner {
                 let _ = writeln!(
                     s,
-                    "- **Owner:** {}{}{}",
-                    o.written,
-                    match (&o.member, o.not_routed) {
-                        (Some(m), _) => format!(" ({m})"),
-                        (None, Some(why)) => format!(" (not routed: {why})"),
-                        (None, None) => String::new(),
-                    },
+                    "- **Owner:** {}{}",
+                    o.words(),
                     e.owner_news.map_or_else(String::new, |n| format!(", {n}"))
                 );
             }

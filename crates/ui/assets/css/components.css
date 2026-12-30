@@ -184,11 +184,7 @@
   ul.project-list a.card { display: block; color: var(--ink); }
   ul.project-list a.card:hover { text-decoration: none; border-color: var(--violet); }
 
-  /* Click heatmap */
-  svg.heatmap { display: block; width: 100%; height: auto; border-radius: var(--r-s); }
-  svg.heatmap rect.page { fill: var(--raised); stroke: var(--line); }
-  svg.heatmap .dot { fill: var(--violet); }
-  svg.heatmap .dot.rage { fill: var(--coral); }
+  /* The heatmap over a recorded visit */
   #ol-player .ol-heat { position: absolute; inset: 0; pointer-events: none; }
   #ol-player .ol-heat span { position: absolute; border-radius: 50%; background: radial-gradient(circle, rgba(229, 72, 106, .85), rgba(109, 94, 252, .35) 60%, transparent 70%); transform: translate(-50%, -50%); }
 
@@ -197,10 +193,6 @@
   form.inline label.check { flex-direction: row; align-items: center; gap: 6px; }
   form.settings label.check { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); }
   pre.snippet { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-s); padding: 10px 12px; overflow-x: auto; font-size: 12.5px; white-space: pre-wrap; word-break: break-all; user-select: all; }
-  ul.checks { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; }
-  ul.checks li { display: flex; align-items: center; gap: 8px; color: var(--bad); }
-  ul.checks li span { color: var(--ink); }
-  ul.checks li.ok { color: var(--good); }
   dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; font-size: 13.5px; margin: 0 0 10px; }
   dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; }
   .notice { background: color-mix(in oklab, var(--mint) var(--tint), transparent); color: var(--good); padding: 8px 12px; border-radius: var(--r-s); font-size: 13px; }
@@ -279,10 +271,6 @@
   details.table-view summary { cursor: pointer; font-size: 13px; color: var(--ink-2); margin: 6px 0; }
 
   /* Feature flow (#224) */
-  .sankey-scroll { overflow-x: auto; }
-  svg.sankey { width: 100%; min-width: 640px; height: auto; display: block; }
-  svg.sankey .ribbon.drop { fill: color-mix(in oklab, var(--bad) 18%, transparent); }
-  svg.sankey .slabel { font-size: 12.5px; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
 
   /* Goals part 2 (#272) */
   input.narrow { width: 9em; }

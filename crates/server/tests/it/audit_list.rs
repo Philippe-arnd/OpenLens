@@ -178,3 +178,36 @@ async fn the_csv_has_the_same_filters_and_no_formula() {
     let r = get(&h, "/audit.csv", Some(&owner), false).await;
     assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
+
+#[tokio::test]
+async fn the_page_keeps_its_filters_and_grows() {
+    let h = harness();
+    filled(&h);
+    let owner = login_cookie(&h).await;
+    let page = async |uri: &str| {
+        let r = get(&h, uri, Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::OK, "{uri}");
+        body_text(r).await
+    };
+    let html = page("/audit").await;
+    assert!(html.contains("Set a flag: =1+1"), "{html}");
+    assert!(html.contains("Token of Ann Lee") && html.contains("OpenLens itself"));
+    assert!(!html.contains("flag.save") && !html.contains("Show more"));
+    let html = page("/audit?project=shop").await;
+    assert!(html.contains("Set a goal") && !html.contains("Set a flag"));
+    // "shop" is no project here: its id shows, and stays chosen.
+    assert!(html.contains("/audit.csv?project=shop"), "{html}");
+    assert!(page("/audit?text=nowhere").await.contains("Nothing found."));
+
+    for k in 0..120 {
+        let meta = &h.state.meta;
+        meta.audit("owner", None, "backup.run", &format!("n{k}"))
+            .unwrap();
+    }
+    let html = page("/audit").await;
+    assert_eq!(html.matches("<li id=\"e-").count(), 100);
+    assert!(html.contains("/audit?limit=200#e-"), "{html}");
+    let html = page("/audit?limit=200").await;
+    assert!(html.matches("<li id=\"e-").count() >= 123, "all of them");
+    assert!(!html.contains("Show more"));
+}

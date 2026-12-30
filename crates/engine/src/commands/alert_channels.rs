@@ -32,11 +32,13 @@ pub mod config;
 pub mod formats;
 pub mod incidents;
 pub mod routing;
+pub mod standing;
 
 pub use config::{
     Change, Config, FORMATS, Header, SECRET_FIELDS, Shown, detect_format, parse_headers,
 };
-pub use routing::{FLAG_AFTER, Pass, RULE_GROUPS, Routing, Severity};
+pub use routing::{FLAG_AFTER, Pass, RULE_GROUPS, Routing, Severity, rule_group};
+pub use standing::{Standing, last_message, standing};
 
 /// A webhook channel (the JSON body of Slack, Discord, Mattermost…).
 pub const WEBHOOK: &str = "webhook";

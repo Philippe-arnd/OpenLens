@@ -105,9 +105,14 @@ impl Default for Settings {
 /// # Errors
 /// They cannot be read: the defaults would replace them at the next edit.
 pub fn load(meta: &Meta) -> Result<Settings, Error> {
-    let mut s = match meta.setting(SETTING).map_err(storage)? {
+    read(meta.setting(SETTING).map_err(storage)?.as_deref())
+}
+
+/// The settings as stored in `kept`.
+fn read(kept: Option<&str>) -> Result<Settings, Error> {
+    let mut s = match kept {
         None => Settings::default(),
-        Some(j) => serde_json::from_str(&j).map_err(|_| {
+        Some(j) => serde_json::from_str(j).map_err(|_| {
             Error::Storage("the stored settings of the instance status page cannot be read".into())
         })?,
     };
@@ -138,6 +143,9 @@ pub struct Candidate {
     /// Its app address (Settings → Project), when one is set: what
     /// "Link to the app" would publish.
     pub address: Option<String>,
+    /// The environments its own page shows: what listing it makes public
+    /// here too.
+    pub environments: Vec<String>,
 }
 
 /// The project's app address as a link may show it: the `app_url`
@@ -187,7 +195,9 @@ pub(crate) fn candidates(meta: &Meta) -> Result<Vec<Candidate>, Error> {
             .map_err(storage)?
             .filter(|r| r.enabled)
         {
+            let own = status_page::settings_of(&row, &status_page::monitored(meta, &p.id)?);
             out.push(Candidate {
+                environments: own.components.into_iter().map(|c| c.environment).collect(),
                 address: app_address(meta, &p.id),
                 project: p.id,
                 name: p.name,
@@ -246,6 +256,31 @@ pub struct SetInput {
     /// each links to its app. Given, the list replaces the current one.
     #[serde(default)]
     pub projects: Option<Vec<Entry>>,
+    /// One project to change (#1428): the others stay as they are, also
+    /// those that somebody else changes at the same moment. Not with
+    /// `projects`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show: Option<OneProject>,
+}
+
+/// One project of the page, changed alone. What is not given stays.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OneProject {
+    /// Project id.
+    pub project: String,
+    /// Shown or not. Turned on, it comes last; turned off, its public name,
+    /// link and place are forgotten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
+    /// Its public name; empty: the project's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Its section links to the app's address (D-147).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<bool>,
+    /// Its place on the page, from 1; past the end: the last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<usize>,
 }
 
 /// A project id as an error message may print it.
@@ -289,10 +324,7 @@ pub fn changed(current: &Settings, i: &SetInput, on: &[String]) -> Result<Settin
             }
             let kept = current.projects.iter().any(|x| x.project == id);
             if !kept && !on.iter().any(|p| p == id) {
-                return Err(Error::Invalid(format!(
-                    "project {} has no status page that is on: turn its own page on first (its Settings → Sharing)",
-                    shown_id(id)
-                )));
+                return Err(own_page_off(id));
             }
             let name = if e.name.trim().is_empty() {
                 String::new()
@@ -307,7 +339,71 @@ pub fn changed(current: &Settings, i: &SetInput, on: &[String]) -> Result<Settin
         }
         s.projects = out;
     }
+    if let Some(one) = &i.show {
+        if i.projects.is_some() {
+            return Err(Error::Invalid(
+                "give `projects` (the whole list) or `show` (one project), not both".into(),
+            ));
+        }
+        change_one(&mut s.projects, one, on)?;
+    }
     Ok(s)
+}
+
+/// The refusal of a project whose own page is off.
+fn own_page_off(id: &str) -> Error {
+    Error::Invalid(format!(
+        "project {} has no status page that is on: turn its own page on first (its Settings → Sharing)",
+        shown_id(id)
+    ))
+}
+
+/// Change one project of `list` (see [`OneProject`]).
+fn change_one(list: &mut Vec<Entry>, one: &OneProject, on: &[String]) -> Result<(), Error> {
+    let id = one.project.trim();
+    let at = list.iter().position(|e| e.project == id);
+    if one.on == Some(false) {
+        if let Some(k) = at {
+            list.remove(k);
+        }
+        return Ok(());
+    }
+    let (at, mut entry) = match at {
+        Some(k) => (k, list.remove(k)),
+        None if one.on.is_none() => {
+            return Err(Error::Invalid(format!(
+                "project {} is not on the instance status page: turn it on first",
+                shown_id(id)
+            )));
+        }
+        None if !on.iter().any(|p| p == id) => return Err(own_page_off(id)),
+        None if list.len() >= MAX_PROJECTS => {
+            return Err(Error::Invalid(format!(
+                "{MAX_PROJECTS} projects at most on the instance status page: take one off first"
+            )));
+        }
+        None => {
+            let new = Entry {
+                project: id.to_owned(),
+                name: String::new(),
+                link: false,
+            };
+            (list.len(), new)
+        }
+    };
+    if let Some(name) = &one.name {
+        entry.name = if name.trim().is_empty() {
+            String::new()
+        } else {
+            check_name(name)?
+        };
+    }
+    if let Some(link) = one.link {
+        entry.link = link;
+    }
+    let place = one.place.map_or(at, |n| n.saturating_sub(1));
+    list.insert(place.min(list.len()), entry);
+    Ok(())
 }
 
 /// `instance_status_page.set`: turn the page on or off, set its title and
@@ -324,9 +420,14 @@ impl Command for Set {
     async fn run<H: Host>(host: &H, _: &Caller, i: SetInput) -> Result<View, Error> {
         let meta = host.meta();
         let on: Vec<String> = candidates(meta)?.into_iter().map(|c| c.project).collect();
-        let s = changed(&load(meta)?, &i, &on)?;
-        let json = serde_json::to_string(&s).map_err(|e| Error::Storage(e.to_string()))?;
-        meta.set_setting(SETTING, &json).map_err(storage)?;
+        // Read and stored in one transaction: two people who change one
+        // project each at the same moment both keep their change.
+        meta.edit_setting(SETTING, |kept| {
+            let s = changed(&read(kept.as_deref())?, &i, &on)?;
+            let json = serde_json::to_string(&s).map_err(|e| Error::Storage(e.to_string()))?;
+            Ok::<_, Error>((json, ()))
+        })
+        .map_err(storage)??;
         view(host.meta())
     }
 }
