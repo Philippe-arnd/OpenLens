@@ -13,6 +13,7 @@ mod sharing;
 
 use alerts::alerts;
 use data::data;
+pub use general::CountsAs;
 use general::general;
 use install::install;
 use sharing::sharing;
@@ -96,6 +97,11 @@ pub struct SettingsView<'a> {
     pub made: Option<&'a str>,
     /// A random value for the share-link form, new on each page.
     pub once: &'a str,
+    /// The line of the tab that is open on its form (`?edit=`, #1417).
+    pub edit: Option<&'a str>,
+    /// What *Left* and the other words count as, on the *General* tab; none
+    /// when it could not be read.
+    pub counts: Option<CountsAs>,
     /// Setup steps (#403).
     pub setup: Vec<SetupStep>,
     /// The latest releases, suggested for a share link (#403).
@@ -170,9 +176,12 @@ pub fn project_settings(p: &ProjectInfo<'_>, v: &SettingsView<'_>) -> Markup {
         tab.title(),
         Some(p),
         html! {
-            (crate::components::page_header("Project settings",
-                html! { "Everything agents do with " code { "openlens-cli" } " for this project, here too." },
-                html! { @if let Some(c) = chip { (c) } }))
+            (crate::page_head::page_head(&crate::page_head::PageHead {
+                title: "Project settings",
+                about: Some(html! { "These settings are for this project only. Your coding agent can change them too, with the command line, the API or MCP. Every change is in the audit log." }),
+                line: html! { (p.name) },
+                actions: html! { @if let Some(c) = chip { (c) } },
+            }))
             @if let Some(n) = v.notice { (crate::components::flash(n)) }
             // The errors of General and Sharing are in their dialogs,
             // rendered open; the other tabs' above their forms.

@@ -16,9 +16,9 @@ pub(crate) fn inputs(html: &str) -> Vec<&str> {
 #[test]
 fn failed_settings_forms_tie_each_error_to_its_field() {
     let mut v = view(SettingsTab::General);
-    v.errors = crate::FormErrors::field("project-url", "bad address")
-        .keep("project-url", "ftp://shop")
-        .keep("project-name", "Shop 2");
+    v.edit = Some("address");
+    v.errors =
+        crate::FormErrors::field("project-url", "bad address").keep("project-url", "ftp://shop");
     let html = project_settings(&P, &v).into_string();
     assert!(html.contains("href=\"#project-url\""));
     let url = inputs(&html)
@@ -28,11 +28,6 @@ fn failed_settings_forms_tie_each_error_to_its_field() {
     assert!(url.contains("aria-invalid=\"true\"") && url.contains("value=\"ftp://shop\""));
     assert!(url.contains("aria-describedby=\"project-url-error\""));
     assert!(html.contains("id=\"project-url-error\""));
-    let name = inputs(&html)
-        .into_iter()
-        .find(|t| t.contains("id=\"project-name\""))
-        .unwrap();
-    assert!(name.contains("value=\"Shop 2\"") && !name.contains("aria-invalid"));
     // Projects own no time zone (D-137): the form has no zone field.
     assert!(!html.contains("name=\"timezone\""));
     // The host rule of Environments, both fields at once.
@@ -107,6 +102,13 @@ pub(crate) fn view(tab: SettingsTab) -> SettingsView<'static> {
         shares: vec![],
         made: None,
         once: "0a1b",
+        edit: None,
+        counts: Some(CountsAs {
+            map: Some(3),
+            features: 12,
+            left_after: None,
+            anonymous: false,
+        }),
         setup: steps(1),
         releases: &[],
         environments: Some(openlens_engine::environments::Environments {
@@ -229,45 +231,76 @@ fn a_refused_alerts_save_reopens_its_dialog_with_what_was_typed() {
     assert!(rows.contains("Nothing") && !rows.contains("nope"), "{rows}");
 }
 
-/// A setting reads as its value; Edit opens its form in a dialog,
-/// posting to the same route; a failed save renders that dialog open,
-/// its errors and what was typed inside (v3 B6).
+/// The card with this id.
+pub(crate) fn card_of(html: &str, id: &str) -> String {
+    let card = &html[html.find(&format!("id=\"{id}\"")).unwrap()..];
+    card[..card.find("</section>").unwrap()].to_owned()
+}
+
+/// Each line of the project has its own form, open alone (#1417).
 #[test]
-fn the_project_reads_as_values_and_edits_in_a_dialog() {
+fn the_project_reads_as_values_and_each_line_edits_in_place() {
     let mut v = view(SettingsTab::General);
     v.app_url = Some("https://shop.example.com");
-    let html = project_settings(&P, &v).into_string();
-    let card = &html[html.find(r#"id="project""#).unwrap()..];
-    let card = &card[..card.find("</section>").unwrap()];
-    assert!(card.contains("<dd>Shop</dd>") && card.contains("https://shop.example.com"));
-    assert!(card.contains(r#"popovertarget="project-edit""#), "{card}");
-    assert!(!card.contains("<input"), "values, not fields: {card}");
-    let dialog = crate::components::tests::dialog_of(&html, "project-edit");
-    assert!(dialog.contains(r#"<form method="post" action="/p/p1/settings">"#));
-    assert!(
-        dialog.contains(" popover") && !dialog.contains(" open"),
-        "{dialog}"
-    );
-    // A failed save: open, the summary and the typed value inside.
-    v.errors =
-        crate::FormErrors::field("project-url", "bad address").keep("project-url", "ftp://shop");
-    let html = project_settings(&P, &v).into_string();
-    let dialog = crate::components::tests::dialog_of(&html, "project-edit");
-    assert!(
-        dialog.contains(" open") && dialog.contains("error-summary"),
-        "{dialog}"
-    );
-    assert!(dialog.contains(r#"value="ftp://shop""#));
-    assert_eq!(
-        html.matches("error-summary-h").count(),
-        2,
-        "one summary: id and its label"
-    );
-    // A viewer reads the same values, with no Edit and no form.
+    let closed = card_of(&project_settings(&P, &v).into_string(), "project");
+    assert!(closed.contains("<dd>Shop</dd>") && closed.contains("https://shop.example.com"));
+    assert!(!closed.contains("<input"), "values, not fields: {closed}");
+    for (key, field, other) in [
+        ("name", "project-name", "project-url"),
+        ("address", "project-url", "project-name"),
+    ] {
+        assert!(closed.contains(&format!("?edit={key}#line-{key}")), "{key}");
+        v.edit = Some(key);
+        let html = card_of(&project_settings(&P, &v).into_string(), "project");
+        assert!(html.contains(&format!("id=\"{field}\"")), "{key}");
+        assert!(!html.contains(&format!("id=\"{other}\"")), "{key}");
+        assert!(html.contains(r#"<form method="post" action="/p/p1/settings">"#));
+    }
+    // A viewer reads the same values, with nothing to press.
     v.admin = false;
-    v.errors = crate::FormErrors::new();
+    let html = card_of(&project_settings(&P, &v).into_string(), "project");
+    assert!(html.contains("<dd>Shop</dd>"));
+    assert!(!html.contains("edit=") && !html.contains("<input") && !html.contains("Fetch again"));
+}
+
+/// An address nobody set is said to be detected.
+#[test]
+fn a_detected_address_is_not_shown_as_one_that_was_set() {
+    let mut v = view(SettingsTab::General);
     let html = project_settings(&P, &v).into_string();
-    assert!(html.contains("<dd>Shop</dd>") && !html.contains("project-edit"));
+    assert!(html.contains("https://app.example.com") && html.contains("Detected from"));
+    v.app_url = Some("https://shop.example.com");
+    let html = project_settings(&P, &v).into_string();
+    assert!(!html.contains("Detected from"), "{html}");
+}
+
+/// *Left* says whether its number is the default, and whom it counts.
+#[test]
+fn left_says_its_default_and_whom_it_counts() {
+    let mut v = view(SettingsTab::General);
+    let c = v.counts.unwrap();
+    let page = |v: &SettingsView<'_>| project_settings(&P, v).into_string();
+    let default = format!("{} days", openlens_featuremap::DEFAULT_CHURN_DAYS);
+    let html = page(&v);
+    assert!(html.contains(&default) && html.contains("This is the default"));
+    assert!(html.contains("Churn and Retention") && !html.contains("measured in detail"));
+    v.counts = Some(CountsAs {
+        left_after: Some(30),
+        anonymous: true,
+        ..c
+    });
+    let html = page(&v);
+    assert!(html.contains("30 days") && !html.contains("This is the default"));
+    assert!(html.contains("Only people measured in detail count"));
+    v.edit = Some("left");
+    let html = page(&v);
+    assert!(html.contains(r#"action="/p/p1/settings/left""#) && html.contains(r#"value="30""#));
+    // Without a map there is nothing to change; unread is not empty.
+    v.counts = Some(CountsAs { map: None, ..c });
+    assert!(!page(&v).contains("settings/left"));
+    v.counts = None;
+    let html = page(&v);
+    assert!(html.contains("could not be read") && !html.contains("No activity for"));
 }
 
 #[test]
@@ -329,7 +362,8 @@ fn the_settings_tabs_need_no_inline_style_or_script() {
         // Each tab holds its settings, its dialogs, or (Install) the
         // key's danger zone (v3 B6).
         assert!(
-            html.contains("form-card")
+            html.contains("class=\"srows\"")
+                || html.contains("form-card")
                 || html.contains("form-body")
                 || html.contains(crate::dialog_script::MARK)
                 || html.contains("class=\"card danger\""),

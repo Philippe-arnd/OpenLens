@@ -26,6 +26,7 @@ mod tokens;
 mod transfer;
 mod uptime;
 mod users;
+pub(crate) use feature_map::save_churn_window;
 use feature_map::*;
 use projects::*;
 use reads::*;

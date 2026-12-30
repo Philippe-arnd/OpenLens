@@ -125,28 +125,40 @@ pub(super) async fn put_churn_window(
     Path(project): Path<String>,
     Json(b): Json<ChurnWindowBody>,
 ) -> Response {
-    use openlens_engine::commands::{Command, features};
     if let Some(r) = guard(&state, &headers) {
         return r;
     }
+    crate::alert_rules::answer(save_churn_window(&state, &headers, &project, b.days, b.seen).await)
+}
+
+/// Save it and note it in the audit log, for the API and for *Project
+/// settings*.
+pub(crate) async fn save_churn_window(
+    state: &AppState,
+    headers: &HeaderMap,
+    project: &str,
+    days: u32,
+    seen: Option<i64>,
+) -> Result<openlens_engine::commands::features::ChurnWindow, openlens_engine::commands::Error> {
+    use openlens_engine::commands::{Command, features};
     let input = features::ChurnWindowInput {
-        project: project.clone(),
-        days: b.days,
-        seen: b.seen,
-        by: crate::privacy::actor(&state, &headers),
+        project: project.to_owned(),
+        days,
+        seen,
+        by: crate::privacy::actor(state, headers),
     };
-    let caller = crate::commands::caller(&state, &headers);
-    let done = features::SetChurnWindow::run(&state, &caller, input).await;
+    let caller = crate::commands::caller(state, headers);
+    let done = features::SetChurnWindow::run(state, &caller, input).await;
     if let Ok(w) = &done
         && w.changed
     {
         crate::privacy::audit(
-            &state,
-            &headers,
-            Some(&project),
+            state,
+            headers,
+            Some(project),
             "feature_map.save",
             &format!("version {}: {}", w.version, w.said()),
         );
     }
-    crate::alert_rules::answer(done)
+    done
 }

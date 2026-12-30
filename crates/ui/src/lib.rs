@@ -120,6 +120,7 @@ mod routes_page;
 mod rules_page;
 mod s3_holdings;
 mod searches;
+mod setting_line;
 mod setup_activity;
 mod setup_progress;
 pub use setup_progress::{SetupProgress, by_words, project_setup_steps, setup_progress_page};

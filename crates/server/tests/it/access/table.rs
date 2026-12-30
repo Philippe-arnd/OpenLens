@@ -586,6 +586,8 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("POST", "/p/{project}/surveys/{key}/delete", Wire),
     ("GET", "/p/{project}/settings", Read),
     ("POST", "/p/{project}/settings", Write),
+    ("POST", "/p/{project}/settings/left", Write),
+    ("POST", "/p/{project}/settings/icon", Write),
     ("POST", "/p/{project}/settings/rotate-key", Write),
     ("POST", "/p/{project}/settings/delete", Write),
     ("GET", "/p/{project}/export", Read),

@@ -296,6 +296,8 @@ pub(crate) fn routes() -> Router<AppState> {
             "/p/{project}/settings",
             get(crate::settings::page).post(crate::settings::save),
         )
+        .route("/p/{project}/settings/left", post(crate::settings::left))
+        .route("/p/{project}/settings/icon", post(crate::settings::icon))
         .route(
             "/p/{project}/settings/rotate-key",
             post(crate::settings::rotate),

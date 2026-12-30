@@ -665,37 +665,6 @@ async fn the_settings_forms_post_the_fields_their_handlers_read() {
             .collect::<std::collections::BTreeSet<_>>()
     };
 
-    // General: `SaveForm` in server/src/settings/general.rs.
-    let page = body_text(get(&h, "/p/default/settings", Some(&owner), false).await).await;
-    let general = form_fields(form_at(&page, "/p/default/settings"));
-    assert_eq!(
-        names(&general),
-        ["app_url", "name"].map(String::from).into(),
-        "{general:?}"
-    );
-    assert!(form_at(&page, "/p/default/settings").contains("method=\"post\""));
-    let mut body = general
-        .iter()
-        .map(|(n, _)| match n.as_str() {
-            "name" => "name=Renamed%20shop",
-            _ => "app_url=",
-        })
-        .collect::<Vec<_>>()
-        .join("&");
-    // An older form's zone is accepted and ignored (D-137).
-    body.push_str("&timezone=Pacific%2FAuckland");
-    assert_eq!(
-        post_form(&h, "/p/default/settings", &owner, &body).await,
-        StatusCode::SEE_OTHER
-    );
-    let after = body_text(get(&h, "/p/default/settings", Some(&owner), false).await).await;
-    let form = form_at(&after, "/p/default/settings");
-    assert!(
-        form.contains("name=\"name\" value=\"Renamed shop\""),
-        "{form}"
-    );
-    assert!(!after.contains("Pacific/Auckland"), "{form}");
-
     // Alerts: `AlertsForm`. Every switch on, every threshold changed.
     let uri = "/p/default/settings/alerts";
     let page = body_text(get(&h, uri, Some(&owner), false).await).await;

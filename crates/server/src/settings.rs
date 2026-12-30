@@ -26,7 +26,7 @@ mod environments_form;
 pub(crate) use environments_form::environments;
 mod general;
 use general::classify_app_host;
-pub(crate) use general::save;
+pub(crate) use general::{icon, left, save};
 mod install;
 pub(crate) use install::rotate;
 mod setup_page;
@@ -84,6 +84,9 @@ pub(crate) struct Notice {
     /// *Sharing*: `?confirm=revoke&item=<id>`, that link's (#681).
     #[serde(default)]
     item: Option<String>,
+    /// The line of the tab to open on its form (#1417).
+    #[serde(default)]
+    edit: Option<String>,
     /// *Alerts*: an add just refused, never from the query (#1028 B2).
     #[serde(skip)]
     failed: Option<openlens_ui::ChannelAddFailed>,
@@ -321,6 +324,7 @@ async fn page_at(
     };
     let notice = match nq.done.as_deref() {
         Some("saved") => Some("Saved."),
+        Some("icon") => Some("OpenLens looks for the icon again. Reload the page in a moment."),
         Some("rotated") => Some("New capture key: update every app that sends events."),
         Some("created") => Some("Project created. Add the snippet below to the app."),
         Some("alerts") => Some("Alert settings saved."),
@@ -413,6 +417,10 @@ async fn page_at(
     } else {
         openlens_ui::AlertsView::default()
     };
+    let counts = match tab {
+        openlens_ui::SettingsTab::General => general::counts(&state, &p.id).await,
+        _ => None,
+    };
     // Each page has its own: a link form sent twice makes one link.
     let once = crate::cookieless::random_hex(16);
     let setup = if tab == openlens_ui::SettingsTab::General {
@@ -458,6 +466,8 @@ async fn page_at(
                 confirm: openlens_ui::Confirm::parse(nq.confirm.as_deref()),
                 errors,
                 pending: openlens_ui::Pending::parse(nq.confirm.as_deref(), nq.item.as_deref()),
+                edit: nq.edit.as_deref(),
+                counts,
                 setup,
                 alerts,
             },

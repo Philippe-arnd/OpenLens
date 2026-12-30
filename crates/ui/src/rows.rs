@@ -88,7 +88,7 @@ pub fn setting_rows(rows: &[SettingRow<'_>]) -> Markup {
 }
 
 /// One row of [`setting_rows`].
-fn setting_row(r: &SettingRow<'_>) -> Markup {
+pub(crate) fn setting_row(r: &SettingRow<'_>) -> Markup {
     html! {
         div.srow {
             dt { (r.label) }
