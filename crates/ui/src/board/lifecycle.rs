@@ -85,8 +85,9 @@ fn existing(l: &LifecycleLine, period: &str) -> Option<String> {
 
 /// The Lifecycle block, when the window has an account, a visitor or an
 /// active existing user (#1006).
-pub(super) fn lifecycle(b: &Board) -> Markup {
-    let Some(l): Option<&Lifecycle> = b.lifecycle.as_ref() else {
+pub(super) fn lifecycle(w: &openlens_engine::WithAside) -> Markup {
+    let b = &w.home;
+    let Some(l): Option<&Lifecycle> = w.aside.lifecycle.as_ref() else {
         return html! {};
     };
     let period = super::period(b, "in the last 30 days");
@@ -136,8 +137,8 @@ mod tests {
     /// the numbers side by side do not give that rate.
     #[test]
     fn the_visitors_of_an_average_day_are_said_to_be_so() {
-        let mut b = full();
-        b.lifecycle = Some(Lifecycle {
+        let mut b = openlens_engine::WithAside::of(full(), openlens_engine::Aside::default());
+        b.aside.lifecycle = Some(Lifecycle {
             days: 30,
             churn_days: 14,
             total: LifecycleLine {
@@ -171,7 +172,7 @@ mod tests {
         let said = ["anonymous, a day on average", "every visitor of the period"];
         let html = lifecycle(&b).into_string();
         assert!(said.iter().all(|s| !html.contains(s)), "{html}");
-        b.population = Some(openlens_engine::population::Population {
+        b.home.population = Some(openlens_engine::population::Population {
             people: Some(5),
             share_of_daily_users: None,
             note: "Based on them.".into(),

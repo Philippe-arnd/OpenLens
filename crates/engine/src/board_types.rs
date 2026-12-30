@@ -192,8 +192,8 @@ pub struct ReleaseRow {
     pub value: TaskValue,
 }
 
-/// What Home shows on its page. The rest of the board is
-/// computed on demand ([`FullBoard`], #1198): it has no field here, so a
+/// What Home shows on its page. The rest of the board is computed on demand
+/// ([`Aside`], [`Detail`], [`FullBoard`], #1198): it has no field here, so a
 /// caller that needs it cannot take "not read" for "nothing there".
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Board {
@@ -283,14 +283,6 @@ pub struct Board {
     /// Set by the server (#718): feedbacks of the last 7 days per feature.
     #[serde(skip)]
     pub feedback_week: Vec<(String, i64)>,
-    /// Set by the server with the board (#1060): the friction groups
-    /// ([`commands::frictions::board_groups`]); none when they were not read.
-    #[serde(skip)]
-    pub frictions: Option<Vec<frictions::Group>>,
-    /// Set by the server with the board (#1060): the active accounts,
-    /// for their tile; none when no account is judged.
-    #[serde(skip)]
-    pub accounts: Option<board_focus::AccountsTile>,
     /// Set by the server with the board (D-281): what it reads beside it
     /// and could not.
     #[serde(skip)]
@@ -304,16 +296,6 @@ pub struct Board {
     pub unclassified_hosts: usize,
     /// Raw role values no rule of the feature map matches, with user counts.
     pub role_gaps: Vec<(String, i64)>,
-    /// Upgrades, downgrades and plan gaps (#712, D-113); none when the
-    /// feature map declares no plans, so an app without plans shows
-    /// nothing about them.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub plans: Option<plans::PlanMoves>,
-    /// How people feel (#1118, D-178): the mood check's answers over the
-    /// window (else the last 7 days) against the window before, counts
-    /// only; none when neither showed a prompt or got an answer.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mood: Option<mood_score::MoodScore>,
     /// Version of the feature map in use, if any.
     pub map_version: Option<i64>,
     /// Declared features whose quiet spell the map expects (#1080, D-172),
@@ -321,8 +303,6 @@ pub struct Board {
     /// tag of the Features table reads it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quiet: Vec<(String, &'static str)>,
-    /// Each recent flag's sessions against everyone else.
-    pub flag_cohorts: Vec<FlagCohort>,
     /// The window of the period blocks and its comparison, when the
     /// board was asked for one (D-161, D-060); none: the fixed windows.
     pub window: Option<BoardWindow>,
@@ -331,26 +311,13 @@ pub struct Board {
     /// Outcomes (#953, D-149). None: `sessions` already covers those 7 days.
     #[serde(skip)]
     pub sessions_7d: Option<Sessions>,
-    /// [`Self::mood`] over the last 7 days, read with [`Self::sessions_7d`].
+    /// How people feel over the last 7 days, whatever the window: for the
+    /// portfolio. The score of the window is [`Aside::mood`].
     #[serde(skip)]
     pub mood_7d: Option<mood_score::MoodScore>,
     /// Today so far, beside a window of whole days (D-373).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub today: Option<Today>,
-    /// The lifecycle of the window (#708, D-111), the same numbers as the
-    /// `lifecycle` command for these filters; none when the window has no
-    /// account created, no anonymous visitor and no active existing user
-    /// (#1006).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub lifecycle: Option<lifecycle::Lifecycle>,
-    /// The anonymous traffic of the window (#709, D-111): entry pages and
-    /// channels with their signup rate; none without anonymous sessions.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub visitors: Option<visitors::Visitors>,
-    /// The sessions by agents of the window (#1094, D-233), in no other
-    /// number of the board; none without any, or outside production.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agent_visitors: Option<agent_visitors::AgentVisitors>,
     /// Whom its numbers of people stand for, when some users are measured
     /// anonymously (D-322): those of several days are then daily averages.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -366,9 +333,9 @@ pub struct Board {
     pub refresh_failed: Option<UnreadReason>,
     /// When the oldest of its long numbers was counted (D-266), when that is
     /// over a minute ago and before the rest: `users.mau`, `users.known`,
-    /// `users.anonymous`, `visitors`, `accounts` and
-    /// `window.releases_in_window`, and the revenue shown with it. None:
-    /// they are as recent as the others.
+    /// `users.anonymous` and `window.releases_in_window`, the revenue shown
+    /// with it, and `visitors` in the whole board. None: they are as recent
+    /// as the others.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub long_computed_at: Option<chrono::DateTime<Utc>>,
     /// Closed UTC days the board reads that it cannot count (#489, D-070):

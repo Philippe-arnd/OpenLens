@@ -153,10 +153,6 @@ pub struct Frictions {
     /// The frictions of `touched` per kind, most first.
     #[serde(skip)]
     pub kinds: Vec<(crate::session_digest::Kind, usize)>,
-    /// Recordings of both windows left out because their frictions were
-    /// not cached yet (the board's path, #1060); 0 otherwise.
-    #[serde(skip)]
-    pub underived: usize,
 }
 
 /// `s` trimmed, none when empty; refused when longer than [`MAX_FILTER`].
@@ -313,19 +309,6 @@ async fn all_sessions<H: Host>(
     Some(frictions::union(events, recorded, &matched))
 }
 
-/// The frictions of project `p` over the last `days` (checked by the
-/// caller), kept by `f`; with `count_all`, every session of the window
-/// is counted too, for the sample.
-pub(crate) async fn compute<H: Host>(
-    host: &H,
-    p: &Project,
-    days: i64,
-    f: &Filter,
-    count_all: bool,
-) -> Result<Frictions, Error> {
-    compute_with(host, p, days, f, count_all, true).await
-}
-
 /// The sessions of `missing` derived again from their recordings and their
 /// events, [`BATCH`] at a time, so that the events of one batch only are in
 /// memory; also how many recordings could not be read. `src` is the event
@@ -366,17 +349,15 @@ pub(crate) async fn derive_missing<H: Host>(
     Ok((sessions, unread))
 }
 
-/// [`compute`]; without `derive`, from the cached frictions alone: the
-/// recordings not derived yet are left out and counted in
-/// [`Frictions::underived`] (the board's path, #1060, never held back
-/// by reading recordings).
-async fn compute_with<H: Host>(
+/// The frictions of project `p` over the last `days` (checked by the
+/// caller), kept by `f`; with `count_all`, every session of the window
+/// is counted too, for the sample.
+pub(crate) async fn compute<H: Host>(
     host: &H,
     p: &Project,
     days: i64,
     f: &Filter,
     count_all: bool,
-    derive: bool,
 ) -> Result<Frictions, Error> {
     let map = host.feature_map(&p.id).await;
     let version = map.as_ref().map_or(0, |(_, v)| *v);
@@ -408,14 +389,8 @@ async fn compute_with<H: Host>(
     let (scanned, before_scanned) = (current.len(), previous.len());
     let list: Vec<_> = current.into_iter().chain(previous).collect();
     let (r, pid) = (root, p.id.clone());
-    let (mut sessions, mut missing) =
+    let (mut sessions, missing) =
         joined(tokio::task::spawn_blocking(move || derive::cached(&r, &pid, list, version)).await)?;
-    let underived = if derive {
-        0
-    } else {
-        std::mem::take(&mut missing).len()
-    };
-
     // The others, derived again from their recordings and events.
     let (more, unread) = derive_missing(host, &p.id, (&src, &help), version, &missing).await?;
     sessions.extend(more);
@@ -489,7 +464,6 @@ async fn compute_with<H: Host>(
         touched: counted.touched,
         touched_before: before.touched,
         kinds,
-        underived,
     })
 }
 
@@ -513,71 +487,6 @@ pub(crate) async fn candidates<H: Host>(
     let days = frictions::DEFAULT_DAYS;
     let r = compute(host, p, days, &f, false).await?;
     Ok(frictions::candidates(&r.groups, days))
-}
-
-/// The friction groups the board shows (#1060).
-pub struct BoardFrictions {
-    /// The [`frictions::CARDS`] that touched the most sessions
-    /// ([`frictions::element_groups`]).
-    pub groups: Vec<Group>,
-    /// Recordings whose frictions were not cached yet, left out: the
-    /// caller derives them apart ([`derive_board`]).
-    pub underived: usize,
-}
-
-/// The filter of the board's frictions: `environment`, `release` when
-/// given.
-fn board_filter(environment: &str, release: Option<&str>) -> Filter {
-    Filter {
-        release: release.map(str::to_owned),
-        environment: Some(environment.to_owned()),
-        pick: Pick {
-            sort: frictions::Sort::Sessions,
-            limit: frictions::MAX_LIMIT,
-            ..Pick::default()
-        },
-        ..Filter::default()
-    }
-}
-
-/// The board's friction groups over the last [`frictions::MAX_DAYS`]
-/// days in `environment`, of `release` when given, read with the board
-/// in its background job from the cached frictions only: reading
-/// recordings never holds the board back. None when they cannot be read
-/// (not the same as none found).
-pub async fn board_groups<H: Host>(
-    host: &H,
-    project: &str,
-    environment: &str,
-    release: Option<&str>,
-) -> Option<BoardFrictions> {
-    let p = host.project(project).await?;
-    let f = board_filter(environment, release);
-    let r = compute_with(host, &p, frictions::MAX_DAYS, &f, false, false)
-        .await
-        .ok()?;
-    Some(BoardFrictions {
-        groups: frictions::element_groups(&r.groups)
-            .into_iter()
-            .take(frictions::CARDS)
-            .cloned()
-            .collect(),
-        underived: r.underived,
-    })
-}
-
-/// Derive and cache the frictions [`board_groups`] left out, apart from
-/// the board: the next board reads them. Best effort.
-pub async fn derive_board<H: Host>(
-    host: &H,
-    project: &str,
-    environment: &str,
-    release: Option<&str>,
-) {
-    if let Some(p) = host.project(project).await {
-        let f = board_filter(environment, release);
-        let _ = compute(host, &p, frictions::MAX_DAYS, &f, false).await;
-    }
 }
 
 /// Said in the note when a feature's pages could not be read: its

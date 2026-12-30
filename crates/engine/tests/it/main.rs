@@ -453,11 +453,12 @@ async fn insights_find_almost_nothing_where_nothing_is_planted() {
         b.detail.readiness
     );
     assert!(
-        b.flag_cohorts
+        b.aside
+            .flag_cohorts
             .iter()
             .any(|c| c.flag == openlens_testkit::UNPLANTED_FLAG && c.p_errors.is_some()),
         "{:?}",
-        b.flag_cohorts
+        b.aside.flag_cohorts
     );
     assert!(b.detail.role_features.len() >= openlens_testkit::UNPLANTED_FEATURES.len());
     // Five features, two roles and a flag, each kind held to a 5% false
@@ -535,6 +536,7 @@ async fn a_flag_with_more_errors_shows_up_as_its_own_cohort() {
     let q = QueryEngine::new(dir.path(), Limits::default());
     let b = board(&q, "p", &Filters::default(), None).await.unwrap();
     let c = b
+        .aside
         .flag_cohorts
         .iter()
         .find(|c| c.flag == "new-editor")
@@ -543,7 +545,10 @@ async fn a_flag_with_more_errors_shows_up_as_its_own_cohort() {
     assert!(c.p_errors.unwrap() < 0.05, "{c:?}");
     assert!(c.with.error_rate > c.without.error_rate);
     assert!(
-        b.flag_cohorts.iter().all(|c| c.flag != "x') OR 1=1 --"),
+        b.aside
+            .flag_cohorts
+            .iter()
+            .all(|c| c.flag != "x') OR 1=1 --"),
         "hostile flag names are ignored"
     );
     let on = b.comparisons();

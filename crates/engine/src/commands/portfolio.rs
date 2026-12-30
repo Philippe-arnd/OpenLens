@@ -116,10 +116,7 @@ impl Outcomes {
                 .map(|v| v.p75),
             not_enough_data,
             // Over the same 7 days as the sessions.
-            mood: match b.sessions_7d {
-                Some(_) => b.mood_7d.clone(),
-                None => b.mood.clone(),
-            },
+            mood: b.mood_7d.clone(),
         }
     }
 }

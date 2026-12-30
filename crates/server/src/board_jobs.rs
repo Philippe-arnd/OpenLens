@@ -170,11 +170,9 @@ impl Done {
         j: &Job,
     ) -> openlens_engine::Result<FullBoard> {
         let map = self.map.as_ref().map(|(m, v)| (m, *v));
-        let detail = self
-            .parts
-            .of(state, &j.project, &j.filters, map, &self.board)
-            .await?;
-        Ok(FullBoard::of(self.board.clone(), detail.clone()))
+        let home = self.board.clone();
+        let whole = self.parts.whole(state, &j.project, &j.filters, map, home);
+        whole.await
     }
 }
 
