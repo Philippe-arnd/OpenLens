@@ -17,7 +17,7 @@
   h3 { font-size: var(--step-1); font-weight: 600; }
   p { text-wrap: pretty; }
   code, .mono, pre { font-family: var(--mono); font-size: .92em; }
-  .muted { color: var(--muted); } .small { font-size: var(--step--1); } .center { text-align: center; }
+  .muted { color: var(--muted); } .small { font-size: var(--step--1); }
   .icon { width: 16px; height: 16px; flex: none; vertical-align: -3px; stroke-width: 1.75; }
   button { font: inherit; font-weight: 500; font-size: 13px; border: 1px solid var(--ink); border-radius: var(--r-s); padding: 7px 14px;
     cursor: pointer; background: var(--ink); color: var(--bg); }
