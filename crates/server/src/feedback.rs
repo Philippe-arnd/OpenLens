@@ -103,9 +103,10 @@ pub(crate) async fn record(
     }
 }
 
-/// `GET /p/{id}/feedback[?days=][&env=]`: every feedback and every text
-/// after *Not great*, grouped by feature and by rating (#1126); the texts,
-/// the themes and their switch (#1127) when the request is an admin's.
+/// `GET /p/{id}/feedback[?env=][&days=][&feature=][&theme=][&cursor=]`: what
+/// was written, by theme or by feature, then the latest texts (#1401); the
+/// texts, the themes and their switch (#1127) when the request is an admin's.
+/// With a `feature`, or one of its themes, only its texts.
 pub(crate) async fn page(
     _: crate::access::Signed,
     State(state): State<AppState>,
@@ -124,48 +125,54 @@ pub(crate) async fn page(
         name: &p.name,
         key: &p.api_key,
     };
+    let older = q.cursor.is_some();
     let input = ListInput {
         project: p.id.clone(),
-        feature: None,
+        feature: q.feature,
         days: q.days,
         environment: q.env,
-        limit: None,
-        ..ListInput::default()
+        limit: q.limit,
+        theme: q.theme,
+        cursor: q.cursor,
     };
     let caller = crate::commands::caller(&state, &headers);
     // How people feel is a number of Home (#1317), over its period.
-    let tz = auth::tz_for(&state, &headers);
     let mut f = openlens_engine::Filters {
-        tz: tz.clone(),
+        tz: auth::tz_for(&state, &headers),
         ..openlens_engine::Filters::default()
     };
     if let Some(env) = &input.environment {
         f.environment.clone_from(env);
     }
     let map = crate::load_map(&state, &p.id).await;
-    let (read, home) = futures::join!(
+    let (read, home, bar) = futures::join!(
         List::run(&state, &caller, input),
-        crate::boards::from_home(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
+        crate::boards::from_home(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
+        openlens_engine::filter_options(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m))
     );
+    // Without the lists of the bar, what people wrote still shows.
+    let mut bar = bar
+        .inspect_err(|err| tracing::warn!(project = %p.id, %err, "filter lists not read"))
+        .unwrap_or_default();
+    crate::environments::offer(&state, &p.id, &mut bar, &f.environment).await;
     let names: Vec<(String, String)> = map
         .map(|(m, _)| m.features.into_iter().map(|f| (f.key, f.name)).collect())
         .unwrap_or_default();
-    let error = read.as_ref().err().map(ToString::to_string);
+    let read = read.map_err(|e| e.to_string());
     // The themes' switch, for admins (#1127).
     let themes = caller
         .detail
         .then(|| crate::feedback_themes::status(&state, &p.id));
+    let view = openlens_ui::FeedbackView {
+        report: read.as_ref().map_err(String::as_str),
+        names: &names,
+        themes: themes.as_ref(),
+        home: &home,
+        older,
+    };
     html_page(
         StatusCode::OK,
-        openlens_ui::feedback_page(
-            &info,
-            read.as_ref().ok(),
-            &names,
-            &tz,
-            error.as_deref(),
-            themes.as_ref(),
-            &home,
-        ),
+        openlens_ui::feedback_page(&info, &bar, &f, &view),
     )
 }
 

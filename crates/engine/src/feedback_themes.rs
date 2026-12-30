@@ -36,7 +36,7 @@ pub const MAX_SENT: usize = 150;
 /// Longest text sent, in characters.
 pub const MAX_CHARS: usize = 280;
 /// Examples shown per theme.
-pub const EXAMPLES: usize = 2;
+pub const EXAMPLES: usize = 3;
 /// Longest theme name, in characters.
 pub const MAX_NAME: usize = 60;
 /// Words in a row a theme name may not share with a text.

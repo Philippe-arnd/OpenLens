@@ -65,7 +65,7 @@ mod get_started;
 mod glossary;
 mod goals;
 mod goto;
-pub use feedback_page::feedback_page;
+pub use feedback_page::{FeedbackView, feedback_page};
 mod handbook;
 pub use handbook::handbook_page;
 mod heatmap;

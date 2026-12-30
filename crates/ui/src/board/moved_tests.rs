@@ -135,7 +135,14 @@ fn each_block_left_home_for_its_page() {
         &home,
     );
     let acquired = crate::people::acquisition(&p, &bar, &f, &[], "channel", false, &home);
-    let feedback = crate::feedback_page::feedback_page(&p, None, &[], "UTC", None, None, &home);
+    let view = crate::FeedbackView {
+        report: Err("Not read."),
+        names: &[],
+        themes: None,
+        home: &home,
+        older: false,
+    };
+    let feedback = crate::feedback_page(&p, &bar, &f, &view);
     let revenue = crate::people::revenue(&p, &b, &f, None, None);
     let timeline = crate::timeline_page::timeline(
         &p,
