@@ -107,6 +107,51 @@ pub(crate) async fn names<H: Host>(
         .collect())
 }
 
+/// Releases on the timeline at most, the newest ones: anyone can send a
+/// release name with the public key.
+const MAX_SHIPPED: usize = 100;
+
+/// What the timeline shows of the releases of production.
+#[derive(Debug, Clone, Default)]
+pub struct Shipped {
+    /// Each with the time it was first seen (`YYYY-MM-DD HH:MM`), newest
+    /// first.
+    pub releases: Vec<(String, String)>,
+    /// Those that were rolled back, with the day.
+    pub rollbacks: Vec<releases::Rollback>,
+}
+
+/// The releases of production over the last 90 days and their rollbacks,
+/// days in `tz` (#1380). The traffic of the releases is the one the board
+/// keeps (D-266).
+///
+/// # Errors
+/// The project is unknown, or its releases could not be read.
+pub async fn shipped<H: Host>(host: &H, project: &str, tz: &str) -> Result<Shipped, Error> {
+    let p = host.project(project).await.ok_or(Error::NotFound)?;
+    let version = host.feature_map(&p.id).await.map(|(_, v)| v);
+    let f = crate::Filters::default();
+    let long = Long::of(host.query(), &p.id, &f, version).await;
+    let traffic = long.releases(releases::PRODUCTION, tz);
+    let traffic = traffic.await.map_err(engine_err)?;
+    let since = chrono::Utc::now().timestamp() - (releases::WINDOW_DAYS + 1) * 86_400;
+    let deploys = host
+        .meta()
+        .deploys(&p.id, since)
+        .map_err(|e| Error::Unavailable(e.to_string()))?;
+    let r = traffic.releases(&[], &deploys);
+    let rollbacks = releases::rollbacks(&r, releases::PRODUCTION);
+    let releases = r.releases.into_iter();
+    Ok(Shipped {
+        releases: releases
+            .filter(|x| x.environment == releases::PRODUCTION && x.events > 0)
+            .take(MAX_SHIPPED)
+            .map(|x| (x.release, x.first_seen))
+            .collect(),
+        rollbacks,
+    })
+}
+
 /// `release` of `environment` in `r` compared with `against`; without one,
 /// the newest release with the days before it, as the board reads it
 /// (kept a few minutes, #748).

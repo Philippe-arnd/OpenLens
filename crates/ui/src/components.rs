@@ -591,8 +591,47 @@ pub(crate) fn hour_select(name: &str, value: Option<u8>) -> Markup {
     }
 }
 
+/// What a timeline entry is about (#1380).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum What {
+    /// A release first seen.
+    Release,
+    /// A release that an older one replaced.
+    Rollback,
+    /// A feature flag.
+    Flag,
+    /// A survey.
+    Survey,
+    /// A version of the feature map.
+    Map,
+    /// A goal.
+    Goal,
+    /// An incident.
+    Alert,
+    /// A note somebody wrote.
+    #[default]
+    Note,
+}
+
+impl What {
+    /// Its name in the API.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Release => "release",
+            Self::Rollback => "rollback",
+            Self::Flag => "flag",
+            Self::Survey => "survey",
+            Self::Map => "map",
+            Self::Goal => "goal",
+            Self::Alert => "alert",
+            Self::Note => "note",
+        }
+    }
+}
+
 /// One entry of the timeline of changes (#267).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Mark {
     /// Day (YYYY-MM-DD).
     pub day: String,
@@ -606,6 +645,18 @@ pub struct Mark {
     pub by: Option<String>,
     /// The note author's id (to allow deleting).
     pub author_id: Option<String>,
+    /// What it is about.
+    pub what: What,
+    /// How many of the same it stands for, when more than one.
+    pub count: Option<usize>,
+    /// The day it ended (`YYYY-MM-DD`), for an alert that is over.
+    pub ends: Option<String>,
+    /// An alert that is not over.
+    pub open: bool,
+    /// The page of what it is about.
+    pub link: Option<String>,
+    /// The rule of an alert.
+    pub rule: Option<String>,
 }
 
 /// A series of counts of users as bars; `label` says what it counts and

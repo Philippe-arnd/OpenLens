@@ -107,6 +107,12 @@ pub(crate) fn link(project: &str, release: &str) -> String {
     format!("/p/{project}/releases#release-{}", url_enc(release))
 }
 
+/// [`link`], for the server: a timeline entry opens its release (#1380).
+#[must_use]
+pub fn release_link(project: &str, release: &str) -> String {
+    link(project, release)
+}
+
 /// Releases (#500, #549): `releases.list`, one row per release with its
 /// users compared with the release before it in the environment (as on
 /// the board: arrow, sign and colour) and the finding on it (#1145), the

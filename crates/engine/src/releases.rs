@@ -26,6 +26,10 @@
 //! traffic is listed on its own: **failed**, **rolled back**, or
 //! **deploying** (started or succeeded, no traffic yet).
 
+mod rollbacks;
+
+pub use rollbacks::{Rollback, rollbacks};
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
