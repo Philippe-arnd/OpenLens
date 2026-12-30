@@ -72,7 +72,7 @@ impl After {
     pub fn now(&self) -> (Option<f64>, Option<Range>) {
         match self.found {
             Found::Counted { count, total } => (
-                (total > 0).then(|| count as f64 / total as f64),
+                (total > 0).then_some(count as f64 / total as f64),
                 Range::of(count, total),
             ),
             Found::Last { value, range } => (value, range),
