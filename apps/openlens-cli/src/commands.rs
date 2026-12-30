@@ -584,7 +584,9 @@ pub(super) enum Command {
         #[arg(long)]
         env: Option<String>,
     },
-    /// How sessions move between features (Sankey data, last 30 days).
+    /// How sessions move between features (Sankey data) and start, over the
+    /// last 28 whole days, and what people did in the day before they first
+    /// finished a feature, over 90 days.
     Flows {
         /// Project id.
         #[arg(long, default_value = "default")]
@@ -595,6 +597,10 @@ pub(super) enum Command {
         /// Only sessions that reached a success event.
         #[arg(long)]
         to_success: bool,
+        /// 7d (whole days) or rolling (the last 7 x 24 hours) instead of the
+        /// last 28 whole days.
+        #[arg(long)]
+        window: Option<String>,
     },
     /// Comments pinned to moments of a replay: list them, or add one with
     /// --at and --add.

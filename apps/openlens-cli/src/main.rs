@@ -494,8 +494,12 @@ fn run(cli: Cli) -> Result<bool, String> {
             project,
             from,
             to_success,
+            window,
         } => {
             let mut q = Vec::new();
+            if let Some(w) = window {
+                q.push(format!("window={}", query_value(w)));
+            }
             if let Some(f) = from {
                 q.push(format!("from={}", query_value(f)));
             }
