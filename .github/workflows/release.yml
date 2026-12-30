@@ -6,6 +6,8 @@ name: Image
 # - nightly, on v* tags and on demand (always);
 # - on main only when packaging changes, debounced: a newer push cancels an
 #   older build, so a burst of merges builds once.
+# A stable tag builds nothing when its commit already has the green image of
+# a build release: it becomes a tag on that image, same digest (#1520, D-490).
 on:
   push:
     branches: [main]
@@ -40,11 +42,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whatever goes wrong here, `digest` is empty and the image is built.
+  tested:
+    name: look for the image already tested
+    # The monthly rebuild wants a new image.
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-') && !inputs.fresh_base
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # the image runs of this commit
+      attestations: read # the provenance of the image
+    outputs:
+      digest: ${{ steps.look.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: look
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A hotfix can bring this workflow to a branch that has no such script.
+          if [ -x scripts/release/tested-image.sh ]; then
+            scripts/release/tested-image.sh "$GITHUB_REF_NAME" "$(git rev-parse HEAD)"
+          else
+            echo "The image has to be built: this branch has no scripts/release/tested-image.sh." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.look.outcome == 'failure'
+        run: |
+          echo "The image has to be built: looking for a tested one failed." | tee -a "$GITHUB_STEP_SUMMARY"
+
   # One native build per platform (a Rust build under QEMU emulation would
   # take hours), each smoke-tested on its own runner, then pushed by digest.
   # `publish` joins the two into one multi-platform image (#487).
   image:
     name: build, smoke-test ${{ matrix.platform }}
+    needs: tested
+    # Also when `tested` was skipped or failed.
+    if: ${{ !cancelled() && needs.tested.outputs.digest == '' }}
     strategy:
       matrix:
         include:
@@ -60,10 +97,16 @@ jobs:
         with:
           persist-credentials: false
       - name: version from the tag (#808)
+        id: version
         if: github.ref_type == 'tag'
         run: |
           # A tag cut before #808 has no script: its manifests already say its version.
-          if [ -x scripts/release/set-version.sh ]; then scripts/release/set-version.sh "$GITHUB_REF_NAME"; fi
+          if [ -x scripts/release/set-version.sh ]; then
+            v=$(scripts/release/set-version.sh "$GITHUB_REF_NAME")
+            # The label says what the binary says: X.Y.Z for a build release
+            # too, whose image becomes the one of vX.Y.Z (#1520).
+            echo "label=org.opencontainers.image.version=v$v" >> "$GITHUB_OUTPUT"
+          fi
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - name: today's base image, for the monthly rebuild (#201)
         if: inputs.fresh_base
@@ -127,6 +170,7 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ghcr.io/philippe-arnd/openlens
+          labels: ${{ steps.version.outputs.label }}
       - name: push by digest (reuses the cached layers), with an SBOM attached (#349)
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
@@ -159,12 +203,17 @@ jobs:
 
   publish:
     name: publish ghcr.io/philippe-arnd/openlens (linux/amd64 + linux/arm64)
-    needs: image
+    needs: [tested, image]
+    if: ${{ !cancelled() && (needs.image.result == 'success' || needs.tested.outputs.digest != '') }}
     runs-on: ubuntu-latest
+    env:
+      # The image already tested for this commit, or nothing: then the two just built.
+      TESTED: ${{ needs.tested.outputs.digest }}
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
       - id: digests
+        if: env.TESTED == ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: digest-*
@@ -217,13 +266,17 @@ jobs:
             type=semver,pattern={{major}},enable=${{ steps.channel.outputs.major }}
       - name: one multi-platform image under every tag
         id: push
-        working-directory: digests
         env:
           IMAGE: ghcr.io/philippe-arnd/openlens
         run: |
           tags=$(jq -r '.tags | map("--tag=" + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON")
-          sources=$(for d in *; do printf '%s@sha256:%s ' "$IMAGE" "$d"; done)
-          [ "$(echo "$sources" | wc -w)" -eq 2 ] || { echo "::error::expected two platform digests, got: $sources"; exit 1; }
+          if [ -n "$TESTED" ]; then
+            # One source that is an index already: it is copied as it is.
+            sources="$IMAGE@$TESTED"
+          else
+            sources=$(for d in digests/*; do printf '%s@sha256:%s ' "$IMAGE" "${d#digests/}"; done)
+            [ "$(echo "$sources" | wc -w)" -eq 2 ] || { echo "::error::expected two platform digests, got: $sources"; exit 1; }
+          fi
           # GHCR is eventually consistent: a digest pushed by the image job
           # seconds ago can still answer "not found" (#927). Retry with
           # backoff before failing the release.
@@ -237,10 +290,15 @@ jobs:
           first=$(jq -r '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
           docker buildx imagetools inspect "$first"
           digest=$(docker buildx imagetools inspect "$first" --format '{{json .Manifest}}' | jq -r .digest)
+          if [ -n "$TESTED" ] && [ "$digest" != "$TESTED" ]; then
+            echo "::error::$first is $digest, not the tested image $TESTED"; exit 1
+          fi
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       # The index digest is signed, and each platform's image with it
       # (--recursive): one signature covers edge, latest, the minor channel
       # and the version (#349). See docs/deploy/README.md#verify-what-you-run.
+      # An image already tested gets a second signature, in the name of the
+      # release's tag.
       - id: cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: sign the image (cosign keyless)
@@ -256,8 +314,11 @@ jobs:
           done
       # An action cannot loop: a failed first attempt is retried once after
       # a pause, and only the second attempt can fail the job.
+      # Provenance says who built the image: the one already tested has its
+      # own, which names the build release (D-490).
       - name: build provenance of the image
         id: attest
+        if: env.TESTED == ''
         continue-on-error: true
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -320,7 +381,9 @@ jobs:
   # GitHub attestation above stay: installs already check them.
   provenance:
     name: SLSA level 3 provenance of the image
-    needs: publish
+    needs: [tested, publish]
+    # An image already tested has its provenance.
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.tested.outputs.digest == '' }}
     permissions:
       actions: read # the generator reads this run's workflow
       id-token: write # keyless signing of the provenance
