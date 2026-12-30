@@ -119,10 +119,7 @@
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
   @media (max-width: 640px) {
     .board .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .board .kpi-value { font-size: 22px; } }
-  /* What people use most, the most done tasks beside it. */
-  .use { display: flex; flex-wrap: wrap; gap: 12px; align-items: start; }
-  .use > .table-card { flex: 3 1 560px; min-width: 0; }
-  .use > .tasks { flex: 1 1 260px; display: flex; flex-direction: column; gap: 2px; }
+  /* The most done tasks. */
   .tasks :is(a.task, div.task) { display: flex; align-items: center; gap: 12px; padding: 10px 0; color: inherit; }
   .tasks .task + .task { border-top: 1px solid var(--line-2); }
   .tasks .task b { flex: 1; min-width: 0; font-weight: 500; }

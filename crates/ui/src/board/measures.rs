@@ -178,7 +178,7 @@ impl Measure<'_> {
         html! {
             section.mpanel id={ "p-" (self.key) } aria-labelledby={ "h-" (self.key) } {
                 div.title-row {
-                    h2 id={ "h-" (self.key) } { (self.name) ", per day" }
+                    h2 id={ "h-" (self.key) } { (self.name) ", per day" } // no_detail: the link beside it opens its page
                     (bubble(&format!("about-{}", self.key), self.name, html! { (self.about) " " (self.goal_words()) }))
                     @if !shared() {
                         a.small.mlink href=(detail_url(pid, self.link.0, f)) { (self.link.1) }
