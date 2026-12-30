@@ -50,6 +50,10 @@ pub struct Revenue {
     /// more of them than one read returns (#1184). The totals and the
     /// features count every payment.
     pub partial: bool,
+    /// When the first of these payments was made (milliseconds since the
+    /// Unix epoch): the store keeps the project's first (#1356).
+    #[serde(skip)]
+    pub first_at: Option<i64>,
 }
 
 /// An event's amount: its `revenue` property, else its `value` (#231).
@@ -156,13 +160,14 @@ pub async fn revenue(
     // is no payment.
     let paid = format!(
         "(SELECT * FROM (SELECT event, coalesce(role, '(none)') AS role, \
-          coalesce(release, '(none)') AS release, distinct_id, {cur} AS cur, {amount} AS amt \
+          coalesce(release, '(none)') AS release, distinct_id, timestamp, {cur} AS cur, {amount} AS amt \
           FROM {src} WHERE {w} AND {success}) r \
           WHERE amt BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308) AS paid"
     );
     // The features' rows first: they hold every payment once.
     let sql = format!(
-        "SELECT cur, event, role, release, sum(amt) AS amt, count(*) AS orders FROM {paid} \
+        "SELECT cur, event, role, release, sum(amt) AS amt, count(*) AS orders, \
+         date_part('epoch', min(CASE WHEN amt > 0 THEN timestamp END)) AS paid_first FROM {paid} \
          GROUP BY GROUPING SETS ((cur, event), (cur, role), (cur, release)) \
          ORDER BY event IS NULL, orders DESC, role, release, cur LIMIT {ASK}"
     );
@@ -224,6 +229,11 @@ pub async fn revenue(
     let mut by_r: BTreeMap<(String, String), f64> = BTreeMap::new();
     let mut by_rel: BTreeMap<(String, String), f64> = BTreeMap::new();
     let mut converted = false;
+    let first_at = rows
+        .iter()
+        .filter_map(|r| r.get("paid_first").and_then(serde_json::Value::as_f64))
+        .min_by(f64::total_cmp)
+        .map(|s| (s * 1_000.0).round() as i64);
     for r in &rows {
         let Some(amt) = r.get("amt").and_then(serde_json::Value::as_f64) else {
             continue;
@@ -273,6 +283,7 @@ pub async fn revenue(
         by_release: flat(by_rel),
         converted,
         partial,
+        first_at,
     }))
 }
 
@@ -316,5 +327,8 @@ mod tests {
         for by in [&one.by_feature, &one.by_role, &one.by_release] {
             assert!((by[0].2 - t.total).abs() < 1e-9, "{one:?}");
         }
+        let first = all.iter().map(|e| e.timestamp.timestamp_millis()).min();
+        let gap = one.first_at.unwrap() - first.unwrap();
+        assert!(gap.abs() <= 1, "{one:?}");
     }
 }

@@ -343,7 +343,7 @@ fn count(n: i64, one: &str, many: &str) -> String {
 
 /// The first sentence: the active users against last week.
 fn users_sentence(d: &Digest) -> String {
-    let mut who = count(d.users.now, "active user", "active users");
+    let mut who = count(d.users.now, "active person", "active people");
     if d.population.is_some() {
         who.push_str(" a day");
     }
@@ -352,7 +352,7 @@ fn users_sentence(d: &Digest) -> String {
         Some(c) if c > 0.0 => format!("{who}, {:.0}% more than last week.", c * 100.0),
         Some(c) => format!("{who}, {:.0}% fewer than last week.", -c * 100.0),
         None if d.users.now > 0 => format!("{who}, none the week before."),
-        None => "No active user this week or the week before.".to_owned(),
+        None => "Nobody was active this week or the week before.".to_owned(),
     }
 }
 
@@ -449,7 +449,7 @@ pub fn story(d: &Digest) -> Vec<String> {
             String::new()
         } else {
             format!(
-                " The share of active users fell the most in {}.",
+                " The share of active people fell the most in {}.",
                 falls.join(", ")
             )
         };

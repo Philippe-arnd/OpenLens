@@ -70,7 +70,7 @@ pub struct SharedProject {
     pub done: usize,
     /// Required setup steps in all.
     pub total: usize,
-    /// It received its first event (its Home page has data).
+    /// It received its first event (its Home has data).
     pub events: bool,
 }
 
@@ -97,7 +97,7 @@ pub struct MemberStart<'a> {
 
 /// *Projects shared with you*: each project with the person's role on it
 /// and its setup state; maintainers follow its *Setup progress*, viewers
-/// open its Home page once it has data.
+/// open its Home once it has data.
 fn shared_card(v: &MemberStart<'_>) -> Markup {
     let role = if v.maintainer {
         "App maintainer"

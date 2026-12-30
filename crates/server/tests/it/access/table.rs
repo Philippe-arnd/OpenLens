@@ -30,6 +30,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/api/projects", Api),
     ("GET", "/api/openapi.json", Public),
     ("DELETE", "/api/projects/{project}", Api),
+    ("DELETE", "/api/projects/{project}/data", Api),
     ("DELETE", "/api/projects/{project}/people/{who}/forget", Api),
     ("DELETE", "/api/users/{id}", Api),
     (

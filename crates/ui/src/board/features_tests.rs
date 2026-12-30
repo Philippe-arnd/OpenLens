@@ -1,4 +1,4 @@
-//! The Focus board's What people use most and Most done tasks (#618,
+//! Home's What people use most and Most done tasks (#618,
 //! #612, #1059), split from `tests.rs` to keep each file under 1000
 //! lines (#307).
 

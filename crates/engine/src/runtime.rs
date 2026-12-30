@@ -161,7 +161,7 @@ pub fn check(current: &RuntimeStat, previous: Option<&RuntimeStat>) -> Option<Ch
     c.p_value = previous
         .filter(|_| before.is_some())
         .and_then(|p| two_rates(current.restarts, hours, p.restarts, p.settled_hours()));
-    Some(c)
+    Some(c.toward(false))
 }
 
 /// One release's runtime, with when it first reported.

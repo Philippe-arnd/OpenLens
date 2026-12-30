@@ -223,7 +223,7 @@ async fn share_links_open_without_login_and_stop_when_revoked() {
         "{csp}"
     );
     let html = body_text(view).await;
-    assert!(html.contains("Read-only view") && html.contains("Active people"));
+    assert!(html.contains("Read-only view") && html.contains("<h1>Home</h1>"));
     assert!(
         !html.contains("action=\"/p/") && !html.contains("/watch?") && !html.contains(" style=")
     );

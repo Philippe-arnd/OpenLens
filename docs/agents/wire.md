@@ -30,7 +30,7 @@ API quick reference (send `Authorization: Bearer <token>` on every call; a `writ
 | `POST /api/projects` `{"name": "My app"}` | Create a project. Returns `key`, a ready-made `snippet` and this guide. |
 | `GET /api/projects` | List projects and their keys. |
 | `POST /api/projects/<id>/sql` `{"sql": "SELECT …"}` | Read-only SQL on table `events`. Check that events arrive. At most 10,000 rows: `truncated` is true when the query has more. A query of over 200 operators in a row, 100 tables or 100 `UNION`s is refused, and so is one that reads over 300 tables once each `WITH` part counts each time it is read, or has over 10 calls such as `CAST` or `EXTRACT` in one another: write `x IN ('a', 'b')`, not a long chain of `OR`. |
-| `GET /api/projects/<id>/board` | The numbers of the Home page as JSON. |
+| `GET /api/projects/<id>/board` | The numbers of Home as JSON. |
 | `POST /api/projects/<id>/approvals` `{"command", "input", "why"}` | File an approval request: one prepared command (`status_page.set`, `instance_status_page.set` with a token for every project, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`, `orders.set`, `tickets.target`; nothing else), checked now and run when an instance admin approves it on *Setup progress*. `GET` lists the pending ones (admin token only; `onboarding`'s `waiting_on_human` shows them to a `write` token). |
 | `POST /api/login-links` | Admin token. A one-time login link for the PM, valid 24 hours (an invite with `email`, and optionally `role` and `projects`: 7 days; `role` or `projects` without `email` is refused). Opening it shows a "Continue" button; only that POST uses the link, so link previews do not burn it. |
 

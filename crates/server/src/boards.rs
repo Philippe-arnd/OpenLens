@@ -416,6 +416,8 @@ async fn compute(
         tracing::warn!(project, %err, "revenue not computed");
         err.to_string()
     });
+    let paid = revenue.as_ref().ok().and_then(Option::as_ref);
+    note_first_payment(state, project, f, paid);
     // Neither makes the board one that lacks a block: nothing concludes
     // from them. Their tiles say it (D-281).
     let unread_beside = openlens_engine::UnreadBeside {
@@ -497,6 +499,25 @@ async fn compute(
     Ok(entry)
 }
 
+/// Keep the date of the project's first payment (#1356) when the board's
+/// revenue finds one, in production: a test payment is not one.
+fn note_first_payment(
+    state: &AppState,
+    project: &str,
+    f: &Filters,
+    revenue: Option<&openlens_engine::Revenue>,
+) {
+    let Some(at) = revenue.and_then(|r| r.first_at) else {
+        return;
+    };
+    if f.environment != openlens_engine::releases::PRODUCTION {
+        return;
+    }
+    if let Err(err) = state.meta.saw_payment(project, at) {
+        tracing::warn!(project, %err, "first payment not kept");
+    }
+}
+
 /// Derive the recordings' frictions a board left out (#1060), in the
 /// background and once at a time per project and filters: the next board
 /// reads them from the cache.
@@ -517,6 +538,35 @@ fn derive_frictions(state: &AppState, project: &str, f: &Filters) {
             release.as_deref(),
         )
         .await;
+    });
+}
+
+/// Compare the releases of the list that lack their better and worse counts
+/// (#1367), in the background and once at a time per project and
+/// environment: the next list has them. A rollup pass goes first, since its
+/// tables make the comparison lighter.
+pub(crate) fn compare_releases(state: &AppState, project: &str, environment: &str) {
+    let (project, environment) = (project.to_owned(), environment.to_owned());
+    let work = Work::Releases(project.clone(), environment.clone());
+    let Some(busy) = Busy::with(&state.boards, work) else {
+        return;
+    };
+    let state = state.behind_pages();
+    tokio::spawn(async move {
+        let _busy = busy;
+        let _quiet = state.boards.inner.quiet.read().await;
+        let began = Instant::now();
+        let compared =
+            openlens_engine::commands::releases::compare_listed(&state, &project, &environment);
+        match compared.await {
+            Ok(releases) => tracing::info!(
+                project,
+                releases,
+                ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "releases compared"
+            ),
+            Err(err) => tracing::warn!(project, %err, "releases not compared"),
+        }
     });
 }
 

@@ -24,7 +24,7 @@ pub(super) fn sharing(v: &SettingsView<'_>, base: &str) -> Markup {
                     (crate::copy_button::button("share-link")) (crate::copy_button::script())
                 }
             }
-            p.small #share { "A read-only link to the Home page or the weekly digest, for people without an account: no SQL, people, replays or settings behind it. Filters are fixed when the link is made." }
+            p.small #share { "A read-only link to Home or the weekly digest, for people without an account: no SQL, people, replays or settings behind it. Filters are fixed when the link is made." }
             (crate::components::action_dialog(
                 &crate::components::ActionDialog {
                     id: "share-new",
@@ -42,7 +42,7 @@ pub(super) fn sharing(v: &SettingsView<'_>, base: &str) -> Markup {
                         fieldset.field {
                             legend { "What" }
                             div.seg {
-                                label { input type="radio" name="scope" value="board" checked[scope != "digest"]; "Home page" }
+                                label { input type="radio" name="scope" value="board" checked[scope != "digest"]; "Home" }
                                 label { input type="radio" name="scope" value="digest" checked[scope == "digest"]; "Weekly digest" }
                             }
                         }

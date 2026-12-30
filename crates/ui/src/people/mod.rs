@@ -159,7 +159,7 @@ pub fn audience(
         context_bar(p.id, b, f, "/audience", false),
         html! {
             div.board.people {
-                (head("Audience", html! { (compact(a.all_visitors)) " visitors with a page view in the last 30 days, logged in or not, in " strong { (f.environment) } ". " (compact(a.users)) " of them are users: the board's " em { "Active users" } " counts users only, over its own period. IP addresses are used for the country and never stored." }))
+                (head("Audience", html! { (compact(a.all_visitors)) " visitors with a page view in the last 30 days, logged in or not, in " strong { (f.environment) } ". " (compact(a.users)) " of them are users: the board's " em { "Active people" } " counts users only, over its own period. IP addresses are used for the country and never stored." }))
                 (key_numbers(tiles))
                 section.card.pad.stack aria-labelledby="map-h" {
                     div.section-head { h2 id="map-h" { "Where they are" } }

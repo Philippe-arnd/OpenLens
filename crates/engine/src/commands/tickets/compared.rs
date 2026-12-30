@@ -45,10 +45,7 @@ pub(super) async fn draft<H: Host>(
     )?;
     let title = one_line(&title(first));
     let metric = metric(map, kind, about);
-    let mut links = vec![
-        format!("Focus board: {base}"),
-        format!("Replays: {base}/replays"),
-    ];
+    let mut links = vec![format!("Home: {base}"), format!("Replays: {base}/replays")];
     // The example sessions of what unhappy people met are theirs.
     let what = if kind == "unhappy" {
         "Not great session"

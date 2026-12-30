@@ -155,6 +155,47 @@ async fn a_cached_revenue_page_runs_no_query_again() {
     assert!(after.contains("20.00 EUR"), "the revenue follows new data");
 }
 
+/// The date of the first payment is kept by the board itself (#1356): nobody
+/// has to open the Revenue page.
+#[tokio::test]
+async fn a_board_keeps_the_date_of_the_first_payment() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    h.state
+        .meta
+        .save_feature_map(
+            "default",
+            "features:\n  - key: checkout\n    name: Checkout\n    success: order_paid\n    entry: { routes: ['/checkout'] }\n",
+        )
+        .unwrap();
+    let send = async |env: &str| {
+        let body = serde_json::json!({"key": h.key, "batch": [
+            {"event": "order_paid", "distinct_id": "u1",
+             "properties": {"revenue": 10, "currency": "EUR", "$environment": env}}
+        ]});
+        let (status, _) = post(&h, "/capture", body.to_string().into_bytes(), false).await;
+        assert_eq!(status, StatusCode::OK);
+        openlens_server::flush_now(&h.state).unwrap();
+    };
+    let first = || h.state.meta.first_payment("default").unwrap();
+    // A payment of a test environment is not one.
+    send("staging").await;
+    let _ = body_text(get(&h, "/p/default?env=staging", Some(&owner), false).await).await;
+    assert_eq!(first(), None);
+
+    let before = chrono::Utc::now() - chrono::Duration::minutes(1);
+    send("production").await;
+    // A board that is out of date is made again in the background.
+    for _ in 0..1200 {
+        let _ = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+        if first().is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(first().is_some_and(|at| at > before), "{:?}", first());
+}
+
 /// The time of the last event is read with the board: read on every page,
 /// it cost a cached page a query over the day's events.
 #[tokio::test]

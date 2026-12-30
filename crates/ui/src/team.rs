@@ -37,7 +37,7 @@ pub fn projects(
         None,
         html! {
             div.heading {
-                div { h1 { "Projects" } p.muted { "One per app. Pick one to open its Home page." } }
+                div { h1 { "Projects" } p.muted { "One per app. Pick one to open its Home." } }
                 @if admin { a.btn href="/settings" { (icon("gear")) "Administration" } }
             }
             @if let Some(s) = setup { (crate::get_started_line(s)) }
