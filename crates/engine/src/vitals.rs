@@ -382,23 +382,8 @@ impl VitalReport {
     }
 }
 
-/// A first paint this long after the first byte is a page that loaded in a
-/// background tab and painted only when shown, not a visitor waiting
-/// (#956). SDKs from before the fix still send it: LCP whose render delay
-/// (else its value, for an SDK without the parts) is longer, and FCP (no
-/// parts) longer than this are left out of every p75.
-pub const PAINTED_WHEN_SHOWN_MS: f64 = 60_000.0;
-
-/// The `$vital` rows that count: not an FCP or LCP painted only when a
-/// background tab was shown ([`PAINTED_WHEN_SHOWN_MS`]). A condition on the
-/// typed columns of the events view.
-pub(crate) fn waited() -> String {
-    let ms = PAINTED_WHEN_SHOWN_MS;
-    format!(
-        "NOT coalesce((vital_name = 'LCP' AND coalesce(vital_render_delay, vital_value) > {ms}) \
-         OR (vital_name = 'FCP' AND vital_value > {ms}), false)"
-    )
-}
+/// The `$vital` rows that count, as `session_day` counts them.
+pub(crate) use openlens_query::waited;
 
 /// The values of every `$vital` over the last 7 days: `name`, `v`, `path`,
 /// from the typed columns (#449).

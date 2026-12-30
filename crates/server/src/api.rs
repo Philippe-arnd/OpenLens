@@ -239,12 +239,12 @@ impl FilterQuery {
     }
 }
 
-/// The filters of the error groups: the usual ones, and their origin
-/// (#624): `browser`, `server`, or every group.
+/// The filters and the period of the error groups, as the board's (D-373),
+/// and their origin (#624): `browser`, `server`, or every group.
 #[derive(Deserialize, Default)]
 pub(crate) struct ErrorsQuery {
     #[serde(flatten)]
-    pub(crate) filters: FilterQuery,
+    pub(crate) board: crate::board_query::BoardQuery,
     pub(crate) origin: Option<String>,
 }
 

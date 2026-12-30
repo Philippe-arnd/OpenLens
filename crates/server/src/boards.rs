@@ -23,8 +23,8 @@
 //!   copy of its events in memory any more (#502, D-051), so their number
 //!   is not capped; only a background rollup pass waits for them, and
 //!   they for it ([`BoardCache::exclusive`]);
-//! - a date range entirely before today keeps its period blocks past new
-//!   data, until a day it read is written ([`crate::closed_days`], #516);
+//! - a date range entirely before today, as the default 28 whole days are,
+//!   keeps its period blocks past new data, until a day it read is written ([`crate::closed_days`], #516);
 //! - a board that failed is not kept, and the failure is logged (D-071):
 //!   an intermittent failure (a query out of memory beside the others)
 //!   looked like a cache that never served the second request. Its queries
@@ -34,7 +34,7 @@
 //!   never fresh: it is computed again as one that failed ([`Attempt`]);
 //! - a board served while the last attempt at it failed says why
 //!   ([`BoardCache::refresh_failed`], D-313);
-//! - the default board page of each project (production, the last 7 days,
+//! - the default board page of each project (production, the last 28 days,
 //!   no role or release) is computed ahead in the background
 //!   ([`prewarm`], D-072): after startup, and after new data while its
 //!   boards were asked for in the last quarter of an hour, so the page is
@@ -54,7 +54,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use openlens_engine::{Board, Filters};
+use openlens_engine::{Board, Filters, Window};
 use openlens_featuremap::FeatureMap;
 
 use crate::AppState;
@@ -81,7 +81,7 @@ fn key_of(project: &str, f: &Filters, map: Option<(&FeatureMap, i64)>) -> Key {
 }
 
 /// Compute the default board page of each project ahead (#452, D-072):
-/// production, the last 7 days (D-161), no role or release, as
+/// production, the last 28 days (D-373), no role or release, as
 /// `GET /p/{id}` asks for it. A project's board is computed once after
 /// startup, then after new data only while somebody watches its boards
 /// ([`BoardCache::ahead_in`]). It is skipped while a rollup
@@ -285,6 +285,8 @@ async fn served(
     b.read_findings(&state.meta, project, &f.environment, &f.tz);
     // And how the measures stand against the goals (D-376).
     b.read_goals(&state.meta, project);
+    // The features that the map did not hold when the period started.
+    b.read_map_changes(&state.meta, project);
     b
 }
 
@@ -338,20 +340,25 @@ async fn compute(
         query: state.query.patient(),
         ..state.clone()
     };
-    // A date range before today: its period blocks may be kept (#516).
-    let closed = f.window.closed_utc_days(&f.tz, chrono::Utc::now());
+    // Days before today: their period blocks may be kept (#516). With
+    // anonymous users the board reads the days of UTC (D-322).
+    let zone = match state.query.daily(project).await {
+        Ok(daily) if !daily.on() => f.tz.as_str(),
+        _ => "UTC",
+    };
+    let closed = f.window.closed_utc_days(zone, chrono::Utc::now());
     let kept = closed.and_then(|days| cache.inner.closed.get(&key, days));
     let since = cache.inner.closed.mark();
     let started = Instant::now();
     // The frictions and the accounts (#1060): read with the
     // board, so the page reads them from the cache too. They read the
     // last 14 and 30 days from now, so only for the default board page
-    // (the rolling window, no role: neither is split by role); a range, a
+    // (the last days, no role: neither is split by role); a range, a
     // release or the fixed window of alerts, the digest and share links
     // get none. Frictions come from the cached ones only: reading
     // recordings never holds the board back (they are derived apart,
     // below).
-    let page = matches!(f.window, openlens_engine::Window::Rolling) && f.role.is_none();
+    let page = matches!(f.window, Window::Rolling | Window::Whole { .. }) && f.role.is_none();
     let frictions = async {
         if !page {
             return None;
@@ -425,6 +432,7 @@ async fn compute(
     if kept.is_none()
         && let (Some(days), Ok(b)) = (closed, &board)
         && b.unread.is_empty()
+        && b.window.as_ref().is_some_and(|w| w.until.is_some())
     {
         let blocks = openlens_engine::PeriodBlocks::of(b);
         cache.inner.closed.put(key.clone(), days, since, blocks);

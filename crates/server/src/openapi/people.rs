@@ -18,7 +18,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/churn",
         "read",
-        "Churn report: how many left, after how long and where, `comparisons` between those who left and those who stayed (both sizes, the difference, its 95% interval, the p-value; the 20 least likely by chance, `compared` counts all), and `quiet`: the users who have not churned and pass `idle_days` (days without activity, or more) and `min_drop` (fewer active days than in the window before, by this many or more), 0 to 90 each, 100 at most, `quiet_matched` counts them. `env` (production by default), `role` and `release` filter the whole report.",
+        "Churn report: how many left, after how long and where, `comparisons` between those who left and those who stayed (both sizes, the difference, its 95% interval, the p-value; the 20 least likely by chance, `compared` counts all), and `quiet`: the users who have not churned and pass `idle_days` (days without activity, or more) and `min_drop` (fewer active days than in the window before, by this many or more), 0 to 90 each, 100 at most, `quiet_matched` counts them. `env` (production by default), `role` and `release` filter the whole report. `counted_to` is the last day (UTC) that `comparisons`, `compared`, `last_place`, `errors_at_end`, `friction`, `lift`, `by_release` and `winback` cover: they are counted once a day, and the answer waits for them when they are not there yet. The other numbers go up to now. `daily` has the churn rate of each day that is over, as in the board's `churn.daily`.",
     ),
     (
         "GET",
@@ -72,7 +72,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/live",
         "read",
-        "Who is on the app now: users and all visitors of the last 5 and 30 minutes, and per role, release, feature and page `[value, users, all visitors]`. `events` are the latest of the last 30 minutes (30 at most), or of the last 24 hours when nobody came in them.",
+        "Who is on the app now: users and all visitors of the last 5 and 30 minutes, and per role, release, feature and page `[value, users, all visitors]`. `minutes`: the users and all visitors of each of the last 30 minutes, the oldest first, a zero when nobody came, `over` false for the current one (somebody there for several minutes is in each, so they do not add up to people). `today`: the same two since midnight in `tz`, at most a minute old (null when it cannot be read). `error_sessions_30m`: sessions with an error; `errors_by_feature`: the errors and sessions per feature, `feature` null for the errors on none. `events` are the latest of the last 30 minutes (30 at most), or of the last 24 hours when nobody came in them.",
     ),
     (
         "GET",

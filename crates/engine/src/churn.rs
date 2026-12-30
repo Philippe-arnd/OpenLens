@@ -8,6 +8,9 @@
 //! stay, friction on the last day, the release they arrived on, survival
 //! by role), and what brought back the users who returned.
 //!
+//! What is about now is counted when asked. What reads every event of 90
+//! days covers the days that are over and is kept for a day (D-390).
+//!
 //! No rule says who is at risk nor why people leave (D-217): the caller
 //! filters the quiet users by idle time and drop, and `comparisons` gives
 //! what differs between those who left and those who stayed, each with
@@ -21,14 +24,17 @@ use crate::candidates::{self, Candidate};
 use crate::{INTERACTION, text};
 
 mod daily;
+mod light;
 mod line;
 mod people;
 mod stay;
+mod whole;
 pub(crate) use daily::with_days;
 pub use daily::{ChurnDay, Daily, LastPlace, State, count_days};
 pub(crate) use line::{Reads, line};
-pub use people::{churn, churned_sessions};
+pub use people::churned_sessions;
 pub use stay::{Stay, stay};
+pub use whole::{churn, churn_at_once, count_reasons, quiet_people};
 
 /// Quiet users listed at most.
 pub const MAX_QUIET: usize = 100;
@@ -60,19 +66,6 @@ impl Quiet {
             }
         }
         Ok(())
-    }
-
-    /// The users who pass, in SQL, on rows with `ld` (their last active
-    /// day), `recent` and `before` (their active days in the last window
-    /// and in the one before).
-    fn sql(&self, today: NaiveDate) -> String {
-        let idle = self
-            .idle_days
-            .map(|d| format!(" AND ld <= '{}'", today - Duration::days(d)));
-        let drop = self
-            .min_drop
-            .map(|d| format!(" AND before - recent >= {d}"));
-        [idle, drop].into_iter().flatten().collect()
     }
 }
 
@@ -164,6 +157,24 @@ pub struct ChurnReport {
     pub compared: usize,
     /// Users who came back after churning, last 30 days.
     pub winback: WinBack,
+    /// The last day (UTC) that `last_place`, `errors_at_end`, `lift`,
+    /// `friction`, `by_release`, `comparisons`, `compared` and `winback`
+    /// cover (D-390). The other numbers go up to now.
+    pub counted_to: Option<String>,
+    /// These fields are still being counted, so they are empty: only a page
+    /// that does not wait for them has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counting: Option<Counting>,
+    /// The churn rate of each day that is over, as on the board (D-375).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daily: Option<Daily>,
+}
+
+/// What a page is told instead of numbers that are not there yet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Counting {
+    /// Since when they are being counted; none when that has not started.
+    pub since: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// One feature's link with staying (#269).

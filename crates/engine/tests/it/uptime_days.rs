@@ -2,7 +2,8 @@
 //! written around a restart.
 
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
-use openlens_engine::commands::uptime::{close_days, days, range, rebuild_recent};
+use openlens_engine::commands::uptime::{Told, close_days, days, incidents, range, rebuild_recent};
+use openlens_meta::announcements::AnnouncementFields;
 use openlens_meta::{Meta, Probe};
 
 const DAY: i64 = 86_400;
@@ -118,4 +119,55 @@ fn an_environment_keeps_its_own_days_and_ranges_are_bounded() {
     assert!(range(Some("2026-05-10"), Some("2026-05-01"), today).is_err());
     assert!(range(Some("0000-01-01"), None, today).is_err());
     assert!(range(None, Some("not-a-day"), today).is_err());
+}
+
+/// An announcement published at `at` that follows `incident`.
+fn announce(m: &Meta, incident: Option<i64>, at: i64) -> i64 {
+    let f = AnnouncementFields {
+        title: "Exports are slow".into(),
+        body: String::new(),
+        level: "outage".into(),
+        components: vec!["production".into()],
+        starts_at: at,
+        ends_at: None,
+        pinned: false,
+        incident,
+    };
+    m.create_announcement("p", &f, None, at).unwrap().id
+}
+
+#[test]
+fn an_incident_says_when_the_users_were_told_and_never_that_they_were_not() {
+    let m = Meta::in_memory().unwrap();
+    let t0 = midnight();
+    let late = m.start_incident("p", "down", t0, "HTTP 503").unwrap();
+    let early = m.start_incident("p", "traffic", t0, "No event").unwrap();
+    let silent = m.start_incident("p", "cert", t0, "Expired").unwrap();
+    // The second one was published first.
+    announce(&m, Some(late), t0 + 3600);
+    let first = announce(&m, Some(late), t0 + 600);
+    let before = announce(&m, Some(early), t0 - 900);
+    announce(&m, None, t0 + 60);
+
+    let page = incidents(&m, "p", None, 50, t0 + DAY).unwrap();
+    let told = |id: i64| {
+        let i = page.incidents.iter().find(|i| i.id == id).unwrap();
+        i.told.clone()
+    };
+    let is = |announcement, minutes| {
+        Some(Told {
+            announcement,
+            minutes,
+        })
+    };
+    assert_eq!(told(late), is(first, 10));
+    assert_eq!(told(early), is(before, 0), "told before it started");
+    assert_eq!(told(silent), None);
+    assert!(!page.told_unread);
+
+    // Nobody knows: the incidents are there, and the answer says so.
+    m.lose_table_for_tests("announcements").unwrap();
+    let page = incidents(&m, "p", None, 50, t0 + DAY).unwrap();
+    assert_eq!(page.incidents.len(), 3);
+    assert!(page.told_unread && page.incidents.iter().all(|i| i.told.is_none()));
 }

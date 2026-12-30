@@ -35,10 +35,13 @@ mod board_blocks;
 pub mod board_cost;
 pub mod board_curves;
 mod board_detail;
+mod board_errors;
+mod board_features;
 mod board_filters;
 /// Friction cards and account numbers on the board (#1060).
 pub mod board_focus;
 mod board_kept;
+mod board_movement;
 mod board_people;
 mod board_range;
 mod board_rows;
@@ -127,8 +130,11 @@ pub mod mood_score;
 pub mod not_great;
 pub mod outcomes;
 pub mod owners;
+mod page_period;
 mod pages;
 mod people;
+pub mod performance;
+mod period;
 mod person_days;
 pub mod person_story;
 pub mod plans;
@@ -204,8 +210,11 @@ pub use board_curves::{CurveDay, Curves, FeatureCurve};
 pub use board_detail::{
     Detail, FullBoard, ReadAt, board_detail, paths_to_success, retention_cohorts,
 };
+pub use board_errors::{ErrorFact, TopError, TopErrors};
+pub use board_features::{FeatureBefore, FeatureMoves, ShareChange};
 pub use board_filters::filter_options;
 pub use board_kept::PeriodBlocks;
+pub use board_movement::Movement;
 pub use board_types::*;
 pub use board_unread::{BoardBlock, UnreadBeside, UnreadBlock, UnreadReason};
 pub use board_window::{BoardWindow, Period, ReleaseMarker};
@@ -216,8 +225,8 @@ pub use digest::{
     release_week,
 };
 pub use errors::{
-    ErrorGroup, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit, error_groups,
-    error_groups_of, failed_requests, mark_replays,
+    ErrorGroup, ErrorsReport, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit,
+    error_groups, error_groups_of, errors_report, failed_requests, mark_replays,
 };
 pub use event_source::*;
 pub use events::*;
@@ -231,12 +240,14 @@ pub use insights::{CohortStats, FlagCohort, Funnel, FunnelStep, Journey, Readine
 pub use long::{Long, new_release};
 pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};
+pub use page_period::PagePeriod;
 pub use pages::{
     ClickMap, DESKTOP_FROM, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageStats, SurveyResults,
     TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages, sessions_on_path,
     survey_results,
 };
 pub use people::*;
+pub use period::{Today, Window};
 pub use reads::MapLive;
 pub use relations::Relation;
 pub use replay_rate::{ReplayRate, replay_rate};

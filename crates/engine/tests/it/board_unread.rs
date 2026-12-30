@@ -31,6 +31,7 @@ const HALVES: [&[(BoardBlock, &str)]; 2] = [
             "AS date, approx_percentile_cont(vital_value, 0.75) AS p75",
         ),
         (BoardBlock::Visitors, "anon AS (SELECT * FROM ses"),
+        (BoardBlock::Performance, "max(lcp) AS lcp"),
         (
             BoardBlock::Plans,
             "SELECT plan, count(DISTINCT distinct_id) AS users",

@@ -279,6 +279,8 @@ fn chart(m: &Metric, c: &Curves, rel: &[(usize, Vec<&str>)], names: &Names) -> M
     if all.is_empty() {
         return html! { p.muted { "No " (m.name.to_lowercase()) " measured in these days." } };
     }
+    // The data start with the period: nothing comes before it (D-373).
+    let no_before = c.previous().is_empty();
     let n = c.days.max(1);
     // All zeros still get a scale: the line lies on the baseline.
     let top = all.iter().copied().fold(0.0, f64::max);
@@ -365,12 +367,20 @@ fn chart(m: &Metric, c: &Curves, rel: &[(usize, Vec<&str>)], names: &Names) -> M
         .map(|d| day_label(d, true, "%-d %b"))
         .collect();
     let aria = format!(
-        "{}, {} against {}. Ends at {}, against {}.{}",
+        "{}, {}{}. Ends at {}{}.{}",
         m.name,
         super::inside(now),
-        super::inside(before),
+        if no_before {
+            String::new()
+        } else {
+            format!(" against {}", super::inside(before))
+        },
         shown(lc.map(|p| p.1)),
-        shown(lp.map(|p| p.1)),
+        if no_before {
+            String::new()
+        } else {
+            format!(", against {}", shown(lp.map(|p| p.1)))
+        },
         if when.is_empty() {
             String::new()
         } else {
@@ -423,21 +433,25 @@ fn chart(m: &Metric, c: &Curves, rel: &[(usize, Vec<&str>)], names: &Names) -> M
                     text.tip-d x=(n1(tx + 12.0)) y="28" { (day_label(d, true, "%a %-d %b")) }
                     text.tip-v x=(n1(tx + 12.0)) y="46" { (names.card) }
                     text.tip-v.b x=(n1(tx + tip_w - 12.0)) y="46" text-anchor="end" { (shown(cur.get(i).copied().flatten())) }
-                    text.tip-v x=(n1(tx + 12.0)) y="62" { "Before" }
-                    text.tip-v x=(n1(tx + tip_w - 12.0)) y="62" text-anchor="end" { (shown(prev.get(i).copied().flatten())) }
+                    @if !no_before {
+                        text.tip-v x=(n1(tx + 12.0)) y="62" { "Before" }
+                        text.tip-v x=(n1(tx + tip_w - 12.0)) y="62" text-anchor="end" { (shown(prev.get(i).copied().flatten())) }
+                    }
                 }
             }
         }
         details {
             summary.small.muted { "Show as a table" }
             table {
-                thead { tr { th scope="col" { "Day" } th.num scope="col" { (now) } th.num scope="col" { (before) } } }
+                thead { tr { th scope="col" { "Day" } th.num scope="col" { (now) } @if !no_before { th.num scope="col" { (before) } } } }
                 tbody {
                     @for (i, d) in days.iter().enumerate() {
                         tr {
                             th scope="row" { (day_label(d, true, "%a %-d %b")) }
                             td.num { (shown(cur.get(i).copied().flatten())) (table_range(m, c.current().get(i))) }
-                            td.num { (shown(prev.get(i).copied().flatten())) (table_range(m, c.previous().get(i))) }
+                            @if !no_before {
+                                td.num { (shown(prev.get(i).copied().flatten())) (table_range(m, c.previous().get(i))) }
+                            }
                         }
                     }
                 }
@@ -491,7 +505,9 @@ pub(super) fn trends(pid: &str, b: &Board, marks: &[Mark]) -> Markup {
                         }
                         p.legend aria-hidden="true" {
                             span { svg width="18" height="8" { line.cur x1="0" x2="18" y1="4" y2="4" {} } (names.now) }
-                            span { svg width="18" height="8" { line.prev x1="0" x2="18" y1="4" y2="4" {} } (names.before) }
+                            @if !c.previous().is_empty() {
+                                span { svg width="18" height="8" { line.prev x1="0" x2="18" y1="4" y2="4" {} } (names.before) }
+                            }
                             span { svg width="10" height="12" { line.rel x1="5" x2="5" y1="0" y2="12" {} } "Releases" }
                         }
                         @for m in metrics(b).iter() {

@@ -142,6 +142,18 @@ fn a_past_window_is_named_by_its_own_days() {
         }
         assert!(card.contains("Whole days from midnight"), "{card}");
     }
+    // Data that start with the period have no days before it, and no line,
+    // column or word for them.
+    if let Some(c) = b.curves.as_mut() {
+        c.series.drain(..7);
+    }
+    let card = charts::trends("p1", &b, &[]).into_string();
+    assert!(
+        !card.contains("before") && !card.contains(">Before<"),
+        "{card}"
+    );
+    assert!(card.contains(", during V2-RC (7 days). Ends at "), "{card}");
+    b.curves = Some(curves(7));
     // One that ends now holds today.
     if let Some(w) = b.window.as_mut() {
         w.until = None;

@@ -66,6 +66,13 @@ pub struct Check {
     pub base: Option<f64>,
     /// The sample of the figure.
     pub sample: i64,
+    /// The change it was judged on, in percent, for a rule that compares.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<f64>,
+    /// The time watched since the last thing counted, in seconds, for a rule
+    /// on silence that does not fire.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub silence: Option<i64>,
     /// The same, in words.
     pub text: String,
     /// The feature it watches, or its success event, left the map.
@@ -209,6 +216,7 @@ pub(crate) fn judge(rule: &Rule, got: &Got, base: Option<&Got>) -> Check {
                 return c;
             }
             let change = (exact - before) * 100.0 / before;
+            c.change = Some(change);
             c.text = format!(
                 "{} now, {} before ({change:+.0}%){from}",
                 show(v),
@@ -434,7 +442,20 @@ pub async fn run<H: Host>(
                     text: "too many routes or hosts to read at once: name one".into(),
                     ..not_read()
                 },
-                Some((got, base)) => judge(r, got, base.as_ref()),
+                Some((got, base)) => {
+                    let mut c = judge(r, got, base.as_ref());
+                    if r.condition == Condition::Nothing && c.outcome == Outcome::Ok {
+                        let last = match r.measure {
+                            Measure::RouteRequests => {
+                                Box::pin(super::gauge::last_request(host.query(), &p.id, r, now))
+                                    .await
+                            }
+                            _ => got.last,
+                        };
+                        c.silence = last.and_then(|t| super::gauge::silence(r, t, now));
+                    }
+                    c
+                }
                 None => not_read(),
             },
         };
@@ -682,10 +703,13 @@ async fn announce_new<H: Host>(
         .into_iter()
         .map(|(r, started, _)| (r, started))
         .collect();
-    let fresh: Vec<&read::NewError> = list
+    let mut fresh: Vec<&read::NewError> = list
         .iter()
-        .filter(|e| e.first >= slot.from.timestamp() && e.users as f64 > limit)
+        .filter(|e| e.first >= slot.from.timestamp())
         .collect();
+    // The one most people met, over the limit or not.
+    let most = fresh.iter().map(|e| e.users).max().unwrap_or(0);
+    fresh.retain(|e| e.users as f64 > limit);
     let mut told = 0;
     let mut others: Vec<String> = Vec::new();
     for e in &fresh {
@@ -729,14 +753,13 @@ async fn announce_new<H: Host>(
         ))
         .await;
     }
-    let most = fresh.iter().map(|e| e.users).max();
     Check {
         outcome: if fresh.is_empty() {
             Outcome::Ok
         } else {
             Outcome::Firing
         },
-        value: most.map(|n| n as f64),
+        value: Some(most as f64),
         text: match fresh.len() {
             0 => format!("no new error in the last {}", duration(rule.window_minutes)),
             1 => "1 new error".into(),
