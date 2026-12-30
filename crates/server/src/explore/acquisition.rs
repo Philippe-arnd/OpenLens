@@ -8,9 +8,11 @@ pub(crate) struct AcqParams {
     f: FilterQuery,
     by: Option<String>,
     touch: Option<String>,
+    view: Option<String>,
 }
 
-/// `GET /p/{id}/acquisition?by=channel|source|campaign|referrer|page&touch=first|last` (#226).
+/// `GET /p/{id}/acquisition?by=channel|source|campaign|referrer|page&touch=first|last` (#226),
+/// or `?view=lifecycle`: every step ([`super::lifecycle`]).
 pub(crate) async fn acquisition(
     _: crate::access::Session,
     State(state): State<AppState>,
@@ -25,6 +27,9 @@ pub(crate) async fn acquisition(
         return not_found("Unreadable filters.");
     };
     let f = q.f.filters(&auth::tz_for(&state, &headers));
+    if q.view.as_deref() == Some("lifecycle") {
+        return super::lifecycle::page(state, p, f, q.by).await;
+    }
     let by = cmd::acquisition_by(q.by.as_deref());
     let touch = if q.touch.as_deref() == Some("last") {
         "last"

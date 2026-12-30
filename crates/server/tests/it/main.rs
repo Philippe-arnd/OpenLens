@@ -62,6 +62,7 @@ mod ingest;
 mod insight_candidates;
 mod instance_status_page;
 mod learnings;
+mod lifecycle_page;
 mod links;
 mod maintainers;
 mod manage;

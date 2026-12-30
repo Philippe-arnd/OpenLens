@@ -94,7 +94,7 @@ pub fn acquisition(
                         }
                     }
                 } @else {
-                    (habit(steps, by_day(report)))
+                    (habit(p.id, f, steps, by_day(report)))
                     (places(p.id, f, report, by, last))
                 }
             }
@@ -119,7 +119,7 @@ struct Stage<'a> {
 /// The four steps. They follow each other only when the visitors and the
 /// accounts are the same people: not when visitors are an average day or
 /// have an id of one day.
-fn habit(s: &AcquisitionSteps, by_day: bool) -> Markup {
+fn habit(pid: &str, f: &Filters, s: &AcquisitionSteps, by_day: bool) -> Markup {
     let follow = !by_day && !s.cookieless;
     let of_accounts = |n: i64| (s.accounts > 0).then(|| share(n, s.accounts));
     let accounts = |rate: Option<f64>| match rate {
@@ -195,6 +195,7 @@ fn habit(s: &AcquisitionSteps, by_day: bool) -> Markup {
                     " no known first page: they count here, and are in no line below."
                 }
             }
+            p { a href=(super::lifecycle::link(pid, f, "")) { "See every step" } }
         }
     }
 }

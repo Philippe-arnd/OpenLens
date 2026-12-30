@@ -21,6 +21,7 @@ mod audience;
 mod churn;
 mod flows;
 mod forms;
+mod lifecycle;
 mod live;
 mod person;
 mod quiet;
