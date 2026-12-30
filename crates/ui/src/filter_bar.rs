@@ -38,7 +38,6 @@ impl Ctx {
 const FIXED_PERIODS: &[(&str, &str)] = &[
     ("/accounts", "Last 30 days"),
     ("/acquisition", "Last 90 days"),
-    ("/audience", "Last 30 days"),
     ("/audience/visitors", "Last 30 days"),
     ("/breakdown", "Last 30 days"),
     ("/churn", "Last 90 days"),

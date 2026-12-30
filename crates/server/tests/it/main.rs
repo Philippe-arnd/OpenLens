@@ -31,6 +31,7 @@ mod approvals;
 mod arrivals;
 mod ask;
 mod assets;
+mod audience_page;
 mod audit_list;
 mod auth;
 mod board_cache;

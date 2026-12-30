@@ -204,7 +204,6 @@ pub fn retention(
     cohorts: Option<&[RetentionRow]>,
     stay: Option<&openlens_engine::churn::Stay>,
     rhythm: Option<&openlens_engine::rhythm::Rhythm>,
-    shape: Option<&openlens_engine::use_shape::Shape>,
 ) -> Markup {
     layout_in(
         "Retention",
@@ -221,14 +220,11 @@ pub fn retention(
                     Some(s) => (how_long(s)),
                     None => p.muted { "How long people stay cannot be read now." },
                 }
-                @match shape {
-                    Some(s) => (super::usage::shape_card(s)),
-                    None => p.muted { "The shape of use cannot be read now." },
-                }
                 @match rhythm {
                     Some(r) => (super::usage::rhythm_card(r)),
                     None => p.muted { "How often people come back cannot be read now." },
                 }
+                p.small { a href=(detail_url(p.id, "/audience", f)) { "Who came, who left and how many days →" } }
                 p.small { a href=(detail_url(p.id, "/churn", f)) { "Who leaves, and when →" } }
             }
         },

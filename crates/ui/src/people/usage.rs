@@ -1,10 +1,10 @@
-//! How people use the app over time, on People › Retention: the app's
-//! rhythm (#1098) and the shape of use (#1105).
+//! How people use the app over time: its rhythm (#1098), on People ›
+//! Retention, and the shape of use (#1105), on People › Audience.
 
 use super::{card, share_rows};
 use crate::*;
 use openlens_engine::rhythm::{Interval, Rhythm};
-use openlens_engine::use_shape::{Group, Growth, Shape};
+use openlens_engine::use_shape::{Group, Shape};
 
 /// "Weekly", or "Not known".
 fn word(i: &Interval) -> &'static str {
@@ -87,32 +87,6 @@ fn bars(active_days: &[i64]) -> Vec<(String, i64)> {
         .collect()
 }
 
-/// The growth accounting, the latest period first.
-fn growth_table(what: &str, rows: &[Growth]) -> Markup {
-    html! {
-        div.scroll { table {
-            thead { tr {
-                th scope="col" { (what) }
-                (th_num("Active in it"))
-                (th_num("First time"))
-                (th_num("Back again"))
-                (th_num("In both"))
-                (th_num("Left"))
-            } }
-            tbody { @for g in rows.iter().rev() {
-                tr {
-                    th.mono scope="row" { (g.from) " to " (g.to) }
-                    td.num { (compact(g.active)) span.muted { " (" (format!("{:+}", g.change)) ")" } }
-                    td.num { (compact(g.new)) }
-                    td.num { (compact(g.back)) }
-                    td.num { (compact(g.stayed)) }
-                    td.num { (compact(g.left)) }
-                }
-            } }
-        } }
-    }
-}
-
 /// The curves of the roles or the features, one row each.
 fn group_table(what: &str, groups: &[Group]) -> Markup {
     let half = |g: &Group| -> i64 {
@@ -141,38 +115,32 @@ fn group_table(what: &str, groups: &[Group]) -> Markup {
     }
 }
 
-/// How many days people are active, and who came and left.
-pub(super) fn shape_card(s: &Shape) -> Markup {
-    card(
-        "shape-h",
-        "The shape of use",
-        html! { span.muted.small { "Periods of " (s.period_days) " days" } },
-        html! {
-            @if s.growth.is_empty() {
-                p.muted { "Nobody was active yet in a whole day: today counts from tomorrow on." }
-            } @else {
-                @for line in &s.sentences { p { (line) } }
-                h3 { "Active days in the last period" }
-                (share_rows(&bars(&s.active_days), s.people as f64))
-                h3 { "Who came and who left" }
-                (growth_table("People, by period", &s.growth))
-                @if let Some(a) = &s.accounts { (growth_table("Accounts, by period", a)) }
-                @if !(s.roles.is_empty() && s.features.is_empty()) {
-                    details.table-view {
-                        summary { "By role and feature" }
-                        (group_table("Role", &s.roles))
-                        (group_table("Feature", &s.features))
-                    }
+/// How many people came on how many days of the period, in one sentence and
+/// as bars, with the same per role and per feature folded under it.
+pub(super) fn curve(s: &Shape) -> Markup {
+    html! {
+        // The first sentence is the growth, which has its own drawing.
+        @if let Some(line) = s.sentences.get(1) { p { (line) } }
+        (share_rows(&bars(&s.active_days), s.people as f64))
+        @if !(s.roles.is_empty() && s.features.is_empty()) {
+            details.table-view {
+                summary { "By role and feature" }
+                (group_table("Role", &s.roles))
+                (group_table("Feature", &s.features))
+                @if !s.unavailable_days.is_empty() {
+                    p.muted.small { (s.unavailable_days.len()) " older days are not counted per feature: their events are gone." }
                 }
             }
-            p.muted.small {
-                "Whole UTC days, up to yesterday. Active: at least one page view, click or other action."
-                @for n in &s.notes { " " (n) }
-                @if !s.unavailable_days.is_empty() { " " (s.unavailable_days.len()) " older days are not counted per feature: their events are gone." }
-                (uncounted(&s.uncounted_days))
-            }
-        },
-    )
+        }
+        @for n in &s.notes { p.muted.small { (n) } }
+    }
+}
+
+/// The days that count for nobody, when there are some.
+pub(super) fn not_counted(s: &Shape) -> Markup {
+    html! {
+        @if !s.uncounted_days.is_empty() { p.muted.small { (uncounted(&s.uncounted_days).trim_start()) } }
+    }
 }
 
 /// What to know when some days count for nobody.

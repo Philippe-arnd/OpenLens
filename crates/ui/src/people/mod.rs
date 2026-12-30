@@ -9,6 +9,7 @@ use crate::tables::{Col, TableCard};
 use crate::*;
 
 mod accounts;
+mod audience;
 mod churn;
 mod moves;
 mod recurring;
@@ -17,6 +18,7 @@ mod teams;
 mod usage;
 mod visitors;
 pub use accounts::{AccountsView, accounts};
+pub use audience::{AudienceAsk, AudienceView, Counted, audience};
 pub use churn::*;
 pub use retention::*;
 pub use visitors::visitors;
@@ -84,24 +86,6 @@ fn card(id: &str, title: &str, aside: Markup, body: Markup) -> Markup {
             (body)
         }
     }
-}
-
-/// The people who use the app (#225), and the pages beside them. `accounts`:
-/// the app sends `account`.
-pub fn audience(p: &ProjectInfo<'_>, b: &Board, f: &Filters, accounts: bool) -> Markup {
-    layout_in(
-        "Audience",
-        Some(p),
-        context_bar(p.id, b, f, "/audience", false),
-        html! {
-            div.board.people {
-                (head("Audience", html! {
-                    a href=(detail_url(p.id, "/audience/visitors", f)) { "All visitors" } ": countries, devices and languages, logged in or not."
-                    @if accounts { " " a href=(detail_url(p.id, "/accounts", f)) { "Accounts" } ": the companies or teams of your people." }
-                }))
-            }
-        },
-    )
 }
 
 /// What Acquisition can group by: (query value, label).
