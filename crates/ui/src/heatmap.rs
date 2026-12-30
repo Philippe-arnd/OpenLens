@@ -114,6 +114,12 @@ impl Scale {
             down,
         }
     }
+
+    /// The middle of a line of the click map, on the sketch.
+    fn line(&self, line: i64) -> f64 {
+        let row = openlens_engine::MAP_ROW;
+        (line * row + row / 2) as f64 * self.down
+    }
 }
 
 /// How deep the sketch goes, in pixels of the page: nearly every click is
@@ -210,17 +216,20 @@ fn first_names(names: &[&str]) -> String {
     names.iter().take(3).copied().collect::<Vec<_>>().join(", ")
 }
 
-/// The clicks on the sketch: a dot where people clicked, darker with more
-/// clicks, with a ring where there were rage clicks.
-fn clicks_sketch(path: &str, r: &HeatmapRead<'_>) -> Markup {
-    let (cols, row) = (
-        openlens_engine::MAP_COLUMNS as f64,
-        openlens_engine::MAP_ROW,
-    );
+/// The scale of the sketch of the clicks: down to where nearly all of them
+/// are, or to the lowest element when no click has a place.
+fn clicks_scale(r: &HeatmapRead<'_>) -> Scale {
     let below = depth(r.map);
     let elements = r.elements.iter().filter_map(|e| Some(e.at?.y));
     let places = elements.filter(|_| below.is_none()).chain(below);
-    let scale = Scale::of(r.map.viewport, places);
+    Scale::of(r.map.viewport, places)
+}
+
+/// The clicks on the sketch: a dot where people clicked, darker with more
+/// clicks, with a ring where there were rage clicks.
+fn clicks_sketch(path: &str, r: &HeatmapRead<'_>) -> Markup {
+    let cols = openlens_engine::MAP_COLUMNS as f64;
+    let scale = clicks_scale(r);
     let max = r.map.cells.iter().map(|c| c.2).max().unwrap_or(1).max(1) as f64;
     // Each place with clicks: where it is on the sketch, how many, how many
     // in rage.
@@ -230,18 +239,15 @@ fn clicks_sketch(path: &str, r: &HeatmapRead<'_>) -> Markup {
         .iter()
         .map(|(col, line, n, rage)| {
             let x = (*col as f64 + 0.5) / cols * WIDE;
-            let y = (line * row + row / 2) as f64 * scale.down;
+            let y = scale.line(*line);
             (x, y, *n as f64, *rage)
         })
         .filter(|(_, y, _, _)| *y <= scale.height)
         .collect();
     let at: Vec<(f64, f64)> = drawn.iter().map(|d| (d.0, d.1)).collect();
-    // The stylesheet blurs the dots into one patch; the rings stay sharp.
     let dots = html! {
-        g.clicks {
-            @for (x, y, n, _) in &drawn {
-                circle.dot cx=(n1(*x)) cy=(n1(*y)) r="9" fill-opacity=(format!("{:.2}", 0.22 + 0.4 * n / max)) {}
-            }
+        @for (x, y, n, _) in &drawn {
+            circle.dot cx=(n1(*x)) cy=(n1(*y)) r="9" fill-opacity=(format!("{:.2}", 0.22 + 0.4 * n / max)) {}
         }
         @for (x, y, _, _) in drawn.iter().filter(|d| d.3 > 0) {
             circle class="dot rage" cx=(n1(*x)) cy=(n1(*y)) r="9" {}
@@ -307,11 +313,11 @@ fn heat_line(name: Markup, number: &str, share: f64) -> Markup {
     }
 }
 
-/// How many clicks are under the foot of the sketch, when there are any.
-fn lower(map: &ClickMap) -> Option<i64> {
-    let depth = depth(map)?;
-    let under = |c: &&(i64, i64, i64, i64)| c.1 * openlens_engine::MAP_ROW >= depth;
-    let n: i64 = map.cells.iter().filter(under).map(|c| c.2).sum();
+/// How many clicks the sketch leaves out, under its foot, when there are any.
+fn lower(r: &HeatmapRead<'_>) -> Option<i64> {
+    let scale = clicks_scale(r);
+    let under = |c: &&(i64, i64, i64, i64)| scale.line(c.1) > scale.height;
+    let n: i64 = r.map.cells.iter().filter(under).map(|c| c.2).sum();
     (n > 0).then_some(n)
 }
 
@@ -347,7 +353,7 @@ fn clicks_view(path: &str, r: &HeatmapRead<'_>) -> (Markup, Markup) {
             }
         }
         p.muted.small { (compact(r.map.clicks)) " clicks with a position." @if r.map.cells.iter().any(|c| c.3 > 0) { " A ring marks rage clicks." }
-            @if let Some(n) = lower(r.map) { " " (compact(n)) " of them " (if n == 1 { "is" } else { "are" }) " further down the page than the sketch goes." }
+            @if let Some(n) = lower(r) { " " (compact(n)) " of them " (if n == 1 { "is" } else { "are" }) " further down the page than the sketch goes." }
         }
     };
     (clicks_sketch(path, r), list)

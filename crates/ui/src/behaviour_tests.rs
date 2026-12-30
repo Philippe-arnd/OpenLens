@@ -242,6 +242,10 @@ fn a_click_alone_far_down_does_not_flatten_the_sketch() {
     assert_eq!(sketch(&alone), sketch(&usual));
     assert!(alone.contains("1 of them is further down the page"));
     assert!(!usual.contains("further down"));
+    // The same click on a short page is drawn: nothing is said of it.
+    let near = show(vec![(25, 4, 199, 0), (25, 10, 1, 0)]);
+    assert_eq!(sketch(&near).matches("class=\"dot\"").count(), 2);
+    assert!(!near.contains("further down"));
 }
 
 /// The clicks without effect are dark, not the red of an error; the view
