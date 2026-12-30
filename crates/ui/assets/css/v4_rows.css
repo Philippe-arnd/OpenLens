@@ -52,6 +52,7 @@
   .danger-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 14px 0; border-top: 1px solid var(--line-2); }
   .card.danger { margin-top: 16px; } .card.danger > h2 { margin: 0 0 6px; font-size: var(--step-1); } h2 + .danger-row { border-top: 0; }
   @media (max-width: 640px) {
+    :is(.lline > summary, a.lline, .ll-row) { padding-block: 12px; }
     .srow { grid-template-columns: minmax(0, 1fr) auto; min-height: 0; } .srow:not(.srow-sw) > dt { font-size: var(--step--1); }
     .srow > :not(.srow-act) { grid-area: auto / 1; } .srow .srow-act { grid-area: 1 / 2 / span 2; }
     :is(.pills a, .pill-off, .segs a, .search-row :is(input, select), .swrow, .srow-act .btn) { min-height: 44px; }
