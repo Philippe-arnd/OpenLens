@@ -277,6 +277,16 @@ impl Board {
             .set_changed(&self.newest_releases, environment, tz);
     }
 
+    /// Read the project's goals now, and say how the measures of this board
+    /// stand against them (D-376): a goal set after the board was kept
+    /// counts at once. Goals that cannot be read leave them without a
+    /// standing; [`crate::commands::in_flight::InFlight::goals_unread`]
+    /// says it.
+    pub fn read_goals(&mut self, meta: &Meta, project: &str) {
+        let goals = crate::commands::goals::stored(meta, project).unwrap_or_default();
+        self.goal_standings = crate::goals::standings(self, &goals, Utc::now().date_naive());
+    }
+
     /// What a share link shows of the findings ([`Analysed::for_share`]),
     /// the one on the newest release and those on the tickets in flight
     /// included, the tickets without their title (D-333); and, as in a shared digest, the accounts counted, never
