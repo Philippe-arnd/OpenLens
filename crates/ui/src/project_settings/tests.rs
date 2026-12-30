@@ -236,28 +236,23 @@ fn the_setup_folds_into_a_header_chip_once_the_required_steps_are_done() {
     }
 }
 
-/// A refused alerts save comes back with its dialog open and what was
-/// typed; the rows above still say what is saved (v3 B6).
+/// A refused alerts save comes back with its line open and what was
+/// typed; the other lines still say what is saved (#1420).
 #[test]
-fn a_refused_alerts_save_reopens_its_dialog_with_what_was_typed() {
+fn a_refused_alerts_save_reopens_its_line_with_what_was_typed() {
     let mut v = view(SettingsTab::Alerts);
-    let closed = project_settings(&P, &v).into_string();
-    assert!(!crate::components::tests::dialog_of(&closed, "alerts-edit").contains(" open"));
+    v.edit = Some("down");
     v.errors = crate::FormErrors::form("bad health path")
-        .keep("alerts-down", "on")
         .keep("alerts-down_wait", "7")
         .keep("alerts-health_path", "nope");
     let html = project_settings(&P, &v).into_string();
-    let dialog = crate::components::tests::dialog_of(&html, "alerts-edit");
-    assert!(dialog.contains(" open"), "{dialog}");
+    let line = open_line(&html, "down");
+    assert!(line.contains("error-summary"), "{line}");
     assert!(
-        dialog.contains(r#"name="down_wait" min="1" max="60" value="7""#),
-        "{dialog}"
+        line.contains(r#"value="7""#) && line.contains(r#"value="nope""#),
+        "{line}"
     );
-    assert!(dialog.contains(r#"value="nope""#), "{dialog}");
-    let rows = &html[html.find(r#"id="alerts""#).unwrap()..];
-    let rows = &rows[..rows.find("</section>").unwrap()];
-    assert!(rows.contains("Nothing") && !rows.contains("nope"), "{rows}");
+    assert_eq!(html.matches("nope").count(), 1, "only in its field");
 }
 
 /// The card with this id.

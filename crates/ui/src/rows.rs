@@ -84,13 +84,13 @@ pub struct SettingRow<'a> {
 /// Settings as a list of rows. On a phone the label goes above its value.
 #[must_use]
 pub fn setting_rows(rows: &[SettingRow<'_>]) -> Markup {
-    html! { dl.srows { @for r in rows { (setting_row(r)) } } }
+    html! { dl.srows { @for r in rows { (setting_row(None, r)) } } }
 }
 
-/// One row of [`setting_rows`].
-pub(crate) fn setting_row(r: &SettingRow<'_>) -> Markup {
+/// One row of [`setting_rows`], with the id that a link leads to.
+pub(crate) fn setting_row(id: Option<&str>, r: &SettingRow<'_>) -> Markup {
     html! {
-        div.srow {
+        div.srow id=[id] {
             dt { (r.label) }
             dd { (r.value) }
             @if !r.note.is_empty() { dd.srow-note { (r.note) } }

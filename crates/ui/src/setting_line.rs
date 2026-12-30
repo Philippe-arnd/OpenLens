@@ -108,12 +108,14 @@ fn line(of: LinesOf<'_>, l: &Line<'_>) -> Markup {
         }
         (l.action)
     };
-    setting_row(&SettingRow {
+    let id = format!("line-{}", l.key);
+    let row = SettingRow {
         label: l.label,
         value: l.value.clone(),
         note: l.note,
         action: edit,
-    })
+    };
+    setting_row(Some(&id), &row)
 }
 
 fn open_line(of: LinesOf<'_>, l: &Line<'_>, form: &LineForm<'_>) -> Markup {
@@ -138,14 +140,16 @@ fn open_line(of: LinesOf<'_>, l: &Line<'_>, form: &LineForm<'_>) -> Markup {
 /// A closed line that leads to its content (`?edit=<key>`) instead of a
 /// form of its own.
 pub(crate) fn closed(page: &str, key: &str, label: &str, value: Markup, action: &str) -> Markup {
-    setting_row(&SettingRow {
+    let id = format!("line-{key}");
+    let row = SettingRow {
         label,
         value,
         note: "",
         action: html! {
             a.btn.ghost.sm href=(edit_href(page, key)) { (action) span.sr-only { ": " (label) } }
         },
-    })
+    };
+    setting_row(Some(&id), &row)
 }
 
 /// An open line with any content: a preview, then its confirmation.
@@ -186,7 +190,9 @@ mod tests {
         let none = FormErrors::new();
         let closed = two(None, &none, true);
         assert!(!closed.contains("<form") && closed.contains("now one"));
+        // The link leads to the line, open or not.
         assert!(closed.contains(r##"href="/p/a/settings?edit=b#line-b""##));
+        assert!(closed.contains(r#"id="line-b""#));
         let html = two(Some("b"), &none, true);
         assert_eq!(html.matches("<form").count(), 1);
         assert!(html.contains(r#"name="two""#) && html.contains(r#"id="line-b""#));
