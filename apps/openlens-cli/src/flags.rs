@@ -107,11 +107,13 @@ pub(crate) fn run(c: &Client, action: &FlagsCmd) -> Result<bool, String> {
 /// Run one `surveys` subcommand: true when the server agreed.
 pub(crate) fn surveys(c: &Client, action: &SurveysCmd) -> Result<bool, String> {
     let (status, v) = match action {
-        SurveysCmd::List { project } => c.call(
-            "GET",
-            &format!("/api/projects/{}/surveys", query_value(project)),
-            None,
-        )?,
+        SurveysCmd::List { project, days } => {
+            let mut path = format!("/api/projects/{}/surveys", query_value(project));
+            if let Some(n) = days {
+                path.push_str(&format!("?days={n}"));
+            }
+            c.call("GET", &path, None)?
+        }
         SurveysCmd::Set {
             key,
             project,

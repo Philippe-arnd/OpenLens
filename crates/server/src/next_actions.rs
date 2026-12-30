@@ -74,18 +74,17 @@ fn decided(id: &str, a: &cmd::Action) -> Response {
 pub(crate) async fn page(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
-    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
     let Some(p) = state.project(&id).await else {
         return not_found();
     };
+    let now = chrono::Utc::now().timestamp();
+    let orders = openlens_engine::commands::orders::list(&state.meta, &p.id, now)
+        .map(|all| all.len())
+        .map_err(|e| e.to_string());
     let orders =
-        crate::orders::view(&state, &headers, &p.id).unwrap_or_else(|e| openlens_ui::OrdersView {
-            unavailable: Some(e.to_string()),
-            ..openlens_ui::OrdersView::default()
-        });
-    let orders = openlens_ui::orders_section(&info(&p), &orders);
+        openlens_ui::orders_line(&info(&p), orders.as_ref().copied().map_err(String::as_str));
     match cmd::inbox(&state, &p.id).await {
         Ok(out) => html_page(
             StatusCode::OK,

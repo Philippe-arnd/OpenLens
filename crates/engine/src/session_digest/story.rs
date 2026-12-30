@@ -112,9 +112,7 @@ pub fn is_friction(kind: Kind) -> bool {
 #[must_use]
 pub fn mark(m: &Moment) -> Option<&'static str> {
     match m.kind {
-        Kind::DeadClick | Kind::Correction | Kind::SearchNoResult | Kind::Help => Some("Friction"),
-        Kind::Rage => Some("Rage"),
-        Kind::UTurn => Some("U-turn"),
+        k if is_friction(k) => Some("Struggle"),
         Kind::Error => Some("Error"),
         Kind::FailedRequest if !m.interrupted => Some("Error"),
         _ => None,
@@ -303,7 +301,7 @@ pub fn story(moments: &[Moment]) -> Vec<Part> {
         }
     }
     if troubles.is_empty() {
-        out.push(text("No friction and no error. "));
+        out.push(text("No struggle and no error. "));
     } else {
         let named = troubles.len().min(STORY_TROUBLES);
         for (i, m) in troubles.iter().take(named).enumerate() {
@@ -411,7 +409,7 @@ mod tests {
         let mut p = m(Kind::Page, 0);
         p.page = Some("/".into());
         let w = words(&story(&[p, m(Kind::End, 5_000)]));
-        assert!(w.contains("No friction and no error"), "{w}");
+        assert!(w.contains("No struggle and no error"), "{w}");
     }
 
     #[test]

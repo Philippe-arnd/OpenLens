@@ -525,7 +525,27 @@ async fn the_live_view_shows_who_is_here_and_refreshes() {
         "10;url=/p/default/live?env=production&tz=UTC"
     );
     let html = body_text(r).await;
-    assert!(html.contains("Active now") && html.contains("$pageview") && !html.contains(" style="));
+    assert!(html.contains("in the last 5 minutes") && html.contains("Opened <code>"));
+    assert!(!html.contains(" style="));
+    // No address yet: the first check says so, and the two others stay.
+    assert!(
+        html.contains("Nobody asks the app whether it answers"),
+        "{html}"
+    );
+    assert!(html.contains("No alert is open"));
+    // The fold is in the address, so the next load keeps it open.
+    let r = get(
+        &h,
+        "/p/default/live?env=production&more=1",
+        Some(&owner),
+        false,
+    )
+    .await;
+    assert_eq!(
+        r.headers()["refresh"],
+        "10;url=/p/default/live?env=production&more=1"
+    );
+    assert!(body_text(r).await.contains("aria-expanded=\"true\""));
 }
 
 #[tokio::test]

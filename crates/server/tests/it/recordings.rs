@@ -3,6 +3,7 @@
 
 use super::agent_views::over_mcp;
 use super::environments::api;
+use super::lists::{FIREFOX, capture_from};
 use super::*;
 
 const LIST: &str = "/api/projects/default/recordings";
@@ -17,11 +18,7 @@ async fn a_recording_says_when_it_is_not_read_then_how_it_went() {
     };
     let ev = |name: &str, ms: i64, props: serde_json::Value| serde_json::json!({"event": name, "distinct_id": "u1", "session_id": "rec-1", "timestamp": at(ms), "properties": props});
     let events = [
-        ev(
-            "$pageview",
-            100,
-            serde_json::json!({"$pathname": "/notes", "$browser": "Firefox"}),
-        ),
+        ev("$pageview", 100, serde_json::json!({"$pathname": "/notes"})),
         ev(
             "$click",
             2_000,
@@ -34,9 +31,7 @@ async fn a_recording_says_when_it_is_not_read_then_how_it_went() {
         ),
     ];
     let batch = serde_json::json!({ "key": h.key, "batch": events });
-    let (status, _) = post(&h, "/capture", batch.to_string().into_bytes(), false).await;
-    assert_eq!(status, StatusCode::OK);
-    openlens_server::flush_now(&h.state).unwrap();
+    capture_from(&h, Some(FIREFOX), batch.to_string()).await;
 
     // Over for long enough for the background pass to read it.
     let ms0 = t0.timestamp_millis();

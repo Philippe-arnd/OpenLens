@@ -1,6 +1,7 @@
 //! The event list and its families. Moved out of lib.rs as is (#307).
 
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Event families, read at a glance on the events page (#217): the key,
 /// its label, and the event names in it. `custom` is every event the app
@@ -41,6 +42,11 @@ pub struct EventQuery {
     pub person: Option<String>,
     /// Text the page path contains.
     pub path: Option<String>,
+    /// The browser that the page views of the session name (#1402).
+    pub browser: Option<String>,
+    /// One text for the three: the exact name of an event, the exact id of a
+    /// user, or a part of the page's address (#1402).
+    pub search: Option<String>,
     /// Days back (1 to 90; default 30).
     pub days: Option<i64>,
     /// `time` (newest first, default), `event` or `person`.
@@ -58,7 +64,8 @@ pub struct EventQuery {
     pub limit: usize,
 }
 
-/// Events matching an [`EventQuery`].
+/// Events matching an [`EventQuery`], over its `days`, else the period of
+/// `f`, else 30 days. Each with the browser of its session.
 pub async fn event_list(
     q: &QueryEngine,
     project: &str,
@@ -66,35 +73,116 @@ pub async fn event_list(
     map: Option<&FeatureMap>,
     eq: &EventQuery,
 ) -> Result<Vec<EventRow>> {
-    let days = eq.days.unwrap_or(30).clamp(1, 90);
-    events_in(q, project, f, map, eq, f.clause(days)?).await
+    let period = match eq.days {
+        Some(days) => {
+            let f = Filters {
+                window: Window::Fixed,
+                ..f.clone()
+            };
+            f.period(q, project, days.clamp(1, 90)).await?
+        }
+        None => f.period(q, project, 30).await?,
+    };
+    let mut rows = events_in(q, project, f, map, eq, window(f, &period, eq)?).await?;
+    browsers(q, project, &mut rows).await?;
+    Ok(rows)
 }
 
-/// [`event_list`] over the window `w`, a clause of `f`, whatever `eq.days`
-/// says.
-pub(crate) async fn events_in(
-    q: &QueryEngine,
-    project: &str,
-    f: &Filters,
-    map: Option<&FeatureMap>,
+/// Give each of `rows` the browser of its session: only page views name one.
+async fn browsers(q: &QueryEngine, project: &str, rows: &mut [EventRow]) -> Result<()> {
+    let mut params = openlens_sqlgen::Params::new();
+    let ids: BTreeSet<&str> = rows
+        .iter()
+        .filter_map(|r| r.session_id.as_deref())
+        .collect();
+    // A session id that no query value can hold has no browser here.
+    let ids: Vec<String> = ids
+        .into_iter()
+        .filter_map(|s| params.bind(s).ok())
+        .collect();
+    let days = || rows.iter().filter_map(|r| r.timestamp.get(..10));
+    let (Some(first), Some(last)) = (days().min(), days().max()) else {
+        return Ok(());
+    };
+    let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
+    let (Some(first), Some(last)) = (day(first), day(last)) else {
+        return Ok(());
+    };
+    if ids.is_empty() {
+        return Ok(());
+    }
+    // The session of the first row may have started the day before.
+    let first = first - Duration::days(1);
+    let sql = format!(
+        "SELECT session_id, max(browser) AS browser FROM events WHERE date >= '{first}' \
+         AND date <= '{last}' AND event = '$pageview' AND browser IS NOT NULL \
+         AND session_id IN ({}) GROUP BY session_id",
+        ids.join(", ")
+    );
+    let found = q.with_params(&params).sql(project, &sql).await?.rows;
+    let of: BTreeMap<String, String> = found
+        .iter()
+        .filter_map(|r| Some((text(r, "session_id")?, text(r, "browser")?)))
+        .collect();
+    for r in rows {
+        r.browser = r.session_id.as_ref().and_then(|s| of.get(s)).cloned();
+    }
+    Ok(())
+}
+
+/// The clause of `period` for [`narrowed`]. The sessions of one browser are
+/// those whose page views name it, whatever the role or the release.
+pub(crate) fn window(f: &Filters, period: &PagePeriod, eq: &EventQuery) -> Result<String> {
+    let mut w = period.clause(f)?;
+    if eq.browser.is_some() {
+        let all = Filters {
+            role: None,
+            release: None,
+            ..f.clone()
+        };
+        w.push_str(&format!(
+            " AND session_id IN (SELECT session_id FROM events WHERE {} \
+             AND event = '$pageview' AND browser = $browser)",
+            period.clause(&all)?
+        ));
+    }
+    Ok(w)
+}
+
+/// The clause `w`, and what `eq` asks of an event: what the list and its
+/// numbers ([`crate::events_summary`]) both read. Neither the order nor the
+/// cursor is in it.
+pub(crate) fn narrowed(
     eq: &EventQuery,
     mut w: String,
-) -> Result<Vec<EventRow>> {
-    let mut params = f.params()?;
-    let src = source(map);
+    params: &mut openlens_sqlgen::Params,
+) -> Result<String> {
+    if let Some(b) = &eq.browser {
+        // The value of the `$browser` of [`window`].
+        params
+            .set("browser", b)
+            .map_err(|_| EngineError::InvalidFilter("value"))?;
+    }
+    if let Some(s) = &eq.search {
+        let (is, part) = (
+            crate::bind(params, s)?,
+            crate::bind(params, &s.to_lowercase())?,
+        );
+        w.push_str(&format!(
+            " AND (event = {is} OR distinct_id = {is} \
+             OR strpos(lower(coalesce(path, '')), {part}) > 0)"
+        ));
+    }
     if let Some(e) = &eq.event {
-        w.push_str(&format!(" AND event = {}", crate::bind(&mut params, e)?));
+        w.push_str(&format!(" AND event = {}", crate::bind(params, e)?));
     }
     if let Some(p) = &eq.person {
-        w.push_str(&format!(
-            " AND distinct_id = {}",
-            crate::bind(&mut params, p)?
-        ));
+        w.push_str(&format!(" AND distinct_id = {}", crate::bind(params, p)?));
     }
     if let Some(p) = &eq.path {
         w.push_str(&format!(
             " AND strpos(path, {}) > 0",
-            crate::bind(&mut params, p)?
+            crate::bind(params, p)?
         ));
     }
     if let Some(fam) = eq.family.as_deref() {
@@ -123,6 +211,22 @@ pub(crate) async fn events_in(
             },
         }
     }
+    Ok(w)
+}
+
+/// [`event_list`] over the window `w`, a clause of `f`, whatever `eq.days`
+/// says.
+pub(crate) async fn events_in(
+    q: &QueryEngine,
+    project: &str,
+    f: &Filters,
+    map: Option<&FeatureMap>,
+    eq: &EventQuery,
+    w: String,
+) -> Result<Vec<EventRow>> {
+    let mut params = f.params()?;
+    let src = source(map);
+    let mut w = narrowed(eq, w, &mut params)?;
     let column = match eq.sort.as_deref() {
         Some("event") => Some("event"),
         Some("person") => Some("distinct_id"),
@@ -170,6 +274,7 @@ pub(crate) async fn events_in(
             feature: text(r, "feature"),
             release: text(r, "release"),
             session_id: text(r, "session_id"),
+            browser: None,
         })
         .collect())
 }

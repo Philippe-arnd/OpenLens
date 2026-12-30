@@ -113,29 +113,37 @@ fn notice(p: &ProjectInfo<'_>, n: &NoticeRow, admin: bool) -> Markup {
     }
 }
 
+/// What an admin may tell the users about recent incidents: an update to
+/// write, or an announcement to close. Nothing for a reader.
+pub(crate) fn offers(p: &ProjectInfo<'_>, v: &NoticesView) -> Markup {
+    let base = format!("/p/{}/uptime/announcements", p.id);
+    html! {
+        @if crate::shell::viewer_is_admin() && !v.offers.is_empty() {
+            ul.notice-list.offers { @for o in &v.offers {
+                li { div.notice-head {
+                    strong { (o.what) } span.muted.small { "since " (o.since) }
+                    @if o.kind == "write_update" {
+                        a.btn.sm href={ (base) "/new?incident=" (o.incident) } { "Tell your users" }
+                    } @else if let Some(a) = o.announcement {
+                        span.muted.small { "The app answers again. The announcement is still open." }
+                        form method="post" action={ (base) "/" (a) "/close" } {
+                            button.btn.sm type="submit" { "Mark resolved" }
+                        }
+                    }
+                } }
+            } }
+        }
+    }
+}
+
 /// The announcements section of the Uptime page: what the team posted
-/// (90 days), what to do about recent incidents, and the sending switch.
+/// (90 days) and the sending switch.
 pub fn notices(p: &ProjectInfo<'_>, v: &NoticesView) -> Markup {
     let admin = crate::shell::viewer_is_admin();
     let base = format!("/p/{}/uptime/announcements", p.id);
     html! {
-        section.card.table-card.wide {
-            h2 { (icon("flag")) "Announcements, last 90 days" }
-            @if admin && !v.offers.is_empty() {
-                ul.notice-list { @for o in &v.offers {
-                    li { div.notice-head {
-                        span.tag.tone-bad { "incident" } (o.what) span.muted.small { "since " (o.since) }
-                        @if o.kind == "write_update" {
-                            a.btn.sm.primary href={ (base) "/new?incident=" (o.incident) } { "Write an update" }
-                        } @else if let Some(a) = o.announcement {
-                            span.muted.small { "The probe closed it." }
-                            form method="post" action={ (base) "/" (a) "/close" } {
-                                button.btn.sm.primary type="submit" { "Mark resolved" }
-                            }
-                        }
-                    } }
-                } }
-            }
+        section.card.table-card.wide #announcements {
+            h2 { "Announcements, last 90 days" }
             @if v.items.is_empty() { p.muted.pad { "None. An announcement tells users what is going on: a slowdown, an outage and its updates, a maintenance." } }
             @else {
                 ul.notice-list { @for n in &v.items { (notice(p, n, admin)) } }

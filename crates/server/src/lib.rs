@@ -8,6 +8,7 @@ mod accounts;
 mod agent_visitors;
 mod alert_channels;
 mod alert_routing;
+mod alert_rule_form;
 mod alert_rules;
 mod alert_rules_page;
 mod alert_send;

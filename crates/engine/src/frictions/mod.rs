@@ -143,7 +143,7 @@ impl Derived {
 }
 
 /// `s` cut to [`MAX_TEXT`] characters.
-fn clip(s: &str) -> String {
+pub(crate) fn clip(s: &str) -> String {
     s.chars().take(MAX_TEXT).collect()
 }
 

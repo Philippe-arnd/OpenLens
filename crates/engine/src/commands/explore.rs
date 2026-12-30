@@ -14,13 +14,16 @@ use serde_json::json;
 
 use super::{Access, Caller, Command, Error, Host};
 use crate::churn::Quiet;
-use crate::first_success::{FirstSuccess, first_success};
 use crate::forms::FormStats;
 use crate::keylist::held;
 use crate::{
-    AcquisitionReport, Audience, BreakdownRow, ChurnReport, EngineError, EventRow, Filters, Flow,
-    FlowQuery, Live, PagePeriod, QuietUser, Touch, VitalReport,
+    AcquisitionReport, Audience, BreakdownRow, ChurnReport, EngineError, EventRow, Filters, Live,
+    QuietUser, Touch, VitalReport,
 };
+
+mod flows;
+
+pub use flows::{FlowReport, Flows, FlowsInput, flow_query};
 
 /// The query the SQL page opens with.
 pub const DEFAULT_SQL: &str = "SELECT event, count(*) AS n FROM events\nWHERE date >= current_date - INTERVAL '7 days'\nGROUP BY event ORDER BY n DESC";
@@ -53,7 +56,18 @@ pub struct PersonInput {
     pub project: String,
     /// The app's user id.
     pub distinct_id: String,
+    /// The environment and the zone of [`Profile::activity`]; the defaults
+    /// (production, UTC days) when absent.
+    #[serde(default)]
+    pub filters: Filters,
+    /// The last days of [`Profile::activity`], 1 to [`MAX_PERSON_DAYS`];
+    /// when absent, the period of `filters`, else 30 days.
+    #[serde(default)]
+    pub days: Option<i64>,
 }
+
+/// The most [`PersonInput::days`].
+pub const MAX_PERSON_DAYS: i64 = super::days::MAX_DAYS;
 
 /// A person's profile: what is known of them, their roles over time,
 /// their recordings and their last 100 events.
@@ -71,6 +85,9 @@ pub struct Profile {
     /// At risk and why, stage, first touch, account health, latest
     /// session and features (#1063); none when it could not be read.
     pub story: Option<crate::person_story::Story>,
+    /// Their days, sessions, errors and features over the period asked
+    /// (#1404); none when they could not be read.
+    pub activity: Option<crate::person_period::PersonPeriod>,
     /// Their answers to the mood check, newest first (#1120): only for a
     /// caller who may read what users wrote (an admin, D-116), else empty.
     pub mood: Vec<crate::mood_score::PersonAnswer>,
@@ -89,6 +106,7 @@ impl Serialize for Profile {
             "replays": self.replays,
             "events": self.events,
             "story": self.story,
+            "activity": self.activity,
             "mood": self.mood,
         })
         .serialize(s)
@@ -120,6 +138,11 @@ impl Command for GetPerson {
         if who.is_empty() || who.len() > 200 {
             return Err(Error::Invalid("No such person.".into()));
         }
+        let f = crate::person_period::filters(input.filters, &who);
+        let period = match super::days::period(host, &p.id, f, input.days).await {
+            Err(e @ Error::Invalid(_)) => return Err(e),
+            r => r.ok(),
+        };
         let with_version = host.feature_map(&p.id).await;
         let map = with_version.as_ref().map(|(m, _)| m);
         let person = host.meta().person(&p.id, &who).ok().flatten();
@@ -153,6 +176,19 @@ impl Command for GetPerson {
         )
         .await
         .ok();
+        let activity = match period {
+            Some((f, period)) => crate::person_period::read(
+                host.query(),
+                &p.id,
+                with_version.as_ref(),
+                &f,
+                period,
+                &who,
+            )
+            .await
+            .ok(),
+            None => None,
+        };
         // Their answers to the mood check (#1120): only for who may read
         // what users wrote (an admin, D-116).
         let mood = if caller.detail {
@@ -169,6 +205,7 @@ impl Command for GetPerson {
             replays,
             events,
             story,
+            activity,
             mood,
         })
     }
@@ -361,23 +398,38 @@ impl Command for GetLifecycle {
     }
 }
 
+/// The input of `explore.forms`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FormsInput {
+    /// Project id.
+    pub project: String,
+    /// The board filters.
+    #[serde(default)]
+    pub filters: Filters,
+    /// The last days read, 1 to 90; when absent, the period of `filters`,
+    /// else 30 days.
+    #[serde(default)]
+    pub days: Option<i64>,
+}
+
 /// `explore.forms`: the forms and where people give up (#232).
 pub struct Forms;
 
 impl Command for Forms {
     const NAME: &'static str = "explore.forms";
     const ACCESS: Access = Access::Read;
-    type Input = FilteredInput;
+    type Input = FormsInput;
     type Output = Vec<FormStats>;
 
     async fn run<H: Host>(
         host: &H,
         _: &Caller,
-        input: FilteredInput,
+        input: FormsInput,
     ) -> Result<Vec<FormStats>, Error> {
         let p = project(host, &input.project).await?;
+        let (f, period) = super::days::period(host, &p.id, input.filters, input.days).await?;
         let map = map(host, &p.id).await;
-        crate::forms::forms(host.query(), &p.id, map.as_ref(), &input.filters)
+        crate::forms::forms_over(host.query(), &p.id, map.as_ref(), &f, &period)
             .await
             .map_err(unavailable)
     }
@@ -801,100 +853,6 @@ impl Command for GetAudience {
         crate::audience(host.query(), &p.id, map.as_ref(), &input.filters)
             .await
             .map_err(unavailable)
-    }
-}
-
-/// The input of `explore.flows`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct FlowsInput {
-    /// Project id.
-    pub project: String,
-    /// The board filters.
-    pub filters: Filters,
-    /// Start at the first use of this feature.
-    #[serde(default)]
-    pub from: Option<String>,
-    /// `success`: only sessions that reached a success event.
-    #[serde(default)]
-    pub to: Option<String>,
-    /// Leave `first_success` out, for a page that does not show it.
-    #[serde(default)]
-    pub flow_only: bool,
-}
-
-/// How sessions move between features, and how people get to a first success.
-#[derive(Debug, Clone, Serialize)]
-pub struct FlowReport {
-    /// The steps, the links and the starts of the sessions of the period.
-    #[serde(flatten)]
-    pub flow: Flow,
-    /// The days of the flow, 30 at most: it is read from the events.
-    pub period: PagePeriod,
-    /// The people who finished a feature for the first time, over 90 days
-    /// whatever the period, and what they did just before.
-    pub first_success: Option<FirstSuccess>,
-    /// Why there is no `first_success`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub first_success_note: Option<String>,
-}
-
-/// The most days a flow reads: more is cut, and `period` says so.
-const FLOW_DAYS: i64 = 30;
-
-/// The flow query of `from` (blank: none) and `to` (`success` or not).
-#[must_use]
-pub fn flow_query(from: Option<&str>, to: Option<&str>) -> FlowQuery {
-    FlowQuery {
-        from: from.filter(|s| !s.trim().is_empty()).map(str::to_owned),
-        to_success: to == Some("success"),
-    }
-}
-
-/// `explore.flows`: how sessions move between features (#224), and the way
-/// to a first success (#1440).
-pub struct Flows;
-
-impl Command for Flows {
-    const NAME: &'static str = "explore.flows";
-    const ACCESS: Access = Access::Read;
-    type Input = FlowsInput;
-    type Output = FlowReport;
-
-    async fn run<H: Host>(host: &H, _: &Caller, input: FlowsInput) -> Result<FlowReport, Error> {
-        let p = project(host, &input.project).await?;
-        let fq = flow_query(input.from.as_deref(), input.to.as_deref());
-        let map = host.feature_map(&p.id).await;
-        let (q, f) = (host.query(), &input.filters);
-        let period = f.period(q, &p.id, FLOW_DAYS).await.map_err(unavailable)?;
-        let period = period.at_most(FLOW_DAYS);
-        // The days of the period: those of UTC with anonymous users.
-        let daily = q.daily(&p.id).await.map_err(|e| unavailable(e.into()))?;
-        let on_days = f.on_days_of(daily);
-        let first = async {
-            let (map, version) = map.as_ref().filter(|_| !input.flow_only)?;
-            Some(first_success(q, &p.id, (map, *version), f).await)
-        };
-        let (flow, first) = futures::join!(
-            crate::flows(
-                q,
-                &p.id,
-                map.as_ref().map(|(m, _)| m),
-                (&on_days, &period),
-                &fq
-            ),
-            first,
-        );
-        let (first_success, why) = match first {
-            Some(Ok(Some(first))) => (Some(first), None),
-            Some(Err(_)) => (None, Some("The way to a first success could not be read.")),
-            Some(Ok(None)) | None => (None, Some("The feature map declares no success event.")),
-        };
-        Ok(FlowReport {
-            flow: flow.map_err(unavailable)?,
-            period,
-            first_success,
-            first_success_note: why.filter(|_| !input.flow_only).map(str::to_owned),
-        })
     }
 }
 

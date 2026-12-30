@@ -83,6 +83,7 @@ pub mod environments;
 pub mod errors;
 mod event_source;
 mod events;
+pub mod events_summary;
 /// What the data allow to say, for an agent that concludes itself (#1095,
 /// D-243).
 pub mod evidence;
@@ -136,12 +137,14 @@ pub mod not_great;
 pub mod outcomes;
 pub mod owners;
 mod page_period;
+pub mod page_speed;
 mod pages;
 mod people;
 pub mod people_list;
 pub mod performance;
 mod period;
 mod person_days;
+pub mod person_period;
 pub mod person_story;
 pub mod plans;
 /// Whom a number of people counts, with anonymous users (#1234, D-322).
@@ -187,6 +190,7 @@ mod spans;
 pub mod stats;
 /// What each feature costs against what it gives (#1082, D-176).
 pub mod subtraction;
+pub mod surveys;
 mod task_value;
 mod tasks;
 pub mod teams;
@@ -251,9 +255,8 @@ pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};
 pub use page_period::PagePeriod;
 pub use pages::{
-    ClickMap, DESKTOP_FROM, Element, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageStats,
-    SurveyResults, TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages,
-    sessions_on_path, survey_results,
+    ClickMap, DESKTOP_FROM, Element, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageSort, PageStats,
+    TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages, sessions_on_path,
 };
 pub use people::*;
 pub use period::{Today, Window};

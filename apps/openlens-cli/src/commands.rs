@@ -332,6 +332,9 @@ pub(super) enum Command {
     /// One recorded session as a short timeline of moments (#961, JSON):
     /// pages, clicks, dead and rage clicks, fields, idle, errors, the end.
     SessionDigest(crate::session_digest::SessionDigestArgs),
+    /// How many events match (#1402, JSON): in all, on each day and since the
+    /// latest release.
+    EventsSummary(crate::events_summary::EventsSummaryArgs),
     /// What changes with each feature flag (#1395, JSON): finished tasks and
     /// errors with it and without it, with the range. No verdict.
     FlagEffects(crate::flag_effects::FlagEffectsArgs),
@@ -791,6 +794,9 @@ pub(super) enum SurveysCmd {
         /// Project id.
         #[arg(long, default_value = "default")]
         project: String,
+        /// The last days of answers read, 1 to 90 (default 30).
+        #[arg(long)]
+        days: Option<u32>,
     },
     /// Create a survey, or change the given settings of an existing one:
     /// those left out keep their value.

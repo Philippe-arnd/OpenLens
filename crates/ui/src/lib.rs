@@ -22,7 +22,6 @@ mod announcements;
 mod approvals;
 pub use approvals::approvals_card;
 mod ask;
-mod audience;
 pub mod bars;
 mod board;
 mod board_job;
@@ -86,7 +85,7 @@ mod nav_drawer;
 mod next_actions;
 mod orders;
 mod product_memory;
-pub use orders::{OrderRule, OrdersView, orders_section};
+pub use orders::{OrderRule, OrdersView, orders_line};
 mod palette_script;
 mod password_toggle;
 mod player_assets;
@@ -117,6 +116,7 @@ mod release_verdict;
 mod releases;
 mod replays_page;
 mod routes_page;
+mod rule_dialog;
 mod rules_page;
 mod s3_holdings;
 mod searches;
@@ -141,6 +141,7 @@ mod team;
 mod tickets_page;
 mod timeline_page;
 mod totp;
+mod uptime_page;
 mod uptime_views;
 mod users_page;
 mod vitals;
@@ -160,7 +161,6 @@ pub use announcements::{
     NOTICE_DELETE_WORD, NoticeForm, NoticeRow, NoticesView, OfferRow, linked, notice_page, notices,
 };
 pub use ask::{AskChart, AskFact, AskTurn, AskView, ask};
-pub use audience::*;
 pub use board::*;
 pub use board_job::{JobView, board_job};
 pub use check_ins::{CheckInRow, CheckInsView, check_ins_card};
@@ -185,9 +185,9 @@ pub use goals::*;
 pub use goto::{GotoPlace, goto_all, goto_results, goto_sections, set_latest_release_source};
 pub use heatmap::*;
 pub use icons::icon;
-pub use live::live;
+pub use live::{LiveView, live};
 pub use maintainers::{MemberStart, SharedProject, invite_maintainers_page, member_start_page};
-pub use maintenance::{MaintenanceRow, MaintenanceView, maintenance_card};
+pub use maintenance::{MaintenanceRow, MaintenanceView};
 pub use manage::*;
 pub use my_tokens::{MyTokensView, my_tokens};
 pub use next_actions::next_actions;
@@ -200,7 +200,8 @@ pub use project_settings::*;
 pub use releases::*;
 pub use replays_page::*;
 pub use routes_page::routes_page;
-pub use rules_page::{RuleForm, RulesPage, rule_form, rules_page};
+pub use rule_dialog::{DaysAndHours, RuleForm, Watch};
+pub use rules_page::{AlwaysOn, RulesPage, rules_page};
 pub use s3_holdings::S3Holdings;
 pub(crate) use shell::{Crumbs, NAV, layout, layout_in, layout_with, population_note};
 pub use shell::{
@@ -215,6 +216,7 @@ pub use team::*;
 pub use tickets_page::*;
 pub use timeline_page::*;
 pub use totp::{TotpCard, login_code, totp_recovery_codes};
+pub use uptime_page::*;
 pub use users_page::*;
 
 /// The stylesheet's file name under `/assets/app/`: the start of its
@@ -497,7 +499,7 @@ mod tests {
     }
 
     /// Every card and tile of the board opens its detail (#409): a new one
-    /// must use `tile_to` / `to(...)`, or say `no_detail` on purpose.
+    /// leads somewhere, or says `no_detail` on purpose.
     #[test]
     fn every_board_card_and_tile_leads_somewhere() {
         let src = include_str!("board/mod.rs");
@@ -522,10 +524,7 @@ mod tests {
             let l = l.trim_start();
             l.starts_with("h2.") || l.starts_with("h2 ") || l.starts_with("h2#")
         }) {
-            assert!(
-                line.contains("(to(") || line.contains("no_detail"),
-                "card without a detail: {line}"
-            );
+            assert!(line.contains("no_detail"), "card without a detail: {line}");
         }
         // The other cards left for the pages that own them (#620): no
         // disclosure stays on the board, and the one block no card or tile
@@ -546,8 +545,6 @@ mod tests {
             detail_url("d", "/breakdown?by=role", &f),
             "/p/d/breakdown?by=role&env=production&role=admin&internal=1"
         );
-        let shared = render_shared(|| to("/x", "Releases")).into_string();
-        assert_eq!(shared, "Releases", "no link on a share link");
     }
 }
 
