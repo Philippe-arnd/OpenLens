@@ -17,6 +17,7 @@ use crate::population::{all_per_day, all_per_day_between};
 use crate::{Filters, OCCURRENCES, Result, Span, float, int, text};
 use openlens_query::QueryEngine;
 
+pub mod context;
 pub mod list;
 
 /// One group of errors.

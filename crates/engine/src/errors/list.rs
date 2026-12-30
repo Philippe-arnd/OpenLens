@@ -20,6 +20,7 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use super::context::{AboutError, Browser, Groups, Watch, only};
 use super::{ErrorGroup, FailedRequests, Origin, Sort, events_sql, failed_in, groups_in, having};
 use crate::board_detail::role_of;
 use crate::board_range::{start_of, zone};
@@ -118,6 +119,18 @@ pub struct ListedError {
     /// Where its latest stack comes from in the source, when the maps of its
     /// release are stored.
     pub original: Option<openlens_errors::Original>,
+    /// The browsers of its sessions, the most sessions first. A server error
+    /// has those of the sessions it was sent with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browsers: Option<Vec<Browser>>,
+    /// Its latest recorded sessions, [`super::context::WATCH_MAX`] at most.
+    pub watch: Vec<Watch>,
+    /// The open next action about it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<AboutError>,
+    /// What to give a coding agent to have it repaired
+    /// ([`super::context::agent_text`]).
+    pub agent_text: String,
 }
 
 /// A part of the list.
@@ -134,9 +147,15 @@ pub enum Part {
     GroupsTotal,
     /// [`ErrorList::failed_requests`].
     FailedRequests,
+    /// [`ListedError::browsers`].
+    Browsers,
+    /// [`ListedError::watch`].
+    Watch,
+    /// [`ListedError::action`].
+    Action,
 }
 
-/// A part that could not be read: it has no key in the answer.
+/// A part that could not be read: it is not in the answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Unread {
     /// Which one.
@@ -222,7 +241,9 @@ fn midnight(t: DateTime<Utc>) -> DateTime<Utc> {
     t.date_naive().and_time(NaiveTime::MIN).and_utc()
 }
 
-/// The errors of `project` that `f` and `ask` keep.
+/// The errors of `project` that `f` and `ask` keep, from the events: what is
+/// on the disk beside them comes with the command, which keeps of
+/// [`ListedError::watch`] the sessions that were recorded.
 ///
 /// # Errors
 /// A filter is refused, or the groups cannot be read. Any other part that
@@ -258,7 +279,36 @@ pub async fn read(
         beside,
     );
     let groups = groups?;
-    let first = first_seen(q, project, &src, f, &groups, span, now).await;
+    let mut params = f.params()?;
+    let about = only(&mut params, groups.iter().map(|(g, _)| g));
+    // A page view can lack the role or the release of the error.
+    let views = Filters {
+        role: None,
+        release: None,
+        ..f.clone()
+    };
+    let views = views.clause_span(span, now)?;
+    let context = async {
+        let about = Groups {
+            src: &src,
+            w: &w,
+            params,
+            only: about?,
+        };
+        Ok::<_, EngineError>(futures::join!(
+            about.browsers(q, project, &views),
+            about.latest(q, project)
+        ))
+    };
+    let (first, context) =
+        futures::join!(first_seen(q, project, &src, f, &groups, span, now), context);
+    let (browsers, latest) = match context {
+        Ok(both) => both,
+        Err(e) => {
+            let why = e.to_string();
+            (Err(e), Err(EngineError::Unread(why)))
+        }
+    };
 
     let mut unread = Vec::new();
     let total = total.map_err(EngineError::from);
@@ -267,6 +317,8 @@ pub async fn read(
     let sessions = kept(sessions, Part::Sessions, &mut unread);
     let newest = kept(newest, Part::NewestRelease, &mut unread).flatten();
     let first = kept(first, Part::FirstSeen, &mut unread).unwrap_or_default();
+    let mut browsers = kept(browsers, Part::Browsers, &mut unread);
+    let mut latest = kept(latest, Part::Watch, &mut unread).unwrap_or_default();
     let groups = groups
         .into_iter()
         .map(|(mut group, last_at)| {
@@ -277,8 +329,14 @@ pub async fn read(
             ListedError {
                 first_seen_before: seen.is_some_and(|s| s.before),
                 seen_since_release: newest.as_ref().map(|(_, at)| last_at >= *at),
+                browsers: browsers
+                    .as_mut()
+                    .map(|b| b.remove(&group.fingerprint).unwrap_or_default()),
+                watch: latest.remove(&group.fingerprint).unwrap_or_default(),
                 group,
                 original: None,
+                action: None,
+                agent_text: String::new(),
             }
         })
         .collect();
@@ -501,20 +559,13 @@ async fn first_seen(
         ..f.clone()
     };
     let mut params = all.params()?;
-    let mut only = Vec::new();
-    for (group, _) in groups {
-        let start = params
-            .bind(start_of_key(&group.fingerprint))
-            .map_err(|_| EngineError::Unread("the name of an error group".to_owned()))?;
-        only.push(format!("starts_with(fp, {start})"));
-    }
+    let only = only(&mut params, groups.iter().map(|(g, _)| g))?;
     let start = span.start.max(FIRST_SEEN_DAYS * DAY);
     let w = all.clause_span(Span { start, end: 0 }, now)?;
     let sql = format!(
         "{} SELECT fp, CAST(min(timestamp) AS VARCHAR) AS first_seen, \
-         date_part('epoch', min(timestamp)) AS first_at FROM g WHERE {} GROUP BY fp",
+         date_part('epoch', min(timestamp)) AS first_at FROM g WHERE {only} GROUP BY fp",
         events_sql(src, &w),
-        only.join(" OR ")
     );
     let rows = q.with_params(&params).sql(project, &sql).await?.rows;
     let second_day = (now.timestamp() - start + DAY) as f64;
@@ -528,15 +579,6 @@ async fn first_seen(
             Some((text(r, "fp")?, seen))
         })
         .collect())
-}
-
-/// The start of a fingerprint, as long as a value of a query may be.
-fn start_of_key(fingerprint: &str) -> &str {
-    let mut end = fingerprint.len().min(openlens_sqlgen::MAX_VALUE);
-    while !fingerprint.is_char_boundary(end) {
-        end -= 1;
-    }
-    fingerprint.get(..end).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -582,13 +624,5 @@ mod tests {
         assert_eq!(s.series.len(), 7);
         assert!(s.series.iter().all(|p| p.error_rate.is_none()));
         assert!(s.period.error_range.is_none());
-    }
-
-    #[test]
-    fn a_long_fingerprint_is_cut_between_two_characters() {
-        let long = "é".repeat(openlens_sqlgen::MAX_VALUE);
-        let start = start_of_key(&format!("x{long}"));
-        assert!(openlens_sqlgen::checked(start).is_ok() && start.ends_with('é'));
-        assert_eq!(start_of_key("short @ a.js"), "short @ a.js");
     }
 }

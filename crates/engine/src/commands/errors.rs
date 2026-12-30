@@ -2,7 +2,7 @@
 //! error against the period before, and the newest release. Written in
 //! [`crate::errors::list`]; here each group gets what is on the disk beside
 //! the events: whether its sessions were recorded, and where its source maps
-//! say it comes from.
+//! say it comes from; and the open next action about it.
 
 use std::collections::HashSet;
 
@@ -10,9 +10,10 @@ use openlens_errors::Original;
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
-use crate::errors::list::{self, Ask, DEFAULT_DAYS, ErrorList, ListedError, PERIODS};
+use crate::errors::context::{self, WATCH_MAX, Watch};
+use crate::errors::list::{self, Ask, DEFAULT_DAYS, ErrorList, ListedError, PERIODS, Part, Unread};
 use crate::errors::{Origin, Sort};
-use crate::{EngineError, Filters};
+use crate::{EngineError, Filters, UnreadReason};
 
 /// The input of `errors.list`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -68,6 +69,26 @@ impl Command for List {
                 _ => Error::Unavailable(e.to_string()),
             })?;
         on_disk(host.data_dir(), &p.id, &mut out.groups).await;
+        match super::actions::on_errors(host.meta(), &p.id) {
+            Ok(mut open) => {
+                for g in &mut out.groups {
+                    g.action = open.remove(&g.group.fingerprint);
+                }
+            }
+            Err(_) => out.unread.push(Unread {
+                part: Part::Action,
+                reason: UnreadReason::Error,
+            }),
+        }
+        let page = format!(
+            "{}/p/{}/errors?env={}",
+            host.public_url().unwrap_or_default(),
+            p.id,
+            crate::release_git::segment(&input.filters.environment)
+        );
+        for g in &mut out.groups {
+            g.agent_text = context::agent_text(g, days, &page);
+        }
         Ok(out)
     }
 }
@@ -88,7 +109,10 @@ async fn on_disk(root: &std::path::Path, project: &str, groups: &mut [ListedErro
     let (root, project) = (root.to_owned(), project.to_owned());
     let sessions: HashSet<String> = groups
         .iter()
-        .flat_map(|g| g.group.linked.iter().map(|s| s.session.clone()))
+        .flat_map(|g| {
+            let linked = g.group.linked.iter().map(|s| &s.session);
+            linked.chain(g.watch.iter().map(|s| &s.session)).cloned()
+        })
         .collect();
     let stacks: Vec<Option<(String, String)>> = groups
         .iter()
@@ -115,6 +139,19 @@ async fn on_disk(root: &std::path::Path, project: &str, groups: &mut [ListedErro
     .unwrap_or_default();
     for s in groups.iter_mut().flat_map(|g| g.group.linked.iter_mut()) {
         s.replay = recorded.contains(&s.session);
+    }
+    for g in groups.iter_mut() {
+        // A server error sent without a session is linked by its request.
+        for s in &g.group.linked {
+            if !g.watch.iter().any(|w| w.session == s.session) {
+                g.watch.push(Watch {
+                    session: s.session.clone(),
+                    at: s.last_seen.clone(),
+                });
+            }
+        }
+        g.watch.retain(|w| recorded.contains(&w.session));
+        g.watch.truncate(WATCH_MAX);
     }
     for (g, original) in groups.iter_mut().zip(original) {
         g.original = original;
