@@ -285,6 +285,8 @@ async fn served(
     b.read_findings(&state.meta, project, &f.environment, &f.tz);
     // And how the measures stand against the goals (D-376).
     b.read_goals(&state.meta, project);
+    // The features that the map did not hold when the period started.
+    b.read_map_changes(&state.meta, project);
     b
 }
 

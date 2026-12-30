@@ -5,7 +5,7 @@ use super::*;
 use openlens_engine::Window;
 
 /// Noon UTC, `days` days before today.
-fn noon(days: i64) -> chrono::DateTime<Utc> {
+pub(super) fn noon(days: i64) -> chrono::DateTime<Utc> {
     (Utc::now().date_naive() - Duration::days(days))
         .and_hms_opt(12, 0, 0)
         .unwrap()
@@ -13,7 +13,7 @@ fn noon(days: i64) -> chrono::DateTime<Utc> {
 }
 
 /// One event of `user` at `ts`, on `search`, in a session of its own.
-fn ev(user: &str, event: &str, ts: chrono::DateTime<Utc>, properties: &str) -> Event {
+pub(super) fn ev(user: &str, event: &str, ts: chrono::DateTime<Utc>, properties: &str) -> Event {
     Event {
         uuid: format!("{user}-{event}-{}", ts.timestamp()),
         project: "p".into(),
@@ -35,7 +35,7 @@ fn ev(user: &str, event: &str, ts: chrono::DateTime<Utc>, properties: &str) -> E
     }
 }
 
-fn store(evs: &[Event]) -> (tempfile::TempDir, QueryEngine) {
+pub(super) fn store(evs: &[Event]) -> (tempfile::TempDir, QueryEngine) {
     let dir = tempfile::tempdir().unwrap();
     let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
     w.append(evs).unwrap();
@@ -44,7 +44,7 @@ fn store(evs: &[Event]) -> (tempfile::TempDir, QueryEngine) {
     (dir, q)
 }
 
-fn on(window: Window) -> Filters {
+pub(super) fn on(window: Window) -> Filters {
     Filters {
         window,
         ..Filters::default()
