@@ -470,3 +470,13 @@ pub(crate) fn keep(meta: &Meta, project: &str, row: Option<&PredictionRow>) -> R
         Some(_) => Err(again()),
     }
 }
+
+/// Remove what a person predicted on the action `fp` since their approval at
+/// `at`, which was undone (D-382).
+///
+/// # Errors
+/// [`Error::Storage`] when it cannot be removed.
+pub(crate) fn take_back(meta: &Meta, project: &str, fp: &str, at: i64) -> Result<(), Error> {
+    meta.remove_predictions(project, fp, Author::Person.word(), at)
+        .map_err(store)
+}

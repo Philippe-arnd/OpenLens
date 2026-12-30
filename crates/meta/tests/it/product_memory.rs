@@ -45,7 +45,15 @@ fn decisions_add_up_and_a_prediction_is_stored_once() {
         ..predicted.clone()
     };
     assert!(!m.add_prediction(&p, &again).unwrap());
-    assert_eq!(m.predictions(&p).unwrap(), [predicted]);
+    assert_eq!(m.predictions(&p).unwrap(), std::slice::from_ref(&predicted));
+    // Only this author's, on this finding, since then (D-382).
+    for (fp, author, since) in [("f1", "person", 0), ("f2", "agent", 0), ("f1", "agent", 11)] {
+        m.remove_predictions(&p, fp, author, since).unwrap();
+        assert_eq!(m.predictions(&p).unwrap().len(), 1, "{fp} {author}");
+    }
+    m.remove_predictions(&p, "f1", "agent", 10).unwrap();
+    assert!(m.predictions(&p).unwrap().is_empty());
+    assert!(m.add_prediction(&p, &predicted).unwrap());
     assert!(m.decisions(&other).unwrap().is_empty());
     assert!(m.predictions(&other).unwrap().is_empty());
 

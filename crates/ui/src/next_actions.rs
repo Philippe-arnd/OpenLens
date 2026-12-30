@@ -275,6 +275,7 @@ mod tests {
                 draft: None,
                 ticket: None,
                 dismissed: None,
+                last_decision: None,
                 unkept: None,
             },
             predictions: Vec::new(),

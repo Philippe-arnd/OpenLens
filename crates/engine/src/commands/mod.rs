@@ -181,6 +181,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<actions::AskMore>(),
     spec::<actions::Approve>(),
     spec::<actions::Dismiss>(),
+    spec::<actions::Undo>(),
     // Product memory: what was tried, dismissed and predicted (#1092).
     spec::<learnings::List>(),
     spec::<deploys::RotateHook>(),
