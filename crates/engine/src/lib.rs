@@ -142,6 +142,7 @@ pub mod people_list;
 pub mod performance;
 mod period;
 mod person_days;
+pub mod person_period;
 pub mod person_story;
 pub mod plans;
 /// Whom a number of people counts, with anonymous users (#1234, D-322).

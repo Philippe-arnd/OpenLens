@@ -17,6 +17,11 @@ pub(crate) async fn person(
     let input = cmd::PersonInput {
         project: p.id.clone(),
         distinct_id: who.clone(),
+        filters: openlens_engine::Filters {
+            tz: auth::tz_for(&state, &headers),
+            ..openlens_engine::Filters::default()
+        },
+        days: None,
     };
     // Their answers to the mood check are read for an admin only (#1120).
     let admin = auth::viewer(&state, &headers).is_some_and(|v| v.admin);

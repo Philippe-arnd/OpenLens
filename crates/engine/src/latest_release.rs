@@ -14,6 +14,8 @@ use crate::{EngineError, Result, float, text};
 /// Days read before the period, to tell a release that came in it from one
 /// that was there before.
 const BEFORE: i64 = 30;
+/// Releases read at most, the last ones.
+const MAX: usize = 1_000;
 
 /// The latest release of a period.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -55,8 +57,27 @@ pub(crate) async fn latest_release_in(
     (from, until): (DateTime<Utc>, Option<DateTime<Utc>>),
     now: DateTime<Utc>,
 ) -> Result<Option<LatestRelease>> {
-    let start = from;
-    let since = (start - Duration::days(BEFORE)).date_naive();
+    let all = arrivals(q, project, environment, from, now).await?;
+    Ok(all
+        .into_iter()
+        .find(|l| until.is_none_or(|t| l.at < t))
+        .filter(|l| l.at >= from))
+}
+
+/// When each release of `environment` seen since [`BEFORE`] days before
+/// `from` came, the last one first. A release older than that is there with
+/// the first event read.
+///
+/// # Errors
+/// A bad environment or a failed query.
+pub(crate) async fn arrivals(
+    q: &QueryEngine,
+    project: &str,
+    environment: &str,
+    from: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<Vec<LatestRelease>> {
+    let since = (from - Duration::days(BEFORE)).date_naive();
     let last = openlens_query::last_closed(now);
     let mut params = openlens_sqlgen::Params::new();
     let env = params
@@ -91,24 +112,22 @@ pub(crate) async fn latest_release_in(
              WHERE {w} AND date IN ({closed}) GROUP BY release"
         ));
     }
-    // One that came after the period is not in it.
-    let ended = until.map_or_else(String::new, |t| {
-        format!(" HAVING min(first_ts) < {}", crate::before(t, 0))
-    });
     let sql = format!(
         "SELECT release, date_part('epoch', min(first_ts)) AS first FROM ({from}) r \
-         GROUP BY release{ended} ORDER BY min(first_ts) DESC, release LIMIT 1"
+         GROUP BY release ORDER BY min(first_ts) DESC, release LIMIT {MAX}"
     );
     let rows = q.sql(project, &sql).await?.rows;
-    let latest = rows.first().and_then(|r| {
-        let at = DateTime::from_timestamp(float(r, "first") as i64, 0)?;
-        Some(LatestRelease {
-            release: text(r, "release")?,
-            from: at.format("%Y-%m-%dT%H:%M:%S").to_string(),
-            at,
+    Ok(rows
+        .iter()
+        .filter_map(|r| {
+            let at = DateTime::from_timestamp(float(r, "first") as i64, 0)?;
+            Some(LatestRelease {
+                release: text(r, "release")?,
+                from: at.format("%Y-%m-%dT%H:%M:%S").to_string(),
+                at,
+            })
         })
-    });
-    Ok(latest.filter(|l| l.at >= start))
+        .collect())
 }
 
 #[cfg(test)]

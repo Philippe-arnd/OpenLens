@@ -173,3 +173,40 @@ async fn the_events_are_counted_with_the_filters_of_their_page() {
     let mcp = over_mcp(&h, &reader(&h), "events_summary", args).await;
     assert_eq!(mcp["total"], 2, "{mcp}");
 }
+
+/// `explore.person`: what one person did over the days asked, with what they
+/// did before they signed in.
+#[tokio::test]
+async fn a_person_has_their_days_and_the_visits_before_the_sign_in() {
+    const ANA: &str = "/api/projects/default/people/ana";
+    let h = harness();
+    let page = serde_json::json!({"$pathname": "/"});
+    let link = serde_json::json!({"$anon_distinct_id": "device-1"});
+    send(
+        &h,
+        &[
+            ("$pageview", "device-1", "s1", 2 * 1440, page.clone()),
+            ("$identify", "ana", "s2", 60, link),
+            ("$pageview", "ana", "s2", 59, page),
+            ("$error", "ana", "s2", 58, serde_json::json!({})),
+        ],
+    )
+    .await;
+    let (status, v) = api(&h, "GET", ANA, None).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let activity = &v["activity"];
+    assert_eq!(activity["sessions"], 2, "{activity}");
+    assert_eq!(activity["sessions_with_errors"], 1);
+    let came = |v: &serde_json::Value| {
+        let days = v["days"].as_array().unwrap();
+        days.iter().filter(|d| d["active"] == true).count()
+    };
+    assert_eq!(came(activity), 2);
+    let args = serde_json::json!({"distinct_id": "ana", "days": 1});
+    let mcp = over_mcp(&h, &reader(&h), "user_timeline", args).await;
+    assert_eq!(mcp["activity"]["sessions"], 1);
+    for wrong in ["days=0", "days=91", "days=x"] {
+        let (status, _) = api(&h, "GET", &format!("{ANA}?{wrong}"), None).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{wrong}");
+    }
+}

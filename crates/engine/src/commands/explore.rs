@@ -52,7 +52,18 @@ pub struct PersonInput {
     pub project: String,
     /// The app's user id.
     pub distinct_id: String,
+    /// The environment and the zone of [`Profile::activity`]; the defaults
+    /// (production, UTC days) when absent.
+    #[serde(default)]
+    pub filters: Filters,
+    /// The last days of [`Profile::activity`], 1 to [`MAX_PERSON_DAYS`];
+    /// when absent, the period of `filters`, else 30 days.
+    #[serde(default)]
+    pub days: Option<i64>,
 }
+
+/// The most [`PersonInput::days`].
+pub const MAX_PERSON_DAYS: i64 = super::days::MAX_DAYS;
 
 /// A person's profile: what is known of them, their roles over time,
 /// their recordings and their last 100 events.
@@ -70,6 +81,9 @@ pub struct Profile {
     /// At risk and why, stage, first touch, account health, latest
     /// session and features (#1063); none when it could not be read.
     pub story: Option<crate::person_story::Story>,
+    /// Their days, sessions, errors and features over the period asked
+    /// (#1404); none when they could not be read.
+    pub activity: Option<crate::person_period::PersonPeriod>,
     /// Their answers to the mood check, newest first (#1120): only for a
     /// caller who may read what users wrote (an admin, D-116), else empty.
     pub mood: Vec<crate::mood_score::PersonAnswer>,
@@ -88,6 +102,7 @@ impl Serialize for Profile {
             "replays": self.replays,
             "events": self.events,
             "story": self.story,
+            "activity": self.activity,
             "mood": self.mood,
         })
         .serialize(s)
@@ -119,6 +134,11 @@ impl Command for GetPerson {
         if who.is_empty() || who.len() > 200 {
             return Err(Error::Invalid("No such person.".into()));
         }
+        let f = crate::person_period::filters(input.filters, &who);
+        let period = match super::days::period(host, &p.id, f, input.days).await {
+            Err(e @ Error::Invalid(_)) => return Err(e),
+            r => r.ok(),
+        };
         let with_version = host.feature_map(&p.id).await;
         let map = with_version.as_ref().map(|(m, _)| m);
         let person = host.meta().person(&p.id, &who).ok().flatten();
@@ -152,6 +172,19 @@ impl Command for GetPerson {
         )
         .await
         .ok();
+        let activity = match period {
+            Some((f, period)) => crate::person_period::read(
+                host.query(),
+                &p.id,
+                with_version.as_ref(),
+                &f,
+                period,
+                &who,
+            )
+            .await
+            .ok(),
+            None => None,
+        };
         // Their answers to the mood check (#1120): only for who may read
         // what users wrote (an admin, D-116).
         let mood = if caller.detail {
@@ -168,6 +201,7 @@ impl Command for GetPerson {
             replays,
             events,
             story,
+            activity,
             mood,
         })
     }

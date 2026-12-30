@@ -230,6 +230,17 @@ impl PagePeriod {
         start_of(self.zone, d)
     }
 
+    /// The same for the period before; none when the data do not go back
+    /// that far.
+    pub(crate) fn span_before(&self) -> Option<Span> {
+        self.previous
+    }
+
+    /// The instant the spans are counted from.
+    pub(crate) fn clock(&self) -> DateTime<Utc> {
+        self.now
+    }
+
     /// The instants it starts and ends at.
     pub(crate) fn bounds(&self) -> (DateTime<Utc>, DateTime<Utc>) {
         let ago = |s: i64| self.now - chrono::Duration::seconds(s);
