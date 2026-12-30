@@ -15,6 +15,7 @@ fn found(subject: &str, priority: Option<Priority>) -> Finding {
         priority,
         written: None,
         app_outcomes: Vec::new(),
+        numbers: Vec::new(),
     }
 }
 

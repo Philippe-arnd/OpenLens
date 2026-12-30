@@ -167,6 +167,7 @@ mod tests {
             priority: None,
             written: None,
             app_outcomes: Vec::new(),
+            numbers: Vec::new(),
         };
         let before = seen::mark(&finding, Some(&p));
         let asked = Proposal {

@@ -13,8 +13,8 @@ use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::commands::actions::{
-    self as cmd, ApproveInput, AskInput, DismissInput, Expected, NextInput, Offer, ProposeInput,
-    UndoInput,
+    self as cmd, ApproveInput, AskInput, CurveInput, DismissInput, Expected, NextInput, Offer,
+    ProposeInput, UndoInput,
 };
 use openlens_engine::commands::learnings::predictions::Prediction;
 use openlens_engine::commands::{Caller, Command, Error, Host};
@@ -263,6 +263,25 @@ pub(crate) async fn api_list(
         state: q.state,
     };
     match cmd::Next::run(&state, &Caller::default(), input).await {
+        Ok(out) => axum::Json(out).into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+/// `GET /api/projects/{id}/next-actions/{action}/curve`: `actions.curve`.
+pub(crate) async fn api_curve(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, action)): Path<(String, String)>,
+) -> Response {
+    if let Some(r) = crate::api::guard(&state, &headers) {
+        return r;
+    }
+    let input = CurveInput {
+        project: id,
+        id: action,
+    };
+    match cmd::Curve::run(&state, &Caller::default(), input).await {
         Ok(out) => axum::Json(out).into_response(),
         Err(e) => failed(e),
     }

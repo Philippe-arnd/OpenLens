@@ -406,6 +406,9 @@ pub(super) enum Command {
         /// Only the actions in this state.
         #[arg(long, value_parser = ["new", "proposed", "needs_evidence", "approved", "shipped", "learned", "dismissed"])]
         state: Option<String>,
+        /// The daily curve of the action with this id, instead of the list.
+        #[arg(long, conflicts_with = "state")]
+        curve: Option<String>,
     },
     /// What the agents and the owner concluded (#1144): list the findings,
     /// record or revise one, close one.

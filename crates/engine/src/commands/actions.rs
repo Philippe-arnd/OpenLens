@@ -39,7 +39,9 @@ use crate::releases::PRODUCTION;
 use crate::shares;
 
 mod ask_more;
+mod curve;
 mod decide;
+mod facts;
 mod inbox;
 pub(crate) mod noted;
 mod propose;
@@ -49,8 +51,10 @@ mod settled;
 mod terms;
 mod undo;
 pub use ask_more::{AskInput, AskMore, Asked};
+pub use curve::{ActionCurve, Curve, CurveInput};
 use decide::unkept;
 pub use decide::{Approve, ApproveInput, Dismiss, DismissInput};
+pub use facts::{Fact, Tag};
 pub use inbox::{Decision, INBOX, Inbox, inbox};
 pub use propose::{Case, MAX_OPTIONS, Offer, Propose, ProposeInput, Touches};
 pub use route::from_drift;
@@ -140,6 +144,10 @@ pub struct Finding {
     pub title: String,
     /// The numbers behind it.
     pub evidence: Vec<String>,
+    /// The same numbers, to draw (#1321): empty when it keeps none, and for
+    /// an account.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<Fact>,
     /// Where to look, as paths of the app (`/p/<id>/errors`).
     pub links: Vec<String>,
     /// The priority its author gave; none when they gave none, and for a
@@ -349,6 +357,7 @@ pub fn from_goal(pid: &str, r: &super::goals::GoalRow) -> Option<Finding> {
             shown(r.goal.target, r.share.then_some(shares::limit)),
             r.goal.deadline,
         )],
+        numbers: facts::of_goal(r),
         links: vec![format!("/p/{pid}/goals")],
         priority: None,
         written: None,
@@ -517,6 +526,7 @@ pub fn assemble(
             subject: k.subject.clone(),
             title: k.title.clone(),
             evidence: Vec::new(),
+            numbers: Vec::new(),
             links: vec![format!("/p/{project}/tickets")],
             priority: None,
             written: None,

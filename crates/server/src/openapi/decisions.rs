@@ -27,6 +27,12 @@ pub(super) const ROUTES: &[super::Route] = &[
         "Next actions: the open findings that call for an action and the missed goals, by the priority the author gave, each with its state (new, proposed, needs_evidence, approved, shipped, learned) and a `mark` of what it says: the page sends it back with a decision, which is refused when the action changed in between (D-325); `state` keeps one state. `last_analysis` says when the app was last analysed and by whom (null: never).",
     ),
     (
+        "GET",
+        "/api/projects/{project}/next-actions/{action}/curve",
+        "read",
+        "The curve of a next action, read apart from the list: `days`, the last 28 closed days, and `previous`, the 28 before, each with a `value`, null for a day that was not measured. It draws the users a day of the feature that a finding is about, or the KPI of a missed goal (`dau`, `error_rate`, `bounce_rate`, `task_completion`); `curve` is null for any other.",
+    ),
+    (
         "POST",
         "/api/projects/{project}/next-actions/{action}/propose",
         "read",

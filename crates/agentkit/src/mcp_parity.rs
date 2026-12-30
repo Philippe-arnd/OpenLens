@@ -97,6 +97,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("findings.close", "close_finding"),
     // Next actions (#715, D-114).
     ("actions.next", "next_actions"),
+    ("actions.curve", "next_actions"),
     ("actions.propose", "propose_action"),
     ("flags.list", "flags"),
     ("flags.update", "update_flag"),

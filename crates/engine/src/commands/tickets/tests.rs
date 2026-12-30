@@ -454,6 +454,7 @@ fn a_finding_gone_falls_back_to_its_ticket_or_its_proposal() {
             subject: "s".into(),
             title: "t".into(),
             evidence: Vec::new(),
+            numbers: Vec::new(),
             links: Vec::new(),
             priority: None,
             written: None,
