@@ -209,12 +209,12 @@ async fn read(
     state: &AppState,
     headers: &HeaderMap,
     id: &str,
-) -> Result<(openlens_meta::Project, cmd::Evaluated), Response> {
+) -> Result<(openlens_meta::Project, cmd::Evaluated), Box<Response>> {
     let oops = |m: &str| {
-        html_page(
+        Box::new(html_page(
             StatusCode::BAD_REQUEST,
             openlens_ui::message("Can't set that goal", m),
-        )
+        ))
     };
     let Some(p) = state.project(id).await else {
         return Err(oops("No such project."));
@@ -246,7 +246,7 @@ pub(crate) async fn create(
 ) -> Response {
     let (p, ev) = match read(&state, &headers, &id).await {
         Ok(found) => found,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let set = f
         .new_goal(&ev)
@@ -278,7 +278,7 @@ pub(crate) async fn change(
 ) -> Response {
     let (p, ev) = match read(&state, &headers, &id).await {
         Ok(found) => found,
-        Err(r) => return r,
+        Err(r) => return *r,
     };
     let back = || Redirect::to(&format!("/p/{}/goals", p.id)).into_response();
     let Some(row) = ev.rows.iter().find(|r| r.goal.id == gid) else {

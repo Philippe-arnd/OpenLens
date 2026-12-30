@@ -69,8 +69,8 @@ async fn an_issue_opened_by_hand_is_recorded() {
         "{html}"
     );
     assert!(!html.contains(&form), "one issue only: {html}");
-    let log = h.state.meta.audit_log(20).unwrap();
-    assert!(log.iter().any(|e| e.action == "ticket.record"));
+    let log = format!("{:?}", h.state.meta.audit_log(20).unwrap());
+    assert!(log.contains("ticket.record"), "{log}");
 }
 
 #[tokio::test]
