@@ -6,6 +6,7 @@
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
+import { plant, walk } from "./decisions.mjs";
 
 // axe-core is injected by this test only (the dashboard ships no script).
 const axePath = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
@@ -27,6 +28,7 @@ await tab.goto(`${server}/login`);
 await tab.fill("input[name=token]", token);
 await Promise.all([tab.waitForNavigation(), tab.click("button[type=submit]")]);
 
+await plant(tab, server, token, problems);
 for (const theme of ["light", "dark"]) {
   await tab.goto(`${server}/theme/${theme}`);
   for (const p of pages) {
@@ -153,6 +155,8 @@ for (const theme of ["light", "dark"]) {
     await pt.screenshot({ path: `${out}/phone${p.replace("/p/default", "").replace(/[\/?=]/g, "-") || "-board"}-${theme}.png`, fullPage: true });
   }
 }
+await walk(tab, server, out, "wide", problems);
+await walk(pt, server, out, "phone", problems);
 // Phones, one line at the top (#801): at 375 × 667 the sticky header is a
 // single row of at most 56 px on the board, a feature page, the settings
 // and the setup, with no sidebar; the logo leads home and the Menu button
