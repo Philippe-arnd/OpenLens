@@ -4,6 +4,42 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+<!-- 0.22 -->
+### Added
+- An app can give the name of a person, with the new option `display_name` of `identify`. Live, Events, Audience, Churn and the page of a person then show the name with the id beside it, because a name is what the app said, not a checked fact. OpenLens sends no name by itself. In Go, `ClearDisplayName` takes a stored name away. The name is on these pages only, never in a share link, in a prompt to a model or in telemetry, and it goes away when the person is erased or not seen for 400 days (D-451).
+- Next actions: the mouse can drag a card, as a finger does, and a card leaves with a short movement. Nothing moves when the system asks for less motion.
+- Churn, "Going quiet": the buttons "All" and "Make a flag for them" are back.
+
+### Changed
+- **UI v4 is finished with more care**, after a comparison of each page with its mockup: smooth curves, denser and clearer lists, softer choices, better margins and titles on a phone. "Show as a table" under a chart is out of sight until the Tab key reaches it; screen readers still read it (D-440).
+- **The events have their badge again**, with an icon and a colour per kind: page view, click, error, form, survey, feature, your own events.
+- *All features* now opens on the list of the features; what each costs comes after it.
+- *Today* is in the period menu of every page.
+- **Heatmap:** you pick the page in a list; the clicks are drawn as light spots with a ring for rage clicks; the sketch goes as deep as nearly all the clicks and says how many are below. The list offers up to 100 pages.
+- The lists search and filter by themselves while you type or choose. The Search button only shows when scripts are off, or on a touch screen, where a text waits for Enter so that the keyboard stays open (D-450).
+- Events: the search finds a part of the name of an event or of the id of a person, in capitals or not. The fields Event, Person and Browser want the whole name, then Enter.
+- Churn, Releases and Next actions end with one "More" instead of several folded blocks. Nothing is removed.
+- Uptime writes its dates as people say them ("6 December, 10:30").
+- The Releases page shows its list first. When the comparison of two releases takes more than a second, the page says so and has it when you reload it.
+- On a large app, a board that is counted again reads less: the server's requests and the share of page loads seen are kept until a day they cover changes. A board filtered on a role takes them from the board of everyone.
+- On a server with little memory and several processors, two queries run at once instead of three, to use less memory.
+- **A release is the image that was tested** (#1520): `vX.Y.Z` is now a tag on the image of its build release, with the same digest, instead of a new build of the same code. The signature check in the guides does not change. The provenance of such an image names its build release (`vX.Y.Z-YYMMDD-sha`): give that name to `slsa-verifier --source-tag`. The version label of a build release now says `vX.Y.Z`, as its binary does.
+
+### Fixed
+- The project switch shows the icon of each project, not only of the current one.
+- On a phone, the environment under a page title opens the filters, and a chart of six columns or fewer shows all its values.
+- **Releases:** the first second of a release no longer counts in the performance of "the days before" it.
+- A feature whose end event never came said "Finished 0%". It now says "Not received".
+- Revenue: long amounts in "By feature" are no longer cut, and each part of the page has its own name for a screen reader.
+- Differences in points no longer show a useless ".0" ("−26 pts").
+- Features and Home: the change written beside a bar ("+10 pts") can be read again.
+- Next actions, History: the missing space between two texts is back.
+- The demo pictures now have a feature map and a month before, so gains, losses, churn and the cost of the features show.
+- The recorded visits offered on the heatmap are now those of the period you chose. They were always those of the last 30 days.
+- Goals: when the stored goals cannot be read, a goal or an objective that could not be saved comes back with what you typed. The page says that the goals cannot be read, and links to how to repair them. (#1519)
+
+<!-- 0.22 end -->
+
 <!-- 0.21 -->
 ### Added
 - **What each page now says is also in the API, the CLI and the agent tools** (UI v4, #1294). New since 0.20:

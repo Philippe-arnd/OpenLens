@@ -15,7 +15,7 @@
   .mt-fig { display: block; margin: 6px 0 4px; } .mt-fig strong { font-size: 32px; font-weight: 600; line-height: 1.2; letter-spacing: -.03em; }
   .mcurve { display: block; overflow: visible; }
   /* A day alone is a line without a length: its round ends draw a dot. */
-  .mcurve polyline, .mdays polyline { fill: none; stroke: var(--c); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  .mcurve path, .mdays path { fill: none; stroke: var(--c); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
   .mlegend { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 0 0 4px; font-size: var(--step--1); color: var(--muted); }
   @media (min-width: 641px) { .title-row:not(:has(> .mlink)) + .mchart > .mlegend { margin-top: -24px; pointer-events: none; } }
   .mchart .prev { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 4; }
@@ -32,6 +32,8 @@
   .mdays .h { display: none; pointer-events: none; } .mdays .day:hover .h { display: block; }
   .mdays line.h { stroke: var(--line); }
   .mdays .tip { fill: var(--raised); stroke: var(--line); } .mdays .tip ~ text { fill: var(--ink); } .mdays .b { font-weight: 600; }
+  /* The numbers of a drawing, for the keyboard and a screen reader: out of sight until it has the focus. */
+  :is(.mtable, .as-table):not([open], :focus-within) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .mtable { margin-top: 8px; } .mtable summary { min-height: 32px; cursor: pointer; }
   .mtable table { width: 100%; font-size: 13px; } .mtable th { text-align: left; font-weight: 500; } .mtable .num { text-align: right; }
   @media (max-width: 640px) { .mtable summary { min-height: 44px; align-content: center; } .mt-chip { display: none; } .mt-fig strong { font-size: 26px; } }

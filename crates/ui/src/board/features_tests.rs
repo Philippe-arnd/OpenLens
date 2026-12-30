@@ -23,6 +23,7 @@ pub(super) fn used(key: &str, users: i64, completed_users: i64) -> openlens_engi
         declared: true,
         before: None,
         no_before: None,
+        success_unseen: false,
     }
 }
 

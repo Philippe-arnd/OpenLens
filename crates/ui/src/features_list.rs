@@ -80,6 +80,9 @@ impl Line<'_> {
         if !self.ends {
             return Some(Finished::NoEndStep);
         }
+        if self.used.success_unseen {
+            return Some(Finished::NotSent);
+        }
         let b = self.used.before.as_ref();
         let change =
             b.and_then(|b| change_of(b.finished_before, b.finished_change.and_then(|c| c.clear)));
@@ -176,7 +179,6 @@ pub fn features_page(v: &FeaturesView<'_>) -> Markup {
             @if unread(openlens_engine::BoardBlock::FeatureMoves) {
                 p.notice role="status" { "The period before could not be read now: no change is shown." }
             }
-            (cost(v, &lines))
             section.card aria-labelledby="all-h" {
                 div.section-head {
                     div.title-row {
@@ -192,6 +194,8 @@ pub fn features_page(v: &FeaturesView<'_>) -> Markup {
                 }
                 (list(v, &lines))
             }
+            // After the list: Home leads here for all the features.
+            (cost(v, &lines))
         },
     )
 }
@@ -283,6 +287,7 @@ fn sentence(l: &Line<'_>, share: Option<f64>) -> String {
     };
     out.push_str(&match (l.finished(), share) {
         (Some(Finished::NoEndStep), _) => "No end step. ".to_owned(),
+        (Some(Finished::NotSent), _) => "Its end event has not come yet. ".to_owned(),
         (Some(Finished::Share(s, c)), Some(_)) => {
             format!("{} finished. {}. ", pct(s), change_words(s, c))
         }
@@ -306,7 +311,7 @@ fn line(v: &FeaturesView<'_>, l: &Line<'_>, longest: f64) -> Markup {
     // period whose active people were not read.
     let share = x.share.filter(|_| !v.board.audience.is_solo());
     let unused = v.board.not_used(x);
-    // The reason of all the features is said once, above.
+    // The reason of all the features is said once, under the list.
     let why = l
         .changes
         .filter(|_| v.changes.effort_unknown.is_none())
@@ -319,6 +324,7 @@ fn line(v: &FeaturesView<'_>, l: &Line<'_>, longest: f64) -> Markup {
         span.fl-end aria-hidden="true" {
             @match (l.finished(), share) {
                 (Some(Finished::NoEndStep), _) => span.muted.small { "No end step" },
+                (Some(Finished::NotSent), _) => span.muted.small { "Not received" },
                 (Some(Finished::Share(s, c)), Some(_)) => { (ring(s)) (trend_arrow(s, c)) },
                 (Some(Finished::Share(..)), None) => span.num { (compact(x.completed_users)) " finished" },
                 (None, _) => span.muted { "—" },
@@ -327,7 +333,7 @@ fn line(v: &FeaturesView<'_>, l: &Line<'_>, longest: f64) -> Markup {
         span.fc-files aria-hidden="true" {
             @match l.files() {
                 Some(n) => { span.num { (compact(n)) } span.fc-words { (if n == 1 { " change" } else { " changes" }) " to its code" } },
-                // Said once, above the list.
+                // Said once, under the list.
                 None if v.changes.effort_unknown.is_some() && !v.board.audience.is_solo() => span.muted { "—" },
                 None => { span.muted.small { "Not known" span.fc-words { ": changes to its code" } } },
             }

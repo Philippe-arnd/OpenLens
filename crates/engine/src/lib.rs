@@ -256,9 +256,9 @@ pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};
 pub use page_period::PagePeriod;
 pub use pages::{
-    At, ClickMap, DESKTOP_FROM, Element, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageSort,
-    PageStats, Reached, TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages,
-    sessions_on_path,
+    At, ClickMap, DESKTOP_FROM, Element, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW,
+    MAX_PAGES as MAX_LISTED_PAGES, PageSort, PageStats, Reached, TABLET_FROM, Viewport,
+    ViewportClicks, click_map, page_elements, pages, sessions_on_path,
 };
 pub use people::*;
 pub use period::{Today, Window};

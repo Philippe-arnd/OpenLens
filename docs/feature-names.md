@@ -32,7 +32,9 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Release notes | In a release's line of the Releases page and in `release_report`: a release's merged pull requests, read from GitHub and grouped Added, Fixed, Changed |
 | Features touched | In a release's notes and `release_report`: the features whose code paths the release's changed files are in; a feature page lists the releases that changed it |
 | Finding write-back | The finding on a production release written to GitHub: a commit status, a note in the GitHub release, a comment on each pull request and an issue when it says regressed |
-| Delivery | On the Releases page, folded at its end: deploy frequency, lead time, change failure rate and time to restore per environment |
+| Delivery | On the Releases page, under *More* at its end: deploy frequency, lead time, change failure rate and time to restore per environment |
+| More | The one folded part at the end of Churn, Releases and Next actions (0.22): what completes the page and nobody needs every day, with a line that says what is in it |
+| Not received | In place of the share of people who finished: the success event that the map declares for the feature never came, in the period or the one before, so there is no share to count (0.22) |
 | Map drift | Routes new in the latest release that no feature of the map claims |
 | Route over weeks | A ticket's subject (#771, D-253): a production route's last 7 days against days 22 to 28 ago, in numbers, with the outgoing calls, the runtime and the releases in between |
 | Data stores | On Quality › Routes and in `routes` (#772): per route and per kind (`postgresql`, `http`), calls per request, share of the time in calls and share waiting for a connection |

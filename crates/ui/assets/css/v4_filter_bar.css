@@ -2,7 +2,7 @@
 @layer components {
   .title-row { display: flex; align-items: center; gap: 8px; }
   :is(.title-row, .card-head) .kpi-info { margin: -8px -6px; font-size: 16px; }
-  .card:not(.stack) > .title-row + :not(p, ol, .mchart), .card-head + .pills { margin-top: 10px; } .card.stack > .title-row + p { margin-top: -8px; }
+  .card:not(.stack) > .title-row + :not(p, ol, .mchart), .card-head + .pills { margin-top: 10px; } .card > :is(.title-row, .flow-top) + p { margin-top: 4px; } .card.stack > :is(.title-row, .flow-top) + p { margin-block: -10px 0; } .title-row h2 { text-wrap: wrap; }
   .list-sentence { margin: 0 0 12px; font-weight: 500; }
 
   .context { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 0 auto; }

@@ -81,6 +81,7 @@ fn with_notes(top: TopRelease<'_>, notes: Option<&[(String, String)]>) -> String
         "p1",
         &ReleasesView {
             list: &list,
+            latest_late: false,
             asked: None,
             environments: &[],
             environment: "production",
@@ -164,6 +165,11 @@ fn a_comparison_that_cannot_be_shown_says_why() {
         "{refused}"
     );
     assert!(shown(TopRelease::Unread, &[]).contains("could not be read right now"));
+    let waits = shown(TopRelease::BeingCompared, &[]);
+    assert!(
+        waits.contains("being compared. Reload the page") && !waits.contains("could not be read"),
+        "{waits}"
+    );
     assert!(shown(TopRelease::Nothing, &[]).contains("nothing to compare"));
     let first = report(&side("v1", 5, 5), None);
     let first = shown(TopRelease::Compared(&first), &[]);

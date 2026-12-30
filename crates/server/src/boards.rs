@@ -435,8 +435,22 @@ async fn compute(
         _ => "UTC",
     };
     let closed = f.window.closed_utc_days(zone, chrono::Utc::now());
-    let kept = closed.and_then(|days| cache.inner.closed.get(&key, days));
+    // The mark goes first: a write between the two is after what is kept.
     let since = cache.inner.closed.mark();
+    let kept = closed.and_then(|days| cache.inner.closed.get(&key, days));
+    let whole = kept.is_some();
+    // The board of a role takes from the board of everyone what no person
+    // is in (D-480).
+    let kept = kept.map(|k| (*k).clone()).or_else(|| {
+        f.role.as_ref()?;
+        let everyone = Filters {
+            role: None,
+            ..f.clone()
+        };
+        let key = key_of(project, &everyone, map);
+        let kept = cache.inner.closed.get(&key, closed?)?;
+        Some(kept.for_any_role())
+    });
     let started = Instant::now();
     let long = openlens_engine::Long::of(&state.query, project, f, map.map(|(_, v)| v)).await;
     // The newest release compared, beside the finding on it (#615): read with
@@ -448,7 +462,7 @@ async fn compute(
                 project,
                 f,
                 map,
-                kept.as_deref(),
+                kept.as_ref(),
                 &long,
             )),
             long.read(
@@ -476,7 +490,7 @@ async fn compute(
     let unread_beside = openlens_engine::UnreadBeside {
         revenue: revenue.is_err(),
     };
-    if kept.is_none()
+    if !whole
         && let (Some(days), Ok(b)) = (closed, &board)
         && b.unread.is_empty()
         && b.window.as_ref().is_some_and(|w| w.until.is_some())
@@ -556,6 +570,22 @@ fn note_first_payment(
     if let Err(err) = state.meta.saw_payment(project, at) {
         tracing::warn!(project, %err, "first payment not kept");
     }
+}
+
+/// Go on with `work`, the comparison that the Releases page of `project` does
+/// not wait for any more: one at a time per project, whatever it compares,
+/// since each address of the page asks for its own (D-481). None when another
+/// one runs: `work` is dropped, and the next page starts it again.
+pub(crate) fn finish_comparison(
+    boards: &BoardCache,
+    project: &str,
+    work: impl Future<Output = ()> + Send + 'static,
+) -> Option<tokio::task::JoinHandle<()>> {
+    let busy = Busy::with(boards, Work::Compare(project.to_owned()))?;
+    Some(tokio::spawn(async move {
+        let _busy = busy;
+        work.await;
+    }))
 }
 
 /// Compare the releases of the list that lack their better and worse counts

@@ -40,6 +40,7 @@ use digest::*;
 use errors_page::*;
 use events_page::*;
 use heatmap::*;
+pub(crate) use login::send_login_link;
 use login::*;
 use pages_page::*;
 use prefs::*;

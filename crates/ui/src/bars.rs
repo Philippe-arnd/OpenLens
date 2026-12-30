@@ -56,6 +56,12 @@ fn labelled(i: usize, n: usize) -> bool {
     i.is_multiple_of(n.div_ceil(6).max(1))
 }
 
+/// The label of a column on the axis: "Dec, so far" is "Dec" there, or it
+/// would leave the drawing. The table has it whole.
+fn on_axis(label: &str) -> &str {
+    label.split(", ").next().unwrap_or(label)
+}
+
 /// A value that can be drawn.
 fn finite(v: f64) -> f64 {
     if v.is_finite() { v } else { 0.0 }
@@ -109,10 +115,10 @@ pub fn columns(label: &str, columns: &[Column<'_>]) -> Markup {
                     rect class=(tone.class()) x=(percent(x + width * 0.15)) width=(percent(width * 0.7)) y=(n1(y)) height=(n1(h)) rx="3" {}
                 }
                 @if !c.value.is_empty() && (n <= 8 || i == 0 || i + 1 == n) {
-                    text.v.mid[i > 0 && i + 1 < n] x=(mid) y=(n1(zero - height(total(&c.up)) - 7.0)) text-anchor="middle" { (c.value) }
+                    text.v.mid[n > 6 && i > 0 && i + 1 < n] x=(mid) y=(n1(zero - height(total(&c.up)) - 7.0)) text-anchor="middle" { (c.value) }
                 }
                 @if labelled(i, n) {
-                    text.ax x=(mid) y=(HEIGHT - 6.0) text-anchor="middle" { (c.label) }
+                    text.ax x=(mid) y=(HEIGHT - 6.0) text-anchor="middle" { (on_axis(c.label)) }
                 }
             }
         }

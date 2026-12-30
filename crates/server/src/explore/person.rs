@@ -40,12 +40,15 @@ pub(crate) async fn person(
         name: &p.name,
         key: &p.api_key,
     };
+    let one = std::iter::once(who.as_str());
+    let names = crate::identity::names_of(&state, &p.id, one).await;
     html_page(
         StatusCode::OK,
         openlens_ui::person(
             &info,
             openlens_ui::PersonPage {
                 who: &who,
+                name: names.get(&who).map(String::as_str),
                 person: prof.person.as_ref(),
                 roles: &prof.roles,
                 replays: &prof.replays,

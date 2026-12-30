@@ -188,6 +188,10 @@ pub struct Evaluated {
     pub past: Vec<GoalRow>,
     /// A suggestion per KPI with a value.
     pub choices: Vec<GoalChoice>,
+    /// Why the goals could not be read, when they could not: there is then no
+    /// row and no objective here, which is not a project without any. Only
+    /// [`unmeasured`] gives it: [`evaluate`] fails instead.
+    pub goals_unread: Option<String>,
     /// Every objective.
     pub objectives: Vec<ObjectiveRow>,
     /// Why the objectives could not be read, when they could not: the goals
@@ -393,6 +397,7 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
     });
     let objectives = objective_rows(planned, &rows, &past);
     Ok(Evaluated {
+        goals_unread: None,
         rows,
         past,
         choices,
@@ -411,13 +416,24 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
 
 /// The goals and the objectives as they are stored, without a number: what a
 /// form that was refused is shown on when [`evaluate`] fails with `why`.
-///
-/// # Errors
-/// [`Error::Storage`] when the goals cannot be read.
-pub fn unmeasured(meta: &Meta, project: &str, why: &str) -> Result<Evaluated, Error> {
+/// Goals that cannot be read are said in what it returns: the form still
+/// comes back with what was typed (#1519).
+#[must_use]
+pub fn unmeasured(meta: &Meta, project: &str, why: &str) -> Evaluated {
     let today = chrono::Utc::now().date_naive();
-    let (running, over): (Vec<Goal>, Vec<Goal>) =
-        stored(meta, project)?.into_iter().partition(Goal::open);
+    let all = match stored(meta, project) {
+        Ok(all) => all,
+        // The objectives are made of the goals: without them they would all
+        // read as ones without a key result.
+        Err(e) => {
+            return Evaluated {
+                goals_unread: Some(e.to_string()),
+                unread: Some(why.to_owned()),
+                ..Evaluated::default()
+            };
+        }
+    };
+    let (running, over): (Vec<Goal>, Vec<Goal>) = all.into_iter().partition(Goal::open);
     let (planned, objectives_unread) = match read(meta, project, OBJECTIVES) {
         Ok(all) => (all, None),
         Err(e) => (Vec::new(), Some(e.to_string())),
@@ -428,14 +444,14 @@ pub fn unmeasured(meta: &Meta, project: &str, why: &str) -> Result<Evaluated, Er
         .into_iter()
         .map(|g| ended::past_row(g, today))
         .collect();
-    Ok(Evaluated {
+    Evaluated {
         objectives: objective_rows(planned, &rows, &past),
         rows,
         past,
         objectives_unread,
         unread: Some(why.to_owned()),
         ..Evaluated::default()
-    })
+    }
 }
 
 /// The value now of a KPI and its series, oldest first.

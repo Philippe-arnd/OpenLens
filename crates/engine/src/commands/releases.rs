@@ -305,33 +305,47 @@ impl Command for List {
     type Output = Releases;
 
     async fn run<H: Host>(host: &H, caller: &Caller, input: ListInput) -> Result<Releases, Error> {
-        match list_with(host, caller, &input).await? {
-            (_, Some(e)) => Err(e),
-            (r, None) => Ok(r),
+        let mut l = listed(host, caller, &input).await?;
+        let compared = newest(host, &l.project, &l.environment, &mut l.releases).await;
+        if l.uncounted {
+            host.compare_releases(&l.project, &l.environment);
+        }
+        compared?;
+        match l.failed {
+            Some(e) => Err(e),
+            None => Ok(l.releases),
         }
     }
 }
 
-/// `releases.list` for its page (#1368): when the newest release cannot be
-/// compared, the list still comes, without that comparison.
+/// `releases.list` before its newest release is compared: what the page
+/// shows first (D-481).
+#[derive(Debug, Clone)]
+pub struct Listed {
+    /// The releases, without [`Releases::latest`].
+    pub releases: Releases,
+    /// The project's id.
+    pub project: String,
+    /// The environment whose newest release is compared.
+    pub environment: String,
+    /// Better and worse counts are missing: [`Host::compare_releases`] adds
+    /// them for the next list. It is heavy, so it goes after what a reader
+    /// waits for.
+    pub uncounted: bool,
+    /// Why the counts could not be read, when they could not.
+    failed: Option<Error>,
+}
+
+/// The list, without the comparison of its newest release
+/// ([`newest_for_page`]).
 ///
 /// # Errors
 /// The project is unknown, or its releases could not be read.
-pub async fn list_for_page<H: Host>(
+pub async fn listed<H: Host>(
     host: &H,
     caller: &Caller,
     input: &ListInput,
-) -> Result<Releases, Error> {
-    Ok(list_with(host, caller, input).await?.0)
-}
-
-/// The list, and why its newest release was not compared, when it could not
-/// be.
-async fn list_with<H: Host>(
-    host: &H,
-    caller: &Caller,
-    input: &ListInput,
-) -> Result<(Releases, Option<Error>), Error> {
+) -> Result<Listed, Error> {
     let (mut r, p) = list(host, caller, input).await?;
     let asked = input.environment.as_deref().map(str::trim);
     let asked = asked.filter(|e| !e.is_empty());
@@ -341,50 +355,94 @@ async fn list_with<H: Host>(
     let environment = asked.unwrap_or(releases::PRODUCTION).to_owned();
     r.armed = crate::impact::armed(host.meta(), &p.id, &environment);
     let found = on_releases(host, &p.id, &r)?;
-    let mut failed = None;
-    match compare(host, &p.id, &environment, &r, Asked::Newest).await {
-        Ok(None) => {}
-        Err(e) => failed = Some(e),
-        Ok(Some(mut newest)) => {
-            newest.finding =
-                findings::on(&found, Kind::Release, &newest.release, &environment).cloned();
-            r.audience = Some(newest.audience);
-            if let Some(x) = r
-                .releases
-                .iter_mut()
-                .find(|x| x.environment == environment && x.release == newest.release)
-            {
-                x.runtime.clone_from(&newest.runtime);
-            }
-            // By layer, with its routes, their top server error and
-            // sessions (#623).
-            r.latest = Some(
-                crate::verdict_backend::latest(
-                    host.query(),
-                    host.data_dir(),
-                    &p.id,
-                    &environment,
-                    &newest,
-                )
-                .await,
-            );
-        }
-    }
     // The better and worse counts: those that are kept, and the others
     // behind the pages (#1367).
     let map = host.feature_map(&p.id).await;
     let (tz, touched) = (r.timezone.clone(), HashMap::new());
     let scope = counts_scope(&environment, &tz, map.as_ref(), &touched);
     let now = chrono::Utc::now();
-    match release_changes::put(host.query(), &p.id, &scope, &mut r, now).await {
-        Ok(true) => host.compare_releases(&p.id, &environment),
-        Ok(false) => {}
-        Err(e) => failed = failed.or(Some(engine_err(e))),
-    }
+    let (uncounted, failed) =
+        match release_changes::put(host.query(), &p.id, &scope, &mut r, now).await {
+            Ok(missing) => (missing, None),
+            Err(e) => (false, Some(engine_err(e))),
+        };
     for x in r.releases.iter_mut().filter(|x| x.events > 0) {
         x.finding = findings::on(&found, Kind::Release, &x.release, &x.environment).cloned();
     }
-    Ok((r, failed))
+    Ok(Listed {
+        releases: r,
+        project: p.id,
+        environment,
+        uncounted,
+        failed,
+    })
+}
+
+/// `read`, a comparison of the page, unless it failed in the last minutes
+/// ([`release_changes::RESTS`]): the page may have stopped waiting for it, so
+/// the next one says it, and does not try again each time (D-481).
+async fn resting<T>(
+    q: &openlens_query::QueryEngine,
+    project: &str,
+    key: String,
+    read: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    const FAILED: &str = "releases page failed";
+    let kept = q.kept();
+    if let Some(failed) = kept.peek::<Error>(project, FAILED, key.clone()) {
+        return Err(failed.value);
+    }
+    let read = read.await;
+    if let Err(e @ Error::Unavailable(_)) = &read {
+        let failed = async { Ok::<_, std::convert::Infallible>(e.clone()) };
+        let rests = |_| release_changes::RESTS;
+        let _ = kept.get(project, FAILED, key, rests, failed).await;
+    }
+    read
+}
+
+/// [`newest`], for the page: a failure is told again for a while instead of
+/// tried again.
+///
+/// # Errors
+/// The comparison could not be read: `r` is as it was.
+pub async fn newest_for_page<H: Host>(
+    host: &H,
+    project: &str,
+    environment: &str,
+    r: &mut Releases,
+) -> Result<(), Error> {
+    let key = format!("newest {environment:?}");
+    let read = newest(host, project, environment, r);
+    resting(host.query(), project, key, read).await
+}
+
+/// Compare the newest release of `environment` with the days before it, and
+/// put it in the list `r`.
+async fn newest<H: Host>(
+    host: &H,
+    project: &str,
+    environment: &str,
+    r: &mut Releases,
+) -> Result<(), Error> {
+    let Some(mut newest) = compare(host, project, environment, r, Asked::Newest).await? else {
+        return Ok(());
+    };
+    let found = on_releases(host, project, r)?;
+    newest.finding = findings::on(&found, Kind::Release, &newest.release, environment).cloned();
+    r.audience = Some(newest.audience);
+    if let Some(x) = r
+        .releases
+        .iter_mut()
+        .find(|x| x.environment == environment && x.release == newest.release)
+    {
+        x.runtime.clone_from(&newest.runtime);
+    }
+    // By layer, with its routes, their top server error and sessions (#623).
+    let (q, dir) = (host.query(), host.data_dir());
+    let latest = crate::verdict_backend::latest(q, dir, project, environment, &newest);
+    r.latest = Some(latest.await);
+    Ok(())
 }
 
 /// The input of `releases.report`.
@@ -472,7 +530,8 @@ impl Command for ReleaseReport {
 
 /// `releases.report` for the Releases page (#1368), among the releases `r`
 /// that the page lists: `release` against `with`, or against the days before
-/// it. The numbers are kept a few minutes, as those of the newest release.
+/// it. The numbers are kept a few minutes, as those of the newest release, and
+/// so is a failure.
 ///
 /// # Errors
 /// One of the two has no traffic in the environment, or a query failed.
@@ -491,7 +550,9 @@ pub async fn report_for_page<H: Host>(
     };
     let against = input.against()?;
     let asked = Asked::Kept(release.trim(), &against);
-    report(host, project, environment, r, asked).await
+    let key = format!("{environment:?} {release:?} {with:?}");
+    let read = report(host, project, environment, r, asked);
+    resting(host.query(), project, key, read).await
 }
 
 /// The comparison `asked`, with the finding on the release and what is

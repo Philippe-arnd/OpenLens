@@ -1,6 +1,8 @@
 /* UI v4: People › Revenue (#1357) */
 @layer components {
   .rev-now { flex: 0 1 220px; display: flex; align-items: center; gap: 12px; } .rev-now .num { flex: 0 0 84px; text-align: right; } .err-heads .rev-now { padding-left: 96px; } .rev-by { flex: 0 0 100px; text-align: right; } .rev-people { flex: 0 0 150px; color: var(--ink-2); }
+  /* The drawing takes what the name and the amount leave: with a width of its own it pushed the amount out of the card. */
+  .people-grid .share-bars .barcell svg { width: 0; min-width: 24px; } .people-grid .share-bars th { overflow-wrap: anywhere; }
   @media (max-width: 640px) {
     .rev-now { flex: 1 1 55%; } .rev-now .num { flex: none; } .rev-by { flex: 0 1 auto; } .rev-people { flex: 1 0 100%; }
   }

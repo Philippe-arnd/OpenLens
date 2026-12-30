@@ -6,6 +6,7 @@
 //! the background ([`backfill`]); until then the engine keeps deriving them
 //! from the files, so results never depend on whether it ran.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use openlens_event::Event;
@@ -60,14 +61,19 @@ fn identified(e: &Event) -> Identified {
 }
 
 /// The people of a captured batch's `$identify` events, with their traits
-/// (D-009), for [`record`].
-pub(crate) fn seen_of<'a>(project: &str, events: &'a [Event]) -> Vec<Seen<'a>> {
+/// (D-009) and the names given with them (D-451), for [`record`].
+pub(crate) fn seen_of<'a>(
+    project: &str,
+    events: &'a [Event],
+    names: &'a HashMap<String, String>,
+) -> Vec<Seen<'a>> {
     identifies(project, events)
         .map(|e| Seen {
             distinct_id: &e.distinct_id,
             role: e.role.as_deref(),
             account: e.account.as_deref(),
             plan: e.plan.as_deref(),
+            name: names.get(&e.distinct_id).map(String::as_str),
             at: e.timestamp,
             // `identify(id, { created_at })` (#707, D-111), when valid.
             signed_up: openlens_event::signup_of(&e.properties, e.received_at),
@@ -94,6 +100,33 @@ pub(crate) fn record(
         state.query.identity_changed(project);
     }
     Ok(())
+}
+
+/// The names to show for `ids` (D-451), on a page and nowhere else: no
+/// command, no agent and no model reads them. None when they cannot be read:
+/// the ids say who it is.
+pub(crate) async fn names_of<'a>(
+    state: &AppState,
+    project: &str,
+    ids: impl Iterator<Item = &'a str>,
+) -> HashMap<String, String> {
+    let ids: std::collections::BTreeSet<String> = ids
+        .filter(|id| *id != openlens_event::names::SERVER_ID)
+        .map(str::to_owned)
+        .collect();
+    let (meta, project) = (state.meta.clone(), project.to_owned());
+    let read = tokio::task::spawn_blocking(move || {
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        meta.person_names(&project, &ids)
+    });
+    match read.await {
+        Ok(Ok(names)) => names,
+        Ok(Err(err)) => {
+            tracing::warn!(%err, "the names of people could not be read");
+            HashMap::new()
+        }
+        Err(_) => HashMap::new(),
+    }
 }
 
 /// Where the query engine reads identity from: the metadata store, once a

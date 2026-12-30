@@ -45,6 +45,30 @@ fn set_took(state: &crate::AppState, d: std::time::Duration) {
     }
 }
 
+/// A page of `project` seen on `release`, `days` ago.
+fn page_view(project: &str, release: &str, days: i64) -> openlens_event::Event {
+    let ts = chrono::Utc::now() - chrono::Duration::days(days);
+    openlens_event::Event {
+        uuid: format!("e-{release}-{days}"),
+        project: project.into(),
+        event: "$pageview".into(),
+        distinct_id: "u1".into(),
+        session_id: Some(format!("s-{release}-{days}")),
+        timestamp: ts,
+        received_at: ts,
+        url: None,
+        path: Some("/".into()),
+        feature: None,
+        role: None,
+        account: None,
+        plan: None,
+        environment: "production".into(),
+        release: Some(release.into()),
+        flags: None,
+        properties: "{}".into(),
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_default_board_is_computed_ahead_once_never_beside_a_rollup_pass() {
     let dir = tempfile::tempdir().unwrap();
@@ -229,16 +253,23 @@ fn a_board_rests_in_proportion_to_its_compute_time() {
     use std::time::Duration;
     let light = Duration::from_millis(100);
     assert!(super::rest_of(light).is_zero());
-    assert_eq!(super::served_for(light), super::STALE);
+    assert_eq!(super::served_for(light, true), super::STALE);
+    // One that a reader would wait for is served until the next one is there,
+    // though it does not rest (D-483): data lands, then a page is opened.
+    let noticed = Duration::from_secs(1);
+    assert!(super::rest_of(noticed).is_zero());
+    assert!(super::served_for(noticed, true) > super::STALE * 2 + noticed);
+    // But not one that lacks a block.
+    assert_eq!(super::served_for(noticed, false), super::STALE);
     let mut last = Duration::ZERO;
     for took in [3, 15, 30].map(Duration::from_secs) {
         let rest = super::rest_of(took);
         assert!(rest >= took * 4 && rest > last, "{took:?}: {rest:?}");
-        assert!(super::served_for(took) > rest + took, "{took:?}");
+        assert!(super::served_for(took, true) > rest + took, "{took:?}");
         last = rest;
     }
     let endless = Duration::from_secs(86_400);
-    assert!(super::served_for(endless) <= super::MAX_AGE);
+    assert!(super::served_for(endless, true) <= super::MAX_AGE);
 }
 
 /// D-316: one computation that the work beside it slowed down does not have
@@ -383,6 +414,14 @@ async fn a_board_has_more_time_than_a_page() {
     let meta = openlens_meta::Meta::in_memory().unwrap();
     let p = meta.create_project("Large", None).unwrap();
     let state = state_in(dir.path(), meta);
+    // Files to read, on several days: a query without any can be over before
+    // its time is looked at once (#1515).
+    {
+        let views: Vec<_> = (1..=20).map(|day| page_view(&p.id, "v1", day)).collect();
+        let mut writer = state.writer.lock().unwrap();
+        writer.append(&views).unwrap();
+        writer.flush().unwrap();
+    }
     let hurried = crate::AppState {
         query: openlens_query::QueryEngine::new(
             dir.path(),
@@ -773,6 +812,44 @@ async fn a_past_range_keeps_nothing_of_a_board_that_lacks_a_block() {
     assert!(!state.boards.closed().is_empty());
 }
 
+/// D-480: the server's requests and the capture coverage hold no person, so
+/// the board of a role takes them from the board of everyone, until a day
+/// they read is written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_board_of_a_role_takes_what_no_role_changes() {
+    use openlens_engine::BoardBlock::{CaptureCoverage, Server};
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Roles", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let day = |ago| (chrono::Utc::now() - chrono::Duration::days(ago)).date_naive();
+    let of = |role: Option<&str>| openlens_engine::Filters {
+        window: openlens_engine::Window::Range {
+            from: day(9),
+            to: day(5),
+        },
+        role: role.map(Into::into),
+        ..openlens_engine::Filters::default()
+    };
+    // The two queries they are read with.
+    let sql = ["AS route, sum(", "event = '$pageview' AND path IS NOT NULL"];
+    let failing = crate::AppState {
+        query: state.query.failing_for_tests(&sql),
+        ..state.clone()
+    };
+    let lacks = async |role| {
+        let b = super::board(&failing, &p.id, &of(Some(role)), None)
+            .await
+            .unwrap();
+        (b.is_unread(Server), b.is_unread(CaptureCoverage))
+    };
+    assert_eq!(lacks("admin").await, (true, true), "nothing kept yet");
+    super::board(&state, &p.id, &of(None), None).await.unwrap();
+    assert_eq!(lacks("member").await, (false, false));
+    state.boards.closed().days_changed(&p.id, [day(6)]);
+    assert_eq!(lacks("guest").await, (true, true), "a day was written");
+}
+
 #[test]
 fn a_bump_only_ages_its_own_project() {
     let c = BoardCache::default();
@@ -798,28 +875,7 @@ async fn the_releases_are_compared_behind_the_list() {
         query: state.query.clone().keeping_long(),
         ..state
     };
-    let seen = |release: &str, days: i64| {
-        let ts = chrono::Utc::now() - chrono::Duration::days(days);
-        openlens_event::Event {
-            uuid: format!("e-{release}"),
-            project: p.id.clone(),
-            event: "$pageview".into(),
-            distinct_id: "u1".into(),
-            session_id: Some(format!("s-{release}")),
-            timestamp: ts,
-            received_at: ts,
-            url: None,
-            path: Some("/".into()),
-            feature: None,
-            role: None,
-            account: None,
-            plan: None,
-            environment: "production".into(),
-            release: Some(release.into()),
-            flags: None,
-            properties: "{}".into(),
-        }
-    };
+    let seen = |release: &str, days: i64| page_view(&p.id, release, days);
     {
         let mut writer = state.writer.lock().unwrap();
         writer.append(&[seen("v1", 9), seen("v2", 6)]).unwrap();

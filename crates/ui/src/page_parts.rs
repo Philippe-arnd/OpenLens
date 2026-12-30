@@ -72,6 +72,18 @@ pub(crate) fn more_menu(id: &str, label: &str, items: Markup) -> Markup {
     }
 }
 
+/// What few readers need, in one quiet fold at the foot of a page: the parts
+/// of `body` under their own titles, named in `note`. Open when one of them
+/// has something to say that must be seen.
+pub(crate) fn more_fold(note: &str, open: bool, body: Markup) -> Markup {
+    html! {
+        details.disclose.page-more open[open] {
+            summary { h2 { "More" } span.muted.small { (note) } (icon("chev")) }
+            div.body { (body) }
+        }
+    }
+}
+
 /// A part folded by a link: the page loads again by itself, so what is open
 /// is in its address (`href` holds the other state).
 pub(crate) fn fold_link(href: &str, label: &str, open: bool) -> Markup {

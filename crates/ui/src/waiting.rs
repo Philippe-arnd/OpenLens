@@ -117,10 +117,10 @@ mod tests {
             name: "P",
             key: "k",
         };
-        let s = waiting_page("Releases", &p, "Comparing the releases…").into_string();
+        let s = waiting_page("Releases", &p, "Reading the releases…").into_string();
         assert!(s.contains("<title>Releases"), "{s}");
         let main = &s[s.find("<main").unwrap()..s.rfind("</main>").unwrap()];
-        assert!(main.contains("Comparing the releases…"), "{main}");
+        assert!(main.contains("Reading the releases…"), "{main}");
         assert!(main.trim_end().ends_with("</div></div>"), "{main}");
         assert!(!main.contains("<select"), "{main}");
     }

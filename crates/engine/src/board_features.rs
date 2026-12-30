@@ -180,6 +180,11 @@ impl Before {
         }
     }
 
+    /// Whether the success event `event` came in the period before.
+    pub(crate) fn came(&self, event: &str) -> bool {
+        self.done.contains_key(event)
+    }
+
     /// The period before of the feature `key`, whose success event is
     /// `success`. Now, `used` of the `active` people used it and `done` of
     /// these finished.
@@ -287,6 +292,7 @@ mod tests {
             user_days: now.0,
             share: share(now),
             success_rate: None,
+            success_unseen: false,
             success_of: now.0,
             declared: true,
             before: Some(FeatureBefore {

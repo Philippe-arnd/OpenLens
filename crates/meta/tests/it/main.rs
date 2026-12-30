@@ -827,6 +827,7 @@ fn a_batch_of_identifies_is_recorded_in_one_write() {
         role: Some(role),
         account: None,
         plan: Some("pro"),
+        name: None,
         at,
         signed_up: None,
     };
@@ -864,6 +865,7 @@ fn the_earliest_signup_date_wins_and_reaches_the_identity_tables() {
         role: None,
         account: None,
         plan: None,
+        name: None,
         at: now,
         signed_up,
     };

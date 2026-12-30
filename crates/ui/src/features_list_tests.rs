@@ -27,6 +27,7 @@ fn used(key: &str, name: &str, users: i64) -> FeatureUse {
         declared: true,
         before: None,
         no_before: None,
+        success_unseen: false,
     }
 }
 
@@ -111,7 +112,10 @@ fn a_feature_without_a_path_says_why_its_changes_are_not_known() {
     let export = &list[list.find("Export").unwrap()..list.find("Tour").unwrap()];
     assert!(export.contains("it declares no <code>paths</code>"));
     assert!(export.contains("Not known") && export.contains("No end step"));
-    let drawing = &html[html.find("fdots").unwrap()..html.find("class=\"fcosts\"").unwrap()];
+    // The list comes first, as on Home.
+    let drawing = &html[html.find("fdots").unwrap()..];
+    assert!(html.find("class=\"fcosts\"") < html.find("fdots"));
+    let drawing = &drawing[..drawing.find("</section>").unwrap()];
     assert_eq!(drawing.matches("<title>").count(), 2, "{drawing}");
 }
 

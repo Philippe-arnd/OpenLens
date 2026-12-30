@@ -273,7 +273,7 @@ pub(crate) fn switch_links(p: &ProjectInfo<'_>, title: &str) -> Markup {
     html! {
         @for other in viewer_projects().iter().filter(|o| o.id != p.id).take(SWITCH_MAX) {
             a href={ "/p/" (other.id) } {
-                span.monogram aria-hidden="true" { (initial(&other.name)) } span.label { (other.name) }
+                (mark(&other.id, &other.name)) span.label { (other.name) }
             }
         }
         (all_projects(title))
@@ -546,11 +546,16 @@ fn initial(name: &str) -> String {
 /// The project's mark in the switcher: its icon when the server has one,
 /// else its monogram.
 pub(crate) fn project_mark(p: &ProjectInfo<'_>) -> Markup {
+    mark(p.id, p.name)
+}
+
+/// The same for a project the switcher offers.
+fn mark(id: &str, name: &str) -> Markup {
     html! {
-        @if has_icon(p.id) {
-            img.picon src={ "/p/" (p.id) "/icon" } alt="" width="24" height="24";
+        @if has_icon(id) {
+            img.picon src={ "/p/" (id) "/icon" } alt="" width="24" height="24";
         } @else {
-            span.monogram aria-hidden="true" { (initial(p.name)) }
+            span.monogram aria-hidden="true" { (initial(name)) }
         }
     }
 }

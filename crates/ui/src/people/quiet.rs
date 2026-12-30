@@ -2,8 +2,6 @@
 //! left, the longest silence first, the reader's own limits, the flag made
 //! for them and the list to take away.
 
-use std::collections::HashMap;
-
 use openlens_engine::churn::Quiet;
 use openlens_engine::commands::people::Beside;
 use openlens_engine::{ChurnReport, QuietUser};
@@ -12,7 +10,7 @@ use super::{ChurnExtras, came_on};
 use crate::components::action_dialog;
 use crate::explore::{filtered_href, kept_pairs};
 use crate::page_parts::more_menu;
-use crate::rows::{line_title, link_line};
+use crate::rows::link_line;
 use crate::shapes::{DayMark, day_squares};
 use crate::*;
 
@@ -88,18 +86,21 @@ pub(super) fn quiet(pid: &str, f: &Filters, c: &ChurnReport, x: &ChurnExtras) ->
                 p { (c.quiet.len()) " of " (compact(c.quiet_matched)) " users, " (in_words(q)) "." }
                 @if x.beside.is_none() { p.muted.small { "Their days and accounts could not be read now." } }
                 @let (first, rest) = c.quiet.split_at(c.quiet.len().min(FIRST));
-                @for one in first { (line(pid, one, x.beside.as_ref())) }
+                @for one in first { (line(pid, one, x)) }
                 @if !rest.is_empty() {
                     details.all-lines {
                         summary { "All " (c.quiet.len()) }
-                        @for one in rest { (line(pid, one, x.beside.as_ref())) }
+                        @for one in rest { (line(pid, one, x)) }
                     }
                 }
             }
             @if x.admin && (failed || (chosen && !c.quiet.is_empty())) {
                 (flag_dialog(pid, f, c, &x.flag_errors))
             } @else if x.admin && !c.quiet.is_empty() {
-                p.muted.small { "Choose a limit to make a flag for these people or to download the list." }
+                // Whom to list is the reader's choice: the link opens the
+                // filter on its first field.
+                a.btn href="#quiet-days" { (icon("flag")) "Make a flag for them" }
+                span.muted.small { "Choose a limit first, also to download the list." }
             }
         }
     }
@@ -111,9 +112,9 @@ fn limits_form(pid: &str, f: &Filters, q: Quiet) -> Markup {
     html! {
         details.quiet-limits {
             summary { (icon("funnel")) "Filter" }
-            form.inline method="get" action={ "/p/" (pid) "/churn#quiet" } {
+            form.inline method="get" action={ "/p/" (pid) "/churn#quiet" } data-autosubmit {
                 (kept(f))
-                label { "Days without activity " input.narrow type="number" name="idle_days" min="0" max="90" value=(typed(q.idle_days)); }
+                label { "Days without activity " input.narrow #quiet-days type="number" name="idle_days" min="0" max="90" value=(typed(q.idle_days)); }
                 label { "Active days lost against the window before " input.narrow type="number" name="min_drop" min="0" max="90" value=(typed(q.min_drop)); }
                 button.btn type="submit" { "Show" }
             }
@@ -156,8 +157,8 @@ fn flag_dialog(pid: &str, f: &Filters, c: &ChurnReport, errors: &FormErrors) -> 
 }
 
 /// One person: a link to their page.
-fn line(pid: &str, one: &QuietUser, beside: Option<&HashMap<String, Beside>>) -> Markup {
-    let known = beside.and_then(|b| b.get(&one.distinct_id));
+fn line(pid: &str, one: &QuietUser, x: &ChurnExtras) -> Markup {
+    let known = x.beside.as_ref().and_then(|b| b.get(&one.distinct_id));
     let account = match known {
         Some(Beside {
             account: Some(a), ..
@@ -174,7 +175,7 @@ fn line(pid: &str, one: &QuietUser, beside: Option<&HashMap<String, Beside>>) ->
     link_line(
         &format!("/p/{pid}/people/{}", url_enc(&one.distinct_id)),
         html! {
-            (line_title(&one.distinct_id, &note))
+            (crate::tables::person_title(&x.people, &one.distinct_id, &note))
             @if let Some(b) = known { span.ppl-days { (squares(&b.days)) } }
             span.quiet-n { (one.recent_days) (if one.recent_days == 1 { " active day, " } else { " active days, " }) (one.before_days) " before" }
             span.quiet-idle { (silence(one.idle_days)) }

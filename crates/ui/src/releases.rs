@@ -25,6 +25,8 @@ pub fn release_link(project: &str, release: &str) -> String {
 pub struct ReleasesView<'a> {
     /// `releases.list`.
     pub list: &'a Releases,
+    /// The newest release is still being compared by layer (D-481).
+    pub latest_late: bool,
     /// The environment asked for; none for every one.
     pub asked: Option<&'a str>,
     /// The environments to choose from.
@@ -48,7 +50,7 @@ pub struct ReleasesView<'a> {
 impl ReleasesView<'_> {
     /// The releases of the environment compared that had traffic, newest
     /// first: those that can be compared.
-    fn comparable(&self) -> Vec<&str> {
+    pub(crate) fn comparable(&self) -> Vec<&str> {
         let all = self.list.releases.iter();
         all.filter(|x| x.environment == self.environment && x.events > 0)
             .map(|x| x.release.as_str())
@@ -158,9 +160,9 @@ fn compare_two(page: &str, v: &ReleasesView<'_>) -> Markup {
 /// How the states, the numbers and the notes of a release are made.
 fn how(v: &ReleasesView<'_>, hook: &str) -> Markup {
     html! {
-        details.card.disclose {
-            summary { h2 { "How releases are compared" } (icon("chev")) }
-            div.body {
+        section {
+            h3 { "How releases are compared" }
+            div.stack {
                 p.muted.small { "A release's share is its part of the environment's distinct visitors per day, logged in or not, without the team (unless nobody else came, as in staging). Users are the people its numbers count. "
                     strong { "Live" } ": at least 95 % on the latest day. "
                     strong { "Rolling out" } ": below that, not overtaken. "
@@ -201,11 +203,17 @@ pub fn releases(p: &ProjectInfo<'_>, v: &ReleasesView<'_>) -> Markup {
                 (crate::release_top::card(p.id, v))
                 (crate::releases_list::card(p.id, v))
             }
-            (how(v, &hook))
-            @match v.delivery {
-                Some(d) => (crate::delivery::delivery_card(d)),
-                None => section.card { h2 { "Delivery" } p.muted { "Could not be read now. Reload to try again." } },
-            }
+            (crate::page_parts::more_fold(
+                "how often you deliver, how releases are compared",
+                v.delivery.is_none(),
+                html! {
+                    @match v.delivery {
+                        Some(d) => (crate::delivery::delivery_card(d)),
+                        None => section { h3 { "Delivery" } p.muted { "Could not be read now. Reload to try again." } },
+                    }
+                    (how(v, &hook))
+                },
+            ))
         },
     )
 }

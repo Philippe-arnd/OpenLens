@@ -6,6 +6,8 @@ export interface Dimensions {
   created_at?: string | Date;
   /** The seats the account pays. `identify` only. */
   seats?: number;
+  /** The name that the pages show beside the id; never an email address. `identify` only. */
+  display_name?: string;
   /** What the flag's rules read, 20 at most, never stored. `isEnabled` only. */
   properties?: Record<string, string | number | boolean | null | undefined>;
 }

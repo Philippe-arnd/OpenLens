@@ -144,8 +144,8 @@ fn label_cells(body: &str, cols: &[Col<'_>]) -> Markup {
     PreEscaped(out)
 }
 
-/// The pill classes of an event family: the five families the design
-/// colours, and a neutral pill for every other one.
+/// The pill classes of an event family: a colour for each family the page
+/// filters on, and a neutral pill for the events of no family.
 pub(crate) fn ev_class(fam: &str) -> &'static str {
     match fam {
         "page" => "ev ev-view",
@@ -153,6 +153,10 @@ pub(crate) fn ev_class(fam: &str) -> &'static str {
         "error" => "ev ev-error",
         "vital" => "ev ev-vital",
         "identify" => "ev ev-identify",
+        "custom" => "ev ev-custom",
+        "form" => "ev ev-form",
+        "survey" => "ev ev-survey",
+        "feature" => "ev ev-feature",
         _ => "ev ev-other",
     }
 }
@@ -208,6 +212,48 @@ pub(crate) fn day_rows<'a, T: 'a>(
         out.push_str(&row(r, &time).into_string());
     }
     PreEscaped(out)
+}
+
+/// The names that the app gives to people, by id (D-451); an id without one
+/// says who it is.
+pub type PeopleNames = std::collections::HashMap<String, String>;
+
+/// What a page calls the person `who`: their name with the id beside it, else
+/// the id. A browser can send any name for any id, so a name never hides one.
+pub(crate) fn who_words(names: &PeopleNames, who: &str) -> Markup {
+    html! {
+        @match names.get(who) {
+            Some(name) => { bdi { (name) } " " (who_id(who)) },
+            None => (who),
+        }
+    }
+}
+
+/// The id of a person beside their name, on one line however long it is.
+fn who_id(who: &str) -> Markup {
+    html! { bdi.who-id.muted.small title=(who) { (who) } }
+}
+
+/// The first cell of the line of a person: what they are called, and under it
+/// their id when they have a name, then `note` (may be empty).
+pub(crate) fn person_title(names: &PeopleNames, who: &str, note: &str) -> Markup {
+    let Some(name) = names.get(who) else {
+        return crate::rows::line_title(who, note);
+    };
+    html! {
+        span.ll-title {
+            strong { bdi { (name) } } " "
+            span.muted.small { (who_id(who)) @if !note.is_empty() { " · " (note) } }
+        }
+    }
+}
+
+/// [`user_cell`] with the name of the person when there is one.
+pub(crate) fn person_cell(pid: &str, who: &str, names: &PeopleNames) -> Markup {
+    if !names.contains_key(who) {
+        return user_cell(pid, who);
+    }
+    html! { a href={ "/p/" (pid) "/people/" (url_enc(who)) } { (who_words(names, who)) } }
 }
 
 /// A user id linking to their profile.
@@ -515,7 +561,9 @@ mod tests {
 
     #[test]
     fn every_event_family_maps_to_a_pill_class() {
-        let coloured = ["page", "click", "error", "vital", "identify"];
+        let coloured = [
+            "page", "click", "error", "vital", "identify", "custom", "form", "survey", "feature",
+        ];
         let mut seen = std::collections::BTreeSet::new();
         for (fam, _, names) in openlens_engine::FAMILIES {
             let class = ev_class(fam);
@@ -527,7 +575,7 @@ mod tests {
         }
         // The coloured families each have their own pill; the rest share the neutral one.
         assert_eq!(seen.len(), coloured.len() + 1);
-        assert_eq!(ev_class("not-a-family"), ev_class("custom"));
+        assert_eq!(ev_class("not-a-family"), ev_class("other"));
         assert!(
             ev_pill("order_paid")
                 .into_string()

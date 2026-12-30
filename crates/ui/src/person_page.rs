@@ -27,6 +27,8 @@ const FEATURES: usize = 8;
 pub struct PersonPage<'a> {
     /// Their distinct id.
     pub who: &'a str,
+    /// The name that the app gives them (D-451).
+    pub name: Option<&'a str>,
     /// Their profile, `None` for an anonymous visitor.
     pub person: Option<&'a openlens_meta::Person>,
     /// Roles over time: (role, since).
@@ -345,7 +347,8 @@ pub fn person(
     if let Some(last) = crumbs.0.last_mut() {
         last.1 = Some(format!("/p/{}/audience", p.id));
     }
-    crumbs.0.push((who.to_owned(), None));
+    let title = view.name.unwrap_or(who);
+    crumbs.0.push((title.to_owned(), None));
     layout_with(
         "Person",
         Some(p),
@@ -353,9 +356,9 @@ pub fn person(
         html! {
             div.p-head {
                 (page_head(&PageHead {
-                    title: who,
+                    title,
                     about: None,
-                    line: facts(view.person, tz),
+                    line: html! { (facts(view.person, tz)) @if view.name.is_some() { " Id: " code { (who) } "." } },
                     actions: html! {
                         @if admin {
                             a.btn href={ (page) "/export.json" } { (icon("download")) "Take out the data" }

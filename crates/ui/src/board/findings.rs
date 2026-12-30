@@ -74,10 +74,14 @@ fn measures(b: &Board, x: &Finding) -> Markup {
 pub fn findings_section(pid: &str, f: &Filters, b: &Board) -> Markup {
     let a = &b.analysed;
     let unread = a.unavailable.is_some();
+    let note = match a.findings.len() {
+        0 => "all findings".to_owned(),
+        n => format!("all findings ({n})"),
+    };
     html! {
-        section.focus aria-labelledby="find-t" {
-            details.goals-over open[unread] {
-                summary { h2 id="find-t" { "All findings" } @if !a.findings.is_empty() { span.muted.small { (a.findings.len()) } } (icon("chev")) } // no_detail: each finding carries its links
+        (crate::page_parts::more_fold(&note, unread, html! {
+            section.focus aria-labelledby="find-t" {
+                h3 id="find-t" { "All findings" } // no_detail: each finding carries its links
                 // A link to it opens the fold.
                 div id="find-h" {
                     p.muted.small {
@@ -87,6 +91,6 @@ pub fn findings_section(pid: &str, f: &Filters, b: &Board) -> Markup {
                     (cards(&a.findings, |x| Beside { measures: measures(b, x), links: links(pid, f, b, x) }))
                 }
             }
-        }
+        }))
     }
 }

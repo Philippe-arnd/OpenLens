@@ -479,8 +479,9 @@ pub(crate) async fn clicked(
         .collect())
 }
 
-/// Recent sessions that viewed `path` (newest first, at most 200), to find a
-/// recording to draw a heatmap over.
+/// The latest sessions of the period that viewed `path` (newest first, at
+/// most 200), to find a recording to draw a heatmap over: the days of its
+/// clicks ([`click_map`]).
 pub async fn sessions_on_path(
     q: &QueryEngine,
     project: &str,
@@ -489,7 +490,7 @@ pub async fn sessions_on_path(
     path: &str,
 ) -> Result<Vec<String>> {
     let mut params = f.params()?;
-    let w = f.clause(30)?;
+    let w = f.period(q, project, DAYS).await?.clause(f)?;
     let sql = format!(
         "SELECT session_id, max(timestamp) AS t FROM {src} WHERE {w} AND event = '$pageview' AND path = {} \
          AND session_id IS NOT NULL GROUP BY session_id ORDER BY t DESC LIMIT 200",

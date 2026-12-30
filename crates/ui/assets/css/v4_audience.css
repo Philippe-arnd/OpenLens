@@ -3,6 +3,8 @@
   .acc-n { flex: 0 0 190px; } .acc-n .small { display: block; }
   .acc-limits { margin: 0 0 12px; } .acc-limits summary { min-height: 32px; align-content: center; cursor: pointer; color: var(--muted); }
   .acc-limits form { padding: 8px 0 12px; }
+  /* The id beside a name: one line, cut when it is long. */
+  .who-id { display: inline-block; max-width: min(24ch, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; font-weight: 400; }
   .ppl-role { flex: 0 0 90px; color: var(--ink-2); overflow-wrap: anywhere; } .ppl-days { flex: 0 0 196px; } .ppl-seen { flex: 0 0 110px; } .ppl-state { flex: 0 0 42px; color: var(--c-text); }
   @media (max-width: 640px) {
     .lline .ll-title:has(~ .ppl-days) { flex: 1 1 0; } .ppl-seen, .ppl-state { flex: 0 0 auto; }

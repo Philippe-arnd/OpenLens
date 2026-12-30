@@ -287,6 +287,30 @@ pub struct LatestCompared {
 /// Per route name: its top server error and its linked sessions.
 type RouteErrors = HashMap<String, (Option<TopError>, Vec<RouteSession>)>;
 
+/// [`route_errors`], kept as long as the comparison it is shown with, and so
+/// is why they could not be read (D-481): the page that asked may be gone.
+async fn route_errors_kept(
+    q: &QueryEngine,
+    project: &str,
+    environment: &str,
+    release: &str,
+) -> std::result::Result<RouteErrors, String> {
+    let key = format!("{environment:?} {release:?}");
+    let read = async {
+        let read = route_errors(q, project, environment, release).await;
+        Ok::<_, std::convert::Infallible>(read.map_err(|e| e.to_string()))
+    };
+    let keep = |_| crate::verdict_read::LATEST_FOR;
+    let kept = q.kept();
+    match kept
+        .get(project, "route errors", key, keep, Box::pin(read))
+        .await
+    {
+        Ok(read) => read.value,
+        Err(never) => match never {},
+    }
+}
+
 /// The server errors of `release` in `environment` per route (their
 /// `http.route` and `http.request.method`), with the browser sessions
 /// linked to them as on the Errors page (#624), over the releases'
@@ -377,7 +401,7 @@ pub async fn latest(
     let mut routes = routes(r);
     let mut note = None;
     if !routes.is_empty() {
-        match route_errors(q, project, environment, &r.release).await {
+        match route_errors_kept(q, project, environment, &r.release).await {
             Ok(found) => {
                 for w in &mut routes {
                     if let Some((top, linked)) = found.get(&format!("{} {}", w.method, w.route)) {

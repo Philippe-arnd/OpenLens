@@ -3,7 +3,7 @@
   .actions-page { display: flex; flex-direction: column; gap: 16px; } .actions-page > * { margin-block: 0; }
   /* One card shows: the one of the address, else the one the page opens on. */
   .ncards:not(:has(.ncard:target)) > .ncard:not(.on), .ncards:has(.ncard:target) > .ncard:not(:target) { display: none; }
-  .ncard { width: 100%; max-width: 640px; margin-inline: auto; scroll-margin-top: 72px; touch-action: pan-y; }
+  .ncard { width: 100%; max-width: 640px; margin-inline: auto; scroll-margin-top: 72px; touch-action: pan-y; } .ncard.dragged { user-select: none; cursor: grabbing; }
   .ncard:has(.nc-open[open]), .nc-one .ncard { max-width: none; }
   .nc-nav { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; color: var(--muted); } .nc-nav > .num { white-space: nowrap; }
   .nc-segs { display: flex; flex: 1; gap: 4px; }
@@ -11,7 +11,7 @@
   .nc-segs a[aria-current]::before { background: var(--ink); }
   .nc-card { display: flex; flex-direction: column; gap: 14px; padding: 24px; overflow: visible; }
   /* The next ones, behind. */
-  .ncard:not(:only-child) > .nc-card:has(> .nc-open:not([open])) { box-shadow: 0 22px 0 -14px var(--surface), 0 22px 0 -13px var(--line), 0 44px 0 -28px var(--surface), 0 44px 0 -27px var(--line); margin-bottom: 32px; }
+  .ncard:not(:only-child) > .nc-card:has(> .nc-open:not([open])) { box-shadow: 0 22px 0 -14px var(--surface), 0 22px 0 -13px var(--line), 0 44px 0 -28px var(--surface), 0 44px 0 -27px var(--line), 0 56px 28px -36px color-mix(in oklab, var(--ink) 22%, transparent); margin-bottom: 32px; }
   .nc-card h2 { margin: 0; font-size: 22px; line-height: 1.3; letter-spacing: -.015em; overflow-wrap: anywhere; }
   .nc-card h3 { margin: 16px 0 4px; color: var(--ink); } .nc-card h3.nc-measure { margin: 0 0 8px; font-weight: 500; }
   .nc-card p { margin: 0; } .nc-card > .nc-line { color: var(--muted); } .nc-card > h2 + .nc-line { margin-top: -11px; }
@@ -48,7 +48,7 @@
   .h-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; } .h-legend span { display: inline-flex; align-items: center; gap: 6px; }
   .h-month { padding: 16px 20px 6px; } .h-month h2 { margin: 0; font-size: 16px; } .h-month ul { margin: 0; padding: 0; list-style: none; }
   .h-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 52px 190px; gap: 4px 24px; align-items: center; padding: 14px 0; } .h-row + .h-row { border-top: 1px solid var(--line-2); }
-  .h-what, .h-measure { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; } .h-what > a { color: inherit; } .h-row [rel] { text-decoration: underline; }
+  .h-what, .h-measure { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; } .h-what > a { color: inherit; } .h-row [rel] { text-decoration: underline; } .h-what .small a { display: inline; min-width: 0; }
   .h-measure .track { y: 16px; height: 2px; fill: var(--line); } .h-now { font-size: 16px; text-align: left; }
   .h-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .h-row:not(:has(> .h-now)) .h-state { grid-column: 3 / -1; }
   .h-agent { grid-column: 1 / -1; margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }
@@ -61,7 +61,7 @@
     .h-month { padding: 12px 14px 4px; } .h-row { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 12px 0; } :is(.h-what, .h-agent) { flex: 0 0 100%; }
     /* The value and its state, then the line; or the state, then why. */
     :is(.h-measure, .h-agent) { order: 1; } .h-row:has(> .h-now) .h-measure { flex: 0 0 100%; } .h-row:not(:has(> .h-now)) .h-measure { flex: 1; }
-    .nc-card { padding: 16px; } .nc-card h2 { font-size: 19px; } .nc-acts { gap: 8px; } .nc-acts > * { flex: 1; } .nc-acts .btn { flex: 1; min-width: 0; padding: 0 6px; gap: 6px; }
+    .nc-card { padding: 16px; } .nc-card h2 { font-size: 19px; } .nc-acts { gap: 8px; } .nc-acts > * { flex: 1; } .nc-acts .btn { flex: 1; min-width: 0; min-height: 48px; padding: 0 6px; gap: 6px; font-size: 14px; }
     .nc-segs a { padding: 20px 0; } .nc-nav .btn { min-width: 44px; } :is(.nc-nav, .nc-links, .nc-open, .nc-done, .nc-reasons, .h-state) .btn { min-height: 44px; }
     .nc-send :is(input, .btn) { min-height: 44px; font-size: 16px; }
     .nc-why[popover] { inset: auto 0 0; width: 100%; max-width: none; margin: 0; border-radius: 14px 14px 0 0; }

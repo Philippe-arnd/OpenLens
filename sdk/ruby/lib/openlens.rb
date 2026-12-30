@@ -327,11 +327,13 @@ module OpenLens
     # Set the user's role (and account, plan): what OpenLens slices every KPI by.
     # created_at (a Time or an RFC 3339 string) is when the account was
     # created: its signup, so a user who signed up before the wiring is not new.
-    # seats: is how many the account pays.
-    def identify(distinct_id, role: nil, account: nil, plan: nil, created_at: nil, seats: nil)
+    # seats: is how many the account pays. display_name: is the name that the
+    # pages show beside the id: never an email address.
+    def identify(distinct_id, role: nil, account: nil, plan: nil, created_at: nil, seats: nil, display_name: nil)
       p = { "$role" => role, "$account" => account, "$plan" => plan }.compact
       p["$created_at"] = OpenLens.moment(created_at) if created_at
       p["$seats"] = seats.to_i if seats
+      p["$display_name"] = display_name.to_s if display_name
       capture(distinct_id, "$identify", p)
     end
 

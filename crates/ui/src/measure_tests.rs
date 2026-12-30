@@ -115,12 +115,7 @@ fn any_series_is_a_valid_drawing() {
 /// A day without a value breaks the line, and is not a zero.
 #[test]
 fn a_gap_is_a_gap() {
-    let lines = |values: &[Option<f64>]| {
-        small_curve(values)
-            .into_string()
-            .matches("<polyline")
-            .count()
-    };
+    let lines = |values: &[Option<f64>]| small_curve(values).into_string().matches("<path").count();
     assert_eq!(lines(&[Some(1.0), Some(2.0), Some(3.0)]), 1);
     assert_eq!(lines(&[Some(1.0), None, Some(3.0)]), 2);
     let days = days(&[Some(5.0), None, Some(6.0)]);

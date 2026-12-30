@@ -180,8 +180,12 @@ fn line(pid: &str, v: &ReleasesView<'_>, i: usize, x: &Release, several: bool) -
     let (dot, words) = state(x);
     let latest = v.list.latest.as_ref();
     let latest = latest.filter(|l| l.release == x.release && l.environment == x.environment);
+    let late = v.latest_late
+        && x.environment == v.environment
+        && v.comparable().first() == Some(&x.release.as_str());
     let more = html! {
         @if let Some(l) = latest { (crate::release_verdict::latest(pid, l, &v.list.timezone)) }
+        @if late { p.muted.small role="status" { "Its measures and routes are being read. Reload the page in a moment." } }
     };
     list_line_with(
         &ListLine {

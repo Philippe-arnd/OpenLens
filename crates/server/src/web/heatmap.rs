@@ -60,6 +60,8 @@ pub(super) async fn pages_for(
     let input = pages::ListInput {
         project: p.id.clone(),
         filters,
+        // The picker suggests them: as many as the list can give.
+        limit: Some(openlens_engine::MAX_LISTED_PAGES),
         ..pages::ListInput::default()
     };
     Ok(pages::List::run(state, &Caller::default(), input)

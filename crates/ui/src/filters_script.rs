@@ -4,8 +4,10 @@
 //!
 //! Progressive enhancement: every filter form is a plain GET form with its
 //! Apply button. The script submits it when a select, a radio or a checkbox
-//! is picked, and hides Apply when nothing else in the form needs typing (a
-//! form with a date or a text field keeps it). A change made with arrow
+//! is picked, and soon after the last key in a text or a number (D-450); it
+//! hides Apply, except beside a date, a whole name (`data-enter`) or, on a
+//! touch screen, any text: these wait for Enter. The page opens by GET, and
+//! the field gets its focus and its caret back. A change of a select made with arrow
 //! keys never submits (WCAG 3.2.2): it reveals Apply, and a select submits
 //! on Enter or when it loses focus with a new value.
 

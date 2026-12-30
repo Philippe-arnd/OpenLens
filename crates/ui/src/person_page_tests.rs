@@ -12,6 +12,7 @@ const P: ProjectInfo<'static> = ProjectInfo {
 fn page(who: &str, events: &[EventRow], admin: bool, confirm: Option<Confirm>) -> String {
     let view = PersonPage {
         who,
+        name: None,
         person: None,
         roles: &[],
         replays: &[],

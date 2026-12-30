@@ -48,7 +48,8 @@
   }
 
   /* Get started (#777): the compact line atop the projects and the board. */
-  .get-started-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 16px; padding: 10px 16px; color: var(--ink); text-decoration: none; }
+  .get-started-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 16px; color: var(--ink); text-decoration: none; }
+  .card.get-started-line { overflow: visible; padding: 0; border: 0; background: none; box-shadow: none; }
   .get-started-line svg.progress { flex: 1 1 120px; max-width: 220px; }
 
 

@@ -8,7 +8,7 @@ use openlens_engine::use_shape::{Growth, Shape};
 use super::moves::{self, moves};
 use super::usage;
 use crate::draw::Tone;
-use crate::rows::{Choice, Search, line_title, link_line, pills, search, segmented, show_more};
+use crate::rows::{Choice, Search, link_line, pills, search, segmented, show_more};
 use crate::shapes::{DayMark, day_squares};
 use crate::*;
 
@@ -133,6 +133,8 @@ pub struct AudienceView<'a> {
     pub shape: Option<&'a Shape>,
     /// `people.list`.
     pub list: Option<&'a PeopleList>,
+    /// The names of the people listed.
+    pub people: &'a crate::PeopleNames,
     /// Why the list was refused, in words.
     pub refused: Option<&'a str>,
     /// The app sends `account`.
@@ -354,11 +356,11 @@ fn people(p: &ProjectInfo<'_>, f: &Filters, v: &AudienceView<'_>) -> Markup {
                     span.ppl-seen { "Last seen" } span.ppl-state {}
                 }
                 @let (first, rest) = list.people.split_at(if v.ask.page > 1 { list.people.len() } else { list.people.len().min(FIRST) });
-                @for one in first { (line(p.id, list, one)) }
+                @for one in first { (line(p.id, list, one, v.people)) }
                 @if !rest.is_empty() {
                     details.all-lines {
                         summary { "Show " (rest.len()) " more" }
-                        @for one in rest { (line(p.id, list, one)) }
+                        @for one in rest { (line(p.id, list, one, v.people)) }
                     }
                 }
             }
@@ -407,7 +409,7 @@ fn seen(day: &str) -> String {
 }
 
 /// One person: a link to their page.
-fn line(pid: &str, list: &PeopleList, one: &Listed) -> Markup {
+fn line(pid: &str, list: &PeopleList, one: &Listed, names: &crate::PeopleNames) -> Markup {
     let account = match (&one.account, one.small_account) {
         (Some(a), _) => a.as_str(),
         (None, true) => "Small account",
@@ -422,7 +424,7 @@ fn line(pid: &str, list: &PeopleList, one: &Listed) -> Markup {
     link_line(
         &format!("/p/{pid}/people/{}", url_enc(&one.id)),
         html! {
-            (line_title(&one.id, account))
+            (crate::tables::person_title(names, &one.id, account))
             span.ppl-role { (one.role.as_deref().unwrap_or("")) }
             span.ppl-days { (squares(list, one)) }
             span.ppl-seen { span.sr-only { "Last seen " } (seen(&one.last_day)) }

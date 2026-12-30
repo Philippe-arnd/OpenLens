@@ -79,7 +79,8 @@ pub(crate) async fn board_of(
     // average of its days, which are those of UTC (D-322).
     let daily = q.daily(project).await?;
     let f = &f.on_days_of(daily);
-    let reuse = kept.is_some();
+    let people_kept = kept.and_then(board_kept::PeriodBlocks::people);
+    let reuse = people_kept.is_some();
     let every = blocks.every();
     // Every query reads the events with roles and features resolved from
     // the map, cut to its own window of days (partition pruning on
@@ -529,6 +530,10 @@ pub(crate) async fn board_of(
         // Its active people are read with the window's comparison, below.
         board_features::Before::of(&r.rows, w, daily)
     });
+    // Whether the period before says if an end event came: it was read, or the
+    // data do not go back that far. Fixed windows have none, and a read can
+    // fail: a share of 0 stays 0 then.
+    let looked_back = features_before.is_some() || win.as_ref().is_some_and(|w| !w.compared());
     if let Some(w) = win {
         let (in_headline, compares) = (of_the_week(&w), w.compared());
         let estimate = match &costed {
@@ -613,6 +618,7 @@ pub(crate) async fn board_of(
                 user_days,
                 share: part(counted(users, user_days), active_days),
                 success_rate: None,
+                success_unseen: false,
                 success_of: counted(users, user_days),
                 declared: false,
                 before: None,
@@ -630,6 +636,12 @@ pub(crate) async fn board_of(
     if let Some((m, version)) = map {
         b.map_version = Some(version);
         b.quiet = crate::feature_signals::expected_quiet(m);
+        // Under a role or a release, nobody of it may have finished.
+        let known = looked_back && f.role.is_none() && f.release.is_none();
+        let seen = |ev: &str| {
+            let now = |r: &Map<String, Value>| text(r, "event").as_deref() == Some(ev);
+            success_rows.iter().any(now) || features_before.as_ref().is_some_and(|b| b.came(ev))
+        };
         for decl in &m.features {
             let of = |col: &str| {
                 decl.success.as_deref().map_or(0, |ev| {
@@ -647,9 +659,10 @@ pub(crate) async fn board_of(
                     x.name = Some(decl.name.clone());
                     x.completed = completed;
                     x.completed_users = completed_users.min(x.users);
-                    x.success_rate = decl
-                        .success
-                        .as_ref()
+                    let event = decl.success.as_deref();
+                    x.success_unseen = known && event.is_some_and(|ev| !seen(ev));
+                    x.success_rate = event
+                        .filter(|_| !x.success_unseen)
                         .and_then(|_| part(reached, counted(x.users, x.user_days)));
                     x.declared = true;
                 }
@@ -664,6 +677,7 @@ pub(crate) async fn board_of(
                     user_days: 0,
                     share: part(0, active_days),
                     success_rate: None,
+                    success_unseen: false,
                     success_of: 0,
                     declared: true,
                     before: None,
@@ -680,7 +694,7 @@ pub(crate) async fn board_of(
             map.as_ref().and_then(of_key)
         };
         for x in &mut b.features {
-            let event = success(&x.key);
+            let event = success(&x.key).filter(|_| !x.success_unseen);
             let done = success_rows
                 .iter()
                 .filter(|r| event.is_some() && text(r, "event") == event)
@@ -706,7 +720,7 @@ pub(crate) async fn board_of(
         return Ok(b);
     }
     b.set_roles(&roles?.rows);
-    if let Some(k) = kept {
+    if let Some(k) = people_kept {
         k.put_into(&mut b);
     }
     b.name_moves();
@@ -731,10 +745,12 @@ pub(crate) async fn board_of(
         .take(board_curves::FEATURES)
         .map(|x| x.key.clone())
         .collect();
+    let server = crate::board_backend::read(q, project, f, server_spans, map.map(|(m, _)| m), now);
+    let coverage = crate::capture_coverage::read(q, project, f, server_spans, now);
     let (churn_line, server, coverage, audience, feature_curves) = futures::join!(
         crate::churn::with_days(q, project, map.map(|(m, _)| m), f, &churn_reads),
-        crate::board_backend::read(q, project, f, server_spans, map.map(|(m, _)| m), now),
-        crate::capture_coverage::read(q, project, f, server_spans, now),
+        board_kept::PeriodBlocks::server_or(kept, server),
+        board_kept::PeriodBlocks::coverage_or(kept, coverage),
         crate::audience::read(q, project, now),
         board_curves::features(
             q,

@@ -523,6 +523,7 @@ pub(crate) async fn capture(
     let st = state.clone();
     let pid = project.id.clone();
     let mut events = normalized.events;
+    let names = normalized.names;
     let tz = "UTC".to_owned();
     let stored = tokio::task::spawn_blocking(move || -> Result<usize, String> {
         // Forgotten people stay forgotten (#230): a metadata read, so off
@@ -536,7 +537,7 @@ pub(crate) async fn capture(
         // are durable: one metadata write for the batch, none without an
         // `$identify` (#510).
         let started = std::time::Instant::now();
-        let seen = crate::identity::seen_of(&pid, &events);
+        let seen = crate::identity::seen_of(&pid, &events, &names);
         crate::identity::record(&st, &pid, &events, &seen)?;
         // The metadata part of a batch should cost well under a
         // millisecond; say when it does not (#510).

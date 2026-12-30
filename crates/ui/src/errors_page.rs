@@ -69,17 +69,6 @@ pub fn errors(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &ErrorsView<'_>) -
             on: *o == origin,
         })
         .collect();
-    // A period of whole days ends yesterday: the way to the errors of today.
-    let today = list.period.today().map(|d| {
-        let window = openlens_engine::Window::Range { from: d, to: d };
-        to(
-            origin,
-            &Filters {
-                window,
-                ..f.clone()
-            },
-        )
-    });
     let unread = unread(v);
     layout_in(
         "Errors",
@@ -94,7 +83,6 @@ pub fn errors(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &ErrorsView<'_>) -
                         strong { (compact(s.period.errored)) } " of " (sessions(s.period.sessions)) " met one, "
                     }
                     (days_read(&list.period.from, &list.period.to)) "."
-                    @if let Some(href) = &today { " " a href=(href) { "See today" } }
                 },
                 actions: html! {},
             }))

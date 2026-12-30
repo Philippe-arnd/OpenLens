@@ -75,7 +75,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-061](D-061.md) | 2026-11-27 | A board window that reads more than 30 days of events shows its cost and runs once confirmed | amended by [D-262](D-262.md) |
 | [D-062](D-062.md) | 2026-11-27 | Success events per person and day are rolled up, and the board's events side names the days it reads | accepted |
 | [D-063](D-063.md) | 2026-11-27 | A confirmed long board runs as a background job, private to its starter | accepted |
-| [D-064](D-064.md) | 2026-11-27 | A date range before today keeps its period blocks until a day it read is written | amended by [D-263](D-263.md) and [D-373](D-373.md) |
+| [D-064](D-064.md) | 2026-11-27 | A date range before today keeps its period blocks until a day it read is written | amended by [D-263](D-263.md), [D-373](D-373.md) and [D-480](D-480.md) |
 | [D-065](D-065.md) | 2026-11-27 | Metadata write transactions begin IMMEDIATE; a batch's identifies are one write | accepted |
 | [D-066](D-066.md) | 2026-11-27 | A release recorded by the deploy step is a succeeded deploy that keeps the start of its commit range | amended by [D-342](D-342.md) |
 | [D-067](D-067.md) | 2026-11-27 | A release is judged against the release before it, once it has 30 sessions and 8 users or a day; one comparison for the verdict and the regression alert | amended by [D-162](D-162.md), [D-200](D-200.md) and [D-210](D-210.md) |
@@ -134,10 +134,10 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-130](D-130.md) | 2026-11-29 | Approval requests: the agent prepares a command, an instance admin approves it in one click | amended by [D-234](D-234.md) and [D-254](D-254.md) |
 | [D-131](D-131.md) | 2026-11-29 | The coding agent's status lines on *Setup progress*: the last 20 per project, 7 days | accepted |
 | [D-132](D-132.md) | 2026-11-29 | A show/hide toggle on password fields: the one script besides the replay player | amended by [D-136](D-136.md) |
-| [D-133](D-133.md) | 2026-11-29 | The query pool is 45 % of the memory limit, 768 MiB with none; hot queries at once follow it (#748) | amended by [D-310](D-310.md) |
+| [D-133](D-133.md) | 2026-11-29 | The query pool is 45 % of the memory limit, 768 MiB with none; hot queries at once follow it (#748) | amended by [D-310](D-310.md) and [D-482](D-482.md) |
 | [D-134](D-134.md) | 2026-11-29 | A third role, App maintainer: wires their projects, holds their own write token | accepted |
 | [D-135](D-135.md) | 2026-11-29 | A copy button next to the blocks to paste: a third first-party script | amended by [D-136](D-136.md) |
-| [D-136](D-136.md) | 2026-11-30 | First-party enhancement scripts: one general rule instead of one decision per script | amended by [D-164](D-164.md) |
+| [D-136](D-136.md) | 2026-11-30 | First-party enhancement scripts: one general rule instead of one decision per script | amended by [D-164](D-164.md) and [D-450](D-450.md) |
 | [D-137](D-137.md) | 2026-11-30 | Times follow the reader's browser; projects own no time zone | amended by [D-262](D-262.md) |
 | [D-138](D-138.md) | 2026-11-30 | Free-form queries wait for their turn | accepted |
 | [D-139](D-139.md) | 2026-11-30 | Uptime: only 2xx and 3xx are up, and the health path finds itself | amended by [D-277](D-277.md) |
@@ -164,7 +164,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-160](D-160.md) | 2026-12-16 | A project with 2 identified users at most is a solo audience: releases are judged on sessions, per-person numbers are not enough people to tell | amended by [D-210](D-210.md) and [D-218](D-218.md) |
 | [D-161](D-161.md) | 2026-12-21 | The board's default window is the last 7 days, releases are markers on it | superseded by [D-373](D-373.md) (the default window), amended by [D-263](D-263.md) |
 | [D-163](D-163.md) | 2026-12-21 | The dashboard's icons are a vendored subset of Lucide, not drawn by us | accepted |
-| [D-164](D-164.md) | 2026-12-21 | First-party enhancement scripts: 4 kB per file and 20 kB in all | accepted |
+| [D-164](D-164.md) | 2026-12-21 | First-party enhancement scripts: 4 kB per file and 20 kB in all | amended by [D-450](D-450.md) |
 | [D-165](D-165.md) | 2026-12-21 | The value number is task completion (completed ÷ started tasks), else the share of sessions with a completed task; tasks per session is shown, not judged | amended by [D-252](D-252.md) |
 | [D-162](D-162.md) | 2026-12-21 | Short releases are judged together, against the 7 days before | amended by [D-166](D-166.md), [D-200](D-200.md) and [D-210](D-210.md) |
 | [D-166](D-166.md) | 2026-12-21 | OpenLens stops creating tickets: the agent files the issue, OpenLens records its link (`tickets.record`) and measures | amended by [D-211](D-211.md), [D-254](D-254.md), [D-259](D-259.md), [D-278](D-278.md) and [D-389](D-389.md) |
@@ -242,7 +242,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-261](D-261.md) | 2026-12-29 | The daily tables of a closed day are computed and written one by one, each within two minutes: a board waits for one table, one that fails stops nothing else and is tried again less and less often; amends D-025, D-051 | amended by [D-346](D-346.md) and [D-349](D-349.md) |
 | [D-262](D-262.md) | 2026-12-29 | In every time zone, the board counts people per day from the daily rollups: a row counts on the local days of its first and last moments, which gives the numbers of the events; amends D-040, D-061, D-137 | amended by [D-267](D-267.md) |
 | [D-263](D-263.md) | 2026-12-29 | The home page computes only what it shows: the comparisons, the weekly cohorts, the releases table, the journeys, the funnels and the task times are computed when something asks for the whole board, then kept beside it; amends D-055, D-064, D-161 | amended by [D-311](D-311.md) |
-| [D-264](D-264.md) | 2026-12-29 | A board that is heavy to compute rests for 4 times as long as it took, is served meanwhile and gives the time of its numbers; background work no longer keeps a board warm; an erasure empties what is kept at once; amends D-072 | amended by [D-266](D-266.md), [D-269](D-269.md), [D-316](D-316.md) and [D-360](D-360.md) |
+| [D-264](D-264.md) | 2026-12-29 | A board that is heavy to compute rests for 4 times as long as it took, is served meanwhile and gives the time of its numbers; background work no longer keeps a board warm; an erasure empties what is kept at once; amends D-072 | amended by [D-266](D-266.md), [D-269](D-269.md), [D-316](D-316.md), [D-360](D-360.md) and [D-483](D-483.md) |
 | [D-265](D-265.md) | 2026-12-28 | OpenLens aims to hold an app of 30,000 daily active users (68 M events in 90 days) on 1 vCPU and 1 GB, with exact numbers; a weekly test measures it, and the promise at 4 M events stays until it holds; amends D-097 | accepted |
 | [D-266](D-266.md) | 2026-12-29 | The numbers of the board that take long to count (people of the month, known users, visitors, revenue, accounts, states of the releases) are kept for 100 times as long as they took, one hour at most, and the board gives their time; an erasure empties everything made of the events; amends D-072, D-264 | amended by [D-312](D-312.md), [D-375](D-375.md), [D-390](D-390.md) and [D-398](D-398.md) |
 | [D-267](D-267.md) | 2026-12-29 | Each query of a board has two minutes, and one that runs out of memory runs again alone on one thread; people are put on one row before they are counted, task times are exact, and the release states, the delivery metrics, the filter bar and the survival curve read the daily tables in every zone; amends D-068, D-071, D-072, D-074, D-262 | amended by [D-310](D-310.md) and [D-328](D-328.md) |
@@ -369,7 +369,14 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-434](D-434.md) | 2026-12-30 | The handbook counts the users of Home and the decisions of the inbox | accepted |
 | [D-435](D-435.md) | 2026-12-30 | The digest covers a calendar week, Monday to Sunday in UTC, at most 12 weeks back, and no longer the last 7 days (to confirm by the owner) | accepted |
 | [D-436](D-436.md) | 2026-12-30 | Each person chooses to receive the weekly digest of a project by email, for themselves only (to confirm by the owner) | accepted |
+| [D-440](D-440.md) | 2026-12-30 | "Show as a table" under a chart is out of sight until it has the focus; screen readers and the keyboard keep it (to confirm by the owner) | accepted |
 | [D-490](D-490.md) | 2026-12-30 | A release puts its tags on the image already tested of its build release, same digest, and builds one only when there is none or anything about it is not green (to confirm by the owner) | accepted |
 | [D-333](D-333.md) | 2026-12-29 | A shared board or digest gives a ticket by its number or as *A ticket*, never by its title (owner decision); amends D-212 | accepted |
 | [D-334](D-334.md) | 2026-12-29 | The comments pinned to a recording are deleted with it, those of recordings already expired too; it cannot be undone (owner decision) | accepted |
 | [D-335](D-335.md) | 2026-12-29 | The errors already stored lose what follows `?` or `#` in the web addresses they quote, on the disk and on S3; it cannot be undone (owner decision); amends D-302 | accepted |
+| [D-450](D-450.md) | 2026-12-30 | Lists apply their search as you type; scripts may do more for interactions, 32 kB in all (owner decision); amends D-136 and D-164 | accepted |
+| [D-451](D-451.md) | 2026-12-30 | An app may give the name of a person (`display_name`), for the pages alone (to confirm by the owner) | accepted |
+| [D-480](D-480.md) | 2026-12-30 | A board over closed days keeps its server requests and capture coverage with its other period blocks, and the board of a role takes them from the board of everyone; amends D-064 | accepted |
+| [D-481](D-481.md) | 2026-12-30 | The Releases page shows its list first and waits one second at most for the comparison, which goes on behind the page | accepted |
+| [D-482](D-482.md) | 2026-12-30 | Under a memory limit that keeps the query pool below its ceiling, two hot queries run at once, whatever the processors; amends D-133 | accepted |
+| [D-483](D-483.md) | 2026-12-30 | A board that takes half a second or more to compute is served for up to a minute after new data, while the next one is computed; amends D-264 | accepted |

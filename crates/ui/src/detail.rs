@@ -248,6 +248,7 @@ mod tests {
             &P,
             crate::PersonPage {
                 who: "ana",
+                name: None,
                 person: None,
                 roles: &[],
                 replays: &[],
@@ -324,6 +325,7 @@ mod tests {
                 &P,
                 crate::PersonPage {
                     who: "ana",
+                    name: None,
                     person: None,
                     roles: &[],
                     replays: &[],

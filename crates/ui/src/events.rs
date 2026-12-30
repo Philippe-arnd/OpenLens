@@ -8,7 +8,7 @@ use crate::list_cells::{Column, Days, count_of, days_line, fold, names, said_cel
 use crate::measure::day_words;
 use crate::page_head::{PageHead, days_read, page_head};
 use crate::rows::{ListLine, filter_pill, list_line, show_more};
-use crate::tables::{day_and_time, feature_cell, user_cell};
+use crate::tables::{day_and_time, ev_pill, feature_cell, person_cell, who_words};
 use openlens_engine::events_summary::{EventDay, EventsSummary};
 use openlens_engine::tracking::Declared;
 use openlens_engine::{EventQuery, LatestRelease};
@@ -61,6 +61,8 @@ pub struct EventsView<'a> {
     pub declared: &'a [Declared],
     /// The page's own filters.
     pub query: &'a EventQuery,
+    /// The names of the people in the list.
+    pub people: &'a crate::PeopleNames,
     /// The address of the next lines.
     pub next: Option<&'a str>,
     /// The first card.
@@ -242,7 +244,13 @@ fn day_word(day: &str, today: Option<chrono::NaiveDate>) -> String {
 }
 
 /// One event. Its links are in what it opens on.
-fn event_line(pid: &str, r: &EventRow, tz: &str, today: Option<chrono::NaiveDate>) -> Markup {
+fn event_line(
+    pid: &str,
+    r: &EventRow,
+    people: &crate::PeopleNames,
+    tz: &str,
+    today: Option<chrono::NaiveDate>,
+) -> Markup {
     let (day, time) = day_and_time(&r.timestamp, tz);
     let when = said(&r.timestamp, tz, today);
     let none = || html! { span.muted { "Not sent" } };
@@ -256,14 +264,14 @@ fn event_line(pid: &str, r: &EventRow, tz: &str, today: Option<chrono::NaiveDate
         id: None,
         cells: html! {
             span.ll-title { time datetime=(day) { (when) } }
-            (said_cell(EVENT, html! { code { (r.event) } }))
-            (said_cell(PERSON, html! { strong { (r.distinct_id) } }))
+            (said_cell(EVENT, ev_pill(&r.event)))
+            (said_cell(PERSON, html! { strong { (who_words(people, &r.distinct_id)) } }))
             (said_cell(PAGE, html! { @match &r.path { Some(p) => code { (p) }, None => span.muted { "None" } } }))
             (said_cell(BROWSER, html! { @match &r.browser { Some(b) => span.muted { (b) }, None => span.muted { "Not known" } } }))
         },
         facts: vec![
             ("Time", html! { span.num { (day) " " (time) } }),
-            ("Person", user_cell(pid, &r.distinct_id)),
+            ("Person", person_cell(pid, &r.distinct_id, people)),
             ("Role", text(&r.role)),
             ("Feature", feature_cell(pid, r.feature.as_deref())),
             ("Release", text(&r.release)),
@@ -275,9 +283,10 @@ fn event_line(pid: &str, r: &EventRow, tz: &str, today: Option<chrono::NaiveDate
 
 /// "+ Filter": the filters of the page as fields, with or without a script.
 fn add_filter(pid: &str, f: &Filters, q: &EventQuery) -> Markup {
-    let field = |label: &str, name: &str, value: &Option<String>| {
+    // A whole name finds nothing until its last letter: it waits for Enter.
+    let field = |label: &str, name: &str, value: &Option<String>, whole: bool| {
         html! {
-            label.field { (label) input type="text" name=(name) value=[value.as_deref()] placeholder="Any" maxlength="200"; }
+            label.field { (label) input type="text" name=(name) value=[value.as_deref()] placeholder="Any" maxlength="200" data-enter[whole]; }
         }
     };
     let search: Vec<(&str, &str)> = q
@@ -299,10 +308,10 @@ fn add_filter(pid: &str, f: &Filters, q: &EventQuery) -> Markup {
                         }
                     }
                 }
-                (field("Event", "event", &q.event))
-                (field("Person", "person", &q.person))
-                (field("Page", "path", &q.path))
-                (field("Browser", "browser", &q.browser))
+                (field("Event", "event", &q.event, true))
+                (field("Person", "person", &q.person, true))
+                (field("Page", "path", &q.path, false))
+                (field("Browser", "browser", &q.browser, true))
                 label.field { "Order"
                     select name="sort" {
                         @for (value, label) in [("time", "Newest first"), ("event", "Event name"), ("person", "Person")] {
@@ -338,7 +347,7 @@ fn list_card(pid: &str, f: &Filters, v: &EventsView<'_>) -> Markup {
                 (empty_state("events", "Nothing matches: widen the period or clear a filter.", cta))
             } @else {
                 (names("When", &[EVENT, PERSON, PAGE, BROWSER]))
-                @for r in v.rows { (event_line(pid, r, &f.tz, today)) }
+                @for r in v.rows { (event_line(pid, r, v.people, &f.tz, today)) }
                 @if let Some(next) = v.next { (show_more(next, "Show more")) }
             }
             @if later { p.small { a href=(href(pid, f, q, "")) { "Back to the first ones" } } }
@@ -356,11 +365,11 @@ pub fn events(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &EventsView<'_>) -
             title: "Events",
             // Its id is also in the whole page.
             about: (!counting).then(|| html! {
-                "Everything your app sends, one line each. The other pages are made from these. The search finds the exact name of an event, the exact id of a person, or a part of a page's address."
+                "Everything your app sends, one line each. The other pages are made from these. The search finds a part of the name of an event, of the id of a person or of a page's address."
             }),
             line: html! {
                 @if let Curve::Read(s) = &v.curve {
-                    (days_line(|f| crate::explore::filtered_href(p.id, "/events", f, &kept), f, &s.read)) " "
+                    (days_line(&s.read)) " "
                 }
                 "Times in " (f.tz) "."
             },
@@ -390,7 +399,7 @@ fn declared_table(pid: &str, declared: &[Declared], tz: &str) -> Markup {
                 tbody {
                     @for d in declared {
                         tr {
-                            td { a href={ "/p/" (pid) "/events?event=" (url_enc(&d.name)) } { code { (d.name) } } }
+                            td { a href={ "/p/" (pid) "/events?event=" (url_enc(&d.name)) } { (ev_pill(&d.name)) } }
                             td { a href={ "/p/" (pid) "/features/" (url_enc(&d.feature)) } { (d.feature) } }
                             td {
                                 @for (i, prop) in d.props.iter().enumerate() {
@@ -468,6 +477,7 @@ mod tests {
             rows,
             declared: &[],
             query: q,
+            people: &Default::default(),
             next,
             curve,
         };
@@ -550,6 +560,8 @@ mod tests {
         let rows = [row("2025-11-26 08:00:00")];
         let html = page(&q, &rows, Some("/p/d/events?next"), Curve::Unread);
         assert!(html.contains("26 November 2025, 08:00") && html.contains("Safari"));
+        // The event has the icon and the colour of its family.
+        assert!(html.contains("class=\"ev ev-error\"") && html.contains("Errors: "));
         for link in [
             "href=\"/p/d/people/u%201\"",
             "href=\"/p/d/features/billing\"",

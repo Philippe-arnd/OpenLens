@@ -34,9 +34,9 @@ fn trend(series: &[Option<f64>], days: &[String]) -> Markup {
     }
     let max = pts.iter().map(|p| p.1).fold(1.0, f64::max);
     let step = 72.0 / (series.len().max(2) - 1) as f64;
-    let points: Vec<String> = pts
+    let points: Vec<(f64, f64)> = pts
         .iter()
-        .map(|(i, v)| format!("{:.1},{:.1}", *i as f64 * step, 18.0 - v / max * 16.0))
+        .map(|(i, v)| (*i as f64 * step, 18.0 - v / max * 16.0))
         .collect();
     let day = |i: usize| days.get(i).map_or("", String::as_str);
     let label = format!(
@@ -50,7 +50,7 @@ fn trend(series: &[Option<f64>], days: &[String]) -> Markup {
     html! {
         svg width="72" height="20" viewBox="0 0 72 20" role="img" aria-label=(label) focusable="false" {
             title { (label) }
-            polyline points=(points.join(" ")) fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" {}
+            path.trend d=(crate::draw::smooth(&points)) fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" {}
         }
     }
 }
@@ -519,7 +519,7 @@ mod tests {
         let ask = RoutesAsk::default();
         let html =
             routes_page(&info(), &Board::default(), &Filters::default(), &r, &ask).into_string();
-        assert!(html.contains("<polyline") && html.contains("Key action"));
+        assert!(html.contains("<path class=\"trend\"") && html.contains("Key action"));
         assert!(!html.contains("style="), "sizes are SVG attributes (CSP)");
     }
 

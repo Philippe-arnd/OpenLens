@@ -1,6 +1,6 @@
 /* UI v4: the columns of a list (`list_cells.rs`), for the pages of lists. */
 @layer components {
-  .ll-names { display: flex; gap: 4px 24px; padding: 0 26px 8px 0; font-size: var(--step--1); color: var(--muted); }
+  .ll-names { display: flex; gap: 4px 24px; padding: 0 26px 8px 0; border-bottom: 1px solid var(--line); font-size: var(--step--1); font-weight: 500; color: var(--muted); } .ll-names + .lline { border-top: 0; }
   .ll-names > span:first-child { flex: 1 1 260px; }
   :is(.ll-names > span + span, .ll-cell) { flex: 0 1 118px; min-width: 0; }
   :is(.ll-names > span, .ll-cell).wide { flex-basis: 176px; }

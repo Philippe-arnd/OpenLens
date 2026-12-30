@@ -52,7 +52,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                 "person":{"description":"One person, by their exact id","type":"string","maxLength":200},
                 "path":{"description":"Only on the pages whose address holds this text","type":"string","maxLength":200},
                 "browser":{"description":"Only the sessions in this browser, as Firefox","type":"string","maxLength":40},
-                "search":{"description":"An exact event name, an exact person id, or a part of a page's address","type":"string","maxLength":200},
+                "search":{"description":"A part of an event name, of a person's id or of a page's address, in capitals or not","type":"string","maxLength":200},
                 "env":{"type":"string"},
                 "role":{"type":"string"},
                 "release":{"type":"string"}

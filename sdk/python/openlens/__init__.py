@@ -489,18 +489,22 @@ class OpenLens:
         plan: Optional[str] = None,
         created_at: Any = None,
         seats: Optional[int] = None,
+        display_name: Optional[str] = None,
     ) -> None:
         """Set the user's role (and account, plan): what OpenLens slices every KPI by.
 
         ``created_at`` (an RFC 3339 string or a ``datetime``, UTC when it has no
         time zone) is when the account was created: its signup, so a user who
         signed up before the wiring is not counted as new. ``seats`` is how
-        many the account pays."""
+        many the account pays. ``display_name`` is the name that the pages show
+        beside the id: only when you give it, and never an email address."""
         p: dict[str, Any] = {k: v for k, v in (("$role", role), ("$account", account), ("$plan", plan)) if v}
         if created_at:
             p["$created_at"] = _moment(created_at)
         if isinstance(seats, int):
             p["$seats"] = seats
+        if display_name is not None:
+            p["$display_name"] = display_name
         self.capture(distinct_id, "$identify", p)
 
     def is_enabled(

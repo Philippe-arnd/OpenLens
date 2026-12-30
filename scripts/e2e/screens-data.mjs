@@ -4,14 +4,21 @@
 // now, goals, alert rules, flags, surveys, jobs, releases, findings and
 // people of the team. Every name and number is made up.
 //
-// Everything goes through the public API. The history of the uptime checks and
-// of the changes is the exception: nothing can send the past, so it is written
-// in the demo's own `meta.db` when it is there.
+// `basics` is the part that the pictures of the README need too: the map, the
+// people, two months of visits and what the releases changed.
+//
+// Everything goes through the public API. The day the map was saved, the
+// deploys and the history of the uptime checks and of the changes are the
+// exception: nothing can send the past, so it is written in the demo's own
+// `meta.db` when it is there.
 import { existsSync } from "node:fs";
 
 const P = "/api/projects/default";
 const DAY = 86_400_000;
 const PEOPLE = 60;
+// Those who came for the first time in the last days.
+const NEW = Array.from({ length: 12 }, (_, i) => 300 + i);
+const KNOWN = Array.from({ length: PEOPLE }, (_, u) => u);
 
 const MAP = `version: 1
 roles:
@@ -19,12 +26,12 @@ roles:
   - { key: admin, match: ["admin"] }
   - { key: viewer, match: ["viewer"] }
 features:
-  - { key: dashboard, name: Dashboard, area: Follow, purpose: "See the week at a glance.", entry: { routes: ["/home"] } }
-  - { key: reports, name: Reports, area: Follow, cadence: weekly, purpose: "Read the numbers of the month.", entry: { routes: ["/reports"] }, success: report_read }
-  - { key: search, name: Search, area: Buy, cadence: daily, purpose: "Find an order or a customer.", entry: { routes: ["/search"] }, success: result_opened }
-  - { key: export, name: Export, area: Follow, cadence: monthly, purpose: "Take the numbers out.", entry: { routes: ["/export"] }, success: export_done }
-  - { key: checkout, name: Checkout, area: Buy, cadence: weekly, purpose: "Pay for a cart in a few steps.", says: [cart, payment, order], entry: { routes: ["/checkout"] }, success: order_paid }
-  - { key: billing, name: Billing, area: Buy, purpose: "Get the invoice of an order.", entry: { routes: ["/billing"] } }
+  - { key: dashboard, name: Dashboard, area: Follow, purpose: "See the week at a glance.", entry: { routes: ["/home"] }, paths: ["src/home/**"] }
+  - { key: reports, name: Reports, area: Follow, cadence: weekly, purpose: "Read the numbers of the month.", entry: { routes: ["/reports"] }, success: report_read, paths: ["src/reports/**"] }
+  - { key: search, name: Search, area: Buy, cadence: daily, purpose: "Find an order or a customer.", entry: { routes: ["/search"] }, success: result_opened, paths: ["src/search/**"] }
+  - { key: export, name: Export, area: Follow, cadence: monthly, purpose: "Take the numbers out.", entry: { routes: ["/export"] }, success: export_done, paths: ["src/export/**"] }
+  - { key: checkout, name: Checkout, area: Buy, cadence: weekly, purpose: "Pay for a cart in a few steps.", says: [cart, payment, order], entry: { routes: ["/checkout"] }, success: order_paid, paths: ["src/checkout/**"] }
+  - { key: billing, name: Billing, area: Buy, purpose: "Get the invoice of an order.", entry: { routes: ["/billing"] }, paths: ["src/billing/**"] }
 `;
 
 /** The same numbers on every run (mulberry32). */
@@ -42,18 +49,26 @@ const ACCOUNTS = ["acme", "globex", "initech", "umbrella", "hooli"];
 const roleOf = (u) => (u % 9 === 0 ? "admin" : u % 5 === 0 ? "viewer" : "member");
 const planOf = (u) => (u % 5 < 2 ? "team" : "free");
 
-/** The people of the visits, as the app's own data has them. */
-const people = (now) => Array.from({ length: PEOPLE }, (_, u) =>
-  JSON.stringify({ type: "person", id: `u${u}`, role: roleOf(u), account: ACCOUNTS[u % 5], plan: planOf(u), created_at: new Date(now - (28 + (u % 5) * 2) * DAY).toISOString() }));
+const FIRST = ["Lena", "Hugo", "Ines", "Omar", "Clara", "Jonas", "Maya", "Pablo", "Nora", "Felix", "Alma", "Tariq"];
+const LAST = ["Fischer", "Moreau", "Santos", "Haddad", "Nilsson", "Keller", "Rossi"];
+/** A made-up name; one person in six has none, and shows as an id. */
+const nameOf = (u) => (u % 6 === 5 ? {} : { display_name: `${FIRST[u % FIRST.length]} ${LAST[u % LAST.length]}` });
+/** The days since a person made an account. */
+const ageOf = (u) => (u < PEOPLE ? 56 + (u % 5) * 6 : 13);
 
-/** A month of visits of people the demo knows, and a few new ones. */
-function visits(now) {
-  const next = dice(4);
+/** The people of the visits, as the app's own data has them. */
+const people = (now) => [...KNOWN, ...NEW].map((u) =>
+  JSON.stringify({ type: "person", id: `u${u}`, ...nameOf(u), role: roleOf(u), account: ACCOUNTS[u % 5], plan: planOf(u), created_at: new Date(now - ageOf(u) * DAY).toISOString() }));
+
+/** The visits of `who`, from `first` to `last` days ago; `checkout` is the
+ * share of them that reach it. */
+function visits(now, { who: ids, first, last, seed, checkout }) {
+  const next = dice(seed);
   // Apart, so that the clicks on Checkout change no other number.
-  const spot = dice(9);
+  const spot = dice(seed + 5);
   const of = (list) => list[Math.floor(next() * list.length)];
   const lines = [];
-  for (let u = 0; u < PEOPLE; u++) {
+  for (const u of ids) {
     const who = `u${u}`;
     const about = {
       $role: roleOf(u),
@@ -71,7 +86,7 @@ function visits(now) {
       $os: ["Windows", "macOS", "Linux", "Android"][u % 4],
       $sw: [390, 1920, 1366][u % 3],
     };
-    for (let d = 27; d >= 1; d -= 1 + Math.floor(next() * 4)) {
+    for (let d = first; d >= last; d -= 1 + Math.floor(next() * 4)) {
       const release = d < 10 ? "v2" : "v1";
       const session = `demo-${who}-${d}`;
       let at = now - d * DAY + Math.floor(next() * 5) * 3_600_000;
@@ -95,7 +110,7 @@ function visits(now) {
         click("/reports", "Sort", next() < 0.3 ? { $rage: true } : {});
         if (next() < 0.7) say("report_read", "/reports");
       }
-      if (next() < 0.6) {
+      if (next() < checkout) {
         say("$pageview", "/checkout");
         for (const field of ["name", "street", "postcode"]) say("$field", "/checkout", { $form: "address", $field: field, $ms: 1500 + Math.floor(next() * 9000), $changed: true });
         for (const [label, x, y, share] of [["Name", 0.2, 190, 0.8], ["Street", 0.22, 270, 0.75], ["Postcode", 0.2, 350, 0.8], ["Continue", 0.24, 480, 0.9], ["Order summary", 0.75, 190, 0.15], ["Back to the cart", 0.14, 560, 0.2]]) {
@@ -163,20 +178,80 @@ function recording(at, path) {
   ];
 }
 
-/** Fill the project at `server`. What is refused is said in `problems`. */
-export async function plant(server, token, metaDb, problems) {
-  const now = Date.now();
-  const call = async (method, path, body, type = "application/json") => {
+/** The calls of the public API. What is refused is said in `problems`. */
+const caller = (server, token, problems) => async (method, path, body, type = "application/json") => {
     const r = await fetch(`${server}${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": type }, body: typeof body === "string" || body === undefined ? body : JSON.stringify(body) });
     const answer = await r.text();
     if (!r.ok) problems.push(`demo data: ${method} ${path}: ${r.status} ${answer.slice(0, 200)}`);
     try { return JSON.parse(answer); } catch { return {}; }
   };
+
+/** The map, the people, and two months of visits: this month and the one
+ * before, so that a page has something to compare with. Fewer people reached
+ * Checkout the month before. */
+export async function basics(server, token, metaDb, problems) {
+  const now = Date.now();
+  const call = caller(server, token, problems);
+  await call("PUT", `${P}/feature-map`, MAP, "text/plain");
+  if (metaDb && existsSync(metaDb)) await shipped(server, token, metaDb, now, problems);
+  else console.log("demo data: no meta.db to write past releases in");
+  const all = [
+    ...people(now),
+    ...visits(now, { who: KNOWN, first: 55, last: 28, seed: 21, checkout: 0.25 }),
+    ...visits(now, { who: KNOWN, first: 27, last: 1, seed: 4, checkout: 0.6 }),
+    ...visits(now, { who: NEW, first: 12, last: 1, seed: 33, checkout: 0.6 }),
+    ...requests(now),
+  ];
+  const sent = await call("POST", `${P}/import`, all.join("\n"), "text/plain");
+  if (sent.rejected?.length) problems.push(`demo data: refused: ${JSON.stringify(sent.rejected.slice(0, 3))}`);
+}
+
+/** The map as saved before the visits (a feature that is new in the map has
+ * no month before), and two releases with the files that each one changed, as
+ * the server reads them from GitHub. The API address leads nowhere, so that
+ * the demo asks GitHub for nothing. */
+async function shipped(server, token, metaDb, now, problems) {
+  try {
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(metaDb);
+    const ago = (d) => Math.floor((now - d * DAY) / 1000);
+    db.exec("PRAGMA busy_timeout = 10000; BEGIN IMMEDIATE");
+    db.prepare("UPDATE feature_maps SET created_at = ? WHERE project = 'default'").run(new Date(now - 90 * DAY).toISOString());
+    db.exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('github_api', 'http://127.0.0.1:9')");
+    const deploy = db.prepare("INSERT INTO deploys (project, environment, release, sha, status, at, source, received_at, from_sha, first_commit_at) VALUES ('default', 'production', ?, ?, 'succeeded', ?, 'api', ?, ?, ?)");
+    const read = db.prepare("INSERT OR REPLACE INTO release_reads (project, environment, release, from_sha, sha, attempts, tried_at, fetched_at, commits_total, prs_total, files_total, first_commit_at) VALUES ('default', 'production', ?, ?, ?, 1, ?, ?, 0, 0, ?, ?)");
+    const matched = db.prepare("INSERT OR REPLACE INTO release_attribution (project, environment, release, from_sha, sha, map_version, features_with_paths, files, unmatched, skipped, features_total, computed_at) SELECT 'default', 'production', ?, ?, ?, max(version), 6, ?, 0, 0, ?, ? FROM feature_maps WHERE project = 'default'");
+    const touched = db.prepare("INSERT INTO release_attribution_features (project, environment, release, seq, feature, files) VALUES ('default', 'production', ?, ?, ?, ?)");
+    for (const [release, from, sha, at, changed] of [
+      ["v1", "00000009", "0000000a", 50, { search: 14, export: 9, billing: 6 }],
+      ["v2", "0000000a", "0000000b", 10, { reports: 8, search: 5, export: 3, checkout: 4 }],
+    ]) {
+      const features = Object.entries(changed);
+      const files = features.reduce((n, [, f]) => n + f, 0);
+      deploy.run(release, sha, ago(at), ago(at), from, ago(at + 3));
+      read.run(release, from, sha, ago(at), ago(at), files, ago(at + 3));
+      matched.run(release, from, sha, files, features.length, ago(at));
+      features.forEach(([feature, f], i) => touched.run(release, i, feature, f));
+    }
+    db.exec("COMMIT");
+    db.close();
+    // The token is stored sealed, so it goes through the form of the page.
+    const form = (path, body, cookie = "") => fetch(`${server}${path}`, { method: "POST", redirect: "manual", headers: { cookie }, body: new URLSearchParams(body) });
+    const session = (await form("/login", { token })).headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+    const linked = await form("/p/default/tickets/target", { repo: "example/shop", token: "made-up" }, session);
+    if (!(linked.headers.get("location") ?? "").includes("done=github")) problems.push(`demo data: the repository was not linked: ${linked.status}`);
+  } catch (e) {
+    problems.push(`demo data: the past releases: ${e.message}`);
+  }
+}
+
+/** Fill the project at `server`. What is refused is said in `problems`. */
+export async function plant(server, token, metaDb, problems) {
+  const now = Date.now();
+  const call = caller(server, token, problems);
   const day = (n) => new Date(now + n * DAY).toISOString().slice(0, 10);
 
-  await call("PUT", `${P}/feature-map`, MAP, "text/plain");
-  const sent = await call("POST", `${P}/import`, [...people(now), ...visits(now), ...requests(now)].join("\n"), "text/plain");
-  if (sent.rejected?.length) problems.push(`demo data: refused: ${JSON.stringify(sent.rejected.slice(0, 3))}`);
+  await basics(server, token, metaDb, problems);
 
   const key = (await call("GET", "/api/projects")).projects?.find((p) => p.id === "default")?.key;
   if (!key) problems.push("demo data: the project has no key in GET /api/projects");

@@ -96,7 +96,7 @@
       transition: block-size 320ms var(--ease-out), content-visibility 320ms allow-discrete;
     }
     :is(.disclose, .steps details)[open]::details-content { block-size: auto; }
-    .disclose summary > .icon:last-child { transition: rotate 240ms var(--ease-spring); }
+    .disclose > summary > .icon:last-child { transition: rotate 240ms var(--ease-spring); }
 
     /* The top bar gains its shadow over the first 64 px of scroll */
     @supports (animation-timeline: scroll()) {

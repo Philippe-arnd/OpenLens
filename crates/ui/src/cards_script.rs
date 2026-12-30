@@ -3,8 +3,9 @@
 //! the pages that hold such a card.
 //!
 //! Progressive enhancement: the links of a card show the previous and the
-//! next one without it. The script follows them on a swipe, and on the left
-//! and right arrows when the card has the focus. It never decides.
+//! next one without it. The script follows them on a swipe, on a drag with the
+//! mouse, and on the left and right arrows when the card has the focus. It
+//! never decides.
 
 /// The script, served at [`cards_src`].
 pub const CARDS_JS: &str = include_str!("../assets/cards.js");

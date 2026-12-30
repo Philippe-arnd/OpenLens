@@ -402,7 +402,9 @@ function read(store, now) {
     return [];
   }
 }
+var nameless = (body) => body.replace(/("\$display_name":)"(?:[^"\\]|\\.)+"/g, "$1null");
 function park(store, item) {
+  item.body = nameless(item.body);
   if (bytes(item.body) > PARK_CAP) return;
   const list = read(store, item.at);
   list.push(item);
@@ -789,11 +791,11 @@ function identify(id, dims = {}) {
     who = [id, dims];
     return;
   }
-  const { created_at, seats, ...traits } = writable(dims);
+  const { created_at, seats, display_name, ...traits } = writable(dims);
   state.uid = id;
   state.dims = { ...state.dims, ...traits };
   const created = createdAt(created_at);
-  const h = fnv(id + JSON.stringify(state.dims) + (created || "") + (seats || ""));
+  const h = fnv(id + JSON.stringify(state.dims) + (created || "") + (seats || "") + (display_name == null ? "" : "n" + display_name));
   const day = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
   const same = h === state.ih && day === state.iday;
   state.ih = h;
@@ -804,6 +806,7 @@ function identify(id, dims = {}) {
   const props = anon ? { $anon_distinct_id: anon } : {};
   if (created) props.$created_at = created;
   if (seats) props.$seats = seats;
+  if (display_name != null) props.$display_name = display_name;
   track("$identify", props);
   loadFlags();
 }
@@ -943,7 +946,7 @@ function flush(beacon = false) {
   for (const r of repeats.take()) enqueue(r.event, r.sid, r.props);
   if (!queue.length) return;
   const batch = queue;
-  const nameless = anonymous;
+  const nameless2 = anonymous;
   const body = `{"sent_at":"${(/* @__PURE__ */ new Date()).toISOString()}","batch":[${batch}]}`;
   queue = [];
   const url = `${cfg.host}/capture?key=${encodeURIComponent(cfg.key)}`;
@@ -952,7 +955,7 @@ function flush(beacon = false) {
     return;
   }
   const retry = () => {
-    if (consent === "granted" && (nameless || !anonymous)) queue = batch.concat(queue).slice(-MAX_QUEUE);
+    if (consent === "granted" && (nameless2 || !anonymous)) queue = batch.concat(queue).slice(-MAX_QUEUE);
   };
   post(url, body, body.length < 6e4, retry);
 }
@@ -1300,9 +1303,9 @@ function init(config) {
   mode = mode != null ? mode : config.mode;
   if (mode != null) {
     listen();
-    const nameless = mode !== "detailed";
-    if (nameless) turn(true);
-    tell(nameless || void 0, said === consent ? said : void 0, consent !== "denied" && state.last > 0, true);
+    const nameless2 = mode !== "detailed";
+    if (nameless2) turn(true);
+    tell(nameless2 || void 0, said === consent ? said : void 0, consent !== "denied" && state.last > 0, true);
   }
   arrive();
   if (consent === "denied") return;

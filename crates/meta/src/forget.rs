@@ -244,6 +244,7 @@ mod tests {
             role: Some("nurse"),
             account: None,
             plan: None,
+            name: None,
             at: at(s),
             signed_up: None,
         };

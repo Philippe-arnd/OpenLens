@@ -17,6 +17,7 @@ use serde_json::{Map, Value};
 pub mod address;
 pub mod ai;
 pub mod daily_id;
+pub mod display_name;
 pub mod facts;
 pub mod feedback;
 pub mod invite;
@@ -372,6 +373,9 @@ pub struct Normalized {
     pub events: Vec<Event>,
     /// Rejected events, by index in the incoming batch.
     pub rejected: Vec<(usize, EventError)>,
+    /// The name of each person whose `$identify` gave one, by id (D-451). No
+    /// event holds it.
+    pub names: std::collections::HashMap<String, String>,
 }
 
 /// Whether `id` is kept as an event's uuid: [`normalize_batch`] gives a new
@@ -406,9 +410,15 @@ pub fn normalize_batch(
         .map(|sent| received_at - sent);
 
     let mut out = Normalized::default();
-    for (i, raw) in batch.batch.into_iter().enumerate() {
+    for (i, mut raw) in batch.batch.into_iter().enumerate() {
+        let name = display_name::take(&mut raw);
         match normalize_event(project, raw, received_at, skew) {
-            Ok(ev) => out.events.push(ev),
+            Ok(ev) => {
+                if let Some(name) = name.filter(|_| ev.distinct_id != names::SERVER_ID) {
+                    out.names.insert(ev.distinct_id.clone(), name);
+                }
+                out.events.push(ev);
+            }
             Err(e) => out.rejected.push((i, e)),
         }
     }
