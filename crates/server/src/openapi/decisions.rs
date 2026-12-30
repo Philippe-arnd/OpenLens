@@ -60,7 +60,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/goals",
         "read",
-        "Goals and their progress: value, target, `gap`, days left, the projection at the deadline when there are 3 points, a status that is a fact (reached, missed, open or not measured), and `standing`, the value against the target: `better`, `close` (the target is inside the 95% `range`), `worse`, or `none` without a value or a known range (D-376). `n` is what a share is out of. `past_goals` holds the goals that ended, each with the value of its last day (`goal.ended`), written once; `last_value_pending` says that a goal is past its deadline and that value is still to be read.",
+        "Goals and their progress: value, target, `gap`, days left, the projection at the deadline when there are 3 points, a status that is a fact (reached, missed, open or not measured), and `standing`, the value against the target (`wanted`, in words): `better`, `close` (the target is inside the 95% `range`), `worse`, or `none` without a value or a known range (D-376). `n` is what a share is out of. `past_goals` holds the goals that ended, each with the value of its last day (`goal.ended`), written once; `last_value_pending` says that a goal is past its deadline and that value is still to be read.",
     ),
     (
         "POST",

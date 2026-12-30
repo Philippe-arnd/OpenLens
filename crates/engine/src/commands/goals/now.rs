@@ -68,6 +68,7 @@ fn block_of(kpi: &str) -> Option<Block> {
         "signup_rate" => Block::Lifecycle,
         "paid_conversion" => Block::Plans,
         "weekly_retention" => Block::Retention,
+        "churn" => Block::Churn,
         k if k.starts_with("success:") => Block::Features,
         _ => return None,
     })
@@ -78,6 +79,8 @@ fn part_of(kpi: &str) -> Option<WeeklyPart> {
     Some(match kpi {
         "lcp_p75" | "inp_p75" | "cls_p75" => WeeklyPart::Vitals,
         "revenue" => WeeklyPart::Revenue,
+        "performance" => WeeklyPart::Performance,
+        "active_people" => WeeklyPart::Active,
         k if k.starts_with("success:") => WeeklyPart::Success,
         k if k.starts_with("feature_adoption:") => WeeklyPart::Adoption,
         k if crate::not_great::is_kpi(k) => WeeklyPart::NotGreat,

@@ -6,7 +6,7 @@ use chrono::NaiveDate;
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
-use super::{RevenueWeeks, Weekly, fold_adoption, fold_revenue, fold_users, monday, users};
+use super::{RevenueWeeks, Weekly, fold_adoption, fold_revenue, fold_users, home, monday, users};
 use crate::board_blocks::only;
 use crate::keylist::among;
 use crate::population::{COUNTED_DAYS, FOLLOWED};
@@ -28,16 +28,22 @@ pub(crate) enum WeeklyPart {
     Adoption,
     /// The *Not great* answers.
     NotGreat,
+    /// Performance over the days of Home.
+    Performance,
+    /// The active people over the days of Home.
+    Active,
 }
 
 /// Every part.
-const EVERY: [WeeklyPart; 6] = [
+const EVERY: [WeeklyPart; 8] = [
     WeeklyPart::Users,
     WeeklyPart::Vitals,
     WeeklyPart::Success,
     WeeklyPart::Revenue,
     WeeklyPart::Adoption,
     WeeklyPart::NotGreat,
+    WeeklyPart::Performance,
+    WeeklyPart::Active,
 ];
 
 /// Measure [`Weekly`] over the last 16 weeks, every count of people made
@@ -150,7 +156,7 @@ pub(crate) async fn weekly_of(
             None => Ok(None),
         }
     };
-    let (u, own, v, rev, aw, a30, month, ng) = futures::join!(
+    let (u, own, v, rev, aw, a30, month, ng, home) = futures::join!(
         opt((wants(WeeklyPart::Users) || wants(WeeklyPart::Adoption)).then_some(users)),
         opt(followed),
         opt(wants(WeeklyPart::Vitals).then_some(vitals)),
@@ -162,6 +168,13 @@ pub(crate) async fn weekly_of(
             wants(WeeklyPart::NotGreat),
             crate::not_great::weeks(q, project, map, f)
         ),
+        Box::pin(home::read(
+            q,
+            project,
+            map,
+            f,
+            (wants(WeeklyPart::Performance), wants(WeeklyPart::Active)),
+        )),
     );
     let per_week = users::week_users(&u?.map(|r| r.rows).unwrap_or_default());
     let mut out = fold_users(&per_week, today);
@@ -175,6 +188,7 @@ pub(crate) async fn weekly_of(
         );
     }
     out.not_great = ng?;
+    out.home = home?;
     if let Some(rows) = rev? {
         let cut = whole::cut(&rows);
         let rows: Vec<(String, Option<String>, f64)> = rows

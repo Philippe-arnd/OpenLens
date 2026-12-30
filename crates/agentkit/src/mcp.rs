@@ -195,13 +195,13 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "goals",
                 effect: Effect::ReadOnly,
-                description: "Goals on KPIs and objectives: value now, target, deadline, status (reached, missed, open or not measured), `standing` against the target (better, close: too close to call, worse, or none), the gap to the target and the projection at the deadline, guardrails and whether they are breached, what moved each goal (releases with their effect, flag/survey/map changes and notes since it was set), suggested targets per KPI, and `not_available`: the business KPIs this project cannot set a goal on yet, with why. `past_goals`: those that ended, with the value of their last day, which does not change any more.",
+                description: "Goals on KPIs and objectives: value now, target, deadline, status (reached, missed, open or not measured), `wanted` (the target in words), `standing` against the target (better, close: too close to call, worse, or none), the gap to the target and the projection at the deadline, guardrails and whether they are breached, what moved each goal (releases with their effect, flag/survey/map changes and notes since it was set), suggested targets per KPI, and `not_available`: the KPIs this project cannot set a goal on yet, with why. `past_goals`: those that ended, with the value of their last day, which does not change any more.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
                 name: "set_goal",
                 effect: Effect::Additive,
-                description: "Set a goal: a KPI, a target in its units, and a deadline or a number of releases. The business KPIs (revenue, recurring_revenue, paid_conversion, signup_rate, weekly_retention, feature_adoption:<feature key>, and not_great or not_great:<feature> for the mood check, lower is better) are offered only when their data exists: `goals` lists those not available, and a refused one says why. Optional guardrails: KPIs that must not get worse.",
+                description: "Set a goal: a KPI, a target in its units, and a deadline or a number of releases. The business KPIs (revenue, recurring_revenue, paid_conversion, signup_rate, weekly_retention, feature_adoption:<feature key>, and not_great or not_great:<feature> for the mood check, lower is better), churn (lower is better) and performance (visits with every Web Vital good) are offered only when their data exists: `goals` lists those not available, and a refused one says why. Optional guardrails: KPIs that must not get worse.",
                 input_schema: json!({"type":"object","properties":with(json!({
                     "kpi":{"description":"The KPI key, from the suggestions of `goals`, or success:<feature>","type":"string"},
                     "target":{"description":"The value to reach, in the KPI's units (a share as 0 to 1)","type":"number"},

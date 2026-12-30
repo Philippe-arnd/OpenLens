@@ -125,7 +125,8 @@ pub struct Evaluated {
     pub choices: Vec<GoalChoice>,
     /// Every objective.
     pub objectives: Vec<ObjectiveRow>,
-    /// The business KPIs (#714) this project cannot set a goal on now:
+    /// The KPIs that need data of their own (#714) and that this project
+    /// cannot set a goal on now:
     /// (key, label, why), so a refusal says why (rule 11).
     pub unavailable: Vec<(String, String, String)>,
     /// Why the weekly values could not be read, when they could not: a
@@ -152,6 +153,7 @@ impl Serialize for Evaluated {
                 // Better, too close to call or worse (D-376); none without a
                 // value, or a range for one that is not exact.
                 v["standing"] = json!(r.standing);
+                v["wanted"] = json!(goals::wanted(r.goal.target, r.goal.up, r.share));
                 if let Some(range) = r.behind.spread.range() {
                     v["range"] = json!(range);
                 }
