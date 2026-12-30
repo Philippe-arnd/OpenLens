@@ -60,7 +60,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/goals",
         "read",
-        "Goals and their progress: value, target, `gap`, days left, the projection at the deadline when there are 3 points, a status that is a fact (reached, missed, open or not measured), and `standing`, the value against the target: `better`, `close` (the target is inside the 95% `range`), `worse`, or `none` without a value or a known range (D-376). `n` is what a share is out of.",
+        "Goals and their progress: value, target, `gap`, days left, the projection at the deadline when there are 3 points, a status that is a fact (reached, missed, open or not measured), and `standing`, the value against the target: `better`, `close` (the target is inside the 95% `range`), `worse`, or `none` without a value or a known range (D-376). `n` is what a share is out of. `past_goals` holds the goals that ended, each with the value of its last day (`goal.ended`), written once; `last_value_pending` says that a goal is past its deadline and that value is still to be read.",
     ),
     (
         "POST",
@@ -79,6 +79,12 @@ pub(super) const ROUTES: &[super::Route] = &[
         "/api/projects/{project}/timeline",
         "write",
         "Add a timeline note.",
+    ),
+    (
+        "PATCH",
+        "/api/projects/{project}/goals/{goal}",
+        "write",
+        "Change a goal that still runs: `target`, `deadline` or `releases` (counted from today), `owner`, `guardrails` (in place of those it has; `[]` for none). A field left out keeps its value, and so do the goal's id, KPI, baseline and day of creation.",
     ),
     (
         "DELETE",

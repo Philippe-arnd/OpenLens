@@ -1,6 +1,32 @@
-//! The forms of the *Alerts* tab.
+//! The *Alerts* tab: what it shows, and its forms.
 
 use super::*;
+
+/// The alert settings as the tab shows them, with the card of the channels.
+pub(super) async fn view(
+    state: &AppState,
+    project: &str,
+    channels: Option<maud::Markup>,
+) -> Result<openlens_ui::AlertsView, Error> {
+    let a = alerts::GetSettings::run(state, &Caller::default(), project_input(project))
+        .await?
+        .settings;
+    Ok(openlens_ui::AlertsView {
+        down: a.down,
+        down_wait: a.down_wait,
+        cert: a.cert,
+        budget_spent: a.budget_spent,
+        stopped: openlens_engine::rules::upgrade::to_review(&state.meta, project),
+        quiet: a.quiet,
+        health_detected: alerts::health::is_unset(&a.health_path)
+            .then(|| alerts::health::probe_path(&state.meta, project, &a))
+            .filter(|d| d != "/"),
+        health_path: a.health_path,
+        email: a.email,
+        smtp: crate::digest::login_mail().is_some(),
+        channels,
+    })
+}
 
 #[derive(Deserialize)]
 pub(crate) struct AlertsForm {

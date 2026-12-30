@@ -29,6 +29,7 @@ pub mod cache;
 mod capacity;
 mod capture;
 mod check_ins;
+mod churn_daily;
 pub mod closed_days;
 mod cohorts;
 mod cold;

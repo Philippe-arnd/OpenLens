@@ -255,35 +255,37 @@ async fn page_at(
     };
     // Times on the page follow the reader (D-137), not the project.
     let zone = crate::auth::tz_for(&state, &headers);
-    let app_url = match state.meta.project_setting(&p.id, "app_url") {
-        Ok(u) => u,
-        Err(e) => return unread(&e),
-    };
-    let map_version = match state.meta.feature_map(&p.id) {
-        Ok(m) => m.map(|(v, _)| v),
-        Err(e) => return unread(&e),
-    };
-    let shares = if tab == openlens_ui::SettingsTab::Sharing {
-        state.meta.share_links(&p.id)
+    // Each tab reads what it shows, and nothing of the others: a part that
+    // cannot be read then stops the tabs that need it only.
+    let sharing = tab == openlens_ui::SettingsTab::Sharing;
+    let address = sharing || tab == openlens_ui::SettingsTab::General;
+    let (app_url, detected) = if address {
+        match state.meta.project_setting(&p.id, "app_url") {
+            Ok(u) => (u, crate::icon::detected_origin(&state, &p.id).await),
+            Err(e) => return unread(&e),
+        }
     } else {
-        Ok(Vec::new())
+        (None, None)
     };
-    let shares = match shares {
-        Ok(l) => l,
-        Err(e) => return unread(&e),
+    let (checks, map_version) = if tab == openlens_ui::SettingsTab::Install {
+        match state.meta.feature_map(&p.id) {
+            Ok(m) => (
+                install::checks(&state, &p.id).await,
+                m.map(|(version, _)| version),
+            ),
+            Err(e) => return unread(&e),
+        }
+    } else {
+        (None, None)
     };
-    let detected = crate::icon::detected_origin(&state, &p.id).await;
-    let checks = install::checks(&state, &p.id).await;
-    // The latest releases, suggested on the share-link form (#403).
-    let releases: Vec<String> = openlens_engine::filter_options(
-        &state.query,
-        &p.id,
-        &crate::api::FilterQuery::default().filters(&zone),
-        None,
-    )
-    .await
-    .map(|b| b.newest_releases.into_iter().map(|r| r.release).collect())
-    .unwrap_or_default();
+    let (shares, releases) = if sharing {
+        match state.meta.share_links(&p.id) {
+            Ok(l) => (l, latest_releases(&state, &p.id, &zone).await),
+            Err(e) => return unread(&e),
+        }
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let yesterday = {
         let now = chrono::Utc::now() - chrono::Duration::days(1);
         now.format("%Y-%m-%d").to_string()
@@ -354,23 +356,15 @@ async fn page_at(
         _ => None,
     };
     let host = crate::public_url(&headers);
-    let status_page = if tab == openlens_ui::SettingsTab::Sharing {
+    let status_page = if sharing {
         crate::status_page::card(&state, &p, &host, viewer.admin).await
     } else {
         None
     };
-    let a = match alerts::GetSettings::run(&state, &Caller::default(), project_input(&p.id)).await {
-        Ok(a) => a.settings,
-        Err(e) => {
-            let title = "The settings could not be read now";
-            let page = (StatusCode::SERVICE_UNAVAILABLE, title);
-            return crate::documents::failed_page(&state, &p.id, page, &e);
-        }
-    };
-    let channels = if tab == openlens_ui::SettingsTab::Alerts {
+    let alerts = if tab == openlens_ui::SettingsTab::Alerts {
         // `?confirm=remove&item=<id>`: a channel's removal dialog (#681).
         let pending = openlens_ui::Pending::parse(nq.confirm.as_deref(), nq.item.as_deref());
-        crate::alert_channels::project_card(
+        let channels = crate::alert_channels::project_card(
             &state,
             &headers,
             &p.id,
@@ -378,9 +372,22 @@ async fn page_at(
             pending.as_ref(),
             nq.failed.as_ref(),
         )
-        .await
+        .await;
+        match alerts_form::view(&state, &p.id, channels).await {
+            Ok(a) => a,
+            Err(e) => {
+                let title = "The settings could not be read now";
+                let page = (StatusCode::SERVICE_UNAVAILABLE, title);
+                return crate::documents::failed_page(&state, &p.id, page, &e);
+            }
+        }
     } else {
-        None
+        openlens_ui::AlertsView::default()
+    };
+    let setup = if tab == openlens_ui::SettingsTab::General {
+        setup_steps(&state, &p.id)
+    } else {
+        Vec::new()
     };
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
@@ -417,27 +424,20 @@ async fn page_at(
                 confirm: openlens_ui::Confirm::parse(nq.confirm.as_deref()),
                 errors,
                 pending: openlens_ui::Pending::parse(nq.confirm.as_deref(), nq.item.as_deref()),
-                setup: setup_steps(&state, &p.id),
-                alerts: {
-                    openlens_ui::AlertsView {
-                        down: a.down,
-                        down_wait: a.down_wait,
-                        cert: a.cert,
-                        budget_spent: a.budget_spent,
-                        stopped: openlens_engine::rules::upgrade::to_review(&state.meta, &p.id),
-                        quiet: a.quiet,
-                        health_detected: alerts::health::is_unset(&a.health_path)
-                            .then(|| alerts::health::probe_path(&state.meta, &p.id, &a))
-                            .filter(|d| d != "/"),
-                        health_path: a.health_path,
-                        email: a.email,
-                        smtp: crate::digest::login_mail().is_some(),
-                        channels,
-                    }
-                },
+                setup,
+                alerts,
             },
         ),
     )
+}
+
+/// The latest releases, suggested on the share-link form (#403).
+async fn latest_releases(state: &AppState, project: &str, zone: &str) -> Vec<String> {
+    let f = crate::api::FilterQuery::default().filters(zone);
+    openlens_engine::filter_options(&state.query, project, &f, None)
+        .await
+        .map(|b| b.newest_releases.into_iter().map(|r| r.release).collect())
+        .unwrap_or_default()
 }
 
 /// The setup steps of a project (#403): its checklist in `setup.status`

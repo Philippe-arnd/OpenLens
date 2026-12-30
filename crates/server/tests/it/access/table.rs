@@ -164,6 +164,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("DELETE", "/api/projects/{project}/flags/{key}", Api),
     ("PUT", "/api/projects/{project}/flags/{key}", Api),
     ("PATCH", "/api/projects/{project}/flags/{key}", Api),
+    ("PATCH", "/api/projects/{project}/goals/{goal}", Api),
     ("DELETE", "/api/projects/{project}/goals/{goal}", Api),
     ("POST", "/api/projects/{project}/objectives", Api),
     (
@@ -597,6 +598,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/assets/palette/{file}", Public),
     ("GET", "/assets/toast/{file}", Public),
     ("GET", "/assets/filters/{file}", Public),
+    ("GET", "/assets/info/{file}", Public),
     ("GET", "/assets/favicon.svg", Public),
     ("GET", "/favicon.ico", Public),
     ("GET", "/theme/{mode}", Public),

@@ -15,13 +15,14 @@ use crate::auth;
 use crate::web::html_page;
 
 /// The audit entries shown, each worded in [`collect`].
-const CHANGES: [&str; 6] = [
+const CHANGES: [&str; 7] = [
     "flag.save",
     "flag.delete",
     "survey.save",
     "survey.delete",
     "feature_map.save",
     "goal.set",
+    "goal.change",
 ];
 
 /// Everything that happened since `days` ago, newest first, on the days of
@@ -66,6 +67,7 @@ pub(crate) fn collect(
             "survey.delete" => "A survey was deleted".to_owned(),
             "feature_map.save" => format!("Feature map {detail}"),
             "goal.set" => "A goal was set".to_owned(),
+            "goal.change" => "A goal was changed".to_owned(),
             _ => continue,
         };
         out.push(openlens_ui::Mark {

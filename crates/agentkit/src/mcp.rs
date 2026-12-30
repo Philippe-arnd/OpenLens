@@ -195,7 +195,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "goals",
                 effect: Effect::ReadOnly,
-                description: "Goals on KPIs and objectives: value now, target, deadline, status (reached, missed, open or not measured), `standing` against the target (better, close: too close to call, worse, or none), the gap to the target and the projection at the deadline, guardrails and whether they are breached, what moved each goal (releases with their effect, flag/survey/map changes and notes since it was set), suggested targets per KPI, and `not_available`: the business KPIs this project cannot set a goal on yet, with why.",
+                description: "Goals on KPIs and objectives: value now, target, deadline, status (reached, missed, open or not measured), `standing` against the target (better, close: too close to call, worse, or none), the gap to the target and the projection at the deadline, guardrails and whether they are breached, what moved each goal (releases with their effect, flag/survey/map changes and notes since it was set), suggested targets per KPI, and `not_available`: the business KPIs this project cannot set a goal on yet, with why. `past_goals`: those that ended, with the value of their last day, which does not change any more.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
@@ -393,6 +393,8 @@ impl<A: Api> OpenLensTools<A> {
         tools.extend(crate::mcp_map::specs());
         // What the app sends (#1334).
         tools.extend(crate::mcp_arrivals::specs());
+        // Changing a goal (D-380).
+        tools.extend(crate::mcp_goals::specs());
         // Approval requests (#804).
         tools.extend(crate::mcp_approvals::specs());
         // Alert rules (#1139).
@@ -949,6 +951,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 .or_else(|| crate::mcp_tokens::call(c, name, args))
                 .or_else(|| crate::mcp_map::call(c, name, args))
                 .or_else(|| crate::mcp_arrivals::call(c, name, args))
+                .or_else(|| crate::mcp_goals::call(c, name, args))
                 .or_else(|| crate::mcp_approvals::call(c, name, args))
                 .or_else(|| crate::mcp_alert_rules::call(c, name, args))
                 .or_else(|| crate::mcp_orders::call(c, name, args))
