@@ -25,9 +25,11 @@ mod check_ins;
 mod components;
 mod connect_app;
 mod cost;
+mod css;
 mod delivery;
 mod dependencies_table;
 mod page_parts;
+pub use css::CSS;
 pub use dependencies_table::ErrorsBackend;
 mod detail;
 mod entry;
@@ -171,10 +173,6 @@ pub use status_page::{
 };
 pub use team::*;
 pub use totp::{TotpCard, login_code, totp_recovery_codes};
-
-/// Stylesheet, served at [`css_href`] (and at `/assets/app.css` for pages
-/// cached before #579).
-pub const CSS: &str = include_str!("../assets/app.css");
 
 /// The stylesheet's file name under `/assets/app/`: the start of its
 /// SHA-256 and `.css`. A new release changes the name, so the browser may
@@ -513,12 +511,13 @@ mod script_rule_tests;
 
 #[cfg(test)]
 mod css_budget_tests {
-    /// The gzip budget of `app.css` (docs/design/ui-v2/README.md §3.1),
+    /// The gzip budget of the stylesheet (docs/design/ui-v2/README.md §3.1),
     /// revised in #579 to the pruned size rounded up to the next kB, then
     /// to 24 kB with the owner's OK (#841) for the onboarding's icons and
-    /// motion, then to 28 kB for the v3 data views (D-167): the hashed,
-    /// immutable URL makes it a once-per-release download.
-    const BUDGET_GZ: usize = 28 * 1024;
+    /// motion, then to 28 kB for the v3 data views (D-167), then to
+    /// 34 kB for UI v4 (D-377): the hashed, immutable URL makes it a
+    /// once-per-release download.
+    const BUDGET_GZ: usize = 34 * 1024;
 
     fn gzip_best(s: &str) -> usize {
         use std::io::Write;
@@ -532,7 +531,7 @@ mod css_budget_tests {
         let size = gzip_best(crate::CSS);
         assert!(
             size <= BUDGET_GZ,
-            "app.css is {size} bytes gzipped, over its {BUDGET_GZ}-byte budget (§3.1)"
+            "the stylesheet is {size} bytes gzipped, over its {BUDGET_GZ}-byte budget (§3.1)"
         );
     }
 }
