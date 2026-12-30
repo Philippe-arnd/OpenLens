@@ -75,12 +75,18 @@ pub(crate) fn full_filters(page: &str) -> String {
 }
 
 /// What a whole page has inside its `<main>`, whatever attributes the tag
-/// carries (`id="main"`, the skip link's target, #680).
-fn main_content(page: &str) -> Option<&str> {
+/// carries (`id="main"`, the skip link's target, #680), without the filters
+/// and the tabs, which the shell sent already.
+pub(crate) fn main_content(page: &str) -> Option<&str> {
     let open = page.find("<main")?;
     let start = open + page.get(open..)?.find('>')? + 1;
     let end = page.rfind("</main>")?;
-    page.get(start..end)
+    let inner = page.get(start..end)?;
+    Some(
+        inner
+            .split_once(openlens_ui::PAGE_START)
+            .map_or(inner, |(_, body)| body),
+    )
 }
 
 #[cfg(test)]
@@ -138,6 +144,15 @@ mod tests {
         // The content lands after the panel, in the same `<main>`.
         assert!(second.starts_with("<p>the flow</p></main>"), "{second}");
         assert!(!second.contains("<main"), "{second}");
+    }
+
+    /// The shell has the filters and the tabs: a second bar would open the
+    /// first one's lists.
+    #[test]
+    fn the_content_sent_later_has_no_second_bar() {
+        let start = openlens_ui::PAGE_START;
+        let page = format!("<main id=\"main\"><nav>tabs</nav>{start}<h1>Flow</h1></main>");
+        assert_eq!(main_content(&page), Some("<h1>Flow</h1>"));
     }
 
     #[test]

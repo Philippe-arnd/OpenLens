@@ -51,9 +51,18 @@ pub(crate) async fn live(
             crate::replay::keep_recorded(&state, &p.id, &mut l.events, |r| &mut r.session_id).await;
             // No event is read for the checks: this page loads every 10 s.
             let uptime = alerts::uptime(&state.meta, &p.id, alerts::status(&state.meta, &p.id));
+            // The environments only: this page loads every 10 s, and the
+            // roles and the releases read events.
+            let mut bar = openlens_engine::Board::default();
+            if let Some(stored) = block(&p.id, "environments", state.query.raw_summary(&p.id).await)
+            {
+                bar.environments = stored.environments;
+            }
+            crate::environments::offer(&state, &p.id, &mut bar, &f.environment).await;
             let view = openlens_ui::LiveView {
                 live: &l,
                 uptime: &uptime,
+                bar: &bar,
                 more,
             };
             let mut r = html_page(StatusCode::OK, openlens_ui::live(&info, &f, &view));

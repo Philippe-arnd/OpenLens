@@ -1,0 +1,179 @@
+// One screenshot per mockup of UI v4, under the mockup's own name, so that a
+// person can put the two side by side: `mockups/<Name>-<theme>.png` for the
+// wide screen, `mockups/<Name>Phone-<theme>.png` at 390 px.
+//
+// These shots compare looks; the checks are in screens.mjs. A page that does
+// not answer is a problem, but a dialog or a row that is not there is only
+// said in the log: a mockup may be ahead of the product.
+import { mkdirSync } from "node:fs";
+
+const P = "/p/default";
+const FEW = "/p/first-days";
+
+/** Click the first of `selectors` that shows. */
+const press = (...selectors) => async (tab) => {
+  for (const s of selectors) {
+    const it = tab.locator(s).filter({ visible: true }).first();
+    if (await it.count()) {
+      await it.click();
+      return;
+    }
+  }
+  throw new Error(`nothing to press: ${selectors.join(" or ")}`);
+};
+/** Follow the first link whose address starts with `start`. */
+const follow = (start) => async (tab) => {
+  const to = await tab.locator(`main a[href^="${start}"]`).evaluateAll((all) => all.map((a) => a.getAttribute("href")).find((h) => !/[?]|\/history$/.test(h)));
+  if (!to) throw new Error(`no link to ${start}`);
+  await tab.goto(new URL(to, tab.url()).href);
+};
+/** Drag the first decision to the left, as a thumb does. */
+const swipe = async (tab) => {
+  const box = await tab.locator(".ncard").first().boundingBox();
+  if (!box) throw new Error("no decision to swipe");
+  const y = box.y + Math.min(60, box.height / 2);
+  const cdp = await tab.context().newCDPSession(tab);
+  const touch = (type, x) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  await touch("touchStart", 320);
+  for (const x of [280, 230, 180, 150]) await touch("touchMove", x);
+};
+
+// [mockup, address, what to do first, where: "wide", "phone" or both]
+const SCREENS = [
+  ["HomeA3", P],
+  ["HomeFirstDays", FEW],
+  ["HomeA3Perf", `${P}?m=performance`],
+  ["HomeChurn", `${P}?m=churn`],
+  ["HomeErrors", `${P}?m=errors`],
+  ["HomeInfo", P, press(".kpi-info", "main .info-btn", "main button[popovertarget]"), "phone"],
+  ["NextActions", `${P}/actions`],
+  ["NextDetail", `${P}/actions`, follow(`${P}/actions/`)],
+  ["NextWhy", `${P}/actions`, press("[popovertarget^=why-]", ".ncard details > summary")],
+  ["NextHistory", `${P}/actions/history`],
+  ["NextSwipe", `${P}/actions`, swipe, "phone"],
+  ["Ask", `${P}/ask`],
+  ["Releases", `${P}/releases`],
+  ["Timeline", `${P}/timeline`],
+  ["Live", `${P}/live`],
+  ["Uptime", `${P}/uptime`],
+  ["AlertRules", `${P}/rules`],
+  ["AlertRuleNew", `${P}/rules/edit`],
+  ["Errors", `${P}/errors`],
+  ["Routes", `${P}/routes`],
+  ["Replays", `${P}/replays`],
+  ["Replay", `${P}/replays/recorded-0`],
+  ["Events", `${P}/events`],
+  ["Pages", `${P}/pages`],
+  ["Heatmap", `${P}/heatmap`],
+  ["Forms", `${P}/forms`],
+  ["Flow", `${P}/flows`],
+  ["Audience", `${P}/audience`],
+  ["Person", `${P}/people/u2`],
+  ["Retention", `${P}/retention`],
+  ["Churn", `${P}/churn`],
+  ["Acquisition", `${P}/acquisition`],
+  ["Revenue", `${P}/revenue`],
+  // `/map` until the page has its own address.
+  ["Features", [`${P}/features`, `${P}/map`]],
+  ["Feature", `${P}/features/checkout`],
+  ["Goals", `${P}/goals`],
+  ["GoalsSet", `${P}/goals?set`, undefined, "wide"],
+  ["Flags", `${P}/flags`],
+  ["Surveys", `${P}/surveys`],
+  ["Feedback", `${P}/feedback`],
+  ["Handbook", `${P}/handbook`],
+  ["Digest", `${P}/digest`],
+  ["Settings", `${P}/settings`],
+  ["SettingsInstall", `${P}/settings/install`],
+  ["SettingsAlerts", `${P}/settings/alerts`],
+  ["SettingsSharing", `${P}/settings/sharing`],
+  ["SettingsEnv", `${P}/settings/environments`],
+  ["SettingsData", `${P}/settings/data`],
+  ["Admin", "/settings"],
+  ["Team", "/users"],
+  ["TeamInvite", "/users", press("[popovertarget=invite]", "main .heading button", "main button[popovertarget]")],
+  ["AdminTokens", "/settings/tokens"],
+  ["AdminAI", "/settings/ai"],
+  ["AdminAlerts", "/settings/alerts"],
+  ["AdminStatus", "/settings/status-page"],
+  ["AdminStorage", "/settings/storage"],
+  ["AdminAbout", "/settings/about"],
+  ["AdminAudit", "/audit"],
+  ["Palette", P, (tab) => tab.keyboard.press("Control+k"), "wide"],
+  ["Nav", P, press(".bar-btn[popovertarget=nav-drawer]"), "phone"],
+];
+// A dialog and a menu stand over the page: only what the screen shows.
+const ONE_SCREEN = new Set(["HomeInfo", "NextWhy", "NextSwipe", "TeamInvite", "Palette", "Nav"]);
+
+/** Home before anything is set up, and a project of a few days. To call
+ * before the demo data is planted. */
+export async function firstDays(browser, server, token, out, problems) {
+  mkdirSync(`${out}/mockups`, { recursive: true });
+  const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+  const made = await fetch(`${server}/api/projects`, { method: "POST", headers, body: JSON.stringify({ name: "First days" }) });
+  const project = made.ok ? await made.json() : {};
+  if (project.id !== "first-days") problems.push(`mockups: the project of the first days: ${made.status} ${project.id}`);
+  const now = Date.now();
+  const batch = Array.from({ length: 24 }, (_, i) => ({
+    event: "$pageview", distinct_id: `p${i % 6}`, session_id: `first-${i % 6}`, timestamp: new Date(now - i * 240_000).toISOString(),
+    properties: { $pathname: ["/home", "/orders", "/settings"][i % 3], $environment: "production" },
+  }));
+  const sent = await fetch(`${server}/capture`, { method: "POST", headers, body: JSON.stringify({ key: project.key, batch }) });
+  if (!sent.ok) problems.push(`mockups: the events of the first days: ${sent.status}`);
+  await each(browser, server, token, out, problems, [["HomeMissing", P]]);
+}
+
+/** Every other screen. To call once the demo data is there. */
+export async function mockups(browser, server, token, out, problems) {
+  mkdirSync(`${out}/mockups`, { recursive: true });
+  await each(browser, server, token, out, problems, SCREENS);
+  const { ctx, tab } = await signedIn(browser, server, token, "wide");
+  for (const theme of ["light", "dark"]) {
+    await tab.goto(`${server}/theme/${theme}`);
+    await tab.goto(`${server}${P}`);
+    await tab.goto(`${server}/nav/collapsed`);
+    await tab.goto(`${server}${P}`);
+    await tab.screenshot({ path: `${out}/mockups/Rail-${theme}.png` });
+    await tab.goto(`${server}/nav/expanded`);
+  }
+  await ctx.close();
+}
+
+async function signedIn(browser, server, token, size) {
+  const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
+  const ctx = await browser.newContext({ ...(size === "phone" ? phone : { viewport: { width: 1440, height: 900 } }), deviceScaleFactor: 1, reducedMotion: "reduce" });
+  const tab = await ctx.newPage();
+  tab.setDefaultTimeout(15_000);
+  await tab.goto(`${server}/login`);
+  await tab.fill("input[name=token]", token);
+  await Promise.all([tab.waitForNavigation(), tab.click("button[type=submit]")]);
+  return { ctx, tab };
+}
+
+async function each(browser, server, token, out, problems, screens) {
+  const notes = new Set();
+  for (const size of ["wide", "phone"]) {
+    const { ctx, tab } = await signedIn(browser, server, token, size);
+    for (const theme of ["light", "dark"]) {
+      await tab.goto(`${server}/theme/${theme}`);
+      for (const [name, address, act, only] of screens) {
+        if (only && only !== size) continue;
+        const shown = `${name}${size === "phone" ? "Phone" : ""}`;
+        let status = 0;
+        for (const path of [address].flat()) {
+          status = (await tab.goto(`${server}${path}`))?.status() ?? 0;
+          if (status === 200) break;
+        }
+        if (status !== 200) problems.push(`mockups: ${shown}: HTTP ${status}`);
+        try {
+          await act?.(tab);
+        } catch (e) {
+          notes.add(`${shown}: ${e.message.split("\n")[0]}`);
+        }
+        await tab.screenshot({ path: `${out}/mockups/${shown}-${theme}.png`, fullPage: !ONE_SCREEN.has(name) });
+      }
+    }
+    await ctx.close();
+  }
+  if (notes.size) console.log(`mockups not reached (not failing):\n${[...notes].join("\n")}`);
+}

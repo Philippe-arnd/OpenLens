@@ -15,6 +15,8 @@ pub struct LiveView<'a> {
     pub live: &'a Live,
     /// The checks of the app and its open alerts.
     pub uptime: &'a Uptime,
+    /// The environments that the filter offers.
+    pub bar: &'a Board,
     /// *Roles and pages* is open. It is in the address: the page loads
     /// again every 10 seconds, which would close it.
     pub more: bool,
@@ -89,7 +91,7 @@ fn now_card(p: &ProjectInfo<'_>, f: &Filters, l: &Live) -> Markup {
                     // Nobody in the last 30 minutes: the events are those of
                     // the last 24 hours, so the newest says since when.
                     @if l.all_visitors_30m == 0 {
-                        p.live-n { @match &since {
+                        p.live-n.none { @match &since {
                             Some(t) => { "Nobody since " (t) },
                             None => "Nobody in the last 24 hours",
                         } }
@@ -117,7 +119,7 @@ fn check(tone: Tone, icon_name: &str, title: Markup, line: Markup) -> Markup {
     html! {
         li class=(tone.class()) {
             (icon(icon_name))
-            div { strong { (title) } @if !line.0.is_empty() { div.muted.small { (line) } } }
+            div { strong { (title) } @if !line.0.is_empty() { " " div.line.muted.small { (line) } } }
         }
     }
 }
@@ -170,7 +172,7 @@ fn answers(pid: &str, tz: &str, u: &Uptime) -> Markup {
                 html! { "OpenLens asks again every minute. " (link("/uptime", "Open Uptime")) },
             ),
             last => check(
-                Tone::Quiet,
+                Tone::Better,
                 "circle-check",
                 html! { "The app answers" },
                 html! {
@@ -207,7 +209,7 @@ fn errors(p: &ProjectInfo<'_>, f: &Filters, l: &Live) -> Markup {
     };
     match (l.error_sessions_30m, l.errors_30m) {
         (0, 0) => check(
-            Tone::Quiet,
+            Tone::Better,
             "circle-check",
             html! { "No session with an error" },
             html! { "in 30 minutes" },
@@ -245,7 +247,7 @@ fn alerts(pid: &str, tz: &str, u: &Uptime) -> Markup {
     let open = &u.status.open;
     if open.is_empty() {
         return check(
-            Tone::Quiet,
+            Tone::Better,
             "circle-check",
             html! { "No alert is open" },
             html! {},
@@ -303,7 +305,7 @@ fn latest(p: &ProjectInfo<'_>, f: &Filters, l: &Live) -> Markup {
         .date_naive()
         .to_string();
     html! {
-        section.card aria-labelledby="latest-h" {
+        section.card.wide aria-labelledby="latest-h" {
             div.section-head {
                 h2 #latest-h { "Latest" }
                 a.small href=(detail_url(p.id, "/events", f)) { "All events" }
@@ -312,12 +314,9 @@ fn latest(p: &ProjectInfo<'_>, f: &Filters, l: &Live) -> Markup {
             ul.live-last { @for e in &l.events {
                 @let (day, time) = day_and_time(&e.timestamp, &f.tz);
                 li {
-                    time.num.muted.small datetime=(e.timestamp) { @if day != today { (day_label(&day)) " " } (time) }
-                    span {
-                        @if e.distinct_id == "$server" { span.mono { "Server" } } @else { (crate::tables::user_cell(p.id, &e.distinct_id)) }
-                        br;
-                        (did(p.id, e))
-                    }
+                    time.num.muted datetime=(e.timestamp) { @if day != today { (day_label(&day)) " " } (time) }
+                    span.who { @if e.distinct_id == "$server" { "Server" } @else { (crate::tables::user_cell(p.id, &e.distinct_id)) } }
+                    span.did.worse[e.event == "$error"] { (did(p.id, e)) }
                     @if let Some(s) = &e.session_id {
                         a.icon-link href={ "/p/" (p.id) "/replays/" (url_enc(s)) "?at=" (url_enc(&e.timestamp)) } title="Replay this moment" aria-label="Replay this moment" { (icon("play")) }
                     }
@@ -384,26 +383,24 @@ fn roles_and_pages(p: &ProjectInfo<'_>, f: &Filters, l: &Live, open: bool) -> Ma
 pub fn live(p: &ProjectInfo<'_>, f: &Filters, v: &LiveView<'_>) -> Markup {
     let l = v.live;
     let quiet = l.all_visitors_30m == 0;
-    let refresh = html! {
-        span.signal.refresh {
-            span class=(if quiet { "live-dot off" } else { "live-dot" }) aria-hidden="true" {}
-            "Refreshes every 10 s"
-        }
-    };
+    let own: &[(&str, &str)] = if v.more { &[("more", "1")] } else { &[] };
     layout_in(
         "Live",
         Some(p),
-        refresh,
+        crate::components::environment_bar(p.id, v.bar, f, "/live", own),
         html! {
             (crate::page_head(&crate::PageHead {
                 title: "Live",
-                about: None,
-                line: html! { "What happens now in " strong { (f.environment) } ". An event shows after a few seconds." },
+                about: Some(html! { "What happens now in the environment you picked. An event shows after a few seconds." }),
+                line: html! {
+                    span class=(if quiet { "live-dot off" } else { "live-dot" }) aria-hidden="true" {}
+                    " Refreshes every 10 s"
+                },
                 actions: html! {},
             }))
             div.grid.live {
                 (now_card(p, f, l))
-                section.card.wide aria-labelledby="fine-h" {
+                section.card aria-labelledby="fine-h" {
                     h2 #fine-h { "Is everything fine?" (glossary::bubble("live-fine-i", "Is everything fine?", html! {
                         "OpenLens asks production every minute whether it answers. The alerts are those of the project, whatever the filters."
                     })) }

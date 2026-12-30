@@ -19,7 +19,7 @@
   }
   @media print {
     :root:has(.handbook) { color-scheme: light; --bg: #fff; --surface: #fff; --raised: #fff; --ink: #000; --ink-2: #000; --muted: #000; }
-    :root:has(.handbook) :is(.skip-link, .side, .topbar, .subnav, .more-menu, .btn, .copy-row, .kpi-info, .no-print, footer, .hb-line > summary > .icon) { display: none; }
+    :root:has(.handbook) :is(.skip-link, .side, .topbar, .page-tools, .subnav, .more-menu, .btn, .copy-row, .kpi-info, .no-print, footer, .hb-line > summary > .icon) { display: none; }
     :root:has(.handbook) :is(body, main, .handbook, .card) { display: block; overflow: visible; margin: 0; padding: 0; border: 0; background: #fff; box-shadow: none; }
     .hb-line { break-inside: avoid; } .handbook h2 { break-after: avoid; }
     .hb-line::details-content { block-size: auto; content-visibility: visible; }

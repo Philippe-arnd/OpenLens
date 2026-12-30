@@ -344,7 +344,7 @@ fn the_phone_menu_names_every_section_without_a_script() {
     assert!(!html.replace(crate::palette_tag(), "").contains("<script"));
 }
 
-/// #1028 B3: the phone's bar holds the logo, the title, Search and Menu,
+/// #1028 B3: the phone's bar holds the logo, the project, Search and Menu,
 /// each a 44 px button the browser opens without script: Menu the
 /// drawer, Search the palette, both native popovers.
 #[test]
@@ -353,7 +353,7 @@ fn the_phone_bar_opens_the_drawer_and_the_palette_as_popovers() {
     let bar = &html[html.find("<header class=\"topbar\"").unwrap()..];
     let bar = &bar[..bar.find("</header>").unwrap()];
     let logo = bar.find(r#"<a class="logo-btn" href="/""#).unwrap();
-    let title = bar.find(r#"class="short-title">Events<"#).unwrap();
+    let title = bar.find(r#"class="short-title">demo<"#).unwrap();
     let search = bar
         .find(
             r#"<button class="bar-btn" type="button" popovertarget="palette" aria-label="Search""#,
@@ -390,21 +390,61 @@ fn the_phone_bar_opens_the_drawer_and_the_palette_as_popovers() {
     );
 }
 
-/// On a phone the top bar is the only chrome (#801): a page with no
-/// breadcrumb and no filters still renders it, marked empty so that
-/// wider screens keep hiding it. Outside a project and signed out, as
-/// in the sidebar, there is no menu to open: the logo leads home.
+/// On a phone the top bar is the only chrome (#801), and the stylesheet hides
+/// it on wider screens. Outside a project and signed out, as in the sidebar,
+/// there is no menu to open: the logo leads home.
 #[test]
 fn every_page_has_a_top_bar_with_the_logo_on_a_phone() {
     let bare = layout("Welcome", None, html! {}).into_string();
-    assert!(bare.contains(r#"class="topbar is-empty""#), "{bare}");
+    assert!(bare.contains(r#"class="topbar""#), "{bare}");
     assert!(bare.contains(r#"<a class="logo-btn" href="/""#), "{bare}");
     assert!(!bare.contains("nav-drawer"), "{bare}");
     assert!(bare.contains(r#"class="short-title">Welcome<"#), "{bare}");
     let full = layout("Events", Some(&demo()), html! {}).into_string();
     assert!(full.contains(r#"class="topbar""#), "{full}");
     assert!(full.contains(r#"popovertarget="nav-drawer""#), "{full}");
-    assert!(!full.contains("is-empty"), "{full}");
+    let wide = "@media (min-width: 641px) { .topbar,";
+    assert!(crate::CSS.contains(wide), "hidden beside a sidebar");
+}
+
+/// UI v4: the title, then the tabs, then the page. The tabs of a page that
+/// the menu names say where the reader is; a page under one of them has the
+/// way back instead.
+#[test]
+fn a_page_under_a_tab_has_the_way_back_in_place_of_the_tabs() {
+    let tab = layout("Replays", Some(&demo()), html! {}).into_string();
+    assert!(tab.contains("section-tabs") && !tab.contains("aria-label=\"Breadcrumb\""));
+    let mut crumbs = Crumbs::of("Replays", Some(&demo()));
+    if let Some(last) = crumbs.0.last_mut() {
+        last.1 = Some("/p/d/replays".to_owned());
+    }
+    crumbs.0.push(("ana".to_owned(), None));
+    let under = layout_with("Replays", Some(&demo()), &crumbs, html! {}).into_string();
+    assert!(!under.contains("section-tabs"), "{under}");
+    let trail = &under[under.find("aria-label=\"Breadcrumb\"").unwrap()..];
+    let trail = &trail[..trail.find("</nav>").unwrap()];
+    assert!(trail.contains("href=\"/p/d/replays\">Replays<") && trail.contains(">ana<"));
+    // The sidebar names the project and the section.
+    assert_eq!(trail.matches("<li>").count(), 2, "{trail}");
+}
+
+/// The head of a page is taken out whole, so that the filters stand beside
+/// it: what is inside it, before it and after it stays in order.
+#[test]
+fn the_head_of_a_page_is_cut_whole() {
+    let body =
+        "<p>Saved</p><div class=\"heading\"><div><h1>A</h1></div><div>b</div></div><div>c</div>";
+    let (head, rest) = split_head(body).unwrap();
+    assert!(head.ends_with("<div>b</div></div>"), "{head}");
+    assert_eq!(rest, "<p>Saved</p><div>c</div>");
+    // In a card, the heading is the card's: cutting it would empty it.
+    assert!(split_head("<section><div class=\"heading\"></div></section>").is_none());
+    assert!(split_head("<div class=\"heading\"><div>").is_none());
+    // The page keeps every part of its body.
+    let html = layout("Events", Some(&demo()), PreEscaped(body.to_owned())).into_string();
+    for part in ["<h1>A</h1>", "<p>Saved</p>", "<div>c</div>"] {
+        assert_eq!(html.matches(part).count(), 1, "{part}");
+    }
 }
 
 #[test]
@@ -445,8 +485,8 @@ fn moved_pages_have_their_new_section_in_the_trail_the_tabs_and_the_sidebar() {
             html.contains(&format!("title=\"{section}\" aria-current=\"page\"")),
             "{title}"
         );
-        // Sidebar, phone drawer (#801), breadcrumb and tabs.
-        assert_eq!(html.matches("aria-current=\"page\"").count(), 4, "{title}");
+        // Sidebar, phone drawer (#801) and tabs.
+        assert_eq!(html.matches("aria-current=\"page\"").count(), 3, "{title}");
     }
     let live = section_tabs("Live", &p).into_string();
     assert!(!live.contains("/timeline") && !live.contains("/releases"));
@@ -546,7 +586,7 @@ fn pages_carry_no_inline_style_and_no_script() {
         let text = board.replace("<strong>", "").replace("</strong>", "");
         assert_eq!(text.matches(line).count(), 1, "{line}: {text}");
     }
-    assert!(board.contains("class=\"topbar\"") && board.contains("aria-label=\"Breadcrumb\""));
+    assert!(board.contains("class=\"topbar\"") && board.contains("class=\"page-tools\""));
     let pages = [
         board,
         layout("Heatmap", Some(&demo()), html! { p { "x" } }).into_string(),

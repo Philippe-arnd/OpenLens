@@ -6,7 +6,10 @@
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { plant, walk } from "./decisions.mjs";
+import { plant as decide, walk } from "./decisions.mjs";
+import { dirname, join } from "node:path";
+import { plant } from "./screens-data.mjs";
+import { firstDays, mockups } from "./screens-mockups.mjs";
 import { ADMIN_PAGES, PROJECT_PAGES, eachState, withoutScript } from "./settings-states.mjs";
 
 // axe-core is injected by this test only (the dashboard ships no script).
@@ -22,6 +25,8 @@ const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 2, reducedMotion: "reduce" });
 const tab = await ctx.newPage();
 const problems = [];
+// A step that throws must not hide what was found before it.
+process.on("uncaughtExceptionMonitor", () => console.error(problems.join("\n")));
 tab.on("console", (m) => m.type() === "error" && problems.push(`${tab.url()}: ${m.text()}`));
 tab.on("pageerror", (e) => problems.push(`${tab.url()}: ${e.message}`));
 
@@ -29,7 +34,13 @@ await tab.goto(`${server}/login`);
 await tab.fill("input[name=token]", token);
 await Promise.all([tab.waitForNavigation(), tab.click("button[type=submit]")]);
 
-await plant(tab, server, token, problems);
+// One screenshot per mockup of UI v4 (#1294): Home before the feature map
+// first, then the data that the other pages and every check below read.
+await firstDays(browser, server, token, out, problems);
+await plant(server, token, join(dirname(out), "demo", "meta.db"), problems);
+await mockups(browser, server, token, out, problems);
+await decide(tab, server, token, problems);
+
 for (const theme of ["light", "dark"]) {
   await tab.goto(`${server}/theme/${theme}`);
   for (const p of pages) {
@@ -106,14 +117,14 @@ for (const g of global) {
 // with it (D-371). Made here from a whole page: the bar keeps the values in use
 // alone, and the whole bar follows in the template.
 await tab.goto(`${server}/p/default/pages`);
-const optionsOf = () => tab.$$eval(".topbar select", (l) => l.map((s) => `${s.closest("[popover]")?.id} ${s.name}: ${[...s.options].map((o) => o.value)}`).join("\n"));
+const optionsOf = () => tab.$$eval(".page-tools select", (l) => l.map((s) => `${s.closest("[popover]")?.id} ${s.name}: ${[...s.options].map((o) => o.value)}`).join("\n"));
 const wholeBar = await optionsOf();
 await tab.route("**/p/default/pages", async (route) => {
   const whole = await (await route.fetch()).text();
   const [, bar] = whole.match(/<!--filters-->([^]*?)<!--\/filters-->/);
   const short = bar.replace(/<option value="[^"]*">[^<]*<\/option>/g, "");
   if (short === bar) problems.push("the filters of a slow page: nothing to complete, so nothing is checked");
-  const slow = whole.replace(bar, () => short).replace(/<main[^>]*>/, (open) => `${open}<template id="filters-full">${bar}</template>`);
+  const slow = whole.replace(bar, () => short).replace("<!--page-->", (page) => `${page}<template id="filters-full">${bar}</template>`);
   await route.fulfill({ contentType: "text/html; charset=utf-8", body: slow });
 });
 await tab.goto(`${server}/p/default/pages`);
@@ -184,7 +195,7 @@ const se = await phone.newPage();
 await se.setViewportSize({ width: 375, height: 667 });
 await se.goto(`${server}/theme/light`);
 await se.goto(`${server}/p/default/map`);
-const featureHref = await se.evaluate(() => document.querySelector("main a[href*='/features/']")?.getAttribute("href") ?? "");
+const featureHref = await se.evaluate(() => document.querySelector("main a[href*='/features/']:not([href*='map.yaml'])")?.getAttribute("href") ?? "");
 const phonePages = ["/p/default", featureHref || "/p/default/map", "/p/default/settings", "/setup"];
 for (const p of phonePages) {
   await se.goto(`${server}${p}`);
@@ -222,9 +233,9 @@ else if (other) {
   await se.selectOption("#ctx-sheet select[name=env]", other.v);
   await se.screenshot({ path: `${out}/se-filters.png` });
   await Promise.all([se.waitForNavigation(), se.click("#ctx-sheet button[type=submit]")]);
-  const badge = (await se.textContent(".topbar .env-badge"))?.trim() ?? "";
+  const badge = (await se.textContent(".page-tools .env-badge"))?.trim() ?? "";
   if (!se.url().includes(`env=${encodeURIComponent(other.v)}`)) problems.push(`375 px: Apply did not set the environment (${se.url()})`);
-  if (!badge.endsWith(other.v)) problems.push(`375 px: the bar shows "${badge}", not the environment ${other.v}`);
+  if (!badge.endsWith(other.v)) problems.push(`375 px: the filters show "${badge}", not the environment ${other.v}`);
   if (!(await se.textContent(".filters-btn"))?.includes("·")) problems.push("375 px: the Filters button does not count the changed environment");
 } else console.log("375 px: one environment only, the change from the sheet is not checked");
 await phone.close();

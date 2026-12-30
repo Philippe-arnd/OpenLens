@@ -565,7 +565,7 @@ async fn new_data_in_another_project_keeps_this_board_cached() {
 }
 
 #[tokio::test]
-async fn instance_pages_keep_the_project_menu_and_a_breadcrumb() {
+async fn instance_pages_keep_the_project_menu_and_their_tabs() {
     let h = harness();
     let owner = login_cookie(&h).await;
     // Three scopes (#438): the instance's, mine, and the project's.
@@ -583,11 +583,13 @@ async fn instance_pages_keep_the_project_menu_and_a_breadcrumb() {
         ("/me/tokens", "My profile"),
     ] {
         let html = body_text(get(&h, page, Some(&owner), false).await).await;
-        // The only project's menu (#403), the scope's tabs and the trail.
+        // The only project's menu (#403), and the scope's tabs with this one lit.
         assert!(html.contains("class=\"side-nav\""), "{page}");
         assert!(html.contains("href=\"/p/default/events\""), "{page}");
         assert!(html.contains(&format!("aria-label=\"{scope}\"")), "{page}");
-        assert!(html.contains("aria-label=\"Breadcrumb\""), "{page}");
+        let tabs = html.split("class=\"subnav\"").nth(1).unwrap_or_default();
+        let lit = format!("href=\"{page}\" aria-current=\"page\"");
+        assert!(tabs.contains(&lit), "{page}");
         // The theme is chosen in My profile, not in the sidebar.
         assert!(!html.contains("href=\"/theme/dark\""), "{page}");
     }
