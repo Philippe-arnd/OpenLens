@@ -364,6 +364,7 @@ const NOBODY: &[&str] = &[
     "replays",
     "runtime",
     "setup/activity",
+    "setup/arrivals",
     "status",
     "status-page",
     "timeline",

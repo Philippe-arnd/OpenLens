@@ -117,8 +117,25 @@ fn audit(state: &AppState, headers: &HeaderMap, project: Option<&str>, action: &
 /// What the audit log says of a channel: its id, masked target and
 /// format, never a key or a header value.
 fn named(c: &cmd::ChannelView) -> String {
-    format!("#{} {} ({})", c.id, c.target, c.delivery.format)
+    let label = match c.label.as_str() {
+        "" => String::new(),
+        label => format!(" \"{label}\""),
+    };
+    format!("#{}{label} {} ({})", c.id, c.target, c.delivery.format)
 }
+
+/// What the audit log says of a test: the channel, and whether it answered.
+fn tested(t: &cmd::Tested) -> String {
+    let done = if t.attempt.error.is_none() {
+        "delivered"
+    } else {
+        "not delivered"
+    };
+    format!("#{} {}: {done}", t.id, t.target)
+}
+
+/// What the audit log calls a test message.
+pub(crate) const TESTED: &str = "alert_channels.test";
 
 // ----- The pages (admins change; the access layer checks) -----
 
@@ -461,8 +478,16 @@ async fn test(state: &AppState, headers: &HeaderMap, project: Option<String>, id
     };
     let caller = crate::commands::caller(state, headers);
     match cmd::Test::run(state, &caller, input).await {
-        Ok(t) if t.attempt.error.is_none() => back(project.as_deref(), "channel-tested"),
-        Ok(_) => back(project.as_deref(), "channel-failed"),
+        Ok(t) => {
+            audit(state, headers, project.as_deref(), TESTED, &tested(&t));
+            let ok = t.attempt.error.is_none();
+            let said = if ok {
+                "channel-tested"
+            } else {
+                "channel-failed"
+            };
+            back(project.as_deref(), said)
+        }
         Err(e) => oops(&e),
     }
 }
@@ -786,8 +811,15 @@ async fn test_api(
         Err(r) => return *r,
     };
     let caller = crate::commands::caller(state, headers);
-    match cmd::Test::run(state, &caller, ChannelInput { project, id }).await {
-        Ok(t) => Json(t).into_response(),
+    let input = ChannelInput {
+        project: project.clone(),
+        id,
+    };
+    match cmd::Test::run(state, &caller, input).await {
+        Ok(t) => {
+            audit(state, headers, project.as_deref(), TESTED, &tested(&t));
+            Json(t).into_response()
+        }
         Err(e) => api_failed(e),
     }
 }

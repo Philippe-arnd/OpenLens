@@ -6,7 +6,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/audit",
         "admin",
-        "The audit log. 503 when it cannot be read, never an empty log.",
+        "The audit log, newest first. ?text=, ?project=, ?actor= (a part of a name, an email or a token's label), ?limit= (1000 at most) and ?before= an entry's id, given as `before` when there is more. 503 when it cannot be read, never an empty log.",
     ),
     (
         "GET",
@@ -43,7 +43,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/capacity",
         "admin",
-        "What the disk budget gives (D-088): recordings kept per project a day, with its floor (300), ceiling and reason; replay and event retention, fixed whatever the disk (D-015); the budget (80 % of the data volume minus other files, or `OPENLENS_DISK_BUDGET`), the volume, what OpenLens uses, and each project's bytes a day and share. `derived` is false when the floor applies because the volume or the disk could not be measured. OpenLens's own footprint (#990): `memory` (the process's resident memory `rss_bytes` and its peak `peak_bytes` from /proc/self/status, not the container's cgroup figure, and `started_at`; null where the system does not report it) and `history`, one row per UTC day for 90 days (`samples`, `rss_min_bytes`, `rss_mean_bytes`, `rss_max_bytes`, `data_bytes`, `restarts`).",
+        "What the disk budget gives (D-088): recordings kept per project a day, with its floor (300), ceiling and reason; replay and event retention, fixed whatever the disk (D-015); the budget (80 % of the data volume minus other files, or `OPENLENS_DISK_BUDGET`), the volume, what OpenLens uses, and each project's bytes a day and share. `derived` is false when the floor applies because the volume or the disk could not be measured. OpenLens's own footprint (#990): `memory` (the process's resident memory `rss_bytes` and its peak `peak_bytes` from /proc/self/status, not the container's cgroup figure, and `started_at`; null where the system does not report it) and `history`, one row per UTC day for 90 days (`samples`, `rss_min_bytes`, `rss_mean_bytes`, `rss_max_bytes`, `data_bytes`, `restarts`). `room` says how long before the budget is used up: `used_bytes`, `budget_bytes`, `bytes_per_day` (the median of the daily changes over the last 28 measured days), `days_measured`, `days_left` (0 when already over it) and, without a number of days, the `reason`.",
     ),
     (
         "GET",

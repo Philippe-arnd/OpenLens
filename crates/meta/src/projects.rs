@@ -517,6 +517,32 @@ impl Meta {
         })
     }
 
+    /// The ids of the people of `accounts`, the last ones seen first, `most`
+    /// at most.
+    pub fn people_of_accounts(
+        &self,
+        project: &str,
+        accounts: &std::collections::HashSet<&str>,
+        most: usize,
+    ) -> Result<Vec<String>> {
+        self.read(|c| {
+            let mut st = c.prepare(
+                "SELECT distinct_id, account FROM persons
+                 WHERE project = ?1 AND account IS NOT NULL ORDER BY last_seen DESC, distinct_id",
+            )?;
+            let mut rows = st.query(params![project])?;
+            let mut out = Vec::new();
+            while out.len() < most {
+                let Some(r) = rows.next()? else { break };
+                let account: String = r.get(1)?;
+                if accounts.contains(account.as_str()) {
+                    out.push(r.get(0)?);
+                }
+            }
+            Ok(out)
+        })
+    }
+
     /// Role history of a person, oldest first: `(role, since)`.
     pub fn role_history(&self, project: &str, distinct_id: &str) -> Result<Vec<(String, String)>> {
         self.read(|c| {
