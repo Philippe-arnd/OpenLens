@@ -1,5 +1,7 @@
 //! SQL, errors and their source maps, breakdowns and one person.
 
+use axum::extract::Query;
+
 use super::*;
 
 #[derive(Deserialize)]
@@ -134,12 +136,21 @@ pub(super) async fn put_sourcemap(
     }
 }
 
+#[derive(Deserialize)]
+pub(super) struct PersonQuery {
+    #[serde(flatten)]
+    f: FilterQuery,
+    days: Option<String>,
+}
+
 /// `GET /api/projects/{id}/people/{distinct_id}`: one user's timeline: who
-/// they are, their role changes, their latest events and recorded sessions.
+/// they are, their role changes, their latest events and recorded sessions,
+/// and what they did over `days`.
 pub(super) async fn person(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((project, distinct_id)): Path<(String, String)>,
+    Query(q): Query<PersonQuery>,
 ) -> Response {
     if let Some(r) = guard(&state, &headers) {
         return r;
@@ -150,9 +161,19 @@ pub(super) async fn person(
     };
     // `explore.person` (#525); an unknown id is the same 404 as before.
     use openlens_engine::commands::{Caller, Command, Error, explore};
+    let days = q.days.as_deref().map(str::trim).filter(|d| !d.is_empty());
+    let days = match days.map(str::parse::<i64>).transpose() {
+        Ok(d) if d.is_none_or(|d| (1..=explore::MAX_PERSON_DAYS).contains(&d)) => d,
+        _ => {
+            let words = format!("days must be between 1 and {}", explore::MAX_PERSON_DAYS);
+            return err(StatusCode::UNPROCESSABLE_ENTITY, &words);
+        }
+    };
     let input = explore::PersonInput {
         project: p.id.clone(),
         distinct_id: distinct_id.clone(),
+        filters: q.f.filters("UTC"),
+        days,
     };
     // No caller here may read a person's answers (#1120): `mood` is empty.
     let explore::Profile {
@@ -162,6 +183,7 @@ pub(super) async fn person(
         replays,
         events,
         story,
+        activity,
         ..
     } = match explore::GetPerson::run(&state, &Caller::default(), input).await {
         Ok(prof) => prof,
@@ -184,6 +206,7 @@ pub(super) async fn person(
         })).collect::<Vec<_>>(),
         "events": events,
         "story": story,
+        "activity": activity,
     }))
     .into_response()
 }

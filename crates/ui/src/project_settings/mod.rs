@@ -82,6 +82,8 @@ pub struct SettingsView<'a> {
     pub checks: Option<&'a [(&'a str, i64, &'a str)]>,
     /// The deploy hook, on the *Install* tab (#1369).
     pub hook: DeployHook<'a>,
+    /// The board that Home counted last, for what OpenLens sees (#1317).
+    pub home: Option<&'a Board>,
     /// Version of the feature map, if one was pushed.
     pub map_version: Option<i64>,
     /// Admins see the forms.

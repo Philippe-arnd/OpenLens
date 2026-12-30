@@ -111,20 +111,20 @@ enum Did {
 
 impl Did {
     /// What OpenLens did, after its name, and what the person can do, up
-    /// to the address of Next actions.
+    /// to the address of Alert rules.
     fn says(self, reaction: Reaction, target: &str) -> (String, &'static str) {
         match self {
             Self::Undoable => (
                 reaction.done(target),
-                "A standing order an admin switched on allows it. Undo it in Next actions:",
+                "A standing order an admin switched on allows it. Undo it in Alert rules:",
             ),
             Self::Kept => (
                 reaction.done(target),
-                "A standing order an admin switched on allows it. This run has no Undo, because OpenLens could not write down what it left: to go back, switch it on again on its own page. The order is in Next actions:",
+                "A standing order an admin switched on allows it. This run has no Undo, because OpenLens could not write down what it left: to go back, switch it on again on its own page. The order is in Alert rules:",
             ),
             Self::Nothing => (
                 format!("could not {}", reaction.words(target)),
-                "A standing order asks for it, but the change failed. Do it by hand; the order is in Next actions:",
+                "A standing order asks for it, but the change failed. Do it by hand; the order is in Alert rules:",
             ),
         }
     }
@@ -187,7 +187,7 @@ async fn act<H: Host>(
         let _ = meta.audit(ACTOR, Some(&p.id), "orders.failed", &detail);
     }
     let where_to = format!(
-        "{}/p/{}/actions",
+        "{}/p/{}/rules#orders",
         host.public_url().unwrap_or_default(),
         p.id
     );

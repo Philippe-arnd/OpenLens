@@ -147,7 +147,7 @@ async fn the_page_the_status_and_the_report_agree_and_a_target_needs_write() {
     );
 
     let owner = login_cookie(&h).await;
-    let page = body_text(get(&h, "/p/default/uptime", Some(&owner), false).await).await;
+    let page = body_text(get(&h, "/p/default/uptime?more=1", Some(&owner), false).await).await;
     assert!(
         page.contains(&format!("{:.3}", a * 100.0)),
         "the page shows the same figure"

@@ -25,6 +25,51 @@ fn insert_map(
     Ok(())
 }
 
+/// What is remembered of a flag beside its definition (#1396), in Unix
+/// seconds; none when it is not known, as for a flag from before 0.21.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FlagDates {
+    /// When it was first on; 0 when it never was.
+    pub first_on: Option<i64>,
+    /// When it was made, or last switched on or off.
+    pub switched: Option<i64>,
+    /// Since when it reaches everyone; none when it does not.
+    pub everyone: Option<i64>,
+}
+
+/// The columns of [`FlagDates`], in its order.
+const DATES: &str = "first_on, switched, everyone_since";
+
+/// Its values in a row of [`DATES`] that starts at column `i`.
+fn dates(r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<FlagDates> {
+    Ok(FlagDates {
+        first_on: r.get(i)?,
+        switched: r.get(i + 1)?,
+        everyone: r.get(i + 2)?,
+    })
+}
+
+/// The dates of the flags (#1396). A version from before 0.21 opens the
+/// store as before: it never reads these columns.
+pub(crate) fn migrate(c: &Connection) -> rusqlite::Result<()> {
+    for (col, ddl) in [
+        ("first_on", "ALTER TABLE flags ADD COLUMN first_on INTEGER"),
+        ("switched", "ALTER TABLE flags ADD COLUMN switched INTEGER"),
+        (
+            "everyone_since",
+            "ALTER TABLE flags ADD COLUMN everyone_since INTEGER",
+        ),
+    ] {
+        let has: bool = c
+            .prepare("SELECT 1 FROM pragma_table_info('flags') WHERE name = ?1")?
+            .exists([col])?;
+        if !has {
+            c.execute_batch(ddl)?;
+        }
+    }
+    Ok(())
+}
+
 impl Meta {
     /// Store several settings, all of them or none.
     pub fn set_settings(&self, values: &[(&str, &str)]) -> Result<()> {
@@ -167,7 +212,8 @@ impl Meta {
         })
     }
 
-    /// Create or replace a flag definition (stored as JSON).
+    /// Create or replace a flag definition (stored as JSON), without a word
+    /// of its dates: people change a flag with [`Self::edit_flag`].
     pub fn save_flag(&self, project: &str, key: &str, json: &str) -> Result<()> {
         self.with(|c| {
             c.execute(
@@ -188,27 +234,37 @@ impl Meta {
         })
     }
 
+    /// [`Self::flags`], each with its dates.
+    pub fn flags_dated(&self, project: &str) -> Result<Vec<(String, FlagDates)>> {
+        self.read(|c| {
+            let mut st = c.prepare(&format!(
+                "SELECT json, {DATES} FROM flags WHERE project = ?1 ORDER BY key"
+            ))?;
+            let rows = st.query_map([project], |r| Ok((r.get(0)?, dates(r, 1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
     /// Change the flag definitions of a project, all of them or none.
-    /// `change` is given each key and its JSON, and returns the new JSON, or
-    /// nothing to leave it. It runs under the writer lock, so no other change
-    /// comes between: it must not call the store.
+    /// `change` is given each key, its JSON and its dates, and returns the
+    /// new ones, or nothing to leave it. It runs under the writer lock, so no
+    /// other change comes between: it must not call the store.
     pub fn edit_flags(
         &self,
         project: &str,
-        mut change: impl FnMut(&str, &str) -> Option<String>,
+        mut change: impl FnMut(&str, &str, FlagDates) -> Option<(String, FlagDates)>,
     ) -> Result<()> {
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
-            let all: Vec<(String, String)> = tx
-                .prepare("SELECT key, json FROM flags WHERE project = ?1 ORDER BY key")?
-                .query_map([project], |r| Ok((r.get(0)?, r.get(1)?)))?
+            let all: Vec<(String, String, FlagDates)> = tx
+                .prepare(&format!(
+                    "SELECT key, json, {DATES} FROM flags WHERE project = ?1 ORDER BY key"
+                ))?
+                .query_map([project], |r| Ok((r.get(0)?, r.get(1)?, dates(r, 2)?)))?
                 .collect::<rusqlite::Result<_>>()?;
-            for (key, json) in &all {
-                if let Some(json) = change(key, json) {
-                    tx.execute(
-                        "UPDATE flags SET json = ?3, updated_at = ?4 WHERE project = ?1 AND key = ?2",
-                        params![project, key, json, Utc::now().to_rfc3339()],
-                    )?;
+            for (key, json, kept) in &all {
+                if let Some((json, d)) = change(key, json, *kept) {
+                    write_flag(&tx, project, key, &json, d)?;
                 }
             }
             tx.commit()?;
@@ -217,33 +273,30 @@ impl Meta {
     }
 
     /// Read a flag's definition, change it and store it, with no other write
-    /// in between. `edit` gets the JSON now (none: no such flag) and gives
-    /// the one to store, with what the caller wants back; its error stores
-    /// nothing. It runs under the writer lock: it must not call the store.
+    /// in between. `edit` gets the JSON and the dates now (none: no such
+    /// flag) and gives the ones to store, with what the caller wants back;
+    /// its error stores nothing. It runs under the writer lock: it must not
+    /// call the store.
     pub fn edit_flag<T, E>(
         &self,
         project: &str,
         key: &str,
-        edit: impl FnOnce(Option<String>) -> std::result::Result<(String, T), E>,
+        edit: impl FnOnce(Option<(String, FlagDates)>) -> std::result::Result<(String, FlagDates, T), E>,
     ) -> Result<std::result::Result<T, E>> {
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
-            let now: Option<String> = tx
+            let now: Option<(String, FlagDates)> = tx
                 .query_row(
-                    "SELECT json FROM flags WHERE project = ?1 AND key = ?2",
+                    &format!("SELECT json, {DATES} FROM flags WHERE project = ?1 AND key = ?2"),
                     params![project, key],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, dates(r, 1)?)),
                 )
                 .optional()?;
-            let (json, out) = match edit(now) {
+            let (json, d, out) = match edit(now) {
                 Ok(x) => x,
                 Err(e) => return Ok(Err(e)),
             };
-            tx.execute(
-                "INSERT INTO flags (project, key, json, updated_at) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT (project, key) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at",
-                params![project, key, json, Utc::now().to_rfc3339()],
-            )?;
+            write_flag(&tx, project, key, &json, d)?;
             tx.commit()?;
             Ok(Ok(out))
         })
@@ -299,5 +352,61 @@ impl Meta {
             let rows = st.query_map([project], |r| Ok((r.get(0)?, r.get(1)?)))?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
+    }
+}
+
+/// Write a flag whole: its definition and its dates.
+fn write_flag(
+    c: &Connection,
+    project: &str,
+    key: &str,
+    json: &str,
+    d: FlagDates,
+) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT INTO flags (project, key, json, updated_at, first_on, switched, everyone_since)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (project, key) DO UPDATE SET json = excluded.json,
+           updated_at = excluded.updated_at, first_on = excluded.first_on,
+           switched = excluded.switched, everyone_since = excluded.everyone_since",
+        params![
+            project,
+            key,
+            json,
+            Utc::now().to_rfc3339(),
+            d.first_on,
+            d.switched,
+            d.everyone
+        ],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A store of the version before gets the columns, its flags have no
+    /// date, and that version still writes there: it names its columns.
+    #[test]
+    fn a_store_of_the_version_before_gets_the_dates_of_the_flags() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        let before =
+            "INSERT INTO flags (project, key, json, updated_at) VALUES ('p', ?1, '{}', 'x')
+             ON CONFLICT (project, key) DO UPDATE SET json = excluded.json";
+        c.execute(before, ["old"]).unwrap();
+        migrate(&c).unwrap();
+        migrate(&c).unwrap();
+        c.execute(before, ["old"]).unwrap();
+        c.execute(before, ["new"]).unwrap();
+        let sql = format!("SELECT {DATES} FROM flags");
+        let mut st = c.prepare(&sql).unwrap();
+        let all: Vec<FlagDates> = st
+            .query_map([], |r| dates(r, 0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(all, [FlagDates::default(); 2]);
     }
 }

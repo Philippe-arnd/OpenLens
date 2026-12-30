@@ -1,6 +1,5 @@
-//! The newest release on the board (#614, #1145): the status strip's
-//! *Latest release* cell reads it. It is compared as the Releases page
-//! compares it ([`crate::verdict`]), by the server next to the board and
+//! The newest release on the board (#614, #1145), beside the finding on it
+//! in Next actions. It is compared as the Releases page compares it ([`crate::verdict`]), by the server next to the board and
 //! cached with it: numbers, and no verdict.
 
 use serde::Serialize;

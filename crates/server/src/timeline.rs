@@ -72,12 +72,17 @@ pub(crate) fn collect(
         let page = |page: &str| format!("/p/{}/{page}", url_enc(project));
         let (what, text, link) = match action.as_str() {
             "flag.save" => {
-                let to = if flags.contains(&detail) {
-                    format!("flags-edit?key={}", url_enc(&detail))
+                // `beta: 50% to 100%` says what changed, `beta` nothing of it.
+                let (key, text) = match detail.split_once(": ") {
+                    Some((key, what)) => (key, format!("Flag {key} changed: {what}")),
+                    None => (detail.as_str(), format!("Flag {detail} changed")),
+                };
+                let to = if flags.iter().any(|f| f == key) {
+                    format!("flags-edit?key={}", url_enc(key))
                 } else {
                     "flags".to_owned()
                 };
-                (What::Flag, format!("Flag {detail} changed"), page(&to))
+                (What::Flag, text, page(&to))
             }
             "flag.delete" => (What::Flag, "A flag was deleted".to_owned(), page("flags")),
             "survey.save" => {
@@ -236,6 +241,37 @@ pub(crate) fn collect_or_none(
         .unwrap_or_default()
 }
 
+/// The newest releases a visit remembers.
+const VISITED: usize = 5;
+
+/// What changed in production since the visit of `user` before this one,
+/// which is recorded (#1060, D-168): the releases, the goals reached and the
+/// findings. It reads what is stored, and counts nothing.
+fn visited(
+    state: &AppState,
+    project: &str,
+    user: &str,
+    shipped: &Shipped,
+) -> Option<openlens_engine::board_visit::SinceVisit> {
+    let newest = shipped.releases.iter().take(VISITED);
+    let marker = |(release, first): &(String, String)| openlens_engine::ReleaseMarker {
+        release: release.clone(),
+        first_seen: first.clone(),
+    };
+    let mut b = openlens_engine::Board {
+        newest_releases: newest.map(marker).collect(),
+        ..openlens_engine::Board::default()
+    };
+    b.in_flight = openlens_engine::commands::in_flight::in_flight(&state.meta, project, &b);
+    let production = openlens_engine::releases::PRODUCTION;
+    b.read_findings(&state.meta, project, production, "UTC");
+    let who = (user, project, production);
+    openlens_engine::board_visit::visit(&state.meta, who, &b, chrono::Utc::now())
+        .inspect_err(|err| tracing::warn!(project, %err, "visit not recorded"))
+        .ok()
+        .flatten()
+}
+
 /// The entry of a goal that was set.
 const GOAL_SET: &str = "A goal was set";
 
@@ -250,8 +286,7 @@ pub(crate) struct ListQuery {
 }
 
 /// `GET /p/{id}/timeline` (`?confirm=delete&item=<note>`: the dialog that
-/// deletes that note, #681). The curve is the one of the board, that Home
-/// shows for its default period: no query of its own.
+/// deletes that note, #681).
 pub(crate) async fn page(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
@@ -271,7 +306,12 @@ pub(crate) async fn page(
     // Without them, the rest still shows, and the page says it.
     let releases = shipped(&state, &p.id, &tz).await;
     let unread = releases.is_none();
-    let marks = match entries(&state, &p.id, &releases.unwrap_or_default(), &tz) {
+    let releases = releases.unwrap_or_default();
+    // Releases that are not read are not new ones: the visit waits.
+    let since = (!unread)
+        .then(|| visited(&state, &p.id, &v.id, &releases))
+        .flatten();
+    let marks = match entries(&state, &p.id, &releases, &tz) {
         Ok(m) => m,
         Err(e) => {
             return html_page(
@@ -280,20 +320,19 @@ pub(crate) async fn page(
             );
         }
     };
-    let doing = "Counting the active people of each day…";
-    let shell = openlens_ui::waiting_page("Timeline", &info(&p), doing);
-    let asking = q.pending().is_some();
-    let content = async move {
-        let zone = tz.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
-        let today = chrono::Utc::now().with_timezone(&zone);
-        let today = today.format("%Y-%m-%d").to_string();
-        let curves = curves(&state, &p.id, &tz).await;
-        let page = openlens_ui::timeline(
+    let zone = tz.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
+    let today = chrono::Utc::now().with_timezone(&zone);
+    let today = today.format("%Y-%m-%d").to_string();
+    let home = people(&state, &p.id, &tz).await;
+    html_page(
+        StatusCode::OK,
+        openlens_ui::timeline(
             &info(&p),
             &openlens_ui::TimelineView {
                 marks: &marks,
                 releases_unread: unread,
-                curves: curves.as_ref(),
+                home: &home,
+                since: since.as_ref().map(|s| (s, tz.as_str())),
                 show: openlens_ui::TimelineShow::parse(list.show.as_deref()),
                 days: openlens_ui::timeline_days(list.days.as_deref()),
                 me: &v.id,
@@ -301,15 +340,8 @@ pub(crate) async fn page(
                 today: &today,
                 pending: q.pending().as_ref(),
             },
-        );
-        html_page(StatusCode::OK, page)
-    };
-    // The dialog is outside what a streamed page replaces: it waits.
-    if asking {
-        return content.await;
-    }
-    // Streamed when slow (#686, D-073).
-    crate::streamed::page(shell, content).await
+        ),
+    )
 }
 
 fn info(p: &openlens_meta::Project) -> openlens_ui::ProjectInfo<'_> {
@@ -320,17 +352,16 @@ fn info(p: &openlens_meta::Project) -> openlens_ui::ProjectInfo<'_> {
     }
 }
 
-/// The people of each day of the board's default period and of the days
-/// before it: none when they could not be read, and a line in the log.
-async fn curves(state: &AppState, project: &str, tz: &str) -> Option<openlens_engine::Curves> {
+/// The board of Home, for the active people of each day: no query of its
+/// own, and the list does not wait for a cold one (#1317).
+async fn people(state: &AppState, project: &str, tz: &str) -> openlens_ui::FromHome {
     let map = crate::load_map(state, project).await;
     let map = map.as_ref().map(|(m, v)| (m, *v));
-    let f = crate::board_query::BoardQuery::default().filters(tz).ok()?;
-    crate::boards::board(state, project, &f, map)
-        .await
-        .inspect_err(|err| tracing::warn!(project, %err, "active people not read"))
-        .ok()?
-        .curves
+    let f = openlens_engine::Filters {
+        tz: tz.to_owned(),
+        ..openlens_engine::Filters::default()
+    };
+    crate::boards::from_home(state, project, &f, map).await
 }
 
 #[derive(Deserialize)]

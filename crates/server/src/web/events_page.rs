@@ -17,6 +17,8 @@ struct EventsQuery {
     family: Option<String>,
     person: Option<String>,
     path: Option<String>,
+    browser: Option<String>,
+    search: Option<String>,
     days: Option<String>,
     sort: Option<String>,
     before: Option<String>,
@@ -55,11 +57,18 @@ pub(super) async fn events(
             .map(str::to_owned)
     };
     let f = q.f.filters(&auth::tz_for(&state, &headers));
+    // This page has its own days, and says them.
+    let own_days = openlens_engine::Filters {
+        window: openlens_engine::Window::Fixed,
+        ..f.clone()
+    };
     let eq = openlens_engine::EventQuery {
         event: some(&q.f.event),
         family: some(&q.family),
         person: some(&q.person),
         path: some(&q.path),
+        browser: some(&q.browser),
+        search: some(&q.search),
         days: some(&q.days).and_then(|d| d.parse().ok()),
         sort: some(&q.sort).filter(|s| s == "event" || s == "person"),
         before: some(&q.before),
@@ -77,7 +86,7 @@ pub(super) async fn events(
     let m = map.as_ref().map(|(m, _)| m);
     let (b, rows, declared) = tokio::join!(
         openlens_engine::filter_options(&state.query, &p.id, &f, m),
-        openlens_engine::event_list(&state.query, &p.id, &f, m, &eq),
+        openlens_engine::event_list(&state.query, &p.id, &own_days, m, &eq),
         openlens_engine::tracking::declared_events(&state.query, &p.id, m, &f)
     );
     match (b, rows) {

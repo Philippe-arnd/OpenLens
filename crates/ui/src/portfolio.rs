@@ -85,7 +85,7 @@ fn finding(r: &Row) -> Markup {
     let unread = r.findings_unavailable.is_some();
     html! {
         @if let Some(f) = &r.finding {
-            a href={ (r.board_url) "#find-h" } { (f.headline()) }
+            a href={ "/p/" (url_enc(&r.project)) "/actions#find-h" } { (f.headline()) }
             @if !f.latest.said.reason.is_empty() { br; (f.latest.said.reason) }
             br; span.muted.small { (crate::analysed::when(f)) }
             @if r.open_findings > 1 { br; span.muted.small { (r.open_findings - 1) " more open" } }

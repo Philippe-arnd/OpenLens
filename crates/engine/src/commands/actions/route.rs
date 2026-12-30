@@ -100,6 +100,7 @@ pub fn from_drift(pid: &str, env: &str, d: &Drift) -> Finding {
         priority: None,
         written: None,
         app_outcomes: Vec::new(),
+        numbers: Vec::new(),
     }
 }
 

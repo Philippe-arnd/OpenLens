@@ -101,7 +101,7 @@ pub(crate) async fn page(
         parsed.map = openlens_featuremap::stored(&yaml);
     }
     let live = openlens_engine::reads::map_live(&state.query, &p.id, parsed.map.as_ref()).await;
-    let (health, roles) = match parsed.map.as_ref() {
+    let (health, roles, home) = match parsed.map.as_ref() {
         Some(m) => {
             // Days in the reader's zone (D-137).
             let f = openlens_engine::Filters {
@@ -111,13 +111,21 @@ pub(crate) async fn page(
             // The version shown: its rolled-up days come from the rollups.
             let version = shown.as_ref().map(|(n, _)| *n);
             // Who uses what (#620): the full roles × features matrix.
-            let (health, roles) = tokio::join!(
+            // The most done tasks and what nobody used, as Home counts them
+            // (#1317): with the map in force, whatever the version shown.
+            let home = async {
+                let map = crate::load_map(&state, &p.id).await;
+                let map = map.as_ref().map(|(m, v)| (m, *v));
+                crate::boards::from_home(&state, &p.id, &f, map).await
+            };
+            let (health, roles, home) = tokio::join!(
                 openlens_engine::map_health_in(&state.query, &p.id, m, version, &f),
-                openlens_engine::role_matrix(&state.query, &p.id, m, version, &f)
+                openlens_engine::role_matrix(&state.query, &p.id, m, version, &f),
+                home
             );
-            (health.ok(), roles.ok())
+            (health.ok(), roles.ok(), Some(home))
         }
-        None => (None, None),
+        None => (None, None, None),
     };
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
@@ -144,6 +152,7 @@ pub(crate) async fn page(
             admin: v.can_wire(),
             draft: None,
             notice: notice.as_deref(),
+            home: home.as_ref(),
         }),
     )
 }
@@ -259,6 +268,7 @@ pub(crate) async fn edit(
             admin: true,
             draft: Some(&stored),
             notice: None,
+            home: None,
         }),
     )
 }

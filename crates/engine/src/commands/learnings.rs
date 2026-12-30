@@ -9,6 +9,8 @@
 //! The decisions come from a journal that only grows: dismissing an action
 //! twice keeps both reasons.
 
+use std::collections::BTreeMap;
+
 use openlens_featuremap::FeatureMap;
 use openlens_meta::product_memory::DecisionRow;
 use openlens_meta::{Meta, Project};
@@ -35,6 +37,8 @@ pub enum Choice {
     Dismissed,
     /// The person asked for more before deciding (#1091).
     AskedMore,
+    /// The approval or dismissal before it was taken back (D-382).
+    Undone,
 }
 
 impl Choice {
@@ -45,6 +49,7 @@ impl Choice {
             Self::Approved => "approved",
             Self::Dismissed => "dismissed",
             Self::AskedMore => "asked_more",
+            Self::Undone => "undone",
         }
     }
 
@@ -369,14 +374,32 @@ fn day(at: i64) -> String {
         .map_or_else(String::new, |t| t.format("%Y-%m-%d").to_string())
 }
 
+/// The lines of the journal that still hold, newest first as they come: an
+/// `undone` one takes the approval or dismissal before it out (D-382).
+fn standing(rows: Vec<DecisionRow>) -> Vec<DecisionRow> {
+    let mut undone: BTreeMap<String, usize> = BTreeMap::new();
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let before = undone.entry(r.fp.clone()).or_default();
+        if r.decision == Choice::Undone.word() {
+            *before += 1;
+        } else if *before > 0 && r.decision != Choice::AskedMore.word() {
+            *before -= 1;
+        } else {
+            out.push(r);
+        }
+    }
+    out
+}
+
 /// Every decision, newest first: the journal, then those taken before it
-/// existed that the actions still hold.
+/// existed that the actions still hold. One that was undone is left out.
 pub(crate) fn decisions(
     meta: &Meta,
     project: &str,
     map: Option<&FeatureMap>,
 ) -> Result<Vec<Decided>, Error> {
-    let rows = meta.decisions(project).map_err(store)?;
+    let rows = standing(meta.decisions(project).map_err(store)?);
     let mut out: Vec<Decided> = rows
         .into_iter()
         .filter_map(|r| {
@@ -441,7 +464,7 @@ fn cut<T>(mut all: Vec<T>) -> (Vec<T>, usize) {
 
 /// The finding that concludes a ticket; none for what OpenLens judged
 /// before 0.19 (D-211).
-fn concluded(t: &tickets::Ticket) -> Option<Conclusion> {
+pub(super) fn concluded(t: &tickets::Ticket) -> Option<Conclusion> {
     let ((conclusion, reason), c) = (t.outcome.as_ref()?, t.concluded.as_ref()?);
     Some(Conclusion {
         finding: c.finding?.0,

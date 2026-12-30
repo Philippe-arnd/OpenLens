@@ -95,35 +95,6 @@ pub(crate) fn feature_link(
     }
 }
 
-/// A card title that opens its detail (#409): the link stretches over the
-/// whole card (CSS `.stretch::after`), one tab stop per card. Plain text
-/// on a share link, whose detail pages need a login.
-pub(crate) fn to(href: &str, label: &str) -> Markup {
-    html! {
-        @if crate::shared() { (label) } @else {
-            a.stretch href=(href) { (label) span.details aria-hidden="true" { "Details →" } }
-        }
-    }
-}
-
-/// [`tile`] that opens its detail page (#409).
-pub(crate) fn tile_to(
-    href: &str,
-    accent: &str,
-    glyph: &str,
-    label: &str,
-    value: &str,
-    hint: &str,
-) -> Markup {
-    html! {
-        div class={ "tile " (accent) } {
-            div.label { span.chip-icon { (icon(glyph)) } (to(href, label)) (crate::glossary::info(label)) }
-            div.value { (value) }
-            div.hint { (hint) }
-        }
-    }
-}
-
 /// A row of tabs (#402, reused by the feature pages #411): plain links,
 /// the current one with `aria-current="page"`, so they work with the
 /// keyboard and without script, and wrap on narrow screens.

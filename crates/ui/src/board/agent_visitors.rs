@@ -53,7 +53,7 @@ pub(super) fn agent_visitors(b: &Board) -> Markup {
                 }
             }
             p.muted.small {
-                "Not counted in any other number of this board. An agent that does not sign its requests and does not say it is automated still counts as a person. Your own automated tests on the production app count here."
+                "Not counted in the numbers about people. An agent that does not sign its requests and does not say it is automated still counts as a person. Your own automated tests on the production app count here."
             }
         }
     }

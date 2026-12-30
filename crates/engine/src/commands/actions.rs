@@ -40,21 +40,42 @@ use crate::releases::PRODUCTION;
 use crate::shares;
 
 mod ask_more;
+mod curve;
+mod decide;
+mod facts;
+mod history;
 mod inbox;
 pub(crate) mod noted;
 mod on_feature;
 mod on_release;
+mod predict;
 mod propose;
+pub(crate) mod removal;
 mod route;
 mod seen;
 mod settled;
+mod terms;
+mod undo;
+mod waiting;
 pub use ask_more::{AskInput, AskMore, Asked};
+pub use curve::{ActionCurve, Curve, CurveInput};
+use decide::unkept;
+pub use decide::{Approve, ApproveInput, Dismiss, DismissInput};
+pub use facts::{Fact, Tag};
+pub use history::{
+    Counts, HISTORY_PAGE, History, HistoryInput, Measured, Outcome, Past, PastDecisions, history,
+};
 pub use inbox::{Decision, INBOX, Inbox, inbox};
 pub use on_feature::waiting_on_features;
 pub use on_release::waiting_on_releases;
+pub use predict::{Predict, PredictInput, Predicted};
 pub use propose::{Case, MAX_OPTIONS, Offer, Propose, ProposeInput, Touches};
+pub use removal::Removal;
 pub use route::from_drift;
 pub(crate) use settled::Settled;
+pub use terms::Expected;
+pub use undo::{Last, Made, Undo, UndoInput};
+pub use waiting::waiting;
 
 /// Actions a list gives at most.
 pub const MAX_LISTED: usize = 20;
@@ -138,6 +159,10 @@ pub struct Finding {
     pub title: String,
     /// The numbers behind it.
     pub evidence: Vec<String>,
+    /// The same numbers, to draw (#1321): empty when it keeps none, and for
+    /// an account.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<Fact>,
     /// Where to look, as paths of the app (`/p/<id>/errors`).
     pub links: Vec<String>,
     /// The priority its author gave; none when they gave none, and for a
@@ -173,6 +198,18 @@ pub struct Proposal {
     /// What the agent plans, in its words.
     #[serde(default)]
     pub note: String,
+    /// The question a person answers with yes (D-383).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The amount of work, in the agent's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<String>,
+    /// The value it expects of a measure, by a day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<Expected>,
+    /// The feature it asks to remove (D-385).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removes: Option<Removal>,
     /// The ticket, drafted then, not filed.
     pub draft: Draft,
     /// Made with a token that only reads: one that writes may replace it
@@ -214,6 +251,9 @@ pub struct Tracked {
     /// What a person asked before deciding, until the agent answers.
     #[serde(default)]
     pub asked: Option<Asked>,
+    /// The last approval or dismissal, and what it replaced (D-382).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<Last>,
 }
 
 /// The ticket of an action, as the Tickets page shows it.
@@ -246,6 +286,19 @@ pub struct Action {
     pub current: bool,
     /// The agent's proposal: day and note.
     pub proposed: Option<(String, String)>,
+    /// The title of the proposal: `title` is the one of the finding.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposed_title: Option<String>,
+    /// The amount of work the proposal gives.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work: Option<String>,
+    /// The value the proposal expects of a measure, by a day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected: Option<Expected>,
+    /// The feature that the proposal asks to remove, with what it cost and
+    /// what it gave that day (D-385).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removes: Option<Removal>,
     /// The options, the advice and the reach of the proposal (#1091).
     #[serde(flatten)]
     pub case: Case,
@@ -260,6 +313,9 @@ pub struct Action {
     pub ticket: Option<TicketLink>,
     /// The dismissal, while it lasts.
     pub dismissed: Option<Dismissal>,
+    /// The decision that a person can still undo (D-382).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_decision: Option<Made>,
     /// After a decision only: it is stored, and this could not be kept
     /// beside it, with why. A decision that failed is an error instead.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -323,6 +379,7 @@ pub fn from_goal(pid: &str, r: &super::goals::GoalRow) -> Option<Finding> {
             shown(r.goal.target, r.share.then_some(shares::limit)),
             r.goal.deadline,
         )],
+        numbers: facts::of_goal(r),
         links: vec![format!("/p/{pid}/goals")],
         priority: None,
         written: None,
@@ -408,6 +465,10 @@ fn action(
         mark: seen::mark(&finding, proposal),
         current,
         proposed: proposal.map(|p| (p.day.clone(), p.note.clone())),
+        proposed_title: proposal.and_then(|p| p.title.clone()),
+        work: proposal.and_then(|p| p.work.clone()),
+        expected: proposal.and_then(|p| p.expected.clone()),
+        removes: proposal.and_then(|p| p.removes.clone()),
         case: proposal.map(|p| p.case.clone()).unwrap_or_default(),
         asked: t
             .and_then(|t| t.asked.clone())
@@ -427,23 +488,10 @@ fn action(
         dismissed: t
             .and_then(|t| t.dismissed.clone())
             .filter(|_| state == State::Dismissed),
+        last_decision: t.and_then(|t| undo::made(t, ticket, today)),
         finding,
         unkept: None,
     }
-}
-
-/// What a stored decision could not keep beside it ([`Action::unkept`]):
-/// the decision holds, so this is no error of it (#1277).
-fn unkept(memory: Result<(), Error>, prediction: Result<(), Error>) -> Option<String> {
-    let of = |what: &str, r: Result<(), Error>| r.err().map(|e| format!("{what} ({e})."));
-    let lost: Vec<String> = [
-        of("The product memory could not keep the decision", memory),
-        of("What you expect of it could not be kept", prediction),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    (!lost.is_empty()).then(|| lost.join(" "))
 }
 
 /// Every action of a project, once each and in order: the author's
@@ -501,6 +549,7 @@ pub fn assemble(
             subject: k.subject.clone(),
             title: k.title.clone(),
             evidence: Vec::new(),
+            numbers: Vec::new(),
             links: vec![format!("/p/{project}/tickets")],
             priority: None,
             written: None,
@@ -645,10 +694,6 @@ async fn everything<H: Host>(host: &H, p: &Project) -> Result<Everything, Error>
     let now = findings(host, p).await;
     let tickets = tickets::read(host.meta(), &p.id)?;
     let all = assemble(&p.id, now.findings, &tracked, &tickets, today());
-    // A source that could not be read would give a count too small.
-    if now.unavailable.is_empty() {
-        host.decisions_counted(&p.id, all.iter().filter(|a| inbox::waits(a, false)).count());
-    }
     Ok(Everything {
         all,
         tracked,
@@ -710,6 +755,8 @@ fn change<H: Host>(
             Some(x) => *x = t.clone(),
             None => all.push(t.clone()),
         }
+        // Nothing is left of it once its only decision is undone.
+        all.retain(|x| x.id != t.id || !undo::blank(x));
         prune(&mut all, |t| {
             (t.dismissed.is_some() && !hidden(t, today))
                 || by_fp
@@ -738,6 +785,7 @@ fn record(a: &Action, tracked: &[Tracked]) -> Tracked {
             approved: None,
             dismissed: None,
             asked: None,
+            last: None,
         })
 }
 
@@ -786,148 +834,6 @@ impl Command for Next {
         let e = everything(host, &p).await?;
         let last = e.analysed.last_analysis;
         Ok(list(e.all, state, last, e.unavailable))
-    }
-}
-
-/// The input of `actions.approve`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ApproveInput {
-    /// Project id.
-    pub project: String,
-    /// The action's id.
-    pub id: String,
-    /// Accepted and unused since D-166 (it gave the links of the ticket
-    /// OpenLens filed); kept so older callers still work.
-    #[serde(default)]
-    pub host: String,
-    /// What the person expects of the change (#1092, D-235).
-    #[serde(default)]
-    pub prediction: Option<predictions::Prediction>,
-    /// The [`Action::mark`] they read: refused when it changed since. None
-    /// approves the action as it is now.
-    #[serde(default)]
-    pub seen: Option<String>,
-}
-
-/// `actions.approve`: a person approves an action, so the agent may file
-/// its issue. OpenLens files nothing (D-166): the agent files the issue
-/// with its own tools and records its link with `tickets.record`. An
-/// action already approved or further is given back unchanged; one that
-/// changed since the person read it is [`Error::Invalid`] (D-325).
-pub struct Approve;
-
-impl Command for Approve {
-    const NAME: &'static str = "actions.approve";
-    const ACCESS: Access = Access::Write;
-    type Input = ApproveInput;
-    type Output = Action;
-
-    async fn run<H: Host>(host: &H, _: &Caller, input: ApproveInput) -> Result<Action, Error> {
-        let p = project(host, &input.project).await?;
-        let Everything { all, .. } = everything(host, &p).await?;
-        let mut a = find(all, &input.id)?;
-        let read = input.seen.as_deref();
-        seen::same(read, &a.mark)?;
-        let expected = predictions::ready(
-            host.meta(),
-            &p.id,
-            &a.id,
-            predictions::Author::Person,
-            input.prediction.as_ref(),
-        )?;
-        if matches!(a.state, State::Approved | State::Shipped | State::Learned) {
-            let kept = predictions::keep(host.meta(), &p.id, expected.as_ref());
-            a.unkept = unkept(Ok(()), kept);
-            return Ok(a);
-        }
-        let (was, t) = change(host, &p.id, &a, |t| {
-            // Proposed again while the findings were read.
-            seen::same(read, &seen::mark(&a.finding, t.proposed.as_ref()))?;
-            t.approved = Some(ymd(today()));
-            t.dismissed = None;
-            t.asked = None;
-            Ok(())
-        })?;
-        let k = tickets::load(host.meta(), &p.id);
-        let recorded = tickets_by_fp(&k).get(a.id.as_str()).copied();
-        let mut out = action(
-            a.id.clone(),
-            a.finding.clone(),
-            a.current,
-            Some(&t),
-            recorded,
-            today(),
-        );
-        // It is approved from here on, whatever fails.
-        let memory = learnings::journal(host, &p, &was, &out, Choice::Approved, "").await;
-        // Last: a refused approval keeps no prediction.
-        let kept = predictions::keep(host.meta(), &p.id, expected.as_ref());
-        out.unkept = unkept(memory, kept);
-        Ok(out)
-    }
-}
-
-/// The input of `actions.dismiss`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DismissInput {
-    /// Project id.
-    pub project: String,
-    /// The action's id.
-    pub id: String,
-    /// Why it is dismissed (required).
-    pub reason: String,
-    /// The [`Action::mark`] they read, as in [`ApproveInput::seen`].
-    #[serde(default)]
-    pub seen: Option<String>,
-}
-
-/// `actions.dismiss`: a person hides an action for [`DISMISS_DAYS`] days.
-/// No reason, no such action, or one that changed since the person read it
-/// (D-325), is [`Error::Invalid`].
-pub struct Dismiss;
-
-impl Command for Dismiss {
-    const NAME: &'static str = "actions.dismiss";
-    const ACCESS: Access = Access::Write;
-    type Input = DismissInput;
-    type Output = Action;
-
-    async fn run<H: Host>(host: &H, _: &Caller, input: DismissInput) -> Result<Action, Error> {
-        let reason = bounded(&input.reason);
-        if reason.is_empty() {
-            return Err(Error::Invalid("Say why it is dismissed.".into()));
-        }
-        let p = project(host, &input.project).await?;
-        let Everything { all, .. } = everything(host, &p).await?;
-        let a = find(all, &input.id)?;
-        let read = input.seen.as_deref();
-        seen::same(read, &a.mark)?;
-        let today = today();
-        let (was, t) = change(host, &p.id, &a, |t| {
-            seen::same(read, &seen::mark(&a.finding, t.proposed.as_ref()))?;
-            t.dismissed = Some(Dismissal {
-                until: ymd(today + chrono::Duration::days(DISMISS_DAYS)),
-                reason: reason.clone(),
-            });
-            // The last word is no: an approval before it does not come back
-            // when the dismissal ends (the product memory keeps it).
-            t.approved = None;
-            t.asked = None;
-            Ok(())
-        })?;
-        let k = tickets::load(host.meta(), &p.id);
-        let ticket = tickets_by_fp(&k).get(a.id.as_str()).copied().cloned();
-        let mut out = action(
-            a.id.clone(),
-            a.finding.clone(),
-            a.current,
-            Some(&t),
-            ticket.as_ref(),
-            today,
-        );
-        let memory = learnings::journal(host, &p, &was, &out, Choice::Dismissed, &reason).await;
-        out.unkept = unkept(memory, Ok(()));
-        Ok(out)
     }
 }
 

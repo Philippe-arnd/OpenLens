@@ -133,7 +133,7 @@ fn find(meta: &Meta, project: &str, fp: &str) -> Result<Ticket, Error> {
 }
 
 /// The release that shipped `t` and its first day.
-fn shipped(t: &Ticket) -> (Option<String>, Option<NaiveDate>) {
+pub(super) fn shipped(t: &Ticket) -> (Option<String>, Option<NaiveDate>) {
     let Some(s) = t.shipped_in.as_deref() else {
         return (None, None);
     };

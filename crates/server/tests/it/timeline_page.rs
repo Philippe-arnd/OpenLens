@@ -60,7 +60,19 @@ async fn without_its_curve_the_timeline_still_lists_what_changed() {
     let owner = login_cookie(&h).await;
     let daily = "SELECT day AS date, count(DISTINCT distinct_id) AS n FROM";
     h.state.query = h.state.query.failing_for_tests(&[daily]);
-    let html = page(&h, &owner, "").await;
-    assert!(html.contains("The active people could not be read now"));
+    // The page does not wait for a slow board: it says so, and reads again.
+    let mut html = page(&h, &owner, "").await;
+    for _ in 0..100 {
+        if !html.contains("being counted") {
+            break;
+        }
+        assert!(html.contains("App down: HTTP 502"), "{html}");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        html = page(&h, &owner, "").await;
+    }
+    assert!(
+        html.contains("Active people: could not be read now"),
+        "{html}"
+    );
     assert!(html.contains("App down: HTTP 502"), "{html}");
 }

@@ -1,8 +1,10 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
-use openlens_engine::CurveDay;
+use crate::FromHome;
+use openlens_engine::{CurveDay, UnreadReason};
 
 const TODAY: &str = "2026-12-28";
+static LOST: FromHome = FromHome::Unread(UnreadReason::Memory);
 
 fn mark(day: &str, what: What, text: &str) -> Mark {
     Mark {
@@ -17,7 +19,8 @@ fn view<'a>(marks: &'a [Mark], show: Option<&str>) -> TimelineView<'a> {
     TimelineView {
         marks,
         releases_unread: false,
-        curves: None,
+        home: &LOST,
+        since: None,
         show: TimelineShow::parse(show),
         days: 28,
         me: "me",
@@ -176,24 +179,28 @@ fn the_months_come_newest_first_with_the_year_of_another_one() {
 fn the_curve_has_the_days_before_and_the_releases_and_the_list_does_without_it() {
     let marks = each();
     let lost = html(&view(&marks, None));
-    assert!(lost.contains("The active people could not be read now"));
+    assert!(lost.contains("Active people: could not be read now"));
     assert!(lost.contains("Pricing page shipped"));
     let day = |day: &str, users: i64| CurveDay {
         day: day.into(),
         users,
         ..CurveDay::default()
     };
-    let curves = |users: i64| Curves {
-        days: 2,
-        series: ["2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21"]
-            .map(|d| day(d, users))
-            .to_vec(),
-        features: Vec::new(),
+    let home = |users: i64| {
+        let days = ["2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21"];
+        FromHome::Read(Box::new(Board {
+            curves: Some(Curves {
+                days: 2,
+                series: days.map(|d| day(d, users)).to_vec(),
+                features: Vec::new(),
+            }),
+            ..Board::default()
+        }))
     };
-    let (some, none) = (curves(12), curves(0));
-    let page = |c| {
+    let (some, none) = (home(12), home(0));
+    let page = |home: &FromHome| {
         html(&TimelineView {
-            curves: Some(c),
+            home,
             ..view(&marks, None)
         })
     };
@@ -202,6 +209,7 @@ fn the_curve_has_the_days_before_and_the_releases_and_the_list_does_without_it()
     let chart = h.split("tl-people-h").nth(2).unwrap();
     let chart = chart.split("id=\"changes\"").next().unwrap();
     assert!(chart.contains(">v2<"), "the release is on its day: {chart}");
+    assert!(page(&FromHome::BeingCounted).contains("Active people: being counted."));
     assert!(page(&none).contains("Nobody was active in these days."));
 }
 

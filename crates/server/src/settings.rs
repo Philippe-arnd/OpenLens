@@ -342,6 +342,14 @@ async fn page_at(
     } else {
         Ok(None)
     };
+    // What OpenLens sees (#1317): from the board that Home counted last.
+    let home = if tab == openlens_ui::SettingsTab::Install {
+        crate::boards::kept_default(&state, &p, Some(&zone))
+            .await
+            .board
+    } else {
+        None
+    };
     let (shares, releases) = if sharing {
         match state.meta.share_links(&p.id) {
             Ok(l) => (l, latest_releases(&state, &p.id, &zone).await),
@@ -481,6 +489,7 @@ async fn page_at(
                     unread: hook.is_err(),
                     made: nq.hook.as_deref(),
                 },
+                home: home.as_ref().map(|(b, _)| b.as_ref()),
                 map_version,
                 admin: viewer.admin,
                 wire: viewer.can_wire(),
@@ -523,15 +532,11 @@ pub(crate) fn setup_steps(state: &AppState, project: &str) -> Vec<openlens_ui::S
     }
 }
 
-/// Required setup steps (done, total) (#403; the status strip, #614),
-/// then every step (done, total) (the board header's chip, #1028 B6).
-pub(crate) fn setup_count(state: &AppState, project: &str) -> ((usize, usize), (usize, usize)) {
+/// Required setup steps (done, total) (#403), for the line of Home (#1316).
+pub(crate) fn setup_count(state: &AppState, project: &str) -> (usize, usize) {
     match openlens_engine::commands::setup::project_setup(state, project) {
-        Ok(Some(s)) => (
-            (s.done, s.total),
-            (s.steps.iter().filter(|st| st.done).count(), s.steps.len()),
-        ),
-        _ => ((0, 0), (0, 0)),
+        Ok(Some(s)) => (s.done, s.total),
+        _ => (0, 0),
     }
 }
 

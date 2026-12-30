@@ -9,7 +9,7 @@ use crate::tables::{Col, TableCard, empty_art};
 /// is never the only signal) and since when.
 pub(crate) fn uptime_status(state: &str, since: Option<&str>) -> Markup {
     let (tone, word) = match state {
-        "up" => ("good", "Up"),
+        "up" => ("plain", "Up"),
         "down" => ("bad", "Down"),
         "maintenance" => ("info", "Under maintenance"),
         "off" => ("muted", "Not checked"),
@@ -67,22 +67,9 @@ pub(crate) fn incident_kind(rule: &str) -> &'static str {
 pub(crate) type Incident = (String, String, Option<String>, i64, String);
 
 /// The incidents as a data table: an ongoing one is a red tag with an
-/// alert icon and says "ongoing"; the pager pages back in time.
-pub(crate) fn incidents_table(
-    pid: &str,
-    incidents: &[Incident],
-    older: Option<i64>,
-    paged: bool,
-) -> Markup {
-    let newest = format!("/p/{pid}/uptime");
-    let before = older.map(|b| format!("/p/{pid}/uptime?before={b}"));
-    let mut links: Vec<(&str, &str)> = Vec::new();
-    if paged {
-        links.push((newest.as_str(), "Newest incidents"));
-    }
-    if let Some(b) = &before {
-        links.push((b.as_str(), "Older incidents"));
-    }
+/// alert icon and says "ongoing". `links` page through time: (href, label).
+pub(crate) fn incidents_table(incidents: &[Incident], links: &[(String, &str)]) -> Markup {
+    let links: Vec<(&str, &str)> = links.iter().map(|(h, l)| (h.as_str(), *l)).collect();
     let summary = match incidents.len() {
         0 => String::new(),
         1 => "1 incident, newest first".to_owned(),
@@ -90,7 +77,7 @@ pub(crate) fn incidents_table(
     };
     TableCard {
         label: "Incidents and alerts",
-        head: html! { h2 { (icon("alert")) "Incidents and alerts" } },
+        head: html! { h2 #incidents { "All incidents and alerts" } },
         cols: &[
             Col::Shown("What"),
             Col::Shown("Started"),
@@ -100,7 +87,7 @@ pub(crate) fn incidents_table(
         ],
         body: html! {
             @if incidents.is_empty() {
-                tr { td.muted colspan="5" { @if paged { "No older incident." } @else { "None." } } }
+                tr { td.muted colspan="5" { "None." } }
             }
             @for (rule, start, end, mins, cause) in incidents {
                 tr {

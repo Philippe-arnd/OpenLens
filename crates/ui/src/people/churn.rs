@@ -30,7 +30,7 @@ pub struct ChurnExtras {
     pub churn_event: Option<String>,
     /// Answers of surveys shown on it; none when they, or the surveys,
     /// could not be read.
-    pub exit: Option<Vec<openlens_engine::SurveyResults>>,
+    pub exit: Option<Vec<openlens_engine::surveys::SurveyResults>>,
     /// Flags made from the quiet users; none when they, or who was
     /// active, could not be read.
     pub audiences: Option<Vec<Audience>>,
@@ -161,7 +161,6 @@ pub fn churn(
         (plain_tile("Net change", html! { (if net >= 0 { "+" } else { "" }) (compact(net)) }, format!("{} new + {} back − {} gone", compact(c.new_recent), compact(c.resurrected), compact(c.churned_recent))))
         (kpi_tile(Some("#quiet"), "Quiet users", Kpi {
             value: html! { (compact(c.quiet_matched)) },
-            graded: None,
             more: None,
             sub: quiet_words(c.quiet_filter),
             moved: None,
@@ -172,7 +171,6 @@ pub fn churn(
                 None if c.arrived == 0 => "not known".to_owned(),
                 None => "over 90 days".to_owned(),
             }) },
-            graded: None,
             more: None,
             sub: format!("half the users are gone by then, of the {} first seen in these 90 days; the curve is on Retention", compact(c.arrived)),
             moved: None,
@@ -412,10 +410,11 @@ fn secondary(c: &openlens_engine::ChurnReport, x: &ChurnExtras, tz: &str) -> Mar
                     @if x.exit.is_none() { p.alert role="alert" { "The answers of the exit survey could not be read now." } }
                     @if x.exit.as_ref().is_some_and(Vec::is_empty) { p.muted { "No survey is triggered on " code { (ev) } " yet: add one on the Surveys page to ask why they leave." } }
                     @for s in x.exit.iter().flatten() {
-                        p { strong { (s.key) } @if s.answers.is_empty() { span.muted { " · no answer in the last 30 days" } } }
+                        p { strong { (s.key) } @if s.answered == 0 { span.muted { " · no answer in the last 30 days" } } }
                         ul.plain-list.small {
                             @for (a, n) in &s.answers { li { (a) " · " (n) } }
                             @for t in &s.latest_text { li.muted { "“" (t) "”" } }
+                            @if let Some(n) = crate::surveys_page::kept_back(s) { li.muted { (n) } }
                         }
                     }
                 }

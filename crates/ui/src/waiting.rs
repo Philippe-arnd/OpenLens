@@ -29,37 +29,32 @@ pub fn waiting_shell(
     wait: Option<u64>,
     bar: &ShellFilters<'_>,
 ) -> Markup {
-    let bar = crate::components::context_bar_kept(
-        p.id,
-        &Board::default(),
-        bar.filters,
-        bar.path,
-        bar.page,
-        bar.with_period,
-    );
-    layout_in(title, Some(p), bar, panel(doing, wait))
-}
-
-/// [`waiting_shell`] for a page without a filter bar.
-pub fn waiting_page(title: &str, p: &ProjectInfo<'_>, doing: &str) -> Markup {
-    layout(title, Some(p), panel(doing, None))
-}
-
-fn panel(doing: &str, wait: Option<u64>) -> Markup {
     let wait = match wait {
         Some(s) => format!("This takes about {s} s."),
         None => "This takes a few seconds.".to_owned(),
     };
-    html! {
-        div.board-waiting role="status" aria-live="polite" {
-            span.spinner aria-hidden="true" {}
-            div {
-                strong { (doing) }
-                span.muted { (wait) }
-                span.waiting-bar aria-hidden="true" { span {} }
+    layout_in(
+        title,
+        Some(p),
+        crate::components::context_bar_kept(
+            p.id,
+            &Board::default(),
+            bar.filters,
+            bar.path,
+            bar.page,
+            bar.with_period,
+        ),
+        html! {
+            div.board-waiting role="status" aria-live="polite" {
+                span.spinner aria-hidden="true" {}
+                div {
+                    strong { (doing) }
+                    span.muted { (wait) }
+                    span.waiting-bar aria-hidden="true" { span {} }
+                }
             }
-        }
-    }
+        },
+    )
 }
 
 #[cfg(test)]

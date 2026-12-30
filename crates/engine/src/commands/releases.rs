@@ -574,7 +574,7 @@ pub(crate) async fn concluded<H: Host>(
 }
 
 /// The newest release of `environment` with traffic compared with the days
-/// before it (#614): what the board's status strip and lead read. The
+/// before it (#614): what stands beside the finding on it. The
 /// server reads it next to the board, with the releases that `long` keeps
 /// (D-266), and caches it with it; its finding is put on when the board is
 /// served ([`attach_finding`]). A failure is said, not hidden.

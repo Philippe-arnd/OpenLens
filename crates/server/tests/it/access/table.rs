@@ -94,6 +94,12 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
         Api,
     ),
     ("GET", "/api/projects/{project}/next-actions", Api),
+    ("GET", "/api/projects/{project}/next-actions/history", Api),
+    (
+        "GET",
+        "/api/projects/{project}/next-actions/{action}/curve",
+        Api,
+    ),
     (
         "POST",
         "/api/projects/{project}/next-actions/{action}/propose",
@@ -292,6 +298,9 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/oidc/start", Public),
     ("GET", "/oidc/callback", Public),
     ("GET", "/api/projects/{project}/replays", Api),
+    ("GET", "/api/projects/{project}/events/summary", Api),
+    ("GET", "/api/projects/{project}/recordings", Api),
+    ("GET", "/api/projects/{project}/flag-effects", Api),
     ("GET", "/api/projects/{project}/replays/{session}", Api),
     (
         "GET",
@@ -505,6 +514,8 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("POST", "/p/{project}/actions/{action}/approve", Write),
     ("POST", "/p/{project}/actions/{action}/ask", Write),
     ("POST", "/p/{project}/actions/{action}/dismiss", Write),
+    ("POST", "/p/{project}/actions/{action}/undo", Write),
+    ("POST", "/p/{project}/actions/{action}/predict", Write),
     ("GET", "/api/projects/{project}/orders", Api),
     ("GET", "/api/projects/{project}/learnings", Api),
     ("POST", "/p/{project}/orders", Admin),

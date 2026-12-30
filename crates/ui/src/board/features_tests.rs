@@ -1,12 +1,10 @@
-//! Home's What people use most and Most done tasks (#618,
-//! #612, #1059), split from `tests.rs` to keep each file under 1000
-//! lines (#307).
+//! What people use on Home (#1315), and what the Features page shows of the
+//! board: the unused features and the most done tasks (#612, #1059).
 
-use super::tests::{between, curves, full, page};
+use super::tests::{between, full, page, shared_page};
 use super::*;
-use crate::analysed::finding;
-use openlens_engine::analysed::Analysed;
-use openlens_engine::findings::Kind;
+use openlens_engine::ranges::Range;
+use openlens_engine::{FeatureBefore, FeatureMoves, FeatureUse, ShareChange};
 
 /// A feature used by `users`, `completed_users` of whom reached its
 /// declared success event.
@@ -19,7 +17,7 @@ pub(super) fn used(key: &str, users: i64, completed_users: i64) -> openlens_engi
         completed: completed_users,
         completed_users,
         user_days: users,
-        share: None,
+        share: Some(users as f64 / 144.0),
         success_rate: (users > 0).then(|| (completed_users as f64 / users as f64).min(1.0)),
         success_of: users,
         declared: true,
@@ -28,18 +26,147 @@ pub(super) fn used(key: &str, users: i64, completed_users: i64) -> openlens_engi
     }
 }
 
-/// The Most done tasks card of `html`.
-fn tasks(html: &str) -> &str {
-    between(html, "Most done tasks", "</section>")
+/// `x`, of whom the share before was `before`.
+fn since(x: FeatureUse, before: f64, clear: Option<bool>) -> FeatureUse {
+    let by = x.share.unwrap() - before;
+    let range = Range {
+        low: by - 0.05,
+        high: by + 0.05,
+    };
+    FeatureUse {
+        before: Some(FeatureBefore {
+            users_before: 50,
+            share_before: Some(before),
+            completed_users_before: None,
+            finished_before: None,
+            share_change: Some(ShareChange {
+                by,
+                range: clear.map(|_| range),
+                clear,
+            }),
+            finished_change: None,
+        }),
+        ..x
+    }
 }
 
-/// The row of `key` in the What people use most table.
-fn row<'a>(html: &'a str, key: &str) -> &'a str {
-    let table = between(html, r#"id="use-h""#, "</table>");
-    let at = table
-        .find(&format!("/features/{key}"))
-        .unwrap_or_else(|| panic!("no {key} row: {table}"));
-    between(&table[at..], "/features/", "</tr>")
+fn with(features: Vec<FeatureUse>) -> Board {
+    Board { features, ..full() }
+}
+
+/// The card of `html`.
+fn card(html: &str) -> &str {
+    between(html, r#"id="use-h""#, "</section>")
+}
+
+/// Five at most, the largest share first; two equal ones keep their order.
+#[test]
+fn the_most_used_features_come_first() {
+    let b = with(vec![
+        used("reports", 110, 30),
+        used("home", 140, 20),
+        used("tags", 30, 10),
+        used("export", 30, 10),
+        used("search", 90, 10),
+        used("labels", 20, 10),
+        used("billing", 0, 0),
+    ]);
+    let html = page(&b);
+    let c = card(&html);
+    let at = |k: &str| {
+        c.find(&format!("/features/{k}?"))
+            .unwrap_or_else(|| panic!("{k}: {c}"))
+    };
+    for w in ["home", "reports", "search", "tags", "export"].windows(2) {
+        assert!(at(w[0]) < at(w[1]), "{w:?}: {c}");
+    }
+    assert_eq!(c.matches(r#"class="fline""#).count(), 5);
+    assert!(!c.contains("/features/labels") && !c.contains("/features/billing"));
+    // The link says how many the map has, the unused one too.
+    assert!(c.contains(&format!(">All {} features</a>", b.features.len())));
+}
+
+/// Fewer than five: no empty line. None used: said.
+#[test]
+fn a_short_list_has_no_empty_line() {
+    let html = page(&with(vec![used("export", 40, 10), used("tags", 0, 0)]));
+    assert_eq!(card(&html).matches(r#"class="fline""#).count(), 1);
+    let html = page(&with(vec![used("export", 0, 0)]));
+    assert!(card(&html).contains("No feature was used in this period."));
+    assert!(!card(&html).contains(r#"class="fline""#));
+}
+
+/// The points of a change show only when the engine calls it clear.
+#[test]
+fn a_change_that_is_not_clear_has_no_points() {
+    let of = |clear| page(&with(vec![since(used("export", 72, 10), 0.4, clear)]));
+    let html = of(Some(true));
+    assert!(card(&html).contains(" pts"), "{html}");
+    assert!(!card(&html).contains("too small to call"));
+    let html = of(Some(false));
+    assert!(!card(&html).contains(" pts"), "{html}");
+    assert!(card(&html).contains("The difference is too small to call."));
+    let html = of(None);
+    assert!(!card(&html).contains(" pts"), "{html}");
+    // Nothing before: no arrow, no share before.
+    let html = page(&with(vec![used("export", 72, 10)]));
+    assert!(!card(&html).contains(" pts") && !card(&html).contains("trend-arrow"));
+}
+
+/// The sentence names the clear changes only, by the name on the map.
+#[test]
+fn one_sentence_says_what_grew_and_what_fell() {
+    let mut b = with(vec![used("export", 72, 10), used("reports", 60, 10)]);
+    b.features[0].name = Some("Export to PDF".into());
+    let mut said = |grew: Option<&str>, fell: Option<&str>| {
+        b.feature_moves = Some(FeatureMoves {
+            grew: grew.map(Into::into),
+            fell: fell.map(Into::into),
+        });
+        page(&b)
+    };
+    for (grew, fell, words) in [
+        (
+            Some("export"),
+            Some("reports"),
+            "Export to PDF grew the most, reports fell the most.",
+        ),
+        (Some("export"), None, "Export to PDF grew the most."),
+        (None, Some("reports"), "reports fell the most."),
+        (None, None, "No clear change in this period."),
+    ] {
+        let html = said(grew, fell);
+        assert!(html.contains(words), "{words}: {}", card(&html));
+    }
+    // No period before: nothing to say of it.
+    b.feature_moves = None;
+    let html = page(&b);
+    assert!(!html.contains("the most.") && !html.contains("No clear change in"));
+}
+
+/// How many people, of how many; with anonymous users, on an average day.
+#[test]
+fn a_line_says_how_many_people() {
+    let mut b = with(vec![used("export", 72, 10)]);
+    let html = page(&b);
+    assert!(card(&html).contains("export: 72 of 144 people."), "{html}");
+    b.population = Some(openlens_engine::population::Population {
+        people: Some(50),
+        share_of_daily_users: None,
+        note: "Based on them.".into(),
+    });
+    let html = page(&b);
+    assert!(card(&html).contains("72 of 144 people on an average day."));
+}
+
+/// A shared page has the features and no link.
+#[test]
+fn a_shared_page_links_no_feature() {
+    let b = with(vec![used("export", 72, 10)]);
+    assert!(card(&page(&b)).contains("/features/export"));
+    let html = shared_page(&b);
+    let c = card(&html);
+    assert!(c.contains("export") && !c.contains("<a "), "{c}");
 }
 
 #[test]
@@ -49,8 +176,8 @@ fn a_feature_nobody_used_is_no_done_task_even_with_successes() {
         features: vec![used("export", 40, 10), used("billing", 0, 12)],
         ..full()
     };
-    let html = features::features("p1", &Filters::default(), &b).into_string();
-    let card = tasks(&html);
+    let html = tasks::tasks("p1", &Filters::default(), &b).into_string();
+    let card = &html;
     assert!(card.contains("/features/export"), "{card}");
     assert!(!card.contains("billing"), "{card}");
     // Its share of users who succeed: 10 of 40.
@@ -64,8 +191,8 @@ fn a_success_every_user_reaches_is_listed_and_its_finding_named() {
         features: vec![used("export", 40, 10), used("home", 40, 40)],
         ..full()
     };
-    let html = features::features("p1", &Filters::default(), &b).into_string();
-    let card = tasks(&html);
+    let html = tasks::tasks("p1", &Filters::default(), &b).into_string();
+    let card = &html;
     // A real task shows how often it succeeds.
     assert!(card.contains("25%"), "{card}");
     // Everyone reached home's: the number is given, and what to check
@@ -95,136 +222,9 @@ fn a_success_every_user_reaches_is_listed_and_its_finding_named() {
         "{anchor} in {health}"
     );
     // The shared board, without a login, names it and drops the link.
-    let shared = render_shared(|| features::features("p1", &Filters::default(), &b)).into_string();
+    let shared = render_shared(|| tasks::tasks("p1", &Filters::default(), &b)).into_string();
     assert!(!shared.contains("/map#"), "{shared}");
-    assert!(tasks(&shared).contains("home"), "{shared}");
-}
-
-#[test]
-fn the_most_used_features_come_first_with_what_was_concluded_of_them() {
-    let said = vec![
-        finding(Kind::Feature, "reports", "painful"),
-        finding(Kind::Feature, "export", "healthy"),
-        finding(Kind::Release, "v2", "regressed"),
-    ];
-    let b = Board {
-        features: vec![
-            used("home", 140, 20),
-            used("reports", 110, 30),
-            used("search", 90, 10),
-            used("export", 40, 10),
-            used("tags", 30, 10),
-            used("labels", 20, 10),
-            used("billing", 0, 0),
-        ],
-        analysed: Analysed::of(said, "production"),
-        ..full()
-    };
-    let html = page(&b);
-    let table = between(&html, r#"id="use-h""#, "</table>");
-    // Five, the most used first; neither the sixth nor the unused one.
-    let at = |k: &str| table.find(&format!("/features/{k}"));
-    assert!(at("home") < at("reports") && at("reports") < at("export"));
-    assert!(at("tags").is_some());
-    assert!(at("labels").is_none() && at("billing").is_none(), "{table}");
-    // Each row carries its finding's word as a chip.
-    for key in ["reports", "export"] {
-        let x = b.features.iter().find(|x| x.key == key).unwrap();
-        let first = &b.feature_signals(x)[0];
-        assert!(row(&html, key).contains(&first.label), "{key}");
-    }
-    // The declared feature nobody used is named under the list.
-    let foot = between(&html, "Not used", "</p>");
-    assert!(
-        foot.contains("Not used") && foot.contains("/features/billing"),
-        "{foot}"
-    );
-    // A feature nobody concluded on has no tag, nor has the release's.
-    assert!(!row(&html, "home").contains(r#"class="tag "#));
-    // Every feature is one link away.
-    assert!(
-        between(&html, r#"id="use-h""#, "</div>").contains(">All features</a>"),
-        "{html}"
-    );
-}
-
-#[test]
-fn each_feature_compares_its_users_with_the_days_before() {
-    let mut b = Board {
-        features: vec![
-            used("grew", 90, 10),
-            used("doubled", 80, 10),
-            used("steady", 60, 10),
-            used("fell", 30, 10),
-            used("fresh", 20, 10),
-        ],
-        ..full()
-    };
-    let mut c = curves(10);
-    for (key, before) in [
-        ("grew", 88),
-        ("doubled", 30),
-        ("steady", 60),
-        ("fell", 60),
-        ("fresh", 0),
-    ] {
-        c.features.push(openlens_engine::FeatureCurve {
-            key: key.into(),
-            daily: (0..20).collect(),
-            now: b
-                .features
-                .iter()
-                .find(|x| x.key == key)
-                .map_or(0, |x| x.users),
-            before,
-            ..Default::default()
-        });
-    }
-    b.curves = Some(c);
-    let html = page(&b);
-    let cell = |key: &str| between(row(&html, key), r#"<td class="num">"#, "</td>").to_owned();
-    // A small move is given too, and a count wears no colour.
-    assert!(cell("grew").contains("↑ 2%"), "{}", cell("grew"));
-    for key in ["grew", "doubled", "steady", "fell", "fresh"] {
-        let c = cell(key);
-        assert!(!c.contains("good") && !c.contains("bad"), "{key}: {c}");
-    }
-    assert!(cell("doubled").contains("× more"), "{}", cell("doubled"));
-    assert!(cell("steady").contains("Same"), "{}", cell("steady"));
-    assert!(cell("fell").contains('↓'));
-    assert!(cell("fresh").contains("New"), "{}", cell("fresh"));
-    // Each row draws its curve.
-    assert!(row(&html, "grew").contains(r#"<svg class="spl""#));
-    // No curve to compare with: a dash, not a change.
-    b.curves = None;
-    let html = page(&b);
-    let grew = between(row(&html, "grew"), r#"<td class="num">"#, "</td>");
-    assert!(grew.contains('—') && !grew.contains('↑'), "{grew}");
-}
-
-/// With anonymous users, 1.43 users a day then 1.57 are shown as 1 and 2: 10%
-/// more, and not twice as many.
-#[test]
-fn a_feature_changes_as_its_averages_did_before_they_were_rounded() {
-    let mut b = Board {
-        features: vec![used("search", 2, 10)],
-        ..full()
-    };
-    let change = |b: &mut Board, change| {
-        let mut c = curves(10);
-        c.features.push(openlens_engine::FeatureCurve {
-            key: "search".into(),
-            daily: (0..20).collect(),
-            now: 2,
-            before: 1,
-            change,
-        });
-        b.curves = Some(c);
-        between(row(&page(b), "search"), r#"<td class="num">"#, "</td>").to_owned()
-    };
-    assert!(change(&mut b, None).contains("2× more"));
-    let said = change(&mut b, Some(0.1));
-    assert!(said.contains("↑ 10%"), "{said}");
+    assert!(shared.contains("home"), "{shared}");
 }
 
 /// #1165: a feature only visitors use has uses and no user: it is neither
@@ -237,9 +237,9 @@ fn a_feature_only_visitors_use_is_not_called_unused() {
         features: vec![used("export", 40, 10), tour],
         ..full()
     };
-    let html = features::features("p1", &Filters::default(), &b).into_string();
-    assert!(!html.contains("/features/tour"), "{html}");
-    assert!(!html.contains("Not used"), "{html}");
+    assert!(!page(&b).contains("/features/tour"));
+    let unused = tasks::unused("p1", &Filters::default(), &b).into_string();
+    assert!(unused.is_empty(), "{unused}");
 }
 
 /// #1080 (D-172): the map expects an occasional feature to be quiet. The
@@ -254,14 +254,14 @@ fn the_unused_line_leaves_out_what_the_map_expects_to_be_quiet() {
             quiet: vec![("year-end-report".to_owned(), "occasional")],
             ..full()
         };
-        features::features("p1", &Filters::default(), &b).into_string()
+        tasks::unused("p1", &Filters::default(), &b).into_string()
     };
     for keys in [["year-end-report", "export"], ["export", "year-end-report"]] {
         let html = block(&keys);
-        let foot = between(&html, "Not used", "</p>");
+        let foot = &html;
         assert!(foot.contains("/features/export"), "{keys:?}: {foot}");
         assert!(!foot.contains("year-end-report"), "{keys:?}: {foot}");
     }
     let html = block(&["year-end-report"]);
-    assert!(!html.contains("Not used"), "{html}");
+    assert!(html.is_empty(), "{html}");
 }

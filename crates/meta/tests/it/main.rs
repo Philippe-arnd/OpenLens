@@ -840,6 +840,9 @@ fn a_batch_of_identifies_is_recorded_in_one_write() {
     assert_eq!(ann.plan.as_deref(), Some("pro"));
     assert_eq!(m.role_history("p", "ann").unwrap().len(), 2);
     assert_eq!(m.aliases_of("p", "ann").unwrap(), vec!["anon-9".to_owned()]);
+    let people = m.people_of("p", &["anon-9", "ann", "nobody"]).unwrap();
+    assert_eq!(people.get("anon-9").map(String::as_str), Some("ann"));
+    assert_eq!(people.len(), 1, "an id linked to nobody is left out");
     // Nothing to record: no write, nothing changed.
     assert!(!m.record_identify("p", &[], &[]).unwrap());
 }

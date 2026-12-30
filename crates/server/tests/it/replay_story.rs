@@ -101,9 +101,9 @@ async fn the_replay_page_tells_what_happened_without_recorded_text() {
     let resp = get(&h, "/p/default/replays", Some(&cookie), false).await;
     assert_eq!(resp.status(), StatusCode::OK);
     let list = body(resp).await;
-    assert!(list.contains("Frictions") && list.contains("story-a"));
+    assert!(list.contains("Struggle") && list.contains("story-a"));
     assert!(
-        !list.contains(" friction<") && !list.contains(" frictions<"),
+        !list.contains(" struggle<") && !list.contains(" struggles<"),
         "{list}"
     );
 }

@@ -13,7 +13,7 @@ pub(super) fn data(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Mar
                 p { a.btn href={ "/p/" (p.id) "/sql" } { "Read-only SQL" } " " a.btn href={ "/p/" (p.id) "/breakdown?by=role" } { "Break down" } }
             }
             form.card.wide.form-card method="get" action={ "/p/" (p.id) "/export" } aria-labelledby="export-h" {
-                div.section-head { h2 #export-h { (icon("down")) "Export" } }
+                div.section-head { h2 #export-h { (icon("download")) "Export" } }
                 div.form-grid {
                     label.field { "Day" input type="date" name="date" value=(v.yesterday) required; small { "A UTC day: one partition of events." } }
                 }

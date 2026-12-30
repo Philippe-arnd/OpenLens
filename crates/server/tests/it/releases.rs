@@ -275,11 +275,11 @@ async fn a_release_is_numbers_until_a_finding_concludes_on_it() {
 }
 
 /// A release an agent found regressed (#614, #615, #1145): before the
-/// finding the board says it is not analysed yet, with its numbers; after
-/// it, the kept board shows it at once, and it leads the findings, with
-/// its measures and where to look.
+/// finding, Home and Next actions say it is not analysed yet; after it, it
+/// leads the findings of Next actions at once, with its measures and where
+/// to look.
 #[tokio::test]
-async fn a_release_found_regressed_leads_the_board() {
+async fn a_release_found_regressed_leads_the_findings() {
     let h = harness();
     let ago = |hours: i64| (chrono::Utc::now() - chrono::Duration::hours(hours)).to_rfc3339();
     let mut events = Vec::new();
@@ -294,17 +294,14 @@ async fn a_release_found_regressed_leads_the_board() {
     capture(&h, events).await;
     openlens_server::flush_now(&h.state).unwrap();
     let owner = login_cookie(&h).await;
-    let before = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    let strip = &before[before.find(r#"aria-label="Production right now""#).unwrap()..];
-    assert!(strip.contains(r#"<strong class="v">Not analysed yet</strong>"#));
+    // Home counts the measures that stand beside the finding.
+    let home = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    assert!(home.contains("Not analysed yet"), "{home}");
+    let before = body_text(get(&h, "/p/default/actions", Some(&owner), false).await).await;
+    assert!(before.contains("Not analysed yet"), "{before}");
     assert!(!before.contains("Release v2: regressed"), "{before}");
     conclude(&h, "v2", "regressed", "A new error on every session.").await;
-    let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    let strip = &board[board.find(r#"aria-label="Production right now""#).unwrap()..];
-    assert!(
-        strip.contains("Release v2") && strip.contains(r#"<strong class="v">Regressed</strong>"#),
-        "{strip}"
-    );
+    let board = body_text(get(&h, "/p/default/actions", Some(&owner), false).await).await;
     let lead = &board[board.find(r#"class="card lead""#).unwrap()..];
     let lead = &lead[..lead.find("</article>").unwrap()];
     assert!(
@@ -331,12 +328,12 @@ async fn a_release_found_regressed_leads_the_board() {
     assert!(body_text(r).await.contains("Fix the regression of v2"));
 }
 
-/// #594's scenario on the board (#623): release v2 breaks the sign-in
+/// #594's scenario (#623): release v2 breaks the sign-in
 /// route, a key action (5xx 0% → 100%), while the browser sees nothing
 /// new. Once found regressed, the finding names the route in the Backend
 /// group; the Releases page lists it first among the routes.
 #[tokio::test]
-async fn a_release_that_breaks_a_key_route_names_it_on_the_board_and_the_releases_page() {
+async fn a_release_that_breaks_a_key_route_names_it_in_its_finding_and_on_the_releases_page() {
     let h = harness();
     h.state
         .meta
@@ -374,14 +371,8 @@ async fn a_release_that_breaks_a_key_route_names_it_on_the_board_and_the_release
     openlens_server::flush_now(&h.state).unwrap();
     conclude(&h, "v2", "regressed", "Nobody can sign in.").await;
     let owner = login_cookie(&h).await;
-    let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    let strip = &board[board.find(r#"aria-label="Production right now""#).unwrap()..];
-    let strip = &strip[..strip.find("</section>").unwrap()];
-    assert!(
-        strip.contains("Release v2") && strip.contains(r#"<strong class="v">Regressed</strong>"#),
-        "{strip}"
-    );
-    assert!(strip.contains("Key actions"), "{strip}");
+    let _ = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    let board = body_text(get(&h, "/p/default/actions", Some(&owner), false).await).await;
     let lead = &board[board.find(r#"class="card lead""#).unwrap()..];
     let lead = &lead[..lead.find("</article>").unwrap()];
     assert!(lead.contains("Release v2: regressed"), "{lead}");

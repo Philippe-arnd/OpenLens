@@ -99,6 +99,7 @@ pub(crate) fn view(tab: SettingsTab) -> SettingsView<'static> {
         host: "https://lens.example.com",
         checks: Some(&[]),
         hook: DeployHook::default(),
+        home: None,
         map_version: None,
         admin: true,
         wire: true,

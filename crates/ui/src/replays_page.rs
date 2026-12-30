@@ -29,7 +29,7 @@ pub fn replays(
     let cols = [
         Col::Shown("Started"),
         Col::Shown("User"),
-        Col::Shown("Frictions"),
+        Col::Shown("Struggle"),
         Col::Num("Active time"),
         Col::Num("Size"),
         Col::Num("Comments"),

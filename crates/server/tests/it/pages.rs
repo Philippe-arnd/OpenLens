@@ -55,7 +55,7 @@ async fn board_renders_numbers_once_data_exists() {
         .await
         .unwrap();
     let html = String::from_utf8_lossy(&body);
-    assert!(html.contains(r#"id="out-h""#));
+    assert!(html.contains(r#"class="mtiles""#));
     assert!(html.contains("owner"), "the role shows up");
     // The page CSP forbids inline styles, so the markup must not rely on them.
     assert!(
@@ -115,15 +115,11 @@ async fn feature_map_put_refuses_errors_and_stores_valid_maps() {
             .unwrap(),
     )
     .to_string();
-    assert!(html.contains("Feature map v1"));
-    assert!(
-        html.contains("Not used in"),
-        "search is declared but unused"
-    );
-    // The Reach tile splits the active users by role (#616): the raw
-    // `owner` is counted as the map's `admin`.
-    assert!(html.contains("admin: "), "owner resolves to admin");
-    assert!(!html.contains("owner: "), "no raw role left");
+    let map = super::home_blocks::page_with(&h, "/p/default/map", &cookie, "Not used in").await;
+    assert!(map.contains("Version 1") && map.contains("/p/default/features/search"));
+    // The roles to filter by are the map's: the raw `owner` is its `admin`.
+    assert!(html.contains(r#"value="admin""#), "owner resolves to admin");
+    assert!(!html.contains(r#"value="owner""#), "no raw role left");
 }
 
 #[tokio::test]
@@ -933,7 +929,7 @@ async fn a_long_range_shows_its_cost_and_runs_once_confirmed() {
         html.contains("/board/jobs"),
         "a form that starts a job: {html}"
     );
-    assert!(!html.contains(r#"id="out-h""#), "the board did not run");
+    assert!(!html.contains(r#"class="mtiles""#), "the board did not run");
     // Confirmed, it runs, and says what it read.
     let r = get(&h, &format!("{api}&confirm=1"), None, true).await;
     assert_eq!(r.status(), StatusCode::OK);
@@ -946,7 +942,7 @@ async fn a_long_range_shows_its_cost_and_runs_once_confirmed() {
         false,
     )
     .await;
-    assert!(body_text(page).await.contains(r#"id="out-h""#));
+    assert!(body_text(page).await.contains(r#"class="mtiles""#));
     // A short range runs at once, and its estimate says it needs nothing.
     let short = format!("from={}", from(5));
     let r = get(

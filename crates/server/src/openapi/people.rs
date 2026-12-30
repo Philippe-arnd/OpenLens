@@ -12,7 +12,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/people/{distinct_id}",
         "read",
-        "One person's profile and recent events.",
+        "One person's profile and recent events, their story over 90 days (`story`), and `activity`, what they did over the last `days` (1 to 90, default 30) in `env`, on the days of `tz` (UTC by default): `days`, each `active` or not (null: not known any more), `sessions` and `sessions_with_errors`, `errors` by feature (without a `key`: on no feature), and `features`, each with its `uses` in the period, `before` in as many days before, and `not_since`, the release that came after their last use when they never used it again. Two numbers and no verdict: one person's counts are too few to call a change. The visits before the sign-in are theirs. `one_day`: this person is measured anonymously, so there is one day at most.",
     ),
     (
         "DELETE",

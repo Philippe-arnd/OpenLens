@@ -6,8 +6,9 @@ use super::*;
 use crate::measure::{Chart, Day, Release, big_chart};
 use crate::rows::{Choice, link_line, pills, show_more};
 use chrono::{Datelike, Duration, NaiveDate};
-use openlens_engine::Curves;
+use openlens_engine::board_visit::SinceVisit;
 use openlens_engine::goals::Standing;
+use openlens_engine::{BoardBlock, Curves};
 
 /// What the list is asked to show (`?show=`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -92,8 +93,10 @@ pub struct TimelineView<'a> {
     pub marks: &'a [Mark],
     /// The releases are missing from `marks`: they could not be read.
     pub releases_unread: bool,
-    /// The people of each day; none when they could not be read.
-    pub curves: Option<&'a Curves>,
+    /// The board of Home, which has the people of each day.
+    pub home: &'a crate::FromHome,
+    /// What changed since the reader last came, with their time zone (#1060).
+    pub since: Option<(&'a SinceVisit, &'a str)>,
     /// What the list is asked to show.
     pub show: TimelineShow,
     /// Over how many days ([`timeline_days`]).
@@ -143,17 +146,31 @@ fn address(pid: &str, show: TimelineShow, days: i64) -> String {
     format!("/p/{}/timeline{sep}{}", url_enc(pid), asked.join("&"))
 }
 
-/// The active people of each day, with the releases.
+/// The active people of each day.
 fn people(v: &TimelineView<'_>) -> Markup {
-    let days: Vec<Day<'_>> = v.curves.map_or_else(Vec::new, |c| {
-        let now = c.current().iter().enumerate();
-        now.map(|(i, d)| Day {
+    html! {
+        section.card.tl-people aria-labelledby="tl-people-h" {
+            h2 #tl-people-h { "Active people, per day" }
+            (v.home.show("Active people", Some(BoardBlock::Curves), |b| match &b.curves {
+                Some(c) => curve(v, c),
+                None => html! { p.muted { "No day counted yet." } },
+            }))
+        }
+    }
+}
+
+/// The curve, with the days before it and the releases on their day.
+fn curve(v: &TimelineView<'_>, c: &Curves) -> Markup {
+    let days: Vec<Day<'_>> = c
+        .current()
+        .iter()
+        .enumerate()
+        .map(|(i, d)| Day {
             day: &d.day,
             value: Some(d.users as f64),
             before: c.previous().get(i).map(|b| b.users as f64),
         })
-        .collect()
-    });
+        .collect();
     let releases: Vec<Release<'_>> = v
         .marks
         .iter()
@@ -164,30 +181,23 @@ fn people(v: &TimelineView<'_>) -> Markup {
             })
         })
         .collect();
-    let nobody = days
-        .iter()
-        .all(|d| d.value == Some(0.0) && d.before.unwrap_or(0.0) == 0.0);
+    let nobody = c.series.iter().all(|d| d.users == 0);
     html! {
-        section.card.tl-people aria-labelledby="tl-people-h" {
-            h2 #tl-people-h { "Active people, per day" }
-            @if v.curves.is_none() {
-                p.alert role="alert" { "The active people could not be read now. Reload the page in a moment." }
-            } @else if nobody {
-                p.muted { "Nobody was active in these days." }
-            } @else {
-                (big_chart(&Chart {
-                    name: "Active people",
-                    days: &days,
-                    before: &format!("{} days before", days.len()),
-                    show: &|n: f64| compact(n.round() as i64),
-                    whole: true,
-                    goal: None,
-                    standing: Standing::None,
-                    releases: &releases,
-                }))
-                @if days.last().is_some_and(|d| d.day == v.today) {
-                    p.muted.small { "The last day is today, so far." }
-                }
+        @if nobody {
+            p.muted { "Nobody was active in these days." }
+        } @else {
+            (big_chart(&Chart {
+                name: "Active people",
+                days: &days,
+                before: &format!("{} days before", days.len()),
+                show: &|n: f64| compact(n.round() as i64),
+                whole: true,
+                goal: None,
+                standing: Standing::None,
+                releases: &releases,
+            }))
+            @if days.last().is_some_and(|d| d.day == v.today) {
+                p.muted.small { "The last day is today, so far." }
             }
         }
     }
@@ -362,6 +372,9 @@ pub fn timeline(p: &ProjectInfo<'_>, v: &TimelineView<'_>) -> Markup {
                 line: html! { (crate::page_head::days_read(&v.from(v.days), v.today)) },
                 actions: add,
             }))
+            @if let Some((s, tz)) = v.since {
+                (crate::board::since::strip(p.id, &Filters { tz: tz.to_owned(), ..Filters::default() }, s))
+            }
             (people(v))
             (list(p.id, v))
             @if let Some((m, id)) = deleting {

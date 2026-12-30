@@ -1,6 +1,8 @@
 //! Product memory (#1092, D-235): what people decided on the next actions,
 //! line after line, and what was predicted of a change before it shipped.
-//! A line is never changed: a second dismissal adds one. What the lines
+//! A line is never changed: a second dismissal adds one, and so does an
+//! undo. Only a person's prediction leaves, with the approval that it came
+//! with (D-382). What the lines
 //! mean and their checks are the engine's
 //! (`openlens_engine::commands::learnings`). No one is named here: the
 //! audit log says who decided.
@@ -154,6 +156,24 @@ impl Meta {
             )?;
             tx.commit()?;
             Ok(n == 1)
+        })
+    }
+
+    /// Remove what `author` predicted on `fp` at `since` (Unix seconds) or
+    /// later.
+    pub fn remove_predictions(
+        &self,
+        project: &str,
+        fp: &str,
+        author: &str,
+        since: i64,
+    ) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "DELETE FROM predictions WHERE project = ?1 AND fp = ?2 AND author = ?3 AND at >= ?4",
+                params![project, fp, author, since],
+            )?;
+            Ok(())
         })
     }
 

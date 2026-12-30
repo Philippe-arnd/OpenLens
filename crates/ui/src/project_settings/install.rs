@@ -68,6 +68,7 @@ pub(super) fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> 
             (check)
         }
         (deploy_hook(p, v, base))
+        (crate::board::moved::install(p.id, v.home))
         @if v.admin {
             // Rotating is confirmed in the same dialog as every destructive
             // action (#681): `?confirm=rotate`, then `rotate` typed.

@@ -23,9 +23,11 @@ mod brief;
 mod client;
 mod commands;
 mod errors;
+mod events_summary;
 mod evidence;
 mod export;
 mod findings;
+mod flag_effects;
 mod flags;
 mod frictions;
 mod goals;
@@ -40,6 +42,7 @@ mod pages;
 mod people;
 mod recurring;
 mod release;
+mod replays;
 mod session_digest;
 mod status_page;
 mod storage;
@@ -229,6 +232,9 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Insights(args) => views::insights(&client()?, args),
         Command::Pages(args) => pages::run(&client()?, args),
         Command::SessionDigest(args) => session_digest::run(&client()?, args),
+        Command::EventsSummary(args) => events_summary::run(&client()?, args),
+        Command::FlagEffects(args) => flag_effects::run(&client()?, args),
+        Command::Replays(args) => replays::run(&client()?, args),
         Command::Frictions(args) => frictions::run(&client()?, args),
         Command::FeatureHealth(args) => frictions::health(&client()?, args),
         Command::FeatureTrend(args) => frictions::trend(&client()?, args),
@@ -396,9 +402,19 @@ fn run(cli: Cli) -> Result<bool, String> {
             out(&v);
             Ok(status == 200)
         }
-        Command::NextActions { project, state } => {
+        Command::NextActions {
+            project,
+            curve: Some(id),
+            ..
+        } => findings::action_curve(&client()?, project, id),
+        Command::NextActions { project, state, .. } => {
             findings::next_actions(&client()?, project, state.as_deref())
         }
+        Command::ActionHistory {
+            project,
+            state,
+            page,
+        } => findings::action_history(&client()?, project, state.as_deref(), *page),
         Command::AlertRules { action } => alert_rules::run(&client()?, action),
         Command::Orders { project } => orders::run(&client()?, project),
         Command::Learnings {
@@ -425,7 +441,12 @@ fn run(cli: Cli) -> Result<bool, String> {
             project,
             feature,
             days,
-        } => voice::feedback(&client()?, project, feature.as_deref(), *days),
+            theme,
+            cursor,
+        } => {
+            let texts = [("feature", feature), ("theme", theme), ("cursor", cursor)];
+            voice::feedback(&client()?, project, &texts, *days)
+        }
         Command::Accounts {
             project,
             sort,
