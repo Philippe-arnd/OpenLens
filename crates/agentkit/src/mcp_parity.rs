@@ -99,6 +99,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("findings.close", "close_finding"),
     // Next actions (#715, D-114).
     ("actions.next", "next_actions"),
+    ("actions.curve", "next_actions"),
+    ("actions.history", "action_history"),
     ("actions.propose", "propose_action"),
     ("flags.list", "flags"),
     ("flags.update", "update_flag"),
@@ -257,6 +259,11 @@ const PENDING: &[&str] = &[
     // and answers with `propose_action`.
     "actions.ask_more",
     "actions.dismiss",
+    // The person takes back their own decision (D-382): no agent does.
+    "actions.undo",
+    // The prediction of a person (#1325): an agent gives its own with
+    // `propose_action` and `record_ticket`.
+    "actions.predict",
     // A person approves or declines a request on the project's Setup
     // progress page (#804, D-130): no agent decides.
     "approvals.decide",

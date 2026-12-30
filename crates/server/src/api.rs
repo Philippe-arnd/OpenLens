@@ -118,6 +118,14 @@ pub(crate) fn routes() -> Router<AppState> {
             get(crate::next_actions::api_list),
         )
         .route(
+            "/api/projects/{project}/next-actions/history",
+            get(crate::next_actions::api_history),
+        )
+        .route(
+            "/api/projects/{project}/next-actions/{action}/curve",
+            get(crate::next_actions::api_curve),
+        )
+        .route(
             "/api/projects/{project}/next-actions/{action}/propose",
             post(crate::next_actions::api_propose),
         )

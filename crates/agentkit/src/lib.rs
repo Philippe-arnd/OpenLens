@@ -21,6 +21,8 @@ mod mcp_evidence;
 mod mcp_files;
 mod mcp_findings;
 mod mcp_goals;
+mod mcp_handbook;
+mod mcp_history;
 mod mcp_learnings;
 mod mcp_lists;
 mod mcp_maintenance;
