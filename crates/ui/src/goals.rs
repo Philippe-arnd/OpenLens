@@ -12,6 +12,7 @@ mod list;
 mod objectives;
 pub use dialog::{GUARDS, GoalForm, goal_number};
 pub use list::suggested as goal_suggested;
+pub use objectives::UNREADABLE_HOW;
 
 /// What the Goals page shows, as `goals.list` returns it (#494).
 pub use openlens_engine::commands::goals::{

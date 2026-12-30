@@ -279,10 +279,8 @@ fn the_goals_show_when_the_objectives_cannot_be_read() {
     let mut ev = with(vec![row(Some(0.05), Spread::Unknown)]);
     ev.objectives_unread = Some("the stored list cannot be read".into());
     let html = page(&ev, true);
-    assert!(
-        html.contains("The objectives could not be read now"),
-        "{html}"
-    );
+    assert!(html.contains("The objectives cannot be read"), "{html}");
+    assert!(html.contains(UNREADABLE_HOW), "{html}");
     assert!(html.contains("id=\"goal-g1\""), "{html}");
 }
 
@@ -292,8 +290,8 @@ fn objective(id: &str, archived: Option<Archived>, results: Vec<KeyResult>) -> O
             id: id.into(),
             title: "Calmer pages".into(),
             goals: Vec::new(),
-            start: "2026-01-01".into(),
-            end: "2026-03-31".into(),
+            start: "2025-01-01".into(),
+            end: "2025-03-31".into(),
             archived,
         },
         status: "open".into(),
@@ -332,16 +330,16 @@ fn an_objective_shows_its_key_results_as_goal_lines() {
         None,
         vec![
             result("Churn", 0.05, None),
-            result("Checkout, left", 0.12, Some("2026-02-28")),
+            result("Checkout, left", 0.12, Some("2025-02-28")),
         ],
     )];
     let html = page(&ev, true);
     let o = &html[html.find("class=\"objective\"").unwrap()..];
     let o = &o[..o.find("</section>").unwrap()];
     assert_eq!(o.matches("goal-kr").count(), 2, "{o}");
-    assert!(o.contains("Until 31 March 2026"), "{o}");
+    assert!(o.contains("Until 31 March 2025"), "{o}");
     let ended = &o[o.find("Checkout, left").unwrap()..];
-    assert!(ended.contains("Ended on 28 February 2026"), "{ended}");
+    assert!(ended.contains("Ended on 28 February 2025"), "{ended}");
     assert!(ended.contains("12%") && ended.contains("Worse than the goal"));
     assert!(o.contains("confirm=remove&amp;item=o1"), "{o}");
 }
@@ -356,7 +354,7 @@ fn a_past_objective_writes_its_shares_in_percent() {
     });
     let mut ev = Evaluated::default();
     let archived = Archived {
-        at: "2026-04-01".into(),
+        at: "2025-04-01".into(),
         achieved: true,
         results: results.to_vec(),
     };

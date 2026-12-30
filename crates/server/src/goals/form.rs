@@ -407,6 +407,7 @@ mod tests {
         ev.choices = vec![cmd::GoalChoice {
             kpi: "churn".into(),
             suggested: 0.072,
+            share: true,
             ..cmd::GoalChoice::default()
         }];
         let on = |target: &str, offered: &str| {

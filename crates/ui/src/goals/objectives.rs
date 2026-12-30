@@ -4,6 +4,9 @@ use super::list::Against;
 use super::*;
 use crate::rows::line_title;
 
+/// How an admin starts again a document that cannot be read.
+pub const UNREADABLE_HOW: &str = "https://github.com/Philippe-arnd/OpenLens/blob/main/docs/deploy/README.md#when-a-list-or-a-setting-cannot-be-read";
+
 /// The objectives that run.
 pub(super) fn open(pid: &str, ev: &Evaluated, admin: bool) -> Markup {
     let page = format!("/p/{pid}/goals");
@@ -16,7 +19,10 @@ pub(super) fn open(pid: &str, ev: &Evaluated, admin: bool) -> Markup {
         @if ev.objectives_unread.is_some() {
             section.card.pad aria-labelledby="obj-h" {
                 h2 id="obj-h" { "Objectives" }
-                p.muted { "The objectives could not be read now. The goals do not depend on them." }
+                p.muted {
+                    "The objectives cannot be read. The goals do not depend on them. If it stays so, an admin of every project starts them again from an empty list. The old content is set aside. "
+                    a href=(UNREADABLE_HOW) { "How to do it" }
+                }
             }
         } @else if !open.is_empty() {
             section.card.pad.goal-list aria-labelledby="obj-h" {

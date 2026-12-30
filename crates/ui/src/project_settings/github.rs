@@ -119,8 +119,10 @@ mod tests {
         for shown in ["acme/app", "Change", "Disconnect", "/p/p1/tickets/target"] {
             assert!(html.contains(shown), "{shown}: {html}");
         }
+        assert!(html.contains(">Disconnect<"), "{html}");
         let html = row("", true, true);
-        assert!(html.contains("A token is stored") && !html.contains("Disconnect"));
+        assert!(html.contains("A token is stored"), "{html}");
+        assert!(!html.contains(">Disconnect<"), "nothing to stop: {html}");
         // So nobody replaces it for want of seeing it.
         assert!(html.contains("leave empty to keep it"), "{html}");
         let html = row("acme/app", false, true);
