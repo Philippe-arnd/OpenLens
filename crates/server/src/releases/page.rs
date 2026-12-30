@@ -10,7 +10,7 @@ use axum::response::Response;
 use openlens_engine::Filters;
 use openlens_engine::commands::delivery::{DeliveryInput, with_releases};
 use openlens_engine::commands::releases::{ListInput, list_for_page, report_for_page};
-use openlens_engine::commands::{Error, Host, actions};
+use openlens_engine::commands::{Caller, Error, Host, actions};
 use openlens_engine::releases::{PRODUCTION, Release, Releases, State as Stands};
 use openlens_engine::verdict::Report;
 use openlens_ui::{ReleasesView, TopRelease};
@@ -76,15 +76,30 @@ pub(crate) async fn page(
     Path(id): Path<String>,
     Query(q): Query<Asked>,
 ) -> Response {
-    let (state, q) = (&state, &q);
     let Some(p) = state.project(&id).await else {
         return html_page(
             StatusCode::NOT_FOUND,
             openlens_ui::message("Not found", "No such project."),
         );
     };
+    let caller = crate::commands::caller(&state, &headers);
+    let shell = openlens_ui::waiting_page("Releases", &info(&p), "Comparing the releases…");
+    // Streamed when slow (#686, D-073).
+    crate::streamed::page(shell, content(state, p, q, caller)).await
+}
+
+fn info(p: &openlens_meta::Project) -> openlens_ui::ProjectInfo<'_> {
+    openlens_ui::ProjectInfo {
+        id: &p.id,
+        name: &p.name,
+        key: &p.api_key,
+    }
+}
+
+/// The page, computed now.
+async fn content(state: AppState, p: openlens_meta::Project, q: Asked, caller: Caller) -> Response {
+    let (state, q) = (&state, &q);
     let asked = named(q.env.as_ref());
-    let caller = crate::commands::caller(state, &headers);
     let input = ListInput {
         project: p.id.clone(),
         environment: asked.map(str::to_owned),
@@ -161,11 +176,6 @@ pub(crate) async fn page(
         .flat_map(|(m, _)| m.features)
         .map(|f| (f.key, f.name))
         .collect();
-    let info = openlens_ui::ProjectInfo {
-        id: &p.id,
-        name: &p.name,
-        key: &p.api_key,
-    };
     let status = if refused.is_some() {
         StatusCode::BAD_REQUEST
     } else {
@@ -174,7 +184,7 @@ pub(crate) async fn page(
     html_page(
         status,
         openlens_ui::releases(
-            &info,
+            &info(&p),
             &ReleasesView {
                 list: &r,
                 asked,
