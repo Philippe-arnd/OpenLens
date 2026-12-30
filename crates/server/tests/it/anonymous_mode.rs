@@ -289,7 +289,12 @@ async fn the_first_anonymous_user_changes_who_counts_and_every_answer_says_so() 
     // And the page, in the words of the API.
     let owner = login_cookie(&h).await;
     let note = said["note"].as_str().unwrap();
-    for page in ["/p/default/audience", "/p/default"] {
+    for page in [
+        "/p/default/audience",
+        "/p/default/audience/visitors",
+        "/p/default/accounts",
+        "/p/default",
+    ] {
         let html = body_text(get(&h, page, Some(&owner), false).await).await;
         assert!(html.contains(note), "{page}: {note}");
     }

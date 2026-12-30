@@ -2,7 +2,7 @@
 //! page by page, from the daily tables, and nobody who cannot be followed
 //! or whose account would name them.
 
-use openlens_engine::commands::people::{List, ListInput};
+use openlens_engine::commands::people::{Beside, List, ListInput, beside};
 use openlens_engine::commands::usage::{Shape, ShapeInput};
 use openlens_engine::commands::{Caller, Command, Error, Host};
 use openlens_engine::people_list::{Listed, PAGE, PeopleList, State};
@@ -325,4 +325,40 @@ async fn nobody_anonymous_is_listed_nor_counted() {
         ..input()
     };
     assert!(list(&host, asked).await.people.is_empty());
+}
+
+/// Beside the people another list chose: their days up to yesterday, the
+/// account only when it has three known users, and nobody else.
+#[tokio::test]
+async fn the_days_and_the_account_of_chosen_people() {
+    let (dir, q) = store(&planted());
+    let host = Mixed::of(dir, q);
+    for (id, account) in [
+        ("core", "Acme"),
+        ("new", "Acme"),
+        ("late", "Acme"),
+        ("gone", "Tiny"),
+    ] {
+        host.meta()
+            .identify("p", id, Some("member"), Some(account), None, Utc::now())
+            .unwrap();
+    }
+    let chosen = ["core", "gone", "back", "nobody"];
+    let of = beside(&host, "p", &Filters::default(), &chosen, 28)
+        .await
+        .unwrap();
+    assert_eq!(of.len(), 4);
+    let core = &of["core"];
+    assert_eq!((core.days.len(), core.days.last()), (28, Some(&day(1))));
+    assert_eq!(core.account.as_deref(), Some("Acme"));
+    let gone = Beside {
+        days: vec![day(12), day(9)],
+        account: None,
+        small_account: true,
+    };
+    assert_eq!(of["gone"], gone);
+    assert_eq!(of["back"].days, [day(20), day(3)]);
+    assert_eq!(of["nobody"], Beside::default());
+    let none = beside(&host, "p", &Filters::default(), &[], 28).await;
+    assert!(none.unwrap().is_empty());
 }

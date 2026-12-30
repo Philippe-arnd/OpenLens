@@ -9,7 +9,7 @@ use openlens_engine::mood_score::{MoodScore, show};
 use openlens_engine::{BoardBlock, UnreadReason, WithAside};
 
 use super::tiles::{Delta, delta, signed};
-use super::{Kpi, agent_visitors, kpi_tile, lifecycle, period, seen, states, tasks, visitors};
+use super::{Kpi, agent_visitors, kpi_tile, period, seen, states, tasks};
 use crate::measure::{Chart, Day, big_chart};
 use crate::*;
 
@@ -64,13 +64,14 @@ fn lacks(block: BoardBlock) -> impl Fn(&WithAside) -> Option<UnreadReason> {
     }
 }
 
-/// On Acquisition: who came, signed up, paid and stayed, then where the
-/// visitors who have no account came from.
-pub(crate) fn acquisition(home: &FromHome<WithAside>) -> Markup {
-    html! {
-        (home.show("Lifecycle", lacks(BoardBlock::Lifecycle), lifecycle::lifecycle))
-        (home.show("Visitors", lacks(BoardBlock::Visitors), visitors::visitors))
-    }
+/// On Acquisition, below every step: where the visitors who have no account
+/// came from. The steps themselves are counted for that page.
+pub(crate) fn visitors(home: &FromHome<WithAside>) -> Markup {
+    home.show(
+        "Visitors",
+        lacks(BoardBlock::Visitors),
+        super::visitors::visitors,
+    )
 }
 
 /// On Audience: the sessions of each day, and those that agents made.

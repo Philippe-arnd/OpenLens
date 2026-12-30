@@ -87,7 +87,11 @@ pub(crate) const NAV: &[NavGroup] = &[
         label: "People",
         icon: "people",
         tabs: &[
-            ("/audience", "Audience", &["Audience", "Person"]),
+            (
+                "/audience",
+                "Audience",
+                &["Audience", "Person", "All visitors", "Accounts"],
+            ),
             ("/retention", "Retention", &["Retention"]),
             ("/churn", "Churn", &["Churn"]),
             ("/acquisition", "Acquisition", &["Acquisition"]),
@@ -124,6 +128,9 @@ pub(crate) const NAV: &[NavGroup] = &[
     },
 ];
 
+/// The pages that a tab's page leads to, by their title.
+const UNDER_A_TAB: &[&str] = &["All visitors", "Accounts"];
+
 /// The section a page title belongs to. Titles only, never the project's
 /// name: a project may be called "Errors" or "Releases".
 fn group_of(title: &str) -> Option<&'static NavGroup> {
@@ -140,6 +147,7 @@ fn section_tabs(title: &str, p: &ProjectInfo<'_>) -> Markup {
     let items: Vec<(String, &str, bool)> = g
         .tabs
         .iter()
+        .filter(|(href, _, _)| *href != "/revenue" || has_payment(p.id))
         .map(|(href, label, titles)| {
             (
                 format!("/p/{}{href}", p.id),
@@ -282,6 +290,20 @@ pub fn set_waiting_source(source: fn(&str) -> Option<usize>) {
 
 pub(crate) fn waiting_in(project: &str) -> Option<usize> {
     WAITING.get().and_then(|f| f(project))
+}
+
+static PAYMENT: std::sync::OnceLock<fn(&str) -> bool> = std::sync::OnceLock::new();
+
+/// Where the tabs read whether a project ever had a payment (#1357): without
+/// one, *Revenue* is no tab, and keeps its address and its line in the
+/// search. Set once.
+pub fn set_payment_source(source: fn(&str) -> bool) {
+    let _ = PAYMENT.set(source);
+}
+
+/// True when nobody says: the page explains itself.
+fn has_payment(project: &str) -> bool {
+    PAYMENT.get().is_none_or(|f| f(project))
 }
 
 /// A project the reader may open.
@@ -432,7 +454,13 @@ impl Crumbs {
             if g.tabs.len() > 1
                 && let Some(t) = g.tabs.iter().find(|t| t.2.contains(&title))
             {
-                c.push((t.1.to_owned(), None));
+                // A page under a tab of its own name: the trail goes on to it.
+                let under = UNDER_A_TAB.contains(&title);
+                let tab = under.then(|| format!("/p/{}{}", p.id, t.0));
+                c.push((t.1.to_owned(), tab));
+                if under {
+                    c.push((title.to_owned(), None));
+                }
             }
         } else {
             c.push((title.to_owned(), None));

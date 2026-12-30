@@ -9,7 +9,8 @@ use serde_json::json;
 
 use super::{Access, Caller, Change, Command, Error, Host, short_hash};
 use crate::Filters;
-use crate::goals::{self, Behind, Goal, Move, Objective, Standing, Status};
+use crate::goals::{self, Behind, Goal, GoalStanding, Move, Objective, Spread, Standing, Status};
+use crate::ranges::Range;
 
 mod change;
 mod checks;
@@ -29,6 +30,34 @@ pub(crate) use self::store::{open, stored};
 
 async fn project<H: Host>(host: &H, id: &str) -> Result<Project, Error> {
     host.project(id).await.ok_or(Error::NotFound)
+}
+
+/// The goal of `project` that gives `kpi` its colour on `today`, and how
+/// `value`, with its 95% range, stands against it; none without a goal. For a
+/// page that measured the value itself, over its own period.
+///
+/// # Errors
+/// The goals cannot be read.
+pub fn against(
+    meta: &Meta,
+    project: &str,
+    kpi: &str,
+    (value, range): (f64, Option<Range>),
+    today: chrono::NaiveDate,
+) -> Result<Option<GoalStanding>, Error> {
+    let all = stored(meta, project)?;
+    let spread = range.map_or(Spread::Unknown, Spread::Range);
+    Ok(goals::goal_of(&all, kpi, today).map(|g| GoalStanding {
+        kpi: kpi.to_owned(),
+        label: goals::kpi_info(kpi).0,
+        goal: g.id.clone(),
+        value,
+        range,
+        target: g.target,
+        higher_is_better: g.up,
+        deadline: g.deadline.clone(),
+        standing: goals::standing(Some(value), spread, g.target, g.up),
+    }))
 }
 
 /// A goal with where it stands (#235).

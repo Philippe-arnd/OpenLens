@@ -1,0 +1,11 @@
+/* UI v4: People › Churn (#1352, #1353) */
+@layer components {
+  .quiet-n { flex: 0 0 170px; } .quiet-idle { flex: 0 0 110px; }
+  .all-lines > summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 500; }
+  .quiet-limits { margin: 8px 0; } .quiet-limits > summary { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; cursor: pointer; color: var(--ink-2); }
+  .churn-more h3 { margin: 18px 0 6px; font-size: var(--step-1); } .churn-more .body > section:first-child h3 { margin-top: 0; }
+  @media (max-width: 640px) {
+    .quiet-n { flex: 1 1 60%; } .quiet-idle { flex: 0 0 auto; }
+    .quiet-limits > summary { min-height: 44px; }
+  }
+}

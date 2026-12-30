@@ -127,7 +127,7 @@ pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
                 @if !a.falls.is_empty() {
                     ul.plain-list { @for (n, points) in &a.falls { li { (n) " " span.muted { (points) " points" } } } }
                 }
-                @if links { p.small { a href={ "/p/" (pid) "/audience" } { "See every account" } } }
+                @if links { p.small { a href={ "/p/" (pid) "/accounts" } { "See every account" } } }
             }
         }
     }
@@ -174,7 +174,7 @@ mod tests {
         let d = week();
         let page = render(parts("p1", &d));
         assert!(!page.contains("<b>Pay"), "{page}");
-        assert!(page.contains("/p/p1/audience"), "{page}");
+        assert!(page.contains("/p/p1/accounts"), "{page}");
         assert!(
             page.contains("Checkout &lt;1&gt;") && page.contains("60%") && page.contains("80%")
         );

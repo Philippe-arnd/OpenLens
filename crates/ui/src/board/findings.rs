@@ -48,7 +48,7 @@ fn links(pid: &str, f: &Filters, b: &Board, x: &Finding) -> Vec<(String, String)
             out
         }
         Kind::Ticket => vec![(format!("/p/{pid}/tickets"), "Tickets".to_owned())],
-        Kind::Account => vec![(detail_url(pid, "/audience", f), "Accounts".to_owned())],
+        Kind::Account => vec![(detail_url(pid, "/accounts", f), "Accounts".to_owned())],
         Kind::App => Vec::new(),
     }
 }

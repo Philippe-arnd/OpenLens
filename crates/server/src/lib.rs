@@ -194,9 +194,7 @@ pub use for_tests::{
     read_replays_now, stop_judged_alerts,
 };
 pub use jobs::background;
-pub(crate) use maps::{
-    load_map, map_history, map_release, read_map, record_release_maps, resolve_frames,
-};
+pub(crate) use maps::{load_map, map_history, map_release, read_map, record_release_maps};
 pub use public_url::fixed_public_url;
 pub(crate) use public_url::{public_url, trusted_headers_layer};
 pub use serve::{HEADER_READ_TIMEOUT, serve};
@@ -215,6 +213,7 @@ pub fn router(state: AppState) -> Router {
     openlens_ui::set_portfolio_source(web::current_portfolio);
     openlens_ui::set_projects_source(web::current_projects);
     openlens_ui::set_waiting_source(web::current_waiting);
+    openlens_ui::set_payment_source(web::current_payment);
     openlens_ui::set_latest_release_source(web::current_latest_release);
     openlens_ui::set_signed_source(web::current_signed);
     openlens_ui::set_name_source(web::current_name);

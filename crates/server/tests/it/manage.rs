@@ -455,7 +455,7 @@ async fn page_views_get_device_browser_and_os_but_never_the_address() {
         .unwrap();
     assert!(!other.contains("$device"), "only page views are enriched");
     let owner = login_cookie(&h).await;
-    let page = body_text(get(&h, "/p/default/audience", Some(&owner), false).await).await;
+    let page = body_text(get(&h, "/p/default/audience/visitors", Some(&owner), false).await).await;
     assert!(page.contains("phone") && page.contains("Safari") && !page.contains(" style="));
 }
 
@@ -783,8 +783,8 @@ async fn landings_get_a_channel_and_only_the_referrer_host_is_kept() {
     let owner = login_cookie(&h).await;
     let page = body_text(get(&h, "/p/default/acquisition", Some(&owner), false).await).await;
     assert!(
-        page.contains("search")
-            && page.contains("email")
+        page.contains("Search engines")
+            && page.contains("Email")
             && !page.contains("low sample")
             && !page.contains(" style=")
     );
@@ -815,7 +815,7 @@ async fn the_churn_page_and_api() {
     openlens_server::flush_now(&h.state).unwrap();
     let owner = login_cookie(&h).await;
     let page = body_text(get(&h, "/p/default/churn", Some(&owner), false).await).await;
-    assert!(page.contains("Definition: Churn\"") && !page.contains(" style="));
+    assert!(page.contains("Churn, per day") && !page.contains(" style="));
     // How long they stay is on People › Retention (#619), with the cohorts.
     let page = body_text(get(&h, "/p/default/retention", Some(&owner), false).await).await;
     assert!(

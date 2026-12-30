@@ -119,6 +119,16 @@ pub(crate) fn current_waiting(project: &str) -> Option<usize> {
     .flatten()
 }
 
+/// For `openlens_ui`: whether a project ever had a payment in production
+/// (#1357), one row by its key. True when it cannot be read: a tab too many
+/// is better than a page nobody finds.
+pub(crate) fn current_payment(project: &str) -> bool {
+    HERE.try_with(|h| h.state.meta.first_payment(project))
+        .ok()
+        .and_then(Result::ok)
+        .is_none_or(|at| at.is_some())
+}
+
 tokio::task_local! {
     /// The reader's display name for the account button (#897): their
     /// name, else the part of their email before the `@`.

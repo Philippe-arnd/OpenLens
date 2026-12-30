@@ -37,7 +37,8 @@ mod delivery;
 mod dependencies_table;
 mod page_parts;
 pub use css::CSS;
-pub use dependencies_table::ErrorsBackend;
+mod errors_page;
+pub use errors_page::{ErrorsView, errors};
 mod detail;
 mod entry;
 mod environments;
@@ -209,8 +210,8 @@ pub use s3_holdings::S3Holdings;
 pub(crate) use shell::{Crumbs, NAV, layout, layout_in, layout_with, population_note};
 pub use shell::{
     FILTERS_END, FILTERS_START, MenuProject, NavProject, set_admin_source, set_icon_source,
-    set_name_source, set_nav_project_source, set_population_source, set_portfolio_source,
-    set_projects_source, set_signed_source, set_waiting_source,
+    set_name_source, set_nav_project_source, set_payment_source, set_population_source,
+    set_portfolio_source, set_projects_source, set_signed_source, set_waiting_source,
 };
 pub use slo::{AvailabilityView, availability_card};
 pub use status_page::{StatusComponentRow, StatusPageCard, state_words, status_page};

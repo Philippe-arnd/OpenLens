@@ -15,18 +15,22 @@ use crate::api::FilterQuery;
 use crate::auth;
 use crate::web::html_page;
 
+mod accounts;
 mod acquisition;
 mod audience;
 mod churn;
 mod flows;
 mod forms;
+mod lifecycle;
 mod live;
 mod person;
 mod quiet;
 mod retention;
 mod revenue;
 pub(crate) mod sql;
+mod visitors;
 
+pub(crate) use accounts::accounts;
 pub(crate) use acquisition::acquisition;
 pub(crate) use audience::audience;
 pub(crate) use churn::churn;
@@ -39,6 +43,7 @@ pub(crate) use quiet::{api_churn, make_audience, quiet_export};
 pub(crate) use retention::retention;
 pub(crate) use revenue::revenue;
 pub(crate) use sql::{sql_page, sql_run};
+pub(crate) use visitors::visitors;
 
 async fn project(state: &AppState, id: &str) -> Option<openlens_meta::Project> {
     state.project(id).await

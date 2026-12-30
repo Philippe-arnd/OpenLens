@@ -131,8 +131,11 @@ pub(crate) const NOT_SERVER: &str = "distinct_id <> '$server'";
 /// detail (the `persons` table is cached) or anonymously: `openlens-cli
 /// verify` identifies a test person marked internal, which must not end the
 /// fallback of [`USER`] (#1163). Only for what depends on the answer itself;
-/// to count users, use [`USER`].
-pub(crate) async fn any_person(q: &QueryEngine, project: &str) -> Result<bool> {
+/// to count users, use [`USER`], and a page says which rule it follows.
+///
+/// # Errors
+/// The people cannot be read.
+pub async fn any_person(q: &QueryEngine, project: &str) -> Result<bool> {
     if q.daily(project).await?.on() {
         return Ok(true);
     }

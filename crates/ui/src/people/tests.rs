@@ -4,7 +4,7 @@
 
 use super::*;
 use openlens_engine::churn::Stay;
-use openlens_engine::{AcquisitionRow, ChurnReport, RetentionRow};
+use openlens_engine::{ChurnReport, RetentionRow};
 
 fn project() -> ProjectInfo<'static> {
     ProjectInfo {
@@ -47,6 +47,14 @@ fn goal_row(current: f64) -> GoalRow {
         moves: Vec::new(),
         marks: Vec::new(),
         app_outcomes: Vec::new(),
+    }
+}
+
+/// The Revenue page without a subscription.
+fn paid(payments: Option<&openlens_engine::Revenue>) -> RevenueView<'_> {
+    RevenueView {
+        payments,
+        ..RevenueView::default()
     }
 }
 
@@ -163,6 +171,7 @@ fn churn_with(
         churn_event: None,
         exit: Some(Vec::new()),
         audiences,
+        ..ChurnExtras::default()
     };
     render(churn(
         &project(),
@@ -190,6 +199,7 @@ fn numbers_being_counted_are_not_shown_as_none() {
             churn_event: None,
             exit: Some(Vec::new()),
             audiences: Some(Vec::new()),
+            ..ChurnExtras::default()
         };
         let f = Filters::default();
         render(churn(&project(), &Board::default(), &f, &c, &x))
@@ -197,7 +207,7 @@ fn numbers_being_counted_are_not_shown_as_none() {
     let said = "These numbers are being counted";
     let since = chrono::DateTime::from_timestamp(1_780_000_000, 0);
     let html = page(Some(Counting { since }), None);
-    assert_eq!(html.matches(said).count(), 4, "{html}");
+    assert_eq!(html.matches(said).count(), 3, "{html}");
     assert!(html.contains("counted since "), "{html}");
     for none in ["Nothing to compare yet", "Nobody came back"] {
         assert!(!html.contains(none), "{none}: {html}");
@@ -224,6 +234,7 @@ fn the_churn_chart_is_named_after_what_it_counts() {
         churn_event: None,
         exit: Some(Vec::new()),
         audiences: Some(Vec::new()),
+        ..ChurnExtras::default()
     };
     let html = render(churn(
         &project(),
@@ -292,6 +303,7 @@ fn a_lifetime_nobody_was_followed_for_is_not_known() {
             churn_event: None,
             exit: Some(Vec::new()),
             audiences: Some(Vec::new()),
+            ..ChurnExtras::default()
         };
         let html = render(churn(
             &project(),
@@ -331,6 +343,7 @@ fn quiet_users_are_listed_by_the_readers_limits() {
             churn_event: None,
             exit: Some(Vec::new()),
             audiences: Some(Vec::new()),
+            ..ChurnExtras::default()
         };
         render(churn(
             &project(),
@@ -356,131 +369,6 @@ fn quiet_users_are_listed_by_the_readers_limits() {
 }
 
 #[test]
-fn acquisition_tabs_mark_one_current_tab_each_and_keep_the_filters() {
-    let f = Filters {
-        role: Some("admin".into()),
-        internal: true,
-        ..Filters::default()
-    };
-    let rows = vec![AcquisitionRow {
-        value: "search".into(),
-        users: 40,
-        reached: 10,
-        returned: 20,
-        judged: 30,
-        churned: 6,
-        ..AcquisitionRow::default()
-    }];
-    for (by, last) in [("channel", false), ("campaign", true)] {
-        let html = render(acquisition(
-            &project(),
-            &Board::default(),
-            &f,
-            &rows,
-            by,
-            last,
-            &FromHome::BeingCounted,
-        ));
-        let navs: Vec<&str> = html
-            .split("<nav class=\"section-tabs\"")
-            .skip(1)
-            // The section's own tabs, under the top bar, are not the page's.
-            .filter(|s| !s.starts_with(" aria-label=\"People\""))
-            .map(|s| &s[..s.find("</nav>").unwrap()])
-            .collect();
-        assert_eq!(navs.len(), 2, "group by, then touch");
-        for nav in &navs {
-            assert_eq!(nav.matches("aria-current=\"page\"").count(), 1, "{nav}");
-            for href in nav.split("href=\"").skip(1) {
-                let href = &href[..href.find('"').unwrap()];
-                assert!(href.starts_with("/p/d/acquisition?by="), "{href}");
-                assert!(
-                    href.contains("env=production")
-                        && href.contains("role=admin")
-                        && href.contains("internal=1"),
-                    "{href}"
-                );
-            }
-        }
-        let touch = if last { "touch=last" } else { "touch=first" };
-        let current = |nav: &str| {
-            let a = &nav[..nav.find("aria-current").unwrap()];
-            a[a.rfind("href=\"").unwrap()..].to_owned()
-        };
-        assert!(current(navs[0]).contains(&format!("by={by}")));
-        assert!(current(navs[1]).contains(touch));
-    }
-}
-
-#[test]
-fn the_audience_title_is_the_page_title_and_country_names_stay_in_the_map() {
-    let a = openlens_engine::Audience {
-        countries: vec![("FR".into(), 3), ("DE".into(), 1)],
-        devices: vec![("desktop".into(), 3)],
-        all_visitors: 4,
-        users: 1,
-        ..Default::default()
-    };
-    let html = render(audience(
-        &project(),
-        &Board::default(),
-        &Filters::default(),
-        &a,
-        true,
-        None,
-        &FromHome::BeingCounted,
-    ));
-    let first = html.find("<title>").unwrap();
-    let head_title = &html[first..first + html[first..].find("</title>").unwrap()];
-    assert!(head_title.contains("Audience"), "{head_title}");
-    // The difference with the board's Active users is said (#1168).
-    assert!(html.contains("4 visitors with a page view"), "{html}");
-    assert!(html.contains("1 of them are users"), "{html}");
-    assert!(!head_title.contains("France") && !head_title.contains("Germany"));
-    // Every other <title> is a country's, inside the map.
-    let map = html.find("<svg class=\"world\"").unwrap();
-    let end = map + html[map..].find("</svg>").unwrap();
-    let rest: Vec<usize> = html
-        .match_indices("<title>")
-        .map(|(i, _)| i)
-        .filter(|i| *i != first)
-        .collect();
-    assert!(!rest.is_empty());
-    assert!(
-        rest.iter().all(|i| (map..end).contains(i)),
-        "a <title> outside the map"
-    );
-}
-
-/// With anonymous users, the counts are averages rounded to whole people, and
-/// the shares are made from the days: one visitor in 100 is 1%, and not 1 of
-/// the 4 of an average day.
-#[test]
-fn the_audience_makes_its_shares_from_the_days() {
-    let of = |most: i64, one: i64, all: i64| openlens_engine::Audience {
-        countries: vec![("FR".into(), most), ("DE".into(), one)],
-        devices: vec![("desktop".into(), most), ("phone".into(), one)],
-        all_visitors: all,
-        users: all,
-        ..Default::default()
-    };
-    let page = |a: &openlens_engine::Audience| {
-        let (p, b, f) = (project(), Board::default(), Filters::default());
-        render(audience(&p, &b, &f, a, true, None, &FromHome::BeingCounted))
-    };
-    let mut a = of(4, 1, 4);
-    a.days = Some(Box::new(of(99, 1, 100)));
-    let html = page(&a);
-    assert!(html.contains("4 visitors with a page view"), "{html}");
-    assert!(html.contains("then phone, 1.0%"), "{html}");
-    assert!(html.contains(">99%<"), "{html}");
-    assert!(!html.contains("25%") && !html.contains(">100%<"), "{html}");
-    // Without them, the numbers shown are what the shares are made from.
-    let html = page(&of(3, 1, 4));
-    assert!(html.contains("then phone, 25%"), "{html}");
-}
-
-#[test]
 fn people_pages_carry_no_style_attribute_and_no_script() {
     let p = project();
     let (b, f) = (Board::default(), Filters::default());
@@ -498,26 +386,23 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
     };
     let rows = [goal_row(4.0)];
     let pages = [
-        render(audience(
+        render(visitors(
             &p,
             &b,
             &f,
             &openlens_engine::Audience::default(),
             false,
-            None,
-            &FromHome::BeingCounted,
         )),
         render(acquisition(
             &p,
             &b,
             &f,
-            &[],
+            &Default::default(),
             "channel",
             false,
-            &FromHome::BeingCounted,
         )),
         churn_page(vec![("billing".into(), 12, 0.4, 0.1)]),
-        render(revenue(&p, &alone(&b), &f, Some(&rev), None)),
+        render(revenue(&p, &alone(&b), &f, &paid(Some(&rev)))),
         render(goals(
             &p,
             &rows,
@@ -541,94 +426,8 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
     }
 }
 
-/// The tile of the visitors never linked adds up the averages of the rows,
-/// and not their numbers, each rounded up to 1.
-#[test]
-fn the_visitors_never_linked_are_added_up_before_the_rounding() {
-    let row = AcquisitionRow {
-        value: "search".into(),
-        visitors: 1,
-        visitor_days: 5,
-        visitors_average: Some(0.5),
-        ..AcquisitionRow::default()
-    };
-    let (p, b, f) = (project(), Board::default(), Filters::default());
-    let rows = [row.clone(), row.clone(), row];
-    let html = render(acquisition(
-        &p,
-        &b,
-        &f,
-        &rows,
-        "channel",
-        false,
-        &FromHome::BeingCounted,
-    ));
-    let said = "0 signups for 2 visitors never linked";
-    assert!(html.contains(said), "{html}");
-}
-
-/// The page says that people signed in anonymously are in no column, in an app
-/// that has some, even when no visitor came.
-#[test]
-fn acquisition_says_whom_it_leaves_out() {
-    let (p, b, f) = (project(), Board::default(), Filters::default());
-    let page = |visitors_average| {
-        let row = AcquisitionRow {
-            value: "search".into(),
-            users: 3,
-            visitors_average,
-            ..AcquisitionRow::default()
-        };
-        render(acquisition(
-            &p,
-            &b,
-            &f,
-            &[row],
-            "channel",
-            false,
-            &FromHome::BeingCounted,
-        ))
-    };
-    let said = "People signed in anonymously are neither users nor visitors here";
-    let html = page(Some(0.0));
-    assert!(html.contains(said), "{html}");
-    assert!(!page(None).contains(said));
-}
-
-/// The rows come by the share that reached value: the top channel is the
-/// one with the most users, not the first row.
-#[test]
-fn the_top_channel_is_the_one_that_brought_the_most_users() {
-    let row = |value: &str, users, reached| AcquisitionRow {
-        value: value.into(),
-        users,
-        reached,
-        ..AcquisitionRow::default()
-    };
-    let top = |rows: &[AcquisitionRow]| {
-        let html = render(acquisition(
-            &project(),
-            &Board::default(),
-            &Filters::default(),
-            rows,
-            "channel",
-            false,
-            &FromHome::BeingCounted,
-        ));
-        part(&html, "Top channel", "reached value").to_owned()
-    };
-    let html = top(&[
-        row("newsletter", 2, 2),
-        row("search", 40, 10),
-        row("ads", 40, 5),
-    ]);
-    // On equal users, the one whose users reached value more often.
-    assert!(html.contains("search") && html.contains("25%"), "{html}");
-    assert!(html.contains("of its 40 users"), "{html}");
-}
-
 /// A board without a block of another page.
-fn alone(b: &Board) -> openlens_engine::WithAside {
+pub(super) fn alone(b: &Board) -> openlens_engine::WithAside {
     openlens_engine::WithAside::of(b.clone(), openlens_engine::Aside::default())
 }
 
@@ -637,19 +436,24 @@ fn alone(b: &Board) -> openlens_engine::WithAside {
 #[test]
 fn revenue_says_when_its_amounts_were_counted() {
     let at = chrono::DateTime::parse_from_rfc3339("2026-12-28T13:05:00Z").unwrap();
-    let paid = openlens_engine::Revenue::default();
+    let amounts = openlens_engine::Revenue::default();
     let dated = |b: &Board, r| {
-        let html = render(revenue(&project(), &alone(b), &Filters::default(), r, None));
+        let html = render(revenue(
+            &project(),
+            &alone(b),
+            &Filters::default(),
+            &paid(r),
+        ));
         html.contains("Numbers from") && html.contains(">13:05<")
     };
     let mut b = Board::default();
-    assert!(!dated(&b, Some(&paid)) && !dated(&b, None));
+    assert!(!dated(&b, Some(&amounts)) && !dated(&b, None));
     b.long_computed_at = Some(at.with_timezone(&chrono::Utc));
-    assert!(dated(&b, Some(&paid)) && dated(&b, None));
+    assert!(dated(&b, Some(&amounts)) && dated(&b, None));
     // A board kept from before new data: its own hour, for the same reason.
     b.long_computed_at = None;
     b.computed_at = Some(at.with_timezone(&chrono::Utc));
-    assert!(dated(&b, Some(&paid)) && dated(&b, None));
+    assert!(dated(&b, Some(&amounts)) && dated(&b, None));
 }
 
 /// Without payments, Revenue explains which event to send, with the
@@ -660,8 +464,7 @@ fn revenue_without_payments_shows_the_snippet() {
         &project(),
         &alone(&Board::default()),
         &Filters::default(),
-        None,
-        None,
+        &paid(None),
     ));
     assert_eq!(html.matches("class=\"card empty\"").count(), 1);
     let block = &html[html.find("<pre").unwrap_or(0)..];
@@ -699,7 +502,6 @@ fn retention_page() -> (Vec<RetentionRow>, String) {
         Some(&rows),
         Some(&stay),
         None,
-        None,
     ));
     (rows, html)
 }
@@ -710,7 +512,7 @@ fn a_retention_block_that_cannot_be_read_leaves_the_others() {
     let (rows, stay) = (cohorts(), Stay::default());
     let page = |cohorts, stay| {
         let (b, f) = (Board::default(), Filters::default());
-        render(retention(&project(), &b, &f, cohorts, stay, None, None))
+        render(retention(&project(), &b, &f, cohorts, stay, None))
     };
     let (table, curve) = ("Weekly cohorts, last 8 weeks", "How long they stay");
     let html = page(None, Some(&stay));
@@ -756,12 +558,12 @@ fn the_retention_tab_says_the_rhythm_or_why_it_is_not_known() {
             Some(&[]),
             Some(&stay),
             Some(&r),
-            None,
         ))
     };
     let known = page(Interval::new(20, 12, 7.0, 6.0, 8.0));
     assert!(
-        known.contains("<strong>Weekly</strong>") && known.contains(">differs<"),
+        known.contains("<strong>Weekly</strong>")
+            && known.contains("Report is used every 7.0 days, and expected every day."),
         "{known}"
     );
     assert!(
@@ -771,61 +573,9 @@ fn the_retention_tab_says_the_rhythm_or_why_it_is_not_known() {
     );
     let unknown = page(Interval::new(4, 2, 7.0, 6.0, 8.0));
     assert!(unknown.contains("<strong>Not known</strong>") && unknown.contains("Not enough data"));
-    assert!(!unknown.contains(">differs<"));
-}
-
-/// #1105: the page shows who came and left, and says so when a part
-/// could not be read.
-#[test]
-fn the_retention_tab_shows_who_came_and_who_left() {
-    use openlens_engine::use_shape::{Growth, Shape};
-    let mut s = Shape {
-        environment: "production".into(),
-        feature: None,
-        account: None,
-        period_days: 7,
-        period_from: "rhythm",
-        people: 9,
-        active_days: vec![5, 1, 0, 0, 3, 0, 0],
-        growth: vec![Growth {
-            from: "2026-12-01".into(),
-            to: "2026-12-07".into(),
-            active: 9,
-            before: 11,
-            new: 2,
-            back: 1,
-            stayed: 6,
-            left: 5,
-            change: -2,
-            quick_ratio: Some(0.6),
-        }],
-        accounts: None,
-        roles: Vec::new(),
-        features: Vec::new(),
-        sentences: vec!["More people left than came.".into()],
-        unavailable_days: Vec::new(),
-        uncounted_days: Vec::new(),
-        notes: Vec::new(),
-    };
-    let (stay, f) = (Stay::default(), Filters::default());
-    let b = Board::default();
-    let page = |s: &Shape| {
-        render(retention(
-            &project(),
-            &b,
-            &f,
-            Some(&[]),
-            Some(&stay),
-            None,
-            Some(s),
-        ))
-    };
-    let html = page(&s);
-    assert!(html.contains("More people left than came.") && html.contains("(-2)"));
-    assert!(html.contains("2026-12-01 to 2026-12-07"));
-    assert!(!html.contains(" style="));
-    s.growth.clear();
-    assert!(page(&s).contains("Nobody was active yet"));
+    // A dash and why, and no line to compare with what is expected.
+    assert!(!unknown.contains("and expected") && !unknown.contains("rline"));
+    assert!(unknown.contains("Every day"), "{unknown}");
 }
 
 #[test]
@@ -878,6 +628,42 @@ fn heat_cells_are_shaded_by_tenths() {
     let heat = part(&html, r#"<table class="heat">"#, "</table>");
     assert!(heat.contains(r#"class="hc p9">93%"#), "{heat}");
     assert!(heat.contains(r#"class="hc p5">50%"#), "{heat}");
+}
+
+/// The last value of a row is of the week we are in, and says so; on a phone
+/// the weeks that the table hides are in a list.
+#[test]
+fn the_week_still_running_is_said_and_every_week_is_in_a_list() {
+    let html = cohort_table(&cohorts(), "UTC").into_string();
+    assert_eq!(
+        html.matches("the week is still running").count(),
+        3,
+        "{html}"
+    );
+    let all = part(&html, r#"<details class="coh-all">"#, "</details>");
+    assert!(all.contains("week 1 61%, week 2 50%"), "{all}");
+}
+
+/// A change is clear when the two 95% ranges have nothing in common.
+#[test]
+fn two_cohorts_within_their_ranges_make_no_clear_change() {
+    let row = |week: &str, share: f64| RetentionRow {
+        week: week.into(),
+        users: 20,
+        weeks: vec![share, 0.1],
+    };
+    let near = [row("2026-10-05", 0.63), row("2026-10-12", 0.6)];
+    let html = cohort_table(&near, "UTC").into_string();
+    assert!(
+        html.contains("no clear change") && !html.contains("Falling"),
+        "{html}"
+    );
+    let far = [row("2026-10-05", 0.9), row("2026-10-12", 0.2)];
+    let html = cohort_table(&far, "UTC").into_string();
+    assert!(
+        html.contains("Falling") && !html.contains("no clear change"),
+        "{html}"
+    );
 }
 
 /// The line over the cohorts (#619), on the board until #1198: the two
@@ -986,6 +772,7 @@ fn a_session_to_watch_keeps_the_filters_of_the_page() {
         churn_event: None,
         exit: Default::default(),
         audiences: Some(Vec::new()),
+        ..ChurnExtras::default()
     };
     let f = Filters {
         environment: "staging".into(),

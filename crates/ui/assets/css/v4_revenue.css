@@ -1,0 +1,7 @@
+/* UI v4: People › Revenue (#1357) */
+@layer components {
+  .rev-now, .rev-by { flex: 0 0 120px; text-align: right; } .rev-people { flex: 0 0 150px; color: var(--ink-2); }
+  @media (max-width: 640px) {
+    .rev-now, .rev-by { flex: 0 1 auto; } .rev-people { flex: 1 0 100%; }
+  }
+}

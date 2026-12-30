@@ -29,10 +29,6 @@ pub(crate) const KPI: &[(&str, &str)] = &[
         "Top device",
         "The kind of device most visitors used over the last 30 days, and its share of the visitors whose device is known.",
     ),
-    (
-        "Users acquired",
-        "Users seen in the last 90 days, each counted once, under the source of their first or last touch.",
-    ),
     // The lifecycle (#708, docs/kpis.md).
     (
         "Visitors",
@@ -121,10 +117,6 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     (
         "Net change",
         "New users + users back after a gap − users gone, over the window.",
-    ),
-    (
-        "Quiet users",
-        "Users who have not churned and pass the limits chosen below the table: days since their last activity, and active days lost against the window before.",
     ),
     (
         "Median lifetime",
@@ -305,12 +297,6 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "Active in it",
         "People, or accounts, with a page view, a click or another action in the period; in brackets, the change from the period before.",
     ),
-    ("First time", "Active for the first time in this period."),
-    (
-        "Back again",
-        "Active in this period, not in the one before, and seen earlier.",
-    ),
-    ("In both", "Active in this period and in the one before."),
     ("Left", "Active in the period before, and not in this one."),
     ("One day only", "Active on a single day of the last period."),
     (
@@ -318,21 +304,8 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "Active on at least half of the days of the last period: the core.",
     ),
     (
-        "Days between uses",
-        "The middle value, over the people counted, of the mean number of days between two days with a use, with its 95% range.",
-    ),
-    (
         "People counted",
         "People active on 3 days or more in the last 90 days, of all who used it.",
-    ),
-    ("Quiet for", "Time since this user's last event."),
-    (
-        "Active days, last window",
-        "Distinct days with an event in the latest churn window.",
-    ),
-    (
-        "Window before",
-        "Distinct days with an event in the window before it.",
     ),
     ("Nudged", "Users who saw this flag's nudge (flag on)."),
     (
@@ -414,17 +387,26 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ("Start", "Recurring revenue a month when the month started."),
     ("New", "From accounts that never paid before."),
     (
-        "Resurrected",
+        "Back",
         "From accounts that had stopped paying and pay again.",
     ),
     (
-        "Expansion",
+        "More",
         "What accounts that already paid pay more: a higher plan, more seats.",
     ),
-    ("Contraction", "What accounts that still pay pay less."),
+    ("Less", "What accounts that still pay pay less."),
+    ("Lost", "What the accounts that stopped paying paid."),
     (
-        "Churned revenue",
-        "What the accounts that stopped paying paid.",
+        "Pay more",
+        "Accounts that used the feature and pay more a month than 30 days ago.",
+    ),
+    (
+        "Pay less",
+        "Accounts that used the feature and pay less a month than 30 days ago, or left.",
+    ),
+    (
+        "Signed up before, active",
+        "People who signed up before the period and were active in it. They are not in the steps, which follow those who signed up in it.",
     ),
     (
         "End",
@@ -436,7 +418,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "Quick ratio",
-        "What was won (new, resurrected, expansion) divided by what was lost (contraction, churned). None when nothing was lost.",
+        "What was won (new, back, more) divided by what was lost (less, lost). None when nothing was lost.",
     ),
     (
         "Net retention",
@@ -565,7 +547,6 @@ mod tests {
             include_str!("board/tiles.rs"),
             include_str!("board/charts.rs"),
             include_str!("board/moved.rs"),
-            include_str!("board/lifecycle.rs"),
             include_str!("vitals.rs"),
             include_str!("events.rs"),
             include_str!("uptime_page.rs"),
@@ -593,7 +574,13 @@ mod tests {
             include_str!("feature_page.rs"),
             include_str!("people/mod.rs"),
             include_str!("people/churn.rs"),
+            include_str!("people/churn_compare.rs"),
+            include_str!("people/lifecycle.rs"),
+            include_str!("people/recurring.rs"),
+            include_str!("people/retention.rs"),
+            include_str!("people/revenue.rs"),
             include_str!("people/usage.rs"),
+            include_str!("people/visitors.rs"),
             include_str!("tables.rs"),
             include_str!("live.rs"),
             include_str!("live_screens.rs"),
@@ -719,6 +706,13 @@ mod tests {
             include_str!("feature_page.rs"),
             include_str!("people/mod.rs"),
             include_str!("people/churn.rs"),
+            include_str!("people/churn_compare.rs"),
+            include_str!("people/lifecycle.rs"),
+            include_str!("people/recurring.rs"),
+            include_str!("people/retention.rs"),
+            include_str!("people/revenue.rs"),
+            include_str!("people/usage.rs"),
+            include_str!("people/visitors.rs"),
             include_str!("tables.rs"),
             include_str!("live.rs"),
             include_str!("live_screens.rs"),

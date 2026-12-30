@@ -58,85 +58,99 @@ async fn errors_content(
     f: openlens_engine::Filters,
     origin: openlens_engine::Origin,
 ) -> Response {
+    use openlens_engine::commands::{Command, dependencies, errors, routes};
     let map = crate::load_map(&state, &p.id).await;
-    let src = openlens_engine::source(map.as_ref().map(|(m, _)| m));
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
         key: &p.api_key,
     };
-    let routes_in = openlens_engine::commands::routes::ListInput {
+    let errors_in = errors::ListInput {
+        project: p.id.clone(),
+        filters: f.clone(),
+        origin: Some(origin.as_str().to_owned()),
+        sort: Some("sessions".to_owned()),
+    };
+    let routes_in = routes::ListInput {
         project: p.id.clone(),
         environment: Some(f.environment.clone()),
         days: None,
     };
-    let deps_in = openlens_engine::commands::dependencies::ListInput {
+    let deps_in = dependencies::ListInput {
         project: p.id.clone(),
         environment: Some(f.environment.clone()),
         days: None,
     };
     let caller = openlens_engine::commands::Caller::default();
-    let (b, report, routes, deps) = tokio::join!(
+    let (b, list, routes, deps) = tokio::join!(
         openlens_engine::filter_options(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m)),
-        openlens_engine::errors_report(&state.query, &p.id, &src, &f, origin),
-        <openlens_engine::commands::routes::List as openlens_engine::commands::Command>::run(
-            &state, &caller, routes_in
-        ),
-        <openlens_engine::commands::dependencies::List as openlens_engine::commands::Command>::run(
-            &state, &caller, deps_in
-        )
+        errors::parts(&state, errors_in),
+        routes::List::run(&state, &caller, routes_in),
+        dependencies::List::run(&state, &caller, deps_in)
     );
+    let (mut b, list) = match (b, list) {
+        (Ok(b), Ok(list)) => (b, list),
+        (Err(e), _) => return cant_show(&e.to_string()),
+        (_, Err(e)) => return cant_show(&e.to_string()),
+    };
+    b.window = Some(list.period.window());
+    crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
+    let goal = goal_of(&state, &p.id, &list);
     // The errors still show without what is beside them, and the page says it.
     let mut unread = Vec::new();
     for (what, err) in [
-        (
-            "failed requests",
-            report
-                .as_ref()
-                .ok()
-                .and_then(|r| r.failed.as_ref().err())
-                .map(ToString::to_string),
-        ),
         (
             "server routes",
             routes.as_ref().err().map(ToString::to_string),
         ),
         ("dependencies", deps.as_ref().err().map(ToString::to_string)),
+        ("the goal", goal.as_ref().err().map(ToString::to_string)),
     ] {
         if let Some(err) = err {
             tracing::warn!(project = %p.id, %err, "{what} not read");
             unread.push(what);
         }
     }
-    match (b, report) {
-        (Ok(mut b), Ok(report)) => {
-            let (period, mut g, failed) = (report.period, report.groups, report.failed);
-            b.window = Some(period.window());
-            crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
-            crate::replay::mark_groups(&state, &p.id, &mut g).await;
-            let original = crate::resolve_frames(&state, &p.id, &g).await;
-            html(
-                StatusCode::OK,
-                openlens_ui::errors(
-                    &info,
-                    &b,
-                    &g,
-                    &original,
-                    &f,
-                    origin,
-                    openlens_ui::ErrorsBackend {
-                        period: &period,
-                        routes: routes.ok().as_ref(),
-                        dependencies: deps.ok().as_ref(),
-                        failed: failed.ok().as_ref(),
-                        unread: &unread,
-                    },
-                ),
-            )
-        }
-        (Err(e), _) | (_, Err(e)) => html(
-            StatusCode::BAD_REQUEST,
-            openlens_ui::message("Can't show that", &e.to_string()),
+    html(
+        StatusCode::OK,
+        openlens_ui::errors(
+            &info,
+            &b,
+            &f,
+            &openlens_ui::ErrorsView {
+                list: &list,
+                goal: goal.ok().flatten().as_ref(),
+                releases: &b.newest_releases,
+                routes: routes.ok().as_ref(),
+                dependencies: deps.ok().as_ref(),
+                unread: &unread,
+            },
         ),
-    }
+    )
+}
+
+/// The goal on the sessions with errors, against the period of `list`.
+fn goal_of(
+    state: &AppState,
+    project: &str,
+    list: &openlens_engine::errors::list::ErrorList,
+) -> Result<Option<openlens_engine::goals::GoalStanding>, openlens_engine::commands::Error> {
+    let period = list.sessions.as_ref().map(|s| &s.period);
+    let Some((rate, range)) = period.and_then(|s| Some((s.error_rate?, s.error_range))) else {
+        return Ok(None);
+    };
+    openlens_engine::commands::goals::against(
+        &state.meta,
+        project,
+        "error_rate",
+        (rate, range),
+        chrono::Utc::now().date_naive(),
+    )
+}
+
+fn cant_show(why: &str) -> Response {
+    html(
+        StatusCode::BAD_REQUEST,
+        openlens_ui::message("Can't show that", why),
+    )
 }

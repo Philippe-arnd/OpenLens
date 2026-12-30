@@ -247,7 +247,7 @@ A **feature** is declared in the feature map. A **task** is one use of a feature
 
 ## Accounts
 
-Shown only when the app sends `account` (`identify(id, { account })`): People › Audience (section *Accounts*), `GET /api/projects/{id}/accounts`, `openlens-cli accounts` and the MCP `accounts` tool (D-117). For an internal tool an account is usually a team or a department; the definitions are the same. Production by default; the team's own users (`internal: true`) are left out.
+Shown only when the app sends `account` (`identify(id, { account })`): People › Audience › Accounts, `GET /api/projects/{id}/accounts`, `openlens-cli accounts` and the MCP `accounts` tool (D-117). For an internal tool an account is usually a team or a department; the definitions are the same. Production by default; the team's own users (`internal: true`) are left out.
 
 | KPI | Definition |
 | --- | --- |

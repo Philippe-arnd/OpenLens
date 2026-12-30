@@ -198,3 +198,17 @@ async fn the_steps_of_an_app_with_anonymous_users_follow_nobody_anonymous() {
     assert_eq!((row.users, row.visitors), (1, 2), "{row:?}");
     assert_eq!((row.names[0].people, row.others), (3, 0), "{row:?}");
 }
+
+/// In cookieless mode a visitor has an id for one day, and nobody is linked
+/// to the account they create: the page is told, so it gives no share.
+#[tokio::test]
+async fn visitors_with_an_id_of_one_day_are_told_apart() {
+    let (_dir, q) = store(&people());
+    assert!(!report(&q, "channel").await.steps.cookieless);
+    let mut evs = people();
+    evs.extend((0..4).map(|i| lands(&format!("ck_{i}"), 6, "/", "search.test")));
+    let (_dir, q) = store(&evs);
+    let steps = report(&q, "channel").await.steps;
+    assert_eq!(steps.visitors, 7, "{steps:?}");
+    assert!(steps.cookieless, "{steps:?}");
+}

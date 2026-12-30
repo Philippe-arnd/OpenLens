@@ -58,6 +58,24 @@ fn places() -> Vec<Page> {
         section: Some("Behaviour"),
         icon: "events",
     });
+    add(Page {
+        label: "All visitors",
+        path: "/audience/visitors",
+        section: Some("People"),
+        icon: "people",
+    });
+    add(Page {
+        label: "Accounts",
+        path: "/accounts",
+        section: Some("People"),
+        icon: "people",
+    });
+    add(Page {
+        label: "Lifecycle",
+        path: "/acquisition?view=lifecycle",
+        section: Some("People"),
+        icon: "people",
+    });
     out
 }
 
@@ -66,6 +84,9 @@ const ALIASES: &[(&str, &[&str])] = &[
     ("", &["focus board", "dashboard", "board"]),
     ("/map", &["feature map"]),
     ("/breakdown?by=role", &["breakdown"]),
+    ("/acquisition?view=lifecycle", &["activation", "every step"]),
+    ("/accounts", &["companies", "customers", "teams"]),
+    ("/audience/visitors", &["countries", "devices", "languages"]),
 ];
 
 fn aliases(path: &str) -> &'static [&'static str] {

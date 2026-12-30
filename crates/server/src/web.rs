@@ -30,8 +30,8 @@ mod replays;
 mod second_factor;
 mod welcome_account;
 pub(crate) use appearance::{
-    current_admin, current_latest_release, current_name, current_portfolio, current_projects,
-    current_signed, current_waiting, display_layer,
+    current_admin, current_latest_release, current_name, current_payment, current_portfolio,
+    current_projects, current_signed, current_waiting, display_layer,
 };
 use assets::*;
 pub(crate) use board_view::render_board;
@@ -249,7 +249,12 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/audit", get(crate::audit_log::page))
         .route("/audit.csv", get(crate::audit_log::csv))
         .route("/p/{project}/breakdown", get(crate::explore::breakdown))
+        .route("/p/{project}/accounts", get(crate::explore::accounts))
         .route("/p/{project}/audience", get(crate::explore::audience))
+        .route(
+            "/p/{project}/audience/visitors",
+            get(crate::explore::visitors),
+        )
         .route("/p/{project}/forms", get(crate::explore::forms))
         .route("/p/{project}/acquisition", get(crate::explore::acquisition))
         .route("/p/{project}/retention", get(crate::explore::retention))

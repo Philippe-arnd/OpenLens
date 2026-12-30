@@ -25,7 +25,7 @@ const VIEWS = [
   ["board-light", "/p/default", "light", "main .measures", DESK],
   ["board-dark", "/p/default", "dark", "main .measures", DESK],
   ["board-phone", "/p/default", "light", "main .measures", PHONE],
-  ["errors-light", "/p/default/errors", "light", "main table", DESK],
+  ["errors-light", "/p/default/errors", "light", "main .err-list", DESK],
   ["pages-light", "/p/default/pages", "light", "main table", DESK],
   ["events-light", "/p/default/events", "light", "main table", DESK],
   ["features-light", "/p/default/map", "light", "main table", DESK],

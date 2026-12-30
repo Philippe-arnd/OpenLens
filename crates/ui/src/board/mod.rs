@@ -13,7 +13,6 @@ mod agent_visitors;
 mod charts;
 mod features;
 mod findings;
-mod lifecycle;
 mod measures;
 pub(crate) mod moved;
 mod notices;

@@ -36,13 +36,13 @@ impl Ctx {
 /// the period's button, by its path. A page that starts to read the period
 /// asks for its button (`with_period`), which wins over this.
 const FIXED_PERIODS: &[(&str, &str)] = &[
+    ("/accounts", "Last 30 days"),
     ("/acquisition", "Last 90 days"),
-    ("/audience", "Last 30 days"),
+    ("/audience/visitors", "Last 30 days"),
     ("/breakdown", "Last 30 days"),
     ("/churn", "Last 90 days"),
     ("/forms", "Last 30 days"),
     ("/pages", "Last 30 days"),
-    ("/revenue", "Last 30 days"),
 ];
 
 /// What a page does with the period.

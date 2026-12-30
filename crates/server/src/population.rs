@@ -57,6 +57,7 @@ const ANSWERS: &[&str] = &[
 
 /// The pages with numbers of people: the word after `/p/{project}/`.
 const PAGES: &[&str] = &[
+    "accounts",
     "acquisition",
     "actions",
     "ask",

@@ -1,6 +1,7 @@
 //! The Churn page.
 
 use super::*;
+use openlens_engine::commands::people::beside;
 
 /// `GET /p/{id}/churn` (#247).
 pub(crate) async fn churn(
@@ -18,11 +19,48 @@ pub(crate) async fn churn(
         return not_found("Unreadable filters.");
     };
     let f = q.filters(&auth::tz_for(&state, &headers));
+    let shell = waiting(
+        &p,
+        "Churn",
+        "Counting who left…",
+        &bar_of(&f, "/churn", &[]),
+    );
+    let quiet = quiet_of(&raw);
+    // Streamed when slow (#686, D-073).
+    let asked = Asked {
+        quiet,
+        admin: viewer.admin,
+        flag_errors: openlens_ui::FormErrors::new(),
+    };
+    crate::streamed::page(shell, content(state, p, f, asked)).await
+}
+
+/// What the page is asked for, besides its filters.
+pub(super) struct Asked {
+    /// The limits of the quiet users.
+    pub quiet: openlens_engine::churn::Quiet,
+    /// The reader is an admin.
+    pub admin: bool,
+    /// Why the flag for the quiet users was not made, when it was asked for.
+    pub flag_errors: openlens_ui::FormErrors,
+}
+
+/// The page, computed now; a refused flag answers 400 with its dialog open.
+pub(super) async fn content(
+    state: AppState,
+    p: openlens_meta::Project,
+    f: openlens_engine::Filters,
+    Asked {
+        quiet,
+        admin,
+        flag_errors,
+    }: Asked,
+) -> Response {
     let map = crate::load_map(&state, &p.id).await;
     let input = cmd::ChurnInput {
         project: p.id.clone(),
         filters: Some(f.clone()),
-        quiet: quiet_of(&raw),
+        quiet,
     };
     let (b, c) = tokio::join!(
         filter_bar(&state, &p.id, &f, map.as_ref().map(|(m, _)| m)),
@@ -35,26 +73,54 @@ pub(crate) async fn churn(
         }
         report
     });
+    let (b, c) = match (b, c) {
+        (Ok(b), Ok(c)) => (b, c),
+        (Err(e), _) => return cant_show(&e.to_string()),
+        (_, Err(e)) => return cant_show(&e.to_string()),
+    };
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
         key: &p.api_key,
     };
     let churn_event = map.as_ref().and_then(|(m, _)| m.churn_event.clone());
+    let ids: Vec<&str> = c.quiet.iter().map(|q| q.distinct_id.as_str()).collect();
+    let days = openlens_ui::QUIET_DAYS;
+    let known = beside(&state, &p.id, &f, &ids, days).await;
+    let status = if flag_errors.is_empty() {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_REQUEST
+    };
     let extras = openlens_ui::ChurnExtras {
-        admin: viewer.admin,
-        exit: exit_answers(&state, &p.id, churn_event.as_deref(), viewer.admin).await,
+        admin,
+        exit: exit_answers(&state, &p.id, churn_event.as_deref(), admin).await,
         audiences: audiences(&state, &p.id).await,
         churn_event,
+        goal: block(&p.id, "goal on churn", goal_of(&state, &p.id, &c)).flatten(),
+        beside: block(&p.id, "days of the quiet users", known),
+        flag_errors,
     };
-    match (b, c) {
-        (Ok(b), Ok(c)) => html_page(
-            StatusCode::OK,
-            openlens_ui::churn(&info, &b, &f, &c, &extras),
-        ),
-        (Err(e), _) => cant_show(&e.to_string()),
-        (_, Err(e)) => cant_show(&e.to_string()),
-    }
+    html_page(status, openlens_ui::churn(&info, &b, &f, &c, &extras))
+}
+
+/// The goal on churn, against the rate of the last day.
+fn goal_of(
+    state: &AppState,
+    project: &str,
+    c: &openlens_engine::ChurnReport,
+) -> Result<Option<openlens_engine::goals::GoalStanding>, Error> {
+    let last = c.daily.as_ref().and_then(|d| d.days.last());
+    let Some((rate, range)) = last.and_then(|d| Some((d.churn_rate?, d.churn_rate_range))) else {
+        return Ok(None);
+    };
+    openlens_engine::commands::goals::against(
+        &state.meta,
+        project,
+        "churn",
+        (rate, range),
+        chrono::Utc::now().date_naive(),
+    )
 }
 
 /// Answers of the surveys shown on the map's `churn_event` (an exit
