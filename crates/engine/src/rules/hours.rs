@@ -162,6 +162,33 @@ impl Hours {
         None
     }
 
+    /// The seconds watched from `from` to `to`, over the days
+    /// [`Self::since`] looks back at most.
+    #[must_use]
+    pub fn watched(&self, from: DateTime<Utc>, to: DateTime<Utc>) -> i64 {
+        if self.always() {
+            return (to - from).num_seconds().max(0);
+        }
+        let mut secs = 0;
+        // Spans never overlap, as in [`Self::since`].
+        let mut upto = to;
+        let today = to.with_timezone(&self.tz).date_naive();
+        for back in 0..=BACK_DAYS {
+            let Some((a, b)) = self.span(today - Duration::days(back)) else {
+                continue;
+            };
+            let (start, end) = (a.max(from), b.min(upto));
+            if start < end {
+                secs += (end - start).num_seconds();
+            }
+            if a <= from {
+                break;
+            }
+            upto = upto.min(a);
+        }
+        secs
+    }
+
     /// The same local time as `t`, `days` days before.
     #[must_use]
     pub fn days_before(&self, t: DateTime<Utc>, days: i64) -> DateTime<Utc> {
