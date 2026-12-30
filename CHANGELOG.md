@@ -105,6 +105,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The dialog of a paused alert rule says that saving the rule starts it again** (#1378).
 - **The replays of one environment show when a project records many sessions with long ids** (#1062). The page said that the recordings could not be read.
 - **The *Uptime* page no longer loads again over what an admin is typing** (#1373), nor over an open dialog.
+- **A form that is refused keeps what was typed** (#1294): the one of an objective, the prediction on a next action, and the goals when the numbers cannot be read. Each error is on its field.
 - **People › Retention says nothing of days that nobody has lived yet** (#1294): the curve stops at the longest time that somebody was followed, and a number after it reads *Not known yet*. An app of 20 days had a share after 30, 60 and 90 days.
 - **A goal page loaded again after a refused change shows the goals** (#1294), and no longer an error.
 - **The comparison of the performance on Home is no longer left out for a day that is not in it** (#1317), when the period before ends at midnight.

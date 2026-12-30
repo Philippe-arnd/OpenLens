@@ -82,3 +82,74 @@ async fn a_goal_is_set_and_changed_without_a_script() {
     let s = post_form(&h, &gone, &owner, &to("5")).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
+
+/// A form refused, or sent while the numbers cannot be read, comes back with
+/// what was typed.
+#[tokio::test]
+async fn a_form_that_is_not_saved_keeps_what_was_typed() {
+    let mut h = harness();
+    let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let goal = serde_json::json!([{
+        "id": "g1", "kpi": "error_rate", "target": 0.05, "up": false, "deadline": "2099-01-01",
+        "owner": "Ana", "baseline": 0.4, "created": "2026-01-01",
+        "guardrails": [{"kpi": "avg_secs", "limit": 12.0, "up": true}],
+    }]);
+    let meta = h.state.meta.clone();
+    meta.set_project_setting("default", "goals", &goal.to_string())
+        .unwrap();
+    let objective = "title=Calmer+sessions&goal1=g1&end=2020-01-01";
+    let kept = |html: &str| {
+        assert!(
+            html.contains("id=\"set-objective\" popover open"),
+            "{html}"
+        );
+        assert!(html.contains("value=\"Calmer sessions\""), "{html}");
+        assert!(html.contains("<option value=\"g1\" selected>"), "{html}");
+        assert!(html.contains("value=\"2020-01-01\""), "{html}");
+        assert!(html.contains("href=\"#objective-end\""), "{html}");
+        assert!(!html.contains("id=\"set-goal\" popover open"), "{html}");
+    };
+    let (s, html) = post_form_body(&h, "/p/default/objectives", &owner, objective).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    kept(&html);
+
+    // On a new server: this one keeps the numbers it has just read.
+    h = harness();
+    let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    let meta = h.state.meta.clone();
+    meta.set_project_setting("default", "goals", &goal.to_string())
+        .unwrap();
+    let vitals = "approx_percentile_cont(v, 0.75) AS p75, count(*) AS samples";
+    h.state.query = h.state.query.failing_for_tests(&[vitals]);
+    let (s, html) = post_form_body(&h, "/p/default/objectives", &owner, objective).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    kept(&html);
+    let typed = "target=7&deadline=2099-02-03&owner=Bob&guard1=bounce_rate&guard1_limit=30";
+    let change = "/p/default/goals/g1/change";
+    let new = format!("kpi=stickiness&{typed}");
+    for (to, form) in [(change, typed), ("/p/default/goals", new.as_str())] {
+        let (s, html) = post_form_body(&h, to, &owner, form).await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{html}");
+        for part in [
+            "id=\"set-goal\" popover open",
+            &format!("action=\"{to}\""),
+            "nothing was saved",
+            "value=\"7\"",
+            "value=\"2099-02-03\"",
+            "value=\"Bob\"",
+            "<option value=\"bounce_rate\" selected>",
+            "value=\"30\"",
+            "could not be read now",
+        ] {
+            assert!(html.contains(part), "{to}: {part}: {html}");
+        }
+    }
+    let stored = meta.project_setting("default", "goals").unwrap().unwrap();
+    assert_eq!(stored, goal.to_string(), "nothing was saved");
+}

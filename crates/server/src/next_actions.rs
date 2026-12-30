@@ -22,6 +22,7 @@ use openlens_ui::ActionsAt;
 use serde::Deserialize;
 
 use crate::AppState;
+use crate::next_action_page::not_predicted;
 use crate::web::html_page;
 
 fn info(p: &openlens_meta::Project) -> openlens_ui::ProjectInfo<'_> {
@@ -325,15 +326,14 @@ pub(crate) async fn predict(
     let said = f.prediction().and_then(|p| {
         p.ok_or_else(|| Error::Invalid("Say what you expect of this change.".into()))
     });
-    let (title, at) = ("What you expect is not kept", card(&action));
     let one = format!("/p/{id}/actions/{action}");
     let input = match said {
         Ok(prediction) => PredictInput {
             project: id.clone(),
-            id: action,
+            id: action.clone(),
             prediction,
         },
-        Err(e) => return undecided((&state, &headers), &id, (title, &e), at).await,
+        Err(e) => return not_predicted(&state, (&id, &action), &f, &e).await,
     };
     let caller = crate::commands::caller(&state, &headers);
     match cmd::Predict::run(&state, &caller, input).await {
@@ -341,7 +341,7 @@ pub(crate) async fn predict(
             crate::privacy::audit(&state, &headers, Some(&id), "action.predict", &a.title);
             Redirect::to(&one).into_response()
         }
-        Err(e) => undecided((&state, &headers), &id, (title, &e), at).await,
+        Err(e) => not_predicted(&state, (&id, &action), &f, &e).await,
     }
 }
 

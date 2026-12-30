@@ -91,6 +91,30 @@ pub(crate) struct ExpectForm {
 }
 
 impl ExpectForm {
+    /// The refusal `e` on the field it is about, as far as its words say it,
+    /// with what was typed.
+    pub(crate) fn kept(&self, e: &Error) -> openlens_ui::FormErrors {
+        let said = e.to_string();
+        let about = |words: &[&str]| words.iter().any(|w| said.starts_with(w));
+        let (id, said) = if about(&["Say what you expect", "Choose what you expect"]) {
+            ("expect-direction", said.as_str())
+        } else if about(&["How sure you are"]) {
+            ("expect-confidence", said.as_str())
+        } else if about(&["prediction.confidence"]) {
+            ("expect-confidence", "How sure you are is from 0 to 100%.")
+        } else if about(&["By how much"]) {
+            ("expect-size", said.as_str())
+        } else if about(&["prediction.size"]) {
+            ("expect-size", "By how much is a positive number.")
+        } else {
+            ("", said.as_str())
+        };
+        openlens_ui::FormErrors::field(id, said)
+            .keep("expect-direction", &self.direction)
+            .keep("expect-confidence", &self.confidence)
+            .keep("expect-size", &self.size)
+    }
+
     /// The prediction, or what to correct.
     pub(crate) fn prediction(&self) -> Result<Option<Prediction>, Error> {
         let (direction, size, sure) = (

@@ -409,6 +409,35 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
     })
 }
 
+/// The goals and the objectives as they are stored, without a number: what a
+/// form that was refused is shown on when [`evaluate`] fails with `why`.
+///
+/// # Errors
+/// [`Error::Storage`] when the goals cannot be read.
+pub fn unmeasured(meta: &Meta, project: &str, why: &str) -> Result<Evaluated, Error> {
+    let today = chrono::Utc::now().date_naive();
+    let (running, over): (Vec<Goal>, Vec<Goal>) =
+        stored(meta, project)?.into_iter().partition(Goal::open);
+    let (planned, objectives_unread) = match read(meta, project, OBJECTIVES) {
+        Ok(all) => (all, None),
+        Err(e) => (Vec::new(), Some(e.to_string())),
+    };
+    let none = |g| goal_row(g, today, &|_| (None, Vec::new()), &|_| Behind::default());
+    let rows: Vec<GoalRow> = running.into_iter().map(none).collect();
+    let past: Vec<GoalRow> = over
+        .into_iter()
+        .map(|g| ended::past_row(g, today))
+        .collect();
+    Ok(Evaluated {
+        objectives: objective_rows(planned, &rows, &past),
+        rows,
+        past,
+        objectives_unread,
+        unread: Some(why.to_owned()),
+        ..Evaluated::default()
+    })
+}
+
 /// The value now of a KPI and its series, oldest first.
 type Values = (Option<f64>, Vec<(String, f64)>);
 

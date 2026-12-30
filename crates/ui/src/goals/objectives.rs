@@ -63,8 +63,16 @@ fn key_result(r: &KeyResult, unread: bool) -> Markup {
     html! { div.goal-kr { (line_title(&r.name, &note)) (against.cells()) } }
 }
 
-/// The form that sets one, from the goals that run.
-pub(super) fn set(pid: &str, rows: &[GoalRow], deadline: &str) -> Markup {
+/// The form that sets one, from the goals that run: open when it was
+/// `refused`, with what was typed.
+pub(super) fn set(
+    pid: &str,
+    rows: &[GoalRow],
+    deadline: &str,
+    refused: Option<&FormErrors>,
+) -> Markup {
+    let blank = FormErrors::new();
+    let e = refused.unwrap_or(&blank);
     crate::components::action_dialog(
         &crate::components::ActionDialog {
             id: "set-objective",
@@ -73,24 +81,33 @@ pub(super) fn set(pid: &str, rows: &[GoalRow], deadline: &str) -> Markup {
             action: &format!("/p/{pid}/objectives"),
             submit: "Set the objective",
             note: html! { "It is reached when every key result is." },
-            open: false,
+            open: refused.is_some(),
         },
         html! {
+            (e.summary())
             p.muted { "A few goals under one title, until a date." }
             div.form-grid {
                 label.field { "Objective"
-                    input type="text" name="title" required maxlength="140" placeholder="Make onboarding effortless";
+                    input #objective-title type="text" name="title" required maxlength="140" placeholder="Make onboarding effortless"
+                        value=[e.value("objective-title", None)]
+                        aria-invalid=[e.invalid("objective-title")] aria-describedby=[e.described_by("objective-title")];
+                    (e.message("objective-title"))
                 }
                 @for (i, name) in ["goal1", "goal2", "goal3"].iter().enumerate() {
+                    @let id = format!("objective-{name}");
+                    @let picked = e.value(&id, None);
                     label.field { "Key result " (i + 1)
-                        select name=(name) {
+                        select id=(id) name=(name) aria-invalid=[e.invalid(&id)] aria-describedby=[e.described_by(&id)] {
                             option value="" { (if i == 0 { "key result…" } else { "(optional)" }) }
-                            @for r in rows { option value=(r.goal.id) { (r.name) " → " (kpi_limit(r.goal.target, r.share)) } }
+                            @for r in rows { option value=(r.goal.id) selected[picked == Some(r.goal.id.as_str())] { (r.name) " → " (kpi_limit(r.goal.target, r.share)) } }
                         }
+                        (e.message(&id))
                     }
                 }
                 label.field { "Until"
-                    input type="date" name="end" value=(deadline) required;
+                    input #objective-end type="date" name="end" value=[e.value("objective-end", Some(deadline))] required
+                        aria-invalid=[e.invalid("objective-end")] aria-describedby=[e.described_by("objective-end")];
+                    (e.message("objective-end"))
                     small { "The end of the period (YYYY-MM-DD)." }
                 }
             }

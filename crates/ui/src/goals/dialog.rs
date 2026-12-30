@@ -26,6 +26,8 @@ pub struct GoalForm {
     pub change: Option<String>,
     /// The measure asked for.
     pub kpi: Option<String>,
+    /// It is the form of an objective, not of a goal.
+    pub objective: bool,
     /// What was refused, and what was typed.
     pub errors: FormErrors,
 }
@@ -41,6 +43,8 @@ struct Measure<'a> {
     best: Option<&'a Best>,
     /// The target to start with.
     offered: f64,
+    /// Its value could not be read.
+    unread: bool,
 }
 
 impl<'a> Measure<'a> {
@@ -54,6 +58,7 @@ impl<'a> Measure<'a> {
             spread: c.behind.spread,
             best: c.best.as_ref(),
             offered: suggested(c),
+            unread: false,
         }
     }
 
@@ -69,6 +74,23 @@ impl<'a> Measure<'a> {
             spread: r.behind.spread,
             best: choice.and_then(|c| c.best.as_ref()),
             offered: r.goal.target,
+            unread: ev.unread.is_some(),
+        }
+    }
+
+    /// The measure `kpi` that somebody picked, called `name`, when no measure
+    /// can be read: what they typed is not lost.
+    fn typed(kpi: &'a str, (name, up, share): &'a (String, bool, bool)) -> Self {
+        Self {
+            kpi,
+            name: name.as_str(),
+            up: *up,
+            share: *share,
+            current: None,
+            spread: Spread::default(),
+            best: None,
+            offered: 0.0,
+            unread: true,
         }
     }
 
@@ -76,6 +98,9 @@ impl<'a> Measure<'a> {
     fn said(&self) -> String {
         let show = |v| kpi_fmt(v, self.share);
         let Some(now) = self.current else {
+            if self.unread {
+                return format!("{} could not be read now.", self.name);
+            }
             return format!("{} has no value now.", self.name);
         };
         let now = format!("{}: {} now.", self.name, show(now));
@@ -135,10 +160,13 @@ pub(super) fn dialog(pid: &str, ev: &Evaluated, deadline: &str, form: Option<&Go
         .find(|c| Some(c.kpi.as_str()) == asked)
         .or_else(|| ev.choices.iter().find(free))
         .or(ev.choices.first());
-    let measure = match (row, choice) {
-        (Some(r), _) => Measure::of_goal(r, ev),
-        (None, Some(c)) => Measure::of(c),
-        (None, None) => return html! {},
+    let picked = asked.filter(|kpi| !kpi.is_empty() && !f.errors.is_empty());
+    let info = openlens_engine::goals::kpi_info(picked.unwrap_or_default());
+    let measure = match (row, choice, picked) {
+        (Some(r), ..) => Measure::of_goal(r, ev),
+        (None, Some(c), _) => Measure::of(c),
+        (None, None, Some(kpi)) => Measure::typed(kpi, &info),
+        (None, None, None) => return html! {},
     };
     let (label, action, submit) = match row {
         Some(r) => (
@@ -208,7 +236,7 @@ fn fields(
     html! {
         label.field { "Measure"
             select #goal-kpi name="kpi" disabled[row.is_some()] aria-invalid=[e.invalid("goal-kpi")] aria-describedby=[e.described_by("goal-kpi")] {
-                @if row.is_some() { (option(m, true)) } @else {
+                @if row.is_some() || ev.choices.is_empty() { (option(m, true)) } @else {
                     @for c in &ev.choices { (option(&Measure::of(c), c.kpi == m.kpi)) }
                 }
             }
@@ -288,10 +316,15 @@ fn guard(
     let picked = e.value(&id, kept.map(|g| g.kpi.as_str())).unwrap_or("");
     // One that has no value now is still the one that was set.
     let gone = kept.filter(|g| ev.choices.iter().all(|c| c.kpi != g.kpi));
+    let known = |k: &str| {
+        k.is_empty() || gone.is_some_and(|g| g.kpi == k) || ev.choices.iter().any(|c| c.kpi == k)
+    };
     html! {
         div.goal-guard {
             select id=(id) name={ "guard" (i) } aria-label={ "Measure " (i) " that must not get worse" } {
                 option value="" { "Nothing" }
+                // So is one that was just picked, when no measure can be read.
+                @if !known(picked) { option value=(picked) selected { (openlens_engine::goals::kpi_info(picked).0) } }
                 @if let Some(g) = gone { option value=(g.kpi) selected[g.kpi == picked] { (openlens_engine::goals::kpi_info(&g.kpi).0) } }
                 @for c in ev.choices.iter().filter(|c| c.kpi != kpi) {
                     option value=(c.kpi) selected[c.kpi == picked] { (c.name) }

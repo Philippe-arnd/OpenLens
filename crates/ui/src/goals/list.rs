@@ -135,14 +135,14 @@ fn goal_line(pid: &str, r: &GoalRow, admin: bool, unread: bool) -> Markup {
     list_line(&ListLine {
         id: Some(&format!("goal-{}", r.goal.id)),
         cells: html! { (line_title(&r.name, &capital(&note))) (Against::of(r, unread).cells()) },
-        facts: facts(r),
+        facts: facts(r, unread),
         actions: html! { @if admin { a.btn.ghost href=(remove) { "Remove…" } } },
         open: false,
     })
 }
 
 /// What an open line says, the parts that have something to say.
-fn facts(r: &GoalRow) -> Vec<(&'static str, Markup)> {
+fn facts(r: &GoalRow, unread: bool) -> Vec<(&'static str, Markup)> {
     let g = &r.goal;
     let mut out = Vec::new();
     match &g.ended {
@@ -154,7 +154,7 @@ fn facts(r: &GoalRow) -> Vec<(&'static str, Markup)> {
                 @else { "The value of that day could not be read." }
             },
         )),
-        None => out.push(("Trend", trend(r))),
+        None => out.push(("Trend", trend(r, unread))),
     }
     if let Some(t) = travelled(g, r.current) {
         out.push((
@@ -191,9 +191,10 @@ fn facts(r: &GoalRow) -> Vec<(&'static str, Markup)> {
 }
 
 /// The measure per release, or per week, with the target.
-fn trend(r: &GoalRow) -> Markup {
+fn trend(r: &GoalRow, unread: bool) -> Markup {
     if r.series.is_empty() {
-        return html! { span.muted { "No trend yet." } };
+        let said = if unread { "Could not be read now." } else { "No trend yet." };
+        return html! { span.muted { (said) } };
     }
     let days: Vec<Day<'_>> = r
         .series
@@ -236,7 +237,7 @@ fn guards(r: &GoalRow) -> Markup {
         ul.plain-list {
             @for g in &r.guards {
                 li {
-                    @if g.breached { span.tag.tone-bad { "guardrail breached" } } @else { span.tag.tone-good { "guardrail ok" } }
+                    @if g.breached { span.tag.tone-bad { "guardrail breached" } } @else if g.current.is_none() { span.tag { "guardrail not measured" } } @else { span.tag.tone-good { "guardrail ok" } }
                     " " (g.label) " " strong { (g.current.map_or_else(|| "—".into(), |c| kpi_beside(c, g.limit, g.share))) }
                     span.muted { " (limit " (kpi_limit(g.limit, g.share)) ")" }
                 }
@@ -282,7 +283,10 @@ pub(super) fn without_a_goal(pid: &str, ev: &Evaluated, admin: bool) -> Markup {
                 (bubble("goals-free", "the suggestion", html! { "These stay blue. The suggestion is the best release so far, or a step of 10%, whichever is closer." }))
             }
             @if first.is_empty() && rest.is_empty() && ev.rows.is_empty() {
-                p.muted { "Nothing to set a goal on yet. A measure shows here once it has a value." }
+                p.muted {
+                    @if ev.unread.is_some() { "The measures could not be read now." }
+                    @else { "Nothing to set a goal on yet. A measure shows here once it has a value." }
+                }
             }
             @for c in &first { (free_line(pid, c, admin)) }
             @if !rest.is_empty() || !missing.is_empty() {
