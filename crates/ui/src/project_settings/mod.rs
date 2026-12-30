@@ -12,6 +12,7 @@ mod install;
 mod sharing;
 
 use alerts::alerts;
+pub(crate) use alerts::switch_button;
 use data::data;
 pub use general::CountsAs;
 use general::general;
@@ -151,12 +152,14 @@ pub struct AlertsView {
     /// The health route found on the app while the path is left to
     /// detection (#863).
     pub health_detected: Option<String>,
-    /// Email alerts.
-    pub email: bool,
-    /// SMTP is configured.
-    pub smtp: bool,
-    /// The alert channels card (#800): the project's own webhooks and
-    /// ntfy topics, and the instance's it inherits.
+    /// The app has an address to ask.
+    pub address: bool,
+    /// The project has an uptime goal; none when it could not be read.
+    pub uptime_goal: Option<bool>,
+    /// The project's own alert rules; none when they could not be read.
+    pub rules: Option<usize>,
+    /// *Where alerts go*: email, the project's own channels and those of the
+    /// administration it uses; none when it could not be read.
     pub channels: Option<Markup>,
 }
 
@@ -184,9 +187,8 @@ pub fn project_settings(p: &ProjectInfo<'_>, v: &SettingsView<'_>) -> Markup {
                 actions: html! { @if let Some(c) = chip { (c) } },
             }))
             @if let Some(n) = v.notice { (crate::alert_channels::channel_notice(n)) }
-            // The errors of General and Sharing are in their dialogs,
-            // rendered open; the other tabs' above their forms.
-            @if !matches!(tab, SettingsTab::General | SettingsTab::Sharing) { (v.errors.summary()) }
+            // An open line, or the open dialog of Sharing, says its errors.
+            @if v.edit.is_none() && !matches!(tab, SettingsTab::General | SettingsTab::Sharing) { (v.errors.summary()) }
             @match tab {
                 SettingsTab::General => (general(p, v, &base)),
                 SettingsTab::Install => (install(p, v, &base)),

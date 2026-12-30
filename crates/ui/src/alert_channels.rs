@@ -8,6 +8,7 @@ use openlens_engine::commands::alert_channels::{
     ChannelView, FLAG_AFTER, FORMATS, Listing, Routing, Standing, last_message, rule_group,
     standing,
 };
+use openlens_engine::commands::alerts::email::{EmailState, LastEmail};
 use openlens_engine::environments::split_incident_rule;
 use openlens_meta::AlertDelivery;
 
@@ -15,7 +16,7 @@ use super::*;
 use crate::alert_routing::{group_short, routing_fields, routing_words};
 use crate::draw::Tone;
 use crate::rows::{ListLine, line_title, list_line, state};
-use crate::setting_line::{card_head, columns};
+use crate::setting_line::{Line, LineForm, LinesOf, card_head, columns, setting_lines};
 
 /// What the list needs.
 pub struct ChannelsCard<'a> {
@@ -40,6 +41,23 @@ pub struct ChannelsCard<'a> {
     pub open: Option<i64>,
     /// The reader's time zone.
     pub timezone: &'a str,
+    /// The email line, on a project's card.
+    pub email: Option<&'a EmailLine>,
+    /// `?edit=`: `email` or `channels`, the line open on its form.
+    pub edit: Option<&'a str>,
+}
+
+/// The alert emails of a project (#1420).
+#[derive(Debug, Clone)]
+pub struct EmailLine {
+    /// They are switched on.
+    pub on: bool,
+    /// How the last one went.
+    pub last: LastEmail,
+    /// How many people receive them.
+    pub people: usize,
+    /// Their addresses, for an admin only.
+    pub to: Option<Vec<String>>,
 }
 
 /// A refused form of a channel: the errors, on the fields
@@ -336,11 +354,14 @@ fn line(v: &ChannelsCard<'_>, c: &ChannelView) -> Markup {
     })
 }
 
+/// The heads of the list.
+const HEADS: [&str; 4] = ["Where", "What goes there", "Last message", "State"];
+
 /// The channels of a list, under their heads.
 fn lines(v: &ChannelsCard<'_>, channels: &[&ChannelView]) -> Markup {
     columns(
         "chans",
-        &["Where", "What goes there", "Last message", "State"],
+        &HEADS,
         html! { @for c in channels { (line(v, c)) } },
     )
 }
@@ -386,22 +407,83 @@ fn add(v: &ChannelsCard<'_>) -> Markup {
     )
 }
 
-/// Whether a project uses the channels of the administration.
-fn inherit(v: &ChannelsCard<'_>) -> Markup {
-    html! {
-        @if let (Some(_), Some(inherit)) = (v.project, v.listing.inherit) {
-            form.card.wide.form-card method="post" action={ (v.action) "/inherit" } aria-labelledby="inherit-h" {
-                div.section-head { h2 #inherit-h { "The channels of the administration" } }
-                fieldset.field {
-                    legend { "This project's alerts go to" }
-                    label { input type="radio" name="inherit" value="on" checked[inherit]; " Its own channels and those of the administration" }
-                    br;
-                    label { input type="radio" name="inherit" value="off" checked[!inherit]; " Only its own channels" }
-                }
-                (crate::project_settings::form_foot("Save", html! { "An admin sets them in Administration, Alerts." }))
-            }
-        }
+/// The email line of a project: its switch and who receives it.
+fn email(v: &ChannelsCard<'_>, project: &str, e: &EmailLine) -> Markup {
+    let (words, tone) = match (e.last.state, e.on) {
+        (EmailState::NotSetUp, _) => ("Not set up", Tone::Quiet),
+        (_, false) => ("Off", Tone::Quiet),
+        (EmailState::None, _) => ("Not used yet", Tone::Quiet),
+        (EmailState::Delivered, _) => ("Works", Tone::Better),
+        (EmailState::Failed, _) => ("Failed", Tone::Worse),
+    };
+    let people = match e.people {
+        0 => "Nobody receives it".to_owned(),
+        1 => "To 1 person".to_owned(),
+        n => format!("To {n} people"),
+    };
+    let mut facts = Vec::new();
+    if let Some(to) = &e.to {
+        facts.push((
+            "Goes to",
+            html! { @if to.is_empty() { "Nobody" } @else { (to.join(", ")) } },
+        ));
     }
+    let who = "The addresses of OPENLENS_ALERT_TO, else those of the digest, else the admins of the project.";
+    facts.push(("Who", html! { (who) }));
+    if let Some(why) = &e.last.error {
+        facts.push(("Last error", html! { (why) }));
+    }
+    list_line(&ListLine {
+        id: Some("channel-email"),
+        cells: html! {
+            (line_title("Email", &people))
+            span { "Everything" }
+            span.muted.small { @if let Some(at) = e.last.at { span.sr-only { "Last message: " } (v.when(at)) } }
+            (state(words, tone))
+        },
+        facts,
+        actions: html! {
+            @if v.admin {
+                (crate::project_settings::switch_button(&format!("/p/{project}/settings/alerts"), "email", "Alerts by email", e.on))
+                span { @if e.on { "On" } @else { "Off" } }
+            }
+        },
+        open: v.edit == Some("email"),
+    })
+}
+
+/// Which channels a project uses: a line under the list.
+fn inherit(v: &ChannelsCard<'_>, inherit: bool) -> Markup {
+    let (page, action) = (v.page(), format!("{}/inherit", v.action));
+    let form = v.admin.then(|| LineForm {
+        action: &action,
+        submit: "Save",
+        more: html! {},
+        fields: html! {
+            fieldset.field {
+                legend { "This project's alerts go to" }
+                label.check { input type="radio" name="inherit" value="on" checked[inherit]; " Its own channels and those of the administration" }
+                label.check { input type="radio" name="inherit" value="off" checked[!inherit]; " Only its own channels" }
+            }
+        },
+    });
+    let value = if inherit {
+        "Its own and those of the administration"
+    } else {
+        "Only its own"
+    };
+    let of = LinesOf {
+        page: &page,
+        open: v.edit,
+        errors: &FormErrors::new(),
+    };
+    setting_lines(
+        of,
+        &[Line {
+            form,
+            ..Line::shown("channels", "Channels used", html! { (value) })
+        }],
+    )
 }
 
 /// The dialog removing a channel this list may change (#681).
@@ -417,24 +499,40 @@ fn removal(v: &ChannelsCard<'_>) -> Markup {
     }
 }
 
-/// The channels of a project's *Alerts* tab.
+/// *Where alerts go*, on a project's *Alerts* tab.
 pub fn alert_channels_card(v: &ChannelsCard<'_>) -> Markup {
-    let all: Vec<&ChannelView> = v.listing.channels.iter().collect();
+    let project = v.project.unwrap_or_default();
+    let test = format!("/p/{project}/settings/alerts/test");
     html! {
         section.card.wide #channels aria-labelledby="channels-h" {
-            (card_head("channels-h", "Where alerts go", None, html! {}))
+            (card_head("channels-h", "Where alerts go", Some(html! { "A message when it starts, a message when it ends. The channels of the administration are set by an admin, for every project." }), html! {}))
+            @if let Some(e) = v.email.filter(|e| e.on && e.last.state == EmailState::Failed) {
+                p.said.tone-worse {
+                    (icon("circle-alert"))
+                    span { strong { "Email" } " did not take the last message" @if let Some(why) = &e.last.error { ": " (why) } }
+                }
+            }
             (refused(v))
-            @if all.is_empty() { p.muted { "No webhook or ntfy channel yet." } } @else { (lines(v, &all)) }
-            @if v.admin { (add(v)) }
+            (columns("chans", &HEADS, html! {
+                @if let Some(e) = v.email { (email(v, project, e)) }
+                @for c in &v.listing.channels { (line(v, c)) }
+            }))
+            @if v.listing.channels.is_empty() { p.muted { "No webhook or ntfy channel yet." } }
+            @if let Some(on) = v.listing.inherit { (inherit(v, on)) }
+            @if v.admin {
+                div.actions {
+                    (add(v))
+                    form.inline method="post" action=(test) { button.btn type="submit" { "Send a test" } }
+                }
+            }
         }
-        @if v.admin { (inherit(v)) }
         (removal(v))
     }
 }
 
 /// The notice after a channel test that failed: bad news, so the page
 /// keeps it inline rather than as a toast that goes (#1028 B4).
-pub const CHANNEL_TEST_FAILED: &str = "The test was not delivered: the channel's messages say why.";
+pub const CHANNEL_TEST_FAILED: &str = "The test was not delivered everywhere: see below.";
 
 /// A notice of the channel forms.
 pub(crate) fn channel_notice(n: &str) -> Markup {

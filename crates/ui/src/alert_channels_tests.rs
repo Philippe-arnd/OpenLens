@@ -55,6 +55,8 @@ fn page_of(channels: Vec<ChannelView>, open: Option<i64>) -> String {
         failed: None,
         open,
         timezone: "UTC",
+        email: None,
+        edit: None,
     };
     alert_channels_page(&v, None).into_string()
 }
@@ -185,6 +187,8 @@ fn a_project_does_not_change_what_it_inherits() {
         failed: None,
         open: None,
         timezone: "UTC",
+        email: None,
+        edit: None,
     };
     let html = alert_channels_card(&v).into_string();
     assert!(html.contains("/channels/2/edit") && !html.contains("/channels/1/edit"));
@@ -192,4 +196,61 @@ fn a_project_does_not_change_what_it_inherits() {
     v.admin = false;
     let html = alert_channels_card(&v).into_string();
     assert!(!html.contains("<form") && html.contains("own"), "{html}");
+}
+
+/// The email line is first; its addresses are an admin's to read.
+#[test]
+fn the_email_line_says_its_state_and_hides_the_addresses() {
+    let listing = Listing {
+        inherit: Some(false),
+        channels: vec![],
+    };
+    let page = |email: &EmailLine, admin| {
+        alert_channels_card(&ChannelsCard {
+            listing: &listing,
+            action: "/p/p1/settings/alerts/channels".into(),
+            project: Some("p1"),
+            admin,
+            pending: None,
+            projects: &[],
+            failed: None,
+            open: None,
+            timezone: "UTC",
+            email: Some(email),
+            edit: None,
+        })
+        .into_string()
+    };
+    let line = |state| EmailLine {
+        on: true,
+        last: LastEmail {
+            state,
+            at: Some(1_700_000_000),
+            rule: Some("down".into()),
+            error: (state == EmailState::Failed).then(|| "the server said no".to_owned()),
+        },
+        people: 1,
+        to: Some(vec!["duty-list".into()]),
+    };
+    for (state, words) in [
+        (EmailState::NotSetUp, "Not set up"),
+        (EmailState::None, "Not used yet"),
+        (EmailState::Delivered, "Works"),
+        (EmailState::Failed, "Failed"),
+    ] {
+        let html = page(&line(state), true);
+        assert!(
+            html.contains(words) && html.contains("duty-list"),
+            "{words}"
+        );
+        let said = html.contains("class=\"said");
+        assert_eq!(said, state == EmailState::Failed, "{words}");
+    }
+    let mut e = line(EmailState::Delivered);
+    e.to = None;
+    let html = page(&e, false);
+    assert!(html.contains("To 1 person") && !html.contains("duty-list"));
+    assert!(!html.contains("<form") && html.contains("Only its own"));
+    e.on = false;
+    assert!(page(&e, true).contains("name=\"email\" value=\"on\""));
 }

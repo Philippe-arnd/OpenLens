@@ -84,6 +84,23 @@ fn admins(users: Vec<openlens_meta::User>, project: &str) -> Vec<String> {
         .collect()
 }
 
+/// Who receives the alert emails of a project: the alert list, else the
+/// digest's, else its admins.
+pub(crate) fn recipients(state: &AppState, project: &str) -> Vec<String> {
+    let listed: Vec<String> = crate::env_var("OPENLENS_ALERT_TO")
+        .or_else(|| crate::env_var("OPENLENS_DIGEST_TO"))
+        .unwrap_or_default()
+        .split(',')
+        .map(|x| x.trim().to_owned())
+        .filter(|x| x.contains('@'))
+        .collect();
+    if listed.is_empty() {
+        admins(state.meta.users().unwrap_or_default(), project)
+    } else {
+        listed
+    }
+}
+
 /// Email one alert, and log how it went for the project (#1407). The error
 /// answered and logged holds no address.
 pub(crate) async fn send_email(
@@ -126,16 +143,7 @@ pub(crate) async fn deliver(state: &AppState, msg: &Message) -> Vec<cmd::Deliver
         && msg.pass != Pass::Quiet
         && let Some((url, from)) = crate::digest::login_mail()
     {
-        let mut to: Vec<String> = crate::env_var("OPENLENS_ALERT_TO")
-            .or_else(|| crate::env_var("OPENLENS_DIGEST_TO"))
-            .unwrap_or_default()
-            .split(',')
-            .map(|x| x.trim().to_owned())
-            .filter(|x| x.contains('@'))
-            .collect();
-        if to.is_empty() {
-            to = admins(state.meta.users().unwrap_or_default(), project);
-        }
+        let to = recipients(state, project);
         if !to.is_empty() {
             let r = send_email(state, &url, &from, &to, msg).await;
             out.push(("email".to_owned(), r));

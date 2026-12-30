@@ -202,24 +202,13 @@ pub(crate) async fn alerts_failed(
     id: String,
     failed: openlens_ui::ChannelAddFailed,
 ) -> Response {
-    let Some(viewer) = crate::auth::viewer(&state, &headers) else {
-        return crate::web::to_login();
-    };
     let errors = failed.errors.clone();
     let nq = Notice {
         failed: Some(failed),
         ..Notice::default()
     };
-    page_at(
-        crate::access::Signed(viewer),
-        State(state),
-        headers,
-        id,
-        Query(nq),
-        openlens_ui::SettingsTab::Alerts,
-        errors,
-    )
-    .await
+    let tab = openlens_ui::SettingsTab::Alerts;
+    tab_failed_at(state, headers, id, nq, tab, errors).await
 }
 
 /// The *Sharing* tab with the link just made, shown this once (#1408).
@@ -257,6 +246,18 @@ pub(crate) async fn tab_failed(
     tab: openlens_ui::SettingsTab,
     errors: openlens_ui::FormErrors,
 ) -> Response {
+    tab_failed_at(state, headers, id, Notice::default(), tab, errors).await
+}
+
+/// [`tab_failed`], with the line or the form of `nq` open.
+async fn tab_failed_at(
+    state: AppState,
+    headers: HeaderMap,
+    id: String,
+    nq: Notice,
+    tab: openlens_ui::SettingsTab,
+    errors: openlens_ui::FormErrors,
+) -> Response {
     let Some(viewer) = crate::auth::viewer(&state, &headers) else {
         return crate::web::to_login();
     };
@@ -265,7 +266,7 @@ pub(crate) async fn tab_failed(
         State(state),
         headers,
         id,
-        Query(Notice::default()),
+        Query(nq),
         tab,
         errors,
     )
@@ -345,9 +346,9 @@ async fn page_at(
         ),
         Some("allow") => Some("Allowed hosts saved."),
         Some("status") => Some("Status page saved."),
-        Some("test") => Some("Test alert sent: check every channel."),
+        Some("test") => Some("The test was sent: check every channel."),
         Some("test-none") => {
-            Some("No channel is set: add an email (SMTP), a webhook or an ntfy topic.")
+            Some("Nothing was sent: no channel is set. Add one below, or set up email.")
         }
         Some(other) => crate::alert_channels::notice(other),
         None => None,
@@ -404,19 +405,7 @@ async fn page_at(
         None
     };
     let alerts = if tab == openlens_ui::SettingsTab::Alerts {
-        // `?confirm=remove&item=<id>`: a channel's removal dialog (#681).
-        let pending = openlens_ui::Pending::parse(nq.confirm.as_deref(), nq.item.as_deref());
-        let channels = crate::alert_channels::project_card(
-            &state,
-            &headers,
-            &p.id,
-            viewer.admin,
-            pending.as_ref(),
-            crate::alert_channels::opened(nq.item.as_deref()),
-            nq.failed.as_ref(),
-        )
-        .await;
-        match alerts_form::view(&state, &p.id, channels).await {
+        match alerts_form::view(&state, &headers, &p.id, viewer.admin, &nq).await {
             Ok(a) => a,
             Err(e) => {
                 let title = "The settings could not be read now";

@@ -9,7 +9,6 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
-use maud::Markup;
 use openlens_engine::commands::alert_channels::{
     self as cmd, AddInput, ChannelInput, InheritInput, ListInput, UpdateInput,
 };
@@ -83,34 +82,6 @@ pub(crate) fn notice(done: &str) -> Option<&'static str> {
         "inherit" => Some("Saved: where this project's alerts go."),
         _ => None,
     }
-}
-
-/// The channels card of a project's *Alerts* tab.
-pub(crate) async fn project_card(
-    state: &AppState,
-    headers: &HeaderMap,
-    project: &str,
-    admin: bool,
-    pending: Option<&Pending>,
-    open: Option<i64>,
-    failed: Option<&ChannelAddFailed>,
-) -> Option<Markup> {
-    let caller = crate::commands::caller(state, headers);
-    let input = ListInput {
-        project: Some(project.to_owned()),
-    };
-    let listing = cmd::List::run(state, &caller, input).await.ok()?;
-    Some(openlens_ui::alert_channels_card(&ChannelsCard {
-        listing: &listing,
-        action: format!("/p/{project}/settings/alerts/channels"),
-        project: Some(project),
-        admin,
-        pending,
-        projects: &[],
-        failed,
-        open,
-        timezone: &crate::auth::tz_for(state, headers),
-    }))
 }
 
 fn audit(state: &AppState, headers: &HeaderMap, project: Option<&str>, action: &str, detail: &str) {
@@ -230,6 +201,8 @@ async fn instance_page(
                     failed,
                     open: opened(q.item.as_deref()),
                     timezone: &crate::auth::tz_for(state, headers),
+                    email: None,
+                    edit: None,
                 },
                 q.done.as_deref().and_then(notice),
             ),

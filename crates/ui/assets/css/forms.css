@@ -102,12 +102,5 @@
   input[role=switch]:checked { background: var(--accent); }
   input[role=switch]:checked::before { left: 18px; }
 
-  /* Alerts: one row per alert type, its switch and its fields. */
-  ul.alert-rows { list-style: none; margin: 0; padding: 0; }
-  ul.alert-rows li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 12px 24px; align-items: start; padding: 14px 0; border-top: 1px solid var(--line-2); }
-  ul.alert-rows li:last-child { border-bottom: 1px solid var(--line-2); }
-  ul.alert-rows li .form-grid:empty { display: none; }
-  ul.alert-rows li:has(input[role=switch]:not(:checked)) .form-grid { opacity: .55; }
-  @media (max-width: 760px) { ul.alert-rows li { grid-template-columns: minmax(0, 1fr); } }
 }
 

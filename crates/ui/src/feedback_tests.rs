@@ -57,6 +57,8 @@ fn a_failed_channel_test_is_never_a_toast() {
         failed: None,
         open: None,
         timezone: "UTC",
+        email: None,
+        edit: None,
     };
     let page = |n: &str| alert_channels_page(&card, Some(n)).into_string();
     assert!(page("Alert channel saved.").contains(crate::toast_script::MARK));

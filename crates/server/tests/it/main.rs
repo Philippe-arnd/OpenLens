@@ -87,6 +87,7 @@ mod replay_story;
 mod routes;
 mod searches;
 mod sessions;
+mod settings_alerts;
 mod settings_forms;
 mod settings_general;
 mod settings_tabs;

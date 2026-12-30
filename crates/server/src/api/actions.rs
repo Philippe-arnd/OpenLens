@@ -203,10 +203,6 @@ async fn uptime(
     answer(alerts::GetUptime::run(&state, &Caller::default(), input).await)
 }
 
-/// What a client may send back of a value it was shown hidden: the
-/// stored value is kept.
-const HIDDEN: &str = "(set)";
-
 /// The settings as the API shows them. Webhooks and ntfy topics are alert
 /// channels (#800), listed masked by `GET …/alert-channels`.
 fn shown(s: &alerts::Settings) -> Value {
@@ -230,45 +226,6 @@ async fn alert_settings(
     }
 }
 
-/// The stored settings with the fields of `change` over them. A hidden
-/// value sent back unchanged keeps the stored one; an unknown field is
-/// refused.
-fn merged(stored: &alerts::Settings, change: &Value) -> Result<alerts::Settings, String> {
-    let Some(change) = change.as_object() else {
-        return Err("send the settings to change as an object".into());
-    };
-    let mut v = json!(stored);
-    let Some(o) = v.as_object_mut() else {
-        return Err("settings unreadable".into());
-    };
-    for (k, val) in change {
-        if k == "webhook" || k == "ntfy" {
-            // What an older client read and sends back is no change.
-            if matches!(val.as_str(), Some("" | HIDDEN)) {
-                continue;
-            }
-            return Err(format!(
-                "`{k}` is an alert channel now: POST /api/projects/{{id}}/alert-channels (#800)"
-            ));
-        }
-        if k == "email_delivery" {
-            // What was read with the settings (#1407), sent back with them.
-            continue;
-        }
-        if let Some(why) = alerts::replaced(k) {
-            return Err(why);
-        }
-        if !o.contains_key(k) {
-            return Err(format!("unknown setting `{k}`"));
-        }
-        if val.as_str() == Some(HIDDEN) {
-            continue;
-        }
-        o.insert(k.clone(), val.clone());
-    }
-    serde_json::from_value(v).map_err(|e| e.to_string())
-}
-
 /// `PUT /api/projects/{id}/alerts`: `alerts.set` with the fields sent over
 /// the stored settings (the others unchanged).
 async fn alerts_change(
@@ -281,29 +238,16 @@ async fn alerts_change(
         Ok(p) => p,
         Err(r) => return *r,
     };
-    let caller = Caller::default();
-    let stored = match alerts::GetSettings::run(
-        &state,
-        &caller,
-        alerts::ProjectInput {
-            project: p.id.clone(),
-        },
-    )
-    .await
-    {
-        Ok(a) => a.settings,
-        Err(e) => return failed(e),
-    };
-    let settings = match merged(&stored, &change) {
-        Ok(s) => s,
-        Err(m) => return err(StatusCode::UNPROCESSABLE_ENTITY, &m),
+    let Value::Object(change) = change else {
+        let said = "send the settings to change as an object";
+        return err(StatusCode::UNPROCESSABLE_ENTITY, said);
     };
     let input = alerts::SetSettingsInput {
         project: p.id.clone(),
-        settings: settings.clone(),
+        change,
     };
-    match alerts::SetSettings::run(&state, &caller, input).await {
-        Ok(()) => {
+    match alerts::SetSettings::run(&state, &Caller::default(), input).await {
+        Ok(settings) => {
             let said = crate::audit_log::alerts(&settings);
             crate::privacy::audit(&state, &headers, Some(&p.id), "alerts.update", &said);
             Json(json!({ "stored": true, "settings": shown(&settings) })).into_response()
@@ -925,32 +869,4 @@ async fn journeys_export(
         environment: q.env,
     };
     answer(journeys::Export::run(&state, &Caller::default(), input).await)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_alert_change_keeps_what_it_does_not_name_and_refuses_unknown_fields() {
-        let stored = alerts::Settings::default();
-        let mut back = shown(&stored);
-        back["cert"] = json!(!stored.cert);
-        back["email_delivery"] = json!({ "state": "failed" });
-        let s = merged(&stored, &back).unwrap();
-        assert_ne!(s.cert, stored.cert);
-        assert_eq!(s.down_wait, stored.down_wait);
-        assert!(merged(&stored, &json!({ "nope": true })).is_err());
-        assert!(merged(&stored, &json!({ "down_wait": "soon" })).is_err());
-        // The alerts rules replaced (#1143): said, whatever the value.
-        for old in alerts::REPLACED {
-            for on in [true, false] {
-                let gone = merged(&stored, &json!({ old: on, "down_wait": 5 }));
-                assert!(gone.is_err_and(|m| m.contains("alert rules")), "{old}");
-            }
-        }
-        // A webhook is an alert channel now (#800): said, not dropped.
-        let moved = merged(&stored, &json!({ "webhook": "https://hooks.example/x" }));
-        assert!(moved.is_err_and(|m| m.contains("alert-channels")));
-    }
 }

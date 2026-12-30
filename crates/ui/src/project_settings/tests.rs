@@ -331,30 +331,71 @@ fn left_says_its_default_and_whom_it_counts() {
     assert!(html.contains("could not be read") && !html.contains("No activity for"));
 }
 
+/// The open line of a tab.
+fn open_line(html: &str, key: &str) -> String {
+    let line = &html[html.find(&format!("id=\"line-{key}\"")).unwrap()..];
+    line[..line.find("</form>").unwrap()].to_owned()
+}
+
 #[test]
-fn every_alert_type_is_a_switch_in_the_form_that_posts_the_alerts() {
-    let html = project_settings(&P, &view(SettingsTab::Alerts)).into_string();
-    let at = html.find(r#"action="/p/p1/settings/alerts""#).unwrap();
-    let form = &html[at..at + html[at..].find("</form>").unwrap()];
-    for name in ["down", "cert", "budget_spent", "email"] {
-        let tag = inputs(form)
-            .into_iter()
-            .find(|t| t.contains(&format!(r#"name="{name}""#)))
-            .unwrap();
-        assert!(
-            tag.contains(r#"type="checkbox""#) && tag.contains(r#"role="switch""#),
-            "{name}: {tag}"
-        );
+fn each_alert_is_a_switch_that_sends_its_own_field_only() {
+    let mut v = view(SettingsTab::Alerts);
+    v.alerts.address = true;
+    v.alerts.uptime_goal = Some(true);
+    v.alerts.cert = true;
+    let html = card_of(&project_settings(&P, &v).into_string(), "always");
+    for (name, on) in [("down", false), ("cert", true), ("budget_spent", false)] {
+        let next = if on { "off" } else { "on" };
+        let field = format!(r#"name="{name}" value="{next}""#);
+        let form = html.split("<form").find(|f| f.contains(&field)).unwrap();
+        assert_eq!(inputs(form).len(), 1, "{name}");
+        assert!(form.contains(&format!(r#"aria-checked="{on}""#)), "{form}");
     }
-    for gone in ["traffic", "regressions", "failing", "budget_burn"] {
-        assert!(!form.contains(&format!(r#"name="{gone}""#)), "{gone}");
-    }
-    // A threshold sits in the row of its alert type.
-    let down = form
-        .split("<li>")
-        .find(|r| r.contains(r#"name="down""#))
-        .unwrap();
-    assert!(down.contains(r#"name="down_wait""#) && down.contains(r#"name="health_path""#));
+    v.admin = false;
+    let html = card_of(&project_settings(&P, &v).into_string(), "always");
+    assert!(!html.contains("<form") && html.contains("Off") && html.contains("On"));
+}
+
+#[test]
+fn an_alert_that_cannot_watch_says_what_it_needs() {
+    let mut v = view(SettingsTab::Alerts);
+    v.alerts.uptime_goal = Some(false);
+    let page = |v: &SettingsView<'_>| project_settings(&P, v).into_string();
+    let html = page(&v);
+    assert!(html.contains("Needs the address of the app") && html.contains("edit=address"));
+    assert!(html.contains("No uptime goal yet") && html.contains(r#"href="/p/p1/uptime""#));
+    v.alerts.address = true;
+    v.alerts.uptime_goal = None;
+    let html = page(&v);
+    assert!(!html.contains("Needs the address"));
+    assert!(html.contains("could not be read now") && !html.contains("No uptime goal yet"));
+}
+
+#[test]
+fn the_wait_and_the_quiet_hours_open_on_their_line() {
+    let mut v = view(SettingsTab::Alerts);
+    v.alerts.down_wait = 4;
+    v.alerts.health_path = "/".into();
+    v.alerts.health_detected = Some("/healthz".into());
+    v.alerts.quiet = Some((22, 7));
+    v.edit = Some("down");
+    let html = project_settings(&P, &v).into_string();
+    let line = open_line(&html, "down");
+    assert!(
+        line.contains(r#"value="4""#) && line.contains("/healthz"),
+        "{line}"
+    );
+    assert_eq!(inputs(&line).len(), 2);
+    // In UTC, with the time of the reader beside it.
+    let quiet = card_of(&html, "quiet");
+    assert!(quiet.contains("22:00 to 07:00 UTC") && quiet.contains("Europe/Paris"));
+    v.edit = Some("quiet");
+    v.errors = crate::FormErrors::form("both hours").keep("alerts-quiet_start", "5");
+    let line = open_line(&project_settings(&P, &v).into_string(), "quiet");
+    assert!(
+        line.contains("Both hours") && line.contains(r#"value="5" selected"#),
+        "{line}"
+    );
 }
 
 #[test]
