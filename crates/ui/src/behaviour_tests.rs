@@ -231,12 +231,25 @@ fn forms_draw_a_longer_funnel_bar_for_a_field_more_sessions_reach() {
         partial: true,
         ..FormStats::default()
     }];
-    let html = forms(&demo(), &Board::default(), &Filters::default(), &list).into_string();
+    let days = Days::default();
+    let html = forms(
+        &demo(),
+        &Board::default(),
+        &Filters::default(),
+        &days,
+        &list,
+    )
+    .into_string();
     clean(&html);
     assert!(html.contains("Counted on part of the sessions"));
     assert_eq!(html.matches("class=\"card table-card\"").count(), 1);
-    let w = bar_widths(&html);
-    assert_eq!(w.len(), 2);
+    let w: Vec<f64> = html
+        .split("class=\"on\" width=\"")
+        .skip(1)
+        .map(|s| s[..s.find('%').unwrap()].parse().unwrap())
+        .collect();
+    // The two fields, then what was sent.
+    assert_eq!(w.len(), 3, "{html}");
     assert!(w[0] > w[1], "{w:?}");
 }
 
