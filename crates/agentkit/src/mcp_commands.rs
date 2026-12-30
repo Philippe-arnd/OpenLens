@@ -328,9 +328,9 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "acquisition",
             effect: Effect::ReadOnly,
-            description: "Where users come from: per channel (default), source, campaign or referrer (`by`), by first touch (default) or last touch (`touch`): users (identified), visitors (anonymous visitors never linked to a user), signed_up (users whose signup falls in the 90 days) and signup_rate (signed_up ÷ (visitors + signed_up), a lower bound), and of the users those who reached a success event, those active on two days or more, and those who churned.",
+            description: "Where users come from: per channel (default), source, campaign, referrer or page landed on (`by`), by first touch (default) or last touch (`touch`): users (identified), visitors (anonymous visitors never linked to a user), signed_up (users whose signup falls in the 90 days) and signup_rate (signed_up ÷ (visitors + signed_up), a lower bound), and of the users those who reached a success event, those active on two days or more, and those who churned. `names` are the campaigns or sites behind a channel (3 at most, each from 3 people on; `others` counts the rest). `steps` is the whole project: visitors, accounts created in the 90 days, and of these accounts `first_success` and `came_back` (active on two days or more).",
             input_schema: json!({"type":"object","properties":filtered(json!({
-                "by":{"description":"Group users per channel, source, campaign or referrer (default: channel)","type":"string","enum":["channel","source","campaign","referrer"]},
+                "by":{"description":"Group users per channel, source, campaign, referrer or page landed on (default: channel)","type":"string","enum":["channel","source","campaign","referrer","page"]},
                 "touch":{"description":"Credit the first or the last touch (default: first)","type":"string","enum":["first","last"]}
             }))}),
         },

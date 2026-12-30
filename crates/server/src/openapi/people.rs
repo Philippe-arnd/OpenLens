@@ -54,7 +54,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/acquisition",
         "read",
-        "Users, never-linked visitors, signups and signup rate per channel, source, campaign or referrer (`by`), first or last touch (`touch`). In an app with people measured anonymously, `visitors` is those of an average day, and somebody signed in anonymously is in no column.",
+        "Users, never-linked visitors, signups and signup rate per channel, source, campaign, referrer or page they landed on (`by`: `channel`, `source`, `campaign`, `referrer`, `page`), first or last touch (`touch`). `steps`: visitors, accounts created in the 90 days, and of these accounts those with a first success and those who came back on another day, for the whole project, with `accounts_without_landing` in no row. By channel, `names` are the 3 campaigns or sites that brought the most people, from 3 people on, and `others` counts the rest. By page, 200 pages at most (`more_pages`). In an app with people measured anonymously, `visitors` is those of an average day, and somebody signed in anonymously is in no column.",
     ),
     (
         "GET",
