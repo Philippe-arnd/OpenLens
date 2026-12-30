@@ -603,10 +603,11 @@ pub fn kpi_info(kpi: &str) -> (String, bool, bool) {
 }
 
 /// Is the KPI named `label` a share? A past objective keeps the label of
-/// its KPIs, not their key.
+/// its KPIs, not their key: the one it had then, for a KPI renamed since.
 #[must_use]
 pub fn label_is_share(label: &str) -> bool {
-    KPIS.iter().any(|k| k.1 == label && k.3)
+    label == "Task completion"
+        || KPIS.iter().any(|k| k.1 == label && k.3)
         || ["success:", "feature_adoption:", "not_great"]
             .iter()
             .any(|kpi| {
