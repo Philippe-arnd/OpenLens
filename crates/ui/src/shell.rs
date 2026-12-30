@@ -102,7 +102,7 @@ pub(crate) const NAV: &[NavGroup] = &[
         label: "Product",
         icon: "layers",
         tabs: &[
-            ("/map", "Features", &["Features", "Feature map"]),
+            ("/features", "Features", &["Features", "Feature map"]),
             ("/goals", "Goals", &["Goals"]),
             ("/flags", "Flags", &["Flags"]),
             ("/surveys", "Surveys", &["Surveys"]),
@@ -642,6 +642,17 @@ pub(crate) fn layout_with(
     body: Markup,
 ) -> Markup {
     page(title, project, crumbs, html! {}, body)
+}
+
+/// [`layout_with`] and the page's context controls.
+pub(crate) fn layout_with_context(
+    title: &str,
+    project: Option<&ProjectInfo<'_>>,
+    crumbs: &Crumbs,
+    context: Markup,
+    body: Markup,
+) -> Markup {
+    page(title, project, crumbs, context, body)
 }
 
 /// Around the filter bar of a page: a page sent in two times takes the

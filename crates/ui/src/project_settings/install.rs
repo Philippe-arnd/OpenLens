@@ -5,7 +5,7 @@ use openlens_engine::commands::setup::{Arrivals, Arrived};
 
 use super::*;
 use crate::draw::Tone;
-use crate::rows::{Choice, SettingRow, copy_text, danger_row, segmented, setting_rows, state};
+use crate::rows::{Choice, SettingRow, copy_text, danger_row, segmented, setting_row, state};
 use crate::setting_line::card_head;
 
 /// How an app is connected: the choice of the *Connect an app* card.
@@ -187,7 +187,7 @@ fn row<'a>(k: &'a Kind, tz: &str) -> SettingRow<'a> {
     }
 }
 
-fn arrives(v: &SettingsView<'_>, page: &str) -> Markup {
+fn arrives(p: &ProjectInfo<'_>, v: &SettingsView<'_>, page: &str) -> Markup {
     let again = html! { a.btn.sm href=(page) { "Check again" } };
     html! {
         section.card.wide #arrives aria-labelledby="arrives-h" {
@@ -197,9 +197,14 @@ fn arrives(v: &SettingsView<'_>, page: &str) -> Markup {
                 Some(a) => {
                     @let all = kinds(a);
                     p { strong { (sentence(a, &all)) } }
-                    (setting_rows(&all.iter().map(|k| row(k, v.timezone)).collect::<Vec<_>>()))
+                    dl.srows {
+                        @for k in &all { (setting_row(None, &row(k, v.timezone))) }
+                        (deploy_hook::line(p, v, page))
+                    }
                 }
             }
+            // What arrives was not read; the deploy hook is another reading.
+            @if v.arrivals.is_none() { dl.srows { (deploy_hook::line(p, v, page)) } }
         }
     }
 }
@@ -263,9 +268,10 @@ pub(super) fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> 
     let page = format!("{base}/install");
     let lost = "The old key stops working at once. Every app needs the new one, and what is sent with the old one is refused.";
     html! {
-        (arrives(v, &page))
+        (arrives(p, v, &page))
         (connect(p, v, &page))
         (crate::board::moved::install(p.id, v.home))
+        (deploy_hook::dialog(p, v, &page))
         @if v.admin {
             section.card.wide.danger aria-labelledby="key-h" {
                 (card_head("key-h", "Danger zone", None, html! {}))
@@ -275,7 +281,7 @@ pub(super) fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> 
             }
             // Confirmed in the same dialog as every action with no way back
             // (#681): `?confirm=rotate`, then `rotate` typed.
-            @if v.confirm == Some(Confirm::Rotate) {
+            @if v.confirm == Some(Confirm::Rotate) && v.pending.is_none() {
                 (crate::detail::word_dialog("Change the key?", html! { (lost) },
                     &format!("{base}/rotate-key"), Confirm::Rotate, "Change the key", &page))
             }

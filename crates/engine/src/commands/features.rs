@@ -214,6 +214,7 @@ impl Command for Health {
         });
         let said = said.ok().map(|x| Said {
             total: x.total,
+            texts: x.all() - x.total,
             rated: x.total - x.unrated,
             mean: x.mean_rating,
             latest: x
@@ -288,8 +289,8 @@ pub struct TrendInput {
 }
 
 /// `features.trend` (#1362): a feature's users, their share, who finishes
-/// and its sessions with an error, per day over a period and as many days
-/// before, each with its range and against its goal. Written in
+/// its sessions with an error and its performance, per day over a period and
+/// as many days before, each with its range and against its goal. Written in
 /// [`crate::feature_trend`].
 pub struct Trend;
 

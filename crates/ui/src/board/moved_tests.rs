@@ -154,16 +154,23 @@ fn each_block_left_home_for_its_page() {
     };
     let feedback = crate::feedback_page(&p, &bar, &f, &view);
     let revenue = crate::people::revenue(&p, &b, &f, &crate::people::RevenueView::default());
+    let board = FromHome::Read(Box::new(b.home.clone()));
     let timeline = crate::timeline_page::timeline(
         &p,
-        &[],
-        false,
-        ("u1", false),
-        "2026-12-30",
-        None,
-        Some((&since, "UTC")),
+        &crate::TimelineView {
+            marks: &[],
+            releases_unread: false,
+            home: &board,
+            since: Some((&since, "UTC")),
+            show: crate::TimelineShow::All,
+            days: 28,
+            me: "u1",
+            admin: false,
+            today: "2026-12-30",
+            pending: None,
+        },
     );
-    let features = super::moved::features(p.id, &f, &FromHome::Read(Box::new(b.home.clone())));
+    let features = super::moved::features(p.id, &f, &board);
     let on_home = [page(&b.home), shared_page(&b.home)];
     for (block, mark, now) in [
         ("lifecycle", r#"id="life-h""#, &acquired),

@@ -144,7 +144,7 @@ pub(super) fn features(p: &ProjectInfo<'_>, f: &Filters, b: &Board) -> Markup {
             div.title-row {
                 h2 id="use-h" { "What people use" } // no_detail: the link beside it and each line open their pages
                 @if !shared() && declared > 0 {
-                    a.small.mlink href=(detail_url(pid, "/map", f)) {
+                    a.small.mlink href=(detail_url(pid, "/features", f)) {
                         @if declared == 1 { "The feature" } @else { "All " (declared) " features" }
                     }
                 }

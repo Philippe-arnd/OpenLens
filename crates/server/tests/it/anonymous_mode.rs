@@ -293,6 +293,7 @@ async fn the_first_anonymous_user_changes_who_counts_and_every_answer_says_so() 
         "/p/default/audience",
         "/p/default/audience/visitors",
         "/p/default/accounts",
+        "/p/default/timeline",
         "/p/default",
     ] {
         let html = body_text(get(&h, page, Some(&owner), false).await).await;

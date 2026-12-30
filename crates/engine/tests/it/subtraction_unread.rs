@@ -68,4 +68,8 @@ async fn only_the_releases_that_are_out_count() {
         light.features[0].effort_unknown,
         s.features[0].effort_unknown
     );
+    // A period of the past leaves out what was deployed after it.
+    let before = chrono::Utc::now() - chrono::Duration::days(2);
+    let past = subtraction::changes_until(&h, &p.id, "production", &map, before, 28);
+    assert_eq!(past.releases, 0);
 }

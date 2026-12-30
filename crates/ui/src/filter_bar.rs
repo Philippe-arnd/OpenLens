@@ -135,6 +135,14 @@ fn href(to: &str, pairs: &[(String, String)]) -> String {
     format!("{to}?{}", query.join("&"))
 }
 
+/// The address `to` with every filter in use, the period too, and the page's
+/// own query.
+pub(crate) fn kept_href(to: &str, f: &Filters, page: &[(&str, &str)]) -> String {
+    let mut pairs = vec![("env".to_owned(), f.environment.clone())];
+    pairs.extend(kept_filters(f, Ctx::Env, page));
+    href(to, &pairs)
+}
+
 fn hidden_fields(pairs: &[(String, String)]) -> Markup {
     html! { @for (k, v) in pairs { input type="hidden" name=(k) value=(v); } }
 }

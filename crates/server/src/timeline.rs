@@ -61,6 +61,7 @@ pub(crate) fn collect(
                 text: format!("Release {release} first seen"),
                 what: What::Release,
                 link: Some(release_link(project, release)),
+                release: Some(release.clone()),
                 ..Mark::default()
             });
         }
@@ -161,6 +162,10 @@ fn entries(
     tz: &str,
 ) -> openlens_meta::Result<Vec<Mark>> {
     let mut out = collect(state, project, &shipped.releases, 90, tz)?;
+    for m in &mut out {
+        let counts = m.release.as_ref().and_then(|r| shipped.changes.get(r));
+        m.better_worse = counts.copied();
+    }
     out.extend(shipped.rollbacks.iter().map(|r| Mark {
         day: r.day.clone(),
         kind: "release".into(),
@@ -273,6 +278,13 @@ const GOAL_SET: &str = "A goal was set";
 /// What says that the timeline is not known.
 const UNREAD: &str = "The timeline could not be read now";
 
+/// What the list is asked: `show=` (a kind of entry) and `days=`.
+#[derive(Deserialize, Default)]
+pub(crate) struct ListQuery {
+    show: Option<String>,
+    days: Option<String>,
+}
+
 /// `GET /p/{id}/timeline` (`?confirm=delete&item=<note>`: the dialog that
 /// deletes that note, #681).
 pub(crate) async fn page(
@@ -281,6 +293,7 @@ pub(crate) async fn page(
     headers: axum::http::HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<crate::explore::ConfirmQuery>,
+    Query(list): Query<ListQuery>,
 ) -> Response {
     let Ok(Some(p)) = state.meta.project(&id) else {
         return html_page(
@@ -307,26 +320,52 @@ pub(crate) async fn page(
             );
         }
     };
-    let info = openlens_ui::ProjectInfo {
-        id: &p.id,
-        name: &p.name,
-        key: &p.api_key,
-    };
     let zone = tz.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
     let today = chrono::Utc::now().with_timezone(&zone);
     let today = today.format("%Y-%m-%d").to_string();
+    let home = people(&state, &p.id, &tz).await;
     html_page(
         StatusCode::OK,
         openlens_ui::timeline(
-            &info,
-            &marks,
-            unread,
-            (&v.id, v.admin),
-            &today,
-            q.pending().as_ref(),
-            since.as_ref().map(|s| (s, tz.as_str())),
+            &info(&p),
+            &openlens_ui::TimelineView {
+                marks: &marks,
+                releases_unread: unread,
+                home: &home,
+                since: since.as_ref().map(|s| (s, tz.as_str())),
+                show: openlens_ui::TimelineShow::parse(list.show.as_deref()),
+                days: openlens_ui::timeline_days(list.days.as_deref()),
+                me: &v.id,
+                admin: v.admin,
+                today: &today,
+                pending: q.pending().as_ref(),
+            },
         ),
     )
+}
+
+fn info(p: &openlens_meta::Project) -> openlens_ui::ProjectInfo<'_> {
+    openlens_ui::ProjectInfo {
+        id: &p.id,
+        name: &p.name,
+        key: &p.api_key,
+    }
+}
+
+/// The board of Home, for the active people of each day: no query of its
+/// own, and the list does not wait for a cold one (#1317).
+async fn people(
+    state: &AppState,
+    project: &str,
+    tz: &str,
+) -> openlens_ui::FromHome<openlens_engine::Board> {
+    let map = crate::load_map(state, project).await;
+    let map = map.as_ref().map(|(m, v)| (m, *v));
+    let f = openlens_engine::Filters {
+        tz: tz.to_owned(),
+        ..openlens_engine::Filters::default()
+    };
+    crate::boards::from_home(state, project, &f, map).await
 }
 
 #[derive(Deserialize)]

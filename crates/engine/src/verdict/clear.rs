@@ -65,17 +65,23 @@ impl Check {
     }
 }
 
+/// `checks` without the goals and the guardrails set on a measure that is
+/// already there: each measure once, in the same order.
+#[must_use]
+pub fn each_once(checks: &[Check]) -> Vec<&Check> {
+    let mut seen = HashSet::new();
+    let all = checks.iter();
+    all.filter(|c| !c.compares() || seen.insert(c.measure()))
+        .collect()
+}
+
 /// Count `checks`. A goal or a guardrail on a measure already there is not
 /// counted again. A clear change of a measure without a better side, such as
 /// the use of a feature that is retiring, is in none of the counts.
 #[must_use]
 pub fn counts(checks: &[Check]) -> Counts {
-    let mut seen = HashSet::new();
     let mut out = Counts::default();
-    for c in checks.iter().filter(|c| c.compares()) {
-        if !seen.insert(c.measure()) {
-            continue;
-        }
+    for c in each_once(checks).into_iter().filter(|c| c.compares()) {
         match (c.clear, c.interval) {
             (Some(BETTER), _) => out.better += 1,
             (Some(_), _) => out.worse += 1,

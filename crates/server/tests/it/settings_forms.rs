@@ -86,3 +86,28 @@ async fn a_dialog_that_changes_the_project_opens_for_an_admin_only() {
         assert!(others.is_empty(), "{page}: {others:?}");
     }
 }
+
+/// The deploy hook opens in place on its own form, for those who may wire the
+/// app: its route takes them, and not a viewer (#1369).
+#[tokio::test]
+async fn the_deploy_hook_opens_for_those_its_route_takes() {
+    let h = harness();
+    let action = "/p/default/releases/hook";
+    let mut people = vec![("admin", login_cookie(&h).await)];
+    for role in ["maintainer", "viewer"] {
+        let email = format!("{role}{}example.com", '\u{40}');
+        let who = serde_json::json!({"email": email, "role": role, "projects": ["default"]});
+        people.push((role, invite(&h, who).await));
+    }
+    for (role, cookie) in &people {
+        for (query, open) in [("", false), ("?edit=deploy-hook", true)] {
+            let uri = format!("/p/default/settings/install{query}");
+            let shown = posts(&body_text(get(&h, &uri, Some(cookie), false).await).await);
+            let expected = open && accepts("POST", action, role);
+            assert_eq!(shown.contains(action), expected, "{uri} as {role}");
+            if *role == "viewer" {
+                assert!(shown.is_empty(), "{uri}: {shown:?}");
+            }
+        }
+    }
+}

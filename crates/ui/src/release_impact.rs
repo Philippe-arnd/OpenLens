@@ -1,33 +1,20 @@
-//! *Read first* on the Releases page (#1089, D-247): the guardrails
+//! *Read first* in a release's line (#1089, D-247): the guardrails
 //! recorded for a release's commit before it shipped, each with its value
 //! then. Numbers only, never a verdict. From `releases.list`'s `armed`.
 
 use super::*;
 use openlens_engine::impact::{ArmedRelease, State};
 
-/// Releases shown.
-const SHOWN: usize = 5;
-
-/// The card; nothing when no release has an impact recorded.
-pub(crate) fn card(armed: &[ArmedRelease]) -> Markup {
+/// The guardrails of one release, or why it has none.
+pub(crate) fn of(r: &ArmedRelease) -> Markup {
     html! {
-        @if !armed.is_empty() {
-            section.card.wide aria-labelledby="rel-impact-h" {
-                h2 #rel-impact-h { "Read first" }
-                p.muted.small { "The measures of the features each release touched, with their values from before it. Compare them with the release's own numbers." }
-                @for (i, r) in armed.iter().take(SHOWN).enumerate() {
-                    details open[i == 0] {
-                        summary { code { (r.release) } " " span.muted.small { "values over " (r.armed.days) " days before it" } }
-                        @if r.armed.guardrails.is_empty() {
-                            p.small { (nothing(r.armed.state)) }
-                        } @else {
-                            ul {
-                                @for g in &r.armed.guardrails {
-                                    li { code { (g.feature) } " " (g.label) ": " (g.value()) }
-                                }
-                            }
-                        }
-                    }
+        @if r.armed.guardrails.is_empty() {
+            (nothing(r.armed.state))
+        } @else {
+            span.muted.small { "The features it touched, over the " (r.armed.days) " days before it:" }
+            ul {
+                @for g in &r.armed.guardrails {
+                    li { code { (g.feature) } " " (g.label) ": " (g.value()) }
                 }
             }
         }
@@ -62,7 +49,6 @@ mod tests {
                 features: Vec::new(),
             },
         };
-        assert!(card(&[]).into_string().is_empty());
         let g = Guardrail {
             feature: "export".into(),
             measure: "completion".into(),
@@ -72,13 +58,10 @@ mod tests {
             interval: Some((0.7, 0.9)),
             target: None,
         };
-        let html = card(&[
-            one("v2", State::Touched, vec![g]),
-            one("v1", State::NoFeature, Vec::new()),
-        ])
-        .into_string();
+        let html = of(&one("v2", State::Touched, vec![g])).into_string();
         assert!(html.contains("80% of 140 sessions"), "{html}");
         assert!(html.contains("Task &lt;completion&gt;"), "{html}");
+        let html = of(&one("v1", State::NoFeature, Vec::new())).into_string();
         assert!(html.contains("touched no feature"), "{html}");
     }
 }

@@ -1,6 +1,7 @@
 //! The decisions that wait on each feature, as the inbox counts them, for
-//! the handbook (#1442). From what is stored only: no board is read, so a
-//! goal counts once the hourly pass wrote that it ended (D-381).
+//! the handbook (#1442) and the feature's page (#1365). From what is stored
+//! only: no board is read, so a goal counts once the hourly pass wrote that
+//! it ended (D-381).
 
 use openlens_featuremap::FeatureMap;
 
@@ -19,7 +20,7 @@ fn known<'a>(map: &'a FeatureMap, key: &str) -> Option<&'a str> {
 ///
 /// # Errors
 /// They cannot be read: that is not a project where nothing waits.
-pub(crate) fn waiting_on_features(
+pub fn waiting_on_features(
     meta: &Meta,
     project: &str,
     map: &FeatureMap,

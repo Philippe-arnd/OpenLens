@@ -1,8 +1,8 @@
 //! One feature over a period, day by day, with the same number of days
 //! before (#1362): its users, their share of the active users, how many
-//! finish, and the sessions with an error on it. Each with its value, the
-//! value before, its 95% range and how it stands against the owner's goal
-//! (D-376).
+//! finish, the sessions with an error on it, and the visits that did well on
+//! its pages. Each with its value, the value before, its 95% range and how
+//! it stands against the owner's goal (D-376).
 //!
 //! - **Whole days** of the reader's zone, or of UTC when some users are
 //!   measured anonymously (D-322). Both periods have as many days.
@@ -14,6 +14,9 @@
 //!   its pages, or naming it. No daily table says which feature an error is
 //!   on, so the `$error` events are read, in one scan of the two periods.
 //!   This is a page of its own, not a block of the home page.
+//! - **Performance** is that of Home (D-374), on the pages of the feature
+//!   only. The daily tables keep a visit's worst values whatever the page,
+//!   so the `$vital` events are read, in one scan too.
 //! - Nothing is judged: a value is set against the goal of the project, and
 //!   its range says whether it is too close to call.
 
@@ -27,6 +30,7 @@ use crate::board_people::{self, People};
 use crate::board_success::SuccessRows;
 use crate::goals::{self, Goal, Spread, Standing};
 use crate::maphealth::ROUTE_SQL;
+use crate::performance::{MEASURED, good_sql};
 use crate::ranges::{self, Range};
 use crate::{EngineError, Filters, Result, Span, USER, Window, int, lit, lookups, source, text};
 
@@ -92,6 +96,8 @@ pub enum Part {
     Finished,
     /// `error_sessions`.
     ErrorSessions,
+    /// `performance`.
+    Performance,
     /// The goals of the project: no measure is set against one.
     Goals,
 }
@@ -119,6 +125,9 @@ pub struct Trend {
     pub finished: Option<Measure>,
     /// The share of its sessions with an error on it.
     pub error_sessions: Option<Measure>,
+    /// The share of the visits measured on its pages that did well there, by
+    /// the rule of Home (D-374); no value without such a visit.
+    pub performance: Option<Measure>,
     /// The parts that could not be read now, for the measures absent.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unread: Vec<Part>,
@@ -312,7 +321,19 @@ pub async fn read(
             None => Ok(None),
         }
     };
-    let (used, finished, errors) = futures::join!(read.used(), finished, read.errors());
+    // The pages first: the errors and the performance are both read on them.
+    let on_pages = async {
+        let pages = read.pages().await?;
+        Ok::<_, EngineError>(futures::join!(
+            read.errors(&pages),
+            read.performance(&pages)
+        ))
+    };
+    let (used, finished, on_pages) = futures::join!(read.used(), finished, on_pages);
+    let (errors, performance) = match on_pages {
+        Ok((errors, performance)) => (errors.ok(), performance.ok()),
+        Err(_) => (None, None),
+    };
     let mut unread = Vec::new();
     let goals = stored.unwrap_or_else(|| {
         unread.push(Part::Goals);
@@ -355,7 +376,7 @@ pub async fn read(
         (Err(_), _) => unread.push(Part::Users),
     }
     match errors {
-        Ok(e) => {
+        Some(e) => {
             // The map sets the share without an error: the same bar, turned.
             let target = feature.targets.error_free_sessions.map(|t| Against {
                 goal: None,
@@ -365,7 +386,11 @@ pub async fn read(
             });
             out.error_sessions = Some(e.measure(target));
         }
-        Err(_) => unread.push(Part::ErrorSessions),
+        None => unread.push(Part::ErrorSessions),
+    }
+    match performance {
+        Some(p) => out.performance = Some(p.measure(None)),
+        None => unread.push(Part::Performance),
     }
     out.unread = unread;
     Ok(out)
@@ -500,15 +525,76 @@ impl Read<'_> {
         })
     }
 
-    /// The sessions with an error on the feature out of those that used it.
-    /// A session over midnight counts on both days, and once in a period.
-    async fn errors(&self) -> Result<Pairs> {
+    /// The routes of its pages, as SQL literals.
+    async fn pages(&self) -> Result<Vec<String>> {
+        let (q, f) = (self.q, self.f);
+        crate::feature_health::read::pages(q, self.project, &self.src, f, self.key, false)
+            .await?
+            .iter()
+            .map(|(page, _)| lit(page))
+            .collect()
+    }
+
+    /// The visits that did well on `pages` out of those measured there. A
+    /// visit over midnight counts on both days, and once in a period, with
+    /// its worst values of that day or of that period.
+    async fn performance(&self, pages: &[String]) -> Result<Pairs> {
+        if pages.is_empty() {
+            let none = |n: usize| vec![Counted::default(); n];
+            let current = self.p.days.iter().filter(|d| **d >= self.p.from).count();
+            return Ok(Pairs {
+                daily: none(current),
+                daily_before: none(self.p.days.len() - current),
+                ..Pairs::default()
+            });
+        }
+        let (p, f) = (self.p, self.f);
+        // One group per visit and day, and one per visit and period: the
+        // rows of the second have no day.
+        let sql = format!(
+            "SELECT date, cur, count(*) AS visits, \
+             sum(CASE WHEN {good} THEN 1 ELSE 0 END) AS good FROM \
+             (SELECT session_id, date, cur, {worst} FROM \
+              (SELECT session_id, date, date >= '{from}' AS cur, event, vital_name, \
+                      vital_value, vital_render_delay FROM \
+               (SELECT session_id, CAST(CAST({at} AS DATE) AS VARCHAR) AS date, event, \
+                       vital_name, vital_value, vital_render_delay FROM {src} \
+                WHERE {w} AND event = '$vital' AND session_id IS NOT NULL \
+                AND {ROUTE_SQL} IN ({l})) AS e) AS d \
+              GROUP BY GROUPING SETS ((session_id, date, cur), (session_id, cur))) AS v \
+             WHERE {MEASURED} GROUP BY date, cur",
+            good = good_sql(),
+            worst = openlens_query::visit_vitals_sql(),
+            from = p.from.format("%Y-%m-%d"),
+            at = f.local("timestamp")?,
+            src = self.src,
+            w = f.clause_span(p.both, p.now)?,
+            l = pages.join(", "),
+        );
+        let rows = self.q.sql(self.project, &sql).await?.rows;
+        let pair = |r: &Map<String, Value>| (int(r, "good"), int(r, "visits"));
+        let whole = |cur: bool| {
+            rows.iter()
+                .find(|r| text(r, "date").is_none() && r.get("cur") == Some(&Value::Bool(cur)))
+                .map_or_else(Counted::default, pair)
+        };
+        let (daily_before, daily) = p.each(&rows, |r| r.map_or_else(Counted::default, pair));
+        Ok(Pairs {
+            now: whole(true),
+            before: whole(false),
+            daily,
+            daily_before,
+        })
+    }
+
+    /// The sessions with an error on the feature, or on `pages`, out of those
+    /// that used it. A session over midnight counts on both days, and once in
+    /// a period.
+    async fn errors(&self, pages: &[String]) -> Result<Pairs> {
         let (p, f, k) = (self.p, self.f, lit(self.key)?);
-        let rolled = p.rolled(self.q, self.project, "session_feature_day", self.version);
-        let pages =
-            crate::feature_health::read::pages(self.q, self.project, &self.src, f, self.key, false);
-        let (rolled, pages) = futures::try_join!(rolled, pages)?;
-        let pages: Vec<String> = pages.iter().map(|(x, _)| lit(x)).collect::<Result<_>>()?;
+        let rolled = p
+            .rolled(self.q, self.project, "session_feature_day", self.version)
+            .await?;
         let on = if pages.is_empty() {
             format!("feature = {k}")
         } else {

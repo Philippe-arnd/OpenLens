@@ -28,7 +28,7 @@ pub enum FromHome<T> {
 impl<T> FromHome<T> {
     /// `what` ("Visitors") drawn from the board, or a line that says why it
     /// is not there. `unread` is why the board lacks it, if it does.
-    fn show(
+    pub(crate) fn show(
         &self,
         what: &str,
         unread: impl FnOnce(&T) -> Option<UnreadReason>,
