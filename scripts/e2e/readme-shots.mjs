@@ -8,6 +8,7 @@
 // a half-loaded page is never published. A new view is one line in VIEWS.
 import { chromium, devices } from "playwright";
 import { mkdirSync } from "node:fs";
+import { basics } from "./screens-data.mjs";
 
 const [server, token, out] = process.argv.slice(2);
 if (!server || !token || !out) {
@@ -33,6 +34,13 @@ const VIEWS = [
   ["ai-light", "/settings/ai", "light", "main .card", DESK],
   ["login-light", "/login", "light", "main section.auth-card", DESK, { signedOut: true }],
 ];
+
+// The workflow keeps the demo's data there: a map saved before the visits and
+// what the releases changed are written in it, so that the pages have a month
+// before to compare with.
+const problems = [];
+await basics(server, token, `${process.env.RUNNER_TEMP ?? ""}/demo/meta.db`, problems);
+if (problems.length > 0) throw new Error(problems.join("\n"));
 
 const browser = await chromium.launch();
 
@@ -78,6 +86,11 @@ async function shoot(tab, [name, path, theme, marker]) {
 
 try {
   const tabs = new Map();
+  // Home may show the numbers it counted before the data came: ask for them
+  // once, and leave the server the time to count them again.
+  const first = await context(DESK, true);
+  await first.goto(`${server}/p/default`);
+  await first.waitForTimeout(15_000);
   for (const view of VIEWS) {
     const [, , , , device, opts = {}] = view;
     const key = `${device === PHONE ? "phone" : "desk"}-${opts.signedOut ? "out" : "in"}`;
