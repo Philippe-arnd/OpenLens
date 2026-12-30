@@ -143,6 +143,7 @@ pub use setup_progress::{SetupProgress, by_words, project_setup_steps, setup_pro
 mod shell;
 mod table_names;
 mod tables;
+pub use tables::PeopleNames;
 pub(crate) use tables::family_label;
 mod instance_status;
 pub mod rows;

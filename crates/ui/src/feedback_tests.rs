@@ -67,8 +67,12 @@ fn a_failed_channel_test_is_never_a_toast() {
 }
 
 /// The Events page with no line and no count.
-fn no_events(query: &openlens_engine::EventQuery) -> EventsView<'_> {
+fn no_events<'a>(
+    query: &'a openlens_engine::EventQuery,
+    people: &'a crate::PeopleNames,
+) -> EventsView<'a> {
     EventsView {
+        people,
         rows: &[],
         declared: &[],
         query,
@@ -87,7 +91,13 @@ fn the_filter_forms_keep_their_apply_button_without_script() {
         limit: 100,
         ..Default::default()
     };
-    let html = events(&demo(), &Board::default(), &f, &no_events(&eq)).into_string();
+    let html = events(
+        &demo(),
+        &Board::default(),
+        &f,
+        &no_events(&eq, &Default::default()),
+    )
+    .into_string();
     let forms = marked_forms(&html);
     // The forms of the filter bar apply themselves with script.
     assert!(forms.len() > 1, "{html}");
@@ -125,7 +135,13 @@ fn an_empty_event_list_offers_to_clear_only_an_active_filter() {
             limit: 100,
             ..Default::default()
         };
-        events(&demo(), &Board::default(), &f, &no_events(&eq)).into_string()
+        events(
+            &demo(),
+            &Board::default(),
+            &f,
+            &no_events(&eq, &Default::default()),
+        )
+        .into_string()
     };
     let plain = page(None);
     let filtered = page(Some("error"));

@@ -138,6 +138,7 @@ fn each_block_left_home_for_its_page() {
             weeks: None,
             shape: None,
             list: None,
+            people: &Default::default(),
             refused: None,
             accounts: Some(false),
             home: &home,

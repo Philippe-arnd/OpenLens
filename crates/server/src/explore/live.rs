@@ -65,11 +65,14 @@ pub(crate) async fn live(
                 .flat_map(|(m, _)| &m.features)
                 .map(|x| (x.key.clone(), x.name.clone()))
                 .collect();
+            let ids = l.events.iter().map(|e| e.distinct_id.as_str());
+            let people = crate::identity::names_of(&state, &p.id, ids).await;
             let view = openlens_ui::LiveView {
                 live: &l,
                 uptime: &uptime,
                 bar: &bar,
                 names: &names,
+                people: &people,
                 more,
             };
             let mut r = html_page(StatusCode::OK, openlens_ui::live(&info, &f, &view));

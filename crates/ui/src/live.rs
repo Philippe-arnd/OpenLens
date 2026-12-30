@@ -21,6 +21,8 @@ pub struct LiveView<'a> {
     pub bar: &'a Board,
     /// The features of the map: their name by key.
     pub names: &'a Names,
+    /// The names of the people in the list.
+    pub people: &'a crate::PeopleNames,
     /// *Roles and pages* is open. It is in the address: the page loads
     /// again every 10 seconds, which would close it.
     pub more: bool,
@@ -307,7 +309,8 @@ fn did(pid: &str, e: &EventRow, names: &Names) -> Markup {
 }
 
 /// The latest events, newest first, each as a sentence.
-fn latest(p: &ProjectInfo<'_>, f: &Filters, l: &Live, names: &Names) -> Markup {
+fn latest(p: &ProjectInfo<'_>, f: &Filters, v: &LiveView<'_>) -> Markup {
+    let (l, names) = (v.live, v.names);
     let z: chrono_tz::Tz = f.tz.parse().unwrap_or(chrono_tz::UTC);
     let today = chrono::Utc::now()
         .with_timezone(&z)
@@ -324,7 +327,7 @@ fn latest(p: &ProjectInfo<'_>, f: &Filters, l: &Live, names: &Names) -> Markup {
                 @let (day, time) = day_and_time(&e.timestamp, &f.tz);
                 li {
                     time.num.muted datetime=(e.timestamp) { @if day != today { (day_label(&day)) " " } (time) }
-                    span.who { @if e.distinct_id == "$server" { "Server" } @else { (crate::tables::user_cell(p.id, &e.distinct_id)) } }
+                    span.who { @if e.distinct_id == "$server" { "Server" } @else { (crate::tables::person_cell(p.id, &e.distinct_id, v.people)) } }
                     span.did.worse[e.event == "$error"] { (did(p.id, e, names)) }
                     @if let Some(s) = &e.session_id {
                         a.icon-link href={ "/p/" (p.id) "/replays/" (url_enc(s)) "?at=" (url_enc(&e.timestamp)) } title="Replay this moment" aria-label="Replay this moment" { (icon("play")) }
@@ -420,7 +423,7 @@ pub fn live(p: &ProjectInfo<'_>, f: &Filters, v: &LiveView<'_>) -> Markup {
                     }
                 }
                 (what_they_use(p, l, v.names))
-                (latest(p, f, l, v.names))
+                (latest(p, f, v))
                 (roles_and_pages(p, f, l, v.more))
             }
         },

@@ -41,7 +41,7 @@ func TestBatchesAndFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ol.Identify("u1", Traits{Role: "admin", Seats: 12})
+	ol.Identify("u1", Traits{Role: "admin", Seats: 12, DisplayName: "Lena Fischer"})
 	ol.Capture("u1", "invoice_sent", nil)
 	ol.Feature("u1", "export", nil)
 	ol.Shutdown()
@@ -58,7 +58,7 @@ func TestBatchesAndFlags(t *testing.T) {
 	}
 	p0 := batch[0].(map[string]any)["properties"].(map[string]any)
 	p1 := batch[1].(map[string]any)["properties"].(map[string]any)
-	if p0["$role"] != "admin" || p0["$seats"] != float64(12) || p1["$release"] != "v9" || p1["$lib"] != "go" {
+	if p0["$role"] != "admin" || p0["$seats"] != float64(12) || p0["$display_name"] != "Lena Fischer" || p1["$release"] != "v9" || p1["$lib"] != "go" {
 		t.Fatalf("properties %v %v", p0, p1)
 	}
 	if !ol.IsEnabled(context.Background(), "beta", "u1", Traits{Role: "admin"}) {

@@ -112,6 +112,10 @@ fn page(v: &AudienceView<'_>) -> String {
     audience(&p, &Board::default(), &f, v).into_string()
 }
 
+/// No person has a name.
+static NO_NAMES: std::sync::LazyLock<crate::PeopleNames> =
+    std::sync::LazyLock::new(crate::PeopleNames::new);
+
 fn view<'a>(ask: &'a AudienceAsk, s: &'a Shape, l: &'a PeopleList) -> AudienceView<'a> {
     AudienceView {
         ask,
@@ -119,6 +123,7 @@ fn view<'a>(ask: &'a AudienceAsk, s: &'a Shape, l: &'a PeopleList) -> AudienceVi
         weeks: Some(s),
         shape: Some(s),
         list: Some(l),
+        people: &NO_NAMES,
         refused: None,
         accounts: Some(false),
         home: &FromHome::BeingCounted,

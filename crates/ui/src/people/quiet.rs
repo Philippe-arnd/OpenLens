@@ -88,11 +88,11 @@ pub(super) fn quiet(pid: &str, f: &Filters, c: &ChurnReport, x: &ChurnExtras) ->
                 p { (c.quiet.len()) " of " (compact(c.quiet_matched)) " users, " (in_words(q)) "." }
                 @if x.beside.is_none() { p.muted.small { "Their days and accounts could not be read now." } }
                 @let (first, rest) = c.quiet.split_at(c.quiet.len().min(FIRST));
-                @for one in first { (line(pid, one, x.beside.as_ref())) }
+                @for one in first { (line(pid, one, x)) }
                 @if !rest.is_empty() {
                     details.all-lines {
                         summary { "All " (c.quiet.len()) }
-                        @for one in rest { (line(pid, one, x.beside.as_ref())) }
+                        @for one in rest { (line(pid, one, x)) }
                     }
                 }
             }
@@ -159,8 +159,8 @@ fn flag_dialog(pid: &str, f: &Filters, c: &ChurnReport, errors: &FormErrors) -> 
 }
 
 /// One person: a link to their page.
-fn line(pid: &str, one: &QuietUser, beside: Option<&HashMap<String, Beside>>) -> Markup {
-    let known = beside.and_then(|b| b.get(&one.distinct_id));
+fn line(pid: &str, one: &QuietUser, x: &ChurnExtras) -> Markup {
+    let known = x.beside.as_ref().and_then(|b| b.get(&one.distinct_id));
     let account = match known {
         Some(Beside {
             account: Some(a), ..
@@ -177,7 +177,7 @@ fn line(pid: &str, one: &QuietUser, beside: Option<&HashMap<String, Beside>>) ->
     link_line(
         &format!("/p/{pid}/people/{}", url_enc(&one.distinct_id)),
         html! {
-            (line_title(&one.distinct_id, &note))
+            (line_title(crate::tables::name_or_id(&x.people, &one.distinct_id), &note))
             @if let Some(b) = known { span.ppl-days { (squares(&b.days)) } }
             span.quiet-n { (one.recent_days) (if one.recent_days == 1 { " active day, " } else { " active days, " }) (one.before_days) " before" }
             span.quiet-idle { (silence(one.idle_days)) }

@@ -45,6 +45,8 @@ pub struct ChurnExtras {
     /// Flags made from the quiet users; none when they, or who was
     /// active, could not be read.
     pub audiences: Option<Vec<Audience>>,
+    /// The names of the people listed.
+    pub people: crate::PeopleNames,
     /// The goal on churn, and how the last day stands against it.
     pub goal: Option<GoalStanding>,
     /// The goals could not be read: there may be one.

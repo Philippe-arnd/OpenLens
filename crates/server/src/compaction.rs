@@ -121,6 +121,11 @@ fn one(state: &AppState, id: &str, now: DateTime<Utc>) {
         }
         Err(err) => tracing::warn!(project = id, %err, "click trimming failed"),
     }
+    // The name of a person goes with the last of their events (D-451).
+    let limit = now - chrono::Duration::days(openlens_storage::EVENT_RETENTION_DAYS);
+    if let Err(err) = state.meta.expire_person_names(id, limit) {
+        tracing::warn!(project = id, %err, "names of people gone not deleted");
+    }
     feedback::trim(state, id, now); // Texts go after 90 days (#718).
     match openlens_replay::prune(&state.data_dir, id, now) {
         Ok(0) => {}
