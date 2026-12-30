@@ -6,7 +6,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 <!-- 0.22 -->
 ### Added
-- An app can give the name of a person, with the new option `display_name` of `identify`. Live, Events, Audience, Churn and the page of a person then show the name instead of the id. OpenLens sends no name by itself. The name is on these pages only, never in a share link, in a prompt to a model or in telemetry, and it goes away when the person is erased or not seen for 400 days (D-451).
+- An app can give the name of a person, with the new option `display_name` of `identify`. Live, Events, Audience, Churn and the page of a person then show the name with the id beside it, because a name is what the app said, not a checked fact. OpenLens sends no name by itself. In Go, `ClearDisplayName` takes a stored name away. The name is on these pages only, never in a share link, in a prompt to a model or in telemetry, and it goes away when the person is erased or not seen for 400 days (D-451).
 - Next actions: the mouse can drag a card, as a finger does, and a card leaves with a short movement. Nothing moves when the system asks for less motion.
 - Churn, "Going quiet": the buttons "All" and "Make a flag for them" are back.
 
@@ -15,8 +15,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The events have their badge again**, with an icon and a colour per kind: page view, click, error, form, survey, feature, your own events.
 - *All features* now opens on the list of the features; what each costs comes after it.
 - *Today* is in the period menu of every page.
-- **Heatmap:** you pick the page in a list; the clicks are drawn as light spots with a ring for rage clicks; the sketch goes as deep as nearly all the clicks and says how many are below.
-- The lists search and filter by themselves while you type or choose. The Search button only shows when scripts are off (D-450).
+- **Heatmap:** you pick the page in a list; the clicks are drawn as light spots with a ring for rage clicks; the sketch goes as deep as nearly all the clicks and says how many are below. The list offers up to 100 pages.
+- The lists search and filter by themselves while you type or choose. The Search button only shows when scripts are off, or on a touch screen, where a text waits for Enter so that the keyboard stays open (D-450).
+- Events: the search finds a part of the name of an event or of the id of a person, in capitals or not. The fields Event, Person and Browser want the whole name, then Enter.
 - Churn, Releases and Next actions end with one "More" instead of several folded blocks. Nothing is removed.
 - Uptime writes its dates as people say them ("6 December, 10:30").
 - The Releases page shows its list first. When the comparison of two releases takes more than a second, the page says so and has it when you reload it.
