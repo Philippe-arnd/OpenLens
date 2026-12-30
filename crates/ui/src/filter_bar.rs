@@ -43,6 +43,7 @@ const FIXED_PERIODS: &[(&str, &str)] = &[
     ("/flows", "Last 30 days"),
     ("/heatmap", "Last 30 days"),
     ("/revenue", "Last 30 days"),
+    ("/routes", "Last 28 days"),
 ];
 
 /// What a page does with the period.

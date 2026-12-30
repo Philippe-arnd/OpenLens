@@ -87,6 +87,20 @@ pub(crate) async fn dependencies_api(
     }
 }
 
+/// The days the page reads.
+const PAGE_DAYS: i64 = 28;
+
+#[derive(Deserialize)]
+pub(crate) struct PageQuery {
+    #[serde(flatten)]
+    f: FilterQuery,
+    search: Option<String>,
+    /// `failures`; the slowest first otherwise.
+    sort: Option<String>,
+    /// Lines shown.
+    limit: Option<String>,
+}
+
 /// `GET /p/{id}/routes`: Quality › Routes, `routes.list` over the trend's
 /// ten days in the context bar's environment.
 pub(crate) async fn page(
@@ -94,7 +108,7 @@ pub(crate) async fn page(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Query(q): Query<FilterQuery>,
+    Query(q): Query<PageQuery>,
 ) -> Response {
     let Some(p) = state.project(&id).await else {
         return html_page(
@@ -102,12 +116,12 @@ pub(crate) async fn page(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let f = q.filters(&auth::tz_for(&state, &headers));
+    let f = q.f.filters(&auth::tz_for(&state, &headers));
     let map = crate::load_map(&state, &p.id).await;
     let input = ListInput {
         project: p.id.clone(),
         environment: Some(f.environment.clone()),
-        days: Some(openlens_engine::routes::TREND_DAYS),
+        days: Some(PAGE_DAYS),
     };
     let caller = Caller::default();
     let (b, routes) = tokio::join!(
@@ -122,7 +136,13 @@ pub(crate) async fn page(
     match (b, routes) {
         (Ok(mut b), Ok(r)) => {
             crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
-            html_page(StatusCode::OK, openlens_ui::routes_page(&info, &b, &f, &r))
+            let ask = openlens_ui::RoutesAsk {
+                search: q.search.as_deref().unwrap_or_default().trim(),
+                failures: q.sort.as_deref() == Some("failures"),
+                limit: q.limit.as_deref().and_then(|n| n.parse().ok()),
+            };
+            let page = openlens_ui::routes_page(&info, &b, &f, &r, &ask);
+            html_page(StatusCode::OK, page)
         }
         (Err(e), _) => html_page(
             StatusCode::BAD_REQUEST,

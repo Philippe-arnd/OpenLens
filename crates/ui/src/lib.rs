@@ -199,7 +199,7 @@ pub use profile::*;
 pub use project_settings::*;
 pub use releases::*;
 pub use replays_page::*;
-pub use routes_page::routes_page;
+pub use routes_page::{RoutesAsk, routes_page};
 pub use rule_dialog::{DaysAndHours, RuleForm, Watch};
 pub use rules_page::{AlwaysOn, RulesPage, rules_page};
 pub use s3_holdings::S3Holdings;
