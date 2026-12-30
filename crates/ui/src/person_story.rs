@@ -1,12 +1,12 @@
-//! The top of a person's page (#1063, UI v3 D5): the headline when
-//! they left, plan, first touch and stage, three tiles, their latest
-//! session with its frictions, and the features they use. The engine
-//! decides (`explore.person`'s story); this only words and lays it out.
+//! What a person's page says of their story (#1063, #1405): their latest
+//! session with its moments, and the facts that are not of the last days.
+//! The engine decides (`explore.person`'s story); this only words it.
 
 use openlens_engine::person_story::{Friction, LatestSession, Standing, Story};
 use openlens_engine::session_digest::Kind;
 
 use super::*;
+use crate::list_cells::count_of;
 
 /// The most frictions listed in the latest session; the rest are in its
 /// replay.
@@ -62,7 +62,7 @@ fn ago(ts: &str, now: chrono::DateTime<chrono::Utc>) -> String {
 }
 
 /// A first-touch channel in words.
-fn channel(c: &str) -> &str {
+pub(crate) fn channel(c: &str) -> &str {
     match c {
         "search" => "Search",
         "social" => "Social",
@@ -119,7 +119,7 @@ fn friction_words(f: &Friction) -> (Markup, bool) {
 
 /// The latest session: when, how long, its first page, its frictions and
 /// its end, then the player.
-fn latest_card(pid: &str, l: &LatestSession, tz: &str) -> Markup {
+pub(crate) fn latest_card(pid: &str, l: &LatestSession, tz: &str) -> Markup {
     let (start, end) = (
         local_time(&l.started, tz, false),
         local_time(&l.ended, tz, false),
@@ -136,7 +136,7 @@ fn latest_card(pid: &str, l: &LatestSession, tz: &str) -> Markup {
     };
     let mins = (l.secs + 30) / 60;
     html! {
-        div.card.person-session {
+        div.person-session {
             div.person-when {
                 span { (day) ", " (start.get(11..16).unwrap_or("")) " to " (end.get(11..16).unwrap_or("")) }
                 span.muted { @if mins > 0 { (mins) " min" } @else { (l.secs) " s" } }
@@ -166,68 +166,40 @@ fn latest_card(pid: &str, l: &LatestSession, tz: &str) -> Markup {
     }
 }
 
-/// The story's part of the person page, in the mockup's order.
-pub(crate) fn story_parts(
-    pid: &str,
-    who: &str,
+/// What is known of a person beside their last days: that they left and
+/// why, plan, stage, account, and their 90 days.
+pub(crate) fn more_facts(
     story: Option<&Story>,
     plans: &[(String, String)],
     plan_now: Option<&str>,
-    recordings: usize,
     tz: &str,
 ) -> Markup {
     let Some(s) = story else {
         return html! { p.empty-line { "Their story could not be read: try again in a moment." } };
     };
     let left = s.standing == Some(Standing::Churned);
-    // Counted only when the recording was read: unknown is not none.
-    let frictions = s
-        .latest
-        .as_ref()
-        .filter(|l| l.frictions.is_some())
-        .map(|l| l.friction_count);
+    let seen = s
+        .last_seen
+        .as_deref()
+        .map(|t| match ago(t, chrono::Utc::now()).as_str() {
+            "now" => "just now".to_owned(),
+            "—" => "not known".to_owned(),
+            time => format!("{time} ago"),
+        });
     html! {
         @if left {
-            div.person-risk.tone-bad role="note" {
-                (icon("alert"))
-                div { strong { "Left" } p { @for (i, w) in s.why.iter().enumerate() { @if i > 0 { " " } (w) } } }
-            }
+            p.person-left { strong { "Left." } @for w in &s.why { " " (w) } }
         }
         p.person-meta {
             span { (plan_line(plans, plan_now, tz)) }
-            span { "Came from: " @match &s.first_touch {
-                Some(t) => { (channel(&t.channel)) @if let Some(h) = t.host.as_ref().or(t.source.as_ref()) { " (" (h) ")" } },
-                None => { "not known" },
-            } }
             span { "Stage: " (s.stage_label) }
             // How active they are, in days: read, never judged (#1147).
             @if s.recent_days > 0 || s.before_days > 0 {
                 span { "Active on " (s.recent_days) " of the last " (s.churn_days) " days, " (s.before_days) " of the " (s.churn_days) " before" }
             }
             @if let Some(a) = &s.account { span { "Account: " (a.account) ", " (a.active) " of " (a.users) " users active" } }
-        }
-        div.person-tiles {
-            div.card { span.muted { "Sessions" } b.num { (s.sessions) } }
-            div.card { span.muted { "Errors seen" } b.num.is-bad[s.errors > 0] { (s.errors) } }
-            div.card { span.muted { "Last seen" } b { (s.last_seen.as_deref().map_or_else(|| "—".to_owned(), |t| ago(t, chrono::Utc::now()))) } }
-        }
-        section.person-section aria-labelledby="p-latest" {
-            div.person-head {
-                h2 #p-latest { "Latest session" @if let Some(n) = frictions { " · " (n) @if n == 1 { " friction" } @else { " frictions" } } }
-                @if recordings > 0 { a href={ "/p/" (pid) "/replays?u=" (url_enc(who)) } aria-label={ "All " (recordings) (if recordings == 1 { " recording" } else { " recordings" }) } { "All " (recordings) } }
-            }
-            @match &s.latest {
-                Some(l) => (latest_card(pid, l, tz)),
-                None => p.empty-line { "No recorded session in the last 14 days. Frictions come from recordings, kept 30 days." },
-            }
-        }
-        section.person-section aria-labelledby="p-features" {
-            h2 #p-features { "Features they use" }
-            @if s.features.is_empty() {
-                p.empty-line { "No feature used in the last 90 days, or no feature map yet." }
-            } @else {
-                ul.person-chips { @for f in &s.features { li { (f.name) " · " (f.uses) "×" } } }
-            }
+            span { "In 90 days: " (count_of(s.sessions, "session", "sessions")) ", " (count_of(s.errors, "error", "errors")) }
+            @if let Some(t) = seen { span { "Last seen " (t) } }
         }
     }
 }
@@ -310,33 +282,14 @@ mod tests {
             ("Free".to_owned(), "2026-11-03 10:00:00".to_owned()),
             ("Team".to_owned(), "2026-12-02 10:00:00".to_owned()),
         ];
-        story_parts("p1", "ana", s, &plans, None, 24, "UTC").into_string()
+        more_facts(s, &plans, None, "UTC").into_string()
     }
 
-    /// The mockup's sections, in its order: the headline that says why,
-    /// plan, first touch and stage, the tiles, the latest session with its
-    /// frictions and the player, then the features they use.
-    #[test]
-    fn a_person_who_left_reads_why_then_their_latest_session() {
-        let s = story(Standing::Churned, 2);
-        let html = render(Some(&s));
-        let order = [
-            "Left",
-            "Nothing for 20 days, past the 14-day churn window.",
-            "Plan: Team (was Free until 2 Dec",
-            "Came from: Search (www.google.com)",
-            "Stage: active, not yet paying",
-            "Active on 2 of the last 14 days, 10 of the 14 before",
-            "Account: Acme, 2 of 5 users active",
-            "Errors seen",
-            "Latest session · 2 frictions",
-            "Opened <code>/products</code>",
-            "Error on <code>/checkout</code>",
-            "Left the site",
-            "href=\"/p/p1/replays/s1\"",
-            "Features they use",
-            "Search · 31×",
-        ];
+    fn latest(s: &Story) -> String {
+        latest_card("p1", s.latest.as_ref().unwrap(), "UTC").into_string()
+    }
+
+    fn in_order(html: &str, order: &[&str]) {
         let at: Vec<usize> = order
             .iter()
             .map(|t| {
@@ -345,8 +298,45 @@ mod tests {
             })
             .collect();
         assert!(at.windows(2).all(|w| w[0] < w[1]), "{html}");
-        assert!(html.contains("class=\"person-risk tone-bad\""));
         assert!(!html.contains("style="));
+    }
+
+    /// What says that they left keeps its reason, then plan, stage, account
+    /// and their 90 days.
+    #[test]
+    fn a_person_who_left_reads_why() {
+        let html = render(Some(&story(Standing::Churned, 2)));
+        in_order(
+            &html,
+            &[
+                "Left.",
+                "Nothing for 20 days, past the 14-day churn window.",
+                "Plan: Team (was Free until 2 Dec",
+                "Stage: active, not yet paying",
+                "Active on 2 of the last 14 days, 10 of the 14 before",
+                "Account: Acme, 2 of 5 users active",
+                "In 90 days: 24 sessions, 3 errors",
+                "Last seen ",
+            ],
+        );
+        assert!(!render(Some(&story(Standing::Active, 0))).contains("Left"));
+        assert!(render(None).contains("could not be read"));
+    }
+
+    #[test]
+    fn the_latest_session_tells_its_moments_then_opens_the_player() {
+        in_order(
+            &latest(&story(Standing::Active, 2)),
+            &[
+                "6 min",
+                "Opened <code>/products</code>",
+                "Error on <code>/checkout</code>",
+                "Dead click on an element on <code>/checkout</code>",
+                "Left the site",
+                "href=\"/p/p1/replays/s1\"",
+                "Watch this session",
+            ],
+        );
     }
 
     /// Last seen reads the engine's own timestamp format (DataFusion
@@ -360,30 +350,17 @@ mod tests {
         assert_eq!(ago("not a time", now), "—");
     }
 
-    /// A steady person gets no headline; a long session lists a few
-    /// frictions and sends to the replay for the rest; missing data says
-    /// so instead of showing nothing.
+    /// A long session lists a few moments and sends to the replay for the
+    /// rest; a recording that could not be read says so, not "none".
     #[test]
-    fn steady_people_have_no_headline_and_missing_data_says_so() {
+    fn a_long_session_and_an_unread_one_say_so() {
         let mut s = story(Standing::Active, SHOWN + 3);
-        let html = render(Some(&s));
-        assert!(!html.contains("person-risk"));
-        assert!(html.contains("3 more in the replay"));
-        // A recording that could not be read: unknown, not "0 frictions".
+        assert!(latest(&s).contains("3 more in the replay"));
         s.latest = s.latest.map(|l| LatestSession {
             frictions: None,
             friction_count: 0,
             ..l
         });
-        let html = render(Some(&s));
-        assert!(html.contains("frictions unknown") && !html.contains("0 frictions"));
-        s.latest = None;
-        s.features.clear();
-        s.first_touch = None;
-        let html = render(Some(&s));
-        assert!(html.contains("No recorded session in the last 14 days"));
-        assert!(html.contains("Came from: not known"));
-        assert!(html.contains("No feature used"));
-        assert!(render(None).contains("could not be read"));
+        assert!(latest(&s).contains("frictions unknown"));
     }
 }

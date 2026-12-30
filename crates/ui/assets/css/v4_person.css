@@ -1,0 +1,11 @@
+/* UI v4: a person's page. */
+@layer components {
+  .p-head h1 { min-width: 0; overflow-wrap: anywhere; } .p-head .actions { flex-wrap: wrap; }
+  .p-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px 24px; margin: 0 0 18px; }
+  .p-facts dt { font-size: var(--step--1); color: var(--muted); } .p-facts dd { margin: 0; overflow-wrap: anywhere; } .p-facts strong { font-size: 20px; font-weight: 600; }
+  .p-days { display: inline-block; max-width: 100%; } .p-days svg { max-width: 100%; }
+  .p-days p { display: flex; justify-content: space-between; gap: 12px; margin: 4px 0 0; }
+  .p-rest > summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 500; }
+  .p-more .kpis { margin-bottom: 16px; } .p-more .body .card { box-shadow: none; }
+  @media (max-width: 640px) { .p-head .actions { width: 100%; } .p-head .actions .btn { flex: 1 1 auto; min-height: 44px; justify-content: center; } }
+}

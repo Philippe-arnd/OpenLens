@@ -79,6 +79,7 @@ mod orders;
 mod otlp;
 mod pages;
 mod pages_list;
+mod person_page;
 mod portfolio;
 mod privacy;
 mod probes;

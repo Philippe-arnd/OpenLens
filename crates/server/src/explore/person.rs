@@ -17,10 +17,7 @@ pub(crate) async fn person(
     let input = cmd::PersonInput {
         project: p.id.clone(),
         distinct_id: who.clone(),
-        filters: openlens_engine::Filters {
-            tz: auth::tz_for(&state, &headers),
-            ..openlens_engine::Filters::default()
-        },
+        filters: last_days(auth::tz_for(&state, &headers), &who),
         days: None,
     };
     // Their answers to the mood check are read for an admin only (#1120).
@@ -55,6 +52,7 @@ pub(crate) async fn person(
                 events: &prof.events,
                 plans: &prof.plans,
                 story: prof.story.as_ref(),
+                activity: prof.activity.as_ref(),
                 mood: &prof.mood,
             },
             &tz,
@@ -62,4 +60,26 @@ pub(crate) async fn person(
             q.action(),
         ),
     )
+}
+
+/// Days the page reads, today included.
+const DAYS: i64 = 28;
+
+/// Whole days that end today, so each one has its square: those of the
+/// reader, or of UTC for an id made for one UTC day.
+fn last_days(tz: String, who: &str) -> openlens_engine::Filters {
+    let f = openlens_engine::Filters {
+        tz,
+        ..openlens_engine::Filters::default()
+    };
+    let f = openlens_engine::person_period::filters(f, who);
+    let zone: chrono_tz::Tz = f.tz.parse().unwrap_or(chrono_tz::UTC);
+    let to = chrono::Utc::now().with_timezone(&zone).date_naive();
+    openlens_engine::Filters {
+        window: openlens_engine::Window::Range {
+            from: to - chrono::Duration::days(DAYS - 1),
+            to,
+        },
+        ..f
+    }
 }
