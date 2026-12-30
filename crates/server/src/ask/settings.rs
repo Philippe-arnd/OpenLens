@@ -93,7 +93,10 @@ fn ai_render(state: &AppState, tz: &str, shown: Shown<'_>) -> Response {
         fast_model: c.fast_model.clone(),
     });
     let open = match &shown.refused {
-        Some((f, _)) if matches!(f.line.as_str(), "model" | "key") => Some(f.line.as_str()),
+        // Without a server, only its own line has a form to show the error in.
+        Some((f, _)) if !stored.preset.is_empty() && matches!(f.line.as_str(), "model" | "key") => {
+            Some(f.line.as_str())
+        }
         Some(_) => Some("server"),
         None => shown.open,
     };

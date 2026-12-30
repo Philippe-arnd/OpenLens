@@ -932,7 +932,7 @@ async fn goals_are_suggested_set_tracked_and_removed() {
     assert_eq!(g["goal"]["owner"], "Ana");
     assert!(g["status"] == "reached" || g["status"] == "open", "{g}");
     let id = g["goal"]["id"].as_str().unwrap().to_owned();
-    // Removing it is confirmed in its line (#681): a bare POST, or the
+    // Removing it is confirmed in its dialog (#681): a bare POST, or the
     // wrong word, removes nothing.
     let delete = format!("/p/default/goals/{id}/delete");
     for body in ["", "confirm=delete"] {
