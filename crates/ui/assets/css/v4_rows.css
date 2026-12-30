@@ -43,7 +43,7 @@
   .segs a { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 1; min-height: 32px; padding: 0 14px; text-align: center; white-space: nowrap;
     border-radius: var(--r-s); color: var(--ink-2); font-weight: 500; }
   .segs a:hover { color: var(--ink); text-decoration: none; }
-  .segs a[aria-current] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow); }
+  .segs a[aria-current] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--field-line); }
   label.swrow { padding: 8px 0; } label.swrow:has(:disabled) { cursor: default; color: var(--muted); }
   .sw-word { flex: 0 0 24px; } .sw-word .on, .swrow :checked + .sw-word .off { display: none; } .swrow :checked + .sw-word .on { display: inline; }
   input[role=switch]:disabled { opacity: .5; cursor: default; }
