@@ -14,8 +14,8 @@
   .fl-bar { min-width: 0; padding-right: 76px; }
   .fl-svg, .fl-svg svg { display: block; overflow: visible; }
   .fl-svg .on { fill: var(--use); }
-  .fl-svg .gained { fill: var(--better); stroke: var(--surface); stroke-width: 2; }
-  .fl-svg .lost { fill: none; stroke: var(--lost); stroke-width: 1.5; stroke-dasharray: 4 3; }
+  .fl-svg rect.gained { fill: var(--better); stroke: var(--surface); stroke-width: 2; }
+  .fl-svg rect.lost { fill: none; stroke: var(--lost); stroke-width: 1.5; stroke-dasharray: 4 3; }
   .fl-svg text { font-size: 14px; font-weight: 600; stroke: none; }
   .fl-svg text.gained { fill: var(--better-text); } .fl-svg text.lost { fill: var(--lost-text); }
   .fl-end { display: flex; align-items: center; gap: 9px; }

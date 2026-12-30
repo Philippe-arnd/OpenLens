@@ -4,9 +4,9 @@
   .all-lines > summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 500; }
   .quiet-limits[open] { flex: 1 1 100%; } .quiet-limits > summary { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; cursor: pointer; color: var(--ink-2); }
   /* "All 23" and "Make a flag for them" are two buttons on one line; the list opens under them. */
-  #quiet > .all-lines { display: inline-block; margin: 12px 8px 0 0; } #quiet > .all-lines[open] { display: block; margin-right: 0; }
-  #quiet > .all-lines > summary { width: fit-content; min-height: 36px; padding: 0 14px; list-style: none; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--surface); }
-  #quiet > .all-lines > summary::-webkit-details-marker { display: none; } #quiet > .all-lines > summary:hover { background: var(--line-2); } #quiet > .btn { margin: 12px 8px 0 0; }
+  #quiet > .all-lines { display: inline-block; } #quiet > :is(.all-lines, .btn) { vertical-align: middle; margin: 12px 8px 0 0; } #quiet > .all-lines[open] { display: block; margin-right: 0; }
+  #quiet > .all-lines > summary { width: fit-content; min-height: 36px; padding: 0 14px; list-style: none; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface); font-size: 13px; }
+  #quiet > .all-lines > summary::-webkit-details-marker { display: none; } #quiet > .all-lines > summary:hover { background: var(--line-2); } #quiet > .muted:last-child { display: inline-block; margin-top: 12px; }
   @media (max-width: 640px) {
     .lline .ll-title:has(~ .quiet-n) { flex: 1 1 0; } .quiet-n { order: 1; flex: 1 0 100%; } .quiet-idle { flex: 0 0 auto; }
     .quiet-limits > summary { min-height: 44px; }

@@ -30,6 +30,14 @@ const written = async (tab) => {
   }
   await press("#f-checkout > summary")(tab);
 };
+/** Home once it is counted with the demo data: the server first shows what it
+ * counted before, where no end event had come. */
+const settled = async (tab) => {
+  for (let i = 0; i < 30 && (await tab.getByText("Not received", { exact: true }).count()); i++) {
+    await tab.waitForTimeout(1_000);
+    await tab.reload();
+  }
+};
 /** Churn once its rates are counted in the background. */
 const churned = async (tab) => {
   for (let i = 0; i < 30 && (await tab.getByText("These numbers are being counted").count()); i++) {
@@ -72,7 +80,7 @@ const swipe = async (tab) => {
 
 // [mockup, address, what to do first, where: "wide", "phone" or both]
 const SCREENS = [
-  ["HomeA3", P],
+  ["HomeA3", P, settled],
   ["HomeFirstDays", FEW],
   ["HomeA3Perf", `${P}?m=performance`],
   ["HomeErrors", `${P}?m=errors`],

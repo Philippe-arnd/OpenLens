@@ -5,5 +5,5 @@
   .page-more > .body { gap: 28px; padding: 8px 0 24px; } .page-more .body h3 { margin: 0 0 8px; font-size: var(--step-1); }
   .page-more .body h4 { margin: 14px 0 6px; font-size: var(--step-0); }
   /* The script hides the button of a search that applies as you type: the field takes its place. */
-  .search-row:has(> .btn[hidden]):not(:has(select)) input { max-width: none; }
+  .list-tools > .search-row { flex: 0 1 420px; } .search-row:has(> .btn[hidden]):not(:has(select)) input { max-width: none; }
 }
