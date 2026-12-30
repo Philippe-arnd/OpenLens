@@ -9,8 +9,25 @@
 //! A rule that a v4 file replaces is removed from the older file (D-377).
 
 /// Stylesheet, served at [`crate::css_href`] (and at `/assets/app.css` for
-/// pages cached before #579).
-pub const CSS: &str = concat!(
+/// pages cached before #579), without the comments of its files: they are for
+/// who writes it, and were a fifth of the download.
+pub static CSS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| without_comments(FILES));
+
+/// `css` without what stands between `/*` and `*/`. No string of ours holds
+/// either (tested).
+fn without_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some((before, comment)) = rest.split_once("/*") {
+        out.push_str(before);
+        rest = comment.split_once("*/").map_or("", |(_, after)| after);
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The files as written.
+const FILES: &str = concat!(
     include_str!("../assets/css/tokens.css"),
     include_str!("../assets/css/base.css"),
     include_str!("../assets/css/layout.css"),
@@ -76,3 +93,21 @@ pub const CSS: &str = concat!(
     include_str!("../assets/css/v4_digest.css"),
     include_str!("../assets/css/forced_colours.css"),
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_comments_are_left_out() {
+        assert_eq!(without_comments("a{} /* x */b{}/**/"), "a{} b{}");
+        assert_eq!(without_comments("a{} /* open"), "a{} ");
+        assert!(!CSS.contains("/*") && !CSS.contains("*/"));
+        // Every rule is still there, and no string held a comment mark.
+        assert_eq!(FILES.matches("/*").count(), FILES.matches("*/").count());
+        for line in FILES.lines().filter(|l| l.contains("/*")) {
+            let before = line.split("/*").next().unwrap_or_default();
+            assert_eq!(before.matches('"').count() % 2, 0, "{line}");
+        }
+    }
+}

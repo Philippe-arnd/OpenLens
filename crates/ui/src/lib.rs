@@ -245,7 +245,7 @@ pub use users_page::*;
 /// keep the file for a year (#579).
 pub fn css_file() -> &'static str {
     static FILE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    FILE.get_or_init(|| hashed_name(CSS, "css"))
+    FILE.get_or_init(|| hashed_name(&CSS, "css"))
 }
 
 /// An immutable asset's file name: the start of its SHA-256, then `ext`
@@ -610,7 +610,7 @@ mod css_budget_tests {
 
     #[test]
     fn the_stylesheet_stays_within_its_gzip_budget() {
-        let size = gzip_best(crate::CSS);
+        let size = gzip_best(&crate::CSS);
         assert!(
             size <= BUDGET_GZ,
             "the stylesheet is {size} bytes gzipped, over its {BUDGET_GZ}-byte budget (§3.1)"
