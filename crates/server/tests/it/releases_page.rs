@@ -82,14 +82,14 @@ async fn a_finding_shows_at_the_top_with_the_recommendations_about_the_release()
     let h = seeded().await;
     let owner = login_cookie(&h).await;
     conclude(&h, "v3", "regressed", "Nobody can pay.").await;
-    // A conclusion alone asks for nothing; one with a next step does.
+    // A conclusion alone asks for nothing; one revised with a next step does.
     let (_, html) = page(&h, &owner, "").await;
     assert!(top(&html).contains("Nobody can pay."), "{html}");
     assert!(!html.contains("recommendation about"), "{html}");
     let meta = &h.state.meta;
     let token = meta.create_api_token("write", None, "check", openlens_meta::OWNER);
     let finding = serde_json::json!({
-        "kind": "release", "subject": "v3", "conclusion": "regressed",
+        "id": 1, "conclusion": "regressed",
         "reason": "Nobody can pay.", "next_step": "Roll v3 back.",
     });
     let token = token.unwrap().1;
