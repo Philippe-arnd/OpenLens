@@ -184,11 +184,7 @@
   ul.project-list a.card { display: block; color: var(--ink); }
   ul.project-list a.card:hover { text-decoration: none; border-color: var(--violet); }
 
-  /* Click heatmap */
-  svg.heatmap { display: block; width: 100%; height: auto; border-radius: var(--r-s); }
-  svg.heatmap rect.page { fill: var(--raised); stroke: var(--line); }
-  svg.heatmap .dot { fill: var(--violet); }
-  svg.heatmap .dot.rage { fill: var(--coral); }
+  /* The heatmap over a recorded visit */
   #ol-player .ol-heat { position: absolute; inset: 0; pointer-events: none; }
   #ol-player .ol-heat span { position: absolute; border-radius: 50%; background: radial-gradient(circle, rgba(229, 72, 106, .85), rgba(109, 94, 252, .35) 60%, transparent 70%); transform: translate(-50%, -50%); }
 
@@ -279,10 +275,6 @@
   details.table-view summary { cursor: pointer; font-size: 13px; color: var(--ink-2); margin: 6px 0; }
 
   /* Feature flow (#224) */
-  .sankey-scroll { overflow-x: auto; }
-  svg.sankey { width: 100%; min-width: 640px; height: auto; display: block; }
-  svg.sankey .ribbon.drop { fill: color-mix(in oklab, var(--bad) 18%, transparent); }
-  svg.sankey .slabel { font-size: 12.5px; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
 
   /* Goals part 2 (#272) */
   input.narrow { width: 9em; }

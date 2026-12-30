@@ -309,6 +309,35 @@ async fn all_sessions<H: Host>(
     Some(frictions::union(events, recorded, &matched))
 }
 
+/// The frictions of project `p` over the last `days` (checked by the
+/// caller), kept by `f`; with `count_all`, every session of the window
+/// is counted too, for the sample.
+pub(crate) async fn compute<H: Host>(
+    host: &H,
+    p: &Project,
+    days: i64,
+    f: &Filter,
+    count_all: bool,
+) -> Result<Frictions, Error> {
+    compute_until(host, p, days, f, count_all, Utc::now()).await
+}
+
+/// The friction groups of the 7 days that ended at `until`, against the 7
+/// before, as `frictions.list` gives them without a filter (the digest of a
+/// calendar week, #1444).
+pub(crate) async fn of_week<H: Host>(
+    host: &H,
+    p: &Project,
+    until: DateTime<Utc>,
+) -> Result<Vec<Group>, Error> {
+    let f = Filter {
+        pick: pick_of(&ListInput::default())?,
+        ..Filter::default()
+    };
+    let r = compute_until(host, p, 7, &f, false, until).await?;
+    Ok(r.groups)
+}
+
 /// The sessions of `missing` derived again from their recordings and their
 /// events, [`BATCH`] at a time, so that the events of one batch only are in
 /// memory; also how many recordings could not be read. `src` is the event
@@ -349,21 +378,19 @@ pub(crate) async fn derive_missing<H: Host>(
     Ok((sessions, unread))
 }
 
-/// The frictions of project `p` over the last `days` (checked by the
-/// caller), kept by `f`; with `count_all`, every session of the window
-/// is counted too, for the sample.
-pub(crate) async fn compute<H: Host>(
+/// [`compute`], over the days that end at `now`.
+async fn compute_until<H: Host>(
     host: &H,
     p: &Project,
     days: i64,
     f: &Filter,
     count_all: bool,
+    now: DateTime<Utc>,
 ) -> Result<Frictions, Error> {
     let map = host.feature_map(&p.id).await;
     let version = map.as_ref().map_or(0, |(_, v)| *v);
     let src = crate::source(map.as_ref().map(|(m, _)| m));
     let help = crate::searches::help_sql(map.as_ref().map(|(m, _)| m));
-    let now = Utc::now();
     let (start, middle) = (now - Duration::days(days), now - Duration::days(2 * days));
     let root = host.data_dir().to_path_buf();
 

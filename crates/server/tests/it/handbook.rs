@@ -152,7 +152,21 @@ async fn the_handbook_lists_every_feature_then_its_health() {
             .unwrap()
             .starts_with("text/markdown")
     );
-    assert!(body_text(md).await.starts_with("# Product handbook"));
+    let md = body_text(md).await;
+    assert!(md.starts_with("# Product handbook"));
+    // The page holds that text, whole, for *Copy for your agent* (#1443).
+    let block = page.split_once(r#"id="handbook-text""#).unwrap().1;
+    let block = block.split_once("<code>").unwrap().1;
+    let block = block.split_once("</code></pre>").unwrap().0;
+    let block = [
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&amp;", "&"),
+    ]
+    .iter()
+    .fold(block.to_owned(), |text, (from, to)| text.replace(from, to));
+    assert_eq!(block, md);
     let (_, token) = h
         .state
         .meta

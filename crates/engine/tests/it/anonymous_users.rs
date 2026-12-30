@@ -196,7 +196,7 @@ async fn several_days_are_the_average_of_the_days() {
         assert_eq!((b.users.dau, b.users.known), (6, 1), "{from}");
         // Somebody who comes every day: 1 of 1, not 1 of 6.
         assert!((b.users.stickiness - 1.0).abs() < 1e-9, "{:?}", b.users);
-        let d = openlens_engine::digest(q, "p", Some((&m, 1)))
+        let d = openlens_engine::digest(q, "p", Some((&m, 1)), &openlens_engine::Week::default())
             .await
             .unwrap();
         assert_eq!((d.users.now, d.users.before), (6, 6), "{from}");
