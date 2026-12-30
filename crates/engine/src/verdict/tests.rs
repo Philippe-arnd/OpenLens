@@ -304,6 +304,8 @@ fn each_measure_is_counted_once_and_a_new_error_is_not() {
             up: false,
         }],
         releases: None,
+        releases_from: None,
+        ended: None,
     };
     let prev = side("v1", 150, 500, 10);
     let mut cur = side("v2", 120, 400, 80);
