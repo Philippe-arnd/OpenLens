@@ -63,7 +63,7 @@ mod tests {
         assert_eq!(m.digest_readers(&shop).unwrap().len(), 2);
 
         assert!(m.delete_user(&ana).unwrap());
-        assert_eq!(m.digest_readers(&shop).unwrap(), [bo.clone()]);
+        assert_eq!(m.digest_readers(&shop).unwrap(), std::slice::from_ref(&bo));
         assert!(m.digest_readers(&blog).unwrap().is_empty());
 
         assert!(m.delete_project(&shop).unwrap());

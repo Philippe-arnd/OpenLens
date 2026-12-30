@@ -495,9 +495,11 @@ fn feature_flow_keeps_its_view_when_a_filter_changes() {
         assert!(form.contains(hidden), "{form}");
     }
     assert!(paths.contains("to=success&amp;env="), "{paths}");
+    // The two dates of the period have the same names, in fields of their own.
     for start in bar_forms(&page(openlens_engine::FlowQuery::default())) {
         assert!(
-            !start.contains(r#"name="from""#) && !start.contains(r#"name="to""#),
+            !start.contains(r#"type="hidden" name="from""#)
+                && !start.contains(r#"type="hidden" name="to""#),
             "{start}"
         );
     }

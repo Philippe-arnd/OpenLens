@@ -209,7 +209,7 @@ mod tests {
         let elsewhere = ["elsewhere".to_owned()];
         m.upsert_user(&cy.email, "viewer", Some(&elsewhere))
             .unwrap();
-        assert_eq!(now(), [ana.id.clone()]);
+        assert_eq!(now(), std::slice::from_ref(&ana.id));
 
         // The handbook counts them when the server can send, and only then.
         let list = vec!["boss".to_owned()];
