@@ -2,8 +2,9 @@
 //! with what it may do in words.
 
 use super::*;
-use crate::components::ActionDialog;
-use crate::rows::line_title;
+use crate::components::{ActionDialog, dialog_box, main_button};
+use crate::draw::Tone;
+use crate::rows::{line_title, state};
 use crate::setting_line::{card_head, columns};
 
 /// One scoped API token in Administration → API tokens (#342), never its value.
@@ -149,7 +150,7 @@ fn create(v: &TokensView) -> Markup {
         .unwrap_or_default()
         .split(',')
         .collect();
-    crate::components::action_dialog(
+    dialog_box(
         &ActionDialog {
             id: "create-token",
             icon: "key",
@@ -186,6 +187,7 @@ fn create(v: &TokensView) -> Markup {
                 }
             }
         },
+        html! {},
     )
 }
 
@@ -220,11 +222,11 @@ fn line(t: &TokenRow, v: &TokensView) -> Markup {
             }
             div {
                 @match &t.last_used {
-                    Some(at) => { "Used " (ago(at)) @if let Some(c) = &t.last_client { span.muted.small { " by " (c) } } }
-                    None => { "Never used" span.muted.small { ", made " (ago(&t.created_at)) } }
+                    Some(at) => { (state("Used", Tone::Better)) " " (ago(at)) @if let Some(c) = &t.last_client { span.muted.small { " by " (c) } } }
+                    None => { (state("Never used", Tone::Quiet)) span.muted.small { ", made " (ago(&t.created_at)) } }
                 }
             }
-            a.btn.sm href=(crate::detail::confirm_item_href("/settings/tokens", Confirm::Revoke, &t.id)) { "Revoke…" }
+            a.btn.ghost.sm href=(crate::detail::confirm_item_href("/settings/tokens", Confirm::Revoke, &t.id)) { "Revoke…" }
         }
     }
 }
@@ -253,11 +255,13 @@ fn by_owner(v: &TokensView) -> Markup {
 
 /// Administration → API tokens and sessions (#342, #1425).
 pub fn tokens(v: &TokensView) -> Markup {
+    let n = v.tokens.len();
+    let count = html! { (n) @if n == 1 { " token" } @else { " tokens" } @if v.owner_filter.is_some() { " shown" } };
     layout(
         "API tokens",
         None,
         html! {
-            (crate::page_head::admin_head(html! { "Tokens for agents, the command line and scripts. A token never opens the pages of OpenLens. The tokens of a disabled person stop until they can sign in again; those of a removed person are revoked." }))
+            (crate::page_head::admin_head(html! { "Tokens for agents, the command line and scripts. A token never reaches further than its owner, and stops with them. It never opens the pages of OpenLens. The tokens of a disabled person stop until they can sign in again; those of a removed person are revoked." }, count, main_button("create-token", "key", "Create a token")))
             @if v.without_owner > 0 {
                 p.alert role="status" { (v.without_owner) @if v.without_owner == 1 { " token has" } @else { " tokens have" } " no owner. They work until you give them one or revoke them." }
             }
@@ -274,7 +278,6 @@ pub fn tokens(v: &TokensView) -> Markup {
             }
             section.card.wide #tokens aria-labelledby="tokens-h" {
                 (card_head("tokens-h", "Tokens", None, html! {}))
-                p.muted { "For agents, the command line and scripts. A token never reaches further than its owner, and stops with them." }
                 (nobody_uses(v))
                 (create(v))
                 (by_owner(v))

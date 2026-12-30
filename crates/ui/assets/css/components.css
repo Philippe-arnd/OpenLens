@@ -35,7 +35,7 @@
   .btn.ghost:hover, button.ghost:hover { background: var(--line-2); }
   .btn.sm { min-height: 30px; padding: 0 10px; font-size: var(--step--1); }
   .btn.ghost.sm { padding-inline: 6px; }
-  :is(.btn.danger-btn, .btn.danger, button.danger) { color: var(--bad); border-color: color-mix(in oklab, var(--bad) 40%, var(--line)); background: var(--surface); }
+  :is(.btn.danger-btn, .btn.danger, button.danger) { color: var(--bad); border-color: var(--line); background: var(--surface); }
   :is(.btn.danger-btn, .btn.danger, button.danger):hover { border-color: var(--bad); }
   .btn.danger-solid { background: var(--worse-text); border-color: var(--worse-text); color: var(--on-accent); }
   .btn.danger-solid:hover { background: color-mix(in oklab, var(--bad) 85%, var(--ink)); border-color: transparent; }

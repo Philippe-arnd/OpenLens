@@ -4,7 +4,7 @@
 use super::*;
 use crate::draw::Tone;
 use crate::project_settings::switch_form;
-use crate::rows::{SettingRow, setting_row, setting_rows, state};
+use crate::rows::{SettingRow, setting_row, state};
 use crate::setting_line::{Line, LineForm, LinesOf, card_head, closed, opened, setting_lines};
 
 const PAGE: &str = "/settings/ai";
@@ -239,8 +239,7 @@ fn model_card(v: &AiView<'_>) -> Markup {
     };
     html! {
         section.card.wide #ai aria-labelledby="ai-h" {
-            (card_head("ai-h", "Model", None, html! {}))
-            p.muted { "Anthropic, or any server that speaks the OpenAI format: LiteLLM, OpenRouter, Mistral, vLLM, Ollama." }
+            (card_head("ai-h", "Model", Some(html! { "Anthropic, or any server that speaks the OpenAI format: LiteLLM, OpenRouter, Mistral, vLLM, Ollama." }), html! {}))
             (setting_lines(of, &lines))
             @if on {
                 div.ai-test #test {
@@ -311,26 +310,29 @@ fn per_project(v: &AiView<'_>, c: &PerProject<'_>) -> Markup {
             back,
         )
     };
-    let lines: Vec<SettingRow<'_>> = all
+    let keys: Vec<String> = all.iter().map(|p| format!("p-{}", p.id)).collect();
+    let lines: Vec<Line<'_>> = all
         .iter()
-        .map(|p| {
-            let now = (c.of)(p);
-            SettingRow {
-                label: &p.name,
-                value: html! {
-                    @match now { Some(true) => "On", Some(false) => { span.muted { "Off" } } None => "Could not be read now. Try again." }
-                },
-                note: "",
-                action: html! { @if let Some(on) = now { (switch(p, on)) } },
+        .zip(&keys)
+        .map(|(p, key)| match (c.of)(p) {
+            Some(on) => Line::switch(key, &p.name, on, switch(p, on)),
+            None => {
+                let unread = html! { "Could not be read now. Try again." };
+                Line::shown(key, &p.name, unread)
             }
         })
         .collect();
+    let of = LinesOf {
+        page: PAGE,
+        open: None,
+        errors: &v.errors,
+    };
     opened(
         c.key,
         c.label,
         html! {
             p { (c.about) }
-            @if lines.is_empty() { p.muted { "No project yet." } } @else { (setting_rows(&lines)) }
+            @if lines.is_empty() { p.muted { "No project yet." } } @else { (setting_lines(of, &lines)) }
             p { a href=(PAGE) { "Close" } }
         },
     )
@@ -359,13 +361,14 @@ pub fn ai_settings(v: &AiView<'_>) -> Markup {
         "AI",
         None,
         html! {
-            (crate::page_head::admin_head(html! { "The model behind Ask. Your coding agent uses its own model: nothing here changes it." }))
+            (crate::page_head::admin_head(html! { "The model behind Ask. Your coding agent uses its own model: nothing here changes it." }, html! { "One model, for every project" }, html! {}))
             @if let Some(n) = v.notice { (flash(n)) }
             @if let Some(e) = v.error { p.alert role="alert" { (e) } }
             (model_card(v))
             section.card.wide aria-labelledby="ai-use-h" {
-                (card_head("ai-use-h", "What it is used for", None, html! {}))
-                p.muted { "Your coding agent uses its own model. Nothing here changes it." }
+                (card_head("ai-use-h", "What it is used for", Some(html! {
+                    "Each project may use " (compact(v.budget)) " tokens a day, and each person may ask 30 questions an hour. The themes use half of it at most."
+                }), html! {}))
                 dl.srows {
                     (setting_row(None, &SettingRow {
                         label: "Ask",
@@ -375,13 +378,9 @@ pub fn ai_settings(v: &AiView<'_>) -> Markup {
                     }))
                     (per_project(v, &themes))
                 }
-                p.muted.small {
-                    "Each project may use " (compact(v.budget)) " tokens a day, and each person may ask 30 questions an hour. The themes use half of it at most."
-                }
             }
             section.card.wide aria-labelledby="ai-read-h" {
-                (card_head("ai-read-h", "What it may read", None, html! {}))
-                p.muted { "Conversations are kept for 30 days." }
+                (card_head("ai-read-h", "What it may read", Some(html! { "Conversations are kept for 30 days." }), html! {}))
                 dl.srows {
                     (setting_row(None, &SettingRow {
                         label: "Totals and definitions",

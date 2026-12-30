@@ -4,7 +4,7 @@
 use super::*;
 use crate::draw::Tone;
 use crate::replay_story::when;
-use crate::rows::{SettingRow, setting_rows, state};
+use crate::rows::{SettingRow, line_title, link_line, setting_rows, state};
 use crate::setting_line::card_head;
 
 const REPO: &str = "https://github.com/Philippe-arnd/OpenLens";
@@ -69,7 +69,6 @@ fn doc(path: &str) -> String {
 fn page(v: &AboutView<'_>, check: &UpdateCheck) -> Markup {
     let (tone, word) = standing(check);
     let checked = said(check, v.tz);
-    let link = |href: &str, what: &str| html! { a.btn.ghost.sm href=(href) { "Read" span.sr-only { ": " (what) } } };
     let read = [
         (
             "Guide for coding agents",
@@ -97,20 +96,11 @@ fn page(v: &AboutView<'_>, check: &UpdateCheck) -> Markup {
             doc("SECURITY.md"),
         ),
     ];
-    let rows: Vec<SettingRow<'_>> = read
-        .iter()
-        .map(|(label, about, href)| SettingRow {
-            label,
-            value: html! { (about) },
-            note: "",
-            action: link(href, label),
-        })
-        .collect();
     layout(
         "About",
         None,
         html! {
-            (crate::page_head::admin_head(html! { "What runs here, and what to read about it." }))
+            (crate::page_head::admin_head(html! { "What runs here, and what to read about it." }, html! { "OpenLens " (VERSION) }, html! {}))
             @if let Some(u) = check.newer.as_ref().filter(|u| u.security) {
                 p.alert role="alert" { strong { "Security update " (u.tag) "." } " It closes holes that are public now: update this server soon. " a href=(notes(check)) { "Read its notes on GitHub" } }
             }
@@ -142,7 +132,7 @@ fn page(v: &AboutView<'_>, check: &UpdateCheck) -> Markup {
             }
             section.card.wide aria-labelledby="read-h" {
                 (card_head("read-h", "Read more", None, html! {}))
-                (setting_rows(&rows))
+                @for (label, about, href) in &read { (link_line(href, line_title(label, about))) }
             }
         },
     )
@@ -213,7 +203,7 @@ mod tests {
         }
         // Each link that leaves the server says where it goes.
         for link in html
-            .split("<div class=\"srow\"")
+            .split("<a class=\"lline\"")
             .skip(1)
             .filter(|r| r.contains(REPO))
         {

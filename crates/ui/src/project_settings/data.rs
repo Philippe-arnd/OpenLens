@@ -39,8 +39,7 @@ fn look_closer(p: &ProjectInfo<'_>) -> Markup {
     let open = |href: String, what: &str| html! { a.btn.sm href=(href) { "Open" span.sr-only { ": " (what) } } };
     html! {
         section.card.wide aria-labelledby="closer-h" {
-            (card_head("closer-h", "Look closer", None, html! {}))
-            p.muted { "For the questions that no page answers." }
+            (card_head("closer-h", "Look closer", Some(html! { "For the questions that no page answers." }), html! {}))
             (setting_rows(&[
                 SettingRow {
                     label: "Count by anything",
@@ -63,13 +62,11 @@ fn look_closer(p: &ProjectInfo<'_>) -> Markup {
 fn take_out(p: &ProjectInfo<'_>, v: &SettingsView<'_>) -> Markup {
     html! {
         section.card.wide aria-labelledby="export-h" {
-            (card_head("export-h", "Take your data out", None, html! {}))
-            p.muted { "One line per event. Up to 500,000 events a day." }
+            (card_head("export-h", "Take your data out", Some(html! { "One line per event. Up to 500,000 events a day. A UTC day: from midnight to midnight, UTC." }), html! {}))
             form.form-line method="get" action={ "/p/" (p.id) "/export" } {
-                label.field { "Day" input type="date" name="date" value=(v.yesterday) required; }
+                label.field { "Day, UTC" input type="date" name="date" value=(v.yesterday) required; }
                 button.btn type="submit" { (icon("download")) "Download the day" }
             }
-            p.muted.small { "A UTC day: from midnight to midnight, UTC." }
         }
     }
 }
@@ -79,8 +76,7 @@ fn take_out(p: &ProjectInfo<'_>, v: &SettingsView<'_>) -> Markup {
 fn one_person(base: &str, er: &crate::FormErrors) -> Markup {
     html! {
         section.card.wide #person aria-labelledby="person-h" {
-            (card_head("person-h", "One person", None, html! {}))
-            p.muted { "Answers a request to see or to erase personal data." }
+            (card_head("person-h", "One person", Some(html! { "Answers a request to see or to erase personal data. The id is the one that your app gives them. For many apps it is the email." }), html! {}))
             form.form-line method="get" action={ (base) "/person" } {
                 label.field { "Email or id" (er.message("person-id"))
                     input #person-id type="text" name="who" required maxlength="200" autocomplete="off" spellcheck="false"
@@ -89,7 +85,6 @@ fn one_person(base: &str, er: &crate::FormErrors) -> Markup {
                 button.btn type="submit" name="to" value="export" { "Take out" }
                 button.btn.danger-btn type="submit" name="to" value="erase" { "Erase…" }
             }
-            p.muted.small { "The id that your app gives them. For many apps it is the email." }
         }
     }
 }

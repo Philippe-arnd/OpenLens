@@ -248,15 +248,6 @@ pub fn being_counted(title: &str, line: &str) -> Markup {
     }
 }
 
-/// A line of a danger zone: what the action is, what is lost, and the
-/// button that opens its confirmation.
-#[must_use]
-pub fn danger_row(title: &str, lost: &str, action: Markup) -> Markup {
-    html! {
-        div.danger-row { (line_title(title, lost)) (action) }
-    }
-}
-
 /// A text to give to an agent, in a block that one click selects whole.
 /// The *Copy* button is added by a script when the browser can copy. `id`
 /// is the block's; `label` says what the text is. The page adds

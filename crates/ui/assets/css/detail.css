@@ -50,15 +50,6 @@
   .struggle .title { font-weight: 500; overflow-wrap: anywhere; }
   .struggle .trend { width: 56px; font-size: 12px; color: var(--tone, var(--muted)); }
 
-  /* Danger zone: always the last card of its page. */
-  .card.danger { margin-top: 24px; border-color: color-mix(in oklab, var(--bad) 30%, var(--line)); }
-  .card.danger > h2 { margin: 0 0 4px; display: flex; align-items: center; gap: 8px; font-size: var(--step-2); font-weight: 600; }
-  .card.danger > h2 .icon { color: var(--bad); }
-  .card.danger .item { gap: 12px 24px; padding: 16px 0 4px; }
-  .card.danger .item + .item { margin-top: 12px; }
-  .card.danger .item b { font-weight: 600; }
-  .card.danger .item p { margin: 2px 0 0; max-width: 70ch; color: var(--muted); font-size: 13px; }
-
   /* Confirmation without script: `?confirm=` renders an open dialog. */
   .scrim { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 24px; overflow-y: auto;
     background: color-mix(in oklab, oklch(15% 0.02 285) 45%, transparent); backdrop-filter: blur(2px); }

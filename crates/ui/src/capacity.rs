@@ -52,8 +52,10 @@ fn sentence(r: &Room) -> Markup {
                 (None, None) => {}
             }
         }
-        (thin_bar(share, Tone::Quiet))
-        p.muted.small { (format!("{:.0}%", share * 100.0)) " of what OpenLens may use" }
+        div.ll-bar {
+            (thin_bar(share, Tone::Quiet))
+            span.num { (format!("{:.0}%", share * 100.0)) span.sr-only { " of what OpenLens may use" } }
+        }
     }
 }
 
@@ -157,7 +159,8 @@ mod tests {
     fn the_sentence_gives_a_number_or_the_reason_there_is_none() {
         let html = sentence(&room(Some(100), None)).into_string();
         assert!(html.contains("400 MB of 20.0 GB") && html.contains("3 months"));
-        assert!(html.contains("last 12 days measured") && html.contains("2% of"));
+        assert!(html.contains("last 12 days measured") && html.contains("2%<"));
+        assert!(html.contains("of what OpenLens may use"));
         let html = sentence(&room(None, Some("the data is not growing"))).into_string();
         assert!(html.contains("cannot be said: the data is not growing"));
         assert!(!html.contains("Enough for"));

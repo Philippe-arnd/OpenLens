@@ -4,7 +4,7 @@
 use openlens_meta::ShareLink;
 
 use super::*;
-use crate::rows::{SettingRow, setting_rows};
+use crate::rows::line_title;
 use crate::setting_line::card_head;
 
 /// What a link shows.
@@ -26,40 +26,42 @@ fn at(t: i64, tz: &str) -> String {
 
 /// The links as lines; `ended` says that they serve nothing any more.
 fn links(links: &[&ShareLink], v: &SettingsView<'_>, page: &str, ended: bool) -> Markup {
-    let notes: Vec<String> = links
-        .iter()
-        .map(|l| {
-            let made = format!("Made by {}.", l.created_by);
-            let embed = match l.embed.as_deref() {
-                Some(on) => format!("May be embedded on {on}. "),
-                None => String::new(),
-            };
-            format!("{embed}{made}")
-        })
-        .collect();
-    let rows: Vec<SettingRow<'_>> = links
-        .iter()
-        .zip(&notes)
-        .map(|(l, note)| SettingRow {
-            label: shows(l),
-            value: html! {
-                @if !l.note.is_empty() { (l.note) br; }
-                (l.environment) ", " @match &l.release { Some(r) => { "release " (r) } None => "every release" } ". "
-                @match l.expires_at {
-                    Some(t) if ended => { "Ended " (at(t, v.timezone)) }
-                    Some(t) => { "Until " (at(t, v.timezone)) }
-                    None => "No end date",
+    // What it shows, who made it and what for, in one muted line.
+    let about = |l: &ShareLink| {
+        let release = match &l.release {
+            Some(r) => format!("release {r}"),
+            None => "every release".to_owned(),
+        };
+        let embed = match l.embed.as_deref() {
+            Some(on) => format!("May be embedded on {on}. "),
+            None => String::new(),
+        };
+        let what = format!("{}, {release}. {embed}", l.environment);
+        if l.note.is_empty() {
+            format!("{what}Made by {}.", l.created_by)
+        } else {
+            format!("{}. {what}Made by {}.", l.note, l.created_by)
+        }
+    };
+    html! {
+        div.lcols.tokens {
+            @for l in links {
+                div.lrow {
+                    (line_title(shows(l), &about(l)))
+                    span {
+                        @match l.expires_at {
+                            Some(t) if ended => { "Ended " (at(t, v.timezone)) }
+                            Some(t) => { "Until " (at(t, v.timezone)) }
+                            None => "No end date",
+                        }
+                    }
+                    a.btn.ghost.sm href=(crate::detail::confirm_item_href(page, Confirm::Revoke, &l.id)) {
+                        @if ended { "Remove…" } @else { "Stop sharing…" }
+                    }
                 }
-            },
-            note,
-            action: html! {
-                a.btn.sm href=(crate::detail::confirm_item_href(page, Confirm::Revoke, &l.id)) {
-                    @if ended { "Remove…" } @else { "Stop sharing…" }
-                }
-            },
-        })
-        .collect();
-    setting_rows(&rows)
+            }
+        }
+    }
 }
 
 /// *Links to read only*.

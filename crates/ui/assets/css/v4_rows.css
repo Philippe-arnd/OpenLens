@@ -20,11 +20,16 @@
   .ll-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; }
   /* A setting: label, value, one action; the note is under the value. */
   .srows { margin: 0; }
-  .srow { display: grid; grid-template-columns: 200px minmax(0, 1fr) auto; align-items: center; gap: 0 24px; min-height: 58px; padding: 12px 0; border-top: 1px solid var(--line-2); }
-  .srow:first-child { border-top: 0; }
+  .srow { display: grid; grid-template-columns: 200px minmax(0, 1fr) auto; place-content: center stretch; align-items: center; gap: 0 24px; min-height: 58px; padding: 12px 0; border-top: 1px solid var(--line-2); }
+  .srow:first-child { border-top: 0; } .srows + .srows { border-top: 1px solid var(--line-2); }
   .srow dt { color: var(--muted); } .srow dd { margin: 0; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
   .srow .srow-note { grid-column: 2; font-weight: 400; font-size: var(--step--1); color: var(--muted); }
   .srow .srow-act { grid-area: 1 / 3; }
+  /* A setting that is on or off: its name in bold, what it does below, the switch on the right. */
+  .srow.srow-sw { grid-template-columns: minmax(0, 1fr) auto; } .srow-sw > dt { color: var(--ink); font-weight: 600; }
+  .srow-sw > dd:not(.srow-act) { grid-column: 1; font-weight: 400; } .srow.srow-sw > .srow-act { grid-area: 1 / 2; }
+  .srow:has(> .srow-note) > .srow-act { grid-row: 1 / span 2; }
+  @media (min-width: 641px) { .srow:not(.srow-sw):has(> .srow-note) > dt { grid-row: span 2; } }
   /* Choices. */
   .pills { display: flex; flex-wrap: wrap; gap: 8px; }
   :is(.pills a, .pill-off) { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 13px; border: 1px solid var(--line); border-radius: var(--r-pill);
@@ -38,14 +43,15 @@
   label.swrow { padding: 8px 0; } label.swrow:has(:disabled) { cursor: default; color: var(--muted); }
   .sw-word { flex: 0 0 24px; } .sw-word .on, .swrow :checked + .sw-word .off { display: none; } .swrow :checked + .sw-word .on { display: inline; }
   input[role=switch]:disabled { opacity: .5; cursor: default; }
-  .search-row { display: flex; gap: 8px; margin: 0; } .search-row input { flex: 1 1 220px; min-width: 0; max-width: 340px; min-height: 36px; }
+  .search-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; } .search-row select { min-height: 36px; } .search-row input { flex: 1 1 220px; min-width: 0; max-width: 340px; min-height: 36px; }
   .show-more { margin: 12px 0 0; }
   .danger-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 14px 0; border-top: 1px solid var(--line-2); }
-  .danger-row:first-child { border-top: 0; }
+  .card.danger { margin-top: 16px; } .card.danger > h2 { margin: 0 0 6px; font-size: var(--step-1); } h2 + .danger-row { border-top: 0; }
   @media (max-width: 640px) {
-    .srow { grid-template-columns: minmax(0, 1fr) auto; min-height: 0; } .srow dt { grid-column: 1; font-size: var(--step--1); }
-    .srow dd { grid-column: 1; } .srow .srow-act { grid-area: 1 / 2 / span 2; }
-    :is(.pills a, .pill-off, .segs a, .search-row input, .swrow, .srow-act .btn) { min-height: 44px; }
-    .segs a { padding: 0 6px; white-space: normal; } .search-row input { font-size: 16px; }
+    .srow { grid-template-columns: minmax(0, 1fr) auto; min-height: 0; } .srow:not(.srow-sw) > dt { font-size: var(--step--1); }
+    .srow > :not(.srow-act) { grid-area: auto / 1; } .srow .srow-act { grid-area: 1 / 2 / span 2; }
+    :is(.pills a, .pill-off, .segs a, .search-row :is(input, select), .swrow, .srow-act .btn) { min-height: 44px; }
+    .search-row :is(input, select) { flex: 1 1 130px; font-size: 16px; } .search-row:has(select) input { flex-basis: 100%; max-width: none; }
+    .segs a { padding: 0 6px; white-space: normal; }
   }
 }

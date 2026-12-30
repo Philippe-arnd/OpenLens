@@ -10,6 +10,7 @@
   .card.form-card { margin-top: 16px; display: flex; flex-direction: column; gap: 20px; padding: 22px; }
   .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink); font-weight: 500; }
   .field input, .field select { height: 38px; font-size: 14px; }
+  .field :is([type=checkbox], [type=radio]) { height: auto; }
   .field small { color: var(--muted); font-weight: 400; font-size: var(--step--1); line-height: 1.45; }
 }
 

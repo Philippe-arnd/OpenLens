@@ -99,14 +99,13 @@ const SCREENS = [
   ["SettingsSharing", `${P}/settings/sharing`],
   ["SettingsEnv", `${P}/settings/environments`],
   ["SettingsData", `${P}/settings/data`],
-  ["Admin", "/settings"],
+  ["Admin", "/settings/storage"],
   ["Team", "/users"],
   ["TeamInvite", "/users", press("[popovertarget=invite]", "main .heading button", "main button[popovertarget]")],
   ["AdminTokens", "/settings/tokens"],
   ["AdminAI", "/settings/ai"],
   ["AdminAlerts", "/settings/alerts"],
   ["AdminStatus", "/settings/status-page"],
-  ["AdminStorage", "/settings/storage"],
   ["AdminAbout", "/settings/about"],
   ["AdminAudit", "/audit"],
   // Late: the server reads the rules and the churn in the background first.
@@ -145,6 +144,9 @@ export async function mockups(browser, server, token, out, problems) {
   await first.tab.goto(`${server}${P}/settings?edit=address`);
   await first.tab.fill("main input[name=app_url]", "https://example.com");
   await Promise.all([first.tab.waitForNavigation(), first.tab.locator("main form:has(input[name=app_url]) button[type=submit]").first().click()]);
+  // A link to read only and the rule of an address: only forms make them.
+  await send(first.tab, `${server}${P}/settings/sharing`, "#share-new form[method=post]", { note: "For the partners" }, problems);
+  await send(first.tab, `${server}${P}/settings/environments`, "#add-rule form[method=post]", { host: "*.qa.example.com", env: "staging" }, problems);
   await first.ctx.close();
   await each(browser, server, token, out, problems, SCREENS);
   const { ctx, tab } = await signedIn(browser, server, token, "wide");
@@ -159,6 +161,17 @@ export async function mockups(browser, server, token, out, problems) {
     await tab.goto(`${server}/nav/expanded`);
   }
   await ctx.close();
+}
+
+/** Fills the fields of a form of a page and sends it. */
+async function send(tab, page, form, fields, problems) {
+  await tab.goto(page);
+  await Promise.all([tab.waitForNavigation(), tab.evaluate(([where, values]) => {
+    const f = document.querySelector(where);
+    for (const [name, value] of Object.entries(values)) f.elements[name].value = value;
+    f.requestSubmit(f.querySelector("button[type=submit]"));
+  }, [form, fields])]);
+  if (await tab.locator("main .error-summary").count()) problems.push(`mockups: ${page}: the form was refused`);
 }
 
 async function signedIn(browser, server, token, size) {

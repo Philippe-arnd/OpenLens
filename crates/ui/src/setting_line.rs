@@ -33,6 +33,8 @@ pub(crate) struct Line<'a> {
     pub form: Option<LineForm<'a>>,
     /// Another action instead of a form; may be empty.
     pub action: Markup,
+    /// On or off: the name in bold, the note under it, the switch on the right.
+    pub switch: bool,
 }
 
 impl<'a> Line<'a> {
@@ -45,6 +47,22 @@ impl<'a> Line<'a> {
             note: "",
             form: None,
             action: html! {},
+            switch: false,
+        }
+    }
+
+    /// A line that is on or off. `button` posts the change; empty, the
+    /// reader reads the word.
+    pub(crate) fn switch(key: &'a str, label: &'a str, on: bool, button: Markup) -> Self {
+        let action = if button.0.is_empty() {
+            crate::list_cells::on_off(on)
+        } else {
+            button
+        };
+        Self {
+            action,
+            switch: true,
+            ..Self::shown(key, label, html! {})
         }
     }
 }
@@ -109,6 +127,16 @@ fn line(of: LinesOf<'_>, l: &Line<'_>) -> Markup {
         (l.action)
     };
     let id = format!("line-{}", l.key);
+    if l.switch {
+        return html! {
+            div.srow.srow-sw id=(id) {
+                dt { (l.label) }
+                @if !l.value.0.is_empty() { dd { (l.value) } }
+                @if !l.note.is_empty() { dd.srow-note { (l.note) } }
+                @if !edit.0.is_empty() { dd.srow-act { (edit) } }
+            }
+        };
+    }
     let row = SettingRow {
         label: l.label,
         value: l.value.clone(),
@@ -119,9 +147,13 @@ fn line(of: LinesOf<'_>, l: &Line<'_>) -> Markup {
 }
 
 fn open_line(of: LinesOf<'_>, l: &Line<'_>, form: &LineForm<'_>) -> Markup {
+    // A form of one field with the name of the line: it is seen once.
+    let fields = &form.fields.0;
+    let twice = fields.matches("<label").count() == 1
+        && fields.contains(&format!("<label class=\"field\">{}", l.label));
     html! {
         div.srow.srow-open id={ "line-" (l.key) } {
-            dt { (l.label) }
+            dt class=[twice.then_some("sr-only")] { (l.label) }
             dd {
                 form method="post" action=(form.action) {
                     (of.errors.summary())
@@ -206,6 +238,35 @@ mod tests {
         let html = two(Some("a"), &FormErrors::new(), false);
         assert!(!html.contains("<form") && !html.contains("Edit"));
         assert!(html.contains("now one") && html.contains("now two"));
+    }
+
+    /// A switch says On or Off to who may not press it, and its name shows
+    /// once when it is also the one of the only field.
+    #[test]
+    fn a_switch_and_a_single_field_are_said_once() {
+        let none = FormErrors::new();
+        let of = |open| LinesOf {
+            page: "/p/a/settings",
+            open,
+            errors: &none,
+        };
+        let read = setting_lines(of(None), &[Line::switch("a", "First", true, html! {})]);
+        assert!(read.0.contains("srow-sw") && read.0.contains(">On<"));
+        let pressed = Line::switch("a", "First", true, html! { button { "press" } });
+        let pressed = setting_lines(of(None), &[pressed]);
+        assert!(pressed.0.contains("press") && !pressed.0.contains(">On<"));
+        let named = |field: &str| Line {
+            form: Some(LineForm {
+                action: "/save",
+                fields: html! { label.field { (field) input name="n"; } },
+                submit: "Save",
+                more: html! {},
+            }),
+            ..Line::shown("a", "First", html! { "now" })
+        };
+        let open = |field: &str| setting_lines(of(Some("a")), &[named(field)]).into_string();
+        assert!(open("First").contains("<dt class=\"sr-only\">First</dt>"));
+        assert!(open("Days").contains("<dt>First</dt>"));
     }
 
     #[test]
