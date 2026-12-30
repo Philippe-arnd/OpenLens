@@ -309,7 +309,7 @@ pub(super) fn errors(groups: &[ErrorGroup], a_day: bool, link: &str) -> Vec<AskF
 
 /// The Web Vitals measured, for the tool `vitals`.
 pub(super) fn vitals(reports: &[VitalReport], base: &str) -> Vec<AskFact> {
-    let link = format!("{base}?env={PRODUCTION}&window=fixed");
+    let link = format!("{base}/pages?env={PRODUCTION}");
     reports
         .iter()
         .filter_map(|v| {
@@ -457,6 +457,22 @@ mod tests {
             note: String::new(),
         });
         assert_eq!(month(&b), "people a day used the app");
+    }
+
+    /// Home has no Web Vitals any more: their fact opens the page that does.
+    #[test]
+    fn the_web_vitals_lead_to_the_pages() {
+        let lcp = openlens_engine::Vital {
+            name: "LCP".to_owned(),
+            p75: 1200.0,
+            samples: 40,
+            rating: "good".to_owned(),
+        };
+        let read = openlens_engine::vitals::explain(&[lcp], &[], &Default::default(), false);
+        let facts = vitals(&read, "/p/x");
+        assert_eq!(facts.len(), 1, "one is measured");
+        let link = facts[0].link.clone().unwrap_or_default();
+        assert!(link.starts_with("/p/x/pages?"), "{link}");
     }
 
     /// The same of the goal on a month, found by the name the engine gives it.
