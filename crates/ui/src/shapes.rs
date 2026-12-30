@@ -72,7 +72,7 @@ fn sentence(r: &RangeLine<'_>) -> String {
     out
 }
 
-/// A value on its line: the side of the goal lightly shaded, the 95% range
+/// A value on its line: the side of the goal a little darker, the 95% range
 /// as a thick pale line, a dot on the value and a line on the goal. The
 /// scale holds all of them with a margin, whatever their distance.
 #[must_use]
@@ -102,22 +102,21 @@ fn on_scale(r: &RangeLine<'_>, most: Option<f64>) -> Markup {
     };
     let low = most.map_or_else(|| all().fold(f64::INFINITY, f64::min), |_| 0.0);
     let high = most.unwrap_or_else(|| all().fold(f64::NEG_INFINITY, f64::max));
-    let x = |v: f64| {
-        percent(if high > low {
+    let part = |v: f64| {
+        if high > low {
             0.08 + 0.84 * ratio(v - low, high - low)
         } else {
             0.5
-        })
+        }
     };
+    let x = |v: f64| percent(part(v));
     html! {
         svg class={ "rline " (Tone::from(r.standing).class()) } width="100%" height="34" role="img" aria-label=(sentence(r)) {
             rect.track x="0" y="11" width="100%" height="12" rx="6" {}
             @if let Some(g) = r.goal {
-                @let at = x(g.target);
+                @let at = part(g.target);
                 // The side where the owner wants to be.
-                svg x=(if g.up { at.as_str() } else { "0" }) y="11" width=(if g.up { "100%" } else { at.as_str() }) height="12" overflow="hidden" {
-                    rect.wanted x=(if g.up { "-6" } else { "0" }) width="100%" height="12" rx="6" {}
-                }
+                rect.wanted x=(percent(if g.up { at } else { 0.0 })) y="11" width=(percent(if g.up { 1.0 - at } else { at })) height="12" rx="6" {}
             }
             @if let Some(range) = r.range {
                 line.range x1=(x(range.low)) x2=(x(range.high)) y1="17" y2="17" {}
@@ -248,9 +247,14 @@ mod tests {
     fn the_shaded_side_is_the_one_the_owner_wants() {
         let side = |up| {
             let html = range_line(&line(6.0, 8.0, up)).into_string();
-            html.split("<svg x=\"").nth(1).unwrap().to_owned()
+            let of = |name| at(&html, r#"class="wanted""#, name);
+            (of("x"), of("width"))
         };
-        assert!(side(false).starts_with("0\"") && !side(true).starts_with("0\""));
+        let (below, above) = (side(false), side(true));
+        assert!(below.0 == 0.0 && above.0 > 0.0, "{below:?} {above:?}");
+        // Neither goes past the end of the track.
+        assert!((below.1 - above.0).abs() < 0.2, "{below:?} {above:?}");
+        assert!((above.0 + above.1 - 100.0).abs() < 0.2, "{above:?}");
     }
 
     #[test]

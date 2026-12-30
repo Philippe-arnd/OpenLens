@@ -68,19 +68,25 @@ fn measures(b: &Board, x: &Finding) -> Markup {
     crate::release_verdict::layers(&layers)
 }
 
-/// The section, on Next actions. `b` has the findings, and the names and
+/// The section, on Next actions, closed at first: the cards above ask about
+/// the same findings. `b` has the findings, and the names and
 /// the measures beside them when Home was counted lately.
 pub fn findings_section(pid: &str, f: &Filters, b: &Board) -> Markup {
     let a = &b.analysed;
     let unread = a.unavailable.is_some();
     html! {
-        section.focus aria-labelledby="find-h" {
-            h2.eyebrow id="find-h" { "Findings" @if !a.findings.is_empty() { " " span.count { (a.findings.len()) } } } // no_detail: each finding carries its links
-            p.muted.small {
-                (last(a.last_analysis.as_ref(), unread)) "."
-                @if a.findings.is_empty() && !unread { " " (none(a.last_analysis.is_some())) }
+        section.focus aria-labelledby="find-t" {
+            details.goals-over open[unread] {
+                summary { h2 id="find-t" { "All findings" } @if !a.findings.is_empty() { span.muted.small { (a.findings.len()) } } (icon("chev")) } // no_detail: each finding carries its links
+                // A link to it opens the fold.
+                div id="find-h" {
+                    p.muted.small {
+                        (last(a.last_analysis.as_ref(), unread)) "."
+                        @if a.findings.is_empty() && !unread { " " (none(a.last_analysis.is_some())) }
+                    }
+                    (cards(&a.findings, |x| Beside { measures: measures(b, x), links: links(pid, f, b, x) }))
+                }
             }
-            (cards(&a.findings, |x| Beside { measures: measures(b, x), links: links(pid, f, b, x) }))
         }
     }
 }

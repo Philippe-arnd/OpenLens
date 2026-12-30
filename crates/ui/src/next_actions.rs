@@ -91,13 +91,12 @@ impl Place<'_> {
 fn ask(a: &Action, base: &str, typed: &str) -> Markup {
     let id = format!("ask-{}", a.id);
     html! {
-        form.nc-ask method="post" action={ (base) "/ask" } {
+        // In view at once when nothing is proposed: there is only that to ask.
+        form.nc-send.nc-ask.on[a.proposed.is_none()] method="post" action={ (base) "/ask" } {
             (seen(a))
-            label.field for=(id) { "Ask your agent for more" }
-            span.nc-send {
-                input id=(id) type="text" name="note" required maxlength="500" value=(typed) placeholder="A cheaper test, more evidence…";
-                button.btn type="submit" { "Ask" }
-            }
+            label.sr-only for=(id) { "Ask your agent for more" }
+            input id=(id) type="text" name="note" required maxlength="500" value=(typed) placeholder="Ask your agent for more";
+            button.btn type="submit" { "Ask" }
         }
     }
 }
@@ -112,6 +111,7 @@ fn why(a: &Action, base: &str, typed: &str) -> Markup {
             form.nc-reasons method="post" action={ (base) "/dismiss" } {
                 (seen(a))
                 @for r in REASONS { button.btn type="submit" name="reason" value=(r) { (r) } }
+                button.btn.ghost type="button" popovertarget=(panel) popovertargetaction="hide" { "Cancel" }
             }
             // Its own form: Enter in the field sends what is typed, and not
             // the first of the buttons above.
@@ -123,24 +123,27 @@ fn why(a: &Action, base: &str, typed: &str) -> Markup {
                     button.btn type="submit" { "Dismiss" }
                 }
             }
-            button.btn.ghost type="button" popovertarget=(panel) popovertargetaction="hide" { "Cancel" }
         }
     }
 }
 
-/// Dismiss, Later and Approve: they stay in view.
-fn foot(a: &Action, base: &str, later: Option<&str>, admin: bool) -> Markup {
+/// Dismiss, Later and Approve, under the card: they stay in view. Then the
+/// field that asks for more, with what was `typed` in it.
+fn foot(a: &Action, base: &str, later: Option<&str>, admin: bool, typed: &str) -> Markup {
     html! {
         @if admin || later.is_some() {
             div.nc-foot {
-                @if admin { button.btn type="button" popovertarget={ "why-" (a.id) } { (icon("close")) "Dismiss" } }
-                @if let Some(next) = later { a.btn href=(next) { (icon("clock")) "Later" } }
-                @if admin {
-                    form method="post" action={ (base) "/approve" } {
-                        (seen(a))
-                        button.btn.primary type="submit" { (icon("check")) "Approve" }
+                div.nc-acts {
+                    @if admin { button.btn type="button" popovertarget={ "why-" (a.id) } { (icon("close")) "Dismiss" } }
+                    @if let Some(next) = later { a.btn href=(next) { (icon("clock")) "Later" } }
+                    @if admin {
+                        form method="post" action={ (base) "/approve" } {
+                            (seen(a))
+                            button.btn.primary type="submit" { (icon("check")) "Approve" }
+                        }
                     }
                 }
+                @if admin { (ask(a, base, typed)) }
             }
         }
     }
@@ -164,18 +167,13 @@ fn one(
         ("", "")
     };
     let several = place.all.len() > 1;
+    let title = html! { h2 id={ "q-" (a.id) } { (question(a)) } };
     html! {
-        article class={ "ncard card" @if first { " on" } } id={ "card-" (a.id) } tabindex="-1" aria-labelledby={ "q-" (a.id) } {
+        article class={ "ncard" @if first { " on" } } id={ "card-" (a.id) } tabindex="-1" aria-labelledby={ "q-" (a.id) } {
             (place.nav())
             @if let Some(r) = at.refused.as_ref().filter(|_| here) { p.alert role="alert" { (r) } }
-            h2 id={ "q-" (a.id) } { (question(a)) }
-            (card::front(a, &d.predictions, curves))
-            details.nc-open open[here && !note.is_empty()] {
-                summary { span.when-shut { "See why, and the details" } span.when-open { "Show less" } (icon("chev")) }
-                (card::details(a))
-                @if admin { (ask(a, &base, note)) }
-            }
-            (foot(a, &base, several.then(|| place.next()).as_deref(), admin))
+            (card::body(a, &d.predictions, curves, &title, Some(here && !note.is_empty())))
+            (foot(a, &base, several.then(|| place.next()).as_deref(), admin, note))
             @if admin { (why(a, &base, reason)) }
         }
     }
@@ -278,8 +276,8 @@ pub fn next_actions(
         "Next actions",
         Some(p),
         html! {
+            (page_head(&PageHead { title: "Next actions", about: Some(about()), line: html! { (last) }, actions: html! {} }))
             div.actions-page {
-                (page_head(&PageHead { title: "Next actions", about: Some(about()), line: html! { (last) }, actions: html! {} }))
                 (history::sides(p.id, Some(v.waiting.len() + v.more), false))
                 @if let Some(j) = &at.just { (done(p.id, j, admin)) }
                 // About an action that is not on the list any more.

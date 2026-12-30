@@ -109,7 +109,7 @@ fn the_links_lead_from_a_card_to_the_next_and_round() {
             );
         }
         assert_eq!(html.contains("2 more: they show as you decide."), more == 2);
-        assert_eq!(html.matches("class=\"ncard card on\"").count(), 1);
+        assert_eq!(html.matches("class=\"ncard on\"").count(), 1);
     }
     let one = plain(&inbox(1, 0), true);
     assert!(card(&one, "a1").contains("1 of 1"));
@@ -128,12 +128,12 @@ fn a_refused_decision_opens_its_card_with_what_was_typed() {
     };
     let html = page(&inbox(3, 0), &Curves::default(), &at, true);
     let c = card(&html, "a2");
-    assert!(c.contains("class=\"ncard card on\""), "{c}");
+    assert!(c.contains("class=\"ncard on\""), "{c}");
     assert!(c.contains("Not asked. It changed.") && c.contains("role=\"alert\""));
     assert!(c.contains("value=\"Which &lt;browsers&gt;?\""), "{c}");
     assert!(c.contains("<details class=\"nc-open\" open>"), "{c}");
     assert_eq!(html.matches("Not asked.").count(), 1);
-    assert_eq!(html.matches("class=\"ncard card on\"").count(), 1);
+    assert_eq!(html.matches("class=\"ncard on\"").count(), 1);
     // About one that is not on the list any more.
     let at = ActionsAt {
         card: Some("gone".into()),
@@ -141,7 +141,7 @@ fn a_refused_decision_opens_its_card_with_what_was_typed() {
     };
     let html = page(&inbox(3, 0), &Curves::default(), &at, true);
     assert_eq!(html.matches("Not asked.").count(), 1);
-    assert!(card(&html, "a1").contains("class=\"ncard card on\""));
+    assert!(card(&html, "a1").contains("class=\"ncard on\""));
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn a_curve_that_cannot_be_read_leaves_the_card() {
         value: Some(i as f64),
     };
     let curve = CardCurve {
-        label: "Users a day".into(),
+        label: "People who used Export, per day".into(),
         share: false,
         days: (0..28).map(day).collect(),
         previous: Vec::new(),

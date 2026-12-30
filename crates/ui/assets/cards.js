@@ -5,14 +5,14 @@
   "use strict";
   var still = matchMedia("(prefers-reduced-motion: reduce)");
   document.querySelectorAll(".ncard").forEach(function (card) {
-    var from = null;
+    var from = null, moved = card.querySelector(".nc-card");
     function go(where) {
       var a = card.querySelector("[data-go=" + where + "]");
       if (a) a.click();
     }
     function end() {
       from = null;
-      card.style.translate = "";
+      moved.style.translate = "";
     }
     card.addEventListener("pointerdown", function (e) {
       // A mouse selects text, and a control or a wide text has its own use.
@@ -20,7 +20,7 @@
       from = { x: e.clientX, y: e.clientY };
     });
     card.addEventListener("pointermove", function (e) {
-      if (from && !still.matches) card.style.translate = e.clientX - from.x + "px";
+      if (from && !still.matches) moved.style.translate = e.clientX - from.x + "px";
     });
     card.addEventListener("pointerup", function (e) {
       if (!from) return;

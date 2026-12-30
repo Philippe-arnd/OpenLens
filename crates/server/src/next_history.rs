@@ -6,6 +6,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use openlens_engine::commands::actions as cmd;
 use openlens_engine::commands::{Error, Host};
+use openlens_engine::{Filters, analysed};
 use serde::Deserialize;
 
 use crate::AppState;
@@ -54,6 +55,8 @@ pub(crate) async fn page(
                 filter: filter.trim(),
                 undo: &undo,
                 waiting: cmd::waiting(meta, &p.id).ok(),
+                last: analysed::read(meta, &p.id, &Filters::default().environment)
+                    .line(chrono::Utc::now()),
             };
             html_page(
                 StatusCode::OK,

@@ -365,7 +365,7 @@ fn dialog_with(d: &ActionDialog<'_>, main: &str, fields: Markup, more: Markup) -
     let heading = format!("{}-h", d.id);
     html! {
         dialog.action-dialog id=(d.id) popover open[d.open] aria-labelledby=(heading) {
-            h2 id=(heading) { (icon(d.icon)) (d.label) }
+            h2 id=(heading) { (d.label) }
             @if d.open {
                 form.dialog-x method="dialog" {
                     button.btn.ghost type="submit" formmethod="dialog" aria-label="Close" { (icon("close")) }

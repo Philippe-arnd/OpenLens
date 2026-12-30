@@ -21,7 +21,6 @@
   .action-dialog .pair { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 16px; }
   .action-dialog .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; min-height: 38px; padding: 3px; }
   .scrim.dock .form-grid { grid-template-columns: 1fr 1fr; } .scrim.dock .form-grid > fieldset { grid-column: 1 / -1; }
-  .scrim.dock .form-foot { flex-direction: row-reverse; padding-top: 0; border: 0; }
   .action-dialog label.check { display: flex; align-items: center; gap: 8px; min-height: 28px; font-weight: 400; } .r-days { display: flex; flex-wrap: wrap; gap: 4px 16px; }
   :is(.r-more, .r-kept) > summary { cursor: pointer; font-weight: 600; } :is(.r-more, .r-kept)[open] > summary { margin-bottom: 14px; }
   .r-kept { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line-2); } .r-kept > * + * { margin-top: 12px; } .r-kept .s-act { justify-content: flex-start; }
