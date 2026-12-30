@@ -530,6 +530,10 @@ pub(crate) async fn board_of(
         // Its active people are read with the window's comparison, below.
         board_features::Before::of(&r.rows, w, daily)
     });
+    // Whether the period before says if an end event came: it was read, or the
+    // data do not go back that far. Fixed windows have none, and a read can
+    // fail: a share of 0 stays 0 then.
+    let looked_back = features_before.is_some() || win.as_ref().is_some_and(|w| !w.compared());
     if let Some(w) = win {
         let (in_headline, compares) = (of_the_week(&w), w.compared());
         let estimate = match &costed {
@@ -633,7 +637,7 @@ pub(crate) async fn board_of(
         b.map_version = Some(version);
         b.quiet = crate::feature_signals::expected_quiet(m);
         // Under a role or a release, nobody of it may have finished.
-        let everyone = f.role.is_none() && f.release.is_none();
+        let known = looked_back && f.role.is_none() && f.release.is_none();
         let seen = |ev: &str| {
             let now = |r: &Map<String, Value>| text(r, "event").as_deref() == Some(ev);
             success_rows.iter().any(now) || features_before.as_ref().is_some_and(|b| b.came(ev))
@@ -656,7 +660,7 @@ pub(crate) async fn board_of(
                     x.completed = completed;
                     x.completed_users = completed_users.min(x.users);
                     let event = decl.success.as_deref();
-                    x.success_unseen = everyone && event.is_some_and(|ev| !seen(ev));
+                    x.success_unseen = known && event.is_some_and(|ev| !seen(ev));
                     x.success_rate = event
                         .filter(|_| !x.success_unseen)
                         .and_then(|_| part(reached, counted(x.users, x.user_days)));
