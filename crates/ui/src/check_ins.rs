@@ -50,13 +50,15 @@ pub struct CheckInsView {
 }
 
 fn state_tag(state: &str) -> Markup {
-    let (tone, words) = match state {
-        "missed" => ("bad", "Did not run"),
-        "failed" => ("bad", "Failed"),
-        "learning" => ("info", "Learning"),
-        _ => ("good", "Last run OK"),
-    };
-    html! { span class={ "tag tone-" (tone) } { (words) } }
+    use crate::draw::Tone;
+    match state {
+        "missed" => crate::rows::state("Did not run", Tone::Worse),
+        "failed" => crate::rows::state("Failed", Tone::Worse),
+        "learning" => crate::rows::state("Learning", Tone::Quiet),
+        _ => {
+            html! { span.state-words.tone-quiet { (icon("circle-check")) "Last run OK" } }
+        }
+    }
 }
 
 /// The Jobs card.
@@ -67,19 +69,22 @@ pub fn check_ins_card(p: &ProjectInfo<'_>, v: &CheckInsView) -> Markup {
         "curl -fsS -X POST {}/check-in/{}/nightly-export",
         v.base, p.key
     );
+    let how = html! {
+        p.small { "From a shell script or a crontab line, after the job:" }
+        pre.snippet { code { (curl) } }
+        p.small { "From a server SDK (Node shown; Python, Go, Ruby and PHP have the same call):" }
+        pre.snippet { code { "ol.checkIn(\"nightly-export\", { status: \"ok\", ms: 1234 });" } }
+        p.small.muted { "Add " code { "?status=error" } " when the run failed, " code { "&ms=" } " for its duration, and " code { "expectEvery" } " (seconds) to declare its schedule, which is then watched from the first run." }
+    };
     html! {
         section.card.table-card.wide id="jobs" {
-            h2 { (icon("task")) "Jobs" }
+            h2 { "Jobs" (crate::glossary::bubble("jobs-i", "Jobs", html! { "A script that runs on its own says when it is done. One line at the end of the script is enough." })) }
             @if let Some(e) = &v.unread {
                 p.alert role="alert" { "The jobs could not be read now: " (e) }
             } @else if v.rows.is_empty() {
                 div.pad {
                     p.muted { "No job has checked in yet. A cron job, a queue worker or a nightly export that stops sends no request and raises no error, so nothing else here would notice. Make it check in at the end of each run: OpenLens alerts when a run says it failed, or when a job misses the schedule it declared (no check-in for one and a half times that gap). After four check-ins it also knows how often the job runs and how long it takes, and an alert rule can watch that." }
-                    p.small { "From a shell script or a crontab line, after the job:" }
-                    pre.snippet { code { (curl) } }
-                    p.small { "From a server SDK (Node shown; Python, Go, Ruby and PHP have the same call):" }
-                    pre.snippet { code { "ol.checkIn(\"nightly-export\", { status: \"ok\", ms: 1234 });" } }
-                    p.small.muted { "Add " code { "?status=error" } " when the run failed, " code { "&ms=" } " for its duration, and " code { "expectEvery" } " (seconds) to declare its schedule, which is then watched from the first run." }
+                    (how)
                 }
             } @else {
                 div.table-scroll { table {
@@ -112,6 +117,9 @@ pub fn check_ins_card(p: &ProjectInfo<'_>, v: &CheckInsView) -> Markup {
                     @else { "Not counted in availability. " }
                     "At most " (v.max) " jobs; a removed job starts learning again at its next check-in."
                 }
+            }
+            @if v.unread.is_none() && !v.rows.is_empty() {
+                details.pad { summary.small { "Add a job" } (how) }
             }
             @if v.admin && v.unread.is_none() {
                 form.inline.pad method="post" action={ (base) "/availability" } {

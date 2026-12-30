@@ -199,7 +199,7 @@ pub struct Chart<'a> {
     pub name: &'a str,
     /// One entry per day, in order.
     pub days: &'a [Day<'a>],
-    /// What the dashed line is: "28 days before".
+    /// What the dashed line is: "28 days before"; empty when there is none.
     pub before: &'a str,
     /// How a value is written; the axis uses it too.
     pub show: &'a dyn Fn(f64) -> String,
@@ -305,7 +305,7 @@ fn day_words(day: &str, format: &str) -> String {
 
 /// The sentence of a chart: the measure, its first and last values, the
 /// goal, and how the period stands against it.
-fn sentence(c: &Chart<'_>) -> String {
+fn sentence(c: &Chart<'_>, line_name: &str) -> String {
     let measured = || {
         c.days
             .iter()
@@ -320,7 +320,7 @@ fn sentence(c: &Chart<'_>) -> String {
         _ => format!("{}: no day measured.", c.name),
     };
     if let Some(g) = c.goal {
-        out.push_str(&format!(" Goal: {}.", g.words));
+        out.push_str(&format!(" {line_name}: {}.", g.words));
         if c.standing != Standing::None {
             out.push_str(&format!(" The period is {}.", c.standing.label()));
         }
@@ -334,6 +334,18 @@ fn sentence(c: &Chart<'_>) -> String {
 /// every number: nothing is on hover only.
 #[must_use]
 pub fn big_chart(c: &Chart<'_>) -> Markup {
+    chart(c, "Goal")
+}
+
+/// The same drawing for an alert rule: its line is the limit of the rule,
+/// not a goal.
+#[must_use]
+pub fn limit_chart(c: &Chart<'_>) -> Markup {
+    chart(c, "Limit")
+}
+
+/// The drawing; `line_name` is what its horizontal line is.
+fn chart(c: &Chart<'_>, line_name: &str) -> Markup {
     let value: Vec<Option<f64>> = c.days.iter().map(|d| d.value).collect();
     let before: Vec<Option<f64>> = c.days.iter().map(|d| d.before).collect();
     let (now, prev) = (runs(&value), runs(&before));
@@ -359,7 +371,7 @@ pub fn big_chart(c: &Chart<'_>) -> Markup {
                         text x="36" y=(n1(y(v) + 4.0)) text-anchor="end" { ((c.show)(v)) }
                     }
                 }
-                svg.mdays width="100%" height=(HEIGHT) role="img" aria-label=(sentence(c)) {
+                svg.mdays width="100%" height=(HEIGHT) role="img" aria-label=(sentence(c, line_name)) {
                     @for k in 0..=lines {
                         @let at = n1(y(low + step * k as f64));
                         line.grid x1="0" x2="100%" y1=(at) y2=(at) {}
@@ -373,7 +385,7 @@ pub fn big_chart(c: &Chart<'_>) -> Markup {
                     @if let Some((i, v)) = last { circle.now cx=(percent(x(i))) cy=(n1(y(v))) r="4.5" {} }
                     @if let Some((g, at)) = c.goal.and_then(|g| Some((g, y(drawn(Some(g.target))?)))) {
                         line.goal x1="0" x2="100%" y1=(n1(at)) y2=(n1(at)) {}
-                        text.halo x="100%" y=(n1(at - 6.0)) text-anchor="end" { "Goal: " (g.words) }
+                        text.halo x="100%" y=(n1(at - 6.0)) text-anchor="end" { (line_name) ": " (g.words) }
                     }
                     @for (i, d) in c.days.iter().enumerate() {
                         @if i % every == 0 {
@@ -449,7 +461,7 @@ fn table(c: &Chart<'_>) -> Markup {
         details.mtable {
             summary.small.muted { "Show as a table" }
             table {
-                thead { tr { th scope="col" { "Day" } th.num scope="col" { (c.name) } th.num scope="col" { (c.before) } } }
+                thead { tr { th scope="col" { "Day" } th.num scope="col" { (c.name) } @if !c.before.is_empty() { th.num scope="col" { (c.before) } } } }
                 tbody {
                     @for d in c.days {
                         tr {
@@ -458,7 +470,7 @@ fn table(c: &Chart<'_>) -> Markup {
                                 @for name in releases_of(c, d.day) { " " span.muted.small { (name) } }
                             }
                             td.num { (said(d.value)) }
-                            td.num { (said(d.before)) }
+                            @if !c.before.is_empty() { td.num { (said(d.before)) } }
                         }
                     }
                 }

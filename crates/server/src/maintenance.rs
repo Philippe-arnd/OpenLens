@@ -271,7 +271,7 @@ fn oops(msg: &str) -> Response {
 }
 
 fn back(project: &str) -> Response {
-    Redirect::to(&format!("/p/{project}/uptime#maintenance")).into_response()
+    Redirect::to(&format!("/p/{project}/uptime?more=1#maintenance")).into_response()
 }
 
 /// The form of the Uptime page.

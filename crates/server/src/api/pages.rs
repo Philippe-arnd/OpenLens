@@ -1,4 +1,4 @@
-//! `pages.list` and `pages.click_map` over the REST API (#961, #1438), for
+//! `pages.list` and `pages.click_map` over the REST API (#961, #1391, #1438), for
 //! the CLI and the MCP `pages` tool.
 
 use axum::Router;
@@ -10,7 +10,8 @@ use openlens_engine::commands::{Caller, Command, pages};
 use serde::Deserialize;
 
 use super::actions::{answer, open};
-use super::err;
+use super::lists::number;
+use super::{FilterQuery, err};
 use crate::AppState;
 
 pub(super) fn routes() -> Router<AppState> {
@@ -22,17 +23,15 @@ pub(super) fn routes() -> Router<AppState> {
 #[derive(Deserialize)]
 struct PagesQuery {
     #[serde(flatten)]
-    board: crate::board_query::BoardQuery,
-    /// The page, for `/pages/map`.
-    path: Option<String>,
-    /// `mobile`, `tablet` or `desktop`.
+    f: FilterQuery,
     viewport: Option<String>,
-    /// Cells of the click map, 1 to 3000 (a string: flattened queries
-    /// take no numbers).
-    cells: Option<String>,
+    days: Option<String>,
+    search: Option<String>,
+    sort: Option<String>,
+    limit: Option<String>,
 }
 
-/// `GET /api/projects/{id}/pages[?viewport=]`: `pages.list` (#961).
+/// `GET /api/projects/{id}/pages`: `pages.list` (#961, #1391).
 async fn pages_list(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -43,12 +42,36 @@ async fn pages_list(
         Ok(p) => p,
         Err(r) => return *r,
     };
+    let (days, limit) = match (
+        number(q.days.as_deref(), "days"),
+        number(q.limit.as_deref(), "limit"),
+    ) {
+        (Ok(d), Ok(l)) => (d, l),
+        (Err(r), _) | (_, Err(r)) => return *r,
+    };
     let input = pages::ListInput {
-        filters: q.board.f.filters("UTC"),
+        filters: q.f.filters("UTC"),
         project: p.id,
         viewport: q.viewport,
+        days,
+        search: q.search,
+        sort: q.sort,
+        limit,
     };
     answer(pages::List::run(&state, &Caller::default(), input).await)
+}
+
+#[derive(Deserialize)]
+struct MapQuery {
+    #[serde(flatten)]
+    board: crate::board_query::BoardQuery,
+    /// The page, for `/pages/map`.
+    path: Option<String>,
+    /// `mobile`, `tablet` or `desktop`.
+    viewport: Option<String>,
+    /// Cells of the click map, 1 to 3000 (a string: flattened queries
+    /// take no numbers).
+    cells: Option<String>,
 }
 
 /// `GET /api/projects/{id}/pages/map?path=[&viewport=][&cells=]`, with the
@@ -57,23 +80,15 @@ async fn pages_map(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Query(q): Query<PagesQuery>,
+    Query(q): Query<MapQuery>,
 ) -> Response {
     let p = match open(&state, &headers, &id).await {
         Ok(p) => p,
         Err(r) => return *r,
     };
-    let cells = match q.cells.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
-        None => None,
-        Some(c) => match c.parse::<usize>() {
-            Ok(n) => Some(n),
-            Err(_) => {
-                return err(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "cells must be a whole number",
-                );
-            }
-        },
+    let cells = match number(q.cells.as_deref(), "cells") {
+        Ok(c) => c,
+        Err(r) => return *r,
     };
     let filters = match q.board.filters("UTC") {
         Ok(f) => f,

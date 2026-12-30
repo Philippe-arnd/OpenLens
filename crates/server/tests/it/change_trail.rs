@@ -38,13 +38,30 @@ async fn flag_and_survey_changes_are_audited_and_on_the_timeline() {
     let flag = "/api/projects/default/flags/beta";
     let full = r#"{"key":"beta","enabled":true,"rollout":10}"#;
     api(&h, "PUT", flag, full).await;
-    assert_eq!(new(), one(token, "flag.save", "beta"));
+    assert_eq!(new(), one(token, "flag.save", "beta: on, 10%"));
     api(&h, "PATCH", flag, r#"{"rollout":100}"#).await;
+    assert_eq!(new(), one(token, "flag.save", "beta: 10% to 100%"));
+    // Neither the state nor the percentage: the flag alone.
+    api(&h, "PATCH", flag, r#"{"description":"For the team"}"#).await;
     assert_eq!(new(), one(token, "flag.save", "beta"));
     let form = "enabled=on&rollout=20";
     let status = post_form(&h, "/p/default/flags/beta", &owner, form).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(new(), one("owner", "flag.save", "beta"));
+    assert_eq!(new(), one("owner", "flag.save", "beta: 100% to 20%"));
+    // Each change opens the page of its flag, whatever it says of it.
+    let marks = get(&h, "/api/projects/default/timeline", None, true).await;
+    let marks: serde_json::Value = serde_json::from_str(&body_text(marks).await).unwrap();
+    let flags: Vec<_> = marks["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["what"] == "flag")
+        .collect();
+    assert!(!flags.is_empty(), "{marks}");
+    for m in flags {
+        let link = m["link"].as_str().unwrap();
+        assert!(link.ends_with("/flags-edit?key=beta"), "{m}");
+    }
     api(&h, "DELETE", flag, "").await;
     assert_eq!(new(), one(token, "flag.delete", "beta"));
 
@@ -60,7 +77,8 @@ async fn flag_and_survey_changes_are_audited_and_on_the_timeline() {
 
     let page = body_text(get(&h, "/p/default/timeline", Some(&owner), false).await).await;
     for said in [
-        "Flag beta changed",
+        "Flag beta changed: 10% to 100%",
+        "Flag beta changed: on, 10%",
         "A flag was deleted",
         "Survey useful changed",
         "A survey was deleted",

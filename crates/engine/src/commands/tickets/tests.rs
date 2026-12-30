@@ -32,6 +32,7 @@ fn t(baseline: f64, n: i64, up: bool) -> Ticket {
         flag: None,
         method: None,
         recorded: false,
+        after: None,
     }
 }
 
@@ -454,6 +455,7 @@ fn a_finding_gone_falls_back_to_its_ticket_or_its_proposal() {
             subject: "s".into(),
             title: "t".into(),
             evidence: Vec::new(),
+            numbers: Vec::new(),
             links: Vec::new(),
             priority: None,
             written: None,
@@ -463,6 +465,10 @@ fn a_finding_gone_falls_back_to_its_ticket_or_its_proposal() {
         proposed: Some(crate::commands::actions::Proposal {
             day: "2026-12-01".into(),
             note: String::new(),
+            title: None,
+            work: None,
+            expected: None,
+            removes: None,
             draft: Draft {
                 ticket: Ticket {
                     title: "proposed".into(),
@@ -477,6 +483,7 @@ fn a_finding_gone_falls_back_to_its_ticket_or_its_proposal() {
         approved: None,
         dismissed: None,
         asked: None,
+        last: None,
     };
     let tickets = [followed, measured];
     let props = [proposal];

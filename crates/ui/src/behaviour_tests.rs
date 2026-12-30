@@ -53,6 +53,7 @@ fn page(path: &str, views: i64, hotspots: Vec<Hotspot>) -> PageStats {
         reach_half: 0.6,
         reach_end: 0.2,
         hotspots,
+        ..PageStats::default()
     }
 }
 

@@ -99,9 +99,14 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("findings.close", "close_finding"),
     // Next actions (#715, D-114).
     ("actions.next", "next_actions"),
+    ("actions.curve", "next_actions"),
+    ("actions.history", "action_history"),
     ("actions.propose", "propose_action"),
     ("flags.list", "flags"),
     ("flags.update", "update_flag"),
+    ("flags.effects", "flag_effects"),
+    ("events.summary", "events_summary"),
+    ("surveys.list", "surveys"),
     ("explore.person", "user_timeline"),
     ("explore.breakdown", "kpi_report"),
     // The trimmed reads the agent tools return (#690).
@@ -184,6 +189,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     // Pages and their heatmap (#961).
     ("pages.list", "pages"),
     ("pages.click_map", "pages"),
+    // The recorded sessions with their moments (#1388).
+    ("replays.list", "replays"),
     // One recorded session as moments (#961).
     ("replays.digest", "session_digest"),
     // Frictions across recorded sessions (#961).
@@ -254,6 +261,11 @@ const PENDING: &[&str] = &[
     // and answers with `propose_action`.
     "actions.ask_more",
     "actions.dismiss",
+    // The person takes back their own decision (D-382): no agent does.
+    "actions.undo",
+    // The prediction of a person (#1325): an agent gives its own with
+    // `propose_action` and `record_ticket`.
+    "actions.predict",
     // A person approves or declines a request on the project's Setup
     // progress page (#804, D-130): no agent decides.
     "approvals.decide",
@@ -292,7 +304,6 @@ const NOT_COMMANDS: &[&str] = &[
     "run_board_job",
     "sql",
     "set_flag",
-    "surveys",
     "set_survey",
     "create_login_link",
     // The agent kit (#524, D-069): map health's findings as entries, one

@@ -172,6 +172,7 @@ pub async fn person_events(
             feature: text(r, "feature"),
             release: text(r, "release"),
             session_id: text(r, "session_id"),
+            browser: None,
         })
         .collect())
 }

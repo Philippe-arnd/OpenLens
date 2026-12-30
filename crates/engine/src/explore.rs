@@ -28,6 +28,10 @@ pub struct EventRow {
     pub release: Option<String>,
     /// Session (links to its replay).
     pub session_id: Option<String>,
+    /// The browser the page views of its session name (#1402): in the event
+    /// list only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser: Option<String>,
 }
 
 /// One value of a KPI breakdown.

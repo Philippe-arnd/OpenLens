@@ -48,7 +48,7 @@ pub(crate) async fn feedback<H: Host>(
     let f = Filters::default();
     let map = host.feature_map(project).await.map(|(m, _)| m);
     let w = f.clause_span(week.span(), week.now())?;
-    let (items, _) = items_where(host.query(), project, map.as_ref(), &f, &w).await?;
+    let (items, _) = items_where(host.query(), project, map.as_ref(), &f, (&w, None)).await?;
     let said: Vec<_> = items
         .into_iter()
         .filter(|i| i.source == Source::Feedback)
@@ -106,7 +106,7 @@ pub async fn quotes<H: Host>(
     let f = Filters::default();
     let map = host.feature_map(project).await.map(|(m, _)| m);
     let w = f.clause_span(week.span(), week.now())?;
-    let (items, _) = items_where(host.query(), project, map.as_ref(), &f, &w).await?;
+    let (items, _) = items_where(host.query(), project, map.as_ref(), &f, (&w, None)).await?;
     let name = |key: String| {
         let named = map
             .as_ref()

@@ -1,6 +1,7 @@
 //! The Live page.
 
 use super::*;
+use openlens_engine::commands::alerts;
 
 /// `GET /p/{id}/live` (#228).
 pub(crate) async fn live(
@@ -29,6 +30,14 @@ pub(crate) async fn live(
         .into_iter()
         .filter(|(k, _)| ["env", "role", "release", "internal", "tz"].contains(&k.as_str()))
         .collect::<Vec<_>>();
+    // "Roles and pages" is open only as the address says: the page loads
+    // again every 10 seconds, which would close it.
+    let more = serde_urlencoded::from_str::<Vec<(String, String)>>(&raw)
+        .is_ok_and(|q| q.iter().any(|(k, v)| k == "more" && v == "1"));
+    let mut keep = keep;
+    if more {
+        keep.push(("more".to_owned(), "1".to_owned()));
+    }
     let query = if keep.is_empty() {
         String::new()
     } else {
@@ -40,7 +49,14 @@ pub(crate) async fn live(
     match cmd::GetLive::run(&state, &Caller::default(), filtered(&p, &f)).await {
         Ok(mut l) => {
             crate::replay::keep_recorded(&state, &p.id, &mut l.events, |r| &mut r.session_id).await;
-            let mut r = html_page(StatusCode::OK, openlens_ui::live(&info, &f, &l));
+            // No event is read for the checks: this page loads every 10 s.
+            let uptime = alerts::uptime(&state.meta, &p.id, alerts::status(&state.meta, &p.id));
+            let view = openlens_ui::LiveView {
+                live: &l,
+                uptime: &uptime,
+                more,
+            };
+            let mut r = html_page(StatusCode::OK, openlens_ui::live(&info, &f, &view));
             if let Ok(v) = HeaderValue::from_str(&format!("10;url=/p/{}/live{query}", p.id)) {
                 r.headers_mut().insert(header::REFRESH, v);
             }

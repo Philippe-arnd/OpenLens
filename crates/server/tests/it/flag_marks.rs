@@ -133,3 +133,31 @@ async fn a_page_open_while_the_flag_changed_says_so() {
     assert_eq!(s, StatusCode::SEE_OTHER);
     assert_eq!(stored(&h)["rollout"], 20);
 }
+
+/// #1396: the API and the page keep the same dates.
+#[tokio::test]
+async fn a_flag_says_since_when_everyone_gets_it() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let new = body(serde_json::json!({ "key": "editor", "enabled": true, "rollout": 50 }));
+    let (s, v) = api_as(&h, "PUT", FLAG, "adm_test", &new).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["flag"]["first_on_at"].is_string(), "{v}");
+    assert!(v["flag"]["everyone_since"].is_null(), "{v}");
+
+    let page = "/p/default/flags/editor";
+    let (s, _) = post_form_body(&h, page, &owner, "enabled=on&rollout=100").await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    let list = "/api/projects/default/flags";
+    let (_, all) = api_as(&h, "GET", list, "adm_test", "").await;
+    let since = &all["flags"][0]["everyone_since"];
+    assert!(since.is_string(), "{all}");
+
+    // Another word for the team changes nothing of it.
+    let told = body(serde_json::json!({ "description": "For the team" }));
+    let (_, v) = api_as(&h, "PATCH", FLAG, "adm_test", &told).await;
+    assert_eq!(&v["flag"]["everyone_since"], since);
+    let half = body(serde_json::json!({ "rollout": 50 }));
+    let (_, v) = api_as(&h, "PATCH", FLAG, "adm_test", &half).await;
+    assert!(v["flag"]["everyone_since"].is_null(), "{v}");
+}

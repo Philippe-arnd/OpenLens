@@ -15,6 +15,8 @@ fn events_url(pid: &str, f: &Filters, eq: &openlens_engine::EventQuery, drop: &s
         ("event", eq.event.as_deref()),
         ("person", eq.person.as_deref()),
         ("path", eq.path.as_deref()),
+        ("browser", eq.browser.as_deref()),
+        ("search", eq.search.as_deref()),
         ("days", days.as_deref()),
         ("sort", eq.sort.as_deref()),
     ];
@@ -53,6 +55,8 @@ pub fn events(
         ("event", "Event", eq.event.clone()),
         ("person", "User", eq.person.clone()),
         ("path", "Page", eq.path.clone()),
+        ("browser", "Browser", eq.browser.clone()),
+        ("search", "Search", eq.search.clone()),
     ]
     .into_iter()
     .filter_map(|(k, l, v)| Some((k, l, v?)))
@@ -78,6 +82,8 @@ pub fn events(
         ("event", eq.event.as_deref()),
         ("person", eq.person.as_deref()),
         ("path", eq.path.as_deref()),
+        ("browser", eq.browser.as_deref()),
+        ("search", eq.search.as_deref()),
         ("days", days_s.as_deref()),
         ("sort", eq.sort.as_deref()),
     ]
@@ -116,6 +122,10 @@ pub fn events(
                 label { "Event " input type="text" name="event" value=[eq.event.as_deref()] placeholder="any" maxlength="200"; }
                 label { "User " input type="text" name="person" value=[eq.person.as_deref()] placeholder="any" maxlength="200"; }
                 label { "Page " input type="text" name="path" value=[eq.path.as_deref()] placeholder="/settings" maxlength="200"; }
+                // Asked from a link: Apply keeps them.
+                @for (k, v) in [("browser", &eq.browser), ("search", &eq.search)] {
+                    @if let Some(v) = v { input type="hidden" name=(k) value=(v); }
+                }
                 label.sm { "Period "
                     select name="days" {
                         // A link can ask for another period: Apply keeps it.
@@ -218,6 +228,7 @@ mod tests {
             feature: None,
             release: None,
             session_id: None,
+            browser: None,
         }
     }
 
