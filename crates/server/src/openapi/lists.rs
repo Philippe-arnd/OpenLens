@@ -18,7 +18,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/flows",
         "read",
-        "Feature flows over 30 days. `partial`: measured on part of the sessions, each of them whole, when there are more of them than one read returns.",
+        "Feature flows over the last 28 whole days, or another period with the board's `window`, `since` or `from`/`to` (30 days at most, `period` says which were read). `from` with a feature key instead of a day starts at its first use, and `to=success` keeps the sessions that reached a success event; beside a period of days, `after` and `only=success` say the same. A session ends in `✓ success`, in `exit`, or in `goes on` when it used more than the 5 features shown. `paths`: how the sessions start, 2 or 3 features long, with their sessions and people; `paths_left_out` counts those that fewer than 3 people took. `first_success`: over 90 days whatever the period, the people who finished a feature for the first time, the features they started in the day before and the paths they took most; null with `first_success_note` when there is none. `partial`: measured on part of the sessions, each of them whole, when there are more of them than one read returns.",
     ),
     (
         "GET",
@@ -114,7 +114,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/pages/map",
         "read",
-        "One page's click map (`path`, required) over the last 30 days: cells of 1/50 of the viewport width by 20 page pixels as `[column, row, clicks, rage]`, busiest first (`cells` 1 to 3000, default 3000), the clicks with a position and their median viewport width, clicks per viewport class, and the 20 most clicked elements (label, feature, clicks, rage). `viewport` keeps one class.",
+        "One page's click map (`path`, required) over the last 28 whole days, or another period of at most 30 days with the board's `window`, `since` or `from`/`to` (`period` says which days were read): cells of 1/50 of the viewport width by 20 page pixels as `[column, row, clicks, rage]`, busiest first (`cells` 1 to 3000, default 3000), the clicks with a position and their median viewport width, clicks per viewport class, and the 20 most clicked elements (label, feature, clicks, rage, `people`, `tag`, and `at`: the middle of their clicks, `x` as a share of the width and `y` in page pixels). `scroll` gives the `people` who viewed the page, the `visits` whose scroll was measured and the share of them that reached each tenth of the page; `dead` the clicks that did nothing, per element, from the sessions recorded in the last 14 days: without a recording, `elements` is null and `note` says why. `viewport` keeps one class.",
     ),
     (
         "GET",

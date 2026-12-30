@@ -20,6 +20,7 @@ mod feature_trend;
 pub(crate) mod limits;
 mod lists;
 mod mood;
+mod pages;
 mod projects;
 mod reads;
 pub(crate) mod signals;
@@ -175,6 +176,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .merge(uptime::routes())
         .merge(evidence::routes())
         .merge(feature_trend::routes())
+        .merge(pages::routes())
         .merge(mood::routes())
 }
 

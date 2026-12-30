@@ -56,9 +56,11 @@ mod feature_days;
 mod feature_parts;
 mod feature_trend;
 mod feedback_themes;
+mod first_success;
 mod followup_cohorts;
 mod goals_ended;
 mod goals_hourly;
+mod handbook;
 mod instance_status_page;
 mod jobs;
 mod journeys;
@@ -74,6 +76,7 @@ mod one_read;
 mod open_sessions;
 mod orders;
 mod owners;
+mod page_map;
 mod people_list;
 mod performance;
 mod person_period;
@@ -695,71 +698,6 @@ async fn an_error_stays_in_its_group_once_its_addresses_are_cut() {
             .unwrap();
     assert_eq!(groups.len(), messages.len(), "{groups:#?}");
     assert!(groups.iter().all(|g| g.users == 2), "{groups:#?}");
-}
-
-#[tokio::test]
-async fn pages_show_scroll_depth_hotspots_and_rage_clicks() {
-    let dir = tempfile::tempdir().unwrap();
-    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
-    let mut evs = Vec::new();
-    for u in 0..10 {
-        let user = format!("p{u}");
-        let depth = if u < 3 { 95 } else { 30 };
-        let rows = [
-            ("$pageview", "{}".to_owned()),
-            (
-                "$click",
-                r#"{"$tag":"button","$text":"Save draft"}"#.to_owned(),
-            ),
-            (
-                "$click",
-                if u < 2 {
-                    r#"{"$tag":"button","$text":"Pay","$rage":true}"#.to_owned()
-                } else {
-                    r#"{"$tag":"a","$text":"Help"}"#.to_owned()
-                },
-            ),
-            ("$scroll", format!(r#"{{"$depth":{depth}}}"#)),
-        ];
-        for (i, (name, props)) in rows.iter().enumerate() {
-            let e = E {
-                user: &user,
-                role: "member",
-                session: &user,
-                event: name,
-                mins_ago: 20 - i as i64,
-                feature: None,
-                release: "v1",
-                props,
-            };
-            let mut ev = mk(&e, u * 10 + i);
-            ev.path = Some("/checkout".into());
-            evs.push(ev);
-        }
-    }
-    w.append(&evs).unwrap();
-    w.flush().unwrap();
-    let q = QueryEngine::new(dir.path(), Limits::default());
-    let pages = openlens_engine::pages(
-        &q,
-        "p",
-        &openlens_engine::source(None),
-        &Filters::default(),
-        None,
-    )
-    .await
-    .unwrap();
-    let p = &pages[0];
-    assert_eq!(
-        (p.path.as_str(), p.views, p.all_visitors),
-        ("/checkout", 10, 10)
-    );
-    assert_eq!(p.hotspots[0].label, "Save draft");
-    assert!(p.hotspots.iter().any(|h| h.label == "Pay" && h.rage == 2));
-    assert!(
-        (p.reach_end - 0.3).abs() < 1e-9 && p.reach_half < 0.5,
-        "3 of 10 reached the end"
-    );
 }
 
 #[tokio::test]

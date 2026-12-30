@@ -386,12 +386,17 @@ impl Command for Handbook {
         let history = crate::inforce::History::load(host.meta(), &p.id, &env);
         let users = host.meta().users().unwrap_or_default();
         let findings = crate::analysed::on_features(host.meta(), &p.id, chrono::Utc::now());
+        // Each part that cannot be read says so, and the rest answers.
+        let goals = super::goals::open(host.meta(), &p.id).ok();
+        let waiting = super::actions::waiting_on_features(host.meta(), &p.id, &map).ok();
         Ok(crate::handbook::build(&crate::handbook::Sources {
             project: &p.id,
             environment: &env,
             map: &map,
             version,
             health: health.as_ref(),
+            goals: goals.as_deref(),
+            waiting: waiting.as_ref(),
             tickets: &tickets,
             findings: &findings,
             history: &history,

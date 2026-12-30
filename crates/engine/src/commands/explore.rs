@@ -17,9 +17,13 @@ use crate::churn::Quiet;
 use crate::forms::FormStats;
 use crate::keylist::held;
 use crate::{
-    AcquisitionReport, Audience, BreakdownRow, ChurnReport, EngineError, EventRow, Filters, Flow,
-    FlowQuery, Live, QuietUser, Touch, VitalReport,
+    AcquisitionReport, Audience, BreakdownRow, ChurnReport, EngineError, EventRow, Filters, Live,
+    QuietUser, Touch, VitalReport,
 };
+
+mod flows;
+
+pub use flows::{FlowReport, Flows, FlowsInput, flow_query};
 
 /// The query the SQL page opens with.
 pub const DEFAULT_SQL: &str = "SELECT event, count(*) AS n FROM events\nWHERE date >= current_date - INTERVAL '7 days'\nGROUP BY event ORDER BY n DESC";
@@ -847,49 +851,6 @@ impl Command for GetAudience {
         let p = project(host, &input.project).await?;
         let map = map(host, &p.id).await;
         crate::audience(host.query(), &p.id, map.as_ref(), &input.filters)
-            .await
-            .map_err(unavailable)
-    }
-}
-
-/// The input of `explore.flows`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct FlowsInput {
-    /// Project id.
-    pub project: String,
-    /// The board filters.
-    pub filters: Filters,
-    /// Start at the first use of this feature.
-    #[serde(default)]
-    pub from: Option<String>,
-    /// `success`: only sessions that reached a success event.
-    #[serde(default)]
-    pub to: Option<String>,
-}
-
-/// The flow query of `from` (blank: none) and `to` (`success` or not).
-#[must_use]
-pub fn flow_query(from: Option<&str>, to: Option<&str>) -> FlowQuery {
-    FlowQuery {
-        from: from.filter(|s| !s.trim().is_empty()).map(str::to_owned),
-        to_success: to == Some("success"),
-    }
-}
-
-/// `explore.flows`: how sessions move between features (#224).
-pub struct Flows;
-
-impl Command for Flows {
-    const NAME: &'static str = "explore.flows";
-    const ACCESS: Access = Access::Read;
-    type Input = FlowsInput;
-    type Output = Flow;
-
-    async fn run<H: Host>(host: &H, _: &Caller, input: FlowsInput) -> Result<Flow, Error> {
-        let p = project(host, &input.project).await?;
-        let fq = flow_query(input.from.as_deref(), input.to.as_deref());
-        let map = map(host, &p.id).await;
-        crate::flows(host.query(), &p.id, map.as_ref(), &input.filters, &fq)
             .await
             .map_err(unavailable)
     }

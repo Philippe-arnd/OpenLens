@@ -5,7 +5,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
-use openlens_engine::commands::{Caller, Command, events, explore, flags, pages, replays};
+use openlens_engine::commands::{Caller, Command, events, explore, flags, replays};
 use serde::Deserialize;
 
 use super::actions::{answer, open};
@@ -16,14 +16,16 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/projects/{project}/events/summary", get(event_numbers))
         .route("/api/projects/{project}/forms", get(forms))
-        .route("/api/projects/{project}/pages", get(pages_list))
         .route("/api/projects/{project}/recordings", get(recordings))
         .route("/api/projects/{project}/flag-effects", get(flag_effects))
 }
 
 /// The number in `raw`, none when it is absent or empty: a query takes no
 /// numbers.
-fn number<T: std::str::FromStr>(raw: Option<&str>, name: &str) -> Result<Option<T>, Box<Response>> {
+pub(super) fn number<T: std::str::FromStr>(
+    raw: Option<&str>,
+    name: &str,
+) -> Result<Option<T>, Box<Response>> {
     raw.map(str::trim)
         .filter(|v| !v.is_empty())
         .map(|v| {
@@ -107,47 +109,6 @@ async fn forms(
     };
     let forms = explore::Forms::run(&state, &Caller::default(), input).await;
     answer(forms.map(|forms| serde_json::json!({ "forms": forms })))
-}
-
-#[derive(Deserialize)]
-struct PagesQuery {
-    #[serde(flatten)]
-    f: FilterQuery,
-    viewport: Option<String>,
-    days: Option<String>,
-    search: Option<String>,
-    sort: Option<String>,
-    limit: Option<String>,
-}
-
-/// `GET /api/projects/{id}/pages`: `pages.list` (#961, #1391).
-async fn pages_list(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(q): Query<PagesQuery>,
-) -> Response {
-    let p = match open(&state, &headers, &id).await {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    let (days, limit) = match (
-        number(q.days.as_deref(), "days"),
-        number(q.limit.as_deref(), "limit"),
-    ) {
-        (Ok(d), Ok(l)) => (d, l),
-        (Err(r), _) | (_, Err(r)) => return *r,
-    };
-    let input = pages::ListInput {
-        filters: q.f.filters("UTC"),
-        project: p.id,
-        viewport: q.viewport,
-        days,
-        search: q.search,
-        sort: q.sort,
-        limit,
-    };
-    answer(pages::List::run(&state, &Caller::default(), input).await)
 }
 
 #[derive(Deserialize)]
