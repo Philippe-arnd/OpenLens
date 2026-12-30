@@ -116,6 +116,9 @@ struct RecordingsQuery {
     days: Option<String>,
     show: Option<String>,
     search: Option<String>,
+    person: Option<String>,
+    active: Option<String>,
+    sort: Option<String>,
     env: Option<String>,
     limit: Option<String>,
     cursor: Option<String>,
@@ -132,18 +135,22 @@ async fn recordings(
         Ok(p) => p,
         Err(r) => return *r,
     };
-    let (days, limit) = match (
+    let (days, limit, active) = match (
         number(q.days.as_deref(), "days"),
         number(q.limit.as_deref(), "limit"),
+        number(q.active.as_deref(), "active"),
     ) {
-        (Ok(d), Ok(l)) => (d, l),
-        (Err(r), _) | (_, Err(r)) => return *r,
+        (Ok(d), Ok(l), Ok(a)) => (d, l, a),
+        (Err(r), ..) | (_, Err(r), _) | (.., Err(r)) => return *r,
     };
     let input = replays::ListInput {
         project: p.id,
         days,
         show: q.show,
         search: q.search,
+        person: q.person,
+        active,
+        sort: q.sort,
         environment: q.env,
         limit,
         cursor: q.cursor,

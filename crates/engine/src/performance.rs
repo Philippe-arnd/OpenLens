@@ -129,20 +129,26 @@ impl Reads<'_> {
     /// `events` (its measures), `first_ts`, `last_ts` and its worst values.
     /// The days of `rolled` entirely inside the span come from `session_day`.
     fn rows(&self, f: &Filters, span: Span, rolled: &[NaiveDate]) -> Result<String> {
+        self.rows_by("", f, span, rolled)
+    }
+
+    /// [`Self::rows`] with the column `by` first, which ends with a comma:
+    /// then one row for each of its values too.
+    fn rows_by(&self, by: &str, f: &Filters, span: Span, rolled: &[NaiveDate]) -> Result<String> {
         let (skip, closed) = board_people::split_span(rolled, self.now, span, f, self.role);
         let worst = VISIT_VITALS.map(|(_, column)| column).join(", ");
         let mut rows = format!(
-            "SELECT session_id, day, vitals AS events, first_ts, last_ts, {worst} FROM \
-             (SELECT session_id, date AS day, min(timestamp) AS first_ts, \
+            "SELECT {by}session_id, day, vitals AS events, first_ts, last_ts, {worst} FROM \
+             (SELECT {by}session_id, date AS day, min(timestamp) AS first_ts, \
               max(timestamp) AS last_ts, {} FROM {} WHERE {}{skip} AND event = '$vital' \
-              AND session_id IS NOT NULL GROUP BY session_id, date) AS e WHERE {MEASURED}",
+              AND session_id IS NOT NULL GROUP BY {by}session_id, date) AS e WHERE {MEASURED}",
             visit_vitals_sql(),
             self.src,
             f.clause_span(span, self.now)?,
         );
         if let Some(w) = closed {
             rows.push_str(&format!(
-                " UNION ALL SELECT session_id, date AS day, vitals AS events, first_ts, last_ts, \
+                " UNION ALL SELECT {by}session_id, date AS day, vitals AS events, first_ts, last_ts, \
                  {worst} FROM session_day WHERE {w} AND {MEASURED}"
             ));
         }
@@ -172,6 +178,22 @@ impl Reads<'_> {
         ))
     }
 
+    /// The visits of each of the `latest` releases over the days read, the
+    /// newest first, by its first measure (`first`). A visit counts in each
+    /// release it was in.
+    fn releases_sql(&self, f: &Filters, latest: usize, rolled: &[NaiveDate]) -> Result<String> {
+        Ok(format!(
+            "SELECT CAST(min(first_ts) AS VARCHAR) AS first, count(*) AS visits, \
+             sum(CASE WHEN {good} THEN 1 ELSE 0 END) AS good \
+             FROM (SELECT release, session_id, min(first_ts) AS first_ts, {worst} \
+             FROM ({rows}) AS r WHERE release IS NOT NULL GROUP BY release, session_id) AS v \
+             GROUP BY release ORDER BY min(first_ts) DESC, release LIMIT {latest}",
+            good = good_sql(),
+            worst = worst_sql(),
+            rows = self.rows_by("release, ", f, Span::days(self.back), rolled)?,
+        ))
+    }
+
     /// The visits of each day of the reader's zone over `span`.
     fn daily_sql(&self, f: &Filters, span: Span, rolled: &[NaiveDate]) -> Result<String> {
         let ago = |secs| (self.now - Duration::seconds(secs)).date_naive();
@@ -198,6 +220,49 @@ pub(crate) fn visits_of(r: &Map<String, Value>) -> Visits {
     Visits::of(int(r, "good"), int(r, "visits"))
 }
 
+/// The closed days read from `session_day`, and those that are unknown. The
+/// feature map plays no part in these values: a day rolled up with any
+/// version counts.
+async fn days(
+    q: &QueryEngine,
+    project: &str,
+    r: &Reads<'_>,
+) -> Result<(Vec<NaiveDate>, Vec<NaiveDate>)> {
+    board_people::days_with(q, project, r.now, r.back, ("session_day", "vitals")).await
+}
+
+/// The visits of `span` alone, as [`read`] counts them (D-388).
+pub(crate) async fn over(
+    q: &QueryEngine,
+    project: &str,
+    f: &Filters,
+    r: &Reads<'_>,
+    span: Span,
+) -> Result<Visits> {
+    let (rolled, _) = days(q, project, r).await?;
+    let rows = q.sql(project, &r.span_sql(f, span, &rolled)?).await?.rows;
+    Ok(rows.first().map(visits_of).unwrap_or_default())
+}
+
+/// The share of good visits in each of the `latest` releases, with the day of
+/// its first measure, oldest first (D-388).
+pub(crate) async fn of_releases(
+    q: &QueryEngine,
+    project: &str,
+    f: &Filters,
+    r: &Reads<'_>,
+    latest: usize,
+) -> Result<Vec<(String, f64)>> {
+    let (rolled, _) = days(q, project, r).await?;
+    let rows = q.sql(project, &r.releases_sql(f, latest, &rolled)?).await?;
+    let point = |r: &Map<String, Value>| {
+        let day = text(r, "first")?;
+        let day = day.get(..10).unwrap_or(&day).to_owned();
+        Some((day, visits_of(r).share?))
+    };
+    Ok(rows.rows.iter().rev().filter_map(point).collect())
+}
+
 /// Performance over `current`, against `previous`, with the days of `plan`.
 /// None when no visit of either sent a measure.
 pub(crate) async fn read(
@@ -208,10 +273,8 @@ pub(crate) async fn read(
     (current, previous): (Span, Span),
     plan: Option<&board_curves::Plan>,
 ) -> Result<Option<Performance>> {
-    // The feature map plays no part in these values: a day rolled up with
-    // any version counts. The days with neither value nor event are unknown.
-    let table = ("session_day", "vitals");
-    let (rolled, unknown) = board_people::days_with(q, project, r.now, r.back, table).await?;
+    // The days with neither value nor event are unknown.
+    let (rolled, unknown) = days(q, project, r).await?;
     let now_sql = r.span_sql(f, current, &rolled)?;
     let before_sql = r.span_sql(f, previous, &rolled)?;
     let daily_sql = plan.map(|p| r.daily_sql(f, p.both, &rolled)).transpose()?;

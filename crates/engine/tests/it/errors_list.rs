@@ -241,7 +241,11 @@ async fn an_error_of_today_is_not_in_the_period_and_counts_since_the_release() {
     let boom = group(&list, "boom");
     assert_eq!((boom.group.count, boom.seen_since_release), (1, Some(true)));
     assert_eq!(group(&list, "still").seen_since_release, Some(false));
+    let days = boom.days.clone().unwrap();
     let sessions = list.sessions.unwrap();
+    // Five days ago, when the last point is yesterday.
+    assert_eq!(days.len(), sessions.series.len());
+    assert_eq!((days.iter().sum::<i64>(), days[days.len() - 5]), (1, 1));
     assert_eq!((sessions.period.sessions, sessions.period.errored), (2, 2));
     let today = sessions.today.unwrap();
     assert_eq!((today.sessions, today.errored), (1, 1));

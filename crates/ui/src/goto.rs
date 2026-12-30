@@ -53,10 +53,34 @@ fn places() -> Vec<Page> {
         }
     }
     add(Page {
+        label: "Feature map",
+        path: "/map",
+        section: Some("Product"),
+        icon: "layers",
+    });
+    add(Page {
         label: "Break down",
         path: "/breakdown?by=role",
         section: Some("Behaviour"),
         icon: "events",
+    });
+    add(Page {
+        label: "All visitors",
+        path: "/audience/visitors",
+        section: Some("People"),
+        icon: "people",
+    });
+    add(Page {
+        label: "Accounts",
+        path: "/accounts",
+        section: Some("People"),
+        icon: "people",
+    });
+    add(Page {
+        label: "Lifecycle",
+        path: "/acquisition?view=lifecycle",
+        section: Some("People"),
+        icon: "people",
     });
     out
 }
@@ -64,8 +88,11 @@ fn places() -> Vec<Page> {
 /// Other words that find a page, such as the name it had: (path, words).
 const ALIASES: &[(&str, &[&str])] = &[
     ("", &["focus board", "dashboard", "board"]),
-    ("/map", &["feature map"]),
+    ("/actions", &["tickets"]),
     ("/breakdown?by=role", &["breakdown"]),
+    ("/acquisition?view=lifecycle", &["activation", "every step"]),
+    ("/accounts", &["companies", "customers", "teams"]),
+    ("/audience/visitors", &["countries", "devices", "languages"]),
 ];
 
 fn aliases(path: &str) -> &'static [&'static str] {
@@ -146,6 +173,7 @@ const PROJECT_ACTIONS: &[Action] = &[(
 /// the layout cannot know; an admin without one lands on Goals, where
 /// setting a goal comes first.
 const PROJECT_ADMIN_ACTIONS: &[Action] = &[
+    ("Set a goal", "/goals#set-goal", "Goals"),
     ("Set an objective", "/goals#set-objective", "Goals"),
     ("Set an availability target", "/uptime#set-target", "Uptime"),
     (
@@ -157,10 +185,11 @@ const PROJECT_ADMIN_ACTIONS: &[Action] = &[
 
 /// Those whose form, or whose explanation, is in the page: `#id` is its
 /// place there.
-const PROJECT_ADMIN_PLACES: &[Action] = &[
-    ("Set a goal", "/goals#set-goal-h", "Goals"),
-    ("Record a release", "/releases#deploy-hook", "Releases"),
-];
+const PROJECT_ADMIN_PLACES: &[Action] = &[(
+    "Record a release",
+    "/settings/install#deploy-hook",
+    "Install",
+)];
 
 /// The actions only admins can take, on the instance's pages.
 const ADMIN_ACTIONS: &[Action] = &[
@@ -407,8 +436,9 @@ mod tests {
     #[test]
     fn every_palette_action_names_an_existing_dialog() {
         let src = [
-            include_str!("goals.rs"),
-            include_str!("releases.rs"),
+            include_str!("goals/dialog.rs"),
+            include_str!("goals/objectives.rs"),
+            include_str!("project_settings/deploy_hook.rs"),
             include_str!("timeline_page.rs"),
             include_str!("slo.rs"),
             include_str!("maintenance.rs"),
@@ -443,7 +473,7 @@ mod tests {
             ("feature map", "/p/app/map"),
             ("Focus board", "/p/app"),
             ("dashboard", "/p/app"),
-            ("tickets", "/p/app/tickets"),
+            ("tickets", "/p/app/actions"),
             ("break down", "/p/app/breakdown?by=role"),
         ] {
             let (exact, _) = goto_sections("app", old);

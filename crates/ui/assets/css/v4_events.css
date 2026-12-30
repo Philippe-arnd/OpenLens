@@ -1,0 +1,10 @@
+/* UI v4: the Events page, its count per day and its filters. */
+@layer components {
+  .ev-count .title-row { justify-content: space-between; flex-wrap: wrap; } .ev-count h2 { min-width: 0; overflow-wrap: anywhere; }
+  .ev-list .list-head { justify-content: flex-start; }
+  .ev-add > summary { list-style: none; cursor: pointer; } .ev-add > summary::-webkit-details-marker { display: none; }
+  .ev-add[open] { flex: 1 1 100%; }
+  .ev-add form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end; gap: 12px; margin-top: 12px; }
+  .ev-add :is(input, select) { width: 100%; min-width: 0; }
+  @media (max-width: 640px) { .ev-add :is(summary, input, select, button) { min-height: 44px; } }
+}

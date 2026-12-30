@@ -212,8 +212,9 @@ pub mod vitals;
 mod weeks;
 mod whole;
 pub use acquisition::{
-    AcquisitionName, AcquisitionReport, AcquisitionRow, AcquisitionSteps, SIGNED_IN_ANONYMOUSLY,
-    Touch, acquisition, acquisition_report, never_linked,
+    AcquisitionName, AcquisitionReport, AcquisitionRow, AcquisitionSteps,
+    MAX_PAGES as MAX_LANDING_PAGES, SIGNED_IN_ANONYMOUSLY, Touch, acquisition, acquisition_report,
+    never_linked,
 };
 pub use board::{board, board_reusing};
 pub use board_aside::{Aside, WithAside, board_aside};
@@ -237,8 +238,8 @@ pub use digest::{
     mark_map_changes, older_findings, quotes as digest_quotes, release_lines, release_week, short,
 };
 pub use errors::{
-    ErrorGroup, ErrorsReport, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit,
-    error_groups, error_groups_of, errors_report, failed_requests, mark_replays,
+    ErrorGroup, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit, error_groups,
+    error_groups_of, failed_requests, mark_replays,
 };
 pub use event_source::*;
 pub use events::*;

@@ -148,13 +148,15 @@ async fn a_page_that_fails_says_how_to_start_the_document_again() {
         ("goals", "goals"),
         ("objectives", "goals"),
         ("actions", "actions"),
-        ("tickets", "tickets"),
+        ("tickets", "actions/history"),
         ("alerts", "settings/alerts"),
     ] {
         let page = format!("/p/default/{page}");
         store(&h, document, CUT);
         let r = get(&h, &page, Some(&owner), false).await;
-        assert!(!r.status().is_success(), "{document}");
+        // The goals do not need the objectives: their page shows, and says so.
+        let shown = document == "objectives";
+        assert_eq!(r.status().is_success(), shown, "{document}");
         let html = body_text(r).await;
         assert!(
             html.contains("cannot be read") && html.contains(how),

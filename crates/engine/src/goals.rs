@@ -7,7 +7,8 @@
 //! releases, and what moved a goal. Business outcomes (#714, D-119):
 //! revenue, free → paid conversion, the visitor → account rate, week-1
 //! retention and a feature's adoption, each offered only when its data
-//! exists.
+//! exists. Churn, Performance and the active people are read as Home shows
+//! them (D-388).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -18,12 +19,14 @@ use serde::{Deserialize, Serialize};
 use crate::{Aside, FullBoard};
 
 mod ended;
+mod home;
 mod standing;
 mod users;
 mod weekly;
 pub use ended::{Ended, RELEASE_DAYS};
+pub use home::HomeDays;
 pub use standing::{
-    Behind, GoalStanding, Spread, Standing, behind, goal_of, reached, standing, standings,
+    Behind, GoalStanding, Spread, Standing, behind, goal_of, reached, standing, standings, wanted,
 };
 pub use users::{AdoptionSeries, WeekUsers, fold_adoption, fold_users};
 pub use weekly::weekly;
@@ -56,6 +59,9 @@ pub const KPIS: &[(&str, &str, bool, bool)] = &[
     ("signup_rate", "Visitor → account rate", true, true),
     ("weekly_retention", "Week-1 retention", true, true),
     ("not_great", "Not great answers", false, true),
+    ("churn", "Churn", false, true),
+    ("performance", "Performance", true, true),
+    ("active_people", "Active people", true, false),
 ];
 
 /// KPIs kept for the goals set on them before, never offered for a new
@@ -72,6 +78,8 @@ pub fn business_kpis(map: Option<&FeatureMap>) -> Vec<String> {
         "paid_conversion",
         "signup_rate",
         "weekly_retention",
+        "churn",
+        "performance",
     ]
     .iter()
     .map(|k| (*k).to_owned())
@@ -136,6 +144,7 @@ pub fn why_not(kpi: &str, map: Option<&FeatureMap>, b: &FullBoard, w: &Weekly) -
                 Some(_) => (!has()).then(|| "no visitor in the last 30 days".to_owned()),
             }
         }
+        "churn" | "performance" => (!has()).then(|| home::why_not(kpi, b)),
         "weekly_retention" => (!has())
             .then(|| "no weekly cohort of new users has finished its first week yet".to_owned()),
         k => {
@@ -361,6 +370,8 @@ pub struct Weekly {
     pub adoption_of: i64,
     /// The share of *Not great* answers, for the app and per feature (#1124).
     pub not_great: crate::not_great::Weeks,
+    /// What is read over the days of Home (D-388).
+    pub home: HomeDays,
 }
 
 /// Revenue for goals (#714): the 30 days ending today and ending each
@@ -455,6 +466,9 @@ pub fn kpi_values_with(b: &FullBoard, w: &Weekly, kpi: &str) -> (Option<f64>, Ve
     if let Some(v) = crate::not_great::values(&w.not_great, kpi) {
         return v;
     }
+    if let Some(v) = home::values(b, w, kpi) {
+        return v;
+    }
     let (current, series) = kpi_values(b, kpi);
     if !series.is_empty() {
         return (current, series);
@@ -506,7 +520,8 @@ pub fn weekly_series(w: &Weekly, kpi: &str) -> Vec<(String, f64)> {
     }
     match kpi {
         "dau" => w.dau.clone(),
-        "mau" => w.mau.clone(),
+        // Four weeks are 28 days: the active people at the end of each.
+        "mau" | "active_people" => w.mau.clone(),
         "stickiness" => w.stickiness.clone(),
         "lcp_p75" => w.vitals.get("LCP").cloned().unwrap_or_default(),
         "inp_p75" => w.vitals.get("INP").cloned().unwrap_or_default(),
@@ -620,12 +635,13 @@ pub fn label_is_share(label: &str) -> bool {
 
 /// The KPIs that come from the people measured in detail alone, in a project
 /// with anonymous users (D-322).
-const OF_PEOPLE: [&str; 5] = [
+const OF_PEOPLE: [&str; 6] = [
     "stickiness",
     "paid_conversion",
     "signup_rate",
     "weekly_retention",
     "not_great",
+    "churn",
 ];
 
 /// Whether a goal is on one of [`OF_PEOPLE`], from its label or from its

@@ -244,6 +244,9 @@ pub struct RoleUse {
 pub struct Said {
     /// Feedbacks.
     pub total: i64,
+    /// The texts beside them: after a *Not great* answer, what agents
+    /// recorded, and the free answers to surveys.
+    pub texts: i64,
     /// Feedbacks with a rating.
     pub rated: i64,
     /// Their mean rating.

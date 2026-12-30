@@ -1,12 +1,12 @@
-//! The release notes card of the Releases page (#574, D-093): for the
-//! newest releases recorded with a commit range, the merged pull requests
+//! The notes of a release, in its line of the Releases page (#574, D-093),
+//! when it was recorded with a commit range: the merged pull requests
 //! the git host gave, grouped Added, Fixed, Changed, with "and K more",
 //! and the features its changed files touched (#576); or why there are
 //! none. From `releases.list`'s notes.
 
 use super::*;
 use openlens_engine::release_features::{ReleaseTouched, TouchedState};
-use openlens_engine::release_git::{ListedNotes, NotesState, ReleaseNotes};
+use openlens_engine::release_git::{NotesState, ReleaseNotes};
 
 fn more(n: i64, what: &str) -> Markup {
     html! { @if n > 0 { li.muted { "and " (n) " more " (what) } } }
@@ -34,7 +34,8 @@ fn touched(t: &ReleaseTouched) -> Markup {
     }
 }
 
-fn one(n: &ReleaseNotes) -> Markup {
+/// The notes of one release.
+pub(crate) fn one(n: &ReleaseNotes) -> Markup {
     html! {
         details open[n.state == NotesState::Ready && !n.groups.is_empty()] {
             summary {
@@ -94,24 +95,8 @@ fn one(n: &ReleaseNotes) -> Markup {
     }
 }
 
-/// The card: each listed release's notes, or the one reason none can be
-/// shown.
-pub(crate) fn notes_card(n: &ListedNotes) -> Markup {
-    html! {
-        section.card.wide aria-labelledby="rel-notes-h" {
-            h2 #rel-notes-h { "Release notes" }
-            @let how = "Written from the merged pull requests of each release's commit range, read from GitHub once an hour. No author is kept. The finding on a production release is written back to GitHub: a commit status, a note in its GitHub release, a comment on each pull request, and an issue when it says regressed. A release without a finding gets nothing.";
-            // Not set up: the reason leads, the how is one click away.
-            @if let Some(why) = &n.unavailable {
-                p.small { "Not available: " (why) }
-                details { summary.muted.small { "How release notes work" } p.muted.small { (how) } }
-            } @else {
-                p.muted.small { (how) }
-            }
-            @for r in &n.releases { (one(r)) }
-        }
-    }
-}
+/// How release notes are made.
+pub(crate) const HOW: &str = "Written from the merged pull requests of each release's commit range, read from GitHub once an hour. No author is kept. The finding on a production release is written back to GitHub: a commit status, a note in its GitHub release, a comment on each pull request, and an issue when it says regressed. A release without a finding gets nothing.";
 
 #[cfg(test)]
 mod tests {
@@ -155,11 +140,7 @@ mod tests {
         }];
         n.prs = 130;
         n.prs_more = 30;
-        let html = notes_card(&ListedNotes {
-            unavailable: None,
-            releases: vec![n],
-        })
-        .into_string();
+        let html = one(&n).into_string();
         assert!(html.contains("https://github.com/o/r/pull/42"));
         assert!(html.contains("and 30 more pull requests"));
     }
@@ -181,11 +162,7 @@ mod tests {
             skipped: 0,
             note: Some("3 changed files match no feature.".into()),
         });
-        let html = notes_card(&ListedNotes {
-            unavailable: None,
-            releases: vec![n],
-        })
-        .into_string();
+        let html = one(&n).into_string();
         assert!(html.contains("Features touched"));
         assert!(html.contains("export"));
         assert!(html.contains("3 changed files match no feature"));
@@ -193,13 +170,10 @@ mod tests {
 
     #[test]
     fn a_release_not_read_says_why_instead_of_an_empty_list() {
-        let html = notes_card(&ListedNotes {
-            unavailable: None,
-            releases: vec![notes(
-                NotesState::Pending,
-                Some("Not read from GitHub yet: the hourly pass reads it."),
-            )],
-        })
+        let html = one(&notes(
+            NotesState::Pending,
+            Some("Not read from GitHub yet: the hourly pass reads it."),
+        ))
         .into_string();
         assert!(html.contains("Not read from GitHub yet"));
         assert!(!html.contains("pushed directly"));

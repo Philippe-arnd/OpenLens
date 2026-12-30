@@ -30,8 +30,8 @@ mod replays;
 mod second_factor;
 mod welcome_account;
 pub(crate) use appearance::{
-    current_admin, current_latest_release, current_name, current_portfolio, current_projects,
-    current_signed, current_waiting, display_layer,
+    current_admin, current_latest_release, current_name, current_payment, current_portfolio,
+    current_projects, current_signed, current_waiting, display_layer,
 };
 use assets::*;
 pub(crate) use board_view::render_board;
@@ -168,10 +168,23 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/p/{project}/ask/privacy", post(crate::ask::privacy))
         .route("/p/{project}/ask/sent", get(crate::ask::sent))
         .route("/p/{project}/ask/export.md", get(crate::ask::export))
-        .route("/p/{project}/tickets", get(crate::tickets::list))
+        .route("/p/{project}/tickets", get(crate::tickets::moved))
         .route("/p/{project}/tickets/target", post(crate::tickets::target))
         // Next actions (#715, D-114).
         .route("/p/{project}/actions", get(crate::next_actions::page))
+        // Before the pages by id: an id is a hash, never this word.
+        .route(
+            "/p/{project}/actions/history",
+            get(crate::next_history::page),
+        )
+        .route(
+            "/p/{project}/actions/{action}",
+            get(crate::next_action_page::page),
+        )
+        .route(
+            "/p/{project}/actions/{action}/record",
+            post(crate::next_action_page::record),
+        )
         .route(
             "/p/{project}/actions/{action}/approve",
             post(crate::next_actions::approve),
@@ -220,7 +233,7 @@ pub(crate) fn routes() -> Router<AppState> {
         )
         .route(
             "/p/{project}/features",
-            get(crate::features::moved).post(crate::features::edit),
+            get(crate::features_list::page).post(crate::features::edit),
         )
         .route(
             "/p/{project}/features/{file}",
@@ -249,7 +262,12 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/audit", get(crate::audit_log::page))
         .route("/audit.csv", get(crate::audit_log::csv))
         .route("/p/{project}/breakdown", get(crate::explore::breakdown))
+        .route("/p/{project}/accounts", get(crate::explore::accounts))
         .route("/p/{project}/audience", get(crate::explore::audience))
+        .route(
+            "/p/{project}/audience/visitors",
+            get(crate::explore::visitors),
+        )
         .route("/p/{project}/forms", get(crate::explore::forms))
         .route("/p/{project}/acquisition", get(crate::explore::acquisition))
         .route("/p/{project}/retention", get(crate::explore::retention))
@@ -270,6 +288,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/p/{project}/goals/{gid}/delete",
             post(crate::goals::delete),
+        )
+        .route(
+            "/p/{project}/goals/{gid}/change",
+            post(crate::goals::change),
         )
         .route(
             "/p/{project}/objectives",
@@ -344,6 +366,8 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/assets/toast/{file}", get(password_toggle::toast_js))
         .route("/assets/filters/{file}", get(password_toggle::filters_js))
         .route("/assets/info/{file}", get(password_toggle::info_js))
+        .route("/assets/goal/{file}", get(password_toggle::goal_js))
+        .route("/assets/cards/{file}", get(password_toggle::cards_js))
         .route("/assets/favicon.svg", get(favicon))
         .route("/favicon.ico", get(favicon))
         .route("/theme/{mode}", get(set_theme))

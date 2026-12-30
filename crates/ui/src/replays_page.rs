@@ -1,121 +1,349 @@
-//! The list of the recorded sessions. The player is in `manage.rs`.
+//! The list of the recorded sessions (#1390): who, what happened as a line
+//! drawn by the server, what they used and how it ended. The player is in
+//! `manage.rs`.
+
+use openlens_engine::commands::replays::{End, Recording, Replays, Show, Used};
+use openlens_replay::View;
 
 use super::*;
-use crate::tables::Col;
+use crate::draw::{percent, ratio};
+use crate::list_cells::{Column, and_list, cell, count_of, names, search_box};
+use crate::replay_story::when;
+use crate::rows::{Choice, filter_pill, line_title, link_line, pills, show_more};
 
-/// What each replay row shows besides its recording.
+/// What the Replays page shows.
 #[derive(Debug, Clone, Copy)]
-pub struct ReplayRows<'a> {
-    /// Comments per session.
-    pub comments: &'a [(String, i64)],
-    /// Frictions and errors per session, when derived already (#1061).
-    pub tallies:
-        &'a std::collections::BTreeMap<String, openlens_engine::session_digest::story::Tally>,
+pub struct ReplaysView<'a> {
+    /// The recordings.
+    pub read: &'a Replays,
+    /// The choice of the address, none when it has none.
+    pub show: Option<&'a str>,
+    /// Only this person's.
+    pub who: Option<&'a str>,
+    /// Part of a person's id or of a page's address.
+    pub search: &'a str,
+    /// The order and the least activity asked for (#404).
+    pub view: View,
+    /// It starts after the latest ones.
+    pub older: bool,
+    /// Why this share of the sessions is recorded (#327).
+    pub rate: &'a openlens_engine::ReplayRate,
 }
 
-/// Recorded sessions, most recent or most active first, optionally only
-/// those with more than some active time (#404).
-pub fn replays(
-    p: &ProjectInfo<'_>,
-    list: &[openlens_replay::Summary],
-    who: Option<&str>,
-    view: openlens_replay::View,
-    tz: &str,
-    rows: ReplayRows<'_>,
-    rate: &openlens_engine::ReplayRate,
-) -> Markup {
-    let ReplayRows { comments, tallies } = rows;
-    let min_minutes = view.min_active_secs / 60;
-    let cols = [
-        Col::Shown("Started"),
-        Col::Shown("User"),
-        Col::Shown("Struggle"),
-        Col::Num("Active time"),
-        Col::Num("Size"),
-        Col::Num("Comments"),
-        Col::Hidden("Play"),
-    ];
-    // (UTC start as `local_time` reads it, the recording).
-    let rows: Vec<(String, &openlens_replay::Summary)> = list
-        .iter()
-        .map(|r| (r.started.format("%Y-%m-%d %H:%M:%S").to_string(), r))
-        .collect();
-    let row = |(_, r): &(String, &openlens_replay::Summary), time: &str| {
-        let secs = (r.updated - r.started).num_seconds().max(0) as f64;
-        html! {
-            tr {
-                td.when.muted { (time) }
-                td { a.mono href=(crate::replay_story::list_href(p.id, Some(&r.distinct_id), view)) title="Only this user's recordings" { (r.distinct_id) } }
-                // Counted once derived (D-155); a row not derived yet is left blank.
-                td.tallies { @if let Some(t) = tallies.get(&r.session_id) { (crate::replay_story::tally_tags(t)) } }
-                td.num { @match r.active_secs {
-                    Some(a) if (a as f64) + 60.0 < secs => { (duration(a as f64)) " active" br; span.muted.small { "open " (duration(secs)) } }
-                    Some(a) => { (duration(a.max(1) as f64)) }
-                    None => { (duration(secs)) }
-                } }
-                td.num.muted { (compact((r.bytes / 1024) as i64)) " kB" }
-                td.num { @match comments.iter().find(|(s, _)| *s == r.session_id) {
-                    Some((_, n)) => { (n) span.sr-only { " comments" } },
-                    None => span.muted { "—" },
-                } }
-                td { a.btn.sm href={ "/p/" (p.id) "/replays/" (url_enc(&r.session_id)) } { (icon("play")) "Play" } }
+/// The closest two dots of a line may be, as a share of the longest line.
+/// Closer, they would touch: at most 26 dots are drawn.
+const APART: f64 = 0.04;
+
+/// A part of the address that can change.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Own {
+    Who,
+    Search,
+    Sort,
+    Active,
+    Show,
+}
+
+impl ReplaysView<'_> {
+    /// What the address holds beside the filters, without `less`.
+    fn own(&self, less: &[Own]) -> Vec<(&'static str, String)> {
+        let minutes = self.view.min_active_secs / 60;
+        let all = [
+            (Own::Who, "u", self.who.map(str::to_owned)),
+            (
+                Own::Search,
+                "search",
+                Some(self.search.to_owned()).filter(|s| !s.is_empty()),
+            ),
+            (
+                Own::Sort,
+                "sort",
+                self.view.by_active.then(|| "active".to_owned()),
+            ),
+            (
+                Own::Active,
+                "active",
+                (minutes > 0).then(|| minutes.to_string()),
+            ),
+            (Own::Show, "show", self.show.map(str::to_owned)),
+        ];
+        all.into_iter()
+            .filter(|(own, ..)| !less.contains(own))
+            .filter_map(|(_, k, v)| Some((k, v?)))
+            .collect()
+    }
+
+    /// The page without `less`, with `more`.
+    fn href(&self, pid: &str, f: &Filters, less: &[Own], more: &[(&str, &str)]) -> String {
+        let own = self.own(less);
+        let mut page: Vec<(&str, &str)> = own.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        page.extend_from_slice(more);
+        crate::explore::filtered_href(pid, "/replays", f, &page)
+    }
+}
+
+/// "5:58", or "1:02:09" from an hour on.
+fn clock(secs: i64) -> String {
+    let (h, m, s) = (secs / 3600, secs % 3600 / 60, secs % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// "5 min 58 s", for a reader who does not see the line.
+fn spoken(secs: i64) -> String {
+    let (h, m, s) = (secs / 3600, secs % 3600 / 60, secs % 60);
+    let mut said = Vec::new();
+    for (n, unit) in [(h, "h"), (m, "min"), (s, "s")] {
+        if n > 0 {
+            said.push(format!("{n} {unit}"));
+        }
+    }
+    if said.is_empty() {
+        "0 s".into()
+    } else {
+        said.join(" ")
+    }
+}
+
+/// The dots of a session: each a place between 0 and 1, and whether an error
+/// is there. `share` is its length against the longest one. Moments that
+/// would touch are one dot, an error when one of them is.
+fn dots(r: &Recording, share: f64) -> Vec<(f64, bool)> {
+    let mut out: Vec<(f64, bool)> = Vec::new();
+    for m in &r.moments {
+        let at = ratio(m.ms as f64, r.secs as f64 * 1000.0) * share;
+        match out.last_mut() {
+            Some(last) if at - last.0 < APART => last.1 |= m.error,
+            _ => out.push((at, m.error)),
+        }
+    }
+    out
+}
+
+/// What happened in a session: a line as long as it lasted against the
+/// longest one shown, with a dot at each moment. Its sentence counts them
+/// all.
+fn drawing(r: &Recording, longest: i64) -> Markup {
+    let share = ratio(r.secs as f64, longest as f64);
+    let (errors, struggles) = r.tally.map_or((0, 0), |t| (t.errors, t.frictions));
+    let mut said = format!(
+        "{}, {}",
+        spoken(r.secs),
+        count_of((errors + struggles) as i64, "moment", "moments")
+    );
+    if errors > 0 {
+        said.push_str(&format!(", {}", count_of(errors as i64, "error", "errors")));
+    }
+    html! {
+        span.rp-line {
+            span.num.muted.small aria-hidden="true" { (clock(r.secs)) }
+            svg width="100%" height="14" role="img" aria-label=(said) focusable="false" {
+                line x1="0" x2=(percent(share)) y1="7" y2="7" {}
+                @for (at, error) in dots(r, share) {
+                    @if error { circle.err cx=(percent(at)) cy="7" r="5" {} }
+                    @else { circle cx=(percent(at)) cy="7" r="3" {} }
+                }
             }
         }
+    }
+}
+
+/// A feature by its name in the map.
+fn called(u: &Used) -> Markup {
+    html! { (u.name.as_deref().unwrap_or(&u.feature)) }
+}
+
+/// The features a session used, the first three by name.
+fn used(r: &Recording, unknown: bool) -> Markup {
+    if r.used.is_empty() {
+        let why = if unknown { "Not read" } else { "No feature" };
+        return html! { span.muted { (why) } };
+    }
+    html! {
+        @for (i, u) in r.used.iter().take(3).enumerate() { @if i > 0 { ", " } (called(u)) }
+        @if r.used.len() > 3 { " and " (r.used.len() - 3) " more" }
+    }
+}
+
+/// How a session ended for the features with a success event.
+fn ended(r: &Recording) -> Markup {
+    let of = |ends: &[End]| -> Vec<&Used> {
+        let has = |u: &&Used| u.end.is_some_and(|e| ends.contains(&e));
+        r.used.iter().filter(has).collect()
     };
-    // Day groups only when the rows are in time order.
-    let body = if view.by_active {
-        html! { @for x in &rows { (row(x, &local_time(&x.0, tz, false))) } }
-    } else {
-        crate::tables::day_rows(&rows, |x| x.0.as_str(), tz, cols.len(), row)
-    };
-    layout(
+    let not = of(&[End::NotFinished]);
+    let done = of(&[End::Finished, End::FinishedAfterError]);
+    match (done.is_empty(), not.is_empty()) {
+        (true, true) => html! { span.muted { "Not known" } },
+        (true, false) => html! { "Did not finish" },
+        (false, true) if done.iter().any(|u| u.end == Some(End::FinishedAfterError)) => {
+            html! { "Finished after an error" }
+        }
+        (false, true) => html! { "Finished" },
+        (false, false) => {
+            let left: Vec<Markup> = not.iter().map(|u| called(u)).collect();
+            html! { "Did not finish " (and_list(&left)) }
+        }
+    }
+}
+
+const HAPPENED: Column<'static> = ("What happened", true);
+const USED: Column<'static> = ("Used", true);
+const ENDED: Column<'static> = ("In the end", true);
+
+fn recording_line(pid: &str, tz: &str, r: &Recording, longest: i64, unknown: bool) -> Markup {
+    let mut at = when(r.started, tz);
+    if let Some(first) = at.get(..1).map(str::to_uppercase) {
+        at.replace_range(..1, &first);
+    }
+    if let Some(b) = &r.browser {
+        at = format!("{at}, {b}");
+    }
+    link_line(
+        &format!("/p/{pid}/replays/{}", url_enc(&r.session)),
+        html! {
+            (line_title(&r.person, &at))
+            @if r.read {
+                (cell(HAPPENED, drawing(r, longest)))
+            } @else {
+                (cell(HAPPENED, html! { span.muted { span.num.small { (clock(r.secs)) } " Not read yet" } }))
+            }
+            (cell(USED, used(r, unknown)))
+            (cell(ENDED, ended(r)))
+        },
+    )
+}
+
+/// The three choices, each with how many it holds.
+fn choices(pid: &str, f: &Filters, v: &ReplaysView<'_>) -> Markup {
+    let c = &v.read.counts;
+    let all = [
+        (
+            "Something went wrong",
+            "troubled",
+            c.troubled,
+            Show::Troubled,
+        ),
+        ("With an error", "errors", c.errors, Show::Errors),
+        ("All", "all", c.all, Show::All),
+    ]
+    .map(|(label, name, n, show)| {
+        let href = v.href(pid, f, &[Own::Show], &[("show", name)]);
+        (label, compact(n as i64), href, v.read.show == show)
+    });
+    let all: Vec<Choice<'_>> = all
+        .iter()
+        .map(|(label, n, href, on)| Choice {
+            label,
+            count: Some(n),
+            href,
+            on: *on,
+        })
+        .collect();
+    pills("Which sessions", &all)
+}
+
+/// What narrows the list beside its three choices, each with its cross.
+fn in_use(pid: &str, f: &Filters, v: &ReplaysView<'_>) -> Markup {
+    let minutes = v.view.min_active_secs / 60;
+    if v.who.is_none() && v.view == View::default() {
+        return html! {};
+    }
+    html! {
+        div.pills {
+            @if let Some(w) = v.who { (filter_pill(&format!("Only {w}"), &v.href(pid, f, &[Own::Who], &[]))) }
+            @if v.view.by_active { (filter_pill("Most active first", &v.href(pid, f, &[Own::Sort], &[]))) }
+            @if minutes > 0 { (filter_pill(&format!("More than {minutes} min active"), &v.href(pid, f, &[Own::Active], &[]))) }
+        }
+    }
+}
+
+/// Why nothing is listed.
+fn nothing(pid: &str, f: &Filters, v: &ReplaysView<'_>) -> Markup {
+    let c = &v.read.counts;
+    let narrowed = v.who.is_some() || !v.search.is_empty() || v.view.min_active_secs > 0;
+    if c.all > 0 {
+        let word = if v.read.show == Show::Errors {
+            "an error"
+        } else {
+            "a problem"
+        };
+        return html! { p.muted { "None of these sessions has " (word) " among those that were read." } };
+    }
+    if narrowed || f.environment != "production" {
+        let every = format!("/p/{pid}/replays?show=all");
+        return html! {
+            p.muted { "No recorded session matches in these days. " a href=(every) { "Show every recording" } }
+        };
+    }
+    let install = format!("/p/{pid}/settings/install");
+    empty_state(
+        "play",
+        "No recordings yet: the SDK records sessions once a page has loaded, and they show up here within seconds.",
+        Some(("Check the install", install.as_str())),
+    )
+}
+
+/// The recorded sessions, newest first.
+pub fn replays(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &ReplaysView<'_>) -> Markup {
+    let list = &v.read.recordings;
+    let longest = list.iter().map(|r| r.secs).max().unwrap_or(0);
+    let own = v.own(&[]);
+    let own: Vec<(&str, &str)> = own.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let kept = v.own(&[Own::Search]);
+    let kept: Vec<(&str, &str)> = kept.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let unread = v.read.unread;
+    layout_in(
         "Replays",
         Some(p),
+        crate::components::context_bar_kept(p.id, b, f, "/replays", &own, false),
         html! {
-            div.heading {
-                div {
-                    h1 { "Replays" }
-                    p.muted {
-                        "Recorded sessions, " (if view.by_active { "most active first" } else { "most recent first" }) ". Inputs are always masked."
+            (page_head(&PageHead {
+                title: "Replays",
+                about: Some(html! {
+                    "Recorded sessions. What people type is masked. Of the filters, only the environment applies. " (rate_reason(v.rate))
+                }),
+                line: html! {
+                    (count_of(v.read.counts.all as i64, "session", "sessions")) " recorded, last " (v.read.days) " days."
+                },
+                actions: crate::page_parts::more_menu("replays-more", "Order and length", html! {
+                    a href=(v.href(p.id, f, &[Own::Sort], &[("sort", "active")])) { "Most active first" }
+                    a href=(v.href(p.id, f, &[Own::Active], &[("active", "5")])) { "More than 5 min active" }
+                }),
+            }))
+            section.card.rp-list {
+                div.title-row {
+                    h2 { "Sessions" }
+                    (crate::glossary::bubble("replays-list", "this list", html! {
+                        "The line is the length of the session. A dot is a moment: a click without effect, fast clicks, a correction, a step back, a search without a result, a click on the help, or an error. "
+                        "How it ended is known for the features whose success event is in the map."
+                    }))
+                }
+                div.list-head {
+                    (search_box(&format!("/p/{}/replays", p.id), "search", "Find a person or a page", v.search, f, &kept))
+                    (choices(p.id, f, v))
+                }
+                (in_use(p.id, f, v))
+                @if unread > 0 {
+                    p.muted.small {
+                        (count_of(unread as i64, "session is", "sessions are")) " not read yet: what happened there comes once the session is over."
                     }
-                    p.muted { "Frictions are dead clicks, rage clicks, U-turns and corrected fields. A row shows them once its recording has been read for the board's insights or the frictions tool, and stays blank until then." }
-                    p.muted { (rate_reason(rate)) }
                 }
-            }
-            form.card.refine method="get" action={ "/p/" (p.id) "/replays" } aria-label="Sort and filter" data-autosubmit {
-                @if let Some(w) = who { input type="hidden" name="u" value=(w); }
-                label { "Sort"
-                    select name="sort" {
-                        option value="recent" selected[!view.by_active] { "Most recent first" }
-                        option value="active" selected[view.by_active] { "Most active first" }
-                    }
-                }
-                label { "More than (min active)"
-                    input type="number" name="active" min="0" max="1440" step="1" value=[(min_minutes > 0).then_some(min_minutes)] placeholder="0";
-                }
-                button type="submit" { "Show" }
-            }
-            @if let Some(w) = who {
-                p.active-filters { "Only " strong { (w) } a href=(crate::replay_story::list_href(p.id, None, view)) aria-label="Show everyone" { "Show everyone ×" } }
-            }
-            @if list.is_empty() {
-                @if min_minutes > 0 {
-                    @let text = format!("No recording has more than {min_minutes} min of active time: lower it to see shorter sessions.");
-                    @let all = format!("/p/{}/replays", p.id);
-                    (empty_state("play", &text, Some(("Show every recording", all.as_str()))))
+                @if list.is_empty() {
+                    (nothing(p.id, f, v))
                 } @else {
-                    @let install = format!("/p/{}/settings/install", p.id);
-                    (empty_state("play", "No recordings yet: the SDK records sessions once a page has loaded, and they show up here within seconds.", Some(("Check the install", install.as_str()))))
+                    p.rp-key.small.muted {
+                        svg width="12" height="12" aria-hidden="true" focusable="false" { circle.err cx="6" cy="6" r="5" {} } "Error"
+                        svg width="12" height="12" aria-hidden="true" focusable="false" { circle cx="6" cy="6" r="3" {} } "Struggle"
+                    }
+                    (names("Who", &[HAPPENED, USED, ENDED]))
+                    @for r in list { (recording_line(p.id, &f.tz, r, longest, !v.read.missing.is_empty())) }
+                    @if let Some(next) = &v.read.next { (show_more(&v.href(p.id, f, &[], &[("cursor", next)]), "Show more")) }
                 }
-            } @else {
-                (crate::tables::TableCard {
-                    label: "Recorded sessions",
-                    head: html! {},
-                    cols: &cols,
-                    body,
-                    foot: crate::tables::pager(&format!("{} recording{} · times in {}", list.len(), if list.len() == 1 { "" } else { "s" }, tz_label(tz)), &[]),
-                }
-                .render())
+                @if v.older { p.small { a href=(v.href(p.id, f, &[], &[])) { "Back to the latest" } } }
             }
         },
     )
@@ -144,19 +372,5 @@ fn rate_reason(r: &openlens_engine::ReplayRate) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn the_rate_reason_names_the_budget_in_force() {
-        let floor = openlens_engine::replay_rate::DAILY_BUDGET;
-        let r = openlens_engine::ReplayRate {
-            rate: 0.5,
-            active_users: 10_000,
-            day: "2026-11-26".into(),
-            budget: floor * 3,
-            sample_rate: 0.2,
-        };
-        let why = super::rate_reason(&r);
-        assert!(why.contains(&r.budget.to_string()), "{why}");
-        assert!(!why.contains(&format!("{floor} recordings")), "{why}");
-    }
-}
+#[path = "replays_page_tests.rs"]
+mod tests;

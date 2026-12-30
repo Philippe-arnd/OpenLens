@@ -1,0 +1,10 @@
+/* UI v4: the recorded sessions, each a line as long as it lasted. */
+@layer components {
+  .rp-list :is(.ll-names > span, .ll-cell).wide:nth-child(2) { flex: 0 1 260px; }
+  .rp-line { display: flex; align-items: center; gap: 10px; } .rp-line .num { flex: 0 0 48px; }
+  :is(.rp-line, .rp-key) svg { overflow: visible; } .rp-line svg { flex: 1; min-width: 0; margin-right: 6px; }
+  .rp-line line { stroke: var(--field-line); stroke-width: 2; }
+  :is(.rp-line, .rp-key) circle { fill: var(--muted); } :is(.rp-line, .rp-key) circle.err { fill: var(--bad); }
+  .rp-key { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; } .rp-key svg + svg { margin-left: 10px; } .rp-list > .pills { margin: 0 0 12px; }
+  @media (max-width: 640px) { .rp-list .lline .ll-cell.wide:nth-child(2) { flex: 1 1 100%; } .rp-list .list-head .pills { flex-wrap: wrap; } }
+}

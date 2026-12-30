@@ -218,26 +218,41 @@ async fn page(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let surveys = match read(&state, &p.id).await {
-        Ok(s) => s,
-        Err(e) => return unread(&e),
+    let caller = crate::commands::caller(&state, &headers);
+    let input = surveys::ListInput {
+        project: p.id.clone(),
+        ..surveys::ListInput::default()
     };
+    let read = match surveys::List::run(&state, &caller, input).await {
+        Ok(r) => r,
+        Err(e) => return unread(&e.to_string()),
+    };
+    if let Some(why) = &read.results_unread {
+        tracing::warn!(project = %p.id, why, "the answers of the surveys could not be read");
+    }
+    let asked: Vec<Survey> = read.surveys.iter().map(|x| x.survey.clone()).collect();
+    let (sizes, map) = tokio::join!(
+        crate::cohorts::sizes(&state, &p.id, &asked),
+        crate::load_map(&state, &p.id)
+    );
     let viewer = auth::viewer(&state, &headers);
-    let admin = viewer.as_ref().is_some_and(|v| v.admin);
-    let texts = crate::commands::caller(&state, &headers).detail;
-    let res = results(&state, &p.id, &surveys, texts).await;
-    let res = res.as_deref().map_err(String::as_str);
-    let sizes = crate::cohorts::sizes(&state, &p.id, &surveys).await;
-    let may_change = viewer.is_some_and(|v| v.can_wire());
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
         key: &p.api_key,
     };
-    crate::web::html_page(
-        StatusCode::OK,
-        openlens_ui::surveys(&info, &surveys, res, &sizes, admin, may_change),
-    )
+    let unknown = read.results_unread.as_deref().unwrap_or(UNREAD);
+    let view = openlens_ui::SurveysView {
+        surveys: &read.surveys,
+        results: read.results.as_deref().ok_or(unknown),
+        days: &(&read.period).into(),
+        texts: read.texts,
+        map: map.as_ref().map(|(m, _)| m),
+        sizes: &sizes,
+        admin: viewer.as_ref().is_some_and(|v| v.admin),
+        may_change: viewer.is_some_and(|v| v.can_wire()),
+    };
+    crate::web::html_page(StatusCode::OK, openlens_ui::surveys(&info, &view))
 }
 
 #[derive(Deserialize)]

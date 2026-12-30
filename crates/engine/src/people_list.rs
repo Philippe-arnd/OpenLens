@@ -10,6 +10,8 @@
 //! A closed day comes from `person_day`, whatever the map it was rolled up
 //! with, like the totals.
 
+use std::collections::HashMap;
+
 use chrono::Utc;
 use openlens_featuremap::FeatureMap;
 use openlens_query::{QueryEngine, STORED_PERSON_DAY};
@@ -227,22 +229,28 @@ pub async fn read(
     })
 }
 
-/// A row of [`page_sql`], for a period of `n` days before `today`.
-fn listed(r: &Map<String, Value>, today: i64, n: i64) -> Option<Listed> {
+/// The active days that the bits of a row hold, for a period of `n` days
+/// before `today`, oldest first.
+fn active(r: &Map<String, Value>, today: i64, n: i64) -> Vec<String> {
     let on = |ago: i64| {
         let word = int(r, if ago < WORD { "w0" } else { "w1" });
         (word >> (ago % WORD)) & 1 == 1
     };
+    (0..n)
+        .rev()
+        .filter(|ago| on(*ago))
+        .map(|ago| date(today - 1 - ago))
+        .collect()
+}
+
+/// A row of [`page_sql`], for a period of `n` days before `today`.
+fn listed(r: &Map<String, Value>, today: i64, n: i64) -> Option<Listed> {
     Some(Listed {
         id: text(r, "who")?,
         role: None,
         account: None,
         small_account: false,
-        days: (0..n)
-            .rev()
-            .filter(|ago| on(*ago))
-            .map(|ago| date(today - 1 - ago))
-            .collect(),
+        days: active(r, today, n),
         last_day: date(int(r, "last").min(today)),
         state: match text(r, "state")?.as_str() {
             "new" => State::New,
@@ -253,24 +261,29 @@ fn listed(r: &Map<String, Value>, today: i64, n: i64) -> Option<Listed> {
     })
 }
 
-/// The query of a page and its values: the id, the state, the last day and
-/// the days of the period as bits, bit 0 being yesterday.
-///
-/// The people are grouped by the id as it was stored, then by who they are,
-/// as [`spans::people`] does. The states follow
-/// [`crate::use_shape::count_changes`] for the last period.
-async fn page_sql(
+/// How many days a query of [`day_rows`] reads.
+#[derive(Clone, Copy)]
+struct Window {
+    /// Now.
+    now: chrono::DateTime<Utc>,
+    /// Days of the period, whose bits are given.
+    n: i64,
+    /// Days read before today, whole periods.
+    read: i64,
+}
+
+/// The days of everybody as a query, a row per person and source: `who`, the
+/// periods they were active in as bits (`used`, bit 0 the last one), their
+/// last day, and the days of the period as bits (`w0`, `w1`), bit 0 being
+/// yesterday.
+async fn day_rows(
     q: &QueryEngine,
     project: &str,
     map: Option<&FeatureMap>,
     f: &Filters,
-    ask: Ask<'_>,
-) -> Result<(String, openlens_sqlgen::Params)> {
-    let mut params = f.params()?;
-    let now = Utc::now();
-    let today = now.timestamp().div_euclid(86_400);
-    let (n, back) = (ask.period.period_days(), days_read(ask.period));
-    let read = n * (periods(ask.period) + 1);
+    Window { now, n, read }: Window,
+) -> Result<String> {
+    let (today, back) = (now.timestamp().div_euclid(86_400), read + 1);
     let all = spans::everyone(f);
     let (rolled, _) = board_people::days_of_any_map(q, project, now, back).await?;
     let (skip, rolled) = board_people::split(&rolled, now, back, &all, &role_of(map));
@@ -309,6 +322,61 @@ async fn page_sql(
             followed = only_followed(daily, "person_of(person)"),
         ));
     }
+    Ok(rows)
+}
+
+/// The days of the last `n`, up to yesterday (UTC), on which each of `ids`
+/// was active, oldest first. Somebody who was not is absent.
+///
+/// # Errors
+/// A filter is refused, or the days cannot be read.
+pub async fn days_of(
+    q: &QueryEngine,
+    project: &str,
+    map: Option<&FeatureMap>,
+    f: &Filters,
+    (ids, n): (&[&str], i64),
+) -> Result<HashMap<String, Vec<String>>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let n = n.clamp(1, 2 * WORD);
+    let now = Utc::now();
+    let today = now.timestamp().div_euclid(86_400);
+    let mut params = f.params()?;
+    let rows = day_rows(q, project, map, f, Window { now, n, read: n }).await?;
+    let of = crate::whole::among(&mut params, "who", ids);
+    let sql = format!(
+        "SELECT who, bit_or(w0) AS w0, bit_or(w1) AS w1 FROM ({rows}) AS d WHERE {of} \
+         GROUP BY who LIMIT {}",
+        ids.len()
+    );
+    let rows = q.with_params(&params).sql(project, &sql).await?.rows;
+    Ok(rows
+        .iter()
+        .filter_map(|r| Some((text(r, "who")?, active(r, today, n))))
+        .collect())
+}
+
+/// The query of a page and its values: the id, the state, the last day and
+/// the days of the period as bits, bit 0 being yesterday.
+///
+/// The people are grouped by the id as it was stored, then by who they are,
+/// as [`spans::people`] does. The states follow
+/// [`crate::use_shape::count_changes`] for the last period.
+async fn page_sql(
+    q: &QueryEngine,
+    project: &str,
+    map: Option<&FeatureMap>,
+    f: &Filters,
+    ask: Ask<'_>,
+) -> Result<(String, openlens_sqlgen::Params)> {
+    let mut params = f.params()?;
+    let now = Utc::now();
+    let today = now.timestamp().div_euclid(86_400);
+    let n = ask.period.period_days();
+    let read = n * (periods(ask.period) + 1);
+    let rows = day_rows(q, project, map, f, Window { now, n, read }).await?;
     let found = match ask.search {
         None => String::new(),
         Some(s) => {

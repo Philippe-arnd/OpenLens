@@ -34,7 +34,9 @@ pub struct GoalChange {
 }
 
 impl GoalChange {
-    fn is_empty(&self) -> bool {
+    /// Nothing to change.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
         self.target.is_none()
             && self.deadline.is_none()
             && self.releases.is_none()

@@ -171,6 +171,18 @@ fn sums(r: &openlens_query::QueryResult) -> BTreeMap<Option<String>, Sum> {
         .collect()
 }
 
+/// The rows of `sql`, when there is something to ask.
+async fn if_any(
+    q: &QueryEngine,
+    project: &str,
+    sql: Option<&str>,
+) -> Result<Option<openlens_query::QueryResult>> {
+    match sql {
+        Some(sql) => Ok(Some(q.sql(project, sql).await?)),
+        None => Ok(None),
+    }
+}
+
 /// The first of `releases` (the last one first) that came after `last`.
 fn next_release(releases: &[LatestRelease], last: i64) -> Option<String> {
     releases
@@ -228,6 +240,14 @@ pub async fn read(
     let before_sql = before
         .map(|b| Ok::<_, EngineError>(by_feature(rows(&src, &by_map, f, b, now)?)))
         .transpose()?;
+    // After a period that is over, what they used again until now.
+    let later = Span {
+        start: span.end,
+        end: 0,
+    };
+    let later_sql = (span.end > 0 && !daily)
+        .then(|| Ok::<_, EngineError>(by_feature(rows(&src, &by_map, f, later, now)?)))
+        .transpose()?;
     let (first, last) = period.bounds();
     let came = format!(
         "SELECT feature, day, events, first_ts, last_ts FROM ({}) c WHERE first_ts IS NOT NULL",
@@ -252,15 +272,10 @@ pub async fn read(
         "SELECT count(DISTINCT session_id) AS n, \
          count(DISTINCT CASE WHEN errors > 0 THEN session_id END) AS bad FROM ({visits}) s"
     );
-    let earlier = async {
-        match &before_sql {
-            Some(sql) => asked.sql(project, sql).await.map(Some),
-            None => Ok(None),
-        }
-    };
-    let (used, earlier, active, sessions, releases, unavailable_days) = futures::join!(
+    let (used, earlier, later, active, sessions, releases, unavailable_days) = futures::join!(
         asked.sql(project, &now_sql),
-        earlier,
+        if_any(asked, project, before_sql.as_deref()),
+        if_any(asked, project, later_sql.as_deref()),
         asked.sql(project, &days_sql),
         asked.sql(project, &sessions_sql),
         arrivals(q, project, &f.environment, from, now),
@@ -268,6 +283,7 @@ pub async fn read(
     );
     let used = sums(&used?);
     let earlier = earlier?.map(|r| sums(&r));
+    let later = later?.map(|r| sums(&r)).unwrap_or_default();
     let active: BTreeSet<String> = active?.rows.iter().filter_map(|r| text(r, "day")).collect();
     let unknown: BTreeSet<String> = unknown.iter().map(ToString::to_string).collect();
     let releases_unread = releases.is_err();
@@ -299,6 +315,9 @@ pub async fn read(
             let (uses, last) = of(&used).unwrap_or_default();
             let was = earlier.as_ref().map(|all| of(all).unwrap_or_default());
             let last = last.or(was.and_then(|(_, last)| last))?;
+            let last = of(&later)
+                .and_then(|(_, l)| l)
+                .map_or(last, |l| l.max(last));
             Some(Used {
                 key: key.clone(),
                 name: feature_name(m, key),

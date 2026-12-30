@@ -145,7 +145,9 @@ async fn a_feature_with_errors_on_its_page_gives_the_numbers_not_a_verdict() {
         "33%",
         "Sessions with errors",
         "Where people struggle",
-        "Its pages",
+        "Performance of its pages",
+        "Finished",
+        "Used by, per day",
         "Who uses it",
     ] {
         assert!(page.contains(s), "{s} missing");

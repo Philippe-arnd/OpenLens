@@ -40,6 +40,7 @@ fn fine() -> Measures {
         performance: None,
         said: Some(Said {
             total: 12,
+            texts: 0,
             rated: 10,
             mean: Some(4.2),
             latest: None,
@@ -119,6 +120,7 @@ fn errors_a_stopped_event_or_one_person_are_measures_not_a_state() {
     m.errors.with_errors = 66;
     m.said = Some(Said {
         total: 2,
+        texts: 0,
         rated: 1,
         mean: Some(1.0),
         latest: None,
@@ -399,6 +401,7 @@ fn a_target_is_checked_from_the_first_value_and_not_without_one() {
     });
     m.said = Some(Said {
         total: 3,
+        texts: 0,
         rated: 0,
         mean: None,
         latest: None,

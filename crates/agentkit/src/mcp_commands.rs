@@ -285,7 +285,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "set_ticket_target",
             effect: Effect::Destructive,
-            description: "Set the project's GitHub repository (owner/name); empty unsets it. The issues recorded on it with `record_ticket` are read to know when they close and get the finding on them as a comment, and the findings on its releases are written back to it. OpenLens opens no issue. Every project shares the GitHub token, which a person sets on the Tickets page, so this needs an admin token for every project: with another one, file `tickets.target` with `request_approval`.",
+            description: "Set the project's GitHub repository (owner/name); empty unsets it. The issues recorded on it with `record_ticket` are read to know when they close and get the finding on them as a comment, and the findings on its releases are written back to it. OpenLens opens no issue. Every project shares the GitHub token, which a person sets on the Install page of the project's settings, so this needs an admin token for every project: with another one, file `tickets.target` with `request_approval`.",
             input_schema: json!({"type":"object","properties":with(json!({"repo":{"description":"The GitHub repository as owner/name; empty unsets it","type":"string"}})),"required":["repo"]}),
         },
         ToolSpec {
@@ -477,7 +477,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "feature_trend",
             effect: Effect::ReadOnly,
-            description: "One feature day by day over a period (the last 28 whole days by default), with as many days before: `users`, `share` of the active users, `finished` (its users who reached its success event) and `error_sessions`. Each has `value`, `before` and one value per day; a share has its 95% `range`, the range of its `change`, and how it stands `against` its goal. No verdict: a range that holds the target, or a change that holds 0, is too close to call. `unread` says what could not be read.",
+            description: "One feature day by day over a period (the last 28 whole days by default), with as many days before: `users`, `share` of the active users, `finished` (its users who reached its success event), `error_sessions` and `performance` (visits that did well on its pages). Each has `value`, `before` and one value per day; a share has its 95% `range`, the range of its `change`, and how it stands `against` its goal. No verdict: a range that holds the target, or a change that holds 0, is too close to call. `unread` says what could not be read.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "key":{"description":"The feature's key, as in the feature map","type":"string"},
                 "from":{"description":"First day, YYYY-MM-DD (90 days at most)","type":"string"},

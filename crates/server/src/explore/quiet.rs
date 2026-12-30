@@ -7,12 +7,12 @@ use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::churn::Quiet;
 use openlens_engine::commands::explore as cmd;
 use openlens_engine::commands::{Caller, Command, Error};
+use openlens_ui::FormErrors;
 
 use super::{not_found, project};
 use crate::AppState;
 use crate::api::FilterQuery;
 use crate::auth;
-use crate::web::html_page;
 
 /// The limits of the quiet users in a page's query or a form, as typed: an
 /// empty box is no limit, and one that cannot be read or is out of range
@@ -113,7 +113,7 @@ pub(crate) struct AudienceForm {
     #[serde(flatten)]
     f: FilterQuery,
     #[serde(default)]
-    holdout: Option<u8>,
+    holdout: String,
     #[serde(default)]
     idle_days: String,
     #[serde(default)]
@@ -122,7 +122,8 @@ pub(crate) struct AudienceForm {
 
 /// `POST /p/{id}/churn/audience` (admins, #269): a flag, off, listing the
 /// quiet users the form's limits keep, with a control group, for a win-back nudge behind
-/// `openlens.isEnabled(key)`.
+/// `openlens.isEnabled(key)`. Refused, the page comes back with the dialog
+/// open and the reason inside.
 pub(crate) async fn make_audience(
     _: crate::access::ProjectWrite,
     State(state): State<AppState>,
@@ -133,27 +134,38 @@ pub(crate) async fn make_audience(
     let Some(p) = project(&state, &id).await else {
         return not_found("No such project.");
     };
-    let input = cmd::MakeAudienceInput {
-        project: p.id.clone(),
-        holdout: form.holdout,
-        quiet: quiet_typed(&form.idle_days, &form.min_drop),
-        filters: Some(form.f.filters(&auth::tz_for(&state, &headers))),
-    };
-    let made = match cmd::MakeAudience::run(&state, &Caller::default(), input).await {
-        Ok(made) => made,
-        Err(Error::NotFound) => return not_found("No such project."),
-        Err(Error::Unavailable(e)) => return not_found(&e),
-        Err(Error::Invalid(e)) => {
-            return html_page(
-                StatusCode::BAD_REQUEST,
-                openlens_ui::message("Nobody to list", &e),
-            );
+    let filters = form.f.filters(&auth::tz_for(&state, &headers));
+    let quiet = quiet_typed(&form.idle_days, &form.min_drop);
+    let field = openlens_ui::HOLDOUT_FIELD;
+    let typed = form.holdout.trim();
+    let made = match typed.parse::<u8>().ok().filter(|share| *share <= 50) {
+        None if !typed.is_empty() => {
+            Err(FormErrors::field(field, "Give a share between 0 and 50."))
         }
-        Err(Error::Storage(e)) => {
-            return html_page(
-                StatusCode::BAD_REQUEST,
-                openlens_ui::message("Can't make it", &e),
-            );
+        holdout => {
+            let input = cmd::MakeAudienceInput {
+                project: p.id.clone(),
+                holdout,
+                quiet,
+                filters: Some(filters.clone()),
+            };
+            match cmd::MakeAudience::run(&state, &Caller::default(), input).await {
+                Ok(made) => Ok(made),
+                Err(Error::NotFound) => return not_found("No such project."),
+                Err(Error::Unavailable(e)) => return not_found(&e),
+                Err(Error::Invalid(e) | Error::Storage(e)) => Err(FormErrors::form(&e)),
+            }
+        }
+    };
+    let made = match made {
+        Ok(made) => made,
+        Err(errors) => {
+            let asked = super::churn::Asked {
+                quiet,
+                admin: true,
+                flag_errors: errors.keep(field, typed),
+            };
+            return super::churn::content(state, p, filters, asked).await;
         }
     };
     crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &made.said);

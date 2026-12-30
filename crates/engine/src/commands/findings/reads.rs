@@ -147,6 +147,8 @@ fn kpi(b: &FullBoard, w: &Weekly, key: &str, read: &str, trend: bool) -> Option<
         "lcp_p75" => vital("LCP"),
         "inp_p75" => vital("INP"),
         "cls_p75" => vital("CLS"),
+        "churn" => b.churn.as_ref().map(|c| c.active_at_start),
+        "performance" => Some(w.home.performance.visits),
         _ => None,
     });
     let series = goals::weekly_series(w, key);

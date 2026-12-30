@@ -1,61 +1,55 @@
-//! Teams that grow on People › Audience (#1103): per account, its
-//! invitations, its seats and how far its members got, under the
-//! accounts' health. Nothing when the app sends no invitation and no
-//! seats. Numbers only (D-200).
+//! Teams that grow (#1103), on the Accounts page: per account, its
+//! invitations, its seats and how far its members got. Nothing when the app
+//! sends no invitation and no seats. Numbers only (D-200).
 
 use crate::*;
 use openlens_engine::accounts::Accounts;
+use openlens_engine::teams::Team;
 
-/// A count, or a dash when there is none to give.
-fn count(n: Option<i64>) -> Markup {
-    html! { @match n { Some(n) => { (compact(n)) }, None => span.muted { "—" } } }
+/// What the line of an account says of its team, label by label: only what
+/// is known.
+pub(super) fn facts(t: &Team) -> Vec<(&'static str, Markup)> {
+    let mut out = Vec::new();
+    if let Some(i) = &t.invitations {
+        out.push((
+            "Invitations",
+            html! { (compact(i.sent)) " sent, " (compact(i.accepted)) " accepted" },
+        ));
+    }
+    if let Some(s) = &t.seats {
+        out.push((
+            "Seats",
+            html! { (compact(s.used)) " used by its known users, " (compact(s.paid)) " paid" },
+        ));
+    }
+    if let Some(n) = t.reached_success {
+        out.push((
+            "Success",
+            html! {
+                (compact(n)) " reached a success event"
+                @if let Some(s) = t.reached_success_share { " (" (pct(s)) ")" }
+            },
+        ));
+    }
+    if let Some(d) = t.days_to_three_members {
+        out.push((
+            "Days to 3 members",
+            html! { (format!("{d:.1}")) ", from its first member's signup to its third's" },
+        ));
+    }
+    out
 }
 
-/// The section, or nothing when the app says nothing about teams.
-pub(super) fn section(x: &Accounts) -> Markup {
-    let teams: Vec<_> = x
-        .accounts
-        .iter()
-        .filter_map(|a| Some((a, a.team.as_ref()?)))
-        .collect();
-    if teams.is_empty() && x.invitations.is_none() {
-        return html! {};
-    }
+/// The invitations of every account together, the small ones too; nothing
+/// when the app sends none.
+pub(super) fn invitations(x: &Accounts) -> Markup {
     html! {
-        section.card.pad.stack aria-labelledby="teams-h" {
-            div.section-head {
-                h2 id="teams-h" { "Teams that grow" }
-                @if let Some(i) = &x.invitations {
-                    span.muted.small {
-                        (compact(i.sent)) " invitations sent · " (compact(i.accepted)) " accepted"
-                        @if let Some(n) = i.accepted_of_sent { " · " (compact(n)) " of those sent" }
-                    }
-                }
+        @if let Some(i) = &x.invitations {
+            p.muted.small {
+                "Invitations, all accounts together: " (compact(i.sent)) " sent, " (compact(i.accepted)) " accepted"
+                @if let Some(n) = i.accepted_of_sent { ", " (compact(n)) " of those sent" }
+                "."
             }
-            @if !teams.is_empty() {
-                div.scroll { table.plain {
-                    thead { tr {
-                        th scope="col" { "Account" }
-                        (th_num("Invitations sent")) (th_num("Accepted")) (th_num("Seats used"))
-                        (th_num("Seats paid")) (th_num("Reached a success event")) (th_num("Days to 3 members"))
-                    } }
-                    tbody { @for (a, t) in &teams {
-                        tr {
-                            th scope="row" { (a.account) }
-                            td.num { (count(t.invitations.map(|i| i.sent))) }
-                            td.num { (count(t.invitations.map(|i| i.accepted))) }
-                            td.num { (count(t.seats.map(|s| s.used))) }
-                            td.num { (count(t.seats.map(|s| s.paid))) }
-                            td.num {
-                                (count(t.reached_success))
-                                @if let Some(s) = t.reached_success_share { " " span.muted.small { (pct(s)) } }
-                            }
-                            td.num { @match t.days_to_three_members { Some(d) => { (format!("{d:.1}")) }, None => span.muted { "—" } } }
-                        }
-                    } }
-                } }
-            }
-            p.muted.small { "Last " (x.days) " days in " (x.environment) ". Seats used: the account's known users. Days to 3 members: from its first member's signup to its third's. Accounts with fewer than 3 known users are not named; their invitations are in the total." }
         }
     }
 }
@@ -66,8 +60,8 @@ mod tests {
     use openlens_engine::teams::Invitations;
 
     #[test]
-    fn invitations_show_and_an_app_without_them_sees_no_section() {
-        assert!(section(&Accounts::default()).into_string().is_empty());
+    fn invitations_show_and_an_app_without_them_sees_no_word_of_them() {
+        assert!(invitations(&Accounts::default()).into_string().is_empty());
         let x = Accounts {
             invitations: Some(Invitations {
                 sent: 7,
@@ -76,8 +70,8 @@ mod tests {
             }),
             ..Accounts::default()
         };
-        let html = section(&x).into_string();
-        assert!(html.contains("7 invitations sent"), "{html}");
+        let html = invitations(&x).into_string();
+        assert!(html.contains("7 sent, 4 accepted"), "{html}");
         assert!(!html.contains("of those sent"), "{html}");
     }
 }

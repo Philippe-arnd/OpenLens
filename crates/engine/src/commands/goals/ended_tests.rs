@@ -33,12 +33,7 @@ fn row(id: &str, value: Option<f64>, today: NaiveDate) -> GoalRow {
 fn evaluated(rows: Vec<GoalRow>) -> Evaluated {
     Evaluated {
         rows,
-        past: Vec::new(),
-        choices: Vec::new(),
-        objectives: Vec::new(),
-        unavailable: Vec::new(),
-        unread: None,
-        release_days: Vec::new(),
+        ..Evaluated::default()
     }
 }
 
@@ -127,6 +122,8 @@ fn an_end_is_stored_once_and_the_objective_still_finds_the_goal() {
     let rows = super::super::objective_rows(vec![o], &ev.rows, &ev.past);
     assert!(rows[0].bad, "it was missed");
     assert_eq!(rows[0].results.len(), 1);
+    let kr = &rows[0].results[0];
+    assert!(kr.ended.is_some() && kr.current == Some(0.5), "as it ended");
     assert!(read::<Objective>(&meta, &p, OBJECTIVES).unwrap().is_empty());
 }
 

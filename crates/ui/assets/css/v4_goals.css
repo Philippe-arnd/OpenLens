@@ -1,0 +1,42 @@
+/* UI v4: the lines of the Goals page (#1337) */
+@layer components {
+  .goals-page { display: flex; flex-direction: column; gap: 20px; }
+  .goal-list .title-row { margin: 0 0 6px; } .goal-list h2 { margin: 0; font-size: 16px; } .goal-list h3 { margin: 16px 0 6px; font-size: var(--step-0); }
+  .goal-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; border-top: 1px solid var(--line-2); }
+  :is(.title-row, p, summary) + :is(.goal-line, .goal-free) { border-top: 0; }
+  .goal-line > .btn { margin-top: 8px; }
+  .goal-line .ll-title, .goal-free .ll-title { flex: 0 1 220px; }
+  .gl-value { flex: 0 0 76px; font-weight: 600; font-size: 16px; }
+  .gl-range { flex: 1 1 160px; min-width: 120px; } .gl-goal { flex: 0 0 110px; } .gl-read { flex: 0 0 176px; }
+  /* No range is known: no colour. */
+  .gl-quiet .rline { --c: var(--muted); } .gl-quiet .rline .wanted { fill: var(--muted); }
+  .goal-line .ll-facts dd { flex: 1; }
+  .goal-free { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; min-height: 56px; padding: 8px 0; border-top: 1px solid var(--line-2); }
+  .gl-suggest { flex: 1 1 180px; }
+  .goals-over > summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-weight: 500; cursor: pointer; list-style: none; }
+  .goals-over > summary::-webkit-details-marker { display: none; }
+  .goals-over[open] > summary > .icon { rotate: 180deg; }
+  .goal-list > .goals-over { border-top: 1px solid var(--line-2); }
+  /* An objective, then its key results as small goal lines (#1339). */
+  .objective { padding: 8px 0 12px; border-top: 1px solid var(--line-2); } :is(h2, summary) + .objective { border-top: 0; }
+  .obj-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 44px; }
+  .goal-kr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; min-height: 40px; padding: 4px 0 4px 16px; }
+  .goal-kr .ll-title { flex: 0 1 204px; } .goal-kr .ll-title strong { font-weight: 500; }
+  /* The dialog that sets or changes one (#1338). */
+  .goal-two { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 16px; }
+  .goal-step { display: flex; } .goal-step input { flex: 1; min-width: 0; text-align: center; font-weight: 600; }
+  .goal-today { min-height: 24px; margin: 0; }
+  .goal-more > summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; cursor: pointer; list-style: none; }
+  .goal-more > summary::-webkit-details-marker { display: none; } .goal-more[open] > summary > .icon { rotate: 180deg; }
+  .goal-more[open] > :not(summary) { margin-bottom: 16px; }
+  .goal-guard { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 4px 8px; } .goal-guard > :not(select, input) { grid-column: 1 / -1; }
+  @media (max-width: 640px) {
+    .goal-two { grid-template-columns: 1fr; }
+    #set-goal :is(.btn, input, select) { min-height: 44px; font-size: 16px; } .goal-step .btn { min-width: 44px; }
+    :is(.goal-line, .goal-free, .goal-kr) .ll-title { flex: 1 1 calc(100% - 110px); }
+    :is(.gl-range, .gl-read) { flex: 1 1 100%; } .gl-goal { flex: 1 1 100%; color: var(--muted); } .gl-goal::before { content: "Goal: "; }
+    .gl-read { order: 1; } .gl-range { order: 2; } .gl-goal { order: 3; }
+    .goal-line .ll-facts div:has(.mchart) { display: block; }
+    .goal-kr { padding-left: 0; } :is(.goal-free, .obj-head) .btn { min-height: 44px; }
+  }
+}

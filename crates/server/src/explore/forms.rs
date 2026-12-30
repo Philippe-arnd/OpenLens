@@ -2,7 +2,10 @@
 
 use super::*;
 
-/// `GET /p/{id}/forms` (#232).
+/// The days read when the filters name no period: those of `explore.forms`.
+const DAYS: i64 = 30;
+
+/// `GET /p/{id}/forms` (#232, #1394).
 pub(crate) async fn forms(
     _: crate::access::Session,
     State(state): State<AppState>,
@@ -13,10 +16,14 @@ pub(crate) async fn forms(
     let Some(p) = project(&state, &id).await else {
         return not_found("No such project.");
     };
-    let Ok(q) = serde_urlencoded::from_str::<FilterQuery>(&raw.unwrap_or_default()) else {
+    let raw = raw.unwrap_or_default();
+    let Ok(q) = serde_urlencoded::from_str::<crate::board_query::BoardQuery>(&raw) else {
         return not_found("Unreadable filters.");
     };
-    let f = q.filters(&auth::tz_for(&state, &headers));
+    let f = match q.filters(&auth::tz_for(&state, &headers)) {
+        Ok(f) => f,
+        Err(e) => return cant_show(&e.to_string()),
+    };
     let map = crate::load_map(&state, &p.id).await;
     let caller = Caller::default();
     let input = cmd::FormsInput {
@@ -24,8 +31,9 @@ pub(crate) async fn forms(
         filters: f.clone(),
         days: None,
     };
-    let (b, list) = tokio::join!(
+    let (b, period, list) = tokio::join!(
         filter_bar(&state, &p.id, &f, map.as_ref().map(|(m, _)| m)),
+        f.period(&state.query, &p.id, DAYS),
         cmd::Forms::run(&state, &caller, input)
     );
     let info = openlens_ui::ProjectInfo {
@@ -33,14 +41,16 @@ pub(crate) async fn forms(
         name: &p.name,
         key: &p.api_key,
     };
-    match (b, list) {
-        (Ok(b), Ok(mut list)) => {
-            // "Replay a session that gave up" only when it was recorded (#1040).
+    match (b, period, list) {
+        (Ok(mut b), Ok(period), Ok(mut list)) => {
+            b.window = Some(period.window());
+            // "Watch one that gave up" only when it was recorded (#1040).
             crate::replay::keep_recorded(&state, &p.id, &mut list, |x| &mut x.abandoned_session)
                 .await;
-            html_page(StatusCode::OK, openlens_ui::forms(&info, &b, &f, &list))
+            let page = openlens_ui::forms(&info, &b, &f, &(&period).into(), &list);
+            html_page(StatusCode::OK, page)
         }
-        (Err(e), _) => cant_show(&e.to_string()),
-        (_, Err(e)) => cant_show(&e.to_string()),
+        (Err(e), ..) | (_, Err(e), _) => cant_show(&e.to_string()),
+        (.., Err(e)) => cant_show(&e.to_string()),
     }
 }

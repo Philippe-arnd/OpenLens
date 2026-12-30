@@ -202,9 +202,15 @@ pub fn rules_page(p: &ProjectInfo<'_>, v: &RulesPage<'_>) -> Markup {
             (always(p, v))
             @if let Some(o) = v.orders { (crate::orders::orders_section(p, o)) }
             (folded(&base, v))
-            @if let Some(f) = v.form { (rule_dialog(&base, f, v.orders.is_some_and(|o| f.known && o.uses(f.key)), &kept(&base, f.key, v))) }
+            @if let Some(f) = v.form { (rule_dialog(&base, f, (v.orders.is_some_and(|o| f.known && o.uses(f.key)), f.known && paused(f.key, v)), &kept(&base, f.key, v))) }
         },
     )
+}
+
+/// Whether the stored rule `key` is paused now.
+fn paused(key: &str, v: &RulesPage<'_>) -> bool {
+    let of = |r: &RuleView| r.key == key && r.state == State::Paused;
+    v.rules.iter().any(of)
 }
 
 /// What the dialog of a stored rule adds under its form; nothing for a new
@@ -667,6 +673,36 @@ mod tests {
         let lost = RulesPage { always: None, ..v };
         let html = rules_page(&info(), &lost).into_string();
         assert!(html.contains("cannot be read now") && !html.contains(">Off</span>"));
+    }
+
+    /// Saving a rule makes it warn: the dialog of a paused one says so first.
+    #[test]
+    fn the_dialog_of_a_paused_rule_says_that_saving_starts_it() {
+        let said = |state: State| {
+            let rule = Rule {
+                state,
+                ..Rule::default()
+            };
+            let rules = [view("silence", rule.clone())];
+            let form = crate::RuleForm {
+                key: "silence",
+                known: true,
+                rule,
+                tz: "UTC",
+                ..crate::RuleForm::default()
+            };
+            let v = RulesPage {
+                admin: true,
+                tz: "UTC",
+                rules: &rules,
+                form: Some(&form),
+                ..RulesPage::default()
+            };
+            let html = rules_page(&info(), &v).into_string();
+            html.contains("It warns again as soon as you save it.")
+        };
+        assert!(said(State::Paused));
+        assert!(!said(State::Active));
     }
 
     #[test]

@@ -37,16 +37,21 @@ mod delivery;
 mod dependencies_table;
 mod page_parts;
 pub use css::CSS;
-pub use dependencies_table::ErrorsBackend;
+mod errors_page;
+pub use errors_page::{ErrorsView, errors};
 mod detail;
 mod entry;
 mod environments;
 mod events;
 mod explore;
+mod feature_dots;
 mod feature_health;
+mod feature_overview;
 mod feature_page;
 mod features;
+mod features_list;
 mod form_errors;
+mod person_page;
 mod person_story;
 mod struggle;
 pub use form_errors::FormErrors;
@@ -68,13 +73,19 @@ mod get_started;
 mod glossary;
 mod goals;
 mod goto;
-pub use feedback_page::feedback_page;
+pub use feedback_page::{FeedbackView, feedback_page};
 mod handbook;
 pub use handbook::handbook_page;
 mod heatmap;
 mod icons;
 mod info_script;
 pub use info_script::{INFO_JS, info_file, info_src, info_tag};
+mod list_cells;
+pub use list_cells::Days;
+mod cards_script;
+pub use cards_script::{CARDS_JS, cards_file, cards_src, cards_tag};
+mod goal_script;
+pub use goal_script::{GOAL_JS, goal_file, goal_src, goal_tag};
 mod live;
 mod live_screens;
 mod maintainers;
@@ -115,8 +126,10 @@ mod project_settings;
 mod release_impact;
 mod release_notes;
 mod release_runtime;
+mod release_top;
 mod release_verdict;
 mod releases;
+mod releases_list;
 mod replays_page;
 mod routes_page;
 mod rule_dialog;
@@ -139,7 +152,6 @@ mod status_page;
 mod surveys_page;
 pub use instance_status::instance_status_page;
 mod team;
-mod tickets_page;
 mod timeline_page;
 mod totp;
 mod uptime_page;
@@ -168,17 +180,19 @@ pub use board_job::{JobView, board_job};
 pub use check_ins::{CheckInRow, CheckInsView, check_ins_card};
 pub use components::*;
 pub use connect_app::*;
-pub use cost::board_confirm;
+pub use cost::{board_confirm, period_confirm};
 pub use detail::{Confirm, Pending, RowActions};
 pub use digest_email::{EmailPart, EmailView, email_html};
 pub use digest_page::*;
 pub use entry::{
     WelcomeAccount, login, login_continue, message, message_html, welcome, welcome_account,
 };
-pub use events::events;
+pub use events::{Curve, EventCount, EventsView, events};
 pub use explore::*;
+pub use feature_overview::{FeatureMeasure, FeatureOverview};
 pub use feature_page::*;
 pub use features::*;
+pub use features_list::*;
 pub use flags_page::*;
 pub use flow::*;
 pub use forms_page::*;
@@ -193,30 +207,34 @@ pub use maintainers::{MemberStart, SharedProject, invite_maintainers_page, membe
 pub use maintenance::{MaintenanceRow, MaintenanceView};
 pub use manage::*;
 pub use my_tokens::{MyTokensView, my_tokens};
-pub use next_actions::next_actions;
+pub use next_actions::{
+    ActionsAt, PastView, RecommendationAt, next_actions, next_history, recommendation,
+};
 use openlens_engine::{Board, EventRow, Filters};
 pub use pages_page::*;
 pub use people::*;
+pub use person_page::{PersonPage, person};
 pub use portfolio::portfolio;
 pub use profile::*;
 pub use project_settings::*;
+pub use release_top::TopRelease;
 pub use releases::*;
 pub use replays_page::*;
-pub use routes_page::routes_page;
+pub use routes_page::{RoutesAsk, routes_page};
 pub use rule_dialog::{DaysAndHours, RuleForm, Watch};
 pub use rules_page::{AlwaysOn, RulesPage, rules_page};
 pub use s3_holdings::S3Holdings;
 pub(crate) use shell::{Crumbs, NAV, layout, layout_in, layout_with, population_note};
 pub use shell::{
     FILTERS_END, FILTERS_START, MenuProject, NavProject, PAGE_START, set_admin_source,
-    set_icon_source, set_name_source, set_nav_project_source, set_population_source,
-    set_portfolio_source, set_projects_source, set_signed_source, set_waiting_source,
+    set_icon_source, set_name_source, set_nav_project_source, set_payment_source,
+    set_population_source, set_portfolio_source, set_projects_source, set_signed_source,
+    set_waiting_source,
 };
 pub use slo::{AvailabilityView, availability_card};
 pub use status_page::{StatusComponentRow, StatusPageCard, state_words, status_page};
 pub use surveys_page::*;
 pub use team::*;
-pub use tickets_page::*;
 pub use timeline_page::*;
 pub use totp::{TotpCard, login_code, totp_recovery_codes};
 pub use uptime_page::*;
@@ -543,6 +561,9 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod pages_page_tests;
 
 #[cfg(test)]
 mod behaviour_tests;

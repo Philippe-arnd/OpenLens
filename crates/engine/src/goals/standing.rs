@@ -30,6 +30,17 @@ pub enum Standing {
 }
 
 impl Standing {
+    /// Its key, as the API writes it.
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Better => "better",
+            Self::Close => "close",
+            Self::Worse => "worse",
+        }
+    }
+
     /// Plain words; empty when there is nothing to say.
     #[must_use]
     pub fn label(self) -> &'static str {
@@ -77,10 +88,16 @@ pub struct Behind {
 }
 
 impl Behind {
-    const EXACT: Self = Self {
+    /// Of a number of people.
+    pub(super) const EXACT: Self = Self {
         spread: Spread::Exact,
         n: None,
     };
+
+    /// Of the share of visits that did well.
+    pub(super) fn visits(v: &crate::performance::Visits) -> Self {
+        Self::share(v.share_range, v.visits)
+    }
 
     /// Of a share out of `n`, with its 95% range.
     fn share(range: Option<Range>, n: i64) -> Self {
@@ -95,6 +112,18 @@ impl Behind {
 #[must_use]
 pub fn reached(value: f64, target: f64, up: bool) -> bool {
     if up { value >= target } else { value <= target }
+}
+
+/// What a goal wants, in words: `8% or less`, `120 or more`.
+#[must_use]
+pub fn wanted(target: f64, up: bool, share: bool) -> String {
+    let target = if share {
+        crate::shares::limit(target)
+    } else {
+        let two = format!("{target:.2}");
+        two.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    format!("{target} or {}", if up { "more" } else { "less" })
 }
 
 /// How `value` stands against `target`, where higher is better with `up`.
@@ -148,6 +177,14 @@ pub(super) fn home_value(b: &Board, aside: Option<&Aside>, kpi: &str) -> Option<
         "stickiness" => Some(b.users.stickiness),
         "dau" => Some(b.users.dau as f64),
         "mau" => Some(b.users.mau as f64),
+        "churn" => b.churn.as_ref()?.churn_rate,
+        // Over the days that the board shows. A board with fixed windows has
+        // others than Home, and a goal is on those of Home (D-388).
+        "performance" => {
+            b.window.as_ref()?;
+            b.performance.as_ref()?.now.share
+        }
+        "active_people" => Some(b.window.as_ref()?.current.users as f64),
         "paid_conversion" => aside?
             .plans
             .as_ref()
@@ -169,10 +206,17 @@ fn feature<'a>(b: &'a Board, kpi: &str) -> Option<&'a crate::FeatureUse> {
 }
 
 /// What [`home_value`] is made from.
-fn home_behind(b: &Board, aside: Option<&Aside>, kpi: &str) -> Behind {
+pub(super) fn home_behind(b: &Board, aside: Option<&Aside>, kpi: &str) -> Behind {
     let s = &b.sessions;
     match kpi {
-        "dau" | "mau" => Behind::EXACT,
+        "dau" | "mau" | "active_people" => Behind::EXACT,
+        "churn" => b.churn.as_ref().map_or_else(Behind::default, |c| {
+            Behind::share(c.churn_rate_range, c.active_at_start)
+        }),
+        "performance" => b
+            .performance
+            .as_ref()
+            .map_or_else(Behind::default, |p| Behind::visits(&p.now)),
         "error_rate" => Behind::share(s.error_rate_range, s.count),
         "bounce_rate" => Behind::share(s.bounce_rate_range, s.count),
         "task_completion" => Behind::share(s.value.rate_range, s.value.started),
@@ -208,6 +252,9 @@ fn home_behind(b: &Board, aside: Option<&Aside>, kpi: &str) -> Behind {
 /// comes from the last week of a series has no known total, so no range.
 #[must_use]
 pub fn behind(b: &FullBoard, w: &Weekly, kpi: &str) -> Behind {
+    if let Some(found) = super::home::behind(b, w, kpi) {
+        return found;
+    }
     let aside = Some(&b.aside);
     if home_value(b, aside, kpi).is_some() {
         return home_behind(b, aside, kpi);
@@ -346,6 +393,14 @@ mod tests {
             Standing::None
         );
         assert_eq!(standing(None, Spread::Exact, 10.0, true), Standing::None);
+    }
+
+    #[test]
+    fn a_target_says_the_way_it_goes() {
+        assert_eq!(wanted(0.08, false, true), "8% or less");
+        assert_eq!(wanted(0.925, true, true), "92.5% or more");
+        assert_eq!(wanted(120.0, true, false), "120 or more");
+        assert_eq!(wanted(0.1, false, false), "0.1 or less");
     }
 
     fn goal(id: &str, kpi: &str, deadline: &str) -> Goal {

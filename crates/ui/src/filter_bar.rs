@@ -36,13 +36,13 @@ impl Ctx {
 /// the period's button, by its path. A page that starts to read the period
 /// asks for its button (`with_period`), which wins over this.
 const FIXED_PERIODS: &[(&str, &str)] = &[
+    ("/accounts", "Last 30 days"),
     ("/acquisition", "Last 90 days"),
-    ("/audience", "Last 30 days"),
+    ("/audience/visitors", "Last 30 days"),
     ("/breakdown", "Last 30 days"),
     ("/churn", "Last 90 days"),
-    ("/forms", "Last 30 days"),
-    ("/pages", "Last 30 days"),
-    ("/revenue", "Last 30 days"),
+    ("/replays", "Last 28 days"),
+    ("/routes", "Last 28 days"),
 ];
 
 /// What a page does with the period.
@@ -133,6 +133,14 @@ fn href(to: &str, pairs: &[(String, String)]) -> String {
         .map(|(k, v)| format!("{}={}", url_enc(k), url_enc(v)))
         .collect();
     format!("{to}?{}", query.join("&"))
+}
+
+/// The address `to` with every filter in use, the period too, and the page's
+/// own query.
+pub(crate) fn kept_href(to: &str, f: &Filters, page: &[(&str, &str)]) -> String {
+    let mut pairs = vec![("env".to_owned(), f.environment.clone())];
+    pairs.extend(kept_filters(f, Ctx::Env, page));
+    href(to, &pairs)
 }
 
 fn hidden_fields(pairs: &[(String, String)]) -> Markup {

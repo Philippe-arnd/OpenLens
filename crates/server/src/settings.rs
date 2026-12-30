@@ -85,7 +85,8 @@ pub(crate) struct Notice {
     /// *Install*: `?confirm=rotate`, the capture key's (#681).
     #[serde(default)]
     confirm: Option<String>,
-    /// *Sharing*: `?confirm=revoke&item=<id>`, that link's (#681).
+    /// *Sharing*: `?confirm=revoke&item=<id>`, that link's (#681);
+    /// *Install*: `?confirm=rotate&item=deploy-hook`, the hook's.
     #[serde(default)]
     item: Option<String>,
     /// *Install*: how to connect an app (#1335).
@@ -100,6 +101,10 @@ pub(crate) struct Notice {
     /// *Sharing*: the link just made, never from the query (#1408).
     #[serde(skip)]
     made: Option<String>,
+    /// *Install*: the deploy hook's URL just made, never from the query
+    /// (#1369).
+    #[serde(skip)]
+    hook: Option<String>,
 }
 
 /// The days of a re-labelling form: empty is the default, anything not a
@@ -231,6 +236,21 @@ pub(crate) async fn sharing_failed(
     tab_failed_at(state, headers, id, nq, tab, errors).await
 }
 
+/// The *Install* tab after a refused GitHub connection: a 400, its line open.
+pub(crate) async fn github_failed(
+    state: AppState,
+    headers: HeaderMap,
+    id: String,
+    errors: openlens_ui::FormErrors,
+) -> Response {
+    let nq = Notice {
+        edit: Some(openlens_ui::GITHUB_LINE.to_owned()),
+        ..Notice::default()
+    };
+    let tab = openlens_ui::SettingsTab::Install;
+    tab_failed_at(state, headers, id, nq, tab, errors).await
+}
+
 /// The *Sharing* tab with the link just made, shown this once (#1408).
 pub(crate) async fn link_made(
     state: AppState,
@@ -252,6 +272,31 @@ pub(crate) async fn link_made(
         id,
         Query(nq),
         openlens_ui::SettingsTab::Sharing,
+        openlens_ui::FormErrors::new(),
+    )
+    .await
+}
+
+/// The *Install* tab with the deploy hook's URL just made, shown this once
+/// (#1369).
+pub(crate) async fn hook_made(
+    viewer: crate::access::Signed,
+    state: AppState,
+    headers: HeaderMap,
+    id: String,
+    url: String,
+) -> Response {
+    let nq = Notice {
+        hook: Some(url),
+        ..Notice::default()
+    };
+    page_at(
+        viewer,
+        State(state),
+        headers,
+        id,
+        Query(nq),
+        openlens_ui::SettingsTab::Install,
         openlens_ui::FormErrors::new(),
     )
     .await
@@ -336,6 +381,22 @@ async fn page_at(
     } else {
         None
     };
+    let hook = if tab == openlens_ui::SettingsTab::Install {
+        install::hook_since(&state, &p.id, &zone)
+    } else {
+        Ok(None)
+    };
+    let github = if tab == openlens_ui::SettingsTab::Install {
+        match state.meta.project_setting(&p.id, "tickets_repo") {
+            Ok(repo) => Some((
+                repo.unwrap_or_default(),
+                crate::tickets::token(&state).is_some(),
+            )),
+            Err(e) => return unread(&e),
+        }
+    } else {
+        None
+    };
     // What OpenLens sees (#1317): from the board that Home counted last.
     let home = if tab == openlens_ui::SettingsTab::Install {
         crate::boards::kept_default(&state, &p, Some(&zone))
@@ -359,6 +420,7 @@ async fn page_at(
     let moved = nq.moved.map(environments_form::moved_words);
     let notice = match nq.done.as_deref() {
         Some("saved") => Some("Saved."),
+        Some("github") => Some("GitHub settings saved."),
         Some("icon") => Some("OpenLens looks for the icon again. Reload the page in a moment."),
         Some("rotated") => {
             Some("The key is changed: give the new one to every app that sends events.")
@@ -483,9 +545,20 @@ async fn page_at(
                 app_url: app_url.as_deref(),
                 detected_url: detected.as_deref(),
                 host: &host,
+                hook: openlens_ui::DeployHook {
+                    since: hook.as_ref().ok().and_then(Option::as_deref),
+                    unread: hook.is_err(),
+                    made: nq.hook.as_deref(),
+                },
                 arrivals,
                 via: openlens_ui::Via::parse(nq.via.as_deref()),
                 home: home.as_ref().map(|(b, _)| b.as_ref()),
+                github: github.as_ref().map(|(repo, token)| openlens_ui::Github {
+                    repo,
+                    token: *token,
+                    // Every project shares the token (D-254).
+                    admin: viewer.admin && viewer.projects.is_none(),
+                }),
                 admin: viewer.admin,
                 wire: viewer.can_wire(),
                 notice,

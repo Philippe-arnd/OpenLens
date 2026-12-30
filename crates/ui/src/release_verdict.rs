@@ -124,20 +124,18 @@ fn route_row(pid: &str, tz: &str, x: &ComparedRoute, previous: Option<&str>) -> 
     }
 }
 
-/// The newest release compared by layer, with its finding and its routes,
-/// times in `tz`. Without server stats, one line says how to get them.
+/// The newest release compared by layer with the days before it, and its
+/// routes, in its own line: times in `tz`. Without server stats, one line says how to get them.
 pub(crate) fn latest(pid: &str, l: &LatestCompared, tz: &str) -> Markup {
     let previous = l.previous_release.as_deref();
     html! {
-        section.card.wide aria-labelledby="ver-h" {
-            h2 id="ver-h" { "Release " code { (l.release) } " compared" }
-            p.muted.small {
+        section aria-labelledby="ver-h" {
+            h3 id="ver-h" {
                 @match previous {
-                    Some(p) => { "With " (p) ", in " (l.environment) ". The interval is where the difference lies 95 times in 100, however often you look; n is the sample before and now." }
-                    None => { "In " (l.environment) ", with nothing before it to compare with." }
+                    Some(p) => { "Against " (p) }
+                    None => "Its measures, with nothing before it to compare with"
                 }
             }
-            p { (concluded(l.finding.as_ref())) }
             (layers(&l.layers))
             // Runtime (#631): its line, or how to get one.
             // No server stats at all: one line for both, not two.
@@ -159,7 +157,7 @@ pub(crate) fn latest(pid: &str, l: &LatestCompared, tz: &str) -> Markup {
             (crate::tables::TableCard {
                 label: "Routes of the release",
                 head: html! {
-                    h2 { "Routes of the release" }
+                    h3 { "Routes of the release" }
                     a href={ "/p/" (pid) "/routes?env=" (url_enc(&l.environment)) } { "All routes" }
                 },
                 cols: &[
@@ -301,8 +299,8 @@ mod tests {
             "{backend}"
         );
         assert!(backend.contains("4 more"), "{backend}");
-        // Nobody concluded: said, and no word on what the numbers mean.
-        assert!(html.contains("Not analysed yet"), "{html}");
+        // No word on what the numbers mean, and nobody concluded: said.
+        assert!(concluded(None).into_string().contains("Not analysed yet"));
         for word in ["regressed", "healthy", "worse", "better"] {
             assert!(!html.contains(word), "{word}: {html}");
         }
@@ -325,9 +323,8 @@ mod tests {
 
     #[test]
     fn a_finding_is_shown_with_its_author_and_date_and_escaped() {
-        let mut l = compared(false, Vec::new());
-        l.finding = Some(finding("v2", "regressed", "<b>Checkout</b> fails"));
-        let html = latest("p1", &l, "UTC").into_string();
+        let said = finding("v2", "regressed", "<b>Checkout</b> fails");
+        let html = concluded(Some(&said)).into_string();
         assert!(html.contains("regressed") && html.contains("by claude"));
         assert!(html.contains("27 Dec 2026"), "{html}");
         assert!(html.contains("&lt;b&gt;Checkout"), "{html}");

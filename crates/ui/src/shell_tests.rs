@@ -97,12 +97,11 @@ fn the_sidebar_has_distinct_icons_and_every_page_keeps_its_url() {
         "/forms",
         "/churn",
         "/goals",
-        "/tickets",
         "/timeline",
         "/releases",
         "/revenue",
         "/flows",
-        "/map",
+        "/features",
         "/digest",
         "/settings",
         "/routes",
@@ -121,6 +120,8 @@ fn the_sidebar_has_distinct_icons_and_every_page_keeps_its_url() {
         let link = format!("href=\"/p/d{old}\"");
         assert!(page.contains(&link), "{old} is linked");
     }
+    // The map has no tab: the palette and the Features page lead to it.
+    assert!(page.contains("href=\"/p/d/map\""), "the map is linked");
     // The pages of all projects are in the project switch.
     let switch = &page[page.find("id=\"switch-menu\"").unwrap()..];
     let switch = &switch[..switch.find("</div>").unwrap()];
@@ -129,6 +130,29 @@ fn the_sidebar_has_distinct_icons_and_every_page_keeps_its_url() {
 
 thread_local! {
     static WAITING_NOW: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+thread_local! {
+    static PAID: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// #1357: without a payment *Revenue* is no tab, and the search still finds
+/// it.
+#[test]
+fn revenue_is_a_tab_once_a_project_had_a_payment() {
+    set_payment_source(|_| PAID.with(std::cell::Cell::get));
+    let tab = "href=\"/p/d/revenue\"";
+    for paid in [true, false] {
+        PAID.with(|p| p.set(paid));
+        let tabs = section_tabs("Churn", &demo()).into_string();
+        assert_eq!(tabs.contains(tab), paid, "{tabs}");
+        assert!(tabs.contains("href=\"/p/d/churn\""), "{tabs}");
+        let page = layout("Churn", Some(&demo()), html! {}).into_string();
+        assert!(page.contains(tab), "the search keeps it");
+    }
+    PAID.with(|p| p.set(true));
+    let (found, _) = crate::goto_sections("d", "revenue");
+    assert!(found.iter().any(|p| p.href == "/p/d/revenue"), "{found:?}");
 }
 
 /// The page *Events* with `n` decisions waiting in the project.
@@ -434,7 +458,8 @@ fn moved_pages_have_their_new_section_in_the_trail_the_tabs_and_the_sidebar() {
     for (title, section, first, path) in [
         ("Timeline", "Releases", "/releases", "/timeline"),
         ("Releases", "Releases", "/releases", "/releases"),
-        ("Goals", "Product", "/map", "/goals"),
+        ("Goals", "Product", "/features", "/goals"),
+        ("Features", "Product", "/features", "/features"),
         ("Revenue", "People", "/audience", "/revenue"),
     ] {
         let c = Crumbs::of(title, Some(&p)).render().into_string();

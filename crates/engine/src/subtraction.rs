@@ -342,7 +342,7 @@ fn effort_unknown(r: &Releases, env: &str, days: i64) -> Option<String> {
         return Some("the releases could not be read now: try again in a moment".to_owned());
     }
     if !r.linked {
-        return Some("no GitHub repository is linked, so the files each release changed are not read: an instance admin links the app's repository on the Tickets page".to_owned());
+        return Some("no GitHub repository is linked, so the files each release changed are not read: an instance admin links the app's repository on the Install page of the project's settings".to_owned());
     }
     if r.deployed == 0 {
         return Some(format!(
@@ -507,6 +507,8 @@ pub struct FeatureChanges {
 pub struct Changes {
     /// Days of releases read.
     pub days: i64,
+    /// A GitHub repository is linked: without it no effort is known.
+    pub linked: bool,
     /// Releases of the environment deployed in the period.
     pub releases: i64,
     /// Of them, matched to features with code paths.
@@ -523,7 +525,21 @@ pub struct Changes {
 /// query, so neither map health nor the board nor the revenue.
 #[must_use]
 pub fn changes<H: Host>(host: &H, project: &str, env: &str, m: &FeatureMap, days: i64) -> Changes {
-    let r = releases(host, project, env, Utc::now(), days);
+    changes_until(host, project, env, m, Utc::now(), days)
+}
+
+/// [`changes`] over the `days` days that end at `until`, for a page that
+/// shows a period of the past.
+#[must_use]
+pub fn changes_until<H: Host>(
+    host: &H,
+    project: &str,
+    env: &str,
+    m: &FeatureMap,
+    until: DateTime<Utc>,
+    days: i64,
+) -> Changes {
+    let r = releases(host, project, env, until, days);
     let unknown = effort_unknown(&r, env, days);
     let features = m.features.iter().map(|f| {
         let (effort, effort_unknown) = cost_of(f, &r, unknown.as_deref());
@@ -536,6 +552,7 @@ pub fn changes<H: Host>(host: &H, project: &str, env: &str, m: &FeatureMap, days
     });
     Changes {
         days,
+        linked: r.linked,
         releases: r.deployed,
         releases_matched: r.matched.len() as i64,
         features: features.collect(),
@@ -642,9 +659,10 @@ pub fn added(
     out
 }
 
-/// The releases of `env` deployed in the last `days` days, as matched to features (metadata only, no query). One whose deploy failed
-/// or has only started is not out: the next one has its changes, and would
-/// count them again.
+/// The releases of `env` deployed in the `days` days before `now`, as matched
+/// to features (metadata only, no query). One whose deploy failed or has only
+/// started is not out: the next one has its changes, and would count them
+/// again.
 fn releases<H: Host>(
     host: &H,
     project: &str,
@@ -662,7 +680,10 @@ fn releases<H: Host>(
         };
     };
     for d in deploys {
-        if d.environment != env || Status::parse(&d.status) != Some(Status::Succeeded) {
+        if d.environment != env
+            || d.at > now.timestamp()
+            || Status::parse(&d.status) != Some(Status::Succeeded)
+        {
             continue;
         }
         if let Some(r) = d.release.filter(|r| !names.contains(r)) {

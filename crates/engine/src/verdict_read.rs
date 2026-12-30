@@ -368,6 +368,31 @@ pub async fn compare_release(
     compare_at(q, project, scope, &ours, at, against, (now, DAYS)).await
 }
 
+/// [`compare_release`] for a page (#1368): the answer is kept as
+/// [`compare_latest`] keeps its own, so that a page opened again does not
+/// read both releases again.
+///
+/// # Errors
+/// A failed query.
+pub async fn compare_release_kept(
+    q: &QueryEngine,
+    project: &str,
+    scope: Scope<'_>,
+    releases: &[Release],
+    release: &str,
+    against: &Against,
+    now: DateTime<Utc>,
+) -> Result<Option<Report>> {
+    let Some(key) = latest_key(&scope, releases, now) else {
+        return Ok(None);
+    };
+    let key = format!("{key} {release:?} {against:?}");
+    let read = compare_release(q, project, scope, releases, release, against, now);
+    let kept = q.kept();
+    let r = kept.get(project, "release pair", key, |_| LATEST_FOR, Box::pin(read));
+    Ok(r.await?.value)
+}
+
 /// The newest release with traffic compared with the [`BASELINE_DAYS`]
 /// before it (#748): what the board shows. It reads the days since that
 /// period starts, not the 90 days: a new error group is then one not seen

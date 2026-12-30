@@ -2,6 +2,23 @@
 
 use super::*;
 
+/// When the project's deploy hook was made, in the zone `tz`, if it has one.
+/// An error, also in the log, when that could not be read: that is not a
+/// project without one.
+pub(super) fn hook_since(
+    state: &AppState,
+    project: &str,
+    tz: &str,
+) -> openlens_meta::Result<Option<String>> {
+    let zone = tz.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
+    let since = state
+        .meta
+        .deploy_hook_since(project)
+        .inspect_err(|err| tracing::warn!(project, %err, "the deploy hook was not read"))?;
+    let since = since.and_then(|t| chrono::DateTime::from_timestamp(t, 0));
+    Ok(since.map(|t| t.with_timezone(&zone).format("%Y-%m-%d %H:%M").to_string()))
+}
+
 /// `POST /p/{id}/settings/rotate-key`, once `rotate` is typed in its
 /// dialog (#681).
 pub(crate) async fn rotate(

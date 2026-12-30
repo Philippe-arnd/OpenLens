@@ -46,7 +46,7 @@ use crate::vitals;
 
 mod clear;
 mod sides;
-pub use clear::{BETTER, Counts as Changes, WORSE, counts};
+pub use clear::{BETTER, Counts as Changes, WORSE, counts, each_once};
 pub use sides::{server_side, set_stages};
 
 /// Days before a release it is compared with when the caller names

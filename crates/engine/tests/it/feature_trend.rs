@@ -150,6 +150,48 @@ async fn errors_on_the_feature_stand_against_the_target_of_the_map() {
     }
 }
 
+/// Performance is read on the pages of the feature: one slow answer there is
+/// enough for a visit not to do well, a slow page elsewhere is not its own,
+/// and a visit without a measure is not counted.
+#[tokio::test]
+async fn performance_is_that_of_the_visits_measured_on_its_pages() {
+    let mut evs = Vec::new();
+    let lcp = |ms: i64| format!(r#"{{"$name":"LCP","$value":{ms}}}"#);
+    for i in 0..10 {
+        let (who, s) = (format!("user-{i}"), format!("s-{i}"));
+        evs.push(ev(&who, "$vital", &s, 1_441, "/search", &lcp(1_000)));
+        if i < 3 {
+            evs.push(ev(&who, "$vital", &s, 1_440, "/search", &lcp(5_000)));
+        } else {
+            evs.push(ev(&who, "$vital", &s, 1_440, "/", &lcp(9_000)));
+        }
+    }
+    evs.push(ev(
+        "silent",
+        "$pageview",
+        "s-silent",
+        1_441,
+        "/search",
+        "{}",
+    ));
+    let (_dir, q) = store(&evs);
+    for tz in ["UTC", "Asia/Tokyo"] {
+        let t = trend(&q, &map(), &over(3, 0, tz)).await;
+        assert!(t.unread.is_empty(), "{:?}", t.unread);
+        let p = t.performance.unwrap();
+        assert_eq!((p.value, p.of), (Some(0.7), Some(10)), "{tz}");
+        assert_eq!((p.before, p.of_before), (None, Some(0)), "never 0%");
+        assert_eq!((p.daily.len(), p.daily_before.len()), (4, 4));
+        assert!(p.daily.iter().any(Option::is_some), "{p:?}");
+        assert!(p.daily_before.iter().all(Option::is_none), "{p:?}");
+    }
+    // Nothing measured on its pages: no share.
+    let (_dir, q) = store(&weeks());
+    let t = trend(&q, &map(), &over(6, 1, "UTC")).await;
+    let p = t.performance.unwrap();
+    assert_eq!((p.value, p.of, p.daily.len()), (None, Some(0), 6));
+}
+
 /// A renamed feature is asked for by either key and keeps its goal.
 #[tokio::test]
 async fn a_renamed_feature_keeps_its_past() {
@@ -182,6 +224,11 @@ async fn a_part_that_cannot_be_read_is_named_alone() {
     assert!(t.error_sessions.is_none() && t.share.is_some() && t.finished.is_some());
     let t = read(&q, "p", (&m, 1), "search", &f, None).await.unwrap();
     assert!(t.unread.contains(&Part::Goals));
+    let (_dir, q) = store(&weeks());
+    let q = q.failing_for_tests(&["event = '$vital'"]);
+    let t = trend(&q, &m, &f).await;
+    assert_eq!(t.unread, [Part::Performance]);
+    assert!(t.performance.is_none() && t.error_sessions.is_some());
 }
 
 #[tokio::test]

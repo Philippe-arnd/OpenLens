@@ -86,6 +86,10 @@ async fn a_recording_says_when_it_is_not_read_then_how_it_went() {
         ("search=notes", 1),
         ("search=u1", 1),
         ("search=elsewhere", 0),
+        ("person=u1", 1),
+        ("person=u", 0),
+        ("sort=active", 1),
+        ("active=600", 0),
         ("env=production", 1),
         ("env=staging", 0),
     ] {
@@ -100,7 +104,9 @@ async fn a_recording_says_when_it_is_not_read_then_how_it_went() {
         .unwrap();
     let mcp = over_mcp(&h, &token, "replays", serde_json::json!({})).await;
     assert_eq!(mcp, read);
-    for wrong in ["show=bad", "days=31", "days=x", "limit=0", "cursor=x"] {
+    for wrong in [
+        "show=bad", "days=31", "days=x", "limit=0", "cursor=x", "sort=x",
+    ] {
         let (status, _) = api(&h, "GET", &format!("{LIST}?{wrong}"), None).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{wrong}");
     }

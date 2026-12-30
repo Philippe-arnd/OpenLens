@@ -39,25 +39,36 @@ fn cohort_bars(rows: &[RetentionRow], week: usize, label: &dyn Fn(&str) -> Strin
     }
 }
 
-/// Do they come back (#619), in one line: week-N return of the oldest and
-/// the newest complete cohorts and which way it went (the engine picks
+/// "5 Oct": the week a cohort was first seen.
+fn cohort(week: &str) -> String {
+    week.parse::<chrono::NaiveDate>()
+        .map_or_else(|_| week.to_owned(), |d| d.format("%-d %b").to_string())
+}
+
+/// The change between the two cohorts of the line, when their 95% ranges
+/// have nothing in common; none when it can be chance.
+fn clear_change(t: &openlens_engine::RetentionTrend) -> Option<openlens_engine::Trend> {
+    let (old, new) = (t.oldest_range?, t.newest_range?);
+    (new.high < old.low || new.low > old.high)
+        .then_some(t.trend)
+        .flatten()
+}
+
+/// Do they come back (#619), in one sentence: week-N return of the newest and
+/// the oldest complete cohorts and which way it went (the engine picks
 /// them), then the cohorts between the two.
 fn trend(rows: &[RetentionRow]) -> Markup {
-    // "5 Oct": the week a cohort was first seen.
-    let cohort = |w: &str| {
-        chrono::NaiveDate::parse_from_str(w, "%Y-%m-%d")
-            .map_or_else(|_| w.to_owned(), |d| d.format("%-d %b").to_string())
-    };
     html! {
         @match openlens_engine::retention_trend(rows) {
             Some(t) => {
                 p {
-                    "Week " (t.week) ": " strong { (pct(t.oldest.1)) } " of the " (cohort(&t.oldest.0)) " cohort, "
-                    strong { (pct(t.newest.1)) } " of the " (cohort(&t.newest.0)) " cohort"
-                    @match t.trend {
-                        Some(openlens_engine::Trend::Falling) => { " " span.tag.tone-warn { (icon("down")) "Falling" } }
-                        Some(openlens_engine::Trend::Rising) => { " " span.tag.tone-good { (icon("up")) "Rising" } }
-                        None => { " " span.muted { "(no change)" } }
+                    strong { (pct(t.newest.1)) } " of the people who arrived in the week of " (cohort(&t.newest.0)) " came back "
+                    @if t.week == 1 { "the week after, " } @else { (t.week) " weeks later, " }
+                    strong { (pct(t.oldest.1)) } " of those of " (cohort(&t.oldest.0)) ": "
+                    @match clear_change(&t) {
+                        Some(openlens_engine::Trend::Falling) => { span.tag.tone-warn { (icon("down")) "Falling" } }
+                        Some(openlens_engine::Trend::Rising) => { span.tag.tone-good { (icon("up")) "Rising" } }
+                        None => { "no clear change." }
                     }
                 }
                 (cohort_bars(rows, t.week, &cohort))
@@ -65,6 +76,23 @@ fn trend(rows: &[RetentionRow]) -> Markup {
             None => p.muted {
                 "Not enough complete cohorts yet: the line compares two weekly cohorts once the same week after their first has fully passed for both."
             },
+        }
+    }
+}
+
+/// Every value of the cohorts as a list: on a phone, the table keeps four
+/// weeks only.
+fn every_week(rows: &[&RetentionRow]) -> Markup {
+    html! {
+        details.coh-all {
+            summary { "Every week" }
+            ul { @for r in rows { li {
+                strong { (cohort(&r.week)) } ", " (compact(r.users)) " people: "
+                @for (k, share) in r.weeks.iter().enumerate() {
+                    @if k > 0 { ", " }
+                    "week " (k + 1) " " (pct(*share))
+                }
+            } } }
         }
     }
 }
@@ -97,7 +125,12 @@ pub(crate) fn cohort_table(cohorts: &[RetentionRow], tz: &str) -> Markup {
                                 td.num.muted { (compact(r.users)) }
                                 @for k in 0..cols {
                                     @if let Some(share) = r.weeks.get(k) {
-                                        td.c { span class={ "hc p" (tenth(*share)) } { (pct(*share)) } }
+                                        // The last one is of the week we are in.
+                                        @let running = k + 1 == r.weeks.len();
+                                        td.c.now[running] title=[running.then_some("This week is still running")] {
+                                            span class={ "hc p" (tenth(*share)) } { (pct(*share)) }
+                                            @if running { span.sr-only { " so far, the week is still running" } }
+                                        }
                                     } @else {
                                         td {}
                                     }
@@ -106,8 +139,9 @@ pub(crate) fn cohort_table(cohorts: &[RetentionRow], tz: &str) -> Markup {
                         } }
                     }
                 }
+                (every_week(&rows))
             }
-            p.muted.small { "The share of each week's new users active again N weeks later. The last week of each row is still running. Weeks start on Monday (" (tz) ")." }
+            p.muted.small { "The share of each week's new users active again N weeks later. The last week of each row, with a dashed line around it, is still running. Weeks start on Monday (" (tz) ")." }
         },
     )
 }
@@ -167,10 +201,11 @@ fn survival_curve(points: &[(i64, f64)]) -> Markup {
 /// How long users stay: the curve, and its key points in words.
 fn how_long(s: &openlens_engine::churn::Stay) -> Markup {
     let at = |day: i64| s.survival.iter().find(|p| p.0 == day).map(|p| p.1);
-    let key: Vec<(i64, f64)> = [7, 30, 90]
+    let key: Vec<(i64, f64)> = [7, 30, 60, 90]
         .into_iter()
         .filter_map(|d| Some((d, at(d)?)))
         .collect();
+    let of_100 = |share: f64| (share * 100.0).round() as i64;
     card(
         "stay-h",
         "How long they stay",
@@ -179,15 +214,15 @@ fn how_long(s: &openlens_engine::churn::Stay) -> Markup {
             @if s.users == 0 || s.survival.is_empty() {
                 p.muted { "Nobody to follow yet: the curve counts the logged-in users whose first visit is in the last 90 days." }
             } @else {
-                (survival_curve(&s.survival))
                 p {
-                    @for (i, (d, share)) in key.iter().enumerate() {
-                        @if i > 0 { " · " }
-                        "after " (d) " days: " strong { (pct(*share)) }
+                    @if let Some(share) = at(30) { "After 30 days, " strong { (of_100(share)) " of 100" } " are still here. " }
+                    @match s.median_days {
+                        Some(d) => { "Half are gone by day " (d) "." }
+                        None => { "More than half are still here after 90 days." }
                     }
-                    @if !key.is_empty() { ". " }
-                    "Half the users are gone " (s.median_days.map_or_else(|| "after more than 90 days".to_owned(), |d| format!("by day {d}"))) "."
                 }
+                (survival_curve(&s.survival))
+                dl.stay-values { @for (d, share) in &key { div { dt { "After " (d) " days" } dd { (pct(*share)) } } } }
                 p.muted.small { "Share still active N days after their first visit (Kaplan–Meier: users who joined recently count only for the days they could have stayed). A user has left after " (s.window) " days without using the app. Only users whose first visit is in the last 90 days are counted." }
             }
         },
@@ -204,7 +239,6 @@ pub fn retention(
     cohorts: Option<&[RetentionRow]>,
     stay: Option<&openlens_engine::churn::Stay>,
     rhythm: Option<&openlens_engine::rhythm::Rhythm>,
-    shape: Option<&openlens_engine::use_shape::Shape>,
 ) -> Markup {
     layout_in(
         "Retention",
@@ -212,23 +246,23 @@ pub fn retention(
         context_bar(p.id, b, f, "/retention", false),
         html! {
             div.board.people {
-                (head("Retention", html! { "Whether new users come back, week after week, and how long they stay, in " strong { (f.environment) } ". The cohorts: users first seen in the last 8 weeks. The curve: logged-in users first seen in the last 90 days." }))
-                @match cohorts {
-                    Some(rows) => (cohort_table(rows, &f.tz)),
-                    None => p.muted { "The weekly cohorts cannot be read now." },
-                }
+                (head("Retention", html! {
+                    @if let Some(s) = stay { strong { (compact(s.users)) } (if s.users == 1 { " person" } else { " people" }) " arrived in the last 90 days. " }
+                    "Whether new users come back, week after week, and how long they stay, in " strong { (f.environment) } ". The cohorts: users first seen in the last 8 weeks. The curve: logged-in users first seen in the last 90 days."
+                }))
                 @match stay {
                     Some(s) => (how_long(s)),
                     None => p.muted { "How long people stay cannot be read now." },
                 }
-                @match shape {
-                    Some(s) => (super::usage::shape_card(s)),
-                    None => p.muted { "The shape of use cannot be read now." },
+                @match cohorts {
+                    Some(rows) => (cohort_table(rows, &f.tz)),
+                    None => p.muted { "The weekly cohorts cannot be read now." },
                 }
                 @match rhythm {
-                    Some(r) => (super::usage::rhythm_card(r)),
-                    None => p.muted { "How often people come back cannot be read now." },
+                    Some(r) => (super::usage::rhythm_card(p.id, r)),
+                    None => p.muted { "How often they use each feature cannot be read now." },
                 }
+                p.small { a href=(detail_url(p.id, "/audience", f)) { "Who came, who left and how many days →" } }
                 p.small { a href=(detail_url(p.id, "/churn", f)) { "Who leaves, and when →" } }
             }
         },

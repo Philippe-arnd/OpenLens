@@ -1,0 +1,13 @@
+/* UI v4: People › Acquisition (#1355) */
+@layer components {
+  .acq-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px 28px; margin: 16px 0 0; padding: 0; list-style: none; }
+  .acq-steps li { position: relative; display: flex; flex-direction: column; gap: 4px; }
+  .acq-steps strong { font-size: var(--step-4); font-weight: 600; }
+  .acq-steps li > .icon { position: absolute; right: -22px; top: 26px; color: var(--muted); }
+  .acq-n { flex: 0 1 220px; display: flex; align-items: center; gap: 12px; } .acq-n strong { flex: 0 0 56px; text-align: right; }
+  .acq-ring { flex: 0 0 100px; } .acq-back { flex: 0 0 90px; text-align: right; }
+  @media (max-width: 640px) {
+    .acq-steps { grid-template-columns: 1fr 1fr; } .acq-steps li > .icon { display: none; }
+    .acq-n { flex: 1 0 100%; } .acq-ring, .acq-back { flex: 1 1 40%; text-align: left; }
+  }
+}

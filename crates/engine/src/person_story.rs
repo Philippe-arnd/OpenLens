@@ -389,7 +389,7 @@ fn hit(kind: Kind) -> &'static str {
         Kind::FailedRequest => "a failed request",
         Kind::SearchNoResult => "a search with no result",
         Kind::Help => "a need for help",
-        _ => "a friction",
+        _ => "a struggle",
     }
 }
 

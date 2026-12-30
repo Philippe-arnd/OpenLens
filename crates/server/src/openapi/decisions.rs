@@ -72,7 +72,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/goals",
         "read",
-        "Goals and their progress: value, target, `gap`, days left, the projection at the deadline when there are 3 points, a status that is a fact (reached, missed, open or not measured), and `standing`, the value against the target: `better`, `close` (the target is inside the 95% `range`), `worse`, or `none` without a value or a known range (D-376). `n` is what a share is out of. `past_goals` holds the goals that ended, each with the value of its last day (`goal.ended`), written once; `last_value_pending` says that a goal is past its deadline and that value is still to be read.",
+        "Goals and their progress: value, target, `gap`, days left, the projection at the deadline when there are 3 points, a status that is a fact (reached, missed, open or not measured), and `standing`, the value against the target (`wanted`, in words): `better`, `close` (the target is inside the 95% `range`), `worse`, or `none` without a value or a known range (D-376). `n` is what a share is out of. `past_goals` holds the goals that ended, each with the value of its last day (`goal.ended`), written once; `last_value_pending` says that a goal is past its deadline and that value is still to be read. `suggestions` holds each measure a goal can be set on, those of Home first, with `suggested_target` and its `best` value so far; `objectives_unread` is there when the objectives could not be read.",
     ),
     (
         "POST",
@@ -120,6 +120,6 @@ pub(super) const ROUTES: &[super::Route] = &[
         "PUT",
         "/api/projects/{project}/tickets/target",
         "admin",
-        "Set the project's GitHub repository (`repo`, owner/name; empty unsets it): recorded issues on it are followed and get their outcome as a comment. The GitHub token is shared by every project, so this needs an instance admin (refused to a project-limited token): an agent files `tickets.target` with `POST /api/projects/{project}/approvals` instead. The token is set on the Tickets page.",
+        "Set the project's GitHub repository (`repo`, owner/name; empty unsets it): recorded issues on it are followed and get their outcome as a comment. The GitHub token is shared by every project, so this needs an instance admin (refused to a project-limited token): an agent files `tickets.target` with `POST /api/projects/{project}/approvals` instead. The token is set on the Install page of the project's settings.",
     ),
 ];

@@ -243,3 +243,35 @@ async fn only_a_write_token_records_revenue_and_never_a_card() {
     assert_eq!((s, &v["recorded"]), (StatusCode::OK, &json!(true)), "{v}");
     assert_eq!(stored(&h).len(), 1);
 }
+
+/// The tab comes with the first payment in production; before it, the address
+/// answers with what to send (#1357). A line of the page opens its account.
+#[tokio::test]
+async fn the_revenue_tab_comes_with_the_first_payment() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    people(&h, "acme", 3).await;
+    let page = |uri: &'static str| {
+        let (h, owner) = (&h, &owner);
+        async move { body_text(get(h, uri, Some(owner), false).await).await }
+    };
+    // The tab is in the bar of its section; the search always has the page.
+    let tab = |html: &str| {
+        let at = html
+            .find("class=\"section-tabs\" aria-label=\"People\"")
+            .unwrap();
+        let bar = &html[at..at + html[at..].find("</nav>").unwrap()];
+        bar.contains("/p/default/revenue")
+    };
+    assert!(!tab(&page("/p/default/accounts").await));
+    let empty = page("/p/default/revenue").await;
+    assert!(empty.contains("No payment recorded yet") && empty.contains("order_paid"));
+
+    let sub = json!({"account": "acme", "amount": 49, "currency": "EUR", "status": "active", "at": ago(5)});
+    record(&h, sub).await;
+    assert!(tab(&page("/p/default/accounts").await));
+    let html = page("/p/default/revenue").await;
+    assert!(html.contains("New on ") && html.contains("3 of 3 active"));
+    let open = page("/p/default/accounts?account=acme&all=1").await;
+    assert!(open.contains("id=\"acc-open\" open"), "{open}");
+}

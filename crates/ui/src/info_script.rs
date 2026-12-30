@@ -34,7 +34,13 @@ pub fn info_tag() -> &'static str {
 /// sent before its content (D-073), which may bring some. Escaped text
 /// never holds a `<`.
 pub(crate) fn needed(body: &str) -> bool {
-    body.contains("<button class=\"kpi-info\"") || body.contains("<div class=\"board-waiting\"")
+    [
+        "<button class=\"kpi-info\"",
+        "<div class=\"board-waiting\"",
+        "<div class=\"list-waiting\"",
+    ]
+    .iter()
+    .any(|x| body.contains(x))
 }
 
 #[cfg(test)]

@@ -1,0 +1,15 @@
+[
+  { "why": "the range leaves the target out, on the side wanted", "now": 0.05, "low": 0.04, "high": 0.06, "target": 0.08, "up": false, "reading": "better" },
+  { "why": "the same range, where more is better", "now": 0.05, "low": 0.04, "high": 0.06, "target": 0.08, "up": true, "reading": "worse" },
+  { "why": "the range contains the target", "now": 0.064, "low": 0.04, "high": 0.09, "target": 0.08, "up": false, "reading": "close" },
+  { "why": "the target is the low end of the range", "now": 0.1, "low": 0.08, "high": 0.12, "target": 0.08, "up": false, "reading": "close" },
+  { "why": "the target is the high end of the range", "now": 0.06, "low": 0.04, "high": 0.08, "target": 0.08, "up": false, "reading": "close" },
+  { "why": "the whole range is above the target, less is better", "now": 0.11, "low": 0.1, "high": 0.12, "target": 0.08, "up": false, "reading": "worse" },
+  { "why": "the whole range is above the target, more is better", "now": 0.92, "low": 0.87, "high": 0.95, "target": 0.85, "up": true, "reading": "better" },
+  { "why": "a count at its target", "now": 343, "exact": true, "target": 343, "up": true, "reading": "better" },
+  { "why": "a count under its target", "now": 312, "exact": true, "target": 343, "up": true, "reading": "worse" },
+  { "why": "a count at its target, less is better", "now": 10, "exact": true, "target": 10, "up": false, "reading": "better" },
+  { "why": "no range is known", "now": 42.5, "target": 40, "up": true, "reading": "none" },
+  { "why": "no value now", "low": 0.1, "high": 0.2, "target": 0.3, "up": true, "reading": "none" },
+  { "why": "zero is a value", "now": 0, "low": 0, "high": 0.01, "target": 0.05, "up": false, "reading": "better" }
+]

@@ -68,8 +68,11 @@ async fn accounts_show_invitations_seats_and_how_far_the_team_got() {
     assert!(v.get("invitations").is_none(), "{v}");
     let l = read(&h, "/api/projects/default/lifecycle").await;
     assert!(!l.to_string().contains("\"invited\""), "{l}");
-    let page = body_text(get(&h, "/p/default/audience", Some(&owner), false).await).await;
-    assert!(!page.contains(r#"id="teams-h""#), "{page}");
+    let page = body_text(get(&h, "/p/default/accounts", Some(&owner), false).await).await;
+    assert!(
+        page.contains("plain") && !page.contains("Invitations") && !page.contains("Seats"),
+        "{page}"
+    );
 
     // Acme pays 10 seats, sent 3 invitations; two were accepted. The
     // invitee's address comes along, and is not kept.
@@ -124,10 +127,14 @@ async fn accounts_show_invitations_seats_and_how_far_the_team_got() {
     assert_eq!(stage("invited"), Some(2), "{l}");
     assert!(stage("invited") < stage("account"), "{l}");
 
-    let page = body_text(get(&h, "/p/default/audience", Some(&owner), false).await).await;
-    let section = &page[page.find(r#"id="teams-h""#).unwrap()..];
+    let page = body_text(get(&h, "/p/default/accounts", Some(&owner), false).await).await;
+    let section = &page[page.find(r#"id="acc-h""#).unwrap()..];
     assert!(
-        section.contains("acme") && !section.contains("duo"),
+        section.contains("acme")
+            && section.contains("3 sent, 2 accepted")
+            && section.contains("4 used by its known users, 10 paid")
+            && section.contains("all accounts together: 4 sent")
+            && !section.contains("duo"),
         "{section}"
     );
 

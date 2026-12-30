@@ -690,7 +690,17 @@ pub(crate) async fn board_of(
             x.before = Some(before.feature(&x.key, event.as_deref(), now));
         }
     }
+    let churn_reads = crate::churn::Reads {
+        src: &src,
+        anyone,
+        role: &people.role,
+        rolled: &people.rolled,
+    };
     if !every {
+        if blocks.has(Block::Churn) {
+            let line = crate::churn::line(q, project, map.map(|(m, _)| m), f, &churn_reads);
+            b.churn = unread.take(BoardBlock::Churn, line.await)?;
+        }
         // No KPI is read from what follows.
         b.unread = unread.blocks();
         return Ok(b);
@@ -721,12 +731,6 @@ pub(crate) async fn board_of(
         .take(board_curves::FEATURES)
         .map(|x| x.key.clone())
         .collect();
-    let churn_reads = crate::churn::Reads {
-        src: &src,
-        anyone,
-        role: &people.role,
-        rolled: &people.rolled,
-    };
     let (churn_line, server, coverage, audience, feature_curves) = futures::join!(
         crate::churn::with_days(q, project, map.map(|(m, _)| m), f, &churn_reads),
         crate::board_backend::read(q, project, f, server_spans, map.map(|(m, _)| m), now),

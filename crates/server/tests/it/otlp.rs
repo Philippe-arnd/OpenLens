@@ -550,6 +550,10 @@ async fn client_durations_land_in_the_dependencies_by_host_only() {
     assert_eq!(stripe["errors"], 10, "5xx and no response both fail");
     assert_eq!(stripe["no_response"], 4);
     assert!(stripe["p95_ms"].as_f64().unwrap() > 0.0);
+    // The Errors page counts them, and lists the host (#1344).
+    let cookie = login_cookie(&h).await;
+    let page = body_text(get(&h, "/p/default/errors", Some(&cookie), false).await).await;
+    assert!(page.contains("10 to other services") && page.contains("api.stripe.com"));
 
     // Never a route, never user activity, and no path or query stored.
     assert!(routes(&h, "production").await.is_empty());

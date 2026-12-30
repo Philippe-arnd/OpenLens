@@ -145,3 +145,35 @@ async fn somebody_measured_anonymously_has_one_day() {
     let f = &p.features[0];
     assert_eq!((f.uses, f.before, &f.not_since), (1, None, &None));
 }
+
+/// Over a period of the past, a feature they came back to after it was not
+/// left at the next release. One they never opened again was.
+#[tokio::test]
+async fn a_past_period_knows_what_they_used_again_since() {
+    let dir = seed(&[
+        on("ana", 2, "$pageview", "/billing"),
+        on("cy", 20, "$pageview", "/billing"),
+    ]);
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let today = Utc::now().date_naive();
+    // v2 came 9 days ago, after the last day read.
+    let f = Filters {
+        window: openlens_engine::Window::Range {
+            from: today - Duration::days(30),
+            to: today - Duration::days(11),
+        },
+        ..Filters::default()
+    };
+    let mut left = Vec::new();
+    for who in ["ana", "cy"] {
+        let f = person_period::filters(f.clone(), who);
+        let period = f.period(&q, "p", 30).await.unwrap();
+        let p = person_period::read(&q, "p", Some(&map()), &f, period, who)
+            .await
+            .unwrap();
+        let billing = p.features.iter().find(|x| x.key == "billing").unwrap();
+        assert_eq!(billing.uses, 1, "{who}: what came after is not in it");
+        left.push(billing.not_since.clone());
+    }
+    assert_eq!(left, [None, Some("v2".to_owned())]);
+}

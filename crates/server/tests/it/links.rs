@@ -197,6 +197,10 @@ async fn crawl(h: &Harness, who: &str, cookie: &str, depth: usize, max: usize) -
                     continue;
                 }
                 let link_path = link.split('?').next().unwrap_or(&link).to_owned();
+                // Its page went away (#1336): the address only redirects.
+                if link_path.ends_with("/tickets") {
+                    problems.push(format!("{who}: {url} links to {link}"));
+                }
                 if let Some(frag) = frag {
                     anchors.push((url.clone(), link_path, frag));
                 }

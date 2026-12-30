@@ -110,6 +110,9 @@ pub struct ListedError {
     /// Where its latest stack comes from in the source, when the maps of its
     /// release are stored.
     pub original: Option<openlens_errors::Original>,
+    /// Its sessions at each point of [`Sessions::series`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub days: Option<Vec<i64>>,
     /// The browsers of its sessions, the most sessions first. A server error
     /// has those of the sessions it was sent with.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -128,6 +131,8 @@ pub struct ListedError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Part {
+    /// [`ErrorList::groups`].
+    Groups,
     /// [`ErrorList::sessions`].
     Sessions,
     /// [`ErrorList::newest_release`].
@@ -139,6 +144,8 @@ pub enum Part {
     GroupsTotal,
     /// [`ErrorList::failed_requests`].
     FailedRequests,
+    /// [`ListedError::days`].
+    Days,
     /// [`ListedError::browsers`].
     Browsers,
     /// [`ListedError::watch`].
@@ -214,6 +221,19 @@ impl Days {
     }
 }
 
+/// The first and the last day of each point of the days `from` to `to`, the
+/// oldest first: a point a day up to the longest daily curve, else a week.
+fn points(from: NaiveDate, to: NaiveDate) -> Vec<(NaiveDate, NaiveDate)> {
+    let all: Vec<NaiveDate> = from.iter_days().take_while(|d| *d <= to).collect();
+    let long = all.len() as i64 > board_curves::MAX_DAYS;
+    let mut out: Vec<(NaiveDate, NaiveDate)> = all
+        .rchunks(if long { 7 } else { 1 })
+        .filter_map(|days| Some((*days.first()?, *days.last()?)))
+        .collect();
+    out.reverse();
+    out
+}
+
 /// The span from `start` to now.
 fn until_now(start: DateTime<Utc>, now: DateTime<Utc>) -> Span {
     Span {
@@ -232,8 +252,8 @@ fn midnight(t: DateTime<Utc>) -> DateTime<Utc> {
 /// [`ListedError::watch`] the sessions that were recorded.
 ///
 /// # Errors
-/// A filter is refused, or the groups cannot be read. Any other part that
-/// fails is named in [`ErrorList::unread`].
+/// A filter is refused, or the period cannot be read. A part that fails is
+/// named in [`ErrorList::unread`]: without the groups, the list is empty.
 pub async fn read(
     q: &QueryEngine,
     project: &str,
@@ -263,7 +283,11 @@ pub async fn read(
         failed_in(q, project, &src, f, &period),
         beside,
     );
-    let groups = groups?;
+    let mut unread = Vec::new();
+    let groups = match groups {
+        Err(e @ EngineError::InvalidFilter(_)) => return Err(e),
+        groups => kept(groups, Part::Groups, &mut unread).unwrap_or_default(),
+    };
     let mut params = f.params()?;
     let about = only(&mut params, &groups);
     // A page view can lack the role or the release of the error.
@@ -282,20 +306,20 @@ pub async fn read(
         };
         Ok::<_, EngineError>(futures::join!(
             about.browsers(q, project, &views),
-            about.latest(q, project)
+            about.latest(q, project),
+            about.days(q, project, f)
         ))
     };
     let first = first_seen(q, project, &src, f, &groups, period.span(), now);
     let (first, context) = futures::join!(first, context);
-    let (browsers, latest) = match context {
-        Ok(both) => both,
+    let (browsers, latest, by_day) = match context {
+        Ok(all) => all,
         Err(e) => {
-            let why = e.to_string();
-            (Err(e), Err(EngineError::Unread(why)))
+            let why = || EngineError::Unread(e.to_string());
+            (Err(why()), Err(why()), Err(why()))
         }
     };
 
-    let mut unread = Vec::new();
     let total = total.map_err(EngineError::from);
     let total = kept(total, Part::GroupsTotal, &mut unread);
     let failed_requests = kept(failed, Part::FailedRequests, &mut unread);
@@ -304,6 +328,8 @@ pub async fn read(
     let first = kept(first, Part::FirstSeen, &mut unread).unwrap_or_default();
     let mut browsers = kept(browsers, Part::Browsers, &mut unread);
     let mut latest = kept(latest, Part::Watch, &mut unread).unwrap_or_default();
+    let by_day = kept(by_day, Part::Days, &mut unread);
+    let points = points(days.first, days.last);
     let groups = groups
         .into_iter()
         .map(|mut group| {
@@ -315,6 +341,20 @@ pub async fn read(
                 first_seen_before: seen.is_some_and(|s| s.before),
                 seen_since_release: (newest.as_ref().zip(seen))
                     .map(|((_, at), seen)| seen.last_at >= *at),
+                days: by_day.as_ref().map(|all| {
+                    let its = all.get(&group.fingerprint);
+                    let on = |d: NaiveDate| {
+                        let day = its.and_then(|days| days.get(&d.to_string()));
+                        day.copied().unwrap_or_default()
+                    };
+                    let days = |(from, to): &(NaiveDate, NaiveDate)| {
+                        from.iter_days()
+                            .take_while(|d| d <= to)
+                            .map(on)
+                            .sum::<i64>()
+                    };
+                    points.iter().map(days).collect()
+                }),
                 browsers: browsers
                     .as_mut()
                     .map(|b| b.remove(&group.fingerprint).unwrap_or_default()),
@@ -453,15 +493,8 @@ impl Sessions {
             }
         };
         let points = |from: NaiveDate, to: NaiveDate| -> Vec<Share> {
-            let all: Vec<NaiveDate> = from.iter_days().take_while(|d| *d <= to).collect();
-            // A point a day up to the longest daily curve, else a week.
-            let long = all.len() as i64 > board_curves::MAX_DAYS;
-            let mut out: Vec<Share> = all
-                .rchunks(if long { 7 } else { 1 })
-                .filter_map(|days| Some(share(*days.first()?, *days.last()?)))
-                .collect();
-            out.reverse();
-            out
+            let of = |(from, to): (NaiveDate, NaiveDate)| share(from, to);
+            points(from, to).into_iter().map(of).collect()
         };
         let before = days.before.zip(days.first.pred_opt());
         let next = days.last.succ_opt();

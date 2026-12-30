@@ -41,48 +41,63 @@ impl Command for List {
     type Output = ErrorList;
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ListInput) -> Result<ErrorList, Error> {
-        let sort = match input.sort.as_deref().map(str::trim) {
-            None | Some("") => Sort::default(),
-            Some(s) => Sort::parse(s).ok_or_else(|| {
-                Error::Invalid(format!("sort must be one of {}", Sort::NAMES.join(", ")))
-            })?,
-        };
-        let ask = Ask {
-            origin: Origin::parse(input.origin.as_deref()),
-            sort,
-        };
-        let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
-        let map = host.feature_map(&p.id).await;
-        let map = map.as_ref().map(|(m, _)| m);
-        let mut out = list::read(host.query(), &p.id, map, &input.filters, ask)
-            .await
-            .map_err(|e| match e {
-                EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
-                _ => Error::Unavailable(e.to_string()),
-            })?;
-        on_disk(host.data_dir(), &p.id, &mut out.groups).await;
-        match super::actions::on_errors(host.meta(), &p.id) {
-            Ok(mut open) => {
-                for g in &mut out.groups {
-                    g.action = open.remove(&g.group.fingerprint);
-                }
-            }
-            Err(_) => out.unread.push(Unread {
-                part: Part::Action,
-                reason: UnreadReason::Error,
-            }),
-        }
-        let page = format!(
-            "{}/p/{}/errors?env={}",
-            host.public_url().unwrap_or_default(),
-            p.id,
-            crate::release_git::segment(&input.filters.environment)
-        );
-        for g in &mut out.groups {
-            g.agent_text = context::agent_text(g, &out.period, &page);
+        let out = parts(host, input).await?;
+        // An empty list would read as no error.
+        if out.unread.iter().any(|u| u.part == Part::Groups) {
+            let why = "the error groups could not be read".to_owned();
+            return Err(Error::Unavailable(why));
         }
         Ok(out)
     }
+}
+
+/// `errors.list` for the page, which still shows the sessions when the groups
+/// cannot be read: [`Part::Groups`] is then in [`ErrorList::unread`].
+///
+/// # Errors
+/// As the command, but for the groups.
+pub async fn parts<H: Host>(host: &H, input: ListInput) -> Result<ErrorList, Error> {
+    let sort = match input.sort.as_deref().map(str::trim) {
+        None | Some("") => Sort::default(),
+        Some(s) => Sort::parse(s).ok_or_else(|| {
+            Error::Invalid(format!("sort must be one of {}", Sort::NAMES.join(", ")))
+        })?,
+    };
+    let ask = Ask {
+        origin: Origin::parse(input.origin.as_deref()),
+        sort,
+    };
+    let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
+    let map = host.feature_map(&p.id).await;
+    let map = map.as_ref().map(|(m, _)| m);
+    let mut out = list::read(host.query(), &p.id, map, &input.filters, ask)
+        .await
+        .map_err(|e| match e {
+            EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
+            _ => Error::Unavailable(e.to_string()),
+        })?;
+    on_disk(host.data_dir(), &p.id, &mut out.groups).await;
+    match super::actions::on_errors(host.meta(), &p.id) {
+        Ok(mut open) => {
+            for g in &mut out.groups {
+                g.action = open.remove(&g.group.fingerprint);
+            }
+        }
+        Err(_) => out.unread.push(Unread {
+            part: Part::Action,
+            reason: UnreadReason::Error,
+        }),
+    }
+    let page = format!(
+        "{}/p/{}/errors?env={}",
+        host.public_url().unwrap_or_default(),
+        p.id,
+        crate::release_git::segment(&input.filters.environment)
+    );
+    for g in &mut out.groups {
+        g.agent_text = context::agent_text(g, &out.period, &page);
+    }
+    Ok(out)
 }
 
 /// What the disk says of the groups.

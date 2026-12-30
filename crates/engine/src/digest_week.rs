@@ -443,7 +443,7 @@ pub fn story(d: &Digest) -> Vec<String> {
             .as_deref()
             .map_or_else(String::new, |p| format!(" on {p}"));
         s.push(format!(
-            "The friction seen in the most recorded sessions: {}{page}, {} ({} of the page's).",
+            "The struggle seen in the most recorded sessions: {}{page}, {} ({} of the page's).",
             f.what.to_lowercase(),
             count(f.sessions as i64, "session", "sessions"),
             crate::shares::words(f.share)

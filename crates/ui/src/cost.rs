@@ -96,6 +96,33 @@ pub fn board_confirm(p: &ProjectInfo<'_>, e: &Estimate, run: &[(&str, String)]) 
     )
 }
 
+/// The page shown instead of the page `title` when its period `e` must be
+/// confirmed: the estimate, a link that reads it (`run`), and the page over
+/// its usual days (`back`).
+pub fn period_confirm(
+    title: &str,
+    p: &ProjectInfo<'_>,
+    e: &Estimate,
+    run: &str,
+    back: &str,
+) -> Markup {
+    layout(
+        title,
+        Some(p),
+        html! {
+            (page_header(title, html! { (e.label) }, html! {}))
+            section.card aria-label="Cost of this period" {
+                h2 { "This period reads a lot of events" }
+                p {
+                    (days(e.raw_days)) " of events to read (" (bytes(e.bytes)) "). It takes "
+                    strong { (rough(e.secs)) } ", more or less, and the page waits for it."
+                }
+                p.actions { a.btn.primary href=(run) { "Read it" } " " a.btn href=(back) { "Back to the last 28 days" } }
+            }
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -47,6 +47,8 @@ mod history;
 mod inbox;
 pub(crate) mod noted;
 mod on_feature;
+mod on_release;
+mod one;
 mod predict;
 mod propose;
 pub(crate) mod removal;
@@ -57,7 +59,7 @@ mod terms;
 mod undo;
 mod waiting;
 pub use ask_more::{AskInput, AskMore, Asked};
-pub use curve::{ActionCurve, Curve, CurveInput};
+pub use curve::{ActionCurve, Curve, CurveInput, Curves, curves};
 use decide::unkept;
 pub use decide::{Approve, ApproveInput, Dismiss, DismissInput};
 pub use facts::{Fact, Tag};
@@ -65,14 +67,16 @@ pub use history::{
     Counts, HISTORY_PAGE, History, HistoryInput, Measured, Outcome, Past, PastDecisions, history,
 };
 pub use inbox::{Decision, INBOX, Inbox, inbox};
-pub(crate) use on_feature::waiting_on_features;
+pub use on_feature::waiting_on_features;
+pub use on_release::waiting_on_releases;
+pub use one::{One, one};
 pub use predict::{Predict, PredictInput, Predicted};
 pub use propose::{Case, MAX_OPTIONS, Offer, Propose, ProposeInput, Touches};
 pub use removal::Removal;
 pub use route::from_drift;
 pub(crate) use settled::Settled;
 pub use terms::Expected;
-pub use undo::{Last, Made, Undo, UndoInput};
+pub use undo::{Just, Last, Made, Undo, UndoInput, just_decided, just_undone, undoable};
 pub use waiting::waiting;
 
 /// Actions a list gives at most.
@@ -254,7 +258,7 @@ pub struct Tracked {
     pub last: Option<Last>,
 }
 
-/// The ticket of an action, as the Tickets page shows it.
+/// The ticket of an action.
 #[derive(Debug, Clone, Serialize)]
 pub struct TicketLink {
     /// The GitHub issue's address, once filed.
@@ -548,7 +552,7 @@ pub fn assemble(
             title: k.title.clone(),
             evidence: Vec::new(),
             numbers: Vec::new(),
-            links: vec![format!("/p/{project}/tickets")],
+            links: vec![format!("/p/{project}/actions/{}", k.fp)],
             priority: None,
             written: None,
             app_outcomes: Vec::new(),

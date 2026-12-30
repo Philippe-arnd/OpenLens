@@ -1,100 +1,144 @@
-//! Next actions (#715, D-114, #1091): the few decisions that wait for a
-//! person, each with its evidence, what the agent proposes and three plain
-//! forms: approve, ask for more, dismiss. What was already decided is
-//! below, collapsed. OpenLens files no ticket (D-166): the agent files the
+//! Next actions (#715, D-114, #1091, #1329): the decisions that wait for a
+//! person, one card at a time. A card asks a question; Dismiss, Later and
+//! Approve are at its foot, and *Later* only shows the next one. Without a
+//! script each card is at its own address (`#card-…`) and the links move
+//! between them. OpenLens files no ticket (D-166): the agent files the
 //! issue and records its link.
 
 use crate::*;
-use openlens_engine::commands::actions::{Action, Decision, Inbox, State};
+use openlens_engine::commands::actions::{
+    Action, Curves, DISMISS_DAYS, Decision, Inbox, Just, State,
+};
+use openlens_engine::commands::learnings::Choice;
 
-/// The tag tone of a state.
-fn tone(s: State) -> &'static str {
-    match s {
-        State::New => "info",
-        State::Proposed | State::NeedsEvidence => "warn",
-        State::Approved | State::Shipped => "good",
-        State::Learned => "accent",
-        State::Dismissed => "muted",
-    }
+use crate::page_head::{PageHead, page_head};
+
+mod card;
+mod history;
+mod page;
+use card::question;
+pub use history::{PastView, next_history};
+pub use page::{RecommendationAt, recommendation};
+
+/// How the page opens.
+#[derive(Debug, Clone, Default)]
+pub struct ActionsAt {
+    /// The card shown first; the first one without it.
+    pub card: Option<String>,
+    /// Why what was just sent on that card saved nothing.
+    pub refused: Option<String>,
+    /// What was typed to ask for more.
+    pub note: String,
+    /// What was typed to dismiss it.
+    pub reason: String,
+    /// What was just decided, or taken back.
+    pub just: Option<Just>,
 }
+
+/// The answers to "Why do you dismiss it?" that take one tap. They are kept
+/// as the reason, and the history shows them as they are.
+const REASONS: [&str; 4] = [
+    "Not now",
+    "Too much work",
+    "Already done",
+    "I do not believe it",
+];
 
 /// What the person reads, sent back with their decision (D-325).
 fn seen(a: &Action) -> Markup {
     html! { input type="hidden" name="seen" value=(a.mark); }
 }
 
-/// A link's label: the page it opens.
-fn label(link: &str) -> &str {
-    let path = link.split('?').next().unwrap_or(link);
-    if path.contains("/features/") {
-        return "Feature";
-    }
-    match path.rsplit('/').next().unwrap_or("") {
-        "errors" => "Errors",
-        "goals" => "Goals",
-        // The map had this address before it got its own.
-        "map" | "features" => "Feature map",
-        "releases" => "Releases",
-        "replays" => "Replays",
-        "tickets" => "Tickets",
-        _ => "Home",
-    }
+/// Where a card is among those shown.
+struct Place<'a> {
+    /// From 0.
+    i: usize,
+    /// (id, question) of each.
+    all: &'a [(String, String)],
 }
 
-fn row(a: &Action, pid: &str, admin: bool) -> Markup {
-    let base = format!("/p/{pid}/actions/{}", a.id);
-    html! {
-        tr {
-            th scope="row" {
-                (a.finding.title)
-                @for e in &a.finding.evidence { br; span.muted.small { (e) } }
-                @if !a.finding.app_outcomes.is_empty() {
-                    br; span.small { "Serves " @for (i, o) in a.finding.app_outcomes.iter().enumerate() { @if i > 0 { ", " } strong { (o.name) } } }
-                }
-                @if let Some((day, note)) = &a.proposed {
-                    br; span.small { "Proposed by an agent on " (day) @if !note.is_empty() { ": " (note) } }
-                }
-                @if let Some(q) = &a.asked {
-                    br; span.small { "You asked on " (q.day) ": " (q.note) ". It comes back above once your agent answers." }
-                }
-                @if let Some(md) = &a.draft {
-                    details { summary.small { "Drafted ticket" } pre.mono.small { (md) } }
-                }
-                br;
-                span.small {
-                    @for (i, l) in a.finding.links.iter().enumerate() {
-                        @if i > 0 { " · " }
-                        a href=(l) { (label(l)) }
-                    }
-                    @if let Some(u) = a.ticket.as_ref().and_then(|t| t.url.as_ref()) {
-                        " · " a href=(u) rel="noopener noreferrer" { "Issue" }
-                    }
-                }
-                @if a.state == State::Approved && a.ticket.is_none() {
-                    br; span.muted.small { "Ask your agent to file it; it will appear here." }
-                }
-            }
-            td { span.tag.tone-info { (a.finding.kind) } }
-            td {
-                span class={ "tag tone-" (tone(a.state)) } { (a.state.label()) }
-                @if let Some(rel) = a.ticket.as_ref().and_then(|t| t.shipped_in.as_ref()) { br; span.muted.small { "in " a href=(crate::releases::link(pid, rel)) { code { (rel) } } } }
-                @if let Some((w, _)) = a.ticket.as_ref().and_then(|t| t.outcome.as_ref()) { br; span.muted.small { (openlens_engine::findings::words(w)) } }
-            }
-            td { @match a.finding.priority { Some(p) => (p.word()), None => span.muted { "—" } } }
-            @if admin {
-                td.small {
-                    @if a.state == State::NeedsEvidence {
-                        form method="post" action={ (base) "/approve" } {
-                            (seen(a))
-                            (crate::product_memory::expect_fields())
-                            button.btn.primary type="submit" { "Approve" }
+impl Place<'_> {
+    fn href(&self, i: usize) -> String {
+        let id = self.all.get(i % self.all.len().max(1));
+        format!("#card-{}", id.map_or("", |c| c.0.as_str()))
+    }
+
+    fn next(&self) -> String {
+        self.href(self.i + 1)
+    }
+
+    /// "2 of 5", a segment for each card, and the previous and next one.
+    fn nav(&self) -> Markup {
+        let n = self.all.len();
+        html! {
+            nav.nc-nav aria-label="Decisions" {
+                span.num { (self.i + 1) " of " (n) }
+                @if n > 1 {
+                    span.nc-segs {
+                        @for (i, (_, title)) in self.all.iter().enumerate() {
+                            a href=(self.href(i)) aria-label=(title) title=(title) aria-current=[(i == self.i).then_some("true")] {}
                         }
                     }
-                    form method="post" action={ (base) "/dismiss" } {
+                    a.btn.ghost href=(self.href(self.i + n - 1)) data-go="prev" aria-label="Previous" { (icon("left")) }
+                    a.btn.ghost href=(self.next()) data-go="next" aria-label="Next" { (icon("right")) }
+                }
+            }
+        }
+    }
+}
+
+/// Ask the agent for more before deciding (#1091).
+fn ask(a: &Action, base: &str, typed: &str) -> Markup {
+    let id = format!("ask-{}", a.id);
+    html! {
+        form.nc-ask method="post" action={ (base) "/ask" } {
+            (seen(a))
+            label.field for=(id) { "Ask your agent for more" }
+            span.nc-send {
+                input id=(id) type="text" name="note" required maxlength="500" value=(typed) placeholder="A cheaper test, more evidence…";
+                button.btn type="submit" { "Ask" }
+            }
+        }
+    }
+}
+
+/// Why it is dismissed, in a panel over the card.
+fn why(a: &Action, base: &str, typed: &str) -> Markup {
+    let (panel, id) = (format!("why-{}", a.id), format!("reason-{}", a.id));
+    html! {
+        div.nc-why id=(panel) popover role="dialog" aria-labelledby={ (panel) "-h" } {
+            h3 id={ (panel) "-h" } { "Why do you dismiss it?" }
+            p.muted.small { "Your agent reads your answer before it proposes this again. It is hidden for " (DISMISS_DAYS) " days." }
+            form.nc-reasons method="post" action={ (base) "/dismiss" } {
+                (seen(a))
+                @for r in REASONS { button.btn type="submit" name="reason" value=(r) { (r) } }
+            }
+            // Its own form: Enter in the field sends what is typed, and not
+            // the first of the buttons above.
+            form method="post" action={ (base) "/dismiss" } {
+                (seen(a))
+                label.field for=(id) { "Another reason" }
+                span.nc-send {
+                    input id=(id) type="text" name="reason" required maxlength="500" value=(typed);
+                    button.btn type="submit" { "Dismiss" }
+                }
+            }
+            button.btn.ghost type="button" popovertarget=(panel) popovertargetaction="hide" { "Cancel" }
+        }
+    }
+}
+
+/// Dismiss, Later and Approve: they stay in view.
+fn foot(a: &Action, base: &str, later: Option<&str>, admin: bool) -> Markup {
+    html! {
+        @if admin || later.is_some() {
+            div.nc-foot {
+                @if admin { button.btn type="button" popovertarget={ "why-" (a.id) } { (icon("close")) "Dismiss" } }
+                @if let Some(next) = later { a.btn href=(next) { (icon("clock")) "Later" } }
+                @if admin {
+                    form method="post" action={ (base) "/approve" } {
                         (seen(a))
-                        label.sr-only for={ "why-" (a.id) } { "Why dismiss it" }
-                        input id={ "why-" (a.id) } type="text" name="reason" required maxlength="500" placeholder="Why (hidden 30 days)";
-                        button.btn type="submit" { "Dismiss" }
+                        button.btn.primary type="submit" { (icon("check")) "Approve" }
                     }
                 }
             }
@@ -102,216 +146,163 @@ fn row(a: &Action, pid: &str, admin: bool) -> Markup {
     }
 }
 
-/// What the agent brings to the decision: its plan, the options with what
-/// each costs, what it advises and expects, and what the change would
-/// touch. Its words are data: maud escapes them.
-fn case(d: &Decision) -> Markup {
+fn one(
+    d: &Decision,
+    pid: &str,
+    place: &Place<'_>,
+    curves: &Curves,
+    at: &ActionsAt,
+    admin: bool,
+) -> Markup {
     let a = &d.action;
+    let base = format!("/p/{pid}/actions/{}", a.id);
+    let here = at.card.as_deref() == Some(a.id.as_str());
+    let first = here || (place.i == 0 && place.all.iter().all(|c| Some(&c.0) != at.card.as_ref()));
+    let (note, reason) = if here {
+        (at.note.as_str(), at.reason.as_str())
+    } else {
+        ("", "")
+    };
+    let several = place.all.len() > 1;
     html! {
-        @if let Some(q) = &a.case.answers { p.small { "You asked: " q { (q) } } }
-        @match &a.proposed {
-            Some((day, note)) => p { "Proposed by an agent on " (day) @if note.is_empty() { "." } @else { ": " (note) } },
-            None => p.muted { "No recommendation yet: ask for more, and your agent makes the case." },
+        article class={ "ncard card" @if first { " on" } } id={ "card-" (a.id) } tabindex="-1" aria-labelledby={ "q-" (a.id) } {
+            (place.nav())
+            @if let Some(r) = at.refused.as_ref().filter(|_| here) { p.alert role="alert" { (r) } }
+            h2 id={ "q-" (a.id) } { (question(a)) }
+            (card::front(a, &d.predictions, curves))
+            details.nc-open open[here && !note.is_empty()] {
+                summary { span.when-shut { "See why, and the details" } span.when-open { "Show less" } (icon("chev")) }
+                (card::details(a))
+                @if admin { (ask(a, &base, note)) }
+            }
+            (foot(a, &base, several.then(|| place.next()).as_deref(), admin))
+            @if admin { (why(a, &base, reason)) }
         }
-        @if !a.case.options.is_empty() {
-            p { strong { "Options" } }
-            ul { @for o in &a.case.options {
-                li { (o.what) @if !o.cost.is_empty() { span.muted { " Cost: " (o.cost) } } }
-            } }
+    }
+}
+
+/// The decisions that wait for the agent, which a person asked for more.
+fn asked<'a>(pid: &str, all: impl Iterator<Item = &'a Action>) -> Markup {
+    let all: Vec<&Action> = all.filter(|a| a.state == State::NeedsEvidence).collect();
+    html! {
+        @if !all.is_empty() {
+            section.card.pad aria-labelledby="asked-h" {
+                h2 #asked-h { "Waiting for your agent" }
+                ul.plain-list { @for a in &all {
+                    li { a href={ "/p/" (pid) "/actions/" (a.id) } { (question(a)) } @if let Some(q) = &a.asked { br; span.muted { "You asked: " (q.note) } } }
+                } }
+            }
         }
-        @if let Some(r) = &a.case.recommendation { p { strong { "Recommended: " } (r) } }
-        @if !d.predictions.is_empty() {
-            ul { @for x in &d.predictions { li.small { (x.line()) } } }
+    }
+}
+
+/// What was just done, with Undo: until the page loads again.
+fn done(pid: &str, j: &Just, admin: bool) -> Markup {
+    html! {
+        div.nc-done role="status" {
+            p {
+                strong {
+                    @match j.made.as_ref().map(|m| m.decision) {
+                        None => { "Taken back." },
+                        Some(Choice::Dismissed) => { "Dismissed for " (DISMISS_DAYS) " days." },
+                        Some(_) => { "Approved." },
+                    }
+                }
+                " " (j.title)
+            }
+            @if let Some(m) = j.made.as_ref().filter(|_| admin) {
+                (undo(&format!("/p/{pid}/actions/{}", j.id), &m.id))
+            }
         }
-        @if let Some(t) = &a.case.touches {
-            p.small { (t.summary)
-                @if !t.features.is_empty() {
-                    " Features: " @for (i, (name, users)) in t.features.iter().enumerate() { @if i > 0 { ", " } (name) " (" (users) " people)" } "."
+    }
+}
+
+/// The button that takes the decision `id` back.
+fn undo(base: &str, id: &str) -> Markup {
+    html! {
+        form method="post" action={ (base) "/undo" } {
+            input type="hidden" name="decision" value=(id);
+            button.btn type="submit" { (icon("undo")) "Undo" }
+        }
+    }
+}
+
+fn nothing(p: &ProjectInfo<'_>, v: &Inbox, last: &str) -> Markup {
+    html! {
+        section.card.empty aria-labelledby="no-actions" {
+            (crate::tables::empty_art())
+            div {
+                h2 #no-actions { "Nothing left to decide" }
+                p { (last) ". Nobody asks you anything now"
+                    @if v.dismissed > 0 { " (" (v.dismissed) " dismissed for now)" } ". That does not say that all is well." }
+                @if v.last_analysis.is_none() {
+                    p { "Your agent reads the measures and proposes what to do. Connect it, and its proposals show here." }
+                }
+                div.actions {
+                    @if v.last_analysis.is_none() { a.btn.primary href={ "/p/" (p.id) "/settings/install" } { "Connect your agent" } }
+                    a.btn href={ "/p/" (p.id) } { "Open Home" }
                 }
             }
-            @if !t.guardrails.is_empty() {
-                details { summary.small { "What to watch once it ships" } ul.small { @for g in &t.guardrails { li { (g) } } } }
-            }
-        }
-        @if let Some(md) = &a.draft {
-            details { summary.small { "Drafted ticket" } pre.mono.small { (md) } }
         }
     }
 }
 
-/// The three ways to close a decision, as plain forms.
-fn decide(a: &Action, pid: &str) -> Markup {
-    let base = format!("/p/{pid}/actions/{}", a.id);
-    html! {
-        form method="post" action={ (base) "/approve" } {
-            (seen(a))
-            (crate::product_memory::expect_fields())
-            button.btn.primary type="submit" { "Approve" }
-        }
-        form.inline method="post" action={ (base) "/ask" } {
-            (seen(a))
-            label { "What do you need to decide?"
-                input type="text" name="note" required maxlength="500" placeholder="A cheaper test, more evidence…";
-            }
-            button.btn type="submit" { "Ask for more" }
-        }
-        form.inline method="post" action={ (base) "/dismiss" } {
-            (seen(a))
-            label { "Why not?"
-                input type="text" name="reason" required maxlength="500" placeholder="Kept, and hidden for 30 days";
-            }
-            button.btn type="submit" { "Dismiss" }
-        }
-    }
-}
-
-fn decision(d: &Decision, pid: &str, admin: bool) -> Markup {
-    let a = &d.action;
-    html! {
-        section.card.wide aria-labelledby={ "decide-" (a.id) } {
-            h3 id={ "decide-" (a.id) } { (a.finding.title) }
-            p { span.tag.tone-info { (a.finding.kind) } " " span class={ "tag tone-" (tone(a.state)) } { (a.state.label()) } }
-            @if !a.current { p.muted.small { "No longer among the findings: this is how it was last seen." } }
-            ul { @for e in &a.finding.evidence { li.small { (e) } } }
-            @if !a.finding.app_outcomes.is_empty() {
-                p.small { "Serves " @for (i, o) in a.finding.app_outcomes.iter().enumerate() { @if i > 0 { ", " } strong { (o.name) } } }
-            }
-            (case(d))
-            p.small { @for (i, l) in a.finding.links.iter().enumerate() { @if i > 0 { " · " } a href=(l) { (label(l)) } } }
-            @if admin { (decide(a, pid)) }
-        }
-    }
+/// What the page is for: the same words on both tabs.
+fn about() -> Markup {
+    html! { "OpenLens measures, your agent proposes, you decide. Nothing is filed until you approve: then your agent opens the ticket." }
 }
 
 /// The page (#1091, D-236): the decisions waiting, a few at a time, then
-/// what was already decided, collapsed, then where the standing orders are
-/// ([`orders_line`]).
-pub fn next_actions(p: &ProjectInfo<'_>, v: &Inbox, admin: bool, orders: &Markup) -> Markup {
-    let cols: Vec<crate::tables::Col<'_>> = [
-        crate::tables::Col::Shown("Action"),
-        crate::tables::Col::Shown("From"),
-        crate::tables::Col::Signal("State"),
-        crate::tables::Col::Shown("Priority"),
-    ]
-    .into_iter()
-    .chain(admin.then_some(crate::tables::Col::Shown("Decide")))
-    .collect();
-    let waiting = v.waiting.len() + v.more;
+/// what waits for the agent, then the open findings and where the standing
+/// orders are ([`orders_line`]).
+pub fn next_actions(
+    p: &ProjectInfo<'_>,
+    v: &Inbox,
+    curves: &Curves,
+    at: &ActionsAt,
+    admin: bool,
+    orders: &Markup,
+) -> Markup {
+    let unread = v.unavailable.iter().any(|u| u.starts_with("findings:"));
+    let last = crate::analysed::last(v.last_analysis.as_ref(), unread);
+    let all: Vec<(String, String)> = v
+        .waiting
+        .iter()
+        .map(|d| (d.action.id.clone(), question(&d.action).to_owned()))
+        .collect();
+    let lost = at
+        .refused
+        .as_ref()
+        .filter(|_| all.iter().all(|c| Some(&c.0) != at.card.as_ref()));
     layout(
         "Next actions",
         Some(p),
         html! {
-            div.heading { div {
-                h1 { "Next actions" }
-                p.muted { "The decisions that wait for you, a few at a time, what an agent proposes first. Approving files nothing: your agent files the issue with its own tools and records its link, and OpenLens follows it to the release that ships it, and measures its effect when the agent asks." }
-                p.muted.small { (crate::analysed::last(v.last_analysis.as_ref(), v.unavailable.iter().any(|u| u.starts_with("findings:")))) "." }
-            } }
-            @if !v.unavailable.is_empty() {
-                p.muted.small { "Not read now, so missing from the list: " (v.unavailable.join("; ")) }
-            }
-            @if v.waiting.is_empty() {
-                section.card.empty aria-labelledby="no-actions" {
-                    (crate::tables::empty_art())
-                    div {
-                        h2 #no-actions { "Nothing to decide" }
-                        p { "No finding waits for a decision right now"
-                            @if v.dismissed > 0 { " (" (v.dismissed) " dismissed for now)" } ". That does not say that all is well: only that nobody asks you anything." }
-                        div.actions {
-                            a.btn.primary href={ "/p/" (p.id) } { "Open Home" }
-                            a.btn href={ "/p/" (p.id) "/tickets" } { "Tickets" }
-                        }
-                    }
+            div.actions-page {
+                (page_head(&PageHead { title: "Next actions", about: Some(about()), line: html! { (last) }, actions: html! {} }))
+                (history::sides(p.id, Some(v.waiting.len() + v.more), false))
+                @if let Some(j) = &at.just { (done(p.id, j, admin)) }
+                // About an action that is not on the list any more.
+                @if let Some(r) = lost { p.alert role="alert" { (r) } }
+                @if !v.unavailable.is_empty() {
+                    p.muted.small { "Not read now, so missing from the list: " (v.unavailable.join("; ")) }
                 }
-            } @else {
-                h2 #waiting { "Decisions waiting (" (waiting) ")" }
-                @for d in &v.waiting { (decision(d, p.id, admin)) }
-                @if v.more > 0 { p.muted { (v.more) " more: they show here as you decide." } }
-                @if v.dismissed > 0 { p.muted.small { (v.dismissed) " dismissed for now." } }
-            }
-            @if !v.decided.is_empty() {
-                details {
-                    summary { "Already decided (" (v.decided.len() + v.decided_more) ")" }
-                    (crate::tables::TableCard {
-                        label: "Already decided",
-                        head: html! {},
-                        cols: &cols,
-                        body: html! { @for a in &v.decided { (row(a, p.id, admin)) } },
-                        foot: html! {
-                            @if v.decided_more > 0 { p.muted.small { (v.decided_more) " more after the first " (v.decided.len()) "." } }
-                        },
+                @if v.waiting.is_empty() {
+                    (nothing(p, v, &last))
+                } @else {
+                    @if curves.releases_unread { p.muted.small { "The releases could not be read now, so the curves do not mark them." } }
+                    div.ncards {
+                        @for (i, d) in v.waiting.iter().enumerate() { (one(d, p.id, &Place { i, all: &all }, curves, at, admin)) }
                     }
-                    .render())
+                    @if v.more > 0 { p.muted.nc-after { (v.more) " more: they show as you decide." } }
+                    @if v.dismissed > 0 { p.muted.small.nc-after { (v.dismissed) " dismissed for now." } }
                 }
+                (asked(p.id, v.decided.iter()))
+                (orders)
             }
-            (orders)
         },
     )
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn waiting(id: &str, title: &str) -> Decision {
-        let action = serde_json::json!({
-            "id": id, "since": "2026-12-01",
-            "finding": {"kind": "error", "subject": "x", "title": title, "evidence": ["9 users"],
-                "links": ["/p/p1/errors"], "priority": "high"},
-        });
-        let t: openlens_engine::commands::actions::Tracked =
-            serde_json::from_value(action).unwrap();
-        Decision {
-            action: Action {
-                id: t.id,
-                state: State::New,
-                mark: "0a1b2c".into(),
-                finding: t.finding,
-                current: true,
-                proposed: None,
-                proposed_title: None,
-                work: None,
-                expected: None,
-                removes: None,
-                case: openlens_engine::commands::actions::Case {
-                    recommendation: Some("<b>Ship</b> it".into()),
-                    ..Default::default()
-                },
-                asked: None,
-                draft: None,
-                ticket: None,
-                dismissed: None,
-                last_decision: None,
-                unkept: None,
-            },
-            predictions: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn a_decision_closes_with_three_plain_forms_and_the_rest_is_counted() {
-        let p = ProjectInfo {
-            id: "p1",
-            name: "App",
-            key: "",
-        };
-        let v = Inbox {
-            waiting: vec![waiting("a1", "Fix the cart")],
-            more: 3,
-            ..Inbox::default()
-        };
-        let page = render(next_actions(&p, &v, true, &html! {}));
-        for way in ["approve", "ask", "dismiss"] {
-            assert!(
-                page.contains(&format!("action=\"/p/p1/actions/a1/{way}\"")),
-                "{way}"
-            );
-        }
-        let marks = page.matches(r#"name="seen" value="0a1b2c""#).count();
-        assert_eq!(marks, 3, "each form says what was read: {page}");
-        assert!(page.contains("Decisions waiting (4)") && page.contains("3 more"));
-        assert!(!page.contains("<b>Ship"), "an agent's words are escaped");
-        assert!(page.contains("Not analysed yet"), "{page}");
-        let reader = render(next_actions(&p, &v, false, &html! {}));
-        assert!(!reader.contains("/actions/a1/"), "a viewer decides nothing");
-    }
-}
+mod tests;

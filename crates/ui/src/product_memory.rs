@@ -1,49 +1,11 @@
-//! Product memory in the pages (#1092, D-235): what was predicted of a
-//! change next to what someone concluded, how well agents and people
-//! predict, and the optional prediction of the Approve form.
+//! Product memory in the pages (#1092, D-235): the fields in which a person
+//! says what they expect of a change.
 
-use openlens_engine::commands::learnings::Tried;
-use openlens_engine::commands::learnings::predictions::{Calibration, Direction, PredictionView};
+use openlens_engine::commands::learnings::predictions::Direction;
 
 use crate::*;
 
-/// The predictions made on a change, one per line.
-pub(crate) fn predicted(all: &[PredictionView]) -> Markup {
-    html! {
-        @for p in all { br; span.small { (p.line()) } }
-    }
-}
-
-/// Under a ticket's conclusion: what was predicted.
-pub(crate) fn beside(t: Option<&Tried>) -> Markup {
-    html! {
-        @if let Some(t) = t { (predicted(&t.predictions)) }
-    }
-}
-
-/// How well each group predicts, under the tickets. Nothing before the
-/// first prediction.
-pub(crate) fn calibration(all: &[Calibration], predicted: bool) -> Markup {
-    html! {
-        @if predicted {
-            section.card.wide aria-labelledby="calibration-h" {
-                h2 #calibration-h { (icon("star")) "How well you predict" }
-                p.small.muted { "The Brier score: 0 is always right and sure, 0.25 is what always saying 50% gives, 1 is always wrong and sure. A prediction is judged by the finding someone records on its ticket." }
-                ul { @for c in all {
-                    li {
-                        (c.author.group()) ": "
-                        @match c.brier {
-                            Some(b) => { strong { (format!("{b:.2}")) } ", over " (c.judged) " judged prediction" @if c.judged != 1 { "s" } }
-                            None => { "no judged prediction yet" }
-                        }
-                    }
-                } }
-            }
-        }
-    }
-}
-
-/// The optional prediction of the Approve form.
+/// What a person expects of a change.
 pub(crate) fn expect_fields() -> Markup {
     html! {
         details {

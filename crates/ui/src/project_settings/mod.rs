@@ -7,15 +7,19 @@ use super::*;
 
 mod alerts;
 mod data;
+mod deploy_hook;
 mod general;
+mod github;
 mod install;
 mod sharing;
 
 use alerts::alerts;
 pub(crate) use alerts::{switch_button, switch_form};
 use data::data;
+pub use deploy_hook::DeployHook;
 pub use general::CountsAs;
 use general::general;
+pub use github::{GITHUB_LINE, Github};
 pub use install::Via;
 use install::install;
 use sharing::sharing;
@@ -77,6 +81,8 @@ pub struct SettingsView<'a> {
     pub detected_url: Option<&'a str>,
     /// This server's public address (for the snippets).
     pub host: &'a str,
+    /// The deploy hook, on the *Install* tab (#1369).
+    pub hook: DeployHook<'a>,
     /// What arrived in the last 24 hours, on the *Install* tab; none when it
     /// could not be read.
     pub arrivals: Option<openlens_engine::commands::setup::Arrivals>,
@@ -84,6 +90,8 @@ pub struct SettingsView<'a> {
     pub via: Via,
     /// The board that Home counted last, for what OpenLens sees (#1317).
     pub home: Option<&'a Board>,
+    /// The GitHub connection, read for the *Install* tab only (#1336).
+    pub github: Option<Github<'a>>,
     /// Admins see the forms.
     pub admin: bool,
     /// Those who may wire the app, App maintainers too, see the forms of
@@ -131,7 +139,8 @@ pub struct SettingsView<'a> {
     /// host rule of *Environments* (`rule-host`, `rule-env`).
     pub errors: crate::FormErrors,
     /// A row's destructive action to confirm (`?confirm=revoke&item=`,
-    /// #681): revoking a share link, on the *Sharing* tab.
+    /// #681): revoking a share link, on the *Sharing* tab, or rotating the
+    /// deploy hook's URL, on the *Install* tab.
     pub pending: Option<Pending>,
 }
 

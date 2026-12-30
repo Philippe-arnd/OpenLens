@@ -120,9 +120,11 @@ pub(crate) fn view(tab: SettingsTab) -> SettingsView<'static> {
         app_url: None,
         detected_url: Some("https://app.example.com"),
         host: "https://lens.example.com",
+        hook: DeployHook::default(),
         arrivals: Some(arrived()),
         via: Via::Agent,
         home: None,
+        github: None,
         admin: true,
         wire: true,
         notice: None,
@@ -351,6 +353,57 @@ fn each_alert_is_a_switch_that_sends_its_own_field_only() {
     v.admin = false;
     let html = card_of(&project_settings(&P, &v).into_string(), "always");
     assert!(!html.contains("<form") && html.contains("Off") && html.contains("On"));
+}
+
+/// #1369: what makes a release is on the Install page. A viewer reads it and
+/// has no button; a URL just made is there once, and the dialog that rotates
+/// it is not the one of the capture key.
+#[test]
+fn the_install_page_has_the_deploy_hook() {
+    let mut v = view(SettingsTab::Install);
+    let none = project_settings(&P, &v).into_string();
+    assert!(none.contains(r#"id="deploy-hook""#) && !none.contains("Make the URL"));
+    let set_up = r##"href="/p/p1/settings/install?edit=deploy-hook#deploy-hook""##;
+    assert!(none.contains(set_up), "{none}");
+    v.edit = Some("deploy-hook");
+    let open = project_settings(&P, &v).into_string();
+    assert!(open.contains("Make the URL") && open.contains(r#"id="deploy-hook""#));
+    v.wire = false;
+    let reader = project_settings(&P, &v).into_string();
+    assert!(reader.contains("Not set up") && !reader.contains("releases/hook"));
+    assert!(!reader.contains(set_up), "{reader}");
+    v.wire = true;
+    let url = "https://lens.example.com/hooks/deploy/dh_x";
+    v.hook.made = Some(url);
+    let made = project_settings(&P, &v).into_string();
+    assert_eq!(made.matches(url).count(), 1, "{made}");
+    v.hook.made = None;
+    v.hook.since = Some("2026-11-20 10:00");
+    v.confirm = Some(Confirm::Rotate);
+    let key = project_settings(&P, &v).into_string();
+    assert!(key.contains("Change the key?") && !key.contains("Rotate the deploy hook URL?"));
+    v.pending = Pending::parse(Some("rotate"), Some("deploy-hook"));
+    let hook = project_settings(&P, &v).into_string();
+    assert!(hook.contains("Rotate the deploy hook URL?") && !hook.contains("Change the key?"));
+    v.wire = false;
+    let viewer = project_settings(&P, &v).into_string();
+    assert!(viewer.contains("Set up on 2026-11-20 10:00"), "{viewer}");
+    for gone in ["Rotate the URL", "Make the URL", "releases/hook"] {
+        assert!(!viewer.contains(gone), "{gone}: {viewer}");
+    }
+    v.wire = true;
+    v.hook = DeployHook {
+        unread: true,
+        ..DeployHook::default()
+    };
+    let unread = project_settings(&P, &v).into_string();
+    assert!(unread.contains("The deploy hook could not be read now"));
+    assert!(!unread.contains("Make the URL"), "{unread}");
+    // It is there when what arrives could not be read.
+    v.arrivals = None;
+    v.hook = DeployHook::default();
+    let alone = project_settings(&P, &v).into_string();
+    assert_eq!(alone.matches(r#"id="deploy-hook""#).count(), 1, "{alone}");
 }
 
 #[test]

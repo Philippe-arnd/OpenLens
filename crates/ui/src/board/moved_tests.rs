@@ -3,7 +3,7 @@
 //! lines (#307).
 
 use super::features_tests::used;
-use super::moved::{FromHome, acquisition, audience, feedback, install, plans};
+use super::moved::{FromHome, audience, feedback, install, plans, visitors};
 use super::tests::{compared, full, page, project, shared_page};
 use super::*;
 use openlens_engine::agent_visitors::{AgentRow, AgentVisitors};
@@ -132,24 +132,45 @@ fn each_block_left_home_for_its_page() {
         &p,
         &bar,
         &f,
-        &openlens_engine::Audience::default(),
-        true,
-        None,
-        &home,
+        &crate::people::AudienceView {
+            ask: &crate::people::AudienceAsk::default(),
+            counted: crate::people::Counted::People,
+            weeks: None,
+            shape: None,
+            list: None,
+            refused: None,
+            accounts: false,
+            home: &home,
+        },
     );
-    let acquired = crate::people::acquisition(&p, &bar, &f, &[], "channel", false, &home);
-    let feedback = crate::feedback_page::feedback_page(&p, None, &[], "UTC", None, None, &home);
-    let revenue = crate::people::revenue(&p, &b, &f, None, None);
+    let steps = b.aside.lifecycle.clone().unwrap();
+    let acquired = crate::people::lifecycle(&p, &bar, &f, &steps, false, &home);
+    let view = crate::FeedbackView {
+        report: Err("Not read."),
+        names: &[],
+        themes: None,
+        home: &home,
+        older: false,
+    };
+    let feedback = crate::feedback_page(&p, &bar, &f, &view);
+    let revenue = crate::people::revenue(&p, &b, &f, &crate::people::RevenueView::default());
+    let board = FromHome::Read(Box::new(b.home.clone()));
     let timeline = crate::timeline_page::timeline(
         &p,
-        &[],
-        false,
-        ("u1", false),
-        "2026-12-30",
-        None,
-        Some((&since, "UTC")),
+        &crate::TimelineView {
+            marks: &[],
+            releases_unread: false,
+            home: &board,
+            since: Some((&since, "UTC")),
+            show: crate::TimelineShow::All,
+            days: 28,
+            me: "u1",
+            admin: false,
+            today: "2026-12-30",
+            pending: None,
+        },
     );
-    let features = super::moved::features(p.id, &f, &FromHome::Read(Box::new(b.home.clone())));
+    let features = super::moved::features(p.id, &f, &board);
     let on_home = [page(&b.home), shared_page(&b.home)];
     for (block, mark, now) in [
         ("lifecycle", r#"id="life-h""#, &acquired),
@@ -219,9 +240,8 @@ fn a_moved_block_says_why_it_is_not_there() {
         FromHome::Read(Box::new(b))
     };
     let why = UnreadReason::TimeLimit.words();
-    let all: [(BoardBlock, &str, Page); 5] = [
-        (BoardBlock::Lifecycle, "Lifecycle", acquisition),
-        (BoardBlock::Visitors, "Visitors", acquisition),
+    let all: [(BoardBlock, &str, Page); 4] = [
+        (BoardBlock::Visitors, "Visitors", visitors),
         (BoardBlock::AgentVisitors, "Sessions by agents", audience),
         (BoardBlock::Curves, "Sessions per day", audience),
         (BoardBlock::Mood, "How people feel", feedback),

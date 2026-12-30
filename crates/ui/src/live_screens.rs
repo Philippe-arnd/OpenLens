@@ -1,10 +1,9 @@
 //! Quality and Live screens in the v2 parts (#549): Uptime's status line,
-//! its setup step and incidents table, the Timeline grouped by day with
-//! typed markers, and Ask's empty state. Releases and Replays render in
-//! their own modules with the same parts.
+//! its setup step and incidents table, and Ask's empty state. Releases and
+//! Replays render in their own modules with the same parts.
 
 use super::*;
-use crate::tables::{Col, TableCard, day_label, empty_art};
+use crate::tables::{Col, TableCard};
 
 /// Uptime's status line: a coloured dot, the state in words (the colour
 /// is never the only signal) and since when.
@@ -113,93 +112,6 @@ pub(crate) fn incidents_table(incidents: &[Incident], links: &[(String, &str)]) 
     .render()
 }
 
-/// A timeline entry's type: (words, tag tone, icon).
-fn mark_type(m: &Mark) -> (&'static str, &'static str, &'static str) {
-    match m.what {
-        What::Release => ("release", "tag tone-accent", "release"),
-        What::Rollback => ("rollback", "tag tone-warn", "release"),
-        What::Map => ("map change", "tag tone-info", "route"),
-        What::Flag => ("flag change", "tag tone-info", "flag"),
-        What::Survey => ("survey change", "tag tone-info", "idea"),
-        What::Goal => ("goal", "tag tone-good", "task"),
-        What::Alert => {
-            let word = m.rule.as_deref().map_or("alert", incident_kind);
-            let glyph = if word == "regression" {
-                "down"
-            } else {
-                "alert"
-            };
-            (word, "tag tone-bad", glyph)
-        }
-        What::Note => ("note", "tag", "idea"),
-    }
-}
-
-/// The timeline as a data table: a group row per day, newest day first,
-/// each entry with its typed marker, who, and Delete on the notes the
-/// viewer may delete.
-pub(crate) fn timeline_table(pid: &str, marks: &[Mark], me: &str, admin: bool) -> Markup {
-    if marks.is_empty() {
-        return html! {
-            section.card.empty aria-labelledby="tl-empty-h" {
-                (empty_art())
-                div {
-                    h2 #tl-empty-h { "Nothing on the timeline yet" }
-                    p { "Releases, flag and survey changes, feature map pushes, incidents and notes from the last 90 days show up here, grouped by day." }
-                }
-            }
-        };
-    }
-    let mut sorted: Vec<&Mark> = marks.iter().collect();
-    // Stable: the order of a day's entries is kept.
-    sorted.sort_by(|a, b| b.day.cmp(&a.day));
-    let body = html! {
-        @for (i, m) in sorted.iter().enumerate() {
-            @if i == 0 || sorted.get(i - 1).is_some_and(|p| p.day != m.day) {
-                tr.group { td colspan="4" { time datetime=(m.day) { (day_label(&m.day)) } } }
-            }
-            @let (word, class, glyph) = mark_type(m);
-            tr {
-                td { span class=(class) { (icon(glyph)) (word) } }
-                td {
-                    @if let Some(to) = &m.link { a href=(to) { (m.text) } } @else { (m.text) }
-                    @if m.open {
-                        " " span.tag.tone-bad { "ongoing" }
-                    } @else if let Some(end) = m.ends.as_ref().filter(|end| **end != m.day) {
-                        span.muted { ", until " time datetime=(end) { (day_label(end)) } }
-                    }
-                }
-                td.muted { (m.by.as_deref().unwrap_or("—")) }
-                td { @if let (Some(id), Some(a)) = (m.id, &m.author_id) {
-                    @if admin || a == me {
-                        a.btn.ghost href=(crate::detail::confirm_item_href(&format!("/p/{pid}/timeline"), Confirm::Delete, &id.to_string())) aria-label="Delete this note" { "Delete…" }
-                    }
-                } }
-            }
-        }
-    };
-    TableCard {
-        label: "What changed",
-        head: html! {},
-        cols: &[
-            Col::Shown("Type"),
-            Col::Shown("What"),
-            Col::Shown("By"),
-            Col::Hidden("Actions"),
-        ],
-        body,
-        foot: crate::tables::pager(
-            &format!(
-                "{} entr{}, newest day first",
-                marks.len(),
-                if marks.len() == 1 { "y" } else { "ies" }
-            ),
-            &[],
-        ),
-    }
-    .render()
-}
-
 /// Ask when no model is set up: one line, with where to set one up for
 /// admins and whom to ask for the others.
 pub(crate) fn ask_off(admin: bool) -> Markup {
@@ -218,22 +130,6 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
-    fn mark(day: &str, kind: &str, text: &str) -> Mark {
-        let (what, rule) = match kind {
-            "release" => (What::Release, None),
-            "alert" => (What::Alert, Some("guardrail:g1:bounce_rate".into())),
-            _ => (What::Note, None),
-        };
-        Mark {
-            day: day.into(),
-            kind: kind.into(),
-            text: text.into(),
-            what,
-            rule,
-            ..Mark::default()
-        }
-    }
-
     #[test]
     fn the_uptime_line_says_down_only_when_the_app_is_down() {
         let down = uptime_status("down", Some("2026-11-26 08:00")).into_string();
@@ -245,29 +141,6 @@ mod tests {
             assert_ne!(h, down);
         }
         assert!(uptime_status("up", None).into_string().contains("Up"));
-    }
-
-    #[test]
-    fn the_timeline_has_one_group_row_per_day_newest_first() {
-        // Given out of order: the older day first.
-        let marks = [
-            mark("2026-11-24", "note", "Pricing page shipped"),
-            mark("2026-11-26", "release", "Release v2 first seen"),
-            mark("2026-11-24", "alert", "Regression: bounce up"),
-        ];
-        let html = timeline_table("d", &marks, "me", false).into_string();
-        assert_eq!(html.matches("class=\"group\"").count(), 2, "{html}");
-        let (new, old) = (
-            html.find("datetime=\"2026-11-26\"").unwrap(),
-            html.find("datetime=\"2026-11-24\"").unwrap(),
-        );
-        assert!(new < old, "the newer day comes first");
-        // Each entry is typed in words, not only by colour.
-        assert!(html.contains("release") && html.contains("regression") && html.contains("note"));
-        assert!(
-            !html.contains("style=")
-                && !crate::palette_script::without_palette(&html).contains("<script")
-        );
     }
 
     #[test]
@@ -512,37 +385,5 @@ mod tests {
         };
         assert!(box_of(true).contains(" checked"));
         assert!(!box_of(false).contains(" checked"));
-    }
-
-    /// The GitHub token is one for every project: a project without a
-    /// repository says that it is stored, so nobody replaces it for want
-    /// of seeing it.
-    #[test]
-    fn tickets_say_the_token_is_stored_before_a_repository_is_set() {
-        let p = ProjectInfo {
-            id: "d",
-            name: "D",
-            key: "k",
-        };
-        let page = |link, admin| render(crate::tickets(&p, &[], &[], link, admin));
-        let stored = page(("", true), true);
-        assert!(
-            stored.contains("token stored") && stored.contains("leave empty to keep it"),
-            "{stored}"
-        );
-        let none = page(("acme/app", false), true);
-        assert!(
-            none.contains("no token") && !none.contains("leave empty to keep it"),
-            "{none}"
-        );
-        // The others are told whom to ask while the link is not complete.
-        let ask = "An instance admin links the app's GitHub repository here.";
-        for (link, asked) in [
-            (("", true), true),
-            (("acme/app", false), true),
-            (("acme/app", true), false),
-        ] {
-            assert_eq!(page(link, false).contains(ask), asked, "{link:?}");
-        }
     }
 }

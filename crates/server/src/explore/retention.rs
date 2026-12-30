@@ -3,9 +3,9 @@
 use super::*;
 
 /// `GET /p/{id}/retention` (#619): the weekly cohorts, as the whole board
-/// gives them, the survival curve, as in the churn report, the shape of use
-/// (#1105) and the app's rhythm (#1098). One that cannot be read leaves the
-/// others on the page (#1198).
+/// gives them, the survival curve, as in the churn report, and the app's
+/// rhythm (#1098). One that cannot be read leaves the others on the page
+/// (#1198).
 pub(crate) async fn retention(
     _: crate::access::Session,
     State(state): State<AppState>,
@@ -40,20 +40,12 @@ pub(crate) async fn retention(
             project: p.id.clone(),
             filters: f.clone(),
         };
-        let shape = openlens_engine::commands::usage::ShapeInput {
-            project: p.id.clone(),
-            filters: f.clone(),
-            feature: None,
-            account: None,
-            period: None,
-        };
         let m = map.as_ref().map(|(m, v)| (m, *v));
-        let (b, cohorts, stay, rhythm, shape) = tokio::join!(
+        let (b, cohorts, stay, rhythm) = tokio::join!(
             filter_bar(&state, &p.id, &f, m.map(|(m, _)| m)),
             openlens_engine::retention_cohorts(&state.query, &p.id, &f, m),
             openlens_engine::churn::stay(&state.query, &p.id, m.map(|(m, _)| m), &f),
-            openlens_engine::commands::usage::Rhythm::run(&state, &caller, of),
-            openlens_engine::commands::usage::Shape::run(&state, &caller, shape)
+            openlens_engine::commands::usage::Rhythm::run(&state, &caller, of)
         );
         let b = match b {
             Ok(b) => b,
@@ -73,7 +65,6 @@ pub(crate) async fn retention(
                 block(&p.id, "cohorts", cohorts).as_deref(),
                 block(&p.id, "survival", stay).as_ref(),
                 block(&p.id, "rhythm", rhythm).as_ref(),
-                block(&p.id, "shape", shape).as_ref(),
             ),
         )
     })

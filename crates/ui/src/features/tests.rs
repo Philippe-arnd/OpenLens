@@ -106,23 +106,6 @@ fn flag(key: &str, rollout: u8) -> openlens_flags::Flag {
 }
 
 #[test]
-fn a_flag_with_a_higher_rollout_has_a_wider_bar() {
-    let html = flags(&p(), &[flag("narrow", 10), flag("broad", 80)], true).into_string();
-    csp_clean(&html);
-    let width = |key: &str| -> f64 {
-        let row = html
-            .split("<tr>")
-            .find(|r| r.contains(&format!("flags-edit?key={key}\"")))
-            .unwrap();
-        let w = row.split("class=\"fg\" width=\"").nth(1).unwrap();
-        w[..w.find('"').unwrap()].parse().unwrap()
-    };
-    assert!(width("broad") > width("narrow"));
-    // Each row keeps its two forms on the flag's endpoint.
-    assert_eq!(html.matches("action=\"/p/d/flags/broad\"").count(), 2);
-}
-
-#[test]
 fn people_who_can_only_look_get_no_form_on_flags_and_surveys() {
     let survey = openlens_flags::survey::Survey {
         key: "useful".into(),
@@ -136,20 +119,43 @@ fn people_who_can_only_look_get_no_form_on_flags_and_surveys() {
         target: None,
     };
     let sizes = std::collections::BTreeMap::new();
+    let listed = openlens_engine::commands::surveys::Listed {
+        survey: survey.clone(),
+        feature: None,
+    };
+    let flag_list = |all: &[openlens_flags::Flag], may_change: bool| {
+        let kept = openlens_meta::FlagDates::default;
+        let all: Vec<_> = all
+            .iter()
+            .map(|f| openlens_engine::commands::flags::Listed::new(f.clone(), kept()))
+            .collect();
+        let view = FlagsView {
+            flags: &all,
+            effects: FlagEffects::Unread,
+            may_change,
+            tz: "UTC",
+        };
+        flags(&p(), &view).into_string()
+    };
+    let list = |all: &[openlens_engine::commands::surveys::Listed], may_change: bool| {
+        let view = SurveysView {
+            surveys: all,
+            results: Ok(&[]),
+            days: &Days::default(),
+            texts: false,
+            map: None,
+            sizes: &sizes,
+            admin: false,
+            may_change,
+        };
+        surveys(&p(), &view).into_string()
+    };
     let pages = |may_change: bool| {
         [
-            flags(&p(), &[flag("broad", 80)], may_change).into_string(),
-            flags(&p(), &[], may_change).into_string(),
-            surveys(
-                &p(),
-                std::slice::from_ref(&survey),
-                Ok(&[]),
-                &sizes,
-                false,
-                may_change,
-            )
-            .into_string(),
-            surveys(&p(), &[], Ok(&[]), &sizes, false, may_change).into_string(),
+            flag_list(&[flag("broad", 80)], may_change),
+            flag_list(&[], may_change),
+            list(std::slice::from_ref(&listed), may_change),
+            list(&[], may_change),
             survey_edit(&p(), Some(&survey), None, None, may_change).into_string(),
         ]
     };
@@ -158,7 +164,7 @@ fn people_who_can_only_look_get_no_form_on_flags_and_surveys() {
         "action=\"/p/d/flags",
         "action=\"/p/d/surveys",
         "New flag",
-        "New survey",
+        "New question",
         ">Edit<",
     ];
     for page in pages(false) {
@@ -170,7 +176,7 @@ fn people_who_can_only_look_get_no_form_on_flags_and_surveys() {
     }
     // The state itself still shows.
     let [table, _, list, ..] = pages(false);
-    assert!(table.contains("80 %") && list.contains("How useful was that?"));
+    assert!(table.contains("80%") && list.contains("How useful was that?"));
 }
 
 #[test]
@@ -414,7 +420,8 @@ fn the_capacity_card_prints_the_engines_reasons_or_why_the_floors_apply() {
 }
 
 /// 1 person in 40 of a day is shown as 1 of 4 people: the page writes the
-/// engine's share, never one made from the people it shows (D-322).
+/// engine's share, never one made from the people it shows (D-322). The flags
+/// of a feature's page have the same test, in `feature_page`.
 #[test]
 fn a_page_shows_the_share_that_the_engine_made() {
     let h = openlens_engine::MapHealth {
@@ -431,20 +438,6 @@ fn a_page_shows_the_share_that_the_engine_made() {
     let ladder = map_health("d", &h).into_string();
     assert!(ladder.contains("<strong>2.5%</strong>"), "{ladder}");
     assert!(!ladder.contains("25%"), "{ladder}");
-
-    let measures = openlens_engine::feature_health::Measures::default();
-    let h = openlens_engine::feature_health::describe("search", "Search", "production", measures);
-    let ctx = openlens_engine::FeatureContext {
-        flags: vec![openlens_engine::maphealth::FeatureFlag {
-            flag: "beta".into(),
-            users: 1,
-            share: Some(0.025),
-            ..Default::default()
-        }],
-        ..Default::default()
-    };
-    let flag = crate::feature_health::people_and_changes("d", &h, &ctx).into_string();
-    assert!(flag.contains(" on for 2.5% of its users"), "{flag}");
 }
 
 #[test]

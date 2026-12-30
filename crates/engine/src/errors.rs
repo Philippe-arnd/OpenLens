@@ -124,6 +124,8 @@ pub struct ReachSplit {
     pub capped: bool,
 }
 
+/// Most groups of a list.
+pub const GROUPS_MAX: usize = 20;
 /// Most browser sessions kept per server group.
 pub const LINKED_MAX: usize = 5;
 
@@ -260,42 +262,6 @@ pub(crate) fn linked_sql(base: &str, src: &str, w: &str) -> String {
 /// it was given (Ask, tickets, findings).
 const FIXED_DAYS: i64 = 30;
 
-/// The errors of one period: what the Errors page and its API read.
-#[derive(Debug)]
-pub struct ErrorsReport {
-    /// The period, as the board's for the same filters (D-373).
-    pub period: PagePeriod,
-    /// The top 20 groups, most users first.
-    pub groups: Vec<ErrorGroup>,
-    /// The browser's failed requests. A failed read leaves the groups.
-    pub failed: Result<FailedRequests>,
-}
-
-/// The error groups of `origin` and the browser's failed requests, over the
-/// period of `f`: the last 28 whole days when a page or a command was asked
-/// for no other.
-///
-/// # Errors
-/// A period the board refuses, or groups that cannot be read.
-pub async fn errors_report(
-    q: &QueryEngine,
-    project: &str,
-    src: &str,
-    f: &Filters,
-    origin: Origin,
-) -> Result<ErrorsReport> {
-    let period = f.period(q, project, FIXED_DAYS).await?;
-    let (groups, failed) = futures::join!(
-        groups_in(q, project, src, f, &period, (origin, Sort::Users)),
-        failed_in(q, project, src, f, &period)
-    );
-    Ok(ErrorsReport {
-        groups: groups?,
-        failed,
-        period,
-    })
-}
-
 /// The top 20 error groups of the period of `f`, most users first.
 pub async fn error_groups(
     q: &QueryEngine,
@@ -364,7 +330,7 @@ async fn groups_in(
          last_value(session_id ORDER BY timestamp) AS last_session, \
          last_value(uid ORDER BY timestamp) AS last_user, max(srv) AS server, \
          last_value(stack ORDER BY timestamp) AS stack, last_value(release ORDER BY timestamp) AS last_release \
-         FROM g GROUP BY fp{having} ORDER BY {order} LIMIT 20"
+         FROM g GROUP BY fp{having} ORDER BY {order} LIMIT {GROUPS_MAX}"
     );
     // The three roles, releases and places with the most users of each of
     // those groups, ranked in SQL: a page with ids in its address makes
@@ -372,7 +338,7 @@ async fn groups_in(
     let dims_sql = format!(
         "{base}, t AS (SELECT fp, {users} AS users, count(DISTINCT session_id) AS sessions, sum(occ) AS n, \
            min(timestamp) AS first, max(timestamp) AS last \
-           FROM g GROUP BY fp{having} ORDER BY {order} LIMIT 20), \
+           FROM g GROUP BY fp{having} ORDER BY {order} LIMIT {GROUPS_MAX}), \
          d AS (SELECT g.fp AS fp, x.dim AS dim, CASE WHEN x.dim = 'role' THEN coalesce(g.role, 'not identified') \
            WHEN x.dim = 'release' THEN coalesce(g.release, 'untagged') ELSE coalesce(g.place, '?') END AS v, \
            g.who AS who, t.first AS first, t.last AS last \

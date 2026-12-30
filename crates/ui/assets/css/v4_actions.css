@@ -1,0 +1,52 @@
+/* UI v4: Next actions, one card at a time (#1329) */
+@layer components {
+  .actions-page { display: flex; flex-direction: column; gap: 20px; }
+  /* One card shows: the one of the address, else the one the page opens on. */
+  .ncards:not(:has(.ncard:target)) > .ncard:not(.on), .ncards:has(.ncard:target) > .ncard:not(:target) { display: none; }
+  .ncard { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 680px; margin-inline: auto; padding: 20px 24px 0; scroll-margin-top: 72px; touch-action: pan-y; overflow: visible; }
+  .ncard:has(> .nc-open[open]) { max-width: 1080px; }
+  .ncard:not(:only-child) { box-shadow: 0 7px 0 -3px var(--surface), 0 8px 0 -3px var(--line), 0 14px 0 -6px var(--surface), 0 15px 0 -6px var(--line); margin-bottom: 14px; }
+  .nc-nav { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; } .nc-nav > .num { margin-right: 6px; white-space: nowrap; }
+  .nc-segs { display: flex; flex: 1; gap: 4px; }
+  .nc-segs a { flex: 1; max-width: 56px; padding: 11px 0; } .nc-segs a::before { content: ""; display: block; height: 4px; border-radius: 2px; background: var(--line); }
+  .nc-segs a[aria-current]::before { background: var(--ink); }
+  .ncard h2 { margin: 0; font-size: 22px; line-height: 1.25; overflow-wrap: anywhere; } .ncard h3 { margin: 0 0 6px; font-size: var(--step-0); }
+  .nc-line { margin: -6px 0 0; color: var(--ink-2); font-size: 15px; } .nc-measure { font-weight: 500; color: var(--muted); }
+  .nc-asked { margin: 0; padding: 8px 12px; border-radius: var(--r-s); background: var(--raised); }
+  .nc-facts { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; } .nc-facts strong { font-size: 16px; }
+  .nc-plan { padding: 14px 16px; border-radius: var(--r); background: var(--raised); } .nc-plan p { margin: 0 0 6px; } .nc-says { color: var(--muted); }
+  .nc-plan dl { margin: 8px 0 0; } .nc-plan dl div { display: flex; gap: 12px; padding: 4px 0; } .nc-plan dt { flex: 0 0 64px; color: var(--muted); } .nc-plan dd { margin: 0; min-width: 0; }
+  .nc-open > summary { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; color: var(--accent); font-weight: 500; cursor: pointer; list-style: none; }
+  .nc-open > summary::-webkit-details-marker { display: none; } .nc-open[open] > summary > .icon { rotate: 180deg; }
+  .nc-open:not([open]) .when-open, .nc-open[open] .when-shut { display: none; }
+  .nc-more { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 20px 32px; margin: 8px 0 20px; }
+  .nc-more section { min-width: 0; overflow-wrap: anywhere; } .nc-more p { margin: 0 0 6px; } .nc-ticket { grid-column: 1 / -1; } .nc-ticket pre { white-space: pre-wrap; }
+  .nc-links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .nc-send { display: flex; gap: 8px; margin-top: 6px; } .nc-send input { flex: 1; min-width: 0; }
+  /* In the flow, so it never covers the last line of the card. */
+  .nc-foot { position: sticky; bottom: 0; display: flex; gap: 10px; margin: auto -24px 0; padding: 12px 24px; border-top: 1px solid var(--line-2); border-radius: 0 0 var(--r) var(--r); background: var(--surface); }
+  .nc-foot > * { flex: 1; } .nc-foot form { display: flex; } .nc-foot form .btn { flex: 1; } .nc-foot .btn { min-height: 44px; }
+  .nc-why[popover] { width: min(440px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); box-shadow: 0 24px 60px -20px #0006; }
+  .nc-why::backdrop { background: #0004; } .nc-why form { margin: 12px 0; }
+  .nc-reasons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .nc-reasons .btn { min-height: 44px; white-space: normal; }
+  .nc-done { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border: 1px solid var(--line); border-radius: var(--r); background: var(--raised); }
+  .nc-done p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .nc-back { margin: 0; } .nc-back a { display: inline-flex; align-items: center; gap: 6px; }
+  .nc-one .ncard { max-width: 1080px; margin-inline: 0; } .nc-one .ncard:not(:has(> .nc-foot)) { padding-bottom: 20px; }
+  .nc-form { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: 480px; margin-top: 12px; } .nc-form > .field { width: 100%; }
+  .srow-act:has(form) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+  .nc-past { display: flex; align-items: center; gap: 24px; margin: 8px 0; } .nc-past .h-measure { flex: 1; max-width: 480px; }
+  .nc-after { max-width: 680px; margin: 0 auto; width: 100%; }
+  .h-right { margin: 0; font-size: 15px; } .h-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; } .h-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .h-month h2 { margin: 0 0 8px; font-size: var(--step-0); } .h-month ul { margin: 0; padding: 0; list-style: none; }
+  .h-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 72px 200px; gap: 4px 24px; align-items: center; padding: 14px 20px; } .h-row + .h-row { border-top: 1px solid var(--line-2); }
+  .h-what, .h-measure { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; } .h-state { grid-column: 4; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .h-now { font-size: 16px; }
+  .h-agent { grid-column: 1 / -1; margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+  @media (max-width: 640px) {
+    .h-row { grid-template-columns: minmax(0, 1fr) auto; padding: 14px 16px; } .h-measure { grid-column: 1 / -1; } .h-row > .h-now { grid-column: 1; } .h-state { grid-column: 2; } .h-row:not(:has(> .h-now)) .h-state { grid-column: 1 / -1; } .h-state .btn { min-height: 44px; }
+    .ncard { padding: 16px 16px 0; } .ncard h2 { font-size: 20px; } .nc-foot { margin-inline: -16px; padding: 10px 16px; gap: 8px; } .nc-foot .btn { padding: 0 8px; }
+    .nc-segs a { padding: 20px 0; } .nc-nav .btn { min-width: 44px; min-height: 44px; }
+    .nc-done .btn { min-height: 44px; } .nc-send :is(input, .btn) { min-height: 44px; font-size: 16px; }
+    .nc-why[popover] { inset: auto 0 0; width: 100%; max-width: none; margin: 0; border-radius: 14px 14px 0 0; }
+  }
+}
