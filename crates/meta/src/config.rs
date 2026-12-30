@@ -2,6 +2,29 @@
 
 use super::*;
 
+/// Store `yaml` as `version` of the project's feature map.
+fn insert_map(
+    c: &Connection,
+    project: &str,
+    version: i64,
+    yaml: &str,
+    author: Option<&str>,
+    message: Option<&str>,
+) -> Result<()> {
+    c.execute(
+        "INSERT INTO feature_maps (project, version, yaml, created_at, author, message) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            project,
+            version,
+            yaml,
+            Utc::now().to_rfc3339(),
+            author,
+            message.map(|m| m.chars().take(500).collect::<String>())
+        ],
+    )?;
+    Ok(())
+}
+
 impl Meta {
     /// Store several settings, all of them or none.
     pub fn set_settings(&self, values: &[(&str, &str)]) -> Result<()> {
@@ -46,18 +69,33 @@ impl Meta {
                 return Ok(*v);
             }
             let version = latest.map_or(1, |(v, _)| v + 1);
-            c.execute(
-                "INSERT INTO feature_maps (project, version, yaml, created_at, author, message) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    project,
-                    version,
-                    yaml,
-                    Utc::now().to_rfc3339(),
-                    author,
-                    message.map(|m| m.chars().take(500).collect::<String>())
-                ],
-            )?;
+            insert_map(c, project, version, yaml, author, message)?;
             Ok(version)
+        })
+    }
+
+    /// [`Self::save_feature_map_by`], only while version `seen` is the
+    /// latest one; `None`, and nothing stored, when somebody saved another
+    /// since (D-420).
+    pub fn save_feature_map_over(
+        &self,
+        project: &str,
+        seen: i64,
+        yaml: &str,
+        author: &str,
+        message: &str,
+    ) -> Result<Option<i64>> {
+        self.with(|c| {
+            let latest: Option<i64> = c.query_row(
+                "SELECT max(version) FROM feature_maps WHERE project = ?1",
+                [project],
+                |r| r.get(0),
+            )?;
+            if latest != Some(seen) {
+                return Ok(None);
+            }
+            insert_map(c, project, seen + 1, yaml, Some(author), Some(message))?;
+            Ok(Some(seen + 1))
         })
     }
 

@@ -837,6 +837,7 @@ impl Meta {
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
         subscriptions::migrate(&conn)?;
+        projects::migrate_first_payment(&conn)?;
         alert_channels::migrate(&conn)?;
         alert_rules::migrate(&conn)?;
         let readers = (0..READERS)
@@ -883,6 +884,7 @@ impl Meta {
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
         subscriptions::migrate(&conn)?;
+        projects::migrate_first_payment(&conn)?;
         alert_channels::migrate(&conn)?;
         alert_rules::migrate(&conn)?;
         Ok(Self {

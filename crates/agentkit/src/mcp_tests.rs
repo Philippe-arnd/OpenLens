@@ -197,7 +197,7 @@ fn listed_filters_reach_the_server() {
     let tools = OpenLensTools::new(Paths::default(), dir.path(), dir.path(), Profile::All).unwrap();
     let args = json!({ "project": "a/b", "env": "staging", "role": "owner", "release": "1.4",
         "limit": 7, "idle_days": 8, "window": "7d", "since": "1.3", "from": "2026-12-01",
-        "to": "2026-12-02" });
+        "to": "2026-12-02", "sort": "sessions" });
     for (tool, parts) in [
         (
             "errors",
@@ -205,6 +205,7 @@ fn listed_filters_reach_the_server() {
                 "env=staging",
                 "role=owner",
                 "release=1.4",
+                "sort=sessions",
                 "window=7d",
                 "since=1.3",
                 "from=2026-12-01",
@@ -213,6 +214,7 @@ fn listed_filters_reach_the_server() {
         ),
         ("vitals", &["env=staging", "role=owner", "release=1.4"]),
         ("recurring_revenue", &["env=staging", "limit=7"]),
+        ("people", &["env=staging", "role=owner", "release=1.4"]),
         ("churn", &["env=staging", "role=owner", "release=1.4"]),
         (
             "create_winback_flag",

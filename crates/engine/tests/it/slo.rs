@@ -246,7 +246,9 @@ async fn alert_settings(h: &TestHost, project: &str) -> Result<Settings, Error> 
     let input = ProjectInput {
         project: project.to_owned(),
     };
-    GetSettings::run(h, &Caller::default(), input).await
+    GetSettings::run(h, &Caller::default(), input)
+        .await
+        .map(|a| a.settings)
 }
 
 /// Settings that cannot be read are an error: shown as the defaults, the

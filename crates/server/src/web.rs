@@ -37,7 +37,6 @@ use assets::*;
 pub(crate) use board_view::render_board;
 use board_view::*;
 use digest::*;
-pub(crate) use errors_page::with_replays;
 use errors_page::*;
 use events_page::*;
 use heatmap::*;

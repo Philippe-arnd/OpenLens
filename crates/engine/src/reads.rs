@@ -186,46 +186,6 @@ pub async fn day_events(q: &QueryEngine, project: &str, date: &str) -> Result<Qu
     Ok(q.sql(project, &sql).await?)
 }
 
-/// What arrived over the last 24 hours, for the settings checklist.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct DayCounts {
-    /// Events.
-    pub events: i64,
-    /// `$identify` events.
-    pub identified: i64,
-    /// Events with a role.
-    pub with_role: i64,
-    /// Events of somebody signed in and measured anonymously (#1236).
-    pub anonymous: i64,
-    /// Distinct releases.
-    pub releases: i64,
-}
-
-/// [`DayCounts`] for a project; zeros when the query fails.
-pub async fn day_counts(q: &QueryEngine, project: &str) -> DayCounts {
-    // A user who is not known the next day is an anonymous one (D-322).
-    let sql = format!(
-        "SELECT count(*) AS events, \
-         count(CASE WHEN event = '$identify' THEN 1 END) AS identified, \
-         count(role) AS with_role, count(DISTINCT release) AS releases, \
-         count(CASE WHEN {USER} AND NOT {followed} THEN 1 END) AS anonymous \
-         FROM events WHERE timestamp >= now() - INTERVAL '1 day'",
-        followed = population::FOLLOWED
-    );
-    let row = q
-        .sql(project, &sql)
-        .await
-        .ok()
-        .and_then(|r| r.rows.into_iter().next());
-    row.map_or_else(DayCounts::default, |r| DayCounts {
-        events: int(&r, "events"),
-        identified: int(&r, "identified"),
-        with_role: int(&r, "with_role"),
-        anonymous: int(&r, "anonymous"),
-        releases: int(&r, "releases"),
-    })
-}
-
 /// Events over the last 7 days and the time of the latest one, for the
 /// projects page; `(0, None)` when the query fails.
 pub async fn recent_activity(q: &QueryEngine, project: &str) -> (i64, Option<String>) {

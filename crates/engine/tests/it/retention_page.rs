@@ -25,7 +25,7 @@ type Row = Map<String, Value>;
 
 /// Each period: its name, its days, and how many of them have their change.
 const PERIODS: [(Cadence, &str, i64, i64); 3] = [
-    (Cadence::Daily, "week", 7, 8),
+    (Cadence::Daily, "week", 7, 12),
     (Cadence::Weekly, "month", 28, 5),
     (Cadence::Monthly, "quarter", 84, 2),
 ];

@@ -479,7 +479,7 @@ async fn scan_sql(
         "SELECT {counts} AS counts, place, c0, c1, {names} FROM \
          (SELECT distinct_id, {merged}, max(place) AS place, min(c0) AS c0, max(c1) AS c1 \
           FROM ({rows}) AS d GROUP BY distinct_id) AS u",
-        counts = spans::counts(&ask.filters),
+        counts = spans::counts(&ask.filters, "distinct_id"),
         merged = each(&|i| format!("bit_or(w{i}) AS w{i}")),
     ))
 }

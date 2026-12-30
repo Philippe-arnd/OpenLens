@@ -417,6 +417,8 @@ async fn compute(
         tracing::warn!(project, %err, "revenue not computed");
         err.to_string()
     });
+    let paid = revenue.as_ref().ok().and_then(Option::as_ref);
+    note_first_payment(state, project, f, paid);
     // Neither makes the board one that lacks a block: nothing concludes
     // from them. Their tiles say it (D-281).
     let unread_beside = openlens_engine::UnreadBeside {
@@ -496,6 +498,25 @@ async fn compute(
     );
     cache.put(key, entry.clone());
     Ok(entry)
+}
+
+/// Keep the date of the project's first payment (#1356) when the board's
+/// revenue finds one, in production: a test payment is not one.
+fn note_first_payment(
+    state: &AppState,
+    project: &str,
+    f: &Filters,
+    revenue: Option<&openlens_engine::Revenue>,
+) {
+    let Some(at) = revenue.and_then(|r| r.first_at) else {
+        return;
+    };
+    if f.environment != openlens_engine::releases::PRODUCTION {
+        return;
+    }
+    if let Err(err) = state.meta.saw_payment(project, at) {
+        tracing::warn!(project, %err, "first payment not kept");
+    }
 }
 
 /// Derive the recordings' frictions a board left out (#1060), in the
