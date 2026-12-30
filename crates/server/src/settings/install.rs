@@ -1,57 +1,6 @@
-//! The *Install* tab: its wiring check, and the form for a new capture key.
-
-use openlens_engine::commands::setup::GetArrivals;
+//! The form of the *Install* tab: a new capture key.
 
 use super::*;
-
-/// The wiring check: what arrived in the last 24 hours, as (label, count,
-/// what to do when it is 0). None when it could not be read: that is not
-/// an app that sends nothing.
-pub(super) async fn checks(
-    state: &AppState,
-    project: &str,
-) -> Option<Vec<(&'static str, i64, &'static str)>> {
-    let a = match GetArrivals::run(state, &Caller::default(), project_input(project)).await {
-        Ok(a) => a,
-        Err(e) => {
-            tracing::warn!(project, ?e, "wiring check not read");
-            return None;
-        }
-    };
-    let mut checks = vec![(
-        "Events",
-        a.events.count,
-        "add the script tag or an SDK to the app",
-    )];
-    // Nobody is named on purpose there (#1236, D-332): a 0 is no gap.
-    let anonymous = a.anonymous.count > 0;
-    if anonymous {
-        checks.push((
-            "Events of people signed in, measured anonymously",
-            a.anonymous.count,
-            "",
-        ));
-    }
-    let people = [
-        (
-            "Logins (identify)",
-            a.logins.count,
-            "call identify(id, { role }) after sign-in",
-        ),
-        (
-            "Events with a role",
-            a.with_role.count,
-            "pass the user's role to identify",
-        ),
-    ];
-    checks.extend(people.into_iter().filter(|(_, n, _)| !anonymous || *n > 0));
-    checks.push((
-        "Releases",
-        a.releases.count,
-        "set data-release (or release) to the app's version",
-    ));
-    Some(checks)
-}
 
 /// `POST /p/{id}/settings/rotate-key`, once `rotate` is typed in its
 /// dialog (#681).

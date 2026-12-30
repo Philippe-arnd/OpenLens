@@ -151,12 +151,12 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/status-page",
         "admin",
-        "The instance status page's settings (#803, D-129): `enabled`, `title`, `projects` (`[{project, name, link}]` in the page's order; an empty `name` is the project's name; `link`: the section's icon and name link to the app, D-147), `path` (`/status`), the `candidates` that may be listed (projects whose own status page is on, with `name`, `slug` and their app `address`) and the selected projects `hidden` now because their own page is off. The page itself is `/status` (also `/status.json`, `/status/badge.svg`, `/status/feed.atom` and `/status/app.icon?n=<place>`), public, without a token.",
+        "The instance status page's settings (#803, D-129): `enabled`, `title`, `projects` (`[{project, name, link}]` in the page's order; an empty `name` is the project's name; `link`: the section's icon and name link to the app, D-147), `path` (`/status`), the `candidates` that may be listed (projects whose own status page is on, with `name`, `slug`, their app `address` and the `environments` their page shows) and the selected projects `hidden` now because their own page is off. The page itself is `/status` (also `/status.json`, `/status/badge.svg`, `/status/feed.atom` and `/status/app.icon?n=<place>`), public, without a token.",
     ),
     (
         "PUT",
         "/api/status-page",
         "admin",
-        "Change the instance status page: only the fields given change. `enabled`, `title` (one line, 60 characters at most; empty: Status), `projects` (`[{project, name, link}]`, at most 20, each with its own status page on; `link: true` publishes the project's app address as its section's link, off by default; the list replaces the current one).",
+        "Change the instance status page: only the fields given change. `enabled`, `title` (one line, 60 characters at most; empty: Status), `projects` (`[{project, name, link}]`, at most 20, each with its own status page on; `link: true` publishes the project's app address as its section's link, off by default; the list replaces the current one), or `show` (`{project, on, name, link, place}`): one project changed alone, the others stay.",
     ),
 ];

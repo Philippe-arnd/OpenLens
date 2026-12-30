@@ -427,7 +427,7 @@ fn letter(rows: &[&Row], base: &str, week: &str) -> Option<(String, String)> {
         [(p, None)] => Some((
             format!("{}: your week of {week} could not be computed", p.name),
             format!(
-                "# {}: your week\n\nIt could not be computed.\n\nOpen the board: {base}/p/{}\n",
+                "# {}: your week\n\nIt could not be computed.\n\nOpen Home: {base}/p/{}\n",
                 p.name, p.id
             ),
         )),

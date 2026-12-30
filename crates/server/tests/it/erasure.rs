@@ -48,8 +48,13 @@ async fn an_erase_token_is_made_for_one_known_project() {
     // The same through the settings form.
     let owner = login_cookie(&h).await;
     let form = |projects: &str| format!("label=x&scope=erase&owner=owner{projects}");
-    let (_, page) = post_form_body(&h, "/settings/tokens", &owner, &form("")).await;
+    let (status, page) = post_form_body(&h, "/settings/tokens", &owner, &form("")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(page.contains("exactly one project: name it"), "{page}");
+    assert!(
+        page.contains("value=\"erase\" checked"),
+        "what was typed stays"
+    );
     let one = form("&project=shop");
     let (_, page) = post_form_body(&h, "/settings/tokens", &owner, &one).await;
     assert!(page.contains("Your new token"), "{page}");

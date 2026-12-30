@@ -39,6 +39,17 @@ pub fn page_head(h: &PageHead<'_>) -> Markup {
     }
 }
 
+/// The head of every page of the administration; its tabs are the shell's.
+/// `about` is what this tab is about.
+pub(crate) fn admin_head(about: Markup) -> Markup {
+    page_head(&PageHead {
+        title: "Administration",
+        about: Some(about),
+        line: html! { "For the whole OpenLens server, every project. Only admins see it." },
+        actions: html! {},
+    })
+}
+
 /// One plain sentence above a list, saying what it holds or what stands out.
 #[must_use]
 pub fn list_sentence(text: Markup) -> Markup {

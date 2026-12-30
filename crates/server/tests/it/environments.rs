@@ -62,7 +62,7 @@ pub(super) async fn api(
     (status, serde_json::from_slice(&bytes).unwrap_or_default())
 }
 
-async fn seeded(h: &Harness) {
+pub(super) async fn seeded(h: &Harness) {
     for _ in 0..100 {
         if h.state
             .meta

@@ -26,7 +26,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use openlens_engine::commands::instance_status_page::{
-    self as cmd, Entry, Get, GetInput, GetPublic, InstancePublic, PublicInput, SetInput, View,
+    self as cmd, Get, GetInput, GetPublic, InstancePublic, OneProject, PublicInput, SetInput, View,
 };
 use openlens_engine::commands::status_page::PublicAnnouncement;
 use openlens_engine::commands::{Caller, Command, Error};
@@ -259,116 +259,148 @@ fn saved(state: &AppState, headers: &HeaderMap, v: &View) {
     crate::privacy::audit(state, headers, None, "instance_status_page.set", &detail(v));
 }
 
-/// The settings form as `instance_status_page.set`'s input: `enabled`,
-/// `title`, and per listed project `show:<id>`, `name:<id>`, `link:<id>`
-/// and `order:<id>`. Only the projects the form offers (`offered`) are read,
-/// so the form's size bounds nothing but itself.
-fn form_input(offered: &[String], f: &HashMap<String, String>) -> SetInput {
-    let field = |k: String| f.get(&k).map(|v| v.trim().to_owned()).unwrap_or_default();
-    let mut picked: Vec<(i64, usize, Entry)> = offered
-        .iter()
-        .enumerate()
-        .filter(|(_, id)| f.contains_key(&format!("show:{id}")))
-        .map(|(k, id)| {
-            let order = field(format!("order:{id}")).parse().unwrap_or(i64::MAX);
-            let entry = Entry {
-                project: id.clone(),
-                name: field(format!("name:{id}")),
-                link: f.contains_key(&format!("link:{id}")),
-            };
-            (order, k, entry)
-        })
-        .collect();
-    picked.sort_by_key(|(order, k, _)| (*order, *k));
-    SetInput {
-        enabled: Some(f.contains_key("enabled")),
-        title: Some(field("title".into())),
-        projects: Some(picked.into_iter().map(|(_, _, e)| e).collect()),
-    }
+/// What a line of the settings page posts: the page's switch, its title, or
+/// one project (its switch, or its form).
+#[derive(Deserialize, Default)]
+struct SettingsForm {
+    #[serde(default)]
+    enabled: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    project: Option<String>,
+    /// `on` or `off`: the switch of a project.
+    #[serde(default)]
+    show: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    link: Option<String>,
+    #[serde(default)]
+    place: Option<String>,
 }
 
-/// The projects the form offers: those selected (in order), then the
-/// other projects whose own page is on.
-fn offered(v: &View) -> Vec<String> {
-    let mut out: Vec<String> = v
-        .settings
-        .projects
-        .iter()
-        .map(|e| e.project.clone())
-        .collect();
-    for c in &v.candidates {
-        if !out.contains(&c.project) {
-            out.push(c.project.clone());
+impl SettingsForm {
+    /// The line it comes from, to open it again when it is refused; none
+    /// for a switch.
+    fn line(&self) -> Option<String> {
+        if self.title.is_some() {
+            return Some("title".into());
+        }
+        let form = self.name.is_some();
+        self.project
+            .as_ref()
+            .filter(|_| form)
+            .map(|p| format!("p-{p}"))
+    }
+
+    fn input(self) -> SetInput {
+        let form = self.name.is_some();
+        let place = self.place.and_then(|n| n.trim().parse().ok());
+        SetInput {
+            enabled: self.enabled.map(|v| v == "on"),
+            title: self.title,
+            projects: None,
+            show: self.project.map(|project| OneProject {
+                project,
+                on: self.show.map(|v| v == "on"),
+                name: self.name,
+                // A box that is not ticked sends nothing.
+                link: form.then(|| self.link.is_some()),
+                place,
+            }),
         }
     }
-    out
 }
 
-fn rows(v: &View) -> Vec<openlens_ui::InstanceStatusRow> {
-    offered(v)
+/// The projects chosen in order, then those whose own page is on, then the
+/// others.
+fn rows(v: &View, all: Vec<openlens_meta::Project>) -> Vec<openlens_ui::InstanceStatusRow> {
+    let chosen = &v.settings.projects;
+    let mut rows: Vec<openlens_ui::InstanceStatusRow> = all
         .into_iter()
-        .map(|id| {
-            let selected = v.settings.projects.iter().position(|e| e.project == id);
-            let candidate = v.candidates.iter().find(|c| c.project == id);
+        .map(|p| {
+            let place = chosen.iter().position(|e| e.project == p.id);
+            let entry = place.and_then(|k| chosen.get(k));
+            let candidate = v.candidates.iter().find(|c| c.project == p.id);
             openlens_ui::InstanceStatusRow {
-                name: candidate.map_or_else(|| id.clone(), |c| c.name.clone()),
-                public_name: selected
-                    .and_then(|k| v.settings.projects.get(k))
-                    .map(|e| e.name.clone())
-                    .unwrap_or_default(),
-                slug: candidate.map(|c| c.slug.clone()),
+                public_name: entry.map(|e| e.name.clone()).unwrap_or_default(),
+                link: entry.is_some_and(|e| e.link),
+                environments: candidate.map(|c| c.environments.clone()),
                 address: candidate.and_then(|c| c.address.clone()),
-                link: selected
-                    .and_then(|k| v.settings.projects.get(k))
-                    .is_some_and(|e| e.link),
-                shown: selected.is_some(),
-                order: selected.map(|k| k + 1),
-                project: id,
+                place: place.map(|k| k + 1),
+                name: p.name,
+                project: p.id,
             }
         })
-        .collect()
+        .collect();
+    rows.sort_by_key(|r| (r.place.unwrap_or(usize::MAX), r.environments.is_none()));
+    rows
 }
 
 #[derive(Deserialize, Default)]
 pub(crate) struct Done {
     #[serde(default)]
     done: Option<String>,
+    /// The line to open.
+    #[serde(default)]
+    edit: Option<String>,
 }
 
-fn settings_html(v: &View, host: &str, notice: Option<&str>, error: Option<&str>) -> maud::Markup {
-    openlens_ui::instance_status_settings(&openlens_ui::InstanceStatusSettings {
+/// The settings page, read again: with `errors` it answers 400.
+async fn settings_view(
+    state: &AppState,
+    headers: &HeaderMap,
+    open: Option<&str>,
+    notice: Option<&str>,
+    errors: openlens_ui::FormErrors,
+) -> Response {
+    let unread = |why: &str| {
+        html_page(
+            StatusCode::SERVICE_UNAVAILABLE,
+            openlens_ui::message("Can't do that", why),
+        )
+    };
+    let v = match Get::run(state, &Caller::default(), GetInput {}).await {
+        Ok(v) => v,
+        Err(e) => return unread(&e.to_string()),
+    };
+    let all = match state.meta.projects() {
+        Ok(all) => all,
+        Err(err) => {
+            tracing::error!(%err, "the projects of the status page were not read");
+            return unread("The projects could not be read now. Try again.");
+        }
+    };
+    let status = if errors.is_empty() {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    let host = crate::public_url(headers);
+    let page = openlens_ui::instance_status_settings(&openlens_ui::InstanceStatusSettings {
         enabled: v.settings.enabled,
         title: v.settings.title.clone(),
         url: format!("{host}{}", cmd::PATH),
-        rows: rows(v),
+        rows: rows(&v, all),
         max: cmd::MAX_PROJECTS,
+        open,
         notice,
-        error,
-    })
+        errors,
+    });
+    html_page(status, page)
 }
 
-/// `GET /settings/status-page`.
+/// `GET /settings/status-page[?edit=<line>]`.
 async fn settings_page(
     _: crate::access::Admin,
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<Done>,
 ) -> Response {
-    match Get::run(&state, &Caller::default(), GetInput {}).await {
-        Ok(v) => html_page(
-            StatusCode::OK,
-            settings_html(
-                &v,
-                &crate::public_url(&headers),
-                q.done.is_some().then_some("Saved."),
-                None,
-            ),
-        ),
-        Err(e) => html_page(
-            StatusCode::SERVICE_UNAVAILABLE,
-            openlens_ui::message("Can't do that", &e.to_string()),
-        ),
-    }
+    let none = openlens_ui::FormErrors::new();
+    let said = q.done.is_some().then_some("Saved.");
+    settings_view(&state, &headers, q.edit.as_deref(), said, none).await
 }
 
 /// `POST /settings/status-page`: `instance_status_page.set`.
@@ -376,32 +408,34 @@ async fn settings_save(
     _: crate::access::Admin,
     State(state): State<AppState>,
     headers: HeaderMap,
-    Form(f): Form<HashMap<String, String>>,
+    Form(f): Form<SettingsForm>,
 ) -> Response {
-    let current = match Get::run(&state, &Caller::default(), GetInput {}).await {
-        Ok(v) => v,
-        Err(e) => {
-            return html_page(
-                StatusCode::SERVICE_UNAVAILABLE,
-                openlens_ui::message("Can't do that", &e.to_string()),
-            );
-        }
-    };
-    let input = form_input(&offered(&current), &f);
-    match cmd::Set::run(&state, &Caller::default(), input).await {
+    let line = f.line();
+    let (title, name) = (f.title.clone(), f.name.clone());
+    let project = f.project.as_ref().map(|p| p.trim().to_owned());
+    match cmd::Set::run(&state, &Caller::default(), f.input()).await {
         Ok(v) => {
             saved(&state, &headers, &v);
-            Redirect::to("/settings/status-page?done=1").into_response()
+            // Back to the line changed: only the id of a project that exists
+            // goes in the address.
+            let at = v
+                .candidates
+                .iter()
+                .find(|c| Some(&c.project) == project.as_ref());
+            let at = at.map(|c| format!("#line-p-{}", c.project));
+            let to = format!("/settings/status-page?done=1{}", at.unwrap_or_default());
+            Redirect::to(&to).into_response()
         }
-        Err(e) => html_page(
-            StatusCode::BAD_REQUEST,
-            settings_html(
-                &current,
-                &crate::public_url(&headers),
-                None,
-                Some(&e.to_string()),
-            ),
-        ),
+        Err(e) => {
+            let mut errors = openlens_ui::FormErrors::form(&e.to_string());
+            if let Some(t) = &title {
+                errors = errors.keep("title", t);
+            }
+            if let Some(n) = &name {
+                errors = errors.keep("name", n);
+            }
+            settings_view(&state, &headers, line.as_deref(), None, errors).await
+        }
     }
 }
 

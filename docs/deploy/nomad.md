@@ -67,7 +67,7 @@ If the previous release then refuses the data (*this data was written by OpenLen
 
 ## Backups
 
-From the dashboard (*Projects → Storage and backups*), or a periodic job or cron line on the client:
+From the dashboard (*Administration → Storage*), or a periodic job or cron line on the client:
 
 ```sh
 nomad alloc exec -job openlens /usr/local/bin/openlens backup --into /data/backups/daily --keep 7

@@ -1,5 +1,5 @@
 //! Feedback themes (#1127, D-184). Once a day, while a project admin has
-//! them on and a model is set (Settings → AI), each feature's new texts go
+//! them on and a model is set (Administration → AI), each feature's new texts go
 //! to the configured fast model, which groups them into themes. The
 //! engine writes the prompt and checks the answer, whole or not at all
 //! ([`openlens_engine::feedback_themes`]).
@@ -270,6 +270,9 @@ pub(crate) fn status(state: &AppState, project: &str) -> Status {
 pub(crate) struct SwitchForm {
     #[serde(default)]
     on: Option<String>,
+    /// `ai`: posted from the AI page, which it returns to (#1426).
+    #[serde(default)]
+    back: String,
 }
 
 /// `POST /p/{id}/feedback/themes` (admins): turn the themes on (`on=on`,
@@ -308,6 +311,9 @@ pub(crate) async fn switch(
         "feedback.themes",
         if on { "on" } else { "off" },
     );
+    if f.back == "ai" {
+        return Redirect::to("/settings/ai?edit=themes#line-themes").into_response();
+    }
     Redirect::to(&format!("/p/{id}/feedback")).into_response()
 }
 

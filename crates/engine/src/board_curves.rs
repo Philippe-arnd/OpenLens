@@ -55,17 +55,6 @@ impl CurveDay {
     pub fn error_range(&self) -> Option<ranges::Range> {
         ranges::Range::of(self.errored, self.sessions)
     }
-
-    /// The day's net score, −100 to +100 (D-178); none with fewer than
-    /// an answer that day.
-    #[must_use]
-    pub fn mood_net(&self) -> Option<f64> {
-        let a = crate::mood_score::Answers {
-            levels: self.mood,
-            shown: 0,
-        };
-        a.net().map(|n| n.score)
-    }
 }
 
 /// A feature's users per day, over the curves' last days and over the
