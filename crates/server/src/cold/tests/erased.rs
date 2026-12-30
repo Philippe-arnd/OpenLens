@@ -18,7 +18,7 @@ fn the_copy_of_erased_days_goes_and_the_days_after_are_sent_whole() {
     // The old day was erased. The other one came after, and a copy that was
     // under way had sent it: its folder says that S3 has it.
     crate::purge::forget_copy(t.root(), "p").unwrap();
-    fs::remove_dir_all(t.root().join("cold")).unwrap();
+    fs::remove_dir_all(t.root().join("cold/project=p")).unwrap();
     t.sync().unwrap();
     assert!(on_s3(&t.store, t.old).is_empty());
     assert_eq!(on_s3(&t.store, recent), day, "sent again");
