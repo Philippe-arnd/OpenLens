@@ -108,6 +108,82 @@ async fn the_replay_page_tells_what_happened_without_recorded_text() {
     );
 }
 
+/// #1382: each session with the same error says what it used and whether it
+/// reached the success event; a task begun and failed is not reached.
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_with_the_same_error_say_what_they_reached() {
+    const MAP: &str = "features:\n  - key: checkout\n    name: Pay the cart\n    \
+        entry: { routes: ['/checkout'] }\n    success: order_paid\n  \
+        - key: search\n    name: Search\n    entry: { routes: ['/search'] }\n  \
+        - key: export\n    name: Export\n    entry: { routes: ['/export'] }\n    success: exported\n";
+    let mut h = harness();
+    h.state.meta.save_feature_map("default", MAP).unwrap();
+    let t0 = chrono::Utc::now() - chrono::Duration::seconds(300);
+    let mut batch = Vec::new();
+    for session in ["seen", "failed", "paid"] {
+        let mut ev = |name: &str, secs: i64, path: &str| {
+            let at = (t0 + chrono::Duration::seconds(secs))
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            batch.push(serde_json::json!({"event": name, "distinct_id": session, "session_id": session,
+                "timestamp": at, "properties": {"$pathname": path, "$kind": "error", "$message": "cart.items is undefined"}}));
+        };
+        ev("$pageview", 1, "/search");
+        ev("$pageview", 5, "/checkout");
+        ev("$error", 20, "/checkout");
+        if session == "paid" {
+            ev("order_paid", 30, "/checkout");
+        }
+    }
+    let body = serde_json::json!({ "key": h.key, "batch": batch }).to_string();
+    let (status, _) = post(&h, "/capture", body.into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let ms0 = t0.timestamp_millis();
+    for session in ["seen", "failed", "paid"] {
+        let events = serde_json::json!([
+            {"type": 4, "timestamp": ms0, "data": {"href": "https://app.test/checkout"}},
+            {"type": 2, "timestamp": ms0 + 10, "data": {"node": {"type": 0, "id": 1, "childNodes": []}}},
+            {"type": 3, "timestamp": ms0 + 40_000, "data": {"source": 1, "positions": []}},
+        ]);
+        let chunk = serde_json::value::RawValue::from_string(events.to_string()).unwrap();
+        let root = &h.state.data_dir;
+        openlens_replay::append(root, "default", session, session, 0, &chunk, t0).unwrap();
+    }
+
+    let uri = "/api/projects/default/replays/seen/digest";
+    let digest = async |h: &Harness| {
+        let r = get(h, uri, None, true).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        serde_json::from_str::<serde_json::Value>(&body_text(r).await).unwrap()
+    };
+    let v = digest(&h).await;
+    let same = v["same_error"].as_array().unwrap();
+    assert_eq!(same.len(), 2, "{v}");
+    for s in same {
+        // The feature used the most first; nothing about the one not used.
+        assert_eq!(
+            s["features"],
+            serde_json::json!(["Pay the cart", "Search"]),
+            "{s}"
+        );
+        let paid = s["session"] == "paid";
+        let ends = serde_json::json!([{"feature": "Pay the cart", "reached": paid}]);
+        assert_eq!(s["reached"], ends, "{s}");
+    }
+
+    // When that cannot be read, the sessions are still listed.
+    h.state.query = h.state.query.failing_for_tests(&["END AS success"]);
+    let v = digest(&h).await;
+    let same = v["same_error"].as_array().unwrap();
+    assert_eq!(same.len(), 2, "{v}");
+    assert!(
+        same.iter().all(|s| s["reached"] == serde_json::json!([])),
+        "{v}"
+    );
+    let note = v["note"].as_str().unwrap();
+    assert!(note.contains("what those sessions used"), "{note}");
+}
+
 /// #1227: the heatmap is drawn over a recording that shows the page, not
 /// over the latest visit of it, whatever that one recorded.
 #[tokio::test(flavor = "multi_thread")]

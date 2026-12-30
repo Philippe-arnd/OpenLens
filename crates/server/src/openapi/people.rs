@@ -72,7 +72,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/live",
         "read",
-        "Who is on the app now: users and all visitors of the last 5 and 30 minutes, and per role, release, feature and page `[value, users, all visitors]`. `events` are the latest of the last 30 minutes (30 at most), or of the last 24 hours when nobody came in them.",
+        "Who is on the app now: users and all visitors of the last 5 and 30 minutes, and per role, release, feature and page `[value, users, all visitors]`. `minutes`: the users and all visitors of each of the last 30 minutes, the oldest first, a zero when nobody came, `over` false for the current one (somebody there for several minutes is in each, so they do not add up to people). `today`: the same two since midnight in `tz`, at most a minute old (null when it cannot be read). `error_sessions_30m`: sessions with an error; `errors_by_feature`: the errors and sessions per feature, `feature` null for the errors on none. `events` are the latest of the last 30 minutes (30 at most), or of the last 24 hours when nobody came in them.",
     ),
     (
         "GET",
