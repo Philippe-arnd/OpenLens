@@ -71,12 +71,17 @@ pub(crate) fn collect(
         let page = |page: &str| format!("/p/{}/{page}", url_enc(project));
         let (what, text, link) = match action.as_str() {
             "flag.save" => {
-                let to = if flags.contains(&detail) {
-                    format!("flags-edit?key={}", url_enc(&detail))
+                // `beta: 50% to 100%` says what changed, `beta` nothing of it.
+                let (key, text) = match detail.split_once(": ") {
+                    Some((key, what)) => (key, format!("Flag {key} changed: {what}")),
+                    None => (detail.as_str(), format!("Flag {detail} changed")),
+                };
+                let to = if flags.iter().any(|f| f == key) {
+                    format!("flags-edit?key={}", url_enc(key))
                 } else {
                     "flags".to_owned()
                 };
-                (What::Flag, format!("Flag {detail} changed"), page(&to))
+                (What::Flag, text, page(&to))
             }
             "flag.delete" => (What::Flag, "A flag was deleted".to_owned(), page("flags")),
             "survey.save" => {

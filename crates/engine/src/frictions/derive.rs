@@ -78,6 +78,16 @@ pub(crate) fn cached(
     (found, missing)
 }
 
+/// What is kept of the recording `s`, whatever feature map it was derived
+/// with; none when it was not read yet.
+pub(crate) fn kept(root: &Path, project: &str, s: &Summary) -> Option<Derived> {
+    openlens_replay::read_derived(root, project, &s.session_id, NAME)
+        .ok()
+        .flatten()
+        .and_then(|b| serde_json::from_slice::<Derived>(&b).ok())
+        .filter(|d| d.of(s.chunks, s.bytes))
+}
+
 /// The frictions and errors of each recording of `list` whose cache is
 /// fresh (#1061), by session id; the others are left out, never derived
 /// here. Their spots are the moments the digest counts in its tally.
@@ -90,15 +100,18 @@ pub(crate) fn tallies(
     let (found, _) = cached(root, project, list.to_vec(), map);
     found
         .into_iter()
-        .map(|s| {
-            let mut t = Tally::default();
-            for spot in &s.derived.spots {
-                // Interrupted requests are never kept as spots.
-                t.add(spot.kind, false);
-            }
-            (s.id, t)
-        })
+        .map(|s| (s.id, tally(&s.derived)))
         .collect()
+}
+
+/// The frictions and errors among the moments kept.
+pub(crate) fn tally(d: &Derived) -> Tally {
+    let mut t = Tally::default();
+    for spot in &d.spots {
+        // Interrupted requests are never kept as spots.
+        t.add(spot.kind, false);
+    }
+    t
 }
 
 /// What one session's recording and events give, keyed by the

@@ -117,6 +117,7 @@ pub mod impact;
 pub mod inforce;
 mod insights;
 mod keylist;
+mod latest_release;
 /// The lifecycle: visitor → account → activated → paid → retained (#708, D-111).
 pub mod lifecycle;
 mod long;
@@ -243,6 +244,7 @@ pub use filters::*;
 pub use flows::{Flow, FlowLink, FlowQuery, flows};
 pub use inforce::{History, MapAt};
 pub use insights::{CohortStats, FlagCohort, Funnel, FunnelStep, Journey, Readiness};
+pub use latest_release::LatestRelease;
 pub use long::{Long, new_release};
 pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};

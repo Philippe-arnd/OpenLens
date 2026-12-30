@@ -13,7 +13,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
-use crate::feedback::{self, FeedbackReport, LATEST, MAX_DAYS, MAX_LATEST};
+use crate::feedback::{self, After, Ask, FeedbackReport, LATEST, MAX_DAYS, MAX_LATEST};
+use crate::latest_release::latest_release;
 
 /// The input of `feedback.list`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -32,6 +33,13 @@ pub struct ListInput {
     /// Texts listed, newest first, 1 to 200 (20 when absent).
     #[serde(default)]
     pub limit: Option<usize>,
+    /// One theme of `feature`, by its id (#1400): only its texts. Of no
+    /// effect for a caller who may not read the texts.
+    #[serde(default)]
+    pub theme: Option<String>,
+    /// `next` of the answer before, for the texts after it.
+    #[serde(default)]
+    pub cursor: Option<String>,
 }
 
 /// `feedback.list`: the project's feedback.
@@ -60,6 +68,17 @@ impl Command for List {
                 "limit must be between 1 and {MAX_LATEST}"
             )));
         }
+        let given = |v: &Option<String>| {
+            let v = v.as_deref().map(str::trim).filter(|v| !v.is_empty());
+            v.map(str::to_owned)
+        };
+        let after = match given(&input.cursor) {
+            None => None,
+            Some(c) => Some(After::parse(&c).ok_or_else(|| {
+                Error::Invalid("cursor must be the `next` of an answer".to_owned())
+            })?),
+        };
+        let theme = given(&input.theme);
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         // The map places each text (#1126), and an old key counts as the
         // feature it was renamed to.
@@ -90,24 +109,43 @@ impl Command for List {
         let themes = themes
             .and_then(Result::ok)
             .filter(|s| !s.features.is_empty());
-        let report = feedback::feedback(
-            host.query(),
-            &p.id,
-            map.as_ref(),
-            &f,
-            feature.as_deref(),
+        let theme = match theme.filter(|_| caller.detail) {
+            None => None,
+            Some(_) if themes_unread => {
+                return Err(Error::Unavailable("the themes cannot be read now".into()));
+            }
+            Some(id) => {
+                let Some(feature) = feature.as_deref() else {
+                    return Err(Error::Invalid("theme needs its feature".into()));
+                };
+                let of = themes.as_ref().and_then(|s| s.features.get(feature));
+                let found = of.and_then(|t| t.themes.iter().find(|t| t.id == id));
+                Some(found.ok_or_else(|| Error::Invalid("this theme is gone".into()))?)
+            }
+        };
+        let q = host.query();
+        let release = latest_release(q, &p.id, &f.environment, days, chrono::Utc::now()).await;
+        let release_unread = release.is_err();
+        let release = release.ok().flatten();
+        let ask = Ask {
+            feature: feature.as_deref(),
             days,
-            caller.detail,
-            limit,
-            themes.as_ref(),
-        )
-        .await
-        .map_err(|e| match e {
-            crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
-            _ => Error::Unavailable(e.to_string()),
-        })?;
+            texts: caller.detail,
+            latest: limit,
+            after: after.as_ref(),
+            themes: themes.as_ref(),
+            theme,
+            release: release.as_ref(),
+        };
+        let report = feedback::feedback(q, &p.id, map.as_ref(), &f, &ask)
+            .await
+            .map_err(|e| match e {
+                crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
+                _ => Error::Unavailable(e.to_string()),
+            })?;
         Ok(FeedbackReport {
             themes_unread,
+            release_unread,
             ..report
         })
     }

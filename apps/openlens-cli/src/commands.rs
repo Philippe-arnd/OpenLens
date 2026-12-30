@@ -332,6 +332,12 @@ pub(super) enum Command {
     /// One recorded session as a short timeline of moments (#961, JSON):
     /// pages, clicks, dead and rage clicks, fields, idle, errors, the end.
     SessionDigest(crate::session_digest::SessionDigestArgs),
+    /// What changes with each feature flag (#1395, JSON): finished tasks and
+    /// errors with it and without it, with the range. No verdict.
+    FlagEffects(crate::flag_effects::FlagEffectsArgs),
+    /// The recorded sessions of the last days (#1388, JSON), each with its
+    /// person, browser, moments, features used and how they ended.
+    Replays(crate::replays::ReplaysArgs),
     /// Where people struggle across recorded sessions (#961, JSON): dead
     /// and rage clicks, U-turns, corrected fields, idle, errors and failed
     /// requests grouped by page and element, with example sessions.
@@ -571,6 +577,12 @@ pub(super) enum Command {
         /// Days of the period, 1 to 90.
         #[arg(long)]
         days: Option<i64>,
+        /// One theme of the feature, by its id: only its texts.
+        #[arg(long)]
+        theme: Option<String>,
+        /// `next` of the answer before, for the texts after it.
+        #[arg(long)]
+        cursor: Option<String>,
     },
     /// Account health (#719), when the app sends `account`: per account
     /// its users, active users and their share, weekly return, churned

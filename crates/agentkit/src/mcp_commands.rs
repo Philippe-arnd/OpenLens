@@ -49,7 +49,7 @@ pub(crate) fn query(args: &Value, tail: &str, keys: &[&str]) -> String {
 }
 
 /// [`query`], with the numbers `nums` of `args` too.
-fn numbered(args: &Value, tail: &str, keys: &[&str], nums: &[&str]) -> String {
+pub(crate) fn numbered(args: &Value, tail: &str, keys: &[&str], nums: &[&str]) -> String {
     let mut path = query(args, tail, keys);
     add_numbers(&mut path, args, nums);
     path
@@ -363,12 +363,14 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "feedback",
             effect: Effect::ReadOnly,
-            description: "What users said ($feedback events, from openlens.feedback(text, { feature, rating }), a server SDK or a support tool, and the mood check's texts after Not great) over `days` (1 to 90, default 30), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great` (the mood check's texts), and the latest texts (newest first, `limit` 1 to 200, default 20) with rating, date, feature, `found` (how the feature was found: `named` by the feedback, its `page`, or the users' `words` of the map's `says`), `source` (`feedback`, `mood_check`, or where an agent heard it) and who sent it. `recorded` counts what agents recorded with record_feedback (`source` conversation, email or support: second-hand, in no other count or mean). `groups` holds every feature's counts and its 5 latest texts, the most first, the texts no feature was found for last, and, while a project admin has feedback themes on, its `themes`: what the configured model grouped its texts into (name, `count`, `halves`: the period's first and second half, 2 `examples`), the most first, with `behaviour`: how its people did against the feature's other users (`succeeded`, `errors`, `rage_clicks`, `left`; `theme` and `others` as [happened to, compared], the `difference` of the two shares, its 95% `interval` and its `p`; `why` when there is no comparison: fewer than 3 people on a side are never compared; `behaviour_tests` counts the comparisons and gives the false discovery cutoff). `themes_unread` true: the themes could not be read this time, so a group without any may have some. A theme is the model's reading: check it against the texts before acting on it. Texts are personal data: quote them only as needed, never in a public place; they are removed after 90 days (the rating stays). Read it next to the feature's numbers (feature_context) to see why users struggle.",
+            description: "What users said ($feedback events, from openlens.feedback(text, { feature, rating }), a server SDK or a support tool, and the mood check's texts after Not great) over `days` (1 to 90, default 30), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great` (the mood check's texts), and the latest texts (newest first, `limit` 1 to 200, default 20) with rating, date, feature, `found` (how the feature was found: `named` by the feedback, its `page`, or the users' `words` of the map's `says`), `source` (`feedback`, `mood_check`, or where an agent heard it) and who sent it. `recorded` counts what agents recorded with record_feedback (`source` conversation, email or support: second-hand, in no other count or mean). `groups` holds every feature's counts and its 5 latest texts, the most first, the texts no feature was found for last, and, while a project admin has feedback themes on, its `themes`: what the configured model grouped its texts into (name, `count`, `halves`: the period's first and second half, 2 `examples`), the most first, with `behaviour`: how its people did against the feature's other users (`succeeded`, `errors`, `rage_clicks`, `left`; `theme` and `others` as [happened to, compared], the `difference` of the two shares, its 95% `interval` and its `p`; `why` when there is no comparison: fewer than 3 people on a side are never compared; `behaviour_tests` counts the comparisons and gives the false discovery cutoff). `release` is the latest release that came in the period, and `since_release` (on each group and theme) how many came since; both absent without one. `themes_unread` true: the themes could not be read this time, so a group without any may have some. A theme is the model's reading: check it against the texts before acting on it. Texts are personal data: quote them only as needed, never in a public place; they are removed after 90 days (the rating stays). Read it next to the feature's numbers (feature_context) to see why users struggle.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "feature":{"description":"One feature key of the map (default: every feature)","type":"string"},
                 "days":{"description":"Days of the period, 1 to 90 (default: 30)","type":"integer","minimum":1,"maximum":90},
                 "env":{"type":"string"},
-                "limit":{"description":"Latest texts listed, 1 to 200 (default: 20)","type":"integer","minimum":1,"maximum":200}
+                "limit":{"description":"Latest texts listed, 1 to 200 (default: 20)","type":"integer","minimum":1,"maximum":200},
+                "theme":{"description":"One theme of `feature`, by its id in `themes`: only its texts","type":"string"},
+                "cursor":{"description":"`next` of the answer before, for the texts after it","type":"string"}
             }))}),
         },
         ToolSpec {
@@ -862,7 +864,12 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
         }
         "feedback" => get(
             c,
-            &numbered(args, "/feedback", &["feature", "env"], &["days", "limit"]),
+            &numbered(
+                args,
+                "/feedback",
+                &["feature", "env", "theme", "cursor"],
+                &["days", "limit"],
+            ),
         ),
         "searches" => get(
             c,

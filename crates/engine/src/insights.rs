@@ -15,8 +15,10 @@ use crate::population::{FOLLOWED, people_days};
 use crate::{Filters, Result, Span, TaskValue, USER, int, text};
 use openlens_query::QueryEngine;
 
+mod effects;
 mod flags;
 pub mod found;
+pub(crate) use self::effects::flag_effects;
 pub(crate) use self::flags::*;
 use crate::candidates::Candidate;
 

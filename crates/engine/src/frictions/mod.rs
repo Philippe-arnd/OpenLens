@@ -131,7 +131,14 @@ impl Derived {
     /// rules and feature map? Otherwise it is derived again.
     #[must_use]
     pub fn fresh(&self, chunks: usize, bytes: u64, map: i64) -> bool {
-        self.rules == RULES && self.chunks == chunks && self.bytes == bytes && self.map == map
+        self.of(chunks, bytes) && self.map == map
+    }
+
+    /// The same, whatever feature map it was derived with: which moments a
+    /// recording has does not depend on it (#1388).
+    #[must_use]
+    pub fn of(&self, chunks: usize, bytes: u64) -> bool {
+        self.rules == RULES && self.chunks == chunks && self.bytes == bytes
     }
 }
 
