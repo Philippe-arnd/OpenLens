@@ -206,6 +206,10 @@ pub struct Board {
     /// curves; none for a window longer than a month.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub curves: Option<Curves>,
+    /// Who is new, back and gone since the period before (#1311); none
+    /// without a window, or without a period before to compare with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub movement: Option<Movement>,
     /// Web Vitals at p75, last 7 days.
     pub vitals: Vec<Vital>,
     /// The features used in the last 30 days, the most used first, then the

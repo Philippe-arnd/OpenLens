@@ -20,6 +20,8 @@ pub enum BoardBlock {
     Vitals,
     /// [`Board::curves`], those of the features included.
     Curves,
+    /// [`Board::movement`].
+    Movement,
     /// [`Board::lifecycle`].
     Lifecycle,
     /// [`Board::visitors`].
@@ -49,6 +51,7 @@ impl BoardBlock {
         match self {
             Self::Vitals => "vitals",
             Self::Curves => "curves",
+            Self::Movement => "movement",
             Self::Lifecycle => "lifecycle",
             Self::Visitors => "visitors",
             Self::Mood => "mood",

@@ -439,6 +439,14 @@ pub(crate) async fn board_of(
         futures::try_join!(read(server_spans), week)
     };
     let today = period::today(q, project, f, &people);
+    let movement = async {
+        match &win {
+            Some(w) if !reuse => {
+                board_movement::read(q, project, f, &people, w, (anyone, daily)).await
+            }
+            _ => Ok(None),
+        }
+    };
     // A period block that is kept, or that nobody asked for.
     let skip = |block| reuse || !blocks.has(block);
     let (
@@ -459,6 +467,7 @@ pub(crate) async fn board_of(
         curves,
         mood,
         today,
+        movement,
     ) = futures::join!(
         board_kept::unless_kept(q, project, &users_sql, !blocks.has(Block::Users)),
         board_kept::unless_kept(q, project, &sessions_sql, skip(Block::Sessions)),
@@ -477,6 +486,7 @@ pub(crate) async fn board_of(
         only(every, curves),
         only(every, mood),
         only(every, today),
+        only(every, movement),
     );
 
     let mut unread = Unread::default();
@@ -558,6 +568,7 @@ pub(crate) async fn board_of(
         .map(|r| (text(r, "date").unwrap_or_default(), int(r, "n")))
         .collect();
     b.curves = unread.take(BoardBlock::Curves, curves)?.flatten();
+    b.movement = unread.take(BoardBlock::Movement, movement)?.flatten();
     b.vitals = unread
         .take(BoardBlock::Vitals, vitals)?
         .map(|r| r.rows)

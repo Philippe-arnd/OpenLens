@@ -212,6 +212,7 @@ fn block_name(block: BoardBlock) -> &'static str {
     match block {
         BoardBlock::Vitals => "Web Vitals",
         BoardBlock::Curves => "daily curves",
+        BoardBlock::Movement => "who is new, back or gone",
         BoardBlock::Lifecycle => "lifecycle",
         BoardBlock::Visitors => "visitors",
         BoardBlock::Mood => "how people feel",

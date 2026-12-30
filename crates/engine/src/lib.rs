@@ -39,6 +39,7 @@ mod board_filters;
 /// Friction cards and account numbers on the board (#1060).
 pub mod board_focus;
 mod board_kept;
+mod board_movement;
 mod board_people;
 mod board_range;
 mod board_rows;
@@ -205,6 +206,7 @@ pub use board_detail::{
 };
 pub use board_filters::filter_options;
 pub use board_kept::PeriodBlocks;
+pub use board_movement::Movement;
 pub use board_types::*;
 pub use board_unread::{BoardBlock, UnreadBeside, UnreadBlock, UnreadReason};
 pub use board_window::{BoardWindow, Period, ReleaseMarker};

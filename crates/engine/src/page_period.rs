@@ -234,7 +234,7 @@ impl PagePeriod {
 }
 
 /// The first and the last day of `zone` that `s` reads at `now`.
-fn days_of(s: Span, zone: chrono_tz::Tz, now: DateTime<Utc>) -> (NaiveDate, NaiveDate) {
+pub(crate) fn days_of(s: Span, zone: chrono_tz::Tz, now: DateTime<Utc>) -> (NaiveDate, NaiveDate) {
     let day = |t: DateTime<Utc>| t.with_timezone(&zone).date_naive();
     let end = now - chrono::Duration::seconds(s.end);
     let last = if s.end > 0 {
