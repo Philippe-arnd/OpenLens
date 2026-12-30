@@ -284,6 +284,11 @@ pub fn player(
     let deleting = comments.iter().find(|c| {
         may_delete(c) && Pending::asks(viewer.pending, Confirm::Delete, &c.id.to_string())
     });
+    // A link to a comment holds its moment: it opens the fold, with or
+    // without a script.
+    let pinned = unread
+        || deleting.is_some()
+        || t.is_some_and(|t| comments.iter().any(|c| u64::try_from(c.at_ms) == Ok(t)));
     let data: Vec<serde_json::Value> = comments
         .iter()
         .map(|c| serde_json::json!({ "id": c.id, "ms": c.at_ms, "body": c.body, "author": c.author }))
@@ -305,39 +310,42 @@ pub fn player(
             div.replay-grid {
                 section.card.replay-main aria-label="Recording (masked inputs)" {
                     div #ol-player data-src={ (base) "/events.json" } data-timeline={ (base) "/timeline.json" } data-at=[at] data-t=[t] data-comments=(data) data-frictions=[story::markers(view)] {
-                        p.muted { "Loading the recording…" }
+                        p.muted.ol-loading { "Loading the recording…" }
+                        noscript { p { "The video needs JavaScript. What happened is told beside it, or below it on a phone." } }
                     }
                 }
                 (story::panel(&base, view))
             }
-            (story::same_error(p, view))
-            section.card.wide.comments {
-                h2.violet { (icon("idea")) "Comments" span.muted.small { " · pinned to a moment" } }
-                @if unread { p.muted.small { "The comments cannot be read right now." } }
-                @else if comments.is_empty() { p.muted.small { "None yet. Pause where something happens and say what you see." } }
-                @else {
-                    ol.comment-list {
-                        @for c in comments {
-                            li id={ "c" (c.id) } {
-                                a.ol-c-at href={ (base) "?t=" (c.at_ms) "#c" (c.id) } data-t=(c.at_ms) { (duration(c.at_ms as f64 / 1000.0)) }
-                                " "
-                                span.comment-body { (c.body) }
-                                span.muted.small { " — " (c.author) " · " (local_time(&c.created_at, view.tz, false)) }
-                                @if may_delete(c) {
+            section.card.wide.comments aria-label="Comments" {
+                details open[pinned] {
+                    summary { "Comments (" (if unread { "not read".to_owned() } else { comments.len().to_string() }) ")" }
+                    @if unread { p.muted.small { "The comments cannot be read right now." } }
+                    @else if comments.is_empty() { p.muted.small { "None yet. Pause where something happens and say what you see." } }
+                    @else {
+                        ol.comment-list {
+                            @for c in comments {
+                                li id={ "c" (c.id) } {
+                                    a.ol-c-at href={ (base) "?t=" (c.at_ms) "#c" (c.id) } data-t=(c.at_ms) { (duration(c.at_ms as f64 / 1000.0)) }
                                     " "
-                                    a.btn.ghost href=(crate::detail::confirm_item_href(&base, Confirm::Delete, &c.id.to_string())) aria-label="Delete this comment" { "Delete…" }
+                                    span.comment-body { (c.body) }
+                                    span.muted.small { " — " (c.author) " · " (local_time(&c.created_at, view.tz, false)) }
+                                    @if may_delete(c) {
+                                        " "
+                                        a.btn.ghost href=(crate::detail::confirm_item_href(&base, Confirm::Delete, &c.id.to_string())) aria-label="Delete this comment" { "Delete…" }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                form #ol-comment.comment-form method="post" action={ (base) "/comments" } {
-                    input type="hidden" name="at" value=(t.unwrap_or(0));
-                    label for="ol-comment-body" { "Comment at the current moment" }
-                    textarea #ol-comment-body name="body" required maxlength="2000" rows="2" placeholder="The form error shows here" {}
-                    button type="submit" { "Add" }
+                    form #ol-comment.comment-form method="post" action={ (base) "/comments" } {
+                        input type="hidden" name="at" value=(t.unwrap_or(0));
+                        label for="ol-comment-body" { "Comment at the current moment" }
+                        textarea #ol-comment-body name="body" required maxlength="2000" rows="2" placeholder="The form error shows here" {}
+                        button type="submit" { "Add" }
+                    }
                 }
             }
+            (story::same_error(p, view))
             script src=(crate::player_js_src()) defer {}
             @if let Some(c) = deleting {
                 (crate::detail::word_dialog("Delete this comment?", html! { "“" (c.body) "” leaves the recording." },
@@ -383,6 +391,8 @@ mod tests {
         // The player writes its own clock from it.
         assert!(page("UTC", one).contains("data-t=\"0\""));
         assert!(page("Europe/Paris", one).contains("2026-11-02"));
+        // Folded, with the count, until a link leads to one of them.
+        assert!(page("UTC", one).contains("<details><summary>Comments (1)"));
         // Comments that cannot be read are not "none".
         assert!(page("UTC", Some(&[])).contains("None yet"));
         assert!(!page("UTC", None).contains("None yet"));

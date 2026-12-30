@@ -346,6 +346,7 @@ const NOBODY: &[&str] = &[
     "delivery",
     "dependencies",
     "environments",
+    "events/summary",
     "feature-map",
     "feature-map/suggestions",
     "feature-map/versions",

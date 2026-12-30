@@ -29,11 +29,13 @@ pub mod ask;
 pub mod audit;
 pub mod board;
 pub mod capacity;
+mod days;
 pub mod delivery;
 pub mod dependencies;
 pub mod deploys;
 pub mod documents;
 pub mod errors;
+pub mod events;
 pub mod evidence;
 pub mod explore;
 pub mod features;
@@ -69,6 +71,7 @@ pub mod setup;
 pub mod status_page;
 pub mod storage;
 pub mod subscriptions;
+pub mod surveys;
 pub mod tickets;
 pub mod tokens;
 pub mod uptime;
@@ -298,6 +301,8 @@ pub const REGISTRY: &[Spec] = &[
     // What users say (#718).
     spec::<feedback::List>(),
     spec::<feedback::Record>(),
+    // The micro-surveys and their answers (#1398).
+    spec::<surveys::List>(),
     // Searches with no result and help asked for (#1104).
     spec::<searches::List>(),
     // What becomes of the AI features' answers (#1101).
@@ -332,6 +337,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<views::Insights>(),
     spec::<views::KpiReport>(),
     // Pages and their heatmap (#961).
+    spec::<events::Summary>(),
     spec::<pages::List>(),
     spec::<pages::GetClickMap>(),
     // One recorded session as moments (#961).

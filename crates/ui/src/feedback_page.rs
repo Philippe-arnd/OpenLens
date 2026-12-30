@@ -30,7 +30,7 @@ pub fn feedback_page(
             (crate::page_parts::page_header(
                 "Feedback",
                 html! {
-                    "What users wrote: every feedback, every text after a Not great answer to the mood check, and what agents recorded from conversations, emails and support, grouped by feature and by rating. "
+                    "What users wrote: every feedback, every text after a Not great answer to the mood check, every answer in words to a survey, and what agents recorded from conversations, emails and support, grouped by feature and by rating. "
                     "A text's feature is the one it names, else the page it was sent from, else the feature whose users' words it uses. "
                     "When an admin turns themes on, the AI model set for this server groups each feature's texts into themes, shown to admins only. "
                     "Agents read the same with the " code { "feedback" } " tool."
@@ -43,7 +43,7 @@ pub fn feedback_page(
                 None => {
                     (empty_state("idea", error.unwrap_or("The feedback could not be read right now."), None))
                 }
-                Some(r) if r.total + r.not_great + r.recorded == 0 => {
+                Some(r) if r.all() == 0 => {
                     (empty_state("idea", &format!("No feedback in the last {} days.", r.days), None))
                 }
                 Some(r) => {
@@ -51,13 +51,15 @@ pub fn feedback_page(
                         (compact(r.total)) " feedback"
                         @if let Some(m) = r.mean_rating { ", rated " (format!("{m:.1}")) " out of 5 on average" }
                         @if r.not_great > 0 { ", " (compact(r.not_great)) " text" @if r.not_great != 1 { "s" } " after Not great" }
+                        @if r.surveys > 0 { ", " (compact(r.surveys)) " answer" @if r.surveys != 1 { "s" } " to surveys" }
                         @if r.recorded > 0 { ", " (compact(r.recorded)) " recorded by agents" }
                         " in the last " (r.days) " days · " (r.environment)
                         @if r.capped { " · the newest " (compact(openlens_engine::feedback::MAX_ROWS as i64)) " only" }
                     }
+                    @if r.surveys_unread { p.muted.small { "The answers to surveys could not be read now." } }
                     @if !r.texts { p.muted.small { "Only admins read what users wrote." } }
                     @for g in &r.groups { (group(p, g, names, tz)) }
-                    @if r.texts { p.muted.small { "Texts are removed after 90 days; the rating stays." } }
+                    @if r.texts { p.muted.small { "Feedback texts are removed after 90 days; the rating stays." } }
                 }
             }
         },
@@ -82,14 +84,15 @@ fn group(p: &ProjectInfo<'_>, g: &FeedbackGroup, names: &[(String, String)], tz:
                     (Some(n), Some(k)) => { a href={ "/p/" (p.id) "/features/" (url_enc(k)) } { (n) } }
                     _ => { "No feature found" }
                 }
-                " " span.count { (compact(g.total + g.not_great + g.recorded)) }
+                " " span.count { (compact(g.all())) }
             }
             p.muted.small {
                 @for (r, n) in g.by_rating.iter().rev().filter(|x| x.1 > 0) { (r) " / 5: " (compact(*n)) " · " }
                 @if g.unrated > 0 { "No rating: " (compact(g.unrated)) " · " }
                 @if g.not_great > 0 { "Not great: " (compact(g.not_great)) " · " }
+                @if g.surveys > 0 { "Surveys: " (compact(g.surveys)) " · " }
                 @if g.recorded > 0 { "Recorded: " (compact(g.recorded)) " · " }
-                (compact(g.total + g.not_great + g.recorded)) " in all"
+                (compact(g.all())) " in all"
             }
             @if !g.themes.is_empty() { (themes_of(&g.themes)) }
             @if !g.latest.is_empty() { (texts(p.id, &g.latest, tz)) }
@@ -233,6 +236,7 @@ fn heard(source: Source) -> Option<&'static str> {
         Source::Conversation => Some("heard in a conversation"),
         Source::Email => Some("from an email"),
         Source::Support => Some("from support"),
+        Source::Survey => Some("answers a survey"),
         Source::Feedback | Source::MoodCheck => None,
     }
 }
@@ -243,6 +247,7 @@ fn placed(found: Option<Found>) -> &'static str {
         Some(Found::Named) => "Named in it",
         Some(Found::Page) => "Its page",
         Some(Found::Words) => "Users' words",
+        Some(Found::Survey) => "The survey's event",
         None => "—",
     }
 }

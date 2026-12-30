@@ -220,6 +220,81 @@ async fn the_page_changes_rules_with_the_same_commands_as_the_agent() {
     assert_eq!(s, StatusCode::FORBIDDEN);
 }
 
+/// The dialog (#1378) sends back everything a rule holds: saved as it
+/// opened, nothing is lost. One choice of when to watch replaces the days
+/// and the hours, a rule without a name gets a free one, and a refused limit
+/// comes back as typed.
+#[tokio::test]
+async fn the_dialog_of_a_rule_loses_nothing_and_says_what_it_refuses() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let none = serde_json::Value::Null;
+    let body = serde_json::json!({"measure": "error_sessions", "condition": "above", "value": 4.5,
+        "window_minutes": 180, "min_sample": 40, "wait_minutes": 15, "from_hour": 22, "to_hour": 6,
+        "days": ["sat", "sun"], "tz": "Europe/Paris", "urgent": true, "reason": "nights"});
+    let (s, before) = call(&h, "PUT", &format!("{RULES}/errors"), "adm_test", body).await;
+    assert_eq!(s, StatusCode::OK, "{before}");
+    let html =
+        body_text(get(&h, &format!("{PAGE}/edit?key=errors"), Some(&owner), false).await).await;
+    let dialog = &html[html.find("id=\"rule-form\"").unwrap()..];
+    let dialog = &dialog[..dialog.find("</dialog>").unwrap()];
+    for part in [
+        "name=\"watched\" value=\"own\"",
+        "name=\"day_sat\" value=\"1\" checked",
+        "name=\"day_sun\" value=\"1\" checked",
+        "name=\"min_sample\" min=\"0\" max=\"1000000\" value=\"40\"",
+        "name=\"wait_minutes\" min=\"0\" max=\"1440\" value=\"15\"",
+        "value=\"22\" selected",
+        "value=\"6\" selected",
+        "name=\"urgent\" value=\"1\" checked",
+        "/rules/errors/pause",
+    ] {
+        assert!(dialog.contains(part), "{part}: {dialog}");
+    }
+    let sent = "known=1&key=errors&measure=error_sessions&condition=above&value=4.5&window_minutes=180\
+                &against=week&min_sample=40&wait_minutes=15&from_hour=22&to_hour=6&day_sat=1&day_sun=1\
+                &tz=Europe%2FParis&urgent=1&reason=&state=active&watched=own";
+    assert!(
+        post_form(&h, PAGE, &owner, &format!("{sent}&watch=own"))
+            .await
+            .is_redirection()
+    );
+    let (_, v) = call(&h, "GET", RULES, "adm_test", none.clone()).await;
+    assert_eq!(v["rules"][0]["rule"], before["rule"]);
+    assert!(
+        post_form(&h, PAGE, &owner, &format!("{sent}&watch=all"))
+            .await
+            .is_redirection()
+    );
+    let (_, v) = call(&h, "GET", RULES, "adm_test", none.clone()).await;
+    let rule = &v["rules"][0]["rule"];
+    assert!(
+        rule["from_hour"].is_null() && rule["tz"].is_null(),
+        "{rule}"
+    );
+    assert_eq!(rule["days"], serde_json::json!([]));
+    assert_eq!(rule["min_sample"], 40);
+
+    // No short name: a free one, and the rule there is left alone.
+    let new = "key=&measure=error_sessions&condition=above&value=9&window_minutes=60&state=active";
+    for _ in 0..2 {
+        assert!(post_form(&h, PAGE, &owner, new).await.is_redirection());
+    }
+    let (_, v) = call(&h, "GET", RULES, "adm_test", none.clone()).await;
+    assert_eq!(v["rules"].as_array().unwrap().len(), 3, "{v}");
+
+    let wrong = new.replace("value=9", "value=300");
+    let (s, html) = post_form_body(&h, PAGE, &owner, &wrong).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        html.contains("id=\"rule-form\" open") && html.contains("role=\"alert\""),
+        "{html}"
+    );
+    assert!(html.contains("name=\"value\"") && html.contains("value=\"300\""));
+    let (_, v) = call(&h, "GET", RULES, "adm_test", none).await;
+    assert_eq!(v["rules"].as_array().unwrap().len(), 3, "{v}");
+}
+
 /// The page with the drafts, once they were read in the background.
 async fn drafts_page(h: &Harness, uri: &str, cookie: &str) -> String {
     for _ in 0..200 {

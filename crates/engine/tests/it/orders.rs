@@ -99,7 +99,7 @@ async fn an_order_turns_the_flag_off_once_with_an_audit_entry_and_a_message() {
         .filter(|m| m.0.contains("OpenLens turned the flag `editor` off"))
         .collect();
     assert_eq!(said.len(), 1);
-    assert!(said[0].1.contains("`silence` fired") && said[0].1.contains("/actions"));
+    assert!(said[0].1.contains("`silence` fired") && said[0].1.contains("/rules#orders"));
     // Someone switches it back on while the rule still fires: not again.
     flag(&h, &p, "editor", true);
     assert_eq!(tick(&h, &p, t + Duration::minutes(5)).await, 0);

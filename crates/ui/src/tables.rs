@@ -364,6 +364,7 @@ mod tests {
             feature: Some("billing".into()),
             release: None,
             session_id: None,
+            browser: None,
         }
     }
 

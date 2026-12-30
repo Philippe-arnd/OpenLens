@@ -406,7 +406,7 @@ mod tests {
             .and_then(|n| n.parse::<f64>().ok())
             .unwrap();
         let cards = [1.0, (dark / 100.0).powi(3)];
-        for name in ["--fill-up", "--fill-partial", "--fill-down"] {
+        for name in ["--fill-up", "--fill-partial", "--fill-down", "--fill-calm"] {
             let both = token(&format!("{name}: light-dark("));
             for (fill, card) in both.split(',').zip(cards) {
                 let (a, b) = (luminance(fill.trim()), card);

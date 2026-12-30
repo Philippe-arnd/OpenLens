@@ -9,7 +9,6 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use maud::Markup;
 use openlens_engine::commands::uptime::{GetReport, ReportInput, SetTarget, Target, TargetInput};
 use openlens_engine::commands::{Caller, Command, Error, alerts};
 use openlens_meta::Project;
@@ -212,7 +211,11 @@ async fn page_target(
 
 /// The availability card of the Uptime page: production, then the
 /// environments checked within the last days or with a target.
-pub(crate) async fn section(state: &AppState, headers: &HeaderMap, p: &Project) -> Option<Markup> {
+pub(crate) async fn section(
+    state: &AppState,
+    headers: &HeaderMap,
+    p: &Project,
+) -> openlens_ui::AvailabilityView {
     let since = chrono::Utc::now().timestamp() - RAW_DAYS * 86_400;
     let mut envs = vec![PRODUCTION.to_owned()];
     let checked = state
@@ -236,10 +239,9 @@ pub(crate) async fn section(state: &AppState, headers: &HeaderMap, p: &Project) 
         }
     }
     let unread = reports.iter().any(|r| r.target_unread.is_some());
-    let view = openlens_ui::AvailabilityView {
+    openlens_ui::AvailabilityView {
         reports,
         repair: unread.then_some(crate::documents::HOW),
         admin: crate::auth::viewer(state, headers).is_some_and(|v| v.admin),
-    };
-    Some(openlens_ui::availability_card(&p.id, &view))
+    }
 }

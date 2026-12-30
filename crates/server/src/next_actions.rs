@@ -80,12 +80,12 @@ pub(crate) async fn page(
     let Some(p) = state.project(&id).await else {
         return not_found();
     };
+    let now = chrono::Utc::now().timestamp();
+    let orders = openlens_engine::commands::orders::list(&state.meta, &p.id, now)
+        .map(|all| all.len())
+        .map_err(|e| e.to_string());
     let orders =
-        crate::orders::view(&state, &headers, &p.id).unwrap_or_else(|e| openlens_ui::OrdersView {
-            unavailable: Some(e.to_string()),
-            ..openlens_ui::OrdersView::default()
-        });
-    let orders = openlens_ui::orders_section(&info(&p), &orders);
+        openlens_ui::orders_line(&info(&p), orders.as_ref().copied().map_err(String::as_str));
     // Every open finding (#1148, #1317), read now, with the names and the
     // measures that Home counted last: nothing is counted for this page.
     let zone = crate::auth::tz_for(&state, &headers);

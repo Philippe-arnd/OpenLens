@@ -23,6 +23,7 @@ mod brief;
 mod client;
 mod commands;
 mod errors;
+mod events_summary;
 mod evidence;
 mod export;
 mod findings;
@@ -231,6 +232,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Insights(args) => views::insights(&client()?, args),
         Command::Pages(args) => pages::run(&client()?, args),
         Command::SessionDigest(args) => session_digest::run(&client()?, args),
+        Command::EventsSummary(args) => events_summary::run(&client()?, args),
         Command::FlagEffects(args) => flag_effects::run(&client()?, args),
         Command::Replays(args) => replays::run(&client()?, args),
         Command::Frictions(args) => frictions::run(&client()?, args),
