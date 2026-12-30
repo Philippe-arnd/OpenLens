@@ -70,6 +70,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - the timeline has every release of the last 90 days, 100 at most;
   - `alerts.set` changes only the fields it is given, in one step, and answers all of them: two changes made at the same time both hold;
   - `recurring_revenue` still gives the amounts when the events cannot be read, and says what is missing.
+- **On a large app, Goals, Next actions and the digest open faster** (#1317): they share one read of the last 16 weeks, kept for up to an hour in proportion to what it cost ([D-266](docs/decisions/D-266.md)).
 - **The feature map is at `/p/{project}/map`.** `/p/{project}/features` is the list of the features.
 - **After a person is erased, the pages of a large app are fast again sooner** (#1277, D-349): the daily tables that the pages read are made again first, for all the days of that person, and those that only SQL queries read come after them.
 - **The *Flags* tab of a feature reads the users of that feature alone** (#1277), no longer the health of the whole map. When they cannot be counted, the flags still show, and the tab says that their share is missing.
@@ -93,6 +94,18 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Taking the last project away from a person takes it away.** With no box ticked on their page in Administration → Team, they see no project; *Every project* is a box of its own.
 - **Uptime: *Up since*** gives the end of the last outage. It gave the start of an open alert.
 - **The goals still show when the objectives cannot be read.**
+- **After a start, Home is computed before the reasons people left** (#1317), which read 90 days of events beside it.
+- **A page that has a board computed beside it leaves a query slot to the other pages** (#1317), whatever its filters.
+- **The errors named on Home read the days of the period once** (#1313), instead of 90 days three times.
+- **Home counts the requests of the server without reading their times** (#1317), which it does not show: a board computed again is about a quarter shorter on a large app.
+- **A person's page no longer says that they stopped using a feature at a release** when they used it again after the period shown (#1404).
+- **The Web Vitals behind an answer of Ask link to the *Pages* page**, which shows them (#1317).
+- **The digest, the project list, the setup and the sign-in link say *Struggle* and *Home*, like the pages** (#1294).
+- **The dialog of a paused alert rule says that saving the rule starts it again** (#1378).
+- **The replays of one environment show when a project records many sessions with long ids** (#1062). The page said that the recordings could not be read.
+- **The *Uptime* page no longer loads again over what an admin is typing** (#1373), nor over an open dialog.
+- **A goal page loaded again after a refused change shows the goals** (#1294), and no longer an error.
+- **The comparison of the performance on Home is no longer left out for a day that is not in it** (#1317), when the period before ends at midnight.
 - **An App maintainer sees the forms of *Environments***, which they may use.
 - **The update check says when it last worked**, and a check that fails no longer hides an update already known.
 - **Another AI server no longer keeps the fast model of the one before.**
