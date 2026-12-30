@@ -72,10 +72,8 @@ async fn a_board_shows_the_blocks_it_could_read_and_names_the_other() {
     let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
     assert_eq!(s, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
-    let (owner, link) = (login_cookie(&h).await, board_link(&h).await);
     let vitals = "approx_percentile_cont(v, 0.75) AS p75, count(*) AS samples";
-    let works = h.state.query.clone();
-    h.state.query = works.failing_for_tests(&[vitals]);
+    h.state.query = h.state.query.failing_for_tests(&[vitals]);
 
     let r = get(&h, "/api/projects/default/board", None, true).await;
     assert_eq!(r.status(), StatusCode::OK);
@@ -91,7 +89,13 @@ async fn a_board_shows_the_blocks_it_could_read_and_names_the_other() {
     assert!(body_text(r).await.contains("vitals"), "it says which");
 
     // Home has no Web Vitals block; it says the same of one that it shows.
-    h.state.query = works.failing_for_tests(&["count(*) AS visits, "]);
+    // On a new server: this one serves the board it has just computed.
+    let mut h = harness();
+    let (s, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let (owner, link) = (login_cookie(&h).await, board_link(&h).await);
+    h.state.query = h.state.query.failing_for_tests(&["count(*) AS visits, "]);
     let why = "more memory than the server gives";
     let note = "Could not be read now";
     let r = get(&h, "/p/default", Some(&owner), false).await;
