@@ -457,11 +457,13 @@ fn day_box(c: &Chart<'_>, d: &Day<'_>, x: f64, width: f64, y: impl Fn(f64) -> f6
 /// Every number of the chart.
 fn table(c: &Chart<'_>) -> Markup {
     let said = |v: Option<f64>| drawn(v).map_or_else(|| "—".to_owned(), c.show);
+    // An app too young for a period before has no column for it.
+    let before = c.days.iter().any(|d| drawn(d.before).is_some());
     html! {
         details.mtable {
             summary.small.muted { "Show as a table" }
             table {
-                thead { tr { th scope="col" { "Day" } th.num scope="col" { (c.name) } @if !c.before.is_empty() { th.num scope="col" { (c.before) } } } }
+                thead { tr { th scope="col" { "Day" } th.num scope="col" { (c.name) } @if before { th.num scope="col" { (c.before) } } } }
                 tbody {
                     @for d in c.days {
                         tr {
@@ -470,7 +472,7 @@ fn table(c: &Chart<'_>) -> Markup {
                                 @for name in releases_of(c, d.day) { " " span.muted.small { (name) } }
                             }
                             td.num { (said(d.value)) }
-                            @if !c.before.is_empty() { td.num { (said(d.before)) } }
+                            @if before { td.num { (said(d.before)) } }
                         }
                     }
                 }

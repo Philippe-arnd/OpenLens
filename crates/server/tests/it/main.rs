@@ -55,6 +55,7 @@ mod frictions;
 mod goal_guardrails;
 mod goto;
 mod handbook;
+mod home_blocks;
 mod hooks;
 mod ingest;
 mod insight_candidates;

@@ -77,6 +77,8 @@ pub struct SettingsView<'a> {
     /// Wiring check over the last 24 hours, as (label, count, hint); none
     /// when it could not be read.
     pub checks: Option<&'a [(&'a str, i64, &'a str)]>,
+    /// The board that Home counted last, for what OpenLens sees (#1317).
+    pub home: Option<&'a Board>,
     /// Version of the feature map, if one was pushed.
     pub map_version: Option<i64>,
     /// Admins see the forms.

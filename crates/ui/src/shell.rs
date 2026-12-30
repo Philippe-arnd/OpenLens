@@ -280,7 +280,7 @@ pub fn set_waiting_source(source: fn(&str) -> Option<usize>) {
     let _ = WAITING.set(source);
 }
 
-fn waiting_in(project: &str) -> Option<usize> {
+pub(crate) fn waiting_in(project: &str) -> Option<usize> {
     WAITING.get().and_then(|f| f(project))
 }
 

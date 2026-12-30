@@ -1,61 +1,12 @@
-//! A board that lacks a block says which, and never that there is nothing
-//! (#1206, D-269).
+//! What Home says when a number is missing (#1206, D-269, #1316): a block
+//! that could not be read, the first days, no feature map.
 
-use openlens_engine::commands::in_flight::Running;
-use openlens_engine::{UnreadBlock, UnreadReason};
+use openlens_engine::churn::{Daily, State};
+use openlens_engine::{BoardWindow, ChurnLine, UnreadBlock, UnreadReason};
 
+use super::measures_tests::explained;
 use super::tests::{between, full, page, shared_page};
 use super::*;
-
-/// What the board says of a block that was read and holds nothing.
-const NOTHING: [&str; 4] = [
-    "no measurement in the last 7 days",
-    "nobody was active",
-    "No daily curve for this board yet",
-    "No session carried it",
-];
-
-/// The tile labelled `label` among the outcomes, or nothing.
-fn tile<'a>(html: &'a str, label: &str) -> Option<&'a str> {
-    let tiles = between(html, r#"id="out-h""#, "</section>");
-    let mut slots = tiles.split(r#"class="kpi-slot""#).skip(1);
-    slots.find(|t| t.contains(&format!("Definition: {label}\"")))
-}
-
-/// D-281: the revenue and the active accounts are read beside the board.
-/// One that could not be read has its tile, which says so, as the note
-/// does: a missing tile says that the app has none.
-#[test]
-fn revenue_or_accounts_that_could_not_be_read_have_a_tile_that_says_so() {
-    let b = Board {
-        accounts: None,
-        ..full()
-    };
-    let html = page(&b);
-    assert!(tile(&html, "Active accounts").is_none() && tile(&html, "Revenue").is_none());
-    let failed = Board {
-        unread_beside: openlens_engine::UnreadBeside {
-            revenue: true,
-            accounts: true,
-        },
-        ..b.clone()
-    };
-    let html = page(&failed);
-    for label in ["Active accounts", "Revenue"] {
-        let tile = tile(&html, label).unwrap();
-        assert!(tile.contains("could not be read now"), "{label}: {tile}");
-    }
-    // The churn rate keeps its place: it was read.
-    let churn = tile(&html, "Churn").unwrap();
-    assert!(!churn.contains("could not be read now"), "{churn}");
-    let note = between(&html, "Could not be read now: ", "</p>");
-    assert!(
-        note.contains("active accounts (") && note.contains("revenue ("),
-        "{note}"
-    );
-    // A share link shows neither, and does not say that there is one.
-    assert_eq!(shared_page(&failed), shared_page(&b));
-}
 
 /// D-313: a board that could not be computed again says why, to the people
 /// of the project. A share link shows the page as it was.
@@ -79,65 +30,165 @@ fn a_board_that_could_not_be_computed_again_says_why() {
     }
 }
 
-/// A board with nothing in the blocks of [`NOTHING`].
-fn quiet() -> Board {
-    let mut b = Board {
-        vitals: Vec::new(),
-        churn: None,
-        accounts: None,
-        curves: None,
-        ..full()
-    };
-    b.in_flight.flags = vec![Running {
-        key: "beta".into(),
-        rollout: 50,
-        cohort: None,
+/// `b` without `block`, as the engine leaves it.
+fn without(b: &Board, block: BoardBlock) -> Board {
+    let mut b = b.clone();
+    match block {
+        BoardBlock::Curves => b.curves = None,
+        BoardBlock::Movement => b.movement = None,
+        BoardBlock::TopErrors => b.top_errors = None,
+        BoardBlock::Performance => b.performance = None,
+        BoardBlock::Churn => b.churn = None,
+        BoardBlock::FeatureMoves => b.feature_moves = None,
+        BoardBlock::CaptureCoverage => b.capture_coverage = None,
+        other => panic!("{other:?} is not on Home"),
+    }
+    b.unread = vec![UnreadBlock {
+        block,
+        reason: UnreadReason::TimeLimit,
+        error: "table secret_9 not found".into(),
     }];
     b
 }
 
+/// Each block says it in its own place, and the four tiles stay. Why it
+/// could not be read is for the people of the project, the error itself for
+/// the log of the server.
 #[test]
-fn a_missing_block_is_named_with_its_reason_and_never_looks_empty() {
-    let b = quiet();
-    let html = page(&b);
-    for nothing in NOTHING {
-        assert!(html.contains(nothing), "{nothing}: {html}");
+fn a_block_that_could_not_be_read_says_so_in_its_place() {
+    let mut b = explained();
+    b.features = vec![super::features_tests::used("export", 40, 10)];
+    for (block, place) in [
+        (BoardBlock::Curves, r#"id="p-people""#),
+        (BoardBlock::Curves, r#"id="p-errors""#),
+        (BoardBlock::Movement, r#"id="p-people""#),
+        (BoardBlock::TopErrors, r#"id="p-errors""#),
+        (BoardBlock::Performance, r#"id="p-performance""#),
+        (BoardBlock::Churn, r#"id="p-churn""#),
+        (BoardBlock::FeatureMoves, r#"id="use-h""#),
+    ] {
+        let html = page(&without(&b, block));
+        let part = between(&html, place, "</section>");
+        let why = UnreadReason::TimeLimit.words();
+        assert!(
+            part.contains(&format!("Could not be read now: {why}.")),
+            "{block:?}: {part}"
+        );
+        assert!(!page(&b).contains("Could not be read"), "{block:?}");
+        assert_eq!(html.matches(r#"for="m-"#).count(), 4, "{block:?}");
+        // Behind a share link: that it is missing, never why.
+        let shared = shared_page(&without(&b, block));
+        assert!(!shared.contains(why), "{block:?}: {shared}");
+        if block != BoardBlock::TopErrors {
+            assert!(shared.contains("Could not be read now."), "{block:?}");
+        }
+        for html in [&html, &shared] {
+            assert!(!html.contains("secret_9"), "{block:?}: {html}");
+        }
     }
-    assert!(!html.contains("ould not be read now"), "{html}");
+    // The share of the app OpenLens sees is behind the ⓘ of the title.
+    let html = page(&without(&b, BoardBlock::CaptureCoverage));
+    let about = between(&html, r#"id="page-about""#, "</span>");
+    assert!(about.contains("could not be read now"), "{about}");
+}
 
-    let missing = [
-        (BoardBlock::Vitals, UnreadReason::TimeLimit),
-        (BoardBlock::Churn, UnreadReason::Memory),
-        (BoardBlock::Curves, UnreadReason::Memory),
-        (BoardBlock::FlagCohorts, UnreadReason::Error),
-        (BoardBlock::Server, UnreadReason::Error),
-    ];
+/// Of a tile only its number is missing: the three others keep theirs.
+#[test]
+fn the_other_tiles_keep_their_number() {
+    let b = explained();
+    for (block, key) in [
+        (BoardBlock::Performance, "performance"),
+        (BoardBlock::Churn, "churn"),
+    ] {
+        let html = page(&without(&b, block));
+        for k in ["people", "churn", "errors", "performance"] {
+            let tile = between(&html, &format!(r#"for="m-{k}""#), "</label>");
+            assert_eq!(tile.contains("Could not be read"), k == key, "{k}: {tile}");
+        }
+    }
+}
+
+/// While there is no period before: no "before" and no arrow, one line says
+/// from which day changes show, and the churn from which day it is known.
+#[test]
+fn the_first_days_compare_with_nothing_and_say_until_when() {
+    let mut b = explained();
+    b.features = vec![super::features_tests::used("export", 40, 10)];
+    b.movement = None;
+    if let Some(p) = b.performance.as_mut() {
+        p.before = None;
+    }
+    if let Some(c) = b.curves.as_mut() {
+        let of_the_period = c.series.len() - c.days;
+        c.series.drain(..of_the_period);
+    }
+    b.churn = Some(ChurnLine {
+        window: 14,
+        daily: Some(Daily {
+            state: State::TooYoung,
+            first_day: Some("2026-12-07".into()),
+            ..Daily::default()
+        }),
+        ..ChurnLine::default()
+    });
+    b.window = Some(BoardWindow {
+        release: None,
+        since: "2026-11-09 00:00".into(),
+        until: Some("2026-11-19 00:00".into()),
+        days: 10,
+        label: "Since 2026-11-09".into(),
+        compares_from: Some("2027-01-04".into()),
+        previous: None,
+        ..b.window.unwrap()
+    });
+    let html = page(&b);
+    assert!(
+        html.contains(&format!("Changes show from {}", states::day("2027-01-04"))),
+        "{html}"
+    );
+    // The period is said with a day that people read.
+    let since = format!("Since {}", states::day("2026-11-09"));
+    assert!(
+        html.contains(&since) && !html.contains("Since 2026"),
+        "{html}"
+    );
+    let tiles = between(&html, r#"class="mtiles""#, "<section");
+    assert!(!tiles.contains("before"), "{tiles}");
+    assert!(
+        tiles.contains(&format!("From {}", states::day("2026-12-07"))),
+        "{tiles}"
+    );
+    let churn = between(&html, r#"id="p-churn""#, "</section>");
+    assert!(churn.contains("it needs 28 days after the first visits"));
+    let used = between(&html, r#"id="use-h""#, "</section>");
+    assert!(!used.contains("before") && !used.contains("trend-arrow"));
+    // Old enough: no such line.
+    assert!(!page(&explained()).contains("Changes show from"));
+}
+
+/// Without a feature map the card says what one is, and gives the prompt of
+/// the setup page to copy: readable without a script. The features the app
+/// names by itself stay listed.
+#[test]
+fn without_a_map_the_card_gives_the_prompt() {
     let b = Board {
-        server: None,
-        unread: missing
-            .map(|(block, reason)| UnreadBlock {
-                block,
-                reason,
-                error: "query 12 of /srv/data".into(),
-            })
-            .to_vec(),
-        ..b
+        map_version: None,
+        features: vec![openlens_engine::FeatureUse {
+            declared: false,
+            ..super::features_tests::used("export", 40, 10)
+        }],
+        ..full()
     };
-    let (html, link) = (page(&b), shared_page(&b));
-    for page in [&html, &link] {
-        for nothing in NOTHING {
-            assert!(!page.contains(nothing), "{nothing}: {page}");
-        }
-        for (block, _) in missing {
-            assert!(page.contains(super::block_name(block)), "{block:?}: {page}");
-        }
-        assert!(page.contains("The daily curves could not be read now"));
-        assert!(page.contains("The server requests could not be read now"));
-        assert!(!page.contains("/srv/data"), "the error is for the log");
-    }
-    // Why: for the people of the project, not behind a share link.
-    for reason in missing.map(|(_, r)| r.words()) {
-        assert!(html.contains(reason), "{reason}: {html}");
-        assert!(!link.contains(reason), "{reason}: {link}");
-    }
+    let html = page(&b);
+    let card = between(&html, r#"id="use-h""#, "</section>");
+    let prompt = crate::setup_progress::map_prompt("P", "p1");
+    let text = between(card, r#"id="map-prompt""#, "</pre>");
+    assert!(text.contains(&prompt), "{text}");
+    assert!(card.contains(r#"aria-controls="map-prompt""#), "{card}");
+    assert_eq!(card.matches(r#"class="fline""#).count(), 1, "{card}");
+    // A reader of a share link has no agent to ask.
+    let shared = shared_page(&b);
+    assert!(!shared.contains("map-prompt"), "{shared}");
+    assert!(shared.contains("no list of its features yet"), "{shared}");
+    assert!(!page(&full()).contains("map-prompt"));
 }

@@ -104,7 +104,6 @@ pub(super) fn lifecycle(b: &Board) -> Markup {
                         value: html! { (compact(s.people)) },
                         sub: sub(line, s.key, &period, average),
                         moved: None,
-                        graded: None,
                         more: (s.key == "account").then(|| visitor_rate(line)).flatten(),
                     }))
                 }
@@ -128,7 +127,7 @@ pub(super) fn lifecycle(b: &Board) -> Markup {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{full, page};
+    use super::super::tests::full;
     use super::*;
     use openlens_engine::lifecycle::{Stage, VisitorRate};
 
@@ -177,7 +176,7 @@ mod tests {
             share_of_daily_users: None,
             note: "Based on them.".into(),
         });
-        let html = page(&b);
+        let html = lifecycle(&b).into_string();
         assert!(said.iter().all(|s| html.contains(s)), "{html}");
     }
 }

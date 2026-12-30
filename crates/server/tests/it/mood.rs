@@ -179,20 +179,15 @@ async fn how_people_feel_is_a_score_with_its_range_and_no_share_holds_a_word() {
     );
     assert!(!v.to_string().contains(said), "{v}");
 
-    // The board's tile says it.
+    // The tile of the Feedback page says it (#1317).
     let owner = login_cookie(&h).await;
-    let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    assert!(
-        board.contains("How people feel") && board.contains("+42"),
-        "no tile"
-    );
+    let uri = "/p/default/feedback";
+    let page = super::home_blocks::page_with(&h, uri, &owner, "+42").await;
+    assert!(page.contains("How people feel"), "{page}");
 
     // Neither share link holds a word of the text.
     let b = shared(&h, &owner, "board").await;
-    assert!(
-        b.contains("How people feel") && !b.contains(said),
-        "board share"
-    );
+    assert!(!b.contains(said), "board share");
     let d = shared(&h, &owner, "digest").await;
     assert!(
         d.contains("How people feel: +42"),
