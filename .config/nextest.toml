@@ -1,0 +1,4 @@
+# Every failure of a run is shown, not only the first one: with the default,
+# one red test hid those after it, and each took a new run to be seen.
+[profile.default]
+fail-fast = false
