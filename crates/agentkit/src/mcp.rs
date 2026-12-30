@@ -316,8 +316,8 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "errors",
                 effect: Effect::ReadOnly,
-                description: "Top error groups (normalised message + source), with users, sessions, roles, releases and places hit. Last 30 days. `failed_requests` counts the browser's failed requests, and apart those the visitor interrupted (page hidden or request aborted), which are not errors; a server group's linked session is marked `interrupted` when only such requests link it. `failed_requests.reach` splits the real failures by whether the server ever saw them (#959), from the server SDK's trace filters: `not_received` (in no filter around it: it never reached the server, the network or the device; not a failure of the app's server), `received` (probably: a Bloom filter has false positives, about 0.2 % per filter) and `unknown` (no trace id, no filter for that time, a saturated filter, a route the server SDK does not count, a restart or too recent; never guessed). `failed_requests.recent` lists the latest traced ones with `reach`, `why` when unknown, and `server` (route, status, ms) when an exemplar has its trace id.",
-                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"}}))}),
+                description: "Top error groups (normalised message + source), with users, sessions, roles, releases and places hit. `days` is the period: 7, 28 (default) or 90 whole days, and today. Each group says when it was first seen in the last 90 days (`first_seen_before`: already there on the first of them) and, with a release, whether it came back since the newest one (`seen_since_release`, `newest_release`). `sessions` is the share of the sessions with an error over the period and the one before, with 95% ranges and points; `groups_total` counts the groups past the 20 listed; `unread` names a part that could not be read. `failed_requests` counts the browser's failed requests, and apart those the visitor interrupted (page hidden or request aborted), which are not errors; a server group's linked session is marked `interrupted` when only such requests link it. `failed_requests.reach` splits the real failures by whether the server ever saw them (#959), from the server SDK's trace filters: `not_received` (in no filter around it: it never reached the server, the network or the device; not a failure of the app's server), `received` (probably: a Bloom filter has false positives, about 0.2 % per filter) and `unknown` (no trace id, no filter for that time, a saturated filter, a route the server SDK does not count, a restart or too recent; never guessed). `failed_requests.recent` lists the latest traced ones with `reach`, `why` when unknown, and `server` (route, status, ms) when an exemplar has its trace id.",
+                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"origin":{"description":"Only the errors raised there (default: all)","type":"string","enum":["browser","server"]},"days":{"description":"Days of the period: 7, 28 or 90 (default 28)","type":"integer"},"sort":{"description":"The most first (default: users)","type":"string","enum":["users","sessions"]}}))}),
             },
             ToolSpec {
                 name: "sql",
@@ -760,7 +760,12 @@ impl<A: Api> Tools for OpenLensTools<A> {
             }
             "vitals" | "errors" => {
                 let mut q = Vec::new();
-                for k in ["env", "role", "release"] {
+                let own: &[&str] = if name == "errors" {
+                    &["origin", "sort"]
+                } else {
+                    &[]
+                };
+                for k in ["env", "role", "release"].iter().chain(own) {
                     if let Some(v) = s(args, k) {
                         q.push(format!("{k}={}", enc(&v)));
                     }
@@ -770,7 +775,9 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 let path = if name == "vitals" {
                     format!("/api/projects/{p}/vitals?{q}")
                 } else {
-                    format!("/api/projects/{p}/errors?{q}")
+                    let mut path = format!("/api/projects/{p}/errors?{q}");
+                    crate::mcp_commands::add_numbers(&mut path, args, &["days"]);
+                    path
                 };
                 let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)

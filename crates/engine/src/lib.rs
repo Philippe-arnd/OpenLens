@@ -76,7 +76,7 @@ mod digest;
 pub mod digest_week;
 mod drift;
 pub mod environments;
-mod errors;
+pub mod errors;
 mod event_source;
 mod events;
 /// What the data allow to say, for an agent that concludes itself (#1095,

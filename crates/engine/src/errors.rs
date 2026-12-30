@@ -14,8 +14,10 @@
 use serde::Serialize;
 
 use crate::population::{all_per_day, all_per_day_between};
-use crate::{Filters, OCCURRENCES, Result, Span, int, text};
+use crate::{Filters, OCCURRENCES, Result, Span, float, int, text};
 use openlens_query::QueryEngine;
+
+pub mod list;
 
 /// One group of errors.
 #[derive(Debug, Clone, Serialize)]
@@ -78,7 +80,7 @@ pub struct LinkedSession {
     pub interrupted: bool,
 }
 
-/// The browser's failed requests of the last 30 days (#971): real
+/// The browser's failed requests of the days read (#971): real
 /// failures, and those the visitor interrupted, counted apart.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct FailedRequests {
@@ -161,6 +163,40 @@ impl Origin {
     }
 }
 
+/// The order of the error groups.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sort {
+    /// The most users first.
+    #[default]
+    Users,
+    /// The most sessions first.
+    Sessions,
+}
+
+impl Sort {
+    /// The names a request may give.
+    pub const NAMES: [&'static str; 2] = ["users", "sessions"];
+
+    /// From a request value; none for any other.
+    #[must_use]
+    pub fn parse(v: &str) -> Option<Self> {
+        match v {
+            "users" => Some(Self::Users),
+            "sessions" => Some(Self::Sessions),
+            _ => None,
+        }
+    }
+
+    /// The `ORDER BY` of the groups.
+    fn sql(self) -> &'static str {
+        match self {
+            Self::Users => "users DESC, sessions DESC, n DESC, fp",
+            Self::Sessions => "sessions DESC, users DESC, n DESC, fp",
+        }
+    }
+}
+
 /// 1 for an error raised on a server (`$kind: server`, #593), else 0.
 /// Reads the column `properties`.
 pub(crate) const SERVER_ERROR: &str =
@@ -238,21 +274,45 @@ pub async fn error_groups_of(
     f: &Filters,
     origin: Origin,
 ) -> Result<Vec<ErrorGroup>> {
-    let q = &q.with_params(&f.params()?);
     let w = f.clause(30)?;
-    let base = format!(
+    let q = &q.with_params(&f.params()?);
+    let groups = groups_in(q, project, src, &w, origin, Sort::Users).await?;
+    Ok(groups.into_iter().map(|(group, _)| group).collect())
+}
+
+/// The `$error` events of `src` where `w` holds: `e`, then `g` with the
+/// group `fp` of each.
+fn events_sql(src: &str, w: &str) -> String {
+    format!(
         "WITH e AS (SELECT nullif(distinct_id, '{SERVER_ID}') AS uid, \
            on_day(nullif(distinct_id, '{SERVER_ID}'), timestamp) AS who, session_id, timestamp, role, release, \
            coalesce(feature, path) AS place, error_message AS msg, error_source AS source, error_stack AS stack, \
            {SERVER_ERROR} AS srv, {TRACE_ID} AS trace, {OCCURRENCES} AS occ \
            FROM {src} WHERE {w} AND event = '$error'), \
          g AS (SELECT *, {FINGERPRINT} AS fp FROM e)"
-    );
-    let having = match origin {
+    )
+}
+
+/// The condition that keeps the groups of `origin`, over rows of a group.
+fn having(origin: Origin) -> &'static str {
+    match origin {
         Origin::All => "",
         Origin::Browser => " HAVING max(srv) = 0",
         Origin::Server => " HAVING max(srv) = 1",
-    };
+    }
+}
+
+/// The top 20 groups of the errors of `src` where `w` holds, and when each
+/// was last seen, in seconds since 1970. `q` has the parameters of `w`.
+async fn groups_in(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    w: &str,
+    origin: Origin,
+    sort: Sort,
+) -> Result<Vec<(ErrorGroup, f64)>> {
+    let (base, having, order) = (events_sql(src, w), having(origin), sort.sql());
     // With anonymous users, the average of the days the error came (D-322).
     let people = |first: &str, last: &str| all_per_day_between("count(DISTINCT who)", first, last);
     let users = people("min(timestamp)", "max(timestamp)");
@@ -260,10 +320,11 @@ pub async fn error_groups_of(
         "{base} SELECT fp, min(msg) AS sample, sum(occ) AS n, {users} AS users, \
          count(DISTINCT session_id) AS sessions, CAST(min(timestamp) AS VARCHAR) AS first_seen, \
          CAST(max(timestamp) AS VARCHAR) AS last_seen, \
+         date_part('epoch', max(timestamp)) AS last_at, \
          last_value(session_id ORDER BY timestamp) AS last_session, \
          last_value(uid ORDER BY timestamp) AS last_user, max(srv) AS server, \
          last_value(stack ORDER BY timestamp) AS stack, last_value(release ORDER BY timestamp) AS last_release \
-         FROM g GROUP BY fp{having} ORDER BY users DESC, sessions DESC, n DESC, fp LIMIT 20"
+         FROM g GROUP BY fp{having} ORDER BY {order} LIMIT 20"
     );
     // The three roles, releases and places with the most users of each of
     // those groups, ranked in SQL: a page with ids in its address makes
@@ -271,7 +332,7 @@ pub async fn error_groups_of(
     let dims_sql = format!(
         "{base}, t AS (SELECT fp, {users} AS users, count(DISTINCT session_id) AS sessions, sum(occ) AS n, \
            min(timestamp) AS first, max(timestamp) AS last \
-           FROM g GROUP BY fp{having} ORDER BY users DESC, sessions DESC, n DESC, fp LIMIT 20), \
+           FROM g GROUP BY fp{having} ORDER BY {order} LIMIT 20), \
          d AS (SELECT g.fp AS fp, x.dim AS dim, CASE WHEN x.dim = 'role' THEN coalesce(g.role, 'not identified') \
            WHEN x.dim = 'release' THEN coalesce(g.release, 'untagged') ELSE coalesce(g.place, '?') END AS v, \
            g.who AS who, t.first AS first, t.last AS last \
@@ -285,7 +346,7 @@ pub async fn error_groups_of(
     // A server error's browser sessions: the one it was sent with, else
     // the session of the failed request with its trace id. Bounded: the
     // latest LINKED_MAX per group.
-    let linked_sql = linked_sql(&base, src, &w);
+    let linked_sql = linked_sql(&base, src, w);
     let (groups, dims, linked) = futures::join!(
         q.sql(project, &groups_sql),
         q.sql(project, &dims_sql),
@@ -322,7 +383,7 @@ pub async fn error_groups_of(
         .iter()
         .map(|r| {
             let fp = text(r, "fp").unwrap_or_default();
-            ErrorGroup {
+            let group = ErrorGroup {
                 roles: top(&fp, "role"),
                 releases: top(&fp, "release"),
                 places: top(&fp, "place"),
@@ -341,7 +402,8 @@ pub async fn error_groups_of(
                 server: int(r, "server") > 0,
                 linked: sessions_of(&fp),
                 fingerprint: fp,
-            }
+            };
+            (group, float(r, "last_at"))
         })
         .collect())
 }
@@ -355,8 +417,20 @@ pub async fn failed_requests(
     src: &str,
     f: &Filters,
 ) -> Result<FailedRequests> {
-    let q = &q.with_params(&f.params()?);
     let w = f.clause(30)?;
+    let q = &q.with_params(&f.params()?);
+    failed_in(q, project, src, &w, Span::days(30)).await
+}
+
+/// The failed requests of `src` where `w` holds, which keeps `span`. `q` has
+/// the parameters of `w`.
+async fn failed_in(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    w: &str,
+    span: Span,
+) -> Result<FailedRequests> {
     let sql = format!(
         "SELECT sum(CASE WHEN NOT i THEN occ ELSE 0 END) AS failed, \
                 {failed} AS failed_users, \
@@ -364,15 +438,12 @@ pub async fn failed_requests(
                 {interrupted} AS interrupted_users \
          FROM (SELECT on_day(nullif(distinct_id, '{SERVER_ID}'), timestamp) AS uid, {INTERRUPTED} AS i, {OCCURRENCES} AS occ \
                FROM {src} WHERE {w} AND event = '$request_failed') x",
-        failed = all_per_day(
-            "count(DISTINCT CASE WHEN NOT i THEN uid END)",
-            Span::days(30)
-        ),
-        interrupted = all_per_day("count(DISTINCT CASE WHEN i THEN uid END)", Span::days(30)),
+        failed = all_per_day("count(DISTINCT CASE WHEN NOT i THEN uid END)", span),
+        interrupted = all_per_day("count(DISTINCT CASE WHEN i THEN uid END)", span),
     );
     let (rows, traced) = futures::join!(
         q.sql(project, &sql),
-        crate::reach::read::traced(q, project, src, &w, crate::reach::read::MAX_CLASSIFIED)
+        crate::reach::read::traced(q, project, src, w, crate::reach::read::MAX_CLASSIFIED)
     );
     let rows = rows?.rows;
     let mut out = rows
@@ -387,7 +458,7 @@ pub async fn failed_requests(
     // Whether the server saw them (#959): a failed read of the server's
     // side leaves them unknown, never the page without its numbers.
     let traced = traced.unwrap_or_default();
-    let (split, recent) = reach_of(q, project, &traced, out.failed).await;
+    let (split, recent) = reach_of(q, project, &traced, out.failed, span).await;
     out.reach = split;
     out.recent = recent;
     Ok(out)
@@ -401,6 +472,7 @@ async fn reach_of(
     project: &str,
     traced: &[crate::reach::read::Failed],
     failed: i64,
+    span: Span,
 ) -> (ReachSplit, Vec<crate::reach::read::Classified>) {
     use crate::reach::{Reach, read};
     let mut split = ReachSplit {
@@ -431,7 +503,7 @@ async fn reach_of(
     }
     // Beside the users of the failed requests: counted as they are.
     let daily = q.daily(project).await.unwrap_or_default();
-    split.not_received_users = Span::days(30).mean(daily.of_all(), users.len() as i64);
+    split.not_received_users = span.mean(daily.of_all(), users.len() as i64);
     split.unknown = (failed - split.received - split.not_received).max(0);
     let recent = read::recent(q, project, "$env", traced, &verdicts)
         .await

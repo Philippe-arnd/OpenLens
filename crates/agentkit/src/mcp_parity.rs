@@ -167,6 +167,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("ai.outcomes", "ai_outcomes"),
     // Account health (#719).
     ("accounts.list", "accounts"),
+    ("errors.list", "errors"),
     // Recurring revenue (#1102).
     ("subscriptions.report", "recurring_revenue"),
     // API tokens and their owners (#807, D-127).
@@ -273,7 +274,6 @@ const NOT_COMMANDS: &[&str] = &[
     "verify",
     "digest",
     "run_board_job",
-    "errors",
     "sql",
     "set_flag",
     "surveys",

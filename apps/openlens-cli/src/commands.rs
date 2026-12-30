@@ -348,6 +348,10 @@ pub(super) enum Command {
         #[command(subcommand)]
         action: crate::evidence::EvidenceCmd,
     },
+    /// The errors of a period (JSON): 20 groups at most, when each was first
+    /// seen, whether it came back since the newest release, and the share of
+    /// the sessions with an error against the period before.
+    Errors(crate::errors::ErrorsArgs),
     /// How often people come back to the app and to each feature (#1098,
     /// JSON): daily, weekly, monthly or not known, with the range, the
     /// sample and the windows that fit. It changes nothing by itself.

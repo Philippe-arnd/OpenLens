@@ -12,7 +12,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/errors",
         "read",
-        "Error groups, each with its origin (`server`: raised on a server) and, for a server group, the browser sessions linked to it (`linked`, with `replay` when a recording exists). `origin=browser` or `origin=server` keeps one origin.",
+        "Error groups, each with its origin (`server`: raised on a server) and, for a server group, the browser sessions linked to it (`linked`, with `replay` when a recording exists). `origin=browser` or `origin=server` keeps one origin. `days` is the period: 7, 28 (default) or 90 whole days ending yesterday, and today, whose errors are in the groups. `sort` is `users` (default) or `sessions`. 20 groups at most, `groups_total` counts them all. `first_seen` looks back 90 days, over every role and release; `first_seen_before` is true when the group was already there on the first of these days. `newest_release` has the newest release of the environment, its first event and its sessions; each group then has `seen_since_release`. `sessions` has the sessions with an error over the period, the days before it and today so far, with each share and its 95% range, and as points (`series`, `previous_series`: a day each, a week over 90 days). A part that could not be read has no key and is named in `unread`.",
     ),
     (
         "GET",

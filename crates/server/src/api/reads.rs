@@ -35,11 +35,21 @@ pub(super) async fn sql(
     }
 }
 
+/// The period and the order of the errors, beside their filters: a number
+/// cannot be read next to flattened fields.
+#[derive(Deserialize)]
+pub(super) struct ErrorsAsked {
+    days: Option<i64>,
+    sort: Option<String>,
+}
+
+/// `GET /api/projects/{id}/errors[?origin=][&days=][&sort=]`: `errors.list`.
 pub(super) async fn errors(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(project): Path<String>,
     axum::extract::Query(q): axum::extract::Query<ErrorsQuery>,
+    axum::extract::Query(asked): axum::extract::Query<ErrorsAsked>,
 ) -> Response {
     if let Some(r) = guard(&state, &headers) {
         return r;
@@ -48,30 +58,17 @@ pub(super) async fn errors(
         Ok(p) => p,
         Err(r) => return *r,
     };
-    let map = crate::load_map(&state, &p.id).await;
-    let src = openlens_engine::source(map.as_ref().map(|(m, _)| m));
-    let f = q.filters.filters("UTC");
-    let (groups, failed) = tokio::join!(
-        openlens_engine::error_groups_of(&state.query, &p.id, &src, &f, q.origin()),
-        openlens_engine::failed_requests(&state.query, &p.id, &src, &f)
-    );
-    match (groups, failed) {
-        (Ok(g), Ok(failed)) => {
-            let g = crate::web::with_replays(&state, &p.id, g).await;
-            let original = crate::resolve_frames(&state, &p.id, &g).await;
-            let groups: Vec<Value> = g
-                .iter()
-                .zip(original)
-                .map(|(g, o)| {
-                    let mut v = json!(g);
-                    v["original"] = json!(o);
-                    v
-                })
-                .collect();
-            // The browser's failed requests, the interrupted ones apart (#971).
-            Json(json!({ "groups": groups, "failed_requests": failed })).into_response()
-        }
-        (Err(e), _) | (_, Err(e)) => err(StatusCode::BAD_REQUEST, &e.to_string()),
+    use openlens_engine::commands::{Caller, Command, errors};
+    let input = errors::ListInput {
+        project: p.id,
+        filters: q.filters.filters("UTC"),
+        origin: q.origin,
+        days: asked.days,
+        sort: asked.sort,
+    };
+    match errors::List::run(&state, &Caller::default(), input).await {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }
 
