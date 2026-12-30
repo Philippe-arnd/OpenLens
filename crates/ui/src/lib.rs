@@ -110,6 +110,7 @@ mod table_names;
 mod tables;
 pub(crate) use tables::family_label;
 mod instance_status;
+pub mod rows;
 mod slo;
 mod status_page;
 pub use instance_status::{

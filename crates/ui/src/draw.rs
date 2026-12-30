@@ -37,6 +37,19 @@ impl Tone {
             Self::Quiet => "tone-quiet",
         }
     }
+
+    /// The icon that says the same as the colour.
+    #[must_use]
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Use => "info",
+            Self::Better => "circle-check",
+            Self::Close => "circle-equal",
+            Self::Worse => "circle-alert",
+            Self::Lost => "arrow-down-right",
+            Self::Quiet => "minus",
+        }
+    }
 }
 
 /// `v` out of `max`, between 0 and 1; 0 for what is not a number.

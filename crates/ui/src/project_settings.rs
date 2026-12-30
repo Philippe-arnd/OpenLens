@@ -296,7 +296,8 @@ pub(crate) fn setup_step(n: usize, st: &SetupStep, next: bool) -> Markup {
 /// *General*: the setup steps while some are left, then the project's
 /// name and address as values, edited in a dialog (v3 B6).
 fn general(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
-    use crate::components::{ActionDialog, Edit, summary_card};
+    use crate::components::{ActionDialog, Edit, dialog_box};
+    use crate::rows::{SettingRow, edit_button, setting_rows};
     let er = &v.errors;
     let detected = html! {
         "The app address gives the project its icon (the app's favicon). Empty: "
@@ -335,12 +336,26 @@ fn general(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
         },
         more: html! {},
     });
+    let change = |what: &str| {
+        if edit.is_some() {
+            edit_button("project-edit", what)
+        } else {
+            html! {}
+        }
+    };
     html! {
         @if !v.setup.is_empty() && !setup_complete(&v.setup) {
             (setup_progress(&v.setup, Some(&format!("/p/{}/setup", url_enc(p.id)))))
         }
         // Links to `#project` land on the card, for admins and viewers.
-        (summary_card("project", "gear", "Project", &[("Name", html! { (p.name) }), ("App address", address)], edit.as_ref()))
+        section.card.wide.form-card id="project" aria-labelledby="project-h" {
+            div.section-head { h2 id="project-h" { (icon("gear")) "Project" } }
+            (setting_rows(&[
+                SettingRow { label: "Name", value: html! { (p.name) }, note: "", action: change("the name") },
+                SettingRow { label: "App address", value: address, note: "", action: change("the app address") },
+            ]))
+        }
+        @if let Some(e) = &edit { (dialog_box(&e.dialog, e.fields.clone(), e.more.clone())) }
     }
 }
 
