@@ -6,6 +6,16 @@ use super::*;
 
 /// Send `events` (name, person, session, minutes ago, properties).
 pub(super) async fn send(h: &Harness, events: &[(&str, &str, &str, i64, serde_json::Value)]) {
+    send_from(h, None, events).await;
+}
+
+/// The same, from the browser `ua` names: the server reads it there, and
+/// takes no name the client gives.
+async fn send_from(
+    h: &Harness,
+    ua: Option<&str>,
+    events: &[(&str, &str, &str, i64, serde_json::Value)],
+) {
     let now = chrono::Utc::now();
     let batch: Vec<_> = events
         .iter()
@@ -17,10 +27,23 @@ pub(super) async fn send(h: &Harness, events: &[(&str, &str, &str, i64, serde_js
         })
         .collect();
     let body = serde_json::json!({ "key": h.key, "batch": batch }).to_string();
-    let (status, _) = post(h, "/capture", body.into_bytes(), false).await;
-    assert_eq!(status, StatusCode::OK);
+    capture_from(h, ua, body).await;
+}
+
+/// `body`, received from the browser `ua` names, and stored.
+pub(super) async fn capture_from(h: &Harness, ua: Option<&str>, body: String) {
+    let mut req = Request::post("/capture").header("content-type", "application/json");
+    if let Some(ua) = ua {
+        req = req.header("user-agent", ua);
+    }
+    let sent = router(h.state.clone()).oneshot(req.body(Body::from(body)).unwrap());
+    assert_eq!(sent.await.unwrap().status(), StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
 }
+
+pub(super) const FIREFOX: &str =
+    "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+const CHROME: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 
 /// A token that only reads, for the agent tools.
 pub(super) fn reader(h: &Harness) -> String {
@@ -134,19 +157,19 @@ async fn the_fields_of_a_form_have_their_place() {
 async fn the_events_are_counted_with_the_filters_of_their_page() {
     const SUMMARY: &str = "/api/projects/default/events/summary";
     let h = harness();
-    let page = |p: &str, b: &str| serde_json::json!({"$pathname": p, "$browser": b});
+    let page = |p: &str| serde_json::json!({ "$pathname": p });
     let none = serde_json::json!({});
-    send(
-        &h,
-        &[
-            ("$pageview", "ana", "s1", 30, page("/home", "Firefox")),
-            ("saved", "ana", "s1", 29, none.clone()),
-            ("$pageview", "ben", "s2", 28, page("/team", "Chrome")),
-            ("saved", "ben", "s2", 27, none.clone()),
-            ("saved", "ben", "s2", 26, none),
-        ],
-    )
-    .await;
+    let ana = [
+        ("$pageview", "ana", "s1", 30, page("/home")),
+        ("saved", "ana", "s1", 29, none.clone()),
+    ];
+    send_from(&h, Some(FIREFOX), &ana).await;
+    let ben = [
+        ("$pageview", "ben", "s2", 28, page("/team")),
+        ("saved", "ben", "s2", 27, none.clone()),
+        ("saved", "ben", "s2", 26, none),
+    ];
+    send_from(&h, Some(CHROME), &ben).await;
     let get = async |q: &str| api(&h, "GET", &format!("{SUMMARY}?{q}"), None).await;
     for (q, n) in [
         ("", 5),
