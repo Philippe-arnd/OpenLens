@@ -226,9 +226,9 @@ pub use board_unread::{BoardBlock, UnreadBeside, UnreadBlock, UnreadReason};
 pub use board_window::{BoardWindow, Period, ReleaseMarker};
 pub use churn::{ChurnLine, ChurnReport, QuietUser, churn, churned_sessions};
 pub use digest::{
-    Delta, Digest, DigestSection, MapChange, MapStatus, Measure, OpenAlert, PeopleDelta,
+    Delta, Digest, DigestSection, MapChange, MapStatus, Measure, OpenAlert, PeopleDelta, Quote,
     RELEASE_LINES, Rollout, WEEKS_BACK, Week, digest, digest_markdown, digests_markdown,
-    mark_map_changes, older_findings, release_lines, release_week, short,
+    mark_map_changes, older_findings, quotes as digest_quotes, release_lines, release_week, short,
 };
 pub use errors::{
     ErrorGroup, ErrorsReport, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit,

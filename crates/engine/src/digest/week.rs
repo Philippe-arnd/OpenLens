@@ -150,6 +150,21 @@ impl Week {
         self.past
     }
 
+    /// It is the current one, not over yet.
+    #[must_use]
+    pub const fn so_far(&self) -> bool {
+        self.so_far
+    }
+
+    /// The Mondays of the full weeks that can be asked for, the latest first.
+    #[must_use]
+    pub fn mondays(&self) -> Vec<NaiveDate> {
+        let current = monday(self.now.date_naive());
+        (1..=WEEKS_BACK)
+            .map(|n| current - Duration::days(7 * n))
+            .collect()
+    }
+
     /// When its seven days are over: ahead of now for a week so far.
     #[must_use]
     pub fn whole_end(&self) -> DateTime<Utc> {
@@ -205,7 +220,8 @@ impl Week {
     }
 
     /// Its first and its last day.
-    fn days(&self) -> (NaiveDate, NaiveDate) {
+    #[must_use]
+    pub fn days(&self) -> (NaiveDate, NaiveDate) {
         let last = self.end - Duration::seconds(1);
         (self.start.date_naive(), last.max(self.start).date_naive())
     }
@@ -240,6 +256,11 @@ mod tests {
     #[test]
     fn only_a_monday_of_the_last_twelve_full_weeks_is_taken() {
         let asked = |s: &str| Week::asked_at(s, wednesday());
+        let mondays = Week::last_full(wednesday()).mondays();
+        assert_eq!((mondays[0], mondays.len()), (day("2026-12-21"), 12));
+        for m in &mondays {
+            assert!(asked(&m.to_string()).is_ok(), "{m}");
+        }
         let last = asked("2026-12-21").unwrap();
         assert_eq!(last, Week::last_full(wednesday()));
         assert!(!last.past());

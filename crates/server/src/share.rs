@@ -241,12 +241,17 @@ pub(crate) async fn view(
             let (markup, whole) = if link.scope == "digest" {
                 match crate::digest::compute(&state, &p, &crate::public_url(&headers), None).await {
                     Ok((mut d, _)) => {
-                        // No account names, clicked elements or feedback
+                        // The last full week, whatever the address
+                        // says. No account names, clicked elements or feedback
                         // on a share link (#1064).
                         d.for_share();
                         let whole = !d.goals_unread && d.findings_unavailable.is_none();
-                        let page =
-                            openlens_ui::render_shared(|| openlens_ui::digest(&info, &d, false));
+                        let view = openlens_ui::DigestView {
+                            digest: &d,
+                            quotes: None,
+                            mailed: false,
+                        };
+                        let page = openlens_ui::render_shared(|| openlens_ui::digest(&info, &view));
                         (page, whole)
                     }
                     Err(_) => return unread(),

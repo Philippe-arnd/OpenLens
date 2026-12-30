@@ -26,6 +26,7 @@ pub use changes::{OpenAlert, Rollout};
 pub(crate) use changes::{alerts_open, rollouts};
 pub use measures::Measure;
 pub(crate) use measures::read as read_measures;
+pub use parts::{Quote, quotes};
 pub(crate) use parts::{feedback, frictions};
 pub use story::short;
 pub use week::{WEEKS_BACK, Week};

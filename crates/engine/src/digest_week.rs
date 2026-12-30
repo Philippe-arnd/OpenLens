@@ -395,7 +395,8 @@ fn releases_sentence(r: &ReleasesWeek) -> String {
 /// How people feel this week (#1118, D-178): the net score with its
 /// range and how it moved when both weeks had an answer, else that
 /// nobody answered; nothing when nobody was asked this week.
-fn mood_sentence(m: &MoodScore) -> Option<String> {
+#[must_use]
+pub fn mood_sentence(m: &MoodScore) -> Option<String> {
     let Some(n) = m.net else {
         return (m.shown > 0).then(|| {
             format!(

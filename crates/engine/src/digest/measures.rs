@@ -122,6 +122,43 @@ impl Measure {
         }
     }
 
+    /// The week's value as people read it.
+    #[must_use]
+    pub fn value(&self) -> Option<String> {
+        self.now.map(|v| self.show(v))
+    }
+
+    /// The value of the seven days before, as people read it.
+    #[must_use]
+    pub fn value_before(&self) -> Option<String> {
+        self.before.map(|v| self.show(v))
+    }
+
+    /// The change, signed: points for a share, how many for people, else a
+    /// percentage. None without a value on both sides.
+    #[must_use]
+    pub fn moved(&self) -> Option<String> {
+        let by = self.change?;
+        let said = if self.share {
+            format!("{:+.1} points", by * 100.0)
+        } else if self.kpi == "active_people" {
+            format!("{:+.0}", self.now? - self.before?)
+        } else {
+            format!("{:+.0}%", by * 100.0)
+        };
+        Some(said.replacen('-', "−", 1))
+    }
+
+    /// The change goes the way people want for this measure: fewer sessions
+    /// with errors, more tasks finished. None without a change.
+    #[must_use]
+    pub fn wanted(&self) -> Option<bool> {
+        let up = goals::kpi_info(&self.kpi).1;
+        self.change
+            .filter(|by| *by != 0.0)
+            .map(|by| (by > 0.0) == up)
+    }
+
     /// Its values, without what is known of the change.
     fn values(&self) -> String {
         let Some(now) = self.now else {

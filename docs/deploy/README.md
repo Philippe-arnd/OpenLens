@@ -176,7 +176,7 @@ None of these is needed, and each feature stays off until its variables are set.
 | **No daily check for a newer release.** | `OPENLENS_UPDATE_CHECK=off` |
 | **A cap on the data volume.** Default: 80 % of the volume minus other files (D-088). A share (`40%`, 1 to 95 %) or bytes (`500GB`, `2TiB`), never past what leaves 5 % free. Recordings kept a day follow it, never below 300. Retention stays fixed: 400 days of events, 30 days of recordings. | `OPENLENS_DISK_BUDGET` |
 
-The digest is always in the dashboard (*This week vs last*) and in the MCP `digest` tool.
+The digest is always in the dashboard (*Digest*) and in the MCP `digest` tool.
 
 ## After the deploy: hand it to your agent
 
