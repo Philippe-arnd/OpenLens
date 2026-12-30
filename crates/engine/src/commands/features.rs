@@ -214,6 +214,7 @@ impl Command for Health {
         });
         let said = said.ok().map(|x| Said {
             total: x.total,
+            texts: x.all() - x.total,
             rated: x.total - x.unrated,
             mean: x.mean_rating,
             latest: x

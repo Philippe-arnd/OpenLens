@@ -63,22 +63,41 @@ async fn a_form_is_shown_if_and_only_if_its_route_takes_the_role() {
     }
 }
 
-/// The dialogs `?confirm=` opens are forms too.
+/// The dialogs `?confirm=` opens are forms too. What the page has without
+/// the dialog, such as making the deploy hook, is not one of them: whom it is
+/// for is tested above.
 #[tokio::test]
 async fn a_dialog_that_changes_the_project_opens_for_an_admin_only() {
     let h = harness();
     let email = format!("m{}example.com", '\u{40}');
     let who = serde_json::json!({"email": email, "role": "maintainer", "projects": ["default"]});
     let maintainer = invite(&h, who).await;
+    let email = format!("v{}example.com", '\u{40}');
+    let who = serde_json::json!({"email": email, "role": "viewer", "projects": ["default"]});
+    let viewer = invite(&h, who).await;
     let owner = login_cookie(&h).await;
-    for page in ["install?confirm=rotate", "data?confirm=delete"] {
-        let uri = format!("/p/default/settings/{page}");
+    for (tab, asked) in [("install", "rotate"), ("data", "delete")] {
+        let page = format!("{tab}?confirm={asked}");
         let of = |cookie: String| {
-            let (h, uri) = (&h, &uri);
-            async move { posts(&body_text(get(h, uri, Some(&cookie), false).await).await) }
+            let (h, page) = (&h, &page);
+            async move {
+                let read = async |page: &str| {
+                    let uri = format!("/p/default/settings/{page}");
+                    posts(&body_text(get(h, &uri, Some(&cookie), false).await).await)
+                };
+                let without = read(tab).await;
+                let dialog = read(page).await;
+                dialog.difference(&without).cloned().collect::<Vec<_>>()
+            }
         };
         let (admins, others) = (of(owner.clone()).await, of(maintainer.clone()).await);
         assert!(!admins.is_empty(), "{page}");
         assert!(others.is_empty(), "{page}: {others:?}");
+        // A viewer has no form at all, with the dialog asked for or not.
+        for uri in [tab, page.as_str()] {
+            let uri = format!("/p/default/settings/{uri}");
+            let html = body_text(get(&h, &uri, Some(&viewer), false).await).await;
+            assert_eq!(posts(&html).len(), 0, "{uri}");
+        }
     }
 }

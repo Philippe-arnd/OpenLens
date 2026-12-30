@@ -596,7 +596,7 @@ fn said(pid: &str, h: &FeatureHealth) -> Markup {
     let Some(x) = &h.measures.feedback else {
         return html! { p.fv-said.muted { "What people said could not be read right now." } };
     };
-    if x.total == 0 {
+    if x.total + x.texts == 0 {
         return html! { p.fv-said.muted { "No feedback in the last " (DAYS) " days." } };
     }
     html! {
@@ -604,15 +604,18 @@ fn said(pid: &str, h: &FeatureHealth) -> Markup {
             @if let Some(mean) = x.mean {
                 strong { (format!("{mean:.1}")) " of 5" }
                 span.muted { " from " (compact(x.rated)) @if x.rated == 1 { " rating" } @else { " ratings" } ". " }
-            } @else {
+            } @else if x.total > 0 {
                 span.muted { (compact(x.total)) @if x.total == 1 { " feedback" } @else { " feedbacks" } ", without a rating. " }
+            }
+            @if x.texts > 0 {
+                span.muted { (compact(x.texts)) @if x.total > 0 { " other" } @if x.texts == 1 { " text. " } @else { " texts. " } }
             }
             @if let Some(text) = &x.latest {
                 span.muted { "The latest: " } "“" (text) "” "
             } @else if !crate::shell::viewer_is_admin() {
                 span.muted { "Only admins read what users wrote. " }
             }
-            a href={ "/p/" (url_enc(pid)) "/feedback" } { "All feedback" }
+            a href={ "/p/" (url_enc(pid)) "/feedback?feature=" (url_enc(&h.feature)) "&env=" (url_enc(&h.environment)) } { "All its feedback" }
         }
     }
 }

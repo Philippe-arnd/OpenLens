@@ -125,7 +125,7 @@ pub(crate) async fn page(
     };
     let input = ListInput {
         project: p.id.clone(),
-        feature: None,
+        feature: q.feature,
         days: q.days,
         environment: q.env,
         limit: None,

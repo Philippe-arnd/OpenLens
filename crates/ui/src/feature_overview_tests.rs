@@ -117,6 +117,7 @@ fn health(more: impl FnOnce(&mut FeatureHealth)) -> FeatureHealth {
         }],
         said: Some(fh::Said {
             total: 14,
+            texts: 0,
             rated: 12,
             mean: Some(3.1),
             latest: None,
@@ -225,7 +226,7 @@ fn a_number_has_the_colour_of_its_goal_and_the_words() {
     assert!(html.contains("No goal set."), "{html}");
     // The others open with a link, and keep the filters.
     assert!(
-        errors.contains("href=\"/p/p1/features/checkout?m=errors&amp;env=production\""),
+        errors.contains("href=\"/p/p1/features/checkout?env=production&amp;m=errors\""),
         "{errors}"
     );
     o.shown = FeatureMeasure::parse(Some("errors"));

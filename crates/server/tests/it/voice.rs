@@ -221,9 +221,18 @@ async fn feedback_is_grouped_by_the_feature_it_names_its_page_or_the_users_words
     );
     let feature =
         body_text(get(&h, "/p/default/features/settings", Some(&owner), false).await).await;
+    // On a feature's page: the latest text, and a link to all of them.
     assert!(
-        feature.contains("What users say") && feature.contains(mood),
+        feature.contains(mood) && feature.contains("1 text."),
         "{feature}"
+    );
+    let all = "/p/default/feedback?feature=settings&env=production";
+    let link = format!("href=\"{}\"", all.replace('&', "&amp;"));
+    assert!(feature.contains(&link), "{feature}");
+    let its = body_text(get(&h, all, Some(&owner), false).await).await;
+    assert!(
+        its.contains(mood) && !its.contains("Named by its old key"),
+        "{its}"
     );
     let viewer = invite(
         &h,
