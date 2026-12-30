@@ -18,7 +18,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/flows",
         "read",
-        "Feature flows over 30 days. `partial`: measured on part of the sessions, each of them whole, when there are more of them than one read returns.",
+        "Feature flows over the last 28 whole days, or another period with the board's `window`, `since` or `from`/`to` (30 days at most, `period` says which were read). `from` with a feature key instead of a day starts at its first use, and `to=success` keeps the sessions that reached a success event; beside a period of days, `after` and `only=success` say the same. A session ends in `✓ success`, in `exit`, or in `goes on` when it used more than the 5 features shown. `paths`: how the sessions start, 2 or 3 features long, with their sessions and people; `paths_left_out` counts those that fewer than 3 people took. `first_success`: over 90 days whatever the period, the people who finished a feature for the first time, the features they started in the day before and the paths they took most; null with `first_success_note` when there is none. `partial`: measured on part of the sessions, each of them whole, when there are more of them than one read returns.",
     ),
     (
         "GET",

@@ -272,6 +272,7 @@ fn feature_flow_colours_nodes_by_class_and_keeps_the_table_as_a_disclosure() {
         sessions: 10,
         succeeded: 6,
         partial: true,
+        ..openlens_engine::Flow::default()
     };
     let html = flows(
         &demo(),

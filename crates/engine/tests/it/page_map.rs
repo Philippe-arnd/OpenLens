@@ -10,7 +10,14 @@ use super::maintenance::TestHost;
 use super::*;
 
 /// `event` by `who` on `/pay`, `days` days ago at `minute` past noon.
-fn at(project: &str, days: i64, minute: u32, who: &str, event: &str, properties: String) -> Event {
+pub(super) fn at(
+    project: &str,
+    days: i64,
+    minute: u32,
+    who: &str,
+    event: &str,
+    properties: String,
+) -> Event {
     let day = Utc::now().date_naive() - Duration::days(days);
     let ts = day.and_hms_opt(12, minute, 0).unwrap().and_utc();
     Event {
@@ -38,7 +45,7 @@ fn click(text: &str, x: f64, y: i64) -> String {
     format!(r#"{{"$tag":"button","$text":"{text}","$x":{x},"$y":{y},"$vw":1280}}"#)
 }
 
-fn store(h: &TestHost, events: &[Event]) {
+pub(super) fn store(h: &TestHost, events: &[Event]) {
     let (mut w, _) = Writer::open(h.data_dir(), FlushPolicy::default()).unwrap();
     w.append(events).unwrap();
     w.flush().unwrap();

@@ -527,8 +527,9 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "flows",
             effect: Effect::ReadOnly,
-            description: "How sessions move between features, step by step: the nodes of each step and the links between them with their sessions, and how many sessions reached a success event. `from` (a feature key) starts at its first use, and only a success from then on counts; `to: success` keeps the sessions that reached one. `partial`: measured on part of the 30 days' sessions, each of them whole, because there are more of them than one read returns.",
+            description: "How sessions move between features, step by step: the nodes of each step and the links between them with their sessions, and how many sessions reached a success event. `from` (a feature key) starts at its first use, and only a success from then on counts; `to: success` keeps the sessions that reached one. Over the last 28 whole days or another period, 30 days at most. Also `paths`, how the sessions start (2 or 3 features), and `first_success`, over 90 days: what people did in the day before they first finished a feature. `partial`: measured on part of the period's sessions, each of them whole, because there are more of them than one read returns.",
             input_schema: json!({"type":"object","properties":filtered(json!({
+                "window":{"description":"Another period: 7d (whole days) or rolling (the last 7 x 24 hours)","type":"string","enum":["28d","7d","rolling"]},
                 "from":{"description":"A feature key: start the flows at its first use","type":"string"},
                 "to":{"description":"success keeps only the sessions that reached a success event","type":"string","enum":["success"]}
             }))}),
@@ -875,7 +876,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
         }
         "mood" => get(c, &at(args, "/mood")),
         "flows" => {
-            let keys = ["env", "role", "release", "from", "to"];
+            let keys = ["env", "role", "release", "window", "from", "to"];
             get(c, &query(args, "/flows", &keys))
         }
         _ => return None,

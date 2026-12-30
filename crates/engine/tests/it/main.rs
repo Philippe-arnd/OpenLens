@@ -47,6 +47,7 @@ mod explore;
 mod feature_days;
 mod feature_parts;
 mod feedback_themes;
+mod first_success;
 mod followup_cohorts;
 mod goals_ended;
 mod goals_hourly;

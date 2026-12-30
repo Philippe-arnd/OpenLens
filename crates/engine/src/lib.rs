@@ -101,6 +101,7 @@ pub mod feedback_themes;
 mod filters;
 /// Findings: the conclusions the agent and the owner record (#1144, D-209).
 pub mod findings;
+pub mod first_success;
 pub mod flows;
 pub mod forms;
 /// The session digest's friction moments grouped across recorded
