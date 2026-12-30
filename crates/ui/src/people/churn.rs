@@ -54,10 +54,36 @@ fn points(c: &openlens_engine::candidates::Candidate) -> Markup {
     }
 }
 
+/// The card `title` while its numbers are being counted (D-390).
+fn being_counted(id: &str, title: &str, now: openlens_engine::churn::Counting, tz: &str) -> Markup {
+    card(
+        id,
+        title,
+        html! {},
+        html! { p.muted {
+            "These numbers are being counted"
+            @if let Some(since) = now.since {
+                " since " (local_time(&since.format("%Y-%m-%d %H:%M:%S").to_string(), tz, false))
+            }
+            ". They cover 90 days, so this can take a few minutes. Reload the page to see them."
+        } },
+    )
+}
+
+/// The last day that the numbers of the long count cover.
+fn counted_to(c: &openlens_engine::ChurnReport) -> Markup {
+    html! { @if let Some(day) = &c.counted_to {
+        p.muted.small { "Counted once a day, up to " (day) " (UTC)." }
+    } }
+}
+
 /// What differs between the users who left and those who stayed: every
 /// comparison with its two sizes, the difference and its range. Nothing is
 /// called a reason (D-217).
-fn differences(c: &openlens_engine::ChurnReport) -> Markup {
+fn differences(c: &openlens_engine::ChurnReport, tz: &str) -> Markup {
+    if let Some(now) = c.counting {
+        return being_counted("diff-h", "What differs from those who stayed", now, tz);
+    }
     if c.comparisons.is_empty() {
         return card(
             "diff-h",
@@ -82,7 +108,7 @@ fn differences(c: &openlens_engine::ChurnReport) -> Markup {
                 td.num { (points(x)) }
             }
         } },
-        foot: html! { div.pad { p.muted.small { "The least likely by chance first. The range is where the difference likely is (95%): a range that holds 0 may be chance, and the more comparisons, the more of them look large by chance. These are correlations, not causes: replay a session that ended there to check." } } },
+        foot: html! { div.pad { p.muted.small { "The least likely by chance first. The range is where the difference likely is (95%): a range that holds 0 may be chance, and the more comparisons, the more of them look large by chance. These are correlations, not causes: replay a session that ended there to check." } (counted_to(c)) } },
     }
     .render()
 }
@@ -175,7 +201,8 @@ pub fn churn(
                             p.muted.small { "Week of life in which churned users were last active, as a share of those first seen in these 90 days. A spike in week 1 is onboarding; at the end of a trial, the trial." }
                         }
                     }))
-                    (card("ch-friction", "Friction before leaving", html! {}, html! {
+                    @if let Some(now) = c.counting { (being_counted("ch-friction", "Friction before leaving", now, &f.tz)) }
+                    @else { (card("ch-friction", "Friction before leaving", html! {}, html! {
                         p { "On their last active day, " strong { (pct(c.errors_at_end.0)) } " of churned users hit an error, against " (pct(c.errors_at_end.1)) " of users who stayed." }
                         @if !c.friction.is_empty() {
                             div.scroll { table {
@@ -186,11 +213,14 @@ pub fn churn(
                             } }
                         }
                         p.small { a href={ "/p/" (pid) "/errors" } { "Errors →" } " · " a href={ "/p/" (pid) "/flows" } { "Feature flow (exits) →" } }
-                    }))
+                        (counted_to(c))
+                    })) }
                 }
-                (differences(c))
+                (differences(c, &f.tz))
                 div #last-place {
-                    @if c.last_place.is_empty() {
+                    @if let Some(now) = c.counting {
+                        (being_counted("lp-h", "The last thing they did", now, &f.tz))
+                    } @else if c.last_place.is_empty() {
                         (card("lp-h", "The last thing they did", html! {}, html! { p.muted { "Nobody has churned in the window." } }))
                     } @else {
                         (TableCard {
@@ -206,7 +236,7 @@ pub fn churn(
                                     td { @if place != "(none)" && !shared() { a href=(crate::explore::filtered_href(pid, "/watch", f, &[("churned_at", place.as_str())])) { "Watch one" } } }
                                 }
                             } },
-                            foot: html! { div.pad { p.muted.small { "Where churned users were last active, against where users who stayed were last seen. Watch one opens a session that churned there." } } },
+                            foot: html! { div.pad { p.muted.small { "Where churned users were last active, against where users who stayed were last seen. Watch one opens a session that churned there." } (counted_to(c)) } },
                         }.render())
                     }
                 }
@@ -228,7 +258,7 @@ pub fn churn(
                         foot: html! {},
                     }.render()),
                 }
-                (secondary(c, x))
+                (secondary(c, x, &f.tz))
             }
         },
     )
@@ -327,8 +357,11 @@ fn quiet(pid: &str, f: &Filters, c: &openlens_engine::ChurnReport, x: &ChurnExtr
 
 /// The secondary sections, folded: early features, arrival release,
 /// role, who came back and the exit survey.
-fn secondary(c: &openlens_engine::ChurnReport, x: &ChurnExtras) -> Markup {
+fn secondary(c: &openlens_engine::ChurnReport, x: &ChurnExtras, tz: &str) -> Markup {
     html! {
+        @if let Some(now) = c.counting {
+            (being_counted("later-h", "Early features, arrival release and who came back", now, tz))
+        }
         @if !c.lift.is_empty() {
             (disclose("Features tried in the first 14 days", &format!("{} features", c.lift.len()), html! {
                 div.scroll { table {
@@ -362,14 +395,15 @@ fn secondary(c: &openlens_engine::ChurnReport, x: &ChurnExtras) -> Markup {
                 p.muted.small { "Users first seen in these 90 days." }
             }))
         }
-        (disclose("Who came back", &if c.winback.users == 0 { "nobody, last 30 days".to_owned() } else { format!("{} users, last 30 days", c.winback.users) }, html! {
+        @if c.counting.is_none() { (disclose("Who came back", &if c.winback.users == 0 { "nobody, last 30 days".to_owned() } else { format!("{} users, last 30 days", c.winback.users) }, html! {
             @if c.winback.users == 0 { p.muted { "Nobody came back after churning in the last 30 days." } }
             @else {
                 p { strong { (c.winback.users) } " users came back in the last 30 days, active " (format!("{:.1}", c.winback.mean_active_days)) " days since on average." }
                 p.small { "On release: " @for (i, (r, n)) in c.winback.by_release.iter().enumerate() { @if i > 0 { ", " } code { (r) } " (" (n) ")" } }
                 p.small { "First used: " @for (i, (r, n)) in c.winback.by_feature.iter().enumerate() { @if i > 0 { ", " } code { (r) } " (" (n) ")" } }
+                (counted_to(c))
             }
-        }))
+        })) }
         (disclose("Exit survey", if x.churn_event.is_none() { "no cancel event declared" } else { "" }, html! {
             @match &x.churn_event {
                 None => p.muted { "Declare the app's cancel event in the feature map (" code { "churn_event: subscription_cancelled" } "): users who send it count as churned at once, and a survey triggered on it becomes the exit survey shown here." },
