@@ -1,7 +1,7 @@
 //! One small client for every LLM mode (#244): `anthropic` (Messages API,
 //! with prompt caching) and `openai-compatible` (Chat Completions: OpenAI,
 //! a LiteLLM proxy, OpenRouter, Azure OpenAI, Mistral, vLLM, Ollama). Both
-//! with tools. Off unless configured: env vars win over Settings → AI.
+//! with tools. Off unless configured: env vars win over Administration → AI.
 //!
 //! The key is only read here and sent in a header to the provider; it is
 //! never logged, never put in a request body we keep, never returned.
@@ -122,7 +122,7 @@ fn env(k: &str) -> Option<String> {
 }
 
 /// The model access, if any: env vars first (the existing
-/// `OPENLENS_LLM_API_KEY` alone keeps meaning Anthropic), else Settings → AI.
+/// `OPENLENS_LLM_API_KEY` alone keeps meaning Anthropic), else Administration → AI.
 pub(crate) fn config(state: &AppState) -> Option<Config> {
     let from_env = env("OPENLENS_LLM_PROVIDER")
         .or_else(|| env("OPENLENS_LLM_API_KEY").map(|_| "anthropic".into()));

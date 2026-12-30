@@ -92,7 +92,7 @@ async fn a_token_follows_its_owner() {
         api_as(&h, "PUT", shop, &token, FLAG).await.0,
         StatusCode::FORBIDDEN
     );
-    // The list marks it, for Settings → API tokens.
+    // The list marks it, for Administration → API tokens.
     let (_, v) = api_as(&h, "GET", "/api/tokens", "adm_test", "").await;
     let listed = v["tokens"].as_array().unwrap();
     assert!(

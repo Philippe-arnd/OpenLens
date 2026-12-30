@@ -112,7 +112,7 @@ fn switch(p: &ProjectInfo<'_>, s: &Status) -> Markup {
             } @else if s.on {
                 @match &s.model {
                     Some(m) => { p { "On. Once a day, the new texts of each feature with " (MIN_TEXTS) " texts or more go to the AI model " code { (m) } ", which groups them into themes." } }
-                    None => { p { "On, but no AI model is set, so nothing is grouped. An owner sets one in Settings → AI." } }
+                    None => { p { "On, but no AI model is set, so nothing is grouped. An owner sets one in Administration → AI." } }
                 }
                 p.muted.small {
                     @if s.day.is_empty() { "Not grouped yet: the first pass runs within 10 minutes." }
@@ -126,7 +126,7 @@ fn switch(p: &ProjectInfo<'_>, s: &Status) -> Markup {
                 }
             } @else {
                 p { "Off. When on, once a day, the new texts of each feature with " (MIN_TEXTS) " texts or more go to the AI model set for this server, which groups them into themes. Only the texts are sent, never who wrote them. Only admins see the themes, and a model run on this server keeps the texts on it." }
-                @if s.model.is_none() { p.muted.small { "No AI model is set yet. An owner sets one in Settings → AI." } }
+                @if s.model.is_none() { p.muted.small { "No AI model is set yet. An owner sets one in Administration → AI." } }
                 form.inline method="post" action=(action) {
                     input type="hidden" name="on" value="on";
                     button type="submit" { "Turn on" }

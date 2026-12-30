@@ -13,10 +13,12 @@ mod install;
 mod sharing;
 
 use alerts::alerts;
+pub(crate) use alerts::{switch_button, switch_form};
 use data::data;
 pub use deploy_hook::DeployHook;
-use deploy_hook::deploy_hook;
+pub use general::CountsAs;
 use general::general;
+pub use install::Via;
 use install::install;
 use sharing::sharing;
 
@@ -77,15 +79,15 @@ pub struct SettingsView<'a> {
     pub detected_url: Option<&'a str>,
     /// This server's public address (for the snippets).
     pub host: &'a str,
-    /// Wiring check over the last 24 hours, as (label, count, hint); none
-    /// when it could not be read.
-    pub checks: Option<&'a [(&'a str, i64, &'a str)]>,
     /// The deploy hook, on the *Install* tab (#1369).
     pub hook: DeployHook<'a>,
+    /// What arrived in the last 24 hours, on the *Install* tab; none when it
+    /// could not be read.
+    pub arrivals: Option<openlens_engine::commands::setup::Arrivals>,
+    /// How to connect an app: the choice of the *Install* tab.
+    pub via: Via,
     /// The board that Home counted last, for what OpenLens sees (#1317).
     pub home: Option<&'a Board>,
-    /// Version of the feature map, if one was pushed.
-    pub map_version: Option<i64>,
     /// Admins see the forms.
     pub admin: bool,
     /// Those who may wire the app, App maintainers too, see the forms of
@@ -103,12 +105,19 @@ pub struct SettingsView<'a> {
     pub made: Option<&'a str>,
     /// A random value for the share-link form, new on each page.
     pub once: &'a str,
+    /// The line of the tab that is open on its form (`?edit=`, #1417).
+    pub edit: Option<&'a str>,
+    /// What *Left* and the other words count as, on the *General* tab; none
+    /// when it could not be read.
+    pub counts: Option<CountsAs>,
     /// Setup steps (#403).
     pub setup: Vec<SetupStep>,
     /// The latest releases, suggested for a share link (#403).
     pub releases: &'a [String],
     /// Hosts and rules, read only for the *Environments* tab (#410).
     pub environments: Option<openlens_engine::environments::Environments>,
+    /// Whether each environment answers now, on the same tab (#1422).
+    pub env_states: Vec<openlens_engine::commands::status_page::EnvironmentState>,
     /// The dry run of a re-labelling, or why it was refused (#484).
     pub relabel: Option<Result<openlens_engine::environments::Relabelled, String>>,
     /// The host allow-list and what it dropped (#485).
@@ -116,7 +125,7 @@ pub struct SettingsView<'a> {
     /// The preview of a new allow-list, or why it was refused (#485).
     pub allow_preview: Option<Result<openlens_engine::environments::AllowPreview, String>>,
     /// The public status page's card (#561), on the *Sharing* tab.
-    pub status_page: Option<Markup>,
+    pub status_page: Option<crate::StatusPageCard>,
     /// The destructive action to confirm in a dialog (`?confirm=`, #545):
     /// the project's deletion, on the *Data* tab, or rotating the capture
     /// key, on the *Install* tab (#681).
@@ -152,12 +161,14 @@ pub struct AlertsView {
     /// The health route found on the app while the path is left to
     /// detection (#863).
     pub health_detected: Option<String>,
-    /// Email alerts.
-    pub email: bool,
-    /// SMTP is configured.
-    pub smtp: bool,
-    /// The alert channels card (#800): the project's own webhooks and
-    /// ntfy topics, and the instance's it inherits.
+    /// The app has an address to ask.
+    pub address: bool,
+    /// The project has an uptime goal; none when it could not be read.
+    pub uptime_goal: Option<bool>,
+    /// The project's own alert rules; none when they could not be read.
+    pub rules: Option<usize>,
+    /// *Where alerts go*: email, the project's own channels and those of the
+    /// administration it uses; none when it could not be read.
     pub channels: Option<Markup>,
 }
 
@@ -178,18 +189,20 @@ pub fn project_settings(p: &ProjectInfo<'_>, v: &SettingsView<'_>) -> Markup {
         tab.title(),
         Some(p),
         html! {
-            (crate::components::page_header("Project settings",
-                html! { "Everything agents do with " code { "openlens-cli" } " for this project, here too." },
-                html! { @if let Some(c) = chip { (c) } }))
-            @if let Some(n) = v.notice { (crate::components::flash(n)) }
-            // The errors of General and Sharing are in their dialogs,
-            // rendered open; the other tabs' above their forms.
-            @if !matches!(tab, SettingsTab::General | SettingsTab::Sharing) { (v.errors.summary()) }
+            (crate::page_head::page_head(&crate::page_head::PageHead {
+                title: "Project settings",
+                about: Some(html! { "These settings are for this project only. Your coding agent can change them too, with the command line, the API or MCP. Every change is in the audit log." }),
+                line: html! { (p.name) },
+                actions: html! { @if let Some(c) = chip { (c) } },
+            }))
+            @if let Some(n) = v.notice { (crate::alert_channels::channel_notice(n)) }
+            // An open line, or the open dialog of Sharing, says its errors.
+            @if v.edit.is_none() && !matches!(tab, SettingsTab::General | SettingsTab::Sharing) { (v.errors.summary()) }
             @match tab {
                 SettingsTab::General => (general(p, v, &base)),
                 SettingsTab::Install => (install(p, v, &base)),
                 SettingsTab::Alerts => (alerts(p, v, &base)),
-                SettingsTab::Sharing => (sharing(v, &base)),
+                SettingsTab::Sharing => (sharing(p, v, &base)),
                 SettingsTab::Environments => {
                     @if let Some(e) = &v.environments {
                         (crate::environments::tab(&base, v, e))
@@ -322,5 +335,9 @@ pub(crate) fn setup_step(n: usize, st: &SetupStep, next: bool) -> Markup {
     }
 }
 
+#[cfg(test)]
+mod install_tests;
+#[cfg(test)]
+mod sharing_tests;
 #[cfg(test)]
 pub(crate) mod tests;

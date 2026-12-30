@@ -77,30 +77,49 @@ pub fn routing_fields(r: &Routing, projects: &[(String, String)]) -> Markup {
     }
 }
 
-/// What a channel's routing narrows, in a few words; nothing for the
-/// default.
-pub fn routing_summary(r: &Routing) -> Markup {
-    if r.is_default() {
-        return html! {};
+/// A rule group in a word or two.
+pub(crate) fn group_short(g: &str) -> &str {
+    match g {
+        "down" => "App down",
+        "cert" => "Certificate",
+        "regressions" => "Goal guardrail",
+        "budget" => "Error budget",
+        "jobs" => "Job",
+        "status" => "Maintenance or announcement",
+        "rules" => "Alert rule",
+        other => other,
     }
+}
+
+/// What goes to a channel, in words: everything, one short sentence, or
+/// every part of what limits it. Its projects are under its name.
+pub(crate) fn routing_words(r: &Routing) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if !r.rules.is_empty() {
-        parts.push(format!("rules: {}", r.rules.join(", ")));
+    match r.rules.as_slice() {
+        [] => {}
+        [one] if one == "down" => parts.push("Only when an app is down".into()),
+        rules => {
+            let names: Vec<&str> = rules.iter().map(|g| group_short(g)).collect();
+            parts.push(format!("Only: {}", names.join(", ")));
+        }
+    }
+    match r.min_severity {
+        Severity::Info => {}
+        Severity::Warning => parts.push("Warnings and worse".into()),
+        Severity::Critical => parts.push("Only an app down or a certificate expired".into()),
     }
     if !r.environments.is_empty() {
-        parts.push(format!("environments: {}", r.environments.join(", ")));
-    }
-    if !r.projects.is_empty() {
-        parts.push(format!("projects: {}", r.projects.join(", ")));
-    }
-    if r.min_severity != Severity::Info {
-        parts.push(format!("{} and above", r.min_severity.as_str()));
+        parts.push(format!("In {}", r.environments.join(", ")));
     }
     if !r.resolutions {
-        parts.push("no resolutions".into());
+        parts.push("Not when it ends".into());
     }
     if !r.quiet_hours {
-        parts.push("ignores quiet hours".into());
+        parts.push("Also in quiet hours".into());
     }
-    html! { br; span.small.muted { "Routing: " (parts.join(" · ")) } }
+    if parts.is_empty() {
+        "Everything".into()
+    } else {
+        parts.join(" · ")
+    }
 }

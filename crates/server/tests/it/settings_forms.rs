@@ -63,41 +63,51 @@ async fn a_form_is_shown_if_and_only_if_its_route_takes_the_role() {
     }
 }
 
-/// The dialogs `?confirm=` opens are forms too. What the page has without
-/// the dialog, such as making the deploy hook, is not one of them: whom it is
-/// for is tested above.
+/// The dialogs `?confirm=` opens are forms too.
 #[tokio::test]
 async fn a_dialog_that_changes_the_project_opens_for_an_admin_only() {
     let h = harness();
     let email = format!("m{}example.com", '\u{40}');
     let who = serde_json::json!({"email": email, "role": "maintainer", "projects": ["default"]});
     let maintainer = invite(&h, who).await;
-    let email = format!("v{}example.com", '\u{40}');
-    let who = serde_json::json!({"email": email, "role": "viewer", "projects": ["default"]});
-    let viewer = invite(&h, who).await;
     let owner = login_cookie(&h).await;
-    for (tab, asked) in [("install", "rotate"), ("data", "delete")] {
-        let page = format!("{tab}?confirm={asked}");
+    for page in [
+        "install?confirm=rotate",
+        "data?confirm=delete",
+        "data?confirm=erase-data",
+    ] {
+        let uri = format!("/p/default/settings/{page}");
         let of = |cookie: String| {
-            let (h, page) = (&h, &page);
-            async move {
-                let read = async |page: &str| {
-                    let uri = format!("/p/default/settings/{page}");
-                    posts(&body_text(get(h, &uri, Some(&cookie), false).await).await)
-                };
-                let without = read(tab).await;
-                let dialog = read(page).await;
-                dialog.difference(&without).cloned().collect::<Vec<_>>()
-            }
+            let (h, uri) = (&h, &uri);
+            async move { posts(&body_text(get(h, uri, Some(&cookie), false).await).await) }
         };
         let (admins, others) = (of(owner.clone()).await, of(maintainer.clone()).await);
         assert!(!admins.is_empty(), "{page}");
         assert!(others.is_empty(), "{page}: {others:?}");
-        // A viewer has no form at all, with the dialog asked for or not.
-        for uri in [tab, page.as_str()] {
-            let uri = format!("/p/default/settings/{uri}");
-            let html = body_text(get(&h, &uri, Some(&viewer), false).await).await;
-            assert_eq!(posts(&html).len(), 0, "{uri}");
+    }
+}
+
+/// The deploy hook opens in place on its own form, for those who may wire the
+/// app: its route takes them, and not a viewer (#1369).
+#[tokio::test]
+async fn the_deploy_hook_opens_for_those_its_route_takes() {
+    let h = harness();
+    let action = "/p/default/releases/hook";
+    let mut people = vec![("admin", login_cookie(&h).await)];
+    for role in ["maintainer", "viewer"] {
+        let email = format!("{role}{}example.com", '\u{40}');
+        let who = serde_json::json!({"email": email, "role": role, "projects": ["default"]});
+        people.push((role, invite(&h, who).await));
+    }
+    for (role, cookie) in &people {
+        for (query, open) in [("", false), ("?edit=deploy-hook", true)] {
+            let uri = format!("/p/default/settings/install{query}");
+            let shown = posts(&body_text(get(&h, &uri, Some(cookie), false).await).await);
+            let expected = open && accepts("POST", action, role);
+            assert_eq!(shown.contains(action), expected, "{uri} as {role}");
+            if *role == "viewer" {
+                assert!(shown.is_empty(), "{uri}: {shown:?}");
+            }
         }
     }
 }

@@ -47,7 +47,20 @@ fn a_failed_channel_test_is_never_a_toast() {
         inherit: None,
         channels: Vec::new(),
     };
-    let page = |n: &str| alert_channels_page(&listing, Some(n), None, None, &[]).into_string();
+    let card = ChannelsCard {
+        listing: &listing,
+        action: "/settings/alerts/channels".into(),
+        project: None,
+        admin: true,
+        pending: None,
+        projects: &[],
+        failed: None,
+        open: None,
+        timezone: "UTC",
+        email: None,
+        edit: None,
+    };
+    let page = |n: &str| alert_channels_page(&card, Some(n)).into_string();
     assert!(page("Alert channel saved.").contains(crate::toast_script::MARK));
     let failed = page(CHANNEL_TEST_FAILED);
     assert!(failed.contains(CHANNEL_TEST_FAILED) && !failed.contains(crate::toast_script::MARK));

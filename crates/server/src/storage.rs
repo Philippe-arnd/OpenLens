@@ -1,4 +1,4 @@
-//! Settings → Storage and backups (#218): the S3 destination (the
+//! Administration → Storage (#218): the S3 destination (the
 //! environment wins and is shown read-only; the secret is write-only and
 //! sealed), its test and status, the backup plan, its history, *Back up
 //! now* and the latest copy as a download. Admins only.
@@ -12,44 +12,74 @@ use serde::Deserialize;
 use crate::AppState;
 use crate::web::html_page;
 
-async fn render(state: &AppState, notice: Option<String>, error: Option<String>) -> Response {
+async fn render(
+    state: &AppState,
+    headers: &HeaderMap,
+    notice: Option<String>,
+    error: Option<String>,
+) -> Response {
     html_page(
         StatusCode::OK,
-        openlens_ui::storage(&view(state, notice, error).await),
+        openlens_ui::storage(&view(state, headers, notice, error).await),
     )
 }
 
-/// The page after a refused save of the S3 copy (v3 B6): a 400, its
-/// dialog open with the error and what was typed (never the secret).
-async fn s3_failed(state: &AppState, f: &S3Form, error: String) -> Response {
-    s3_dialog(state, f, StatusCode::BAD_REQUEST, error).await
+/// The page after a refused save of the S3 copy (v3 B6): a 400, its line
+/// open with the error and what was typed (never the secret).
+async fn s3_failed(state: &AppState, headers: &HeaderMap, f: &S3Form, error: String) -> Response {
+    s3_line(state, headers, f, StatusCode::BAD_REQUEST, &error).await
 }
 
 /// The page when the store took no write: a 500 with the error, never a
 /// notice that it is done.
-async fn not_stored(state: &AppState, error: impl std::fmt::Display) -> Response {
+async fn not_stored(
+    state: &AppState,
+    headers: &HeaderMap,
+    error: impl std::fmt::Display,
+) -> Response {
     let error = format!("Not saved, nothing changed: {error}");
     html_page(
         StatusCode::INTERNAL_SERVER_ERROR,
-        openlens_ui::storage(&view(state, None, Some(error)).await),
+        openlens_ui::storage(&view(state, headers, None, Some(error)).await),
     )
 }
 
-async fn s3_dialog(state: &AppState, f: &S3Form, status: StatusCode, error: String) -> Response {
-    let mut v = view(state, None, Some(error)).await;
+async fn s3_line(
+    state: &AppState,
+    headers: &HeaderMap,
+    f: &S3Form,
+    status: StatusCode,
+    error: &str,
+) -> Response {
+    let mut v = view(state, headers, None, None).await;
     let typed = |x: &str| Some(x.trim().to_owned()).filter(|x| !x.is_empty());
     v.bucket = typed(&f.bucket);
     v.region = typed(&f.region);
     v.endpoint = typed(&f.endpoint);
     v.prefix = typed(&f.prefix);
     v.access_key = typed(&f.access_key);
-    v.failed = Some(openlens_ui::StorageForm::S3);
+    v.open = Some("copy".into());
+    v.errors = openlens_ui::FormErrors::form(error);
     html_page(status, openlens_ui::storage(&v))
+}
+
+/// The plan as the page shows it.
+fn shown(p: &crate::backups::Plan, state: &AppState) -> openlens_ui::BackupPlan {
+    openlens_ui::BackupPlan {
+        schedule: p.schedule.clone(),
+        hour: p.hour,
+        weekday: p.weekday,
+        keep: p.keep,
+        dir: p.dir.clone(),
+        folder: p.folder(&state.data_dir).display().to_string(),
+        to_s3: p.to_s3,
+    }
 }
 
 /// What the storage page shows.
 async fn view(
     state: &AppState,
+    headers: &HeaderMap,
     notice: Option<String>,
     error: Option<String>,
 ) -> openlens_ui::StorageView {
@@ -84,18 +114,7 @@ async fn view(
         last_ok: s("s3:last_ok"),
         last_objects: s("s3:last_objects"),
         last_error: s("s3:last_error"),
-        plan: {
-            let p = crate::backups::Plan::load(meta);
-            openlens_ui::BackupPlan {
-                schedule: p.schedule.clone(),
-                hour: p.hour,
-                weekday: p.weekday,
-                keep: p.keep,
-                dir: p.dir.clone(),
-                folder: p.folder(&state.data_dir).display().to_string(),
-                to_s3: p.to_s3,
-            }
-        },
+        plan: shown(&crate::backups::Plan::load(meta), state),
         history: crate::backups::history(meta)
             .into_iter()
             .map(|r| openlens_ui::BackupRun {
@@ -134,8 +153,23 @@ async fn view(
         },
         notice,
         error,
-        failed: None,
+        open: None,
+        errors: openlens_ui::FormErrors::new(),
+        confirm_move: false,
+        tz: crate::auth::tz_for(state, headers),
     }
+}
+
+/// The copy on S3 works: it can be read, one was made, and the last one did
+/// not fail. Old days leave this server only then.
+fn copy_works(state: &AppState) -> bool {
+    let kept = |k: &str| {
+        let v = state.meta.setting(k).ok().flatten();
+        v.filter(|v| !v.is_empty())
+    };
+    crate::s3::configured(&state.meta, &state.data_dir).is_some()
+        && kept("s3:last_ok").is_some()
+        && kept("s3:last_error").is_none()
 }
 
 #[derive(Deserialize)]
@@ -147,17 +181,25 @@ pub(crate) struct PageQuery {
     confirm: Option<String>,
     #[serde(default)]
     item: Option<String>,
+    /// The line to open.
+    #[serde(default)]
+    edit: Option<String>,
 }
 
 /// `GET /settings/storage`.
 pub(crate) async fn page(
     _: crate::access::Admin,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(q): Query<PageQuery>,
 ) -> Response {
     use openlens_engine::commands::storage::{Get, NoInput};
-    let mut v = view(&state, None, None).await;
+    let mut v = view(&state, &headers, None, None).await;
+    let asked = openlens_ui::Confirm::parse(q.confirm.as_deref());
+    v.confirm_move = asked == Some(openlens_ui::Confirm::Move) && copy_works(&state);
+    v.open = q.edit;
     if q.look.is_some() {
+        v.open = Some("on-s3".into());
         let read = Get::run(&state, &Caller::default(), NoInput {}).await;
         v.s3.read = Some(read.map_err(|e| e.to_string()));
         v.s3.pending = openlens_ui::Pending::parse(q.confirm.as_deref(), q.item.as_deref());
@@ -166,20 +208,29 @@ pub(crate) async fn page(
 }
 
 /// The page after an action of [`crate::s3_asked`].
-pub(crate) async fn after(state: &AppState, done: Result<String, String>) -> Response {
+pub(crate) async fn after(
+    state: &AppState,
+    headers: &HeaderMap,
+    done: Result<String, String>,
+) -> Response {
     match done {
-        Ok(notice) => render(state, Some(notice), None).await,
-        Err(why) => render(state, None, Some(why)).await,
+        Ok(notice) => render(state, headers, Some(notice), None).await,
+        Err(why) => render(state, headers, None, Some(why)).await,
     }
 }
 
 #[derive(Deserialize)]
 pub(crate) struct ColdForm {
+    /// `off` turns it off at once.
     #[serde(default)]
     on: Option<String>,
+    /// The word typed to turn it on.
+    #[serde(default)]
+    confirm: String,
 }
 
-/// `POST /settings/storage/cold`: the cold tier opt-in (#417).
+/// `POST /settings/storage/cold`: the cold tier opt-in (#417). Off at once;
+/// on once the word is typed, and with a copy that works.
 pub(crate) async fn cold(
     _: crate::access::Admin,
     State(state): State<AppState>,
@@ -189,17 +240,34 @@ pub(crate) async fn cold(
     if crate::cold::from_env() {
         return render(
             &state,
+            &headers,
             None,
-            Some("OPENLENS_S3_COLD sets the cold tier; change it there.".into()),
+            Some(
+                "The environment of the server sets this (OPENLENS_S3_COLD); change it there."
+                    .into(),
+            ),
         )
         .await;
     }
-    let on = f.on.is_some();
+    let on = f.on.as_deref() != Some("off");
+    if on {
+        let why = if !openlens_ui::Confirm::Move.typed(&f.confirm) {
+            Some("Nothing changed: type the word asked for to move the old days to S3.")
+        } else if !copy_works(&state) {
+            Some("Nothing changed: old days move to S3 only once a copy there works.")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            let v = view(&state, &headers, None, Some(why.into())).await;
+            return html_page(StatusCode::BAD_REQUEST, openlens_ui::storage(&v));
+        }
+    }
     if let Err(e) = state
         .meta
         .set_setting(crate::cold::OPT_IN, if on { "on" } else { "" })
     {
-        return not_stored(&state, e).await;
+        return not_stored(&state, &headers, e).await;
     }
     crate::privacy::audit(
         &state,
@@ -209,11 +277,11 @@ pub(crate) async fn cold(
         if on { "on" } else { "off" },
     );
     let notice = if on {
-        "Cold tier on: from the next hourly S3 pass, days older than 120 days live on S3 only, once the bucket's lifecycle rules are checked."
+        "Turned on. From the next copy, within the hour, the days older than 120 days move to S3, once the rules of the bucket are checked."
     } else {
-        "Cold tier off: no more days leave the disk. Days already on S3 stay readable there."
+        "Turned off: no more days leave this server. The days already on S3 can still be read there."
     };
-    render(&state, Some(notice.into()), None).await
+    render(&state, &headers, Some(notice.into()), None).await
 }
 
 #[derive(Deserialize)]
@@ -262,7 +330,7 @@ fn strands_cold_days(state: &AppState, f: &S3Form) -> Option<String> {
     };
     (days > 0).then(|| {
         format!(
-            "{days} days of events are on S3 only: this destination is the way back to them. Turn the cold tier off, then use *Bring them back* on this page."
+            "{days} days of events are on S3 only: this destination is the way back to them. Turn off “Move old days to S3”, then bring them back: see “What is on S3”."
         )
     })
 }
@@ -277,6 +345,7 @@ pub(crate) async fn s3(
     if crate::s3::config().is_some() && f.action != "test" {
         return render(
             &state,
+            &headers,
             None,
             Some("The S3 settings come from the environment; change them there.".into()),
         )
@@ -284,9 +353,9 @@ pub(crate) async fn s3(
     }
     if let Some(why) = strands_cold_days(&state, &f) {
         return if f.action == "remove" {
-            render(&state, None, Some(why)).await
+            render(&state, &headers, None, Some(why)).await
         } else {
-            s3_failed(&state, &f, why).await
+            s3_failed(&state, &headers, &f, why).await
         };
     }
     match f.action.as_str() {
@@ -294,11 +363,12 @@ pub(crate) async fn s3(
             let keys = crate::s3::KEYS.map(|k| format!("s3:{k}"));
             let empty: Vec<(&str, &str)> = keys.iter().map(|k| (k.as_str(), "")).collect();
             if let Err(e) = state.meta.set_settings(&empty) {
-                return not_stored(&state, e).await;
+                return not_stored(&state, &headers, e).await;
             }
             crate::privacy::audit(&state, &headers, None, "storage.s3_remove", "");
             render(
                 &state,
+                &headers,
                 Some("S3 destination removed. Local data is untouched.".into()),
                 None,
             )
@@ -316,6 +386,7 @@ pub(crate) async fn s3(
                 Ok(Ok(())) => {
                     render(
                         &state,
+                        &headers,
                         Some(
                             "Connection works: a probe object was written, read back and deleted."
                                 .into(),
@@ -324,15 +395,23 @@ pub(crate) async fn s3(
                     )
                     .await
                 }
-                Ok(Err(e)) => render(&state, None, Some(format!("Test failed: {e}"))).await,
-                Err(_) => render(&state, None, Some("Test failed.".into())).await,
+                Ok(Err(e)) => {
+                    render(&state, &headers, None, Some(format!("Test failed: {e}"))).await
+                }
+                Err(_) => render(&state, &headers, None, Some("Test failed.".into())).await,
             }
         }
         _ => {
             let bucket = f.bucket.trim();
             let endpoint = f.endpoint.trim().trim_end_matches('/');
             if bucket.is_empty() || f.access_key.trim().is_empty() {
-                return s3_failed(&state, &f, "Bucket and access key are required.".into()).await;
+                return s3_failed(
+                    &state,
+                    &headers,
+                    &f,
+                    "Bucket and access key are required.".into(),
+                )
+                .await;
             }
             if !bucket
                 .bytes()
@@ -340,6 +419,7 @@ pub(crate) async fn s3(
             {
                 return s3_failed(
                     &state,
+                    &headers,
                     &f,
                     "The bucket name has characters S3 does not accept.".into(),
                 )
@@ -351,6 +431,7 @@ pub(crate) async fn s3(
             {
                 return s3_failed(
                     &state,
+                    &headers,
                     &f,
                     "The endpoint starts with https:// (or http:// on a private network).".into(),
                 )
@@ -363,7 +444,7 @@ pub(crate) async fn s3(
                 .flatten()
                 .is_some_and(|s| !s.is_empty());
             if f.secret.is_empty() && !had_secret {
-                return s3_failed(&state, &f, "Enter the secret key.".into()).await;
+                return s3_failed(&state, &headers, &f, "Enter the secret key.".into()).await;
             }
             let sealed;
             // All or none: a new bucket never goes with an old secret.
@@ -377,80 +458,109 @@ pub(crate) async fn s3(
             if !f.secret.is_empty() {
                 sealed = match crate::secrets::seal(&state.data_dir, f.secret.trim()) {
                     Ok(sealed) => sealed,
-                    Err(e) => return s3_failed(&state, &f, e).await,
+                    Err(e) => return s3_failed(&state, &headers, &f, e).await,
                 };
                 set.push(("s3:secret", sealed.as_str()));
             }
             if let Err(e) = state.meta.set_settings(&set) {
                 let error = format!("Not saved, nothing changed: {e}");
-                return s3_dialog(&state, &f, StatusCode::INTERNAL_SERVER_ERROR, error).await;
+                return s3_line(
+                    &state,
+                    &headers,
+                    &f,
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &error,
+                )
+                .await;
             }
             crate::privacy::audit(&state, &headers, None, "storage.s3_save", bucket);
-            render(&state, Some("Saved. Use *Test the connection* to check it; the next copy runs within the hour.".into()), None).await
+            render(
+                &state,
+                &headers,
+                Some("Saved. “Test” checks it now; the next copy runs within the hour.".into()),
+                None,
+            )
+            .await
         }
     }
 }
 
-#[derive(Deserialize)]
+/// A line of the plan: only what it gives changes.
+#[derive(Deserialize, Default)]
 pub(crate) struct PlanForm {
-    schedule: String,
-    hour: u8,
+    /// `when` or `keep`: the line it comes from.
+    #[serde(default)]
+    line: String,
+    #[serde(default)]
+    schedule: Option<String>,
+    #[serde(default)]
+    hour: Option<u8>,
     #[serde(default)]
     weekday: Option<u8>,
-    keep: usize,
     #[serde(default)]
-    dir: String,
+    keep: Option<usize>,
+    #[serde(default)]
+    dir: Option<String>,
     #[serde(default)]
     to_s3: Option<String>,
 }
 
-/// `POST /settings/storage/backups`: the plan.
+impl PlanForm {
+    /// `p` with what the line gives. A box that is not ticked sends
+    /// nothing: the line *Keep* then says no.
+    fn on(&self, mut p: crate::backups::Plan) -> crate::backups::Plan {
+        if let Some(s) = &self.schedule {
+            p.schedule.clone_from(s);
+        }
+        p.hour = self.hour.unwrap_or(p.hour);
+        p.weekday = self.weekday.unwrap_or(p.weekday);
+        p.keep = self.keep.unwrap_or(p.keep);
+        if let Some(dir) = &self.dir {
+            dir.trim().clone_into(&mut p.dir);
+        }
+        if self.line == "keep" || self.to_s3.is_some() {
+            p.to_s3 = self.to_s3.as_deref() == Some("on");
+        }
+        p
+    }
+}
+
+/// `POST /settings/storage/backups`: one line of the plan. It is read and
+/// stored in one transaction, so two lines saved at the same moment both
+/// hold.
 pub(crate) async fn plan(
     _: crate::access::Admin,
     State(state): State<AppState>,
     headers: HeaderMap,
     Form(f): Form<PlanForm>,
 ) -> Response {
-    let mut p = crate::backups::Plan {
-        schedule: f.schedule,
-        hour: f.hour,
-        weekday: f.weekday.unwrap_or(1),
-        keep: f.keep,
-        dir: f.dir.trim().to_owned(),
-        to_s3: f.to_s3.as_deref() == Some("on"),
-        since: None,
-    };
-    if let Err(e) = p.validate() {
-        // The plan's dialog comes back open with what was typed (v3 B6).
-        let mut v = view(&state, None, Some(e)).await;
-        v.plan = openlens_ui::BackupPlan {
-            schedule: p.schedule.clone(),
-            hour: p.hour,
-            weekday: p.weekday,
-            keep: p.keep,
-            dir: p.dir.clone(),
-            folder: p.folder(&state.data_dir).display().to_string(),
-            to_s3: p.to_s3,
-        };
-        v.failed = Some(openlens_ui::StorageForm::Backups);
-        return html_page(StatusCode::BAD_REQUEST, openlens_ui::storage(&v));
-    }
-    p.start_from(&crate::backups::Plan::load(&state.meta), chrono::Utc::now());
-    match serde_json::to_string(&p) {
-        Ok(j) => {
-            if let Err(e) = state.meta.set_setting("backup:plan", &j) {
-                return not_stored(&state, e).await;
-            }
-            crate::privacy::audit(
-                &state,
-                &headers,
-                None,
-                "backup.plan",
-                &crate::audit_log::backups(&p),
-            );
-            render(&state, Some("Backup plan saved.".into()), None).await
+    use crate::backups::Plan;
+    let saved = state.meta.edit_setting("backup:plan", |kept| {
+        let old: Plan = kept
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default();
+        let mut p = f.on(old.clone());
+        p.validate()?;
+        p.start_from(&old, chrono::Utc::now());
+        let json = serde_json::to_string(&p).map_err(|e| e.to_string())?;
+        Ok::<_, String>((json, p))
+    });
+    match saved {
+        Err(e) => not_stored(&state, &headers, e).await,
+        // Its line comes back open with what was typed (v3 B6).
+        Ok(Err(why)) => {
+            let p = f.on(Plan::load(&state.meta));
+            let mut v = view(&state, &headers, None, None).await;
+            v.plan = shown(&p, &state);
+            v.open = Some(if f.line == "when" { "when" } else { "keep" }.into());
+            v.errors = openlens_ui::FormErrors::form(&why);
+            html_page(StatusCode::BAD_REQUEST, openlens_ui::storage(&v))
         }
-        Err(e) => render(&state, None, Some(e.to_string())).await,
+        Ok(Ok(p)) => {
+            let detail = crate::audit_log::backups(&p);
+            crate::privacy::audit(&state, &headers, None, "backup.plan", &detail);
+            render(&state, &headers, Some("Backup plan saved.".into()), None).await
+        }
     }
 }
 
@@ -461,7 +571,13 @@ pub(crate) async fn run_now(
     headers: HeaderMap,
 ) -> Response {
     if crate::backups::running(&state) {
-        return render(&state, None, Some("A backup is already running.".into())).await;
+        return render(
+            &state,
+            &headers,
+            None,
+            Some("A backup is already running.".into()),
+        )
+        .await;
     }
     let st = state.clone();
     tokio::spawn(async move {

@@ -270,7 +270,7 @@ async fn a_wrong_secret_answers_like_no_route_and_rotation_retires_the_old_url()
         .collect();
     assert_ne!(new, old);
     assert_eq!(page.matches(&new).count(), 1, "once on the page");
-    assert!(page.contains("Wiring check"), "the Install page: {page}");
+    assert!(page.contains("What arrives"), "the Install page: {page}");
     assert_eq!(
         send(&h, &old, body(), &[]).await.0,
         none,

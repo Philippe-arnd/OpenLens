@@ -72,7 +72,7 @@ fn channel_changes(
             && let Some(f) = CHANNEL_SECRETS.iter().find(|f| v.get(**f).is_some())
         {
             return Err(format!(
-                "{op}.{f} is a secret: a person sets it in Settings → Alerts or the project's Alerts tab, not an agent. Add the channel without it and tell your user."
+                "{op}.{f} is a secret: a person sets it in Administration → Alerts or the project's Alerts tab, not an agent. Add the channel without it and tell your user."
             ));
         }
     }

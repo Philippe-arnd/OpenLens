@@ -12,6 +12,7 @@ use maud::{Markup, PreEscaped, html};
 mod admin_about;
 mod admin_ai;
 mod admin_audit;
+mod admin_status;
 mod admin_storage;
 mod admin_tokens;
 mod ai_outcomes;
@@ -22,6 +23,7 @@ mod announcements;
 mod approvals;
 pub use approvals::approvals_card;
 mod ask;
+mod audit_words;
 pub mod bars;
 mod board;
 mod board_job;
@@ -126,6 +128,7 @@ mod rule_dialog;
 mod rules_page;
 mod s3_holdings;
 mod searches;
+mod setting_line;
 mod setup_activity;
 mod setup_progress;
 pub use setup_progress::{SetupProgress, by_words, project_setup_steps, setup_progress_page};
@@ -139,9 +142,7 @@ pub mod shapes;
 mod slo;
 mod status_page;
 mod surveys_page;
-pub use instance_status::{
-    InstanceStatusRow, InstanceStatusSettings, instance_status_page, instance_status_settings,
-};
+pub use instance_status::instance_status_page;
 mod team;
 mod tickets_page;
 mod timeline_page;
@@ -156,10 +157,12 @@ mod world;
 pub use admin_about::*;
 pub use admin_ai::*;
 pub use admin_audit::*;
+pub use admin_status::*;
 pub use admin_storage::*;
 pub use admin_tokens::*;
 pub use alert_channels::{
-    CHANNEL_TEST_FAILED, ChannelAddFailed, ChannelsCard, alert_channels_card, alert_channels_page,
+    CHANNEL_TEST_FAILED, ChannelAddFailed, ChannelsCard, EmailLine, alert_channels_card,
+    alert_channels_page, channel_field,
 };
 pub use announcements::{
     NOTICE_DELETE_WORD, NoticeForm, NoticeRow, NoticesView, OfferRow, linked, notice_page, notices,
@@ -218,9 +221,7 @@ pub use shell::{
     set_projects_source, set_signed_source, set_waiting_source,
 };
 pub use slo::{AvailabilityView, availability_card};
-pub use status_page::{
-    StatusComponentRow, StatusPageCard, state_words, status_page, status_page_card,
-};
+pub use status_page::{StatusComponentRow, StatusPageCard, state_words, status_page};
 pub use surveys_page::*;
 pub use team::*;
 pub use tickets_page::*;

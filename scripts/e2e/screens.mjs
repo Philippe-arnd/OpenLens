@@ -6,15 +6,16 @@
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
+import { ADMIN_PAGES, PROJECT_PAGES, eachState, withoutScript } from "./settings-states.mjs";
 
 // axe-core is injected by this test only (the dashboard ships no script).
 const axePath = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 const [server, token, out] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
-const pages = ["", "/events", "/pages", "/heatmap", "/heatmap?mode=rage", "/heatmap?mode=scroll", "/errors", "/replays", "/flags", "/surveys", "/digest", "/audience", "/flows", "/features", "/map", "/settings", "/breakdown?by=role", "/acquisition", "/churn", "/live", "/uptime", "/rules", "/rules?drafts=1", "/rules/edit", "/goals", "/revenue", "/forms", "/retention", "/actions", "/tickets", "/releases", "/handbook", "/ask"];
+const pages = ["", "/events", "/pages", "/heatmap", "/heatmap?mode=rage", "/heatmap?mode=scroll", "/errors", "/replays", "/flags", "/surveys", "/digest", "/audience", "/flows", "/features", "/map", ...PROJECT_PAGES.map((p) => p.replace("/p/default", "")), "/breakdown?by=role", "/acquisition", "/churn", "/live", "/uptime", "/rules", "/rules?drafts=1", "/rules/edit", "/goals", "/revenue", "/forms", "/retention", "/actions", "/tickets", "/releases", "/handbook", "/ask"];
 // Pages outside a project (the owner is an admin, so /users is allowed).
-const global = ["/projects", "/users", "/welcome", "/setup", "/setup/agent"];
+const global = ["/projects", ...ADMIN_PAGES, "/welcome", "/setup", "/setup/agent"];
 
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 2, reducedMotion: "reduce" });
@@ -96,7 +97,7 @@ await tab.keyboard.press("Escape");
 for (const g of global) {
   const r = await tab.goto(`${server}${g}`);
   if (!r || r.status() !== 200) problems.push(`${g}: HTTP ${r ? r.status() : "none"}`);
-  await tab.screenshot({ path: `${out}${g.replace("/", "/global-")}.png`, fullPage: true });
+  await tab.screenshot({ path: `${out}/global-${g.slice(1).replace(/\//g, "-")}.png`, fullPage: true });
 }
 
 // A slow page is sent before its content, and the lists of its filters come
@@ -153,6 +154,23 @@ for (const theme of ["light", "dark"]) {
     await pt.screenshot({ path: `${out}/phone${p.replace("/p/default", "").replace(/[\/?=]/g, "-") || "-board"}-${theme}.png`, fullPage: true });
   }
 }
+// The settings and Administration in each state they can open (#1432): none
+// of them widens a phone, and nothing that opens over the page leaves it.
+await pt.goto(`${server}/theme/light`);
+const onPhone = await eachState(pt, server, problems, async (name) => {
+  const bad = await pt.evaluate(() => {
+    const w = document.documentElement.clientWidth;
+    const over = document.documentElement.scrollWidth - w;
+    const outside = [...document.querySelectorAll("main [popover], dialog[open]")].filter((e) => {
+      const b = e.getBoundingClientRect();
+      return b.width > 0 && (b.left < -1 || b.right > w + 1);
+    });
+    return [over > 1 ? `scrolls sideways by ${over}px` : "", ...outside.map((e) => `#${e.id || "dialog"} leaves the screen`)].filter(Boolean);
+  });
+  if (bad.length) problems.push(`${name} (phone): ${bad.join(", ")}`);
+  await pt.screenshot({ path: `${out}/phone-state-${name.replace(/[^a-z0-9]+/gi, "-")}.png` });
+});
+console.log(`settings on a phone: ${onPhone.links} lines and dialogs, ${onPhone.popovers} menus and explanations, ${onPhone.refused} refused forms`);
 // Phones, one line at the top (#801): at 375 × 667 the sticky header is a
 // single row of at most 56 px on the board, a feature page, the settings
 // and the setup, with no sidebar; the logo leads home and the Menu button
@@ -223,6 +241,7 @@ for (const theme of ["light", "dark"]) {
     await at.goto(`${server}${p}`);
     found.push(...(await audit(at, `${p} (${theme})`)));
   }
+  await eachState(at, server, problems, async (name) => found.push(...(await audit(at, `${name} (${theme})`))));
 }
 // WCAG 2.2 AA (#303): every impact fails, minor included. Best practices
 // are listed as warnings and do not fail the run.
@@ -277,6 +296,13 @@ const noJsPages = [
   // Where the Search link leads without the palette's script.
   ["/p/default/go", "Go to"],
   // Administration: /settings opens its first tab.
+  // A project's settings, tab by tab.
+  ["/p/default/settings", "Settings"],
+  ["/p/default/settings/install", "Install"],
+  ["/p/default/settings/alerts", "Alert settings"],
+  ["/p/default/settings/sharing", "Share links"],
+  ["/p/default/settings/environments", "Environments"],
+  ["/p/default/settings/data", "Project data"],
   ["/settings", "Team"],
   ["/users", "Team"],
   ["/settings/tokens", "API tokens"],
@@ -333,6 +359,7 @@ await nj.click(`form[action='/me/appearance'] label:has(input[name=theme][value=
 await Promise.all([nj.waitForNavigation(), nj.click("form[action='/me/appearance'] button[type=submit]")]);
 const after = await nj.locator("form[action='/me/appearance'] input[name=theme]:checked").getAttribute("value").catch(() => null);
 if (after !== next || after === before) problems.push(`JS off: the Appearance form did not save (theme ${before} -> ${after}, wanted ${next})`);
+await withoutScript(nj, server, problems);
 await noJs.close();
 console.log(`JS off: ${noJsPages.length} pages, ${forms} forms with a submit button, ${scriptControls} script controls hidden, theme ${before} -> ${after}`);
 await browser.close();
