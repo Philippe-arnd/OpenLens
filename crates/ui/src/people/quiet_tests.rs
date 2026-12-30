@@ -77,7 +77,7 @@ fn the_page_sets_no_limit_of_its_own() {
     }
     // The button leads to the first limit.
     let to = card.split_once("Make a flag for them").unwrap().0;
-    let href = to.rsplit_once("href=\"#").unwrap().1;
+    let href = to.rsplit_once("class=\"btn\" href=\"#").unwrap().1;
     let id = href.split_once('"').unwrap().0;
     assert!(card.contains(&format!("id=\"{id}\"")), "{card}");
 }

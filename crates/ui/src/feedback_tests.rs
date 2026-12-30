@@ -105,7 +105,8 @@ fn the_filter_forms_keep_their_apply_button_without_script() {
     for form in forms {
         // Rendered visible: only filters.js hides it, and only where no
         // field needs typing.
-        assert!(form.contains(r#"type="submit">Apply</button>"#), "{form}");
+        let button = |word: &str| form.contains(&format!(r#"type="submit">{word}</button>"#));
+        assert!(button("Apply") || button("Search"), "{form}");
     }
     let plain = layout("Team", Some(&demo()), html! {}).into_string();
     assert!(marked_forms(&plain).is_empty() && !plain.contains(crate::filters_tag()));

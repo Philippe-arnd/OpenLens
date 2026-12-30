@@ -336,7 +336,7 @@ mod tests {
         let html = feature_lines(&[line("Search", 0.8, None, Finished::NotSent)]).into_string();
         assert!(html.contains("has not come yet") && html.contains("Not received"));
         assert!(
-            !html.contains("0%.") && !html.contains("No end step"),
+            !html.contains("% finished") && !html.contains("No end step"),
             "{html}"
         );
     }

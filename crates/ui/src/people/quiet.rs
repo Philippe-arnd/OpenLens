@@ -2,8 +2,6 @@
 //! left, the longest silence first, the reader's own limits, the flag made
 //! for them and the list to take away.
 
-use std::collections::HashMap;
-
 use openlens_engine::churn::Quiet;
 use openlens_engine::commands::people::Beside;
 use openlens_engine::{ChurnReport, QuietUser};

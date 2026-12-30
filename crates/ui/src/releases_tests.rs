@@ -100,7 +100,7 @@ fn each_release_links_to_the_board_filtered_on_it() {
     };
     let html = page(&p, &r);
     // Without the delivery, the page says so.
-    let delivery = ">Delivery</h2><p class=\"muted\">Could not be read now";
+    let delivery = ">Delivery</h3><p class=\"muted\">Could not be read now";
     assert!(html.contains(delivery), "{html}");
     assert!(html.contains("The days before 2026-11-02 were not read"));
     assert!(html.contains("rest on 100 releases a day at most"));
