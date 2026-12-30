@@ -39,6 +39,7 @@ mod change_trail;
 mod check_ins;
 mod churn_window;
 mod decisions_inbox;
+mod decisions_undo;
 mod digest_mail;
 mod environments;
 mod erase_data;

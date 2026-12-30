@@ -6,7 +6,10 @@
 //! issue and records its link.
 
 use crate::*;
-use openlens_engine::commands::actions::{Action, Curves, DISMISS_DAYS, Decision, Inbox, State};
+use openlens_engine::commands::actions::{
+    Action, Curves, DISMISS_DAYS, Decision, Inbox, Just, State,
+};
+use openlens_engine::commands::learnings::Choice;
 
 use crate::page_head::{PageHead, page_head};
 
@@ -24,7 +27,18 @@ pub struct ActionsAt {
     pub note: String,
     /// What was typed to dismiss it.
     pub reason: String,
+    /// What was just decided, or taken back.
+    pub just: Option<Just>,
 }
+
+/// The answers to "Why do you dismiss it?" that take one tap. They are kept
+/// as the reason, and the history shows them as they are.
+const REASONS: [&str; 4] = [
+    "Not now",
+    "Too much work",
+    "Already done",
+    "I do not believe it",
+];
 
 /// The tag tone of a state.
 fn tone(s: State) -> &'static str {
@@ -163,9 +177,15 @@ fn why(a: &Action, base: &str, typed: &str) -> Markup {
         div.nc-why id=(panel) popover role="dialog" aria-labelledby={ (panel) "-h" } {
             h3 id={ (panel) "-h" } { "Why do you dismiss it?" }
             p.muted.small { "Your agent reads your answer before it proposes this again. It is hidden for " (DISMISS_DAYS) " days." }
+            form.nc-reasons method="post" action={ (base) "/dismiss" } {
+                (seen(a))
+                @for r in REASONS { button.btn type="submit" name="reason" value=(r) { (r) } }
+            }
+            // Its own form: Enter in the field sends what is typed, and not
+            // the first of the buttons above.
             form method="post" action={ (base) "/dismiss" } {
                 (seen(a))
-                label.field for=(id) { "Your reason" }
+                label.field for=(id) { "Another reason" }
                 span.nc-send {
                     input id=(id) type="text" name="reason" required maxlength="500" value=(typed);
                     button.btn type="submit" { "Dismiss" }
@@ -244,6 +264,37 @@ fn asked<'a>(all: impl Iterator<Item = &'a Action>) -> Markup {
     }
 }
 
+/// What was just done, with Undo: until the page loads again.
+fn done(pid: &str, j: &Just, admin: bool) -> Markup {
+    html! {
+        div.nc-done role="status" {
+            p {
+                strong {
+                    @match j.made.as_ref().map(|m| m.decision) {
+                        None => { "Taken back." },
+                        Some(Choice::Dismissed) => { "Dismissed for " (DISMISS_DAYS) " days." },
+                        Some(_) => { "Approved." },
+                    }
+                }
+                " " (j.title)
+            }
+            @if let Some(m) = j.made.as_ref().filter(|_| admin) {
+                (undo(&format!("/p/{pid}/actions/{}", j.id), &m.id))
+            }
+        }
+    }
+}
+
+/// The button that takes the decision `id` back.
+fn undo(base: &str, id: &str) -> Markup {
+    html! {
+        form method="post" action={ (base) "/undo" } {
+            input type="hidden" name="decision" value=(id);
+            button.btn type="submit" { (icon("undo")) "Undo" }
+        }
+    }
+}
+
 fn nothing(p: &ProjectInfo<'_>, v: &Inbox, last: &str) -> Markup {
     html! {
         section.card.empty aria-labelledby="no-actions" {
@@ -302,6 +353,7 @@ pub fn next_actions(
         html! {
             div.actions-page {
                 (page_head(&PageHead { title: "Next actions", about: Some(about), line: html! { (last) }, actions: html! {} }))
+                @if let Some(j) = &at.just { (done(p.id, j, admin)) }
                 // About an action that is not on the list any more.
                 @if let Some(r) = lost { p.alert role="alert" { (r) } }
                 @if !v.unavailable.is_empty() {

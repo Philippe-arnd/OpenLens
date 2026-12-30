@@ -66,12 +66,16 @@ fn card(action: &str) -> ActionsAt {
     }
 }
 
-/// After a decision that is stored: the list, or a page that says what could
-/// not be kept beside it. It never reads as a decision that failed (#1277).
+/// After a decision that is stored: the list, which says it and offers to take
+/// it back, or a page that says what could not be kept beside it. It never reads as a decision that failed (#1277).
 fn decided(id: &str, a: &cmd::Action) -> Response {
     let list = format!("/p/{id}/actions");
     let Some(lost) = &a.unkept else {
-        return Redirect::to(&list).into_response();
+        let to = match &a.last_decision {
+            Some(m) => format!("{list}?done={}&decision={}", a.id, m.id),
+            None => list,
+        };
+        return Redirect::to(&to).into_response();
     };
     tracing::warn!(project = id, %lost, "a decision is stored, not all that goes with it");
     let body = maud::html! {
@@ -83,14 +87,39 @@ fn decided(id: &str, a: &cmd::Action) -> Response {
     )
 }
 
+/// What the address of the page says was just done: nothing shows but what
+/// is stored.
+#[derive(Default, Deserialize)]
+pub(crate) struct PageQuery {
+    /// The action decided on, with the id of the decision.
+    #[serde(default)]
+    done: Option<String>,
+    #[serde(default)]
+    decision: String,
+    /// The action whose decision was taken back.
+    #[serde(default)]
+    back: Option<String>,
+}
+
 /// `GET /p/{id}/actions`: the decisions waiting, then the others.
 pub(crate) async fn page(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(q): Query<PageQuery>,
 ) -> Response {
-    let at = ActionsAt::default();
+    let just = match (&q.done, &q.back) {
+        (Some(a), _) => cmd::just_decided(&state.meta, &id, a, &q.decision),
+        (None, Some(a)) => cmd::just_undone(&state.meta, &id, a),
+        (None, None) => Ok(None),
+    };
+    // What cannot be read says so on the page itself.
+    let at = ActionsAt {
+        card: q.back,
+        just: just.unwrap_or_default(),
+        ..ActionsAt::default()
+    };
     show((&state, &headers), &id, &at, v.admin, StatusCode::OK).await
 }
 
@@ -264,7 +293,10 @@ pub(crate) async fn undo(
     match cmd::Undo::run(&state, &Caller::default(), input).await {
         Ok(a) => {
             crate::privacy::audit(&state, &headers, Some(&id), "action.undo", &a.finding.title);
-            decided(&id, &a)
+            if a.unkept.is_some() {
+                return decided(&id, &a);
+            }
+            Redirect::to(&format!("/p/{id}/actions?back={}", a.id)).into_response()
         }
         Err(e) => undecided((&state, &headers), &id, ("Not undone", &e), at).await,
     }
