@@ -117,9 +117,9 @@ pub fn login_continue(action: &str) -> Markup {
         "Sign in",
         html! {
             h1 #auth-h { "Hello" }
-            p { "This link opens your board once. Continue to log in." }
+            p { "This link signs you in once." }
             form.auth-form method="post" action=(action) {
-                button.btn.primary type="submit" autofocus { "Continue to my board" }
+                button.btn.primary type="submit" autofocus { "Continue to OpenLens" }
             }
         },
     )
@@ -273,7 +273,7 @@ pub fn message(title: &str, text: &str) -> Markup {
         message_card(
             title,
             html! { (text) },
-            html! { div.actions { a.btn href="/" { "Back to the board" } } },
+            html! { div.actions { a.btn href="/" { "Back to OpenLens" } } },
         ),
     )
 }

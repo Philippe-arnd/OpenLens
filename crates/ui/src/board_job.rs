@@ -58,7 +58,7 @@ pub fn board_job(p: &ProjectInfo<'_>, j: &JobView<'_>) -> Markup {
                         p.muted.small {
                             "Running for " (format!("{:.0}", j.elapsed_secs.floor())) " s"
                             @if j.estimate_secs > 0.0 { " of roughly " (format!("{:.0}", j.estimate_secs.ceil())) " s estimated" }
-                            ". This page refreshes itself and shows the board when it is ready; you can leave it and come back within the hour."
+                            ". This page refreshes itself and shows Home when it is ready; you can leave it and come back within the hour."
                         }
                         (cancel)
                     }
