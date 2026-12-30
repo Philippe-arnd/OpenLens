@@ -76,7 +76,7 @@ pub(crate) async fn quiet_export(
             "application/json",
         ),
         "quiet.csv" => {
-            let cell = super::csv_cell;
+            let cell = super::sql::csv_cell;
             let mut s =
                 String::from("distinct_id,role,last_day,idle_days,recent_days,before_days\n");
             for a in &quiet {
@@ -188,7 +188,7 @@ pub(crate) async fn api_churn(
 mod tests {
     #[test]
     fn a_formula_behind_a_tab_or_a_carriage_return_is_text() {
-        let cell = super::super::csv_cell;
+        let cell = super::super::sql::csv_cell;
         assert_eq!(cell("=1+1"), "'=1+1");
         assert_eq!(cell("\t=1+1"), "'\t=1+1");
         assert_eq!(cell("\r=1+1"), "\"'\r=1+1\"");

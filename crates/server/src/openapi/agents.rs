@@ -2,8 +2,8 @@
 //! evidence they read (#1094, #1090, #1095, #1096, #1100), apart from the
 //! main table for the 1000-line limit.
 
-/// `(method, path, scope, summary)`, as [`super::ROUTES`].
-pub(super) const ROUTES: &[(&str, &str, &str, &str)] = &[
+/// `(method, path, scope, summary)`, one line per route.
+pub(super) const ROUTES: &[super::Route] = &[
     (
         "GET",
         "/api/projects/{project}/agent-visitors",

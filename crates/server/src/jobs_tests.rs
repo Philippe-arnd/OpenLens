@@ -62,14 +62,14 @@ async fn closed_days_are_rolled_up_a_few_per_pass() {
     // A test erasing elsewhere in this process can make a pass skip a
     // day (it is redone next pass): count over passes.
     let mut retries = Retries::default();
-    let first = super::roll_up(&state, now, &mut retries).await;
-    assert!(first <= super::ROLLUPS_PER_PASS);
+    let first = crate::jobs::roll_up(&state, now, &mut retries).await;
+    assert!(first <= crate::jobs::ROLLUPS_PER_PASS);
     let mut total = first;
     for _ in 0..5 {
-        total += super::roll_up(&state, now, &mut retries).await;
+        total += crate::jobs::roll_up(&state, now, &mut retries).await;
     }
     assert_eq!(total, 8);
-    assert_eq!(super::roll_up(&state, now, &mut retries).await, 0);
+    assert_eq!(crate::jobs::roll_up(&state, now, &mut retries).await, 0);
 }
 
 /// The page view of `u1` at noon on the UTC `day`, in a session of its own.
@@ -150,7 +150,7 @@ async fn a_table_that_fails_leaves_the_others_and_is_the_only_one_done_again() {
     let mut retries = Retries::default();
     let mut complete = 0;
     for _ in 0..3 {
-        complete += super::roll_up(&state, now, &mut retries).await;
+        complete += crate::jobs::roll_up(&state, now, &mut retries).await;
     }
     assert_eq!((complete, lacking()), (0, vec![first]));
     // A date on the others, which computing them again would change. Their
@@ -168,7 +168,7 @@ async fn a_table_that_fails_leaves_the_others_and_is_the_only_one_done_again() {
     }
     std::fs::remove_dir(file(first)).unwrap();
     for _ in 0..3 {
-        complete += super::roll_up(&state, now, &mut retries).await;
+        complete += crate::jobs::roll_up(&state, now, &mut retries).await;
     }
     assert_eq!((complete, lacking()), (1, vec![]));
     for name in dated {
@@ -183,7 +183,7 @@ async fn a_table_that_fails_leaves_the_others_and_is_the_only_one_done_again() {
 async fn days_that_always_fail_do_not_take_every_pass() {
     let dir = tempfile::tempdir().unwrap();
     let now: chrono::DateTime<chrono::Utc> = "2026-03-20T12:00:00Z".parse().unwrap();
-    let days = last_closed_days(now, 1 + super::ROLLUPS_PER_PASS);
+    let days = last_closed_days(now, 1 + crate::jobs::ROLLUPS_PER_PASS);
     let (oldest, failing) = days.split_last().unwrap();
     let (state, project) = server_with(dir.path(), &days).await;
     let events = openlens_storage::project_dir(dir.path(), &project).unwrap();
@@ -194,7 +194,7 @@ async fn days_that_always_fail_do_not_take_every_pass() {
     let mut retries = Retries::default();
     let mut complete = 0;
     for _ in 0..3 {
-        complete += super::roll_up(&state, now, &mut retries).await;
+        complete += crate::jobs::roll_up(&state, now, &mut retries).await;
     }
     assert!(rollup::has(dir.path(), &project, *oldest).unwrap());
     assert_eq!(complete, 1, "the damaged days cannot be rolled up");
@@ -282,7 +282,7 @@ async fn a_board_reads_the_daily_tables_again_after_a_change_of_the_map() {
     }
     let mut retries = Retries::default();
     push_map(&state, &project, "search", "/search");
-    super::roll_up(&state, now, &mut retries).await;
+    crate::jobs::roll_up(&state, now, &mut retries).await;
     let (_, usual) = board(&state, &project).await;
 
     push_map(&state, &project, "find", "/search");
@@ -290,7 +290,7 @@ async fn a_board_reads_the_daily_tables_again_after_a_change_of_the_map() {
     assert!(from_events.contains("find"), "{from_events}");
     assert!(more > usual, "{more} queries read closed days, not {usual}");
     // The days had every table: none of them got its last one.
-    assert_eq!(super::roll_up(&state, now, &mut retries).await, 0);
+    assert_eq!(crate::jobs::roll_up(&state, now, &mut retries).await, 0);
     assert_eq!(board(&state, &project).await, (from_events, usual));
 }
 
@@ -314,16 +314,16 @@ async fn a_pass_does_what_days_lack_then_what_another_map_made() {
     // No event fits this map: days without a feature nor a success.
     push_map(&state, &project, "ghost", "/nowhere");
     let listed = to_do(&state, &project, now).await;
-    let most = super::ROLLUPS_PER_PASS * rollup::tables().len();
+    let most = crate::jobs::ROLLUPS_PER_PASS * rollup::tables().len();
     assert!(listed.len() > most, "more than a pass does");
     let (lacking, outdated) = listed.split_at(rollup::tables().len());
     assert!(lacking.iter().all(|(day, _)| day == oldest));
     assert!(outdated.is_sorted_by(|a, b| a.0 >= b.0), "newest first");
 
     let mut retries = Retries::default();
-    assert_eq!(super::roll_up(&state, now, &mut retries).await, 1);
+    assert_eq!(crate::jobs::roll_up(&state, now, &mut retries).await, 1);
     assert_eq!(to_do(&state, &project, now).await, listed[most..]);
-    assert_eq!(super::roll_up(&state, now, &mut retries).await, 0);
+    assert_eq!(crate::jobs::roll_up(&state, now, &mut retries).await, 0);
     assert!(to_do(&state, &project, now).await.is_empty());
 }
 
@@ -334,14 +334,14 @@ async fn a_map_pushed_during_a_pass_is_taken_into_account() {
     let dir = tempfile::tempdir().unwrap();
     let now: chrono::DateTime<chrono::Utc> = "2026-03-20T12:00:00Z".parse().unwrap();
     let (state, project) = server_with(dir.path(), &last_closed_days(now, 3)).await;
-    super::roll_up(&state, now, &mut Retries::default()).await;
+    crate::jobs::roll_up(&state, now, &mut Retries::default()).await;
     push_map(&state, &project, "search", "/search");
     let listed = to_do(&state, &project, now).await;
     // The pass makes a table each time the test lets go of the lock.
     let mut turn = state.boards.exclusive().await;
     let pass = tokio::spawn({
         let state = state.clone();
-        async move { super::roll_up(&state, now, &mut Retries::default()).await }
+        async move { crate::jobs::roll_up(&state, now, &mut Retries::default()).await }
     });
     while to_do(&state, &project, now).await.len() == listed.len() {
         drop(turn);
@@ -354,7 +354,7 @@ async fn a_map_pushed_during_a_pass_is_taken_into_account() {
     let again = to_do(&state, &project, now).await;
     assert!((1..listed.len()).contains(&again.len()), "{again:?}");
     assert_eq!(again, listed[..again.len()]);
-    super::roll_up(&state, now, &mut Retries::default()).await;
+    crate::jobs::roll_up(&state, now, &mut Retries::default()).await;
     assert!(to_do(&state, &project, now).await.is_empty());
 }
 
@@ -367,7 +367,7 @@ async fn a_day_without_its_events_keeps_its_tables() {
     let days = last_closed_days(now, 3);
     let (state, project) = server_with(dir.path(), &days).await;
     let mut retries = Retries::default();
-    super::roll_up(&state, now, &mut retries).await;
+    crate::jobs::roll_up(&state, now, &mut retries).await;
     let tables = || {
         let of = rollup::rollups_dir(dir.path(), &project).unwrap();
         let of_day = |day: &chrono::NaiveDate| {
@@ -387,7 +387,7 @@ async fn a_day_without_its_events_keeps_its_tables() {
     std::fs::write(cold.join(format!("date={}", days[2])), "").unwrap();
 
     push_map(&state, &project, "search", "/search");
-    super::roll_up(&state, now, &mut retries).await;
+    crate::jobs::roll_up(&state, now, &mut retries).await;
     let after = tables();
     assert!(after[0] != before[0], "made again with the map");
     assert!(after[1..] == before[1..], "nothing to make them from");
@@ -467,7 +467,7 @@ async fn an_import_into_rolled_up_days_counts_before_and_after_the_next_pass() {
     identify(&state, &project, &["u1", "u2"]);
     push_map(&state, &project, "search", "/search");
     let mut retries = Retries::default();
-    assert_eq!(super::roll_up(&state, now, &mut retries).await, 3);
+    assert_eq!(crate::jobs::roll_up(&state, now, &mut retries).await, 3);
     let (before, usual) = board(&state, &project).await;
     // What the boards keep of a past window goes with the tables.
     let past = state.boards.closed();
@@ -482,7 +482,7 @@ async fn an_import_into_rolled_up_days_counts_before_and_after_the_next_pass() {
     assert!(more > usual, "{more} queries read closed days, not {usual}");
 
     // The next chunk may bring more to the same day: it waits.
-    assert_eq!(super::roll_up(&state, now, &mut retries).await, 0);
+    assert_eq!(crate::jobs::roll_up(&state, now, &mut retries).await, 0);
     import(&state, &project, &found("u1", days[1])).await;
     let (whole, _) = board(&state, &project).await;
     assert_ne!(whole, at_once);
@@ -496,7 +496,7 @@ async fn an_import_into_rolled_up_days_counts_before_and_after_the_next_pass() {
         assert_eq!(day.len(), rollup::tables().len(), "one day, once");
         assert!(day.iter().all(|(day, _)| *day == days[1]));
     }
-    assert_eq!(super::roll_up(&state, later, &mut retries).await, 1);
+    assert_eq!(crate::jobs::roll_up(&state, later, &mut retries).await, 1);
     assert_eq!(board(&state, &project).await, (whole, usual));
 }
 
@@ -511,7 +511,7 @@ async fn late_events_have_their_day_rolled_up_again_once_a_day_at_most() {
     let (state, project) = server_with(dir.path(), &days).await;
     identify(&state, &project, &["u1"]);
     push_map(&state, &project, "search", "/search");
-    super::roll_up(&state, now, &mut Retries::default()).await;
+    crate::jobs::roll_up(&state, now, &mut Retries::default()).await;
     let (rolled, usual) = board(&state, &project).await;
 
     for session in ["late-1", "late-2"] {
@@ -543,7 +543,7 @@ async fn late_events_have_their_day_rolled_up_again_once_a_day_at_most() {
     let again = to_do(&restarted, &project, hours(25)).await;
     let tables = rollup::tables().map(|(name, _)| (days[0], name));
     assert_eq!(again, tables);
-    super::roll_up(&restarted, hours(25), &mut Retries::default()).await;
+    crate::jobs::roll_up(&restarted, hours(25), &mut Retries::default()).await;
     assert!(to_do(&restarted, &project, hours(25)).await.is_empty());
     let (with_them, reads) = board(&restarted, &project).await;
     assert_ne!(with_them, rolled);
@@ -629,7 +629,7 @@ async fn a_hung_digest_never_holds_up_the_flush() {
     };
     // The digest starts at once and never finishes, like an SMTP
     // server that accepts the connection and never answers.
-    tokio::spawn(super::run_jobs(
+    tokio::spawn(crate::jobs::run_jobs(
         state.clone(),
         |_| Box::pin(std::future::pending()),
         Duration::ZERO,
@@ -673,13 +673,13 @@ fn an_empty_variable_counts_as_not_set() {
     assert_eq!(super::given(v(" ")), None);
     assert_eq!(super::given(v("10.0.0.0/8")), v("10.0.0.0/8"));
     let platform = "https://lens.example.com/";
-    let url = super::first_url([v(""), v(platform)]).unwrap();
+    let url = crate::public_url::first_url([v(""), v(platform)]).unwrap();
     assert!(platform.starts_with(&url) && !url.ends_with('/'));
     assert_eq!(
-        super::first_url([v("https://a.example"), v(platform)]),
+        crate::public_url::first_url([v("https://a.example"), v(platform)]),
         v("https://a.example")
     );
-    assert_eq!(super::first_url([v(""), None]), None);
+    assert_eq!(crate::public_url::first_url([v(""), None]), None);
 }
 
 /// A project whose folder cannot be written stops what changes its own files,
