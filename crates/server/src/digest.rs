@@ -414,16 +414,18 @@ fn active(digests: &[&openlens_engine::Digest]) -> String {
     }
 }
 
-/// The subject and body of the week's email; none without a project. A
-/// project whose digest could not be computed is named.
-fn letter(rows: &[&Row], base: &str) -> Option<(String, String)> {
+/// The subject, with the day `week` starts on, and body of the week's email;
+/// none without a project. A project whose digest could not be computed is
+/// named.
+fn letter(rows: &[&Row], base: &str, week: &str) -> Option<(String, String)> {
     match rows {
         [] => None,
-        [(p, Some((d, md)))] => {
-            Some((format!("{}: your week{}", p.name, active(&[d])), md.clone()))
-        }
+        [(p, Some((d, md)))] => Some((
+            format!("{}: your week of {week}{}", p.name, active(&[d])),
+            md.clone(),
+        )),
         [(p, None)] => Some((
-            format!("{}: your week could not be computed", p.name),
+            format!("{}: your week of {week} could not be computed", p.name),
             format!(
                 "# {}: your week\n\nIt could not be computed.\n\nOpen the board: {base}/p/{}\n",
                 p.name, p.id
@@ -453,7 +455,11 @@ fn letter(rows: &[&Row], base: &str) -> Option<(String, String)> {
                 .iter()
                 .filter_map(|(_, got)| got.as_ref().map(|(d, _)| d))
                 .collect();
-            let subject = format!("Your week across {} projects{}", many.len(), active(&read));
+            let subject = format!(
+                "Your week of {week} across {} projects{}",
+                many.len(),
+                active(&read)
+            );
             Some((subject, md))
         }
     }
@@ -595,9 +601,10 @@ pub(crate) async fn send_week(state: &AppState, mail: &Mail, now: DateTime<Utc>)
         });
     }
     let (mut sent, mut failed) = (0, 0);
+    let monday = openlens_ui::day_words(Week::last_full(now).days().0);
     for x in parcels.iter().filter(|x| !x.to.is_empty()) {
         let about: Vec<&Row> = x.rows.iter().filter_map(|k| rows.get(*k)).collect();
-        let Some((subject, md)) = letter(&about, &base) else {
+        let Some((subject, md)) = letter(&about, &base, &monday) else {
             continue;
         };
         let news: Vec<_> = x
@@ -606,7 +613,31 @@ pub(crate) async fn send_week(state: &AppState, mail: &Mail, now: DateTime<Utc>)
             .filter_map(|k| Some((rows.get(*k)?.0.name.clone(), news.get(*k)?.clone())))
             .collect();
         for (to, body) in openlens_engine::owners::copies(&x.to, &md, &news) {
-            if let Err(err) = send_mail(&mail.url, &mail.from, &to, &subject, &body).await {
+            // The settings' list comes first, and only when there is one.
+            let why = why(to.iter().any(|t| mail.to.contains(t)));
+            let parts: Vec<openlens_ui::EmailPart<'_>> = about
+                .iter()
+                .zip(&news)
+                .map(|((p, got), (_, by))| openlens_ui::EmailPart {
+                    id: &p.id,
+                    name: &p.name,
+                    digest: got.as_ref().map(|(d, _)| d),
+                    // Who owns nothing shares an email, and is not in `by`.
+                    yours: to.first().and_then(|t| by.get(t)),
+                })
+                .collect();
+            let html = openlens_ui::email_html(&openlens_ui::EmailView {
+                base: &base,
+                parts: &parts,
+                why,
+            });
+            let pages: String = parts
+                .iter()
+                .map(|x| format!("{base}/p/{}/digest\n", x.id))
+                .collect();
+            let body = format!("{body}\n{why}\n{pages}");
+            let done = send_mail(&mail.url, &mail.from, &to, &subject, &body, Some(html)).await;
+            if let Err(err) = done {
                 tracing::warn!(%err, "digest email failed");
                 failed += 1;
             } else {
@@ -627,6 +658,15 @@ pub(crate) async fn send_week(state: &AppState, mail: &Mail, now: DateTime<Utc>)
             failed,
             "weekly digest not sent to everyone; will retry"
         );
+    }
+}
+
+/// Why somebody gets the email, and where it stops.
+const fn why(by_settings: bool) -> &'static str {
+    if by_settings {
+        "You get this email because your address is in the settings of the server (OPENLENS_DIGEST_TO). Whoever runs the server can take it out."
+    } else {
+        "You get this email because you asked for it. You can turn it off on the Digest page of each project."
     }
 }
 
@@ -681,23 +721,22 @@ impl std::fmt::Display for MailError {
     }
 }
 
-/// Send a plain-text email.
+/// Send an email: `body` as plain text, and beside it `html` when given,
+/// for the mail programs that show it.
 pub(crate) async fn send_mail(
     url: &str,
     from: &str,
     to: &[String],
     subject: &str,
     body: &str,
+    html: Option<String>,
 ) -> Result<(), MailError> {
-    use lettre::message::{Mailbox, header::ContentType};
+    use lettre::message::{Mailbox, MultiPart, header::ContentType};
     use lettre::{Message, SmtpTransport, Transport};
     let from = from
         .parse::<Mailbox>()
         .map_err(|e| MailError::new("The sender's address is not valid.", format!("from: {e}")))?;
-    let mut b = Message::builder()
-        .from(from)
-        .subject(subject)
-        .header(ContentType::TEXT_PLAIN);
+    let mut b = Message::builder().from(from).subject(subject);
     for t in to {
         b = b.to(t.parse::<Mailbox>().map_err(|e| {
             MailError::new(
@@ -706,9 +745,12 @@ pub(crate) async fn send_mail(
             )
         })?);
     }
-    let msg = b
-        .body(body.to_owned())
-        .map_err(|e| MailError::new("The email could not be written.", e))?;
+    let body = body.to_owned();
+    let msg = match html {
+        Some(html) => b.multipart(MultiPart::alternative_plain_html(body, html)),
+        None => b.header(ContentType::TEXT_PLAIN).body(body),
+    };
+    let msg = msg.map_err(|e| MailError::new("The email could not be written.", e))?;
     let url = url.to_owned();
     tokio::task::spawn_blocking(move || {
         // A server that accepts and never answers gives up after 30 s,
@@ -742,11 +784,11 @@ mod tests {
     fn a_project_whose_digest_failed_is_named_in_the_email() {
         let got = Some((openlens_engine::Digest::default(), "# Shop".to_owned()));
         let (shop, blog) = ((project("Shop"), got), (project("Blog"), None));
-        let (_, md) = letter(&[&shop, &blog], "https://x").unwrap();
+        let (_, md) = letter(&[&shop, &blog], "https://x", "21 December").unwrap();
         assert!(md.contains("## Blog") && md.contains("could not be computed"));
-        let (subject, _) = letter(&[&blog], "https://x").unwrap();
+        let (subject, _) = letter(&[&blog], "https://x", "21 December").unwrap();
         assert!(subject.contains("Blog"));
-        assert!(letter(&[], "https://x").is_none());
+        assert!(letter(&[], "https://x", "21 December").is_none());
     }
 
     /// Three apps with 3 or 4 users a week are three half users a day: 2 in
@@ -763,10 +805,10 @@ mod tests {
             });
             (project("Shop"), Some((d, String::new())))
         };
-        let (subject, _) = letter(&[&row(), &row(), &row()], "https://x").unwrap();
+        let (subject, _) = letter(&[&row(), &row(), &row()], "https://x", "21 December").unwrap();
         assert_eq!(
             subject,
-            "Your week across 3 projects (2 active people a day)"
+            "Your week of 21 December across 3 projects (2 active people a day)"
         );
     }
 
@@ -786,20 +828,23 @@ mod tests {
         };
         let subject = |rows: &[Row]| {
             let rows: Vec<&Row> = rows.iter().collect();
-            letter(&rows, "https://x").unwrap().0
+            letter(&rows, "https://x", "21 December").unwrap().0
         };
-        assert_eq!(subject(&[shop(false)]), "Shop: your week (7 active people)");
+        assert_eq!(
+            subject(&[shop(false)]),
+            "Shop: your week of 21 December (7 active people)"
+        );
         assert_eq!(
             subject(&[shop(true)]),
-            "Shop: your week (7 active people a day)"
+            "Shop: your week of 21 December (7 active people a day)"
         );
         assert_eq!(
             subject(&[shop(true), shop(true)]),
-            "Your week across 2 projects (14 active people a day)"
+            "Your week of 21 December across 2 projects (14 active people a day)"
         );
         assert_eq!(
             subject(&[shop(true), shop(false)]),
-            "Your week across 2 projects",
+            "Your week of 21 December across 2 projects",
             "no sum of a day and a week"
         );
     }

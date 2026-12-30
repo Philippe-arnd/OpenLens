@@ -51,6 +51,7 @@ pub use form_errors::FormErrors;
 mod browser_zone;
 mod copy_button;
 mod dialog_script;
+mod digest_email;
 mod digest_page;
 mod digest_story;
 pub mod draw;
@@ -166,6 +167,7 @@ pub use components::*;
 pub use connect_app::*;
 pub use cost::board_confirm;
 pub use detail::{Confirm, Pending, RowActions};
+pub use digest_email::{EmailPart, EmailView, email_html};
 pub use digest_page::*;
 pub use entry::{
     WelcomeAccount, login, login_continue, message, message_html, welcome, welcome_account,

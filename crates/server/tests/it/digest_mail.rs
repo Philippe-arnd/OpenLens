@@ -17,9 +17,23 @@ pub(crate) struct Letter {
 }
 
 impl Letter {
-    /// Its text, decoded.
+    /// Its parts in their order, decoded: one for a plain email.
+    pub(crate) fn parts(&self) -> Vec<String> {
+        let Some((_, rest)) = self.message.split_once("boundary=\"") else {
+            return vec![decoded(&self.message)];
+        };
+        let mark = format!("--{}", rest.split('"').next().unwrap());
+        let parts = self.message.split(&mark).skip(1);
+        parts
+            .filter(|p| !p.starts_with("--"))
+            .map(|p| decoded(p.trim_start()))
+            .collect()
+    }
+
+    /// Its headers, then its parts, decoded.
     pub(crate) fn text(&self) -> String {
-        decoded(&self.message)
+        let head = self.message.split("\n\n").next().unwrap();
+        format!("{head}\n{}", self.parts().join("\n"))
     }
 }
 

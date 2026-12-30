@@ -217,9 +217,15 @@ pub(super) async fn login_email(
             let body = format!(
                 "Here is your OpenLens login link. It works once, within 15 minutes:\n\n{base}/l/{token}\n\nIf you did not ask for it, ignore this email.\n"
             );
-            if let Err(err) =
-                crate::digest::send_mail(&smtp, &from, &[email], "Your OpenLens login link", &body)
-                    .await
+            if let Err(err) = crate::digest::send_mail(
+                &smtp,
+                &from,
+                &[email],
+                "Your OpenLens login link",
+                &body,
+                None,
+            )
+            .await
             {
                 tracing::warn!(%err, "login email failed");
             }

@@ -43,7 +43,7 @@ pub enum DigestEmail {
 const DECISIONS: usize = 2;
 
 /// "21 December" for a day.
-fn day_words(day: chrono::NaiveDate) -> String {
+pub fn day_words(day: chrono::NaiveDate) -> String {
     let day = day.to_string();
     days_read(&day, &day)
 }

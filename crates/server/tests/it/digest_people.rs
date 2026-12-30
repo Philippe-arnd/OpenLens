@@ -186,3 +186,34 @@ async fn an_owner_who_asked_reads_their_features_first() {
     assert!(one(&got, &ana).contains("## Your features"));
     assert!(!one(&got, &bo).contains("## Your features"));
 }
+
+/// The text first, whole, then the same week in HTML (#1447).
+#[tokio::test]
+async fn the_email_has_a_text_and_an_html_part_that_link_to_this_server_only() {
+    let h = two_apps();
+    let ana = reader(&h, "ana", &["default", "shop"], &["default", "shop"]);
+    let (mailbox, url) = mail_server();
+    mailbox.up.store(true, Ordering::SeqCst);
+    openlens_server::digest_for_tests(&h.state, &url, &[], monday()).await;
+    let got = mailbox.letters().remove(0);
+    assert!(got.message.contains("multipart/alternative"));
+    let parts = got.parts();
+    let [text, html] = parts.as_slice() else {
+        panic!("{} parts", parts.len());
+    };
+    assert!(text.starts_with("Content-Type: text/plain"), "{text}");
+    assert!(text.contains("# Your week across 2 projects"), "{text}");
+    assert!(text.contains("All projects at once: "), "{text}");
+    assert!(html.starts_with("Content-Type: text/html"), "{html}");
+    for part in [text, html] {
+        assert!(part.contains("you asked for it"), "{part}");
+        assert!(part.contains("/p/shop/digest"), "{part}");
+        assert!(!part.contains(&ana.email), "no address in what it says");
+    }
+    // As the links of the text, when no public URL is set.
+    let links: Vec<&str> = html.split(" href=\"").skip(1).collect();
+    assert!(links.len() > 4, "{html}");
+    for link in links {
+        assert!(link.starts_with("http://localhost:8686/"), "{link}");
+    }
+}
