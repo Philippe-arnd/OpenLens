@@ -132,14 +132,16 @@ async fn the_three_forms_lead_back_to_the_alert_rules() {
         rule_value(&body_text(get(&h, PAGE, Some(&admin), false).await).await)
     );
     to("/p/default/orders".into(), body).await;
-    let p = Host::project(&*h.state, "default").await.unwrap();
+    // The server's own state: the harness only wraps it.
+    let host: &AppState = &h.state;
+    let p = Host::project(host, "default").await.unwrap();
     let t = chrono::Utc::now() + chrono::Duration::minutes(1);
     let seen = format!("{} 0", t.timestamp());
-    let meta = &h.state.meta;
-    meta.set_project_setting("default", "alert_rules_pass", &seen)
+    host.meta
+        .set_project_setting("default", "alert_rules_pass", &seen)
         .unwrap();
-    openlens_engine::rules::pass::run(&*h.state, &p, t, None, true).await;
-    assert_eq!(orders::pass::run(&*h.state, &p, t).await, 1);
+    openlens_engine::rules::pass::run(host, &p, t, None, true).await;
+    assert_eq!(orders::pass::run(host, &p, t).await, 1);
     let page = body_text(get(&h, PAGE, Some(&admin), false).await).await;
     let undo = page.find("/p/default/orders/runs/").unwrap();
     let undo = page[undo..].split('"').next().unwrap().to_owned();

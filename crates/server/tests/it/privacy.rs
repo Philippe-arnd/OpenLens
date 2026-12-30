@@ -160,14 +160,14 @@ async fn a_shared_page_counts_a_forgotten_person_no_more() {
     let link = unread::board_link(&h).await;
     let view = async || body_text(get(&h, &link, None, false).await).await;
     let before = view().await;
-    assert!(before.contains("of 2 known"), "{before}");
+    assert!(before.contains("2 people so far today"), "{before}");
     let owner = login_cookie(&h).await;
     assert_eq!(
         post_form(&h, "/p/default/people/ana/forget", &owner, "confirm=ana").await,
         StatusCode::OK
     );
     let after = view().await;
-    assert!(after.contains("of 1 known"), "{after}");
+    assert!(after.contains("1 person so far today"), "{after}");
 }
 
 /// A share link expires after 30 days unless the form asks otherwise;
@@ -347,11 +347,6 @@ async fn the_timeline_gathers_changes_and_notes() {
     assert!(api.contains("\"id\""), "{api}");
     let list = body_text(get(&h, "/api/projects/default/timeline", None, true).await).await;
     assert!(list.contains("Deployed v2") && list.contains("Pricing page shipped"));
-    let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    assert!(
-        board.contains("class=\"marker ") && board.contains("Pricing page shipped"),
-        "today's change is marked under the active people chart"
-    );
     // A viewer can't delete the owner's note… but can delete their own.
     let notes = h.state.meta.notes("default", "2000-01-01").unwrap();
     let api_note = notes.iter().find(|n| n.4 == "Deployed v2").unwrap().0;

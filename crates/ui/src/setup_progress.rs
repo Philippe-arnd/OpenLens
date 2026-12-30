@@ -76,6 +76,14 @@ pub fn project_setup_steps(s: &ProjectSetup) -> Vec<SetupStep> {
         .collect()
 }
 
+/// What to ask the coding agent for the feature map of `name`; Home shows it
+/// too while there is none (#1316).
+pub(crate) fn map_prompt(name: &str, id: &str) -> String {
+    format!(
+        "Write openlens.features.yaml for {name} (OpenLens project `{id}`): features, entry points, success events and roles. Lint it, push it with `push_feature_map`, then read `map_health` and fix what it finds."
+    )
+}
+
 /// What a step does, and the action: a prompt for the agent's steps (the
 /// app and project named), a sentence and a link for the person's.
 fn explain(s: &ProjectSetup, key: &str) -> (&'static str, Action) {
@@ -102,9 +110,7 @@ fn explain(s: &ProjectSetup, key: &str) -> (&'static str, Action) {
         ),
         "map" => (
             "The feature map names the app's features, their pages and their success events. Every number on the board is read through it.",
-            prompt(format!(
-                "Write openlens.features.yaml for {name} (OpenLens project `{id}`): features, entry points, success events and roles. Lint it, push it with `push_feature_map`, then read `map_health` and fix what it finds."
-            )),
+            prompt(map_prompt(name, id)),
         ),
         "release" => (
             "The SDK tags every event with the app's release (its version or commit), so each release is compared with the days before it.",

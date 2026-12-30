@@ -500,26 +500,19 @@ mod tests {
         assert!(sec.contains("releases/tag/v0.5.0"));
     }
 
-    /// Every card and tile of the board opens its detail (#409): a new one
-    /// leads somewhere, or says `no_detail` on purpose.
+    /// Every card of Home opens its detail (#409): a new one leads
+    /// somewhere, or says `no_detail` on purpose.
     #[test]
-    fn every_board_card_and_tile_leads_somewhere() {
+    fn every_card_of_home_leads_somewhere() {
         let src = include_str!("board/mod.rs");
         let body = [
             &src[src.find("pub fn board(").unwrap()..],
-            include_str!("board/findings.rs"),
-            include_str!("board/friction.rs"),
-            include_str!("board/now.rs"),
-            include_str!("board/tiles.rs"),
-            include_str!("board/charts.rs"),
+            include_str!("board/measures.rs"),
             include_str!("board/features.rs"),
-            include_str!("board/in_flight.rs"),
+            include_str!("board/tasks.rs"),
+            include_str!("board/findings.rs"),
         ]
         .concat();
-        assert!(
-            !body.contains("(tile(\""),
-            "a board tile without a detail: use kpi_to"
-        );
         // Every card title (`h2.x`, `h2 id=…`, `h2 {`) opens its page, or
         // says why not.
         for line in body.lines().filter(|l| {

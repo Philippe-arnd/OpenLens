@@ -89,7 +89,7 @@ pub(super) fn visitors(b: &Board) -> Markup {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{full, page, shared_page};
+    use super::super::tests::full;
     use super::*;
     use openlens_engine::visitors::Visitors;
 
@@ -114,12 +114,12 @@ mod tests {
             }),
             ..full()
         };
-        let html = page(&b);
+        let html = visitors(&b).into_string();
         assert!(
             html.contains("Entry pages") && html.contains("/internal/margins"),
             "{html}"
         );
-        let shared = shared_page(&b);
+        let shared = render_shared(|| visitors(&b)).into_string();
         assert!(
             shared.contains("visit-channels") && shared.contains(">search<"),
             "{shared}"
@@ -151,13 +151,13 @@ mod tests {
             ..full()
         };
         let said = "Visitors are those of an average day.";
-        assert!(!page(&b).contains(said));
+        assert!(!visitors(&b).into_string().contains(said));
         b.population = Some(openlens_engine::population::Population {
             people: Some(5),
             share_of_daily_users: None,
             note: String::new(),
         });
-        let html = page(&b);
+        let html = visitors(&b).into_string();
         assert!(html.contains(said), "{html}");
         assert!(html.contains("each counted once a day"), "{html}");
         assert!(html.contains(r#"title="2 signed up">5.0%<"#), "{html}");

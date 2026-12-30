@@ -11,7 +11,7 @@
 //! they went out ([`marker_state`]), are listed with it
 //! ([`BoardWindow::releases_in_window`]) and drawn on the daily chart.
 //!
-//! Alerts, goals, the digest, Ask and shared boards keep the fixed windows
+//! Alerts, goals, the digest and Ask keep the fixed windows
 //! ([`Window::Fixed`]). A board page or the API may also ask for a date
 //! range or one release instead (#513, D-060, [`crate::board_range`]).
 //! Drift (D-070) still reads the current release ([`current_release`]).
@@ -72,6 +72,10 @@ pub struct BoardWindow {
     /// back that far (D-373).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<Period>,
+    /// Without a comparison because the data are too young: the first day
+    /// (`YYYY-MM-DD`) that has one (#1316).
+    #[serde(skip)]
+    pub compares_from: Option<String>,
     /// The relative change of the users between the two, with anonymous users
     /// only: both numbers are then averages rounded to whole people, and it is
     /// made before that (D-322).

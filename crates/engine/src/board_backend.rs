@@ -1,7 +1,7 @@
 //! The board's server side (#623): what the route stats (#593, #594) say
 //! over the board's window, against the same length just before.
 //!
-//! - **Key actions** (the status strip): each feature with `server:`
+//! - **Key actions**: each feature with `server:`
 //!   routes in the map, its success rate (the share of its requests not
 //!   answered 5xx) now and before, with the requests of both.
 //! - **5xx share** (the Quality tile): requests answered 5xx over every
