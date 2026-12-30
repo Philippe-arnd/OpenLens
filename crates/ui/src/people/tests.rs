@@ -658,7 +658,8 @@ fn the_retention_tab_says_the_rhythm_or_why_it_is_not_known() {
     };
     let known = page(Interval::new(20, 12, 7.0, 6.0, 8.0));
     assert!(
-        known.contains("<strong>Weekly</strong>") && known.contains(">differs<"),
+        known.contains("<strong>Weekly</strong>")
+            && known.contains("Report is used every 7.0 days, and expected every day."),
         "{known}"
     );
     assert!(
@@ -668,7 +669,9 @@ fn the_retention_tab_says_the_rhythm_or_why_it_is_not_known() {
     );
     let unknown = page(Interval::new(4, 2, 7.0, 6.0, 8.0));
     assert!(unknown.contains("<strong>Not known</strong>") && unknown.contains("Not enough data"));
-    assert!(!unknown.contains(">differs<"));
+    // A dash and why, and no line to compare with what is expected.
+    assert!(!unknown.contains("and expected") && !unknown.contains("rline"));
+    assert!(unknown.contains("Every day"), "{unknown}");
 }
 
 #[test]
@@ -721,6 +724,42 @@ fn heat_cells_are_shaded_by_tenths() {
     let heat = part(&html, r#"<table class="heat">"#, "</table>");
     assert!(heat.contains(r#"class="hc p9">93%"#), "{heat}");
     assert!(heat.contains(r#"class="hc p5">50%"#), "{heat}");
+}
+
+/// The last value of a row is of the week we are in, and says so; on a phone
+/// the weeks that the table hides are in a list.
+#[test]
+fn the_week_still_running_is_said_and_every_week_is_in_a_list() {
+    let html = cohort_table(&cohorts(), "UTC").into_string();
+    assert_eq!(
+        html.matches("the week is still running").count(),
+        3,
+        "{html}"
+    );
+    let all = part(&html, r#"<details class="coh-all">"#, "</details>");
+    assert!(all.contains("week 1 61%, week 2 50%"), "{all}");
+}
+
+/// A change is clear when the two 95% ranges have nothing in common.
+#[test]
+fn two_cohorts_within_their_ranges_make_no_clear_change() {
+    let row = |week: &str, share: f64| RetentionRow {
+        week: week.into(),
+        users: 20,
+        weeks: vec![share, 0.1],
+    };
+    let near = [row("2026-10-05", 0.63), row("2026-10-12", 0.6)];
+    let html = cohort_table(&near, "UTC").into_string();
+    assert!(
+        html.contains("no clear change") && !html.contains("Falling"),
+        "{html}"
+    );
+    let far = [row("2026-10-05", 0.9), row("2026-10-12", 0.2)];
+    let html = cohort_table(&far, "UTC").into_string();
+    assert!(
+        html.contains("Falling") && !html.contains("no clear change"),
+        "{html}"
+    );
 }
 
 /// The line over the cohorts (#619), on the board until #1198: the two

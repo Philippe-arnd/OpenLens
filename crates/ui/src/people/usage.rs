@@ -2,8 +2,12 @@
 //! Retention, and the shape of use (#1105), on People › Audience.
 
 use super::{card, share_rows};
+use crate::rows::{line_title, link_line};
+use crate::shapes::{RangeLine, range_line};
 use crate::*;
-use openlens_engine::rhythm::{Interval, Rhythm};
+use openlens_engine::goals::Standing;
+use openlens_engine::ranges::Range;
+use openlens_engine::rhythm::{FeatureRhythm, Interval, Rhythm};
 use openlens_engine::use_shape::{Group, Shape};
 
 /// "Weekly", or "Not known".
@@ -17,46 +21,93 @@ fn word(i: &Interval) -> &'static str {
     }
 }
 
-/// "7.0 days (6.0 to 8.1)", or a dash.
-fn days(i: &Interval) -> String {
-    match (i.median_days, i.low, i.high) {
-        (Some(m), Some(low), Some(high)) => format!("{m:.1} days ({low:.1} to {high:.1})"),
-        _ => "—".to_owned(),
+/// The features whose lines are on the page at once.
+const LINES: usize = 12;
+
+/// What the feature map expects, in words, and in days when it names an
+/// interval.
+fn expected(declared: Option<&str>) -> (&str, Option<f64>) {
+    match declared {
+        Some("daily") => ("Every day", Some(1.0)),
+        Some("weekly") => ("Every week", Some(7.0)),
+        Some("monthly") => ("Every month", Some(30.0)),
+        Some("occasional") => ("Now and then", None),
+        Some(other) => (other, None),
+        None => ("Not said", None),
     }
 }
 
+/// The features used at another rhythm than the map expects, in a sentence:
+/// the first one, which the most people use.
+fn differs(features: &[FeatureRhythm]) -> Option<String> {
+    let f = features.iter().find(|f| f.differs == Some(true))?;
+    let (words, _) = expected(f.declared.as_deref());
+    Some(format!(
+        "{} is used every {:.1} days, and expected {}.",
+        f.name.as_deref().unwrap_or(&f.key),
+        f.interval.median_days?,
+        words.to_lowercase()
+    ))
+}
+
+/// One feature: the days between two uses on their line, with a mark for
+/// what the map expects. Without enough people, a dash and why.
+fn feature(pid: &str, f: &FeatureRhythm) -> Markup {
+    let i = &f.interval;
+    let name = f.name.as_deref().unwrap_or(&f.key);
+    let (words, expected) = expected(f.declared.as_deref());
+    let why = i.why.as_deref().unwrap_or("");
+    link_line(
+        &format!("/p/{pid}/features/{}", url_enc(&f.key)),
+        html! {
+            (line_title(name, why))
+            @match i.median_days {
+                Some(days) => {
+                    span.rh-n { strong.num { (format!("{days:.1}")) } span.sr-only { " days between two uses" } }
+                    span.rh-line { (range_line(&RangeLine {
+                        name,
+                        value: days,
+                        range: i.low.zip(i.high).map(|(low, high)| Range { low, high }),
+                        goal: None,
+                        standing: Standing::None,
+                        before: None,
+                        expected,
+                        show: &|v| format!("{v:.1} days"),
+                    })) }
+                }
+                None => { span.rh-n { "—" } span.rh-line {} }
+            }
+            span.rh-expected { span.sr-only { "Expected: " } (words) }
+            span.rh-people { (compact(i.sample)) " of " (compact(i.used_by)) " people" }
+        },
+    )
+}
+
 /// How often people come back, to the app and to each feature.
-pub(super) fn rhythm_card(r: &Rhythm) -> Markup {
+pub(super) fn rhythm_card(pid: &str, r: &Rhythm) -> Markup {
+    let (first, others) = r.features.split_at(r.features.len().min(LINES));
     card(
         "rhythm-h",
-        "How often they come back",
+        "How often they use each feature",
         html! { span.muted.small { "Last " (r.days) " days" } },
         html! {
-            p { strong { (word(&r.app)) } ". " (r.note) }
+            p { "The app: " strong { (word(&r.app)) } ". " (r.note) }
+            @if let Some(line) = differs(&r.features) { p { (line) } }
             @if !r.features.is_empty() {
-                div.scroll { table {
-                    thead { tr {
-                        th scope="col" { "Feature" }
-                        th scope="col" { "Rhythm" }
-                        th scope="col" { "Expected use" }
-                        (th_num("Days between uses"))
-                        (th_num("People counted"))
-                    } }
-                    tbody { @for f in &r.features {
-                        tr {
-                            th scope="row" { (f.name.as_deref().unwrap_or(&f.key)) }
-                            td title=[f.interval.why.as_deref()] { (word(&f.interval)) }
-                            td {
-                                (f.declared.as_deref().unwrap_or("—"))
-                                @if f.differs == Some(true) { " " span.tag { "differs" } }
-                            }
-                            td.num { (days(&f.interval)) }
-                            td.num { (compact(f.interval.sample)) span.muted { " of " (compact(f.interval.used_by)) } }
+                div.rh-list {
+                    div.err-heads aria-hidden="true" {
+                        span { "Feature" } span.rh-n { "Days" } span.rh-line { "Between two uses" } span.rh-expected { "Expected" } span.rh-people { "People counted" }
+                    }
+                    @for f in first { (feature(pid, f)) }
+                    @if !others.is_empty() {
+                        details.table-view {
+                            summary { "The " (others.len()) " other features" }
+                            @for f in others { (feature(pid, f)) }
                         }
-                    } }
-                } }
+                    }
+                }
             }
-            p.muted.small { "The middle value, over the people active on " (openlens_engine::rhythm::MIN_ACTIVE_DAYS) " days or more, of the days between two uses, with its 95% range." }
+            p.muted.small { "The middle value, over the people active on " (openlens_engine::rhythm::MIN_ACTIVE_DAYS) " days or more, of the days between two uses, with its 95% range. The dashed mark is what the feature map expects." }
             @if !r.unavailable_days.is_empty() {
                 p.muted.small { (r.unavailable_days.len()) " older days are not counted per feature: their events are gone." (uncounted(&r.uncounted_days)) }
             }
