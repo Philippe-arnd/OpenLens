@@ -550,7 +550,7 @@ fn shared_layout(title: &str, project: Option<&ProjectInfo<'_>>, body: Markup) -
         html lang="en" data-theme=[p.theme] data-nav=[p.nav_collapsed.then_some("collapsed")] {
             head {
                 meta charset="utf-8";
-                meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content";
+                meta name="viewport" content="width=device-width, initial-scale=1";
                 meta name="color-scheme" content="light dark";
                 meta name="robots" content="noindex";
                 title { (title) @if let Some(p) = project { " · " (p.name) } " · OpenLens" }
@@ -657,7 +657,7 @@ fn page(
         html lang="en" data-theme=[prefs.theme] data-nav=[prefs.nav_collapsed.then_some("collapsed")] {
             head {
                 meta charset="utf-8";
-                meta name="viewport" content="width=device-width, initial-scale=1";
+                meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content";
                 meta name="color-scheme" content="light dark";
                 // Tabs of several projects read apart (#682); an instance page that
                 // only keeps the last project's menu does not name it.

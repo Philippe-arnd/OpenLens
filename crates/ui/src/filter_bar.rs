@@ -476,7 +476,7 @@ impl Bar<'_> {
     fn sheet(&self) -> Markup {
         let f = self.f;
         let with_period = self.accepts == Accepts::Period;
-        let windowed = with_period && f.window != Window::DEFAULT_PAGE;
+        let windowed = with_period && !window_pairs(&f.window).is_empty();
         let changed = self.active().len()
             + usize::from(f.environment != "production")
             + usize::from(windowed);
