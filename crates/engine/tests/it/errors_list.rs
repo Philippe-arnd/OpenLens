@@ -135,7 +135,9 @@ async fn the_sessions_with_an_error_read_no_event_of_a_closed_day() {
     let ask = Ask::default();
     let before = read(&q, "p", None, &f, ask).await.unwrap().sessions;
 
-    let map = parse("roles:\n  - key: staff\n    match: [member]\nfeatures:\n  - key: a\n    name: A\n    entry: { routes: ['/a'] }\n");
+    let map = parse(
+        "roles:\n  - key: staff\n    match: [member]\nfeatures:\n  - key: a\n    name: A\n    entry: { routes: ['/a'] }\n",
+    );
     let features = day_features(Some((&map.map.unwrap(), 1)));
     for d in rollup::missing(dir.path(), "p", Utc::now()).unwrap() {
         let tables = q.rollup_day("p", &d.to_string(), None, &features).await;
