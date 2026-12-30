@@ -84,7 +84,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/timeline",
         "read",
-        "Releases, map changes and notes.",
+        "What changed over the last 90 days, newest first: releases of production first seen and rolled back, flag, survey, feature map and goal changes, alerts and notes. Each entry has its `day` (UTC), `kind` and `text`, then `what` it is about (`release`, `rollback`, `flag`, `survey`, `map`, `goal`, `alert` or `note`), `open` (an alert that is not over), and when known `ends` (the day an alert ended), `link` (the page of what it is about) and `count` (the goals one person set that day are one entry). A rollback has the first day most people were on the older release again, and is left out when no day shows it. `releases_unread` is true when the releases could not be read: they are then missing from the list.",
     ),
     (
         "POST",

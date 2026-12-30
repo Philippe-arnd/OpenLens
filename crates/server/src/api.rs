@@ -40,6 +40,10 @@ pub(crate) fn routes() -> Router<AppState> {
             "/api/projects/{project}",
             axum::routing::delete(delete_project).patch(update_project),
         )
+        .route(
+            "/api/projects/{project}/data",
+            axum::routing::delete(erase_data),
+        )
         .route("/api/projects/{project}/sql", post(sql))
         .route(
             "/api/projects/{project}/environments",

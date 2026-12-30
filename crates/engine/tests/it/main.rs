@@ -12,6 +12,8 @@ use openlens_query::{Limits, QueryEngine};
 use openlens_storage::{FlushPolicy, Writer};
 
 mod accounts;
+mod accounts_moved;
+mod acquisition;
 mod actions_history;
 mod actions_numbers;
 mod actions_predict;

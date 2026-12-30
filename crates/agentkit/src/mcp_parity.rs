@@ -277,6 +277,9 @@ const PENDING: &[&str] = &[
     "orders.set",
     "orders.revoke",
     "orders.undo",
+    // Erases what a project collected, with no undo (#1412, D-424): a person
+    // does it with the API or the command line. No agent does.
+    "projects.erase_data",
 ];
 
 /// Tools that are not engine commands yet: their logic still sits behind

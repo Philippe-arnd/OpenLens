@@ -1,0 +1,34 @@
+/* UI v4: Search, its palette, and the page that lists the same places (#1306) */
+@layer components {
+  .search-link { position: relative; display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-s);
+    background: var(--surface); color: var(--muted); font-size: var(--step-0); }
+  .search-link:hover { border-color: color-mix(in oklab, var(--ink) 22%, var(--line)); color: var(--ink); text-decoration: none; }
+  html[data-nav="collapsed"] .search-link { justify-content: center; width: 40px; min-height: 40px; padding: 0; }
+  html[data-nav="collapsed"] .kbd-hint { display: none; }
+  .kbd-hint { margin-left: auto; padding: 0 5px; border: 1px solid var(--line); border-radius: 5px; font: 11px/16px var(--mono); color: var(--muted); }
+
+  .palette[popover] { inset: 10vh 0 auto; margin: 0 auto; width: min(620px, 100vw - 24px); max-height: min(560px, 76dvh); padding: 0; border: 1px solid var(--line);
+    border-radius: var(--r); background: var(--surface); color: var(--ink); box-shadow: 0 30px 80px -20px #0008; overflow: hidden; }
+  .palette:popover-open { display: flex; flex-direction: column; }
+  .palette form { flex: none; display: flex; align-items: center; gap: 10px; margin: 0; padding: 6px 8px 6px 18px; border-bottom: 1px solid var(--line-2); color: var(--muted); }
+  .palette input { flex: 1; min-width: 0; min-height: 44px; padding: 0; border: 0; background: none; font-size: 16px; outline-offset: -2px; }
+  .palette form .btn { width: 44px; min-height: 44px; padding: 0; color: var(--muted); }
+  #palette-list { flex: 1; min-height: 0; padding: 8px; overflow-y: auto; overscroll-behavior: contain; }
+  #palette-none { margin: 0; padding: 0 18px 18px; font-size: 13px; }
+  .palette-h { padding: 8px 10px 4px; color: var(--muted); font-size: 12.5px; }
+  .palette-group ul { margin: 0; padding: 0; list-style: none; }
+  .palette-group a { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 10px; border-radius: var(--r-s); color: var(--ink); }
+  .palette-group .icon { width: 18px; height: 18px; color: var(--muted); }
+  .palette-group .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .palette-group small { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+  .palette-group a:is(:hover, [aria-selected=true]) { background: var(--line-2); text-decoration: none; }
+  .palette-help { flex: none; display: flex; gap: 16px; padding: 10px 18px; border-top: 1px solid var(--line-2); background: var(--raised); color: var(--muted); font-size: 12.5px; }
+  .palette-help[hidden] { display: none; }
+  @media (pointer: coarse) { .palette-group a { min-height: 44px; } .palette-help { display: none; } }
+
+  .go-form { display: flex; gap: 8px; max-width: 620px; margin: 0 0 16px; }
+  .go-form input { flex: 1; min-width: 0; min-height: 36px; }
+  .palette-list { max-width: 620px; padding: 8px; }
+  @media (max-width: 640px) { .go-form :is(input, .btn) { min-height: 44px; font-size: 16px; } }
+}
+@media (forced-colors: active) { .palette-group a[aria-selected=true] { outline: 2px solid Highlight; outline-offset: -2px; } }

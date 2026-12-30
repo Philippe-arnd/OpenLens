@@ -44,6 +44,10 @@ impl Host for AppState {
             .map_err(|e| e.to_string())?
     }
 
+    fn compare_releases(&self, project: &str, environment: &str) {
+        crate::boards::compare_releases(self, project, environment);
+    }
+
     async fn board(
         &self,
         project: &str,
@@ -169,6 +173,16 @@ impl Host for AppState {
         &self,
     ) -> Result<openlens_engine::commands::storage::ColdDays, Error> {
         crate::s3_asked::bring_back(self).await
+    }
+
+    async fn erase_collected(
+        &self,
+        project: &str,
+    ) -> Result<openlens_engine::commands::projects::Erased, Error> {
+        let (st, id) = (self.clone(), project.to_owned());
+        tokio::task::spawn_blocking(move || crate::purge::erase_collected(&st, &id))
+            .await
+            .map_err(|_| Error::Storage("the erasure stopped before its end".to_owned()))
     }
 
     fn digest_to(&self) -> Vec<String> {

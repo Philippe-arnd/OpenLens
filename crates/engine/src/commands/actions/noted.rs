@@ -125,7 +125,7 @@ pub(crate) fn regressed(
         evidence.iter().map(|e| inert(e)).collect(),
         vec![
             format!("Releases: {base}/releases?env={}", segment(env)),
-            format!("Focus board: {base}"),
+            format!("Home: {base}"),
         ],
         None,
         format!(

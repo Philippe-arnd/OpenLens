@@ -160,7 +160,7 @@ pub fn portfolio(p: &Portfolio) -> Markup {
         html! {
             div.heading { div {
                 h1 { "Portfolio" }
-                p.muted { "Every project you can open, by the priority given to its findings, then the busiest first. Findings are what you or your agent concluded: a project without one was not analysed, which says nothing about how it does. The numbers are each board's Outcomes as last computed; nothing is computed for this page. Reach, value, quality, speed and how people feel cover the last 7 days, whatever the board's window, so a deploy does not empty them; reach and all visitors marked \"a day\" are the average of their days, for an app that measures some users anonymously; all visitors (logged in or not) cover the last 30 days; retention is the churn rate of the Churn page." }
+                p.muted { "Every project you can open, by the priority given to its findings, then the busiest first. Findings are what you or your agent concluded: a project without one was not analysed, which says nothing about how it does. The numbers are each board's Outcomes as last computed; nothing is computed for this page. Reach, value, quality, speed and how people feel cover the last 7 days, whatever the board's window, so a deploy does not empty them; reach and all visitors marked \"a day\" are the average of their days, for an app that measures some users anonymously; all visitors (logged in or not) cover the last 30 days; retention is the churn of the Churn page." }
             } }
             @if p.projects.is_empty() {
                 section.card.empty { div {

@@ -64,6 +64,15 @@ fn hot(label: &str, clicks: i64, rage: i64) -> Hotspot {
     }
 }
 
+/// The forms of the filter bar: the environment, "Filters", and the phone's.
+fn bar_forms(html: &str) -> [String; 3] {
+    ["Environment", "Role, release and team", "Filters"].map(|label| {
+        let form = crate::components::tests::pop_form(html, label);
+        assert!(!form.is_empty(), "no form {label}: {html}");
+        form
+    })
+}
+
 fn clean(html: &str) {
     assert!(!html.contains("style="), "inline style");
     // Only the first-party enhancements: the Ctrl K palette (#1028 B3),
@@ -286,19 +295,26 @@ fn feature_flow_colours_nodes_by_class_and_keeps_the_table_as_a_disclosure() {
     clean(&html);
     assert!(html.contains("Measured on part of the sessions"));
     assert!(html.contains("class=\"node s0\"") && html.contains("class=\"node ok\""));
-    assert!(html.contains("<details class=\"card disclose flow-table\""));
-    assert!(part(&html, "<details", "</details>").contains("As a table"));
+    let table = part(
+        &html,
+        "<details class=\"card disclose flow-table\"",
+        "</details>",
+    );
+    assert!(table.contains("As a table"));
 }
 
-/// Changing a filter keeps the view on screen: the chips and the team link
-/// carry the feature it starts at, or the paths to success.
+/// Changing a filter keeps the view on screen: the forms and the words that
+/// remove a filter carry the feature it starts at, or the paths to success.
 #[test]
 fn feature_flow_keeps_its_view_when_a_filter_changes() {
     let page = |asked: openlens_engine::FlowQuery| {
         flows(
             &demo(),
             &Board::default(),
-            &Filters::default(),
+            &Filters {
+                internal: true,
+                ..Filters::default()
+            },
             &openlens_engine::Flow::default(),
             &[],
             &asked,
@@ -306,25 +322,30 @@ fn feature_flow_keeps_its_view_when_a_filter_changes() {
         )
         .into_string()
     };
-    let role = |html: &str| crate::components::tests::pop_form(html, "Role");
     let after = page(openlens_engine::FlowQuery {
         from: Some("export".into()),
         to_success: false,
     });
     let hidden = r#"type="hidden" name="from" value="export""#;
-    assert!(role(&after).contains(hidden), "{after}");
+    for form in bar_forms(&after) {
+        assert!(form.contains(hidden), "{form}");
+    }
     assert!(after.contains("from=export&amp;env="), "{after}");
     let paths = page(openlens_engine::FlowQuery {
         from: None,
         to_success: true,
     });
     let hidden = r#"type="hidden" name="to" value="success""#;
-    assert!(role(&paths).contains(hidden), "{paths}");
-    let start = role(&page(openlens_engine::FlowQuery::default()));
-    assert!(
-        !start.contains(r#"name="from""#) && !start.contains(r#"name="to""#),
-        "{start}"
-    );
+    for form in bar_forms(&paths) {
+        assert!(form.contains(hidden), "{form}");
+    }
+    assert!(paths.contains("to=success&amp;env="), "{paths}");
+    for start in bar_forms(&page(openlens_engine::FlowQuery::default())) {
+        assert!(
+            !start.contains(r#"name="from""#) && !start.contains(r#"name="to""#),
+            "{start}"
+        );
+    }
 }
 
 #[test]
@@ -550,13 +571,18 @@ fn a_heatmap_keeps_the_filters_and_names_its_environment() {
     // The page picker and the filter bar keep the rest.
     let picker = part(main, "aria-label=\"Pick a page\"", "</form>");
     assert!(picker.contains(r#"name="env" value="staging""#), "{picker}");
-    let bar = part(&html, "aria-label=\"Role\"", "</form>");
-    for own in [
-        r#"name="path" value="/pricing""#,
-        r#"name="mode" value="rage""#,
-    ] {
-        assert!(bar.contains(own), "{own}: {bar}");
+    for bar in bar_forms(&html) {
+        for own in [
+            r#"name="path" value="/pricing""#,
+            r#"name="mode" value="rage""#,
+        ] {
+            assert!(bar.contains(own), "{own}: {bar}");
+        }
     }
+    // The word that removes the role keeps the page, the view and the rest.
+    let word = part(&html, "class=\"chip word\"", "</a>");
+    let rest = "/p/d/heatmap?path=%2Fpricing&amp;mode=rage&amp;env=staging\"";
+    assert!(word.contains(rest), "{word}");
     let over = heatmap_overlay(&demo(), "/pricing", "s1", &f).into_string();
     assert!(over.contains(&format!("/p/d/heatmap.json{kept}")), "{over}");
     assert!(over.contains("<strong>staging</strong>"), "{over}");

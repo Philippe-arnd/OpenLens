@@ -1,18 +1,11 @@
 /* Shell (#540) */
 @layer components {
   /* Sidebar: brand, project switcher, Go to…, the sections, the user menu. */
-  .side { position: sticky; top: 0; z-index: 2; flex: none; display: flex; flex-direction: column; box-sizing: border-box; height: 100dvh; width: 232px; gap: 12px;
+  .side { position: sticky; top: 0; z-index: 2; flex: none; display: flex; flex-direction: column; box-sizing: border-box; height: 100dvh; width: 240px; gap: 12px;
     padding: 16px 12px 12px; border-right: 1px solid var(--line); background: var(--bg); overflow: hidden auto; font-size: var(--step-0); }
   .side .brand { padding: 2px 6px; }
-  :is(.side, .drawer) .switch { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin: 0; border: 1px solid var(--line); border-radius: var(--r);
-    background: var(--raised); color: var(--ink); font-size: var(--step-0); font-weight: 500; }
-  .side .switch:hover { text-decoration: none; border-color: color-mix(in oklab, var(--accent) 40%, var(--line)); }
-  :is(.switch, .me) .label small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; }
   .monogram { width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; flex: none;
     font-size: 12.5px; font-weight: 600; line-height: 1; color: var(--accent); background: color-mix(in oklab, var(--accent) var(--tint), transparent); }
-  .side form.goto { position: relative; margin: 0; }
-  .side form.goto input { width: 100%; box-sizing: border-box; height: 36px; padding: 0 56px 0 10px; border-radius: var(--r-s); background: var(--bg); font-size: 13px; }
-  .side form.goto input::placeholder { color: var(--muted); }
   .side-nav a { display: flex; align-items: center; gap: 11px; width: 100%; box-sizing: border-box; min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--r-s);
     background: none; color: var(--ink-2); font: inherit; font-size: var(--step-0); font-weight: 450; text-align: left; cursor: pointer; }
   .side-nav a[aria-current="page"] { color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); font-weight: 550; }
@@ -54,7 +47,6 @@
   .topbar .bar, .subnav .section-tabs { width: min(1200px, 100% - 40px); margin-inline: auto; }
   .topbar .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; min-height: 52px; padding-block: 8px; font-size: var(--step-0); }
   .topbar .crumbs ol { margin: 0; font-size: 13px; }
-  .topbar .context { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 0 auto; }
 
   /* Section tabs, under the top bar: an underline on the current one. */
   .subnav { border-bottom: 1px solid var(--line); }
@@ -94,12 +86,6 @@
   .logo-btn .blob { width: 26px; height: 26px; }
   .short-title, .env-badge { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .env-badge { flex: none; margin-right: auto; padding: 2px 8px; border-radius: var(--r-pill); background: var(--line-2); font: 12px var(--mono); }
-  .filters-btn { flex: none; min-height: 36px; white-space: nowrap; }
-  .drawer[popover] { inset: 0 auto 0 0; margin: 0; width: min(300px, 86vw); height: 100dvh; }
-  .drawer-foot { margin-top: auto; border-top: 1px solid var(--line-2); }
-  .sheet[popover] { inset: auto 0 0; margin: 0; padding: 12px; width: 100%; max-height: 85dvh; border: 1px solid var(--line); background: var(--surface); }
-  .sheet .field :is(select, input) { font-size: 16px; }
-  .sheet .pop-foot { justify-content: flex-end; }
   :is(.drawer, .sheet, .palette)::backdrop { background: #0005; }
   @media (min-width: 641px) { .topbar .bar > :is(.logo-btn, .short-title, .env-badge, .filters-btn, .bar-btn), .topbar.is-empty { display: none; } }
   @media (max-width: 640px) {
@@ -120,16 +106,5 @@
     :is(.filters, .refine, .active-filters) { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
     :is(.filters, .refine) label { flex: none; }
   }
-  /* The Ctrl K palette (B3). */
-  .palette[popover] { inset: 10vh 0 auto; margin: 0 auto; width: min(560px, 100vw - 24px); max-height: 70dvh; padding: 0; border: 1px solid var(--line);
-    border-radius: var(--r); background: var(--surface); color: var(--ink); box-shadow: 0 24px 48px -16px #0006; }
-  .palette:popover-open { display: flex; flex-direction: column; }
-  .palette form { padding: 6px; border-bottom: 1px solid var(--line-2); }
-  .palette input { width: 100%; box-sizing: border-box; min-height: 44px; border: 0; font-size: 16px; }
-  .palette ul { margin: 0; padding: 6px; list-style: none; overflow-y: auto; }
-  .palette a { display: flex; justify-content: space-between; align-items: center; min-height: 40px; padding: 0 10px; border-radius: var(--r-s); color: var(--ink); }
-  .palette a:is(:hover, [aria-selected=true]) { background: var(--line-2); text-decoration: none; }
-  .kbd-hint { position: absolute; right: 8px; top: 9px; padding: 0 5px; border: 1px solid var(--line); border-radius: 5px; font: 11px/16px var(--mono); color: var(--muted); pointer-events: none; }
-
 }
 

@@ -843,7 +843,7 @@ async fn weekly_digest_compares_this_week_with_last() {
     assert_eq!(v["digest"]["users"]["now"], 1);
     assert_eq!(v["digest"]["users"]["before"], 0);
     let md = v["markdown"].as_str().unwrap();
-    assert!(md.contains("**Active users:** 1 new this week"), "{md}");
+    assert!(md.contains("**Active people:** 1 new this week"), "{md}");
     assert_eq!(
         get(&h, "/api/projects/default/digest", None, false)
             .await
