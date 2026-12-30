@@ -254,6 +254,11 @@ fn a_board_rests_in_proportion_to_its_compute_time() {
     let light = Duration::from_millis(100);
     assert!(super::rest_of(light).is_zero());
     assert_eq!(super::served_for(light), super::STALE);
+    // One that a reader would wait for is served until the next one is there,
+    // though it does not rest (D-483): data lands, then a page is opened.
+    let noticed = Duration::from_secs(1);
+    assert!(super::rest_of(noticed).is_zero());
+    assert!(super::served_for(noticed) > super::STALE * 2 + noticed);
     let mut last = Duration::ZERO;
     for took in [3, 15, 30].map(Duration::from_secs) {
         let rest = super::rest_of(took);
