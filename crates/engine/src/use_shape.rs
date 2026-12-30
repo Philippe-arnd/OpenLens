@@ -159,11 +159,11 @@ impl Short {
     }
 }
 
-/// Periods whose change is given: two months of weeks, five times four
-/// weeks, or twice twelve. One more is read before them.
+/// Periods whose change is given: twelve weeks, five times four weeks, or
+/// twice twelve. One more is read before them.
 fn periods(c: Cadence) -> i64 {
     match c {
-        Cadence::Daily => 8,
+        Cadence::Daily => 12,
         Cadence::Weekly => 5,
         Cadence::Monthly => 2,
     }
