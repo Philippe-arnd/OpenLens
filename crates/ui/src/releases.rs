@@ -33,14 +33,15 @@ pub struct ReleasesView<'a> {
     pub environment: &'a str,
     /// The comparison at the top.
     pub top: TopRelease<'a>,
-    /// The notes of the timeline in the two periods compared, `(day, text)`.
-    pub notes: &'a [(String, String)],
+    /// The notes of the timeline in the two periods compared, `(day, text)`;
+    /// none when they could not be read.
+    pub notes: Option<&'a [(String, String)]>,
     /// The decisions that wait on each release of `environment`; none when
     /// they could not be read.
     pub waiting: Option<&'a BTreeMap<String, usize>>,
     /// The name of each feature of the map, by key.
     pub names: &'a BTreeMap<String, String>,
-    /// `releases.delivery`, when it could be computed.
+    /// `releases.delivery`; none when it could not be read.
     pub delivery: Option<&'a Delivery>,
 }
 
@@ -190,8 +191,9 @@ pub fn releases(p: &ProjectInfo<'_>, v: &ReleasesView<'_>) -> Markup {
             }
             @if !r.releases.is_empty() { p.small { a href=(hook) { "What makes a release" } } }
             (how(v))
-            @if let Some(d) = v.delivery {
-                (crate::delivery::delivery_card(d))
+            @match v.delivery {
+                Some(d) => (crate::delivery::delivery_card(d)),
+                None => section.card { h2 { "Delivery" } p.muted { "Could not be read now. Reload to try again." } },
             }
         },
     )

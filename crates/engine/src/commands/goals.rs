@@ -383,7 +383,7 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
             let mut c = choice(k, current?, &series);
             c.name = name(&c.kpi);
             c.behind = goals::behind(&b, &w, &c.kpi);
-            c.best = shown::best(&c.kpi, c.up, &series, &b);
+            c.best = shown::best(c.up, &series, &goals::release_points(&b, &w, &c.kpi));
             Some(c)
         })
         .collect();

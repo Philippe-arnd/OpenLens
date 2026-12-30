@@ -105,11 +105,13 @@ fn compared(pid: &str, v: &ReleasesView<'_>, r: &Report) -> Markup {
                     span.muted { (this) @if let Some(b) = before { ", against " (b) } }
                 }
             }
-            @for (day, text) in v.notes.iter().take(NOTES) {
+            @if v.notes.is_none() { p.muted.small { "The notes of these days could not be read now." } }
+            @let notes = v.notes.unwrap_or_default();
+            @for (day, text) in notes.iter().take(NOTES) {
                 p.muted.small { "Note, " (days_read(day, day)) ": " (text) }
             }
-            @if v.notes.len() > NOTES {
-                p.small { a href={ "/p/" (url_enc(pid)) "/timeline?show=notes" } { (v.notes.len() - NOTES) " more on the timeline" } }
+            @if notes.len() > NOTES {
+                p.small { a href={ "/p/" (url_enc(pid)) "/timeline?show=notes" } { (notes.len() - NOTES) " more on the timeline" } }
             }
             p.rl-said { (crate::release_verdict::concluded(r.finding.as_ref())) }
             @if better.is_empty() && worse.is_empty() {

@@ -37,6 +37,10 @@ fn report(now: &Side, before: Option<&Side>) -> Report {
 }
 
 fn shown(top: TopRelease<'_>, notes: &[(String, String)]) -> String {
+    with_notes(top, Some(notes))
+}
+
+fn with_notes(top: TopRelease<'_>, notes: Option<&[(String, String)]>) -> String {
     let names = BTreeMap::from([("export".to_owned(), "Export <all>".to_owned())]);
     let waiting = BTreeMap::from([("v2".to_owned(), 2)]);
     let list = Releases {
@@ -185,4 +189,8 @@ fn the_notes_of_the_two_periods_are_under_the_dates() {
         "{html}"
     );
     assert!(html.contains("1 more on the timeline"), "{html}");
+    let said = "The notes of these days could not be read now";
+    assert!(!html.contains(said), "{html}");
+    let html = with_notes(TopRelease::Compared(&r), None);
+    assert!(html.contains(said), "{html}");
 }

@@ -94,6 +94,12 @@ pub(crate) fn current_words() -> Option<String> {
     WORDS.try_with(Clone::clone).ok().flatten()
 }
 
+/// `page`, with `words` for the current request's [`WORDS`]. A page that is
+/// sent in two parts is finished after the request: it takes them along.
+pub(crate) async fn with_words<F: Future>(words: Option<String>, page: F) -> F::Output {
+    WORDS.scope(words, page).await
+}
+
 /// The environment a page or an answer is about.
 #[derive(Default, Deserialize)]
 struct Env {
@@ -177,7 +183,7 @@ pub(crate) async fn layer(State(state): State<AppState>, req: Request, next: Nex
         } else {
             None
         };
-        return WORDS.scope(words, next.run(req)).await;
+        return with_words(words, next.run(req)).await;
     }
     let asked = split(&path, "/api/projects/").filter(|(_, rest)| answers(req.method(), rest));
     let r = next.run(req).await;

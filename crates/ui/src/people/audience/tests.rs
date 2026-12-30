@@ -120,7 +120,7 @@ fn view<'a>(ask: &'a AudienceAsk, s: &'a Shape, l: &'a PeopleList) -> AudienceVi
         shape: Some(s),
         list: Some(l),
         refused: None,
-        accounts: false,
+        accounts: Some(false),
         home: &FromHome::BeingCounted,
     }
 }
@@ -253,6 +253,25 @@ fn each_part_fails_alone() {
         ..whole
     });
     assert!(refused.contains("longer than 200") && refused.contains("Show everyone"));
+}
+
+/// An app whose accounts cannot be read may send some.
+#[test]
+fn accounts_that_cannot_be_read_are_not_no_account() {
+    let (ask, s, l) = (ask(), weeks(), list(28, "2026-12-01"));
+    let of = |accounts| {
+        page(&AudienceView {
+            accounts,
+            ..view(&ask, &s, &l)
+        })
+    };
+    let said = "whether your app sends them could not be read now";
+    let html = of(None);
+    assert!(html.contains(said) && html.contains("href=\"/p/p1/accounts"));
+    let html = of(Some(true));
+    assert!(!html.contains(said) && html.contains("companies or teams"));
+    let html = of(Some(false));
+    assert!(!html.contains(said) && !html.contains("companies or teams"));
 }
 
 #[test]

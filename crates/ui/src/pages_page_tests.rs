@@ -211,7 +211,7 @@ fn the_page_keeps_the_web_vitals_folded() {
             ..PagesView::default()
         };
         let html = of(&Filters::default(), &view);
-        let fold = &html[..html.find("Web Vitals of these pages").unwrap()];
+        let fold = &html[..html.find("Web Vitals of these pages, last 7 days").unwrap()];
         let open = fold[fold.rfind("<details").unwrap()..].contains(" open");
         (open, part(&html, r#"id="wv-h""#, "</section>").to_owned())
     };

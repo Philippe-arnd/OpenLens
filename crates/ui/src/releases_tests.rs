@@ -16,7 +16,7 @@ fn page(p: &ProjectInfo<'_>, list: &Releases) -> String {
             environments: &[],
             environment: "production",
             top: TopRelease::Unread,
-            notes: &[],
+            notes: Some(&[]),
             waiting: None,
             names: &BTreeMap::new(),
             delivery: None,
@@ -99,6 +99,9 @@ fn each_release_links_to_the_board_filtered_on_it() {
         daily: Default::default(),
     };
     let html = page(&p, &r);
+    // Without the delivery, the page says so.
+    let delivery = ">Delivery</h2><p class=\"muted\">Could not be read now";
+    assert!(html.contains(delivery), "{html}");
     assert!(html.contains("The days before 2026-11-02 were not read"));
     assert!(html.contains("rest on 100 releases a day at most"));
     assert!(

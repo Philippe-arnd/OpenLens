@@ -92,12 +92,14 @@ pub(super) async fn content(
     } else {
         StatusCode::BAD_REQUEST
     };
+    let goal = block(&p.id, "goal on churn", goal_of(&state, &p.id, &c));
     let extras = openlens_ui::ChurnExtras {
         admin,
         exit: exit_answers(&state, &p.id, churn_event.as_deref(), admin).await,
         audiences: audiences(&state, &p.id).await,
         churn_event,
-        goal: block(&p.id, "goal on churn", goal_of(&state, &p.id, &c)).flatten(),
+        goal_unread: goal.is_none(),
+        goal: goal.flatten(),
         beside: block(&p.id, "days of the quiet users", known),
         flag_errors,
     };

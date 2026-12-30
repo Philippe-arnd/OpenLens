@@ -9,7 +9,7 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use super::standing::Behind;
-use super::{Weekly, monday, standing};
+use super::{ReleasePoint, Weekly, monday, release_points, standing};
 use crate::board_people::{self, People};
 use crate::performance::{self, Visits};
 use crate::population::{COUNTED_DAYS, people_days};
@@ -23,9 +23,9 @@ const RELEASES: usize = 5;
 pub struct HomeDays {
     /// The visits that sent a measure, and those that did well.
     pub performance: Visits,
-    /// The share that did well in each of the latest releases (the day of its
-    /// first measure, value), oldest first.
-    pub releases: Vec<(String, f64)>,
+    /// The share that did well in each of the latest releases, from the day of
+    /// its first measure, oldest first.
+    pub releases: Vec<ReleasePoint>,
     /// The active people; none when they were not read.
     pub active: Option<i64>,
 }
@@ -108,7 +108,10 @@ type Read = (Option<f64>, Vec<(String, f64)>);
 pub(super) fn values(b: &FullBoard, w: &Weekly, kpi: &str) -> Option<Read> {
     Some(match kpi {
         "churn" => (standing::home_value(b, Some(&b.aside), kpi), churn_weeks(b)),
-        "performance" => (w.home.performance.share, w.home.releases.clone()),
+        "performance" => (
+            w.home.performance.share,
+            release_points::series(w.home.releases.clone()),
+        ),
         "active_people" => (
             w.home.active.map(|n| n as f64),
             whole_weeks(&w.mau, Utc::now().date_naive()),
@@ -184,6 +187,14 @@ mod tests {
     use crate::goals::{KPIS, Spread, kpi_values_with, suggest};
     use crate::population::Population;
 
+    fn point(release: &str, day: &str, value: f64) -> ReleasePoint {
+        ReleasePoint {
+            release: release.into(),
+            day: day.into(),
+            value,
+        }
+    }
+
     fn churning(rate: Option<f64>, days: &[f64]) -> FullBoard {
         let mut b = FullBoard::default();
         let day = |(i, r): (usize, &f64)| ChurnDay {
@@ -224,7 +235,10 @@ mod tests {
         let w = Weekly {
             home: HomeDays {
                 performance: Visits::of(80, 100),
-                releases: vec![("2026-11-01".into(), 0.5), ("2026-11-20".into(), 0.8)],
+                releases: vec![
+                    point("v1", "2026-11-01", 0.5),
+                    point("v2", "2026-11-20", 0.8),
+                ],
                 active: Some(41),
             },
             ..Weekly::default()
@@ -248,7 +262,7 @@ mod tests {
         let w = Weekly {
             mau: vec![("2026-11-02".into(), 12.0)],
             home: HomeDays {
-                releases: vec![("2026-10-01".into(), 0.9)],
+                releases: vec![point("v1", "2026-10-01", 0.9)],
                 ..HomeDays::default()
             },
             ..Weekly::default()

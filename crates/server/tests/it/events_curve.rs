@@ -52,6 +52,29 @@ async fn the_card_counts_what_the_filters_keep() {
     assert_eq!(r.status(), StatusCode::BAD_REQUEST);
 }
 
+/// *Last 7 days* of the filter bar: seven whole days, not the 28 of the page.
+#[tokio::test]
+async fn the_seven_days_of_the_bar_are_the_ones_read() {
+    let (h, owner) = with_events().await;
+    let at = (chrono::Utc::now() - chrono::Duration::days(12)).to_rfc3339();
+    let body = serde_json::json!({"key": h.key, "batch": [
+        {"event": "paid", "distinct_id": "eve", "timestamp": at, "properties": {}},
+    ]});
+    let (status, _) = post(&h, "/capture", body.to_string().into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let html = page(&h, &owner, "?event=paid").await;
+    assert!(html.contains("4 times</strong>"), "{html}");
+    assert!(html.contains("/people/eve\""), "{html}");
+    // Not today, nor 12 days ago; an older `days` does not replace them.
+    for query in ["?event=paid&window=7d", "?event=paid&window=7d&days=90"] {
+        let html = page(&h, &owner, query).await;
+        assert!(html.contains("2 times</strong>"), "{query}: {html}");
+        assert!(!html.contains("/people/eve\""), "{query}: {html}");
+        assert!(html.contains("/people/bob\""), "{query}: {html}");
+    }
+}
+
 #[tokio::test]
 async fn without_the_count_the_events_are_there() {
     let (mut h, owner) = with_events().await;

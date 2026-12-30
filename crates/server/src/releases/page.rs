@@ -109,8 +109,7 @@ pub(crate) async fn page(
         ..Filters::default()
     };
     // The delivery card (#523), read from the same list so the findings
-    // that fail its changes (#611) are read once: left out when it cannot
-    // be computed.
+    // that fail its changes (#611) are read once.
     let delivery = DeliveryInput {
         project: p.id.clone(),
         environment: asked.map(str::to_owned),
@@ -121,6 +120,9 @@ pub(crate) async fn page(
         crate::explore::filter_bar(state, &p.id, &filters, None),
         with_releases(state, delivery, &r),
     );
+    let delivery = delivery
+        .inspect_err(|err| tracing::warn!(project = %p.id, %err, "the delivery was not read"))
+        .ok();
     let refused = match &compared {
         Some(Err(Error::Invalid(why))) => Some(why.as_str()),
         _ => None,
@@ -136,7 +138,7 @@ pub(crate) async fn page(
     };
     let notes = match &compared {
         Some(Ok(report)) => notes(state, &p.id, report, &ours),
-        _ => Vec::new(),
+        _ => Some(Vec::new()),
     };
     let waiting = actions::waiting_on_releases(&state.meta, &p.id, environment)
         .inspect_err(
@@ -179,23 +181,24 @@ pub(crate) async fn page(
                 environments: &environments,
                 environment,
                 top,
-                notes: &notes,
+                notes: notes.as_deref(),
                 waiting: waiting.as_ref(),
                 names: &names,
-                delivery: delivery.ok().as_ref(),
+                delivery: delivery.as_ref(),
             },
         ),
     )
 }
 
 /// The notes of the timeline in one of the two periods compared, oldest
-/// first: what somebody wrote about these days.
+/// first: what somebody wrote about these days; none when they cannot be
+/// read.
 fn notes(
     state: &AppState,
     project: &str,
     report: &Report,
     ours: &[&Release],
-) -> Vec<(String, String)> {
+) -> Option<Vec<(String, String)>> {
     let day = |at: &str| at.get(..10).unwrap_or(at).to_owned();
     let this = ours.iter().find(|x| x.release == report.release);
     let this = this.map(|x| (day(&x.first_seen), day(&x.last_seen)));
@@ -203,18 +206,18 @@ fn notes(
     let before = before.map(|b| (day(&b.from), day(&b.to)));
     let periods: Vec<(String, String)> = this.into_iter().chain(before).collect();
     let Some(since) = periods.iter().map(|(from, _)| from).min() else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     let all = state
         .meta
         .notes(project, since)
         .inspect_err(|err| tracing::warn!(project, %err, "the notes were not read"))
-        .unwrap_or_default();
+        .ok()?;
     let mut out: Vec<(String, String)> = all
         .into_iter()
         .map(|(_, day, _, _, text)| (day, text))
         .filter(|(day, _)| periods.iter().any(|(from, to)| from <= day && day <= to))
         .collect();
     out.reverse();
-    out
+    Some(out)
 }

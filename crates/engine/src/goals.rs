@@ -10,7 +10,7 @@
 //! exists. Churn, Performance and the active people are read as Home shows
 //! them (D-388).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use chrono::{Datelike, NaiveDate};
 use openlens_featuremap::{FeatureMap, RevenueSettings};
@@ -20,11 +20,13 @@ use crate::{Aside, FullBoard};
 
 mod ended;
 mod home;
+mod release_points;
 mod standing;
 mod users;
 mod weekly;
 pub use ended::{Ended, RELEASE_DAYS};
 pub use home::HomeDays;
+pub use release_points::{ReleasePoint, release_points};
 pub use standing::{
     Behind, GoalStanding, Spread, Standing, behind, goal_of, reached, standing, standings, wanted,
 };
@@ -309,29 +311,15 @@ pub struct Move {
 /// Releases since the goal was set, ranked by how much they moved its KPI.
 #[must_use]
 pub fn movers(b: &FullBoard, goal: &Goal) -> Vec<Move> {
-    let (_, series) = kpi_values(b, &goal.kpi);
-    let names: HashMap<String, String> = b
-        .detail
-        .releases
-        .iter()
-        .map(|r| {
-            (
-                r.first_seen.get(..10).unwrap_or(&r.first_seen).to_owned(),
-                r.release.clone(),
-            )
-        })
-        .collect();
-    let mut out: Vec<Move> = series
+    let points = release_points::of_board(b, &goal.kpi);
+    let mut out: Vec<Move> = points
         .windows(2)
-        .filter(|w| w[1].0 >= goal.created)
+        .filter(|w| w[1].day >= goal.created)
         .filter_map(|w| {
-            let delta = w[1].1 - w[0].1;
+            let delta = w[1].value - w[0].value;
             (delta.abs() > 1e-12).then(|| Move {
-                release: names
-                    .get(&w[1].0)
-                    .cloned()
-                    .unwrap_or_else(|| w[1].0.clone()),
-                day: w[1].0.clone(),
+                release: w[1].release.clone(),
+                day: w[1].day.clone(),
                 delta,
                 good: (delta > 0.0) == goal.up,
             })
@@ -657,42 +645,15 @@ pub(crate) fn of_people(line: &str) -> bool {
 /// day, value), from the board.
 #[must_use]
 pub fn kpi_values(b: &FullBoard, kpi: &str) -> (Option<f64>, Vec<(String, f64)>) {
-    let mut rel: Vec<&crate::ReleaseRow> = b.detail.releases.iter().collect();
-    rel.reverse();
-    let series = |f: &dyn Fn(&crate::ReleaseRow) -> f64| -> Vec<(String, f64)> {
-        rel.iter()
-            .filter(|r| r.sessions > 0)
-            .map(|r| {
-                (
-                    r.first_seen.get(..10).unwrap_or(&r.first_seen).to_owned(),
-                    f(r),
-                )
-            })
-            .collect()
-    };
-    let of_releases = match kpi {
-        "error_rate" => series(&|r| r.error_rate),
-        "bounce_rate" => series(&|r| r.bounce_rate),
-        "avg_secs" => series(&|r| r.avg_secs),
-        "tasks_per_session" => series(&|r| r.tasks_per_session),
-        "task_completion" => rel
-            .iter()
-            .filter(|r| r.value.completion)
-            .filter_map(|r| {
-                Some((
-                    r.first_seen.get(..10).unwrap_or(&r.first_seen).to_owned(),
-                    r.value.rate?,
-                ))
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
     let now = match kpi {
         "tasks_per_session" => b.detail.releases.first().map(|r| r.tasks_per_session),
         "weekly_retention" => retention_newest(b).map(|x| x.0),
         k => standing::home_value(b, Some(&b.aside), k),
     };
-    (now, of_releases)
+    (
+        now,
+        release_points::series(release_points::of_board(b, kpi)),
+    )
 }
 
 /// A reachable target: the best release so far or the baseline improved

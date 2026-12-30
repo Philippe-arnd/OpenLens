@@ -130,11 +130,16 @@ pub(crate) async fn accounts(
 }
 
 /// Whether the app of `project` sends `account`.
-pub(super) fn sends_accounts(state: &AppState, project: &str) -> bool {
-    state
-        .meta
-        .account_plans(project)
-        .is_ok_and(|known| !known.is_empty())
+///
+/// # Errors
+/// The people cannot be read: nobody knows.
+pub(super) fn sends_accounts(
+    meta: &openlens_meta::Meta,
+    project: &str,
+) -> openlens_engine::Result<bool> {
+    let known = meta.account_plans(project);
+    let known = known.map_err(|e| openlens_engine::EngineError::Unread(e.to_string()))?;
+    Ok(!known.is_empty())
 }
 
 /// The accounts that came and left; none for an app that sends none.
@@ -144,7 +149,7 @@ async fn growth(
     map: Option<(&openlens_featuremap::FeatureMap, i64)>,
     environment: &str,
 ) -> openlens_engine::Result<Option<Shape>> {
-    if !sends_accounts(state, project) {
+    if !sends_accounts(&state.meta, project)? {
         return Ok(None);
     }
     let f = openlens_engine::Filters {
@@ -174,6 +179,15 @@ pub(super) fn moved(project: &str, raw: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn people_that_cannot_be_read_are_not_an_app_without_accounts() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = openlens_meta::Meta::open(&dir.path().join("meta.db")).unwrap();
+        assert!(!sends_accounts(&meta, "p1").unwrap());
+        meta.lose_table_for_tests("persons").unwrap();
+        assert!(sends_accounts(&meta, "p1").is_err());
+    }
 
     #[test]
     fn an_old_link_to_the_accounts_leads_to_their_page_with_its_filters() {
