@@ -85,7 +85,9 @@ jobs:
           load: true
           tags: openlens-openlens:latest
           cache-from: type=gha,scope=image-${{ matrix.arch }}
-          cache-to: type=gha,scope=image-${{ matrix.arch }},mode=max
+          # Written on main only (#1289): no other ref can read the cache of a
+          # tag, and it pushed the Rust caches out of the repository's 10 GB.
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,scope=image-{0},mode=max', matrix.arch) || '' }}
           build-args: GEOIP_MONTH=${{ env.GEOIP_MONTH }}
       - name: start the container exactly as Coolify does (compose, named volume, healthcheck)
         run: docker compose up -d --wait --wait-timeout 60
