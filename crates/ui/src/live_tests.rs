@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used)]
 use super::*;
 use openlens_engine::commands::alerts::{Status, UptimeIncident};
 use openlens_engine::{FeatureErrors, LiveToday};
