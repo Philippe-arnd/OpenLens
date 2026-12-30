@@ -773,6 +773,44 @@ async fn a_past_range_keeps_nothing_of_a_board_that_lacks_a_block() {
     assert!(!state.boards.closed().is_empty());
 }
 
+/// D-480: the server's requests and the capture coverage hold no person, so
+/// the board of a role takes them from the board of everyone, until a day
+/// they read is written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_board_of_a_role_takes_what_no_role_changes() {
+    use openlens_engine::BoardBlock::{CaptureCoverage, Server};
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Roles", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let day = |ago| (chrono::Utc::now() - chrono::Duration::days(ago)).date_naive();
+    let of = |role: Option<&str>| openlens_engine::Filters {
+        window: openlens_engine::Window::Range {
+            from: day(9),
+            to: day(5),
+        },
+        role: role.map(Into::into),
+        ..openlens_engine::Filters::default()
+    };
+    // The two queries they are read with.
+    let sql = ["AS route, sum(", "event = '$pageview' AND path IS NOT NULL"];
+    let failing = crate::AppState {
+        query: state.query.failing_for_tests(&sql),
+        ..state.clone()
+    };
+    let lacks = async |role| {
+        let b = super::board(&failing, &p.id, &of(Some(role)), None)
+            .await
+            .unwrap();
+        (b.is_unread(Server), b.is_unread(CaptureCoverage))
+    };
+    assert_eq!(lacks("admin").await, (true, true), "nothing kept yet");
+    super::board(&state, &p.id, &of(None), None).await.unwrap();
+    assert_eq!(lacks("member").await, (false, false));
+    state.boards.closed().days_changed(&p.id, [day(6)]);
+    assert_eq!(lacks("guest").await, (true, true), "a day was written");
+}
+
 #[test]
 fn a_bump_only_ages_its_own_project() {
     let c = BoardCache::default();

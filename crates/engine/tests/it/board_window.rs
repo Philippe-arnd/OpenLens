@@ -246,9 +246,16 @@ async fn a_past_range_reuses_its_kept_period_blocks() {
     let fresh = board(&q, "p", &range, None).await.unwrap();
     assert!(fresh.sessions.count > first.sessions.count);
     let long = openlens_engine::Long::of(&q, "p", &range, None).await;
-    let reused = openlens_engine::board_reusing(&q, "p", &range, None, Some(&kept), &long)
+    // Neither the server's requests nor what the browsers reported of them
+    // are read again (D-480): their queries would fail here.
+    let unread =
+        q.failing_for_tests(&["AS route, sum(", "event = '$pageview' AND path IS NOT NULL"]);
+    let reused = openlens_engine::board_reusing(&unread, "p", &range, None, Some(&kept), &long)
         .await
         .unwrap();
+    assert!(reused.unread.is_empty(), "{:?}", reused.unread);
+    assert_eq!(reused.server, first.server);
+    assert_eq!(reused.capture_coverage, first.capture_coverage);
     assert_eq!(reused.sessions.count, first.sessions.count, "kept");
     assert_eq!(reused.dau_series, first.dau_series);
     // MAU ends now: it is read again.

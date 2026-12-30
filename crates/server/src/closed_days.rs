@@ -1,6 +1,6 @@
 //! The period blocks of boards whose window is entirely before today,
 //! kept until something is written to one of the days they read (#516,
-//! D-064).
+//! D-064, D-480).
 //!
 //! A board's cache ([`crate::boards`]) drops every result of a project when
 //! new data lands in it, which is right for the blocks that end now (DAU,

@@ -79,7 +79,8 @@ pub(crate) async fn board_of(
     // average of its days, which are those of UTC (D-322).
     let daily = q.daily(project).await?;
     let f = &f.on_days_of(daily);
-    let reuse = kept.is_some();
+    let people_kept = kept.and_then(board_kept::PeriodBlocks::people);
+    let reuse = people_kept.is_some();
     let every = blocks.every();
     // Every query reads the events with roles and features resolved from
     // the map, cut to its own window of days (partition pruning on
@@ -715,7 +716,7 @@ pub(crate) async fn board_of(
         return Ok(b);
     }
     b.set_roles(&roles?.rows);
-    if let Some(k) = kept {
+    if let Some(k) = people_kept {
         k.put_into(&mut b);
     }
     b.name_moves();
@@ -740,10 +741,12 @@ pub(crate) async fn board_of(
         .take(board_curves::FEATURES)
         .map(|x| x.key.clone())
         .collect();
+    let server = crate::board_backend::read(q, project, f, server_spans, map.map(|(m, _)| m), now);
+    let coverage = crate::capture_coverage::read(q, project, f, server_spans, now);
     let (churn_line, server, coverage, audience, feature_curves) = futures::join!(
         crate::churn::with_days(q, project, map.map(|(m, _)| m), f, &churn_reads),
-        crate::board_backend::read(q, project, f, server_spans, map.map(|(m, _)| m), now),
-        crate::capture_coverage::read(q, project, f, server_spans, now),
+        board_kept::PeriodBlocks::server_or(kept, server),
+        board_kept::PeriodBlocks::coverage_or(kept, coverage),
         crate::audience::read(q, project, now),
         board_curves::features(
             q,
