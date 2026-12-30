@@ -1,0 +1,111 @@
+/* Detail pages and danger zones (#545) */
+@layer components {
+  /* Entity header (Person, Feature page): monogram, title, facts, actions. */
+  .entity { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 20px; margin: 6px 0 20px; }
+  .entity .avatar.lg { width: 56px; height: 56px; border-radius: 16px; font-size: 18px; font-weight: 600;
+    background: color-mix(in oklab, var(--accent) var(--tint), var(--surface)); color: var(--accent); }
+  .entity-main { flex: 1; min-width: min(240px, 100%); display: flex; flex-direction: column; gap: 8px; }
+  .entity h1 { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+    font-size: var(--step-4); font-weight: 600; letter-spacing: -0.03em; line-height: 1.1; overflow-wrap: anywhere; }
+  .entity h1 .mono { letter-spacing: -0.02em; }
+  .entity h1 .tag { font-size: 12.5px; font-weight: 500; letter-spacing: 0; }
+  .entity p { margin: 0; }
+  .entity dl.facts { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; font-size: 14px; }
+  .entity .facts div { display: flex; flex-direction: column; gap: 2px; }
+  .entity .facts dt { font-size: 12.5px; color: var(--muted); }
+  .entity .facts dd { margin: 0; font-weight: 550; font-variant-numeric: tabular-nums; }
+  .entity ~ .kpis, .entity ~ .kpis + * { margin-top: 16px; }
+
+  /* Mini cards: the summary blocks of a detail page. */
+  .card.mini { padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }
+  .card.mini h2 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: var(--step-1); font-weight: 600; }
+  .card.mini h2 .icon { color: var(--muted); }
+  .card.mini h2 .tag { margin-left: auto; }
+  .card.mini ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+  .card.mini p, .card.mini table { margin: 0; font-size: 13px; }
+  .card.mini > a { font-size: 13px; font-weight: 500; }
+  .empty-line { color: var(--muted); font-size: 13px; }
+
+  /* Person story (#1063): headline, facts line, tiles, latest session, features. */
+  :is(.person-risk, .person-meta, .person-tiles, .person-section) { margin: 0 0 18px; }
+  .person-risk { display: flex; gap: 10px; padding: 12px 14px; border-radius: 12px; background: color-mix(in oklab, var(--tone) var(--tint), transparent); }
+  .person-risk > .icon { color: var(--tone); flex: none; margin-top: 2px; }
+  .person-risk strong { color: var(--tone); } .person-risk p { margin: 0; font-size: 13.5px; }
+  .person-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 13px; }
+  .person-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .person-tiles .card { padding: 12px; display: flex; flex-direction: column; }
+  .person-tiles span { font-size: 12.5px; } .person-tiles b { font-size: 20px; font-weight: 600; } .person-tiles .is-bad { color: var(--bad); }
+  .person-section { display: flex; flex-direction: column; gap: 10px; }
+  .person-section h2 { margin: 0; font-size: var(--step-1); font-weight: 600; }
+  .person-head, .person-when { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .person-session { padding: 14px; display: flex; flex-direction: column; gap: 12px; } .person-when { font-weight: 500; }
+  .person-moments { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+  .person-moments li { display: flex; gap: 10px; } .person-moments li > span:nth-child(2) { flex: 1; }
+  .person-moments .dot { flex: none; width: 8px; height: 8px; margin-top: 7px; border-radius: 50%; background: var(--muted); }
+  .person-moments .is-warn .dot { background: var(--warn); } .person-moments .is-bad .dot { background: var(--bad); }
+  .person-moments .is-bad > span:nth-child(2) { color: var(--bad); }
+  .person-session .btn { min-height: 44px; justify-content: center; }
+  .person-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .person-chips li { padding: 4px 10px; border-radius: 999px; background: var(--line-2); font-size: 13px; }
+
+  /* Feature health (#1062): its signals, where people struggle, its pages. */
+  .lbl { font-size: 12.5px; color: var(--muted); }
+  .entity .summary { max-width: 640px; color: var(--ink-2); }
+  .signals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 12px; margin-top: 24px; }
+  .signal { padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+  .signal .num { font-size: 22px; font-weight: 600; color: var(--tone, var(--ink)); }
+  .signal .chg { font-size: 12.5px; color: var(--tone, var(--muted)); }
+  .signal .det { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line-2); }
+  details.why { margin-top: 8px; font-size: 13px; }
+  .sec-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; margin: 24px 0 10px; }
+  .sec-head h2 { margin: 0; font-size: var(--step-2); font-weight: 600; }
+  ul.struggle { list-style: none; margin: 0; padding: 0; overflow: hidden; }
+  .struggle li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 12px 16px; }
+  .struggle li + li { border-top: 1px solid var(--line-2); }
+  .struggle .what { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; }
+  .struggle .title { font-weight: 500; overflow-wrap: anywhere; }
+  .struggle .trend { width: 56px; font-size: 12px; color: var(--tone, var(--muted)); }
+  .its-pages code { flex: 0 1 190px; font-size: 13px; overflow-wrap: anywhere; }
+  .its-pages .sp { flex: 0 0 64px; color: var(--tone, var(--ink)); }
+  .its-pages .why { flex: 1 1 200px; }
+  .pair { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
+  .pair > * { flex: 1 1 300px; }
+
+  /* Danger zone: always the last card of its page. */
+  .card.danger { margin-top: 24px; border-color: color-mix(in oklab, var(--bad) 30%, var(--line)); }
+  .card.danger > h2 { margin: 0 0 4px; display: flex; align-items: center; gap: 8px; font-size: var(--step-2); font-weight: 600; }
+  .card.danger > h2 .icon { color: var(--bad); }
+  .card.danger .item { gap: 12px 24px; padding: 16px 0 4px; }
+  .card.danger .item + .item { margin-top: 12px; }
+  .card.danger .item b { font-weight: 600; }
+  .card.danger .item p { margin: 2px 0 0; max-width: 70ch; color: var(--muted); font-size: 13px; }
+
+  /* Confirmation without script: `?confirm=` renders an open dialog. */
+  .scrim { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 24px; overflow-y: auto;
+    background: color-mix(in oklab, oklch(15% 0.02 285) 45%, transparent); backdrop-filter: blur(2px); }
+  .scrim > dialog.dialog { position: static; inset: auto; margin: 0; max-width: none; max-height: none; width: min(460px, 100%);
+    display: flex; flex-direction: column; gap: 16px; padding: 24px; border: 1px solid var(--line); border-radius: var(--r-l);
+    background: var(--surface); color: var(--ink);
+    box-shadow: 0 24px 60px -20px color-mix(in oklab, oklch(15% 0.02 285) 45%, transparent); }
+  .dialog h2 { margin: 0; font-size: var(--step-2); font-weight: 600; }
+  .dialog p { margin: 0; color: var(--ink-2); }
+  .dialog form { display: flex; flex-direction: column; gap: 16px; margin: 0; }
+  .dialog .field input { width: 100%; }
+  .dialog .actions { justify-content: flex-end; }
+
+  /* Action dialogs (v3 B2): an add form behind a quiet button, a bottom sheet on a phone. */
+  .action-row { margin: 0 0 16px; }
+  .action-dialog { width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 22px; border: 1px solid var(--line);
+    border-radius: 14px; background: var(--surface); color: var(--ink); box-shadow: 0 24px 60px -20px #0006; }
+  .action-dialog::backdrop { background: #0004; }
+  .action-dialog > h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; font-size: var(--step-2); }
+  .action-dialog form { display: flex; flex-direction: column; gap: 16px; margin: 0; }
+  .action-dialog .form-grid { grid-template-columns: 1fr; }
+  /* Sent back with errors: open in the page, as a panel (no script needed). */
+  .action-dialog[open]:not(:popover-open) { position: static; inset: auto; margin: 0 0 24px; width: auto; max-width: 880px; max-height: none; box-shadow: var(--shadow); }
+  @media (max-width: 640px) {
+    .action-dialog:popover-open { inset: auto 0 0; margin: 0; width: 100%; max-width: none; border-radius: 14px 14px 0 0; }
+    .action-dialog .field :is(input, select, textarea) { font-size: 16px; }
+  }
+}
+

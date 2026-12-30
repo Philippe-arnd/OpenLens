@@ -1,0 +1,10 @@
+@layer utilities {
+  /* Skip link (#680): first stop on Tab, hidden until focused. */
+  .skip-link { position: absolute; left: 8px; top: 8px; z-index: 10; padding: 8px 14px; border-radius: var(--r-s);
+    background: var(--ink); color: var(--bg); font-weight: 500; transform: translateY(-200%); }
+  .skip-link:focus { transform: none; }
+  main:focus { outline: none; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+}
+

@@ -1,8 +1,8 @@
-//! The motion rules of `app.css` (#552): everything that moves sits inside
+//! The motion rules of the stylesheet (#552): everything that moves sits inside
 //! `prefers-reduced-motion: no-preference`, nothing animates a layout
 //! property, and the layers stay flat and closed. A small brace walker
 //! reads the stylesheet; it knows comments, strings and parentheses, which
-//! is all `app.css` uses.
+//! is all it uses.
 
 /// One declaration and the preludes of the blocks around it, outermost
 /// first.

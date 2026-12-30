@@ -704,6 +704,7 @@ pub(crate) async fn board_of(
                 user_days,
                 share: part(counted(users, user_days), active_days),
                 success_rate: None,
+                success_of: counted(users, user_days),
                 declared: false,
             }
         })
@@ -751,6 +752,7 @@ pub(crate) async fn board_of(
                     user_days: 0,
                     share: part(0, active_days),
                     success_rate: None,
+                    success_of: 0,
                     declared: true,
                 }),
             }

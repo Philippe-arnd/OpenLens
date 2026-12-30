@@ -400,7 +400,7 @@ fn paths(f: &openlens_featuremap::Feature, x: Option<&openlens_engine::FeaturePa
                 p.muted { "No success event declared, so no path leads to one." }
             } @else if let Some(x) = x {
                 p.muted.small { "The last features users started in the day before reaching it for the first time, last 30 days." }
-                (crate::audience::journey_list(&x.journeys, &|k: &str| k.to_owned()))
+                (crate::flow::journey_list(&x.journeys, &|k: &str| k.to_owned()))
             } @else {
                 p.muted { "The paths are not available right now. Reload the page in a moment." }
             }

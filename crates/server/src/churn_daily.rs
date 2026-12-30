@@ -48,7 +48,7 @@ mod tests {
     /// What Home says of the days, and the people gone on the last one.
     async fn home(state: &AppState, project: &str) -> (State, i64) {
         let b = openlens_engine::board(&state.query, project, &Default::default(), None).await;
-        let daily = b.unwrap().churn.unwrap().daily.unwrap();
+        let daily = b.unwrap().home.churn.unwrap().daily.unwrap();
         (daily.state, daily.days.last().map_or(0, |d| d.churned))
     }
 

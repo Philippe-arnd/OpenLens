@@ -9,13 +9,15 @@ use serde_json::json;
 
 use super::{Access, Caller, Change, Command, Error, Host, short_hash};
 use crate::Filters;
-use crate::goals::{self, Goal, Move, Objective, Status};
+use crate::goals::{self, Behind, Goal, Move, Objective, Standing, Status};
 
 mod hourly;
 mod now;
 mod store;
 pub(crate) use self::hourly::guard_rules;
-pub use self::hourly::{GuardCheck, Measured, MeasuredGoal, Snapshot, hourly, measured, snapshot};
+pub use self::hourly::{
+    GuardCheck, Measured, MeasuredGoal, Snapshot, hourly, measured, ranges, snapshot,
+};
 pub(crate) use self::store::stored;
 use self::store::{GOALS, OBJECTIVES, edit, read};
 
@@ -33,6 +35,10 @@ pub struct GoalRow {
     pub share: bool,
     /// Value now.
     pub current: Option<f64>,
+    /// How sure that value is, and what a share is out of (D-376).
+    pub behind: Behind,
+    /// How it stands against the target.
+    pub standing: Standing,
     /// The target less the value now, in KPI units.
     pub gap: Option<f64>,
     /// Projected value at the deadline: a straight line, not a promise.
@@ -137,6 +143,15 @@ impl Serialize for Evaluated {
                         "day": m.day, "kind": m.kind, "text": m.text,
                     })).collect::<Vec<_>>() },
                 });
+                // Better, too close to call or worse (D-376); none without a
+                // value, or a range for one that is not exact.
+                v["standing"] = json!(r.standing);
+                if let Some(range) = r.behind.spread.range() {
+                    v["range"] = json!(range);
+                }
+                if let Some(n) = r.behind.n {
+                    v["n"] = json!(n);
+                }
                 // The app outcomes behind its KPI (#1077, D-171).
                 if !r.app_outcomes.is_empty() {
                     v["app_outcomes"] = json!(r.app_outcomes);
@@ -211,7 +226,12 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
                 moves,
                 marks: during,
                 app_outcomes,
-                ..goal_row(g, today, &|kpi| goals::kpi_values_with(&b, &w, kpi))
+                ..goal_row(
+                    g,
+                    today,
+                    &|kpi| goals::kpi_values_with(&b, &w, kpi),
+                    &|kpi| goals::behind(&b, &w, kpi),
+                )
             }
         })
         .collect();
@@ -270,10 +290,17 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
 /// The value now of a KPI and its series, oldest first.
 type Values = (Option<f64>, Vec<(String, f64)>);
 
-/// `g` and its guardrails with what `values` says of their KPIs: where it
-/// stands, without what happened in the period.
-fn goal_row(g: Goal, today: chrono::NaiveDate, values: &dyn Fn(&str) -> Values) -> GoalRow {
+/// `g` and its guardrails with what `values` says of their KPIs, and `behind`
+/// of what its own is made from: where it stands, without what happened in
+/// the period.
+fn goal_row(
+    g: Goal,
+    today: chrono::NaiveDate,
+    values: &dyn Fn(&str) -> Values,
+    behind: &dyn Fn(&str) -> Behind,
+) -> GoalRow {
     let (current, series) = values(&g.kpi);
+    let behind = behind(&g.kpi);
     let (st, projected) = goals::status(&g, current, &series, today);
     let (label, _, share) = goals::kpi_info(&g.kpi);
     let days_left = chrono::NaiveDate::parse_from_str(&g.deadline, "%Y-%m-%d")
@@ -302,6 +329,8 @@ fn goal_row(g: Goal, today: chrono::NaiveDate, values: &dyn Fn(&str) -> Values) 
         label,
         share,
         current,
+        standing: goals::standing(current, behind.spread, g.target, g.up),
+        behind,
         projected,
         series,
         days_left,
