@@ -166,6 +166,15 @@ pub struct ProposeInput {
     /// What the agent plans to do.
     #[serde(default)]
     pub note: Option<String>,
+    /// A short question that a person can answer with yes (D-383).
+    #[serde(default)]
+    pub title: Option<String>,
+    /// The amount of work, in a few words.
+    #[serde(default)]
+    pub work: Option<String>,
+    /// The value expected of a measure, by a day.
+    #[serde(default)]
+    pub expected: Option<Expected>,
     /// What the agent expects of the change (#1092, D-235).
     #[serde(default)]
     pub prediction: Option<predictions::Prediction>,
@@ -218,7 +227,11 @@ impl Command for Propose {
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ProposeInput) -> Result<Action, Error> {
         let options = options(&input.options)?;
+        let title = terms::title(input.title.as_deref())?;
+        let work = terms::work(input.work.as_deref())?;
         let p = project(host, &input.project).await?;
+        let map = host.feature_map(&p.id).await.map(|(m, _)| m);
+        let value = terms::expected(input.expected, map.as_ref(), today())?;
         let Everything { all, tracked, .. } = everything(host, &p).await?;
         let a = find(all, &input.id)?;
         if a.state == State::Dismissed {
@@ -274,6 +287,9 @@ impl Command for Propose {
         let proposal = Proposal {
             day: ymd(today()),
             note: bounded(input.note.as_deref().unwrap_or("")),
+            title,
+            work,
+            expected: value,
             draft,
             reader: input.reader,
             case,

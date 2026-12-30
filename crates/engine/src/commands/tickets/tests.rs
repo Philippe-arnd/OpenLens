@@ -463,6 +463,9 @@ fn a_finding_gone_falls_back_to_its_ticket_or_its_proposal() {
         proposed: Some(crate::commands::actions::Proposal {
             day: "2026-12-01".into(),
             note: String::new(),
+            title: None,
+            work: None,
+            expected: None,
             draft: Draft {
                 ticket: Ticket {
                     title: "proposed".into(),

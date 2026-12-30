@@ -494,3 +494,43 @@ async fn a_finding_revised_since_it_was_read_is_not_approved() {
         assert_eq!(a.state, State::Approved);
     }
 }
+
+/// The question, the work and the value expected (D-383) reach the person
+/// and the agent as they were given, beside the title of the finding.
+#[tokio::test]
+async fn a_proposal_gives_its_question_its_work_and_what_it_expects() {
+    let (h, p) = Shop::new();
+    let me = Caller::default();
+    let id = actions::id_of(&p.id, "finding", NOTED);
+    let by = (chrono::Utc::now() + chrono::Duration::days(20))
+        .format("%Y-%m-%d")
+        .to_string();
+    let given = ProposeInput {
+        title: Some("Shorten the form?".into()),
+        work: Some("half a day".into()),
+        expected: Some(actions::Expected {
+            metric: "task_completion".into(),
+            value: 0.6,
+            by: by.clone(),
+        }),
+        ..propose(&p, &id)
+    };
+    let late = ProposeInput {
+        expected: given.expected.clone().map(|e| actions::Expected {
+            by: "2026-01-01".into(),
+            ..e
+        }),
+        ..given.clone()
+    };
+    let r = actions::Propose::run(&h, &me, late).await;
+    assert!(matches!(&r, Err(Error::Invalid(m)) if m.contains("expected.by")));
+    let a = actions::Propose::run(&h, &me, given).await.unwrap();
+    let shown = serde_json::to_value(&inbox(&h, &p).await.waiting[0]).unwrap();
+    for v in [serde_json::to_value(&a).unwrap(), shown] {
+        assert_eq!(v["proposed_title"], "Shorten the form?");
+        assert_eq!(v["title"], a.finding.title);
+        assert_eq!(v["work"], "half a day");
+        let value = serde_json::json!({"metric": "task_completion", "value": 0.6, "by": by});
+        assert_eq!(v["expected"], value);
+    }
+}
