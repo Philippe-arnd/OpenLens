@@ -44,7 +44,7 @@ impl Visits {
         Self {
             visits,
             good,
-            share: (visits > 0).then(|| good as f64 / visits as f64),
+            share: (visits > 0).then_some(good as f64 / visits as f64),
             share_range: ranges::Range::of(good, visits),
         }
     }
@@ -237,7 +237,7 @@ pub(crate) async fn read(
     let vitals = VISIT_VITALS
         .iter()
         .map(|(name, c)| VitalVisits {
-            name: *name,
+            name,
             visits: Visits::of(
                 int(row, &format!("{c}_good")),
                 int(row, &format!("{c}_visits")),
