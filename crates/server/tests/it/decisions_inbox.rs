@@ -113,6 +113,10 @@ async fn ask_for_more_reaches_the_agent_and_its_answer_comes_back() {
         said.contains("Read it again") && said.contains(PAGE),
         "{said}"
     );
+    // On the card it is about, each form with the mark of that card (#1329).
+    assert!(said.contains(&format!(r#"class="ncard card on" id="card-{id}""#)));
+    let marks = said.matches(&format!(r#"name="seen" value="{mark}""#));
+    assert_eq!(marks.count(), 3, "{said}");
     let expect = &format!("seen={mark}&direction=improve&confidence=60&size=");
     assert_eq!(
         post_form(&h, &approve, &admin, expect).await,

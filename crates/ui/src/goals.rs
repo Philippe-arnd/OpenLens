@@ -31,7 +31,7 @@ pub(crate) fn kpi_fmt(v: f64, share: bool) -> String {
 }
 
 /// A day in words: "31 March", with its year when it is not this one.
-fn day_in_words(day: &str) -> String {
+pub(crate) fn day_in_words(day: &str) -> String {
     chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").map_or_else(
         |_| day.to_owned(),
         |d| {

@@ -103,3 +103,43 @@ impl Command for Curve {
         })
     }
 }
+
+/// The curves of the cards of a page.
+#[derive(Debug, Clone, Default)]
+pub struct Curves {
+    /// By the id of the action: its curve, or why it could not be read.
+    pub of: BTreeMap<String, Result<Option<CardCurve>, String>>,
+    /// The releases of production: their first day (YYYY-MM-DD) and name.
+    pub releases: Vec<(String, String)>,
+    /// The releases could not be read.
+    pub releases_unread: bool,
+}
+
+/// The curves of the actions `ids`. One that cannot be read says so for
+/// itself; without the releases, the curves show without their marks.
+pub async fn curves<H: Host>(host: &H, project: &str, ids: &[&str]) -> Curves {
+    let mut out = Curves::default();
+    for id in ids {
+        let input = CurveInput {
+            project: project.to_owned(),
+            id: (*id).to_owned(),
+        };
+        let read = Curve::run(host, &Caller::default(), input).await;
+        out.of.insert(
+            (*id).to_owned(),
+            read.map(|c| c.curve).map_err(|e| e.to_string()),
+        );
+    }
+    if out.of.values().any(|c| matches!(c, Ok(Some(_)))) {
+        match crate::board_filters::releases_seen(host.query(), project).await {
+            Ok(all) => {
+                out.releases = all
+                    .into_iter()
+                    .filter_map(|r| Some((r.first_seen.get(..10)?.to_owned(), r.release)))
+                    .collect();
+            }
+            Err(_) => out.releases_unread = true,
+        }
+    }
+    out
+}

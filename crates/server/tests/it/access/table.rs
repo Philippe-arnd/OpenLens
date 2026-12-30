@@ -617,6 +617,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/assets/filters/{file}", Public),
     ("GET", "/assets/info/{file}", Public),
     ("GET", "/assets/goal/{file}", Public),
+    ("GET", "/assets/cards/{file}", Public),
     ("GET", "/assets/favicon.svg", Public),
     ("GET", "/favicon.ico", Public),
     ("GET", "/theme/{mode}", Public),

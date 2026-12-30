@@ -18,6 +18,7 @@ use openlens_engine::commands::actions::{
 };
 use openlens_engine::commands::learnings::predictions::Prediction;
 use openlens_engine::commands::{Caller, Command, Error, Host};
+use openlens_ui::ActionsAt;
 use serde::Deserialize;
 
 use crate::AppState;
@@ -38,19 +39,31 @@ fn not_found() -> Response {
     )
 }
 
-/// Why a decision was not taken, with the way back to the list: it may have
-/// changed since the person read it (D-325).
-fn undecided(id: &str, title: &str, e: &Error) -> Response {
+/// Why a decision was not taken, on the card it is about, with what was
+/// typed: it may have changed since the person read it (D-325). Only an
+/// admin posts here.
+async fn undecided(
+    (state, headers): (&AppState, &HeaderMap),
+    id: &str,
+    (title, e): (&str, &Error),
+    at: ActionsAt,
+) -> Response {
     if matches!(e, Error::NotFound) {
         return not_found();
     }
-    let body = maud::html! {
-        (e.to_string()) " " a href={ "/p/" (id) "/actions" } { "Back to Next actions" }
+    let at = ActionsAt {
+        refused: Some(format!("{title}. {e}")),
+        ..at
     };
-    html_page(
-        StatusCode::BAD_REQUEST,
-        openlens_ui::message_html(title, body),
-    )
+    show((state, headers), id, &at, true, StatusCode::BAD_REQUEST).await
+}
+
+/// The card of the action `action`.
+fn card(action: &str) -> ActionsAt {
+    ActionsAt {
+        card: Some(action.to_owned()),
+        ..ActionsAt::default()
+    }
 }
 
 /// After a decision that is stored: the list, or a page that says what could
@@ -77,24 +90,40 @@ pub(crate) async fn page(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    let Some(p) = state.project(&id).await else {
+    let at = ActionsAt::default();
+    show((&state, &headers), &id, &at, v.admin, StatusCode::OK).await
+}
+
+/// The page, opened as `at` says.
+async fn show(
+    (state, headers): (&AppState, &HeaderMap),
+    id: &str,
+    at: &ActionsAt,
+    admin: bool,
+    status: StatusCode,
+) -> Response {
+    let Some(p) = state.project(id).await else {
         return not_found();
     };
     let orders =
-        crate::orders::view(&state, &headers, &p.id).unwrap_or_else(|e| openlens_ui::OrdersView {
+        crate::orders::view(state, headers, &p.id).unwrap_or_else(|e| openlens_ui::OrdersView {
             unavailable: Some(e.to_string()),
             ..openlens_ui::OrdersView::default()
         });
     let orders = openlens_ui::orders_section(&info(&p), &orders);
-    match cmd::inbox(&state, &p.id).await {
-        Ok(out) => html_page(
-            StatusCode::OK,
-            openlens_ui::next_actions(&info(&p), &out, v.admin, &orders),
-        ),
+    match cmd::inbox(state, &p.id).await {
+        Ok(out) => {
+            let ids: Vec<&str> = out.waiting.iter().map(|d| d.action.id.as_str()).collect();
+            let curves = Box::pin(cmd::curves(state, &p.id, &ids)).await;
+            html_page(
+                status,
+                openlens_ui::next_actions(&info(&p), &out, &curves, at, admin, &orders),
+            )
+        }
         Err(e) => {
             let title = "Next actions are not available now";
             let page = (StatusCode::SERVICE_UNAVAILABLE, title);
-            crate::documents::failed_page(&state, &p.id, page, &e)
+            crate::documents::failed_page(state, &p.id, page, &e)
         }
     }
 }
@@ -108,9 +137,10 @@ pub(crate) async fn approve(
     Path((id, action)): Path<(String, String)>,
     Form(f): Form<crate::learnings::ExpectForm>,
 ) -> Response {
+    let (here, at) = ((&state, &headers), card(&action));
     let prediction = match f.prediction() {
         Ok(p) => p,
-        Err(e) => return undecided(&id, "Can't approve it", &e),
+        Err(e) => return undecided(here, &id, ("Not approved", &e), at).await,
     };
     let input = ApproveInput {
         project: id.clone(),
@@ -130,7 +160,7 @@ pub(crate) async fn approve(
             );
             decided(&id, &a)
         }
-        Err(e) => undecided(&id, "Can't approve it", &e),
+        Err(e) => undecided(here, &id, ("Not approved", &e), at).await,
     }
 }
 
@@ -151,6 +181,10 @@ pub(crate) async fn ask_more(
     Path((id, action)): Path<(String, String)>,
     Form(f): Form<AskForm>,
 ) -> Response {
+    let at = ActionsAt {
+        note: f.note.clone(),
+        ..card(&action)
+    };
     let input = AskInput {
         project: id.clone(),
         id: action,
@@ -164,7 +198,7 @@ pub(crate) async fn ask_more(
             crate::privacy::audit(&state, &headers, Some(&id), "action.ask_more", &detail);
             decided(&id, &a)
         }
-        Err(e) => undecided(&id, "Can't ask for more", &e),
+        Err(e) => undecided((&state, &headers), &id, ("Not asked", &e), at).await,
     }
 }
 
@@ -184,6 +218,10 @@ pub(crate) async fn dismiss(
     Path((id, action)): Path<(String, String)>,
     Form(f): Form<DismissForm>,
 ) -> Response {
+    let at = ActionsAt {
+        reason: f.reason.clone(),
+        ..card(&action)
+    };
     let input = DismissInput {
         project: id.clone(),
         id: action,
@@ -197,7 +235,7 @@ pub(crate) async fn dismiss(
             crate::privacy::audit(&state, &headers, Some(&id), "action.dismiss", &detail);
             decided(&id, &a)
         }
-        Err(e) => undecided(&id, "Can't dismiss it", &e),
+        Err(e) => undecided((&state, &headers), &id, ("Not dismissed", &e), at).await,
     }
 }
 
@@ -217,6 +255,7 @@ pub(crate) async fn undo(
     Path((id, action)): Path<(String, String)>,
     Form(f): Form<UndoForm>,
 ) -> Response {
+    let at = card(&action);
     let input = UndoInput {
         project: id.clone(),
         id: action,
@@ -227,7 +266,7 @@ pub(crate) async fn undo(
             crate::privacy::audit(&state, &headers, Some(&id), "action.undo", &a.finding.title);
             decided(&id, &a)
         }
-        Err(e) => undecided(&id, "Can't undo it", &e),
+        Err(e) => undecided((&state, &headers), &id, ("Not undone", &e), at).await,
     }
 }
 
@@ -243,14 +282,14 @@ pub(crate) async fn predict(
     let said = f.prediction().and_then(|p| {
         p.ok_or_else(|| Error::Invalid("Say what you expect of this change.".into()))
     });
-    let title = "Can't keep what you expect";
+    let (title, at) = ("What you expect is not kept", card(&action));
     let input = match said {
         Ok(prediction) => PredictInput {
             project: id.clone(),
             id: action,
             prediction,
         },
-        Err(e) => return undecided(&id, title, &e),
+        Err(e) => return undecided((&state, &headers), &id, (title, &e), at).await,
     };
     let caller = crate::commands::caller(&state, &headers);
     match cmd::Predict::run(&state, &caller, input).await {
@@ -258,7 +297,7 @@ pub(crate) async fn predict(
             crate::privacy::audit(&state, &headers, Some(&id), "action.predict", &a.title);
             Redirect::to(&format!("/p/{id}/actions")).into_response()
         }
-        Err(e) => undecided(&id, title, &e),
+        Err(e) => undecided((&state, &headers), &id, (title, &e), at).await,
     }
 }
 

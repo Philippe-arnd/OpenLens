@@ -114,6 +114,26 @@ pub(super) async fn goal_js(Path(file): Path<String>) -> Response {
         .into_response()
 }
 
+/// The script of the cards of Next actions (#1329, D-136), like
+/// [`password_toggle_js`].
+pub(super) async fn cards_js(Path(file): Path<String>) -> Response {
+    if file != openlens_ui::cards_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        openlens_ui::CARDS_JS,
+    )
+        .into_response()
+}
+
 /// The info bubbles' hover script (#1304, D-136), like
 /// [`password_toggle_js`].
 pub(super) async fn info_js(Path(file): Path<String>) -> Response {
@@ -277,6 +297,15 @@ mod tests {
         let ok = goal_js(Path(openlens_ui::goal_file().to_owned())).await;
         assert_eq!(ok.status(), StatusCode::OK);
         let old = goal_js(Path("0000000000000000.js".to_owned())).await;
+        assert_eq!(old.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// #1329: the script of the cards answers at its hashed name only.
+    #[tokio::test]
+    async fn the_cards_script_answers_at_its_hashed_name_only() {
+        let ok = cards_js(Path(openlens_ui::cards_file().to_owned())).await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        let old = cards_js(Path("0000000000000000.js".to_owned())).await;
         assert_eq!(old.status(), StatusCode::NOT_FOUND);
     }
 

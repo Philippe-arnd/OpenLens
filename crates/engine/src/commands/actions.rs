@@ -57,7 +57,7 @@ mod terms;
 mod undo;
 mod waiting;
 pub use ask_more::{AskInput, AskMore, Asked};
-pub use curve::{ActionCurve, Curve, CurveInput};
+pub use curve::{ActionCurve, Curve, CurveInput, Curves, curves};
 use decide::unkept;
 pub use decide::{Approve, ApproveInput, Dismiss, DismissInput};
 pub use facts::{Fact, Tag};

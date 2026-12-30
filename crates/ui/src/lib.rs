@@ -73,6 +73,8 @@ mod heatmap;
 mod icons;
 mod info_script;
 pub use info_script::{INFO_JS, info_file, info_src, info_tag};
+mod cards_script;
+pub use cards_script::{CARDS_JS, cards_file, cards_src, cards_tag};
 mod goal_script;
 pub use goal_script::{GOAL_JS, goal_file, goal_src, goal_tag};
 mod live;
@@ -190,7 +192,7 @@ pub use maintainers::{MemberStart, SharedProject, invite_maintainers_page, membe
 pub use maintenance::{MaintenanceRow, MaintenanceView, maintenance_card};
 pub use manage::*;
 pub use my_tokens::{MyTokensView, my_tokens};
-pub use next_actions::next_actions;
+pub use next_actions::{ActionsAt, next_actions};
 use openlens_engine::{Board, EventRow, Filters};
 pub use pages_page::*;
 pub use people::*;
