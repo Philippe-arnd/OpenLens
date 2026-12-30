@@ -327,6 +327,9 @@ pub fn replays(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &ReplaysView<'_>)
                     (choices(p.id, f, v))
                 }
                 (in_use(p.id, f, v))
+                @if v.view != View::default() {
+                    p.muted.small { "How long a session was active is known for the " (openlens_replay::LIST_LIMIT) " latest recordings at most: only those are in this list and in its numbers." }
+                }
                 @if unread > 0 {
                     p.muted.small {
                         (count_of(unread as i64, "session is", "sessions are")) " not read yet: what happened there comes once the session is over."
