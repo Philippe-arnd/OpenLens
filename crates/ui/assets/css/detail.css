@@ -102,7 +102,7 @@
   .action-dialog form { display: flex; flex-direction: column; gap: 16px; margin: 0; }
   .action-dialog .form-grid { grid-template-columns: 1fr; }
   /* Sent back with errors: open in the page, as a panel (no script needed). */
-  .action-dialog[open]:not(:popover-open) { position: static; inset: auto; margin: 0 0 24px; width: auto; max-width: 880px; max-height: none; box-shadow: var(--shadow); }
+  .action-dialog[open]:not(:popover-open) { position: relative; inset: auto; margin: 0 0 24px; width: auto; max-width: 880px; max-height: none; box-shadow: var(--shadow); }
   @media (max-width: 640px) {
     .action-dialog:popover-open { inset: auto 0 0; margin: 0; width: 100%; max-width: none; border-radius: 14px 14px 0 0; }
     .action-dialog .field :is(input, select, textarea) { font-size: 16px; }

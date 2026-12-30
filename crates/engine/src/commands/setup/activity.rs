@@ -239,6 +239,7 @@ pub fn sentence(action: &str, detail: &str) -> String {
         "survey.delete" => "Deleted a survey".to_owned(),
         "action.propose" => "Asked for your approval of a next action".to_owned(),
         "goal.set" => "Set a goal".to_owned(),
+        "goal.change" => "Changed a goal".to_owned(),
         "goal.remove" => "Removed a goal".to_owned(),
         "objective.set" => "Set an objective".to_owned(),
         "alerts.update" => "Changed the alert settings".to_owned(),

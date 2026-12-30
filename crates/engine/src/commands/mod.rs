@@ -132,6 +132,7 @@ pub const fn spec<C: Command>() -> Spec {
 pub const REGISTRY: &[Spec] = &[
     spec::<goals::List>(),
     spec::<goals::Set>(),
+    spec::<goals::ChangeGoal>(),
     spec::<goals::Delete>(),
     spec::<goals::SetObjective>(),
     spec::<goals::DeleteObjective>(),

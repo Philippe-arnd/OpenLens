@@ -321,6 +321,7 @@ pub(super) async fn numbers<H: Host>(
                 let g = ev
                     .rows
                     .iter()
+                    .chain(&ev.past)
                     .find(|g| g.goal.id == *id)
                     .ok_or_else(|| Error::Invalid("No such goal.".into()))?;
                 let value = |label: String, v: f64| Number {

@@ -48,6 +48,7 @@ mod feature_days;
 mod feature_parts;
 mod feedback_themes;
 mod followup_cohorts;
+mod goals_ended;
 mod goals_hourly;
 mod instance_status_page;
 mod jobs;
