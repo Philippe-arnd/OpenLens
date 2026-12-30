@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used)]
 use super::*;
 use openlens_engine::slo::{Report, Slo, WindowFigure};
 
