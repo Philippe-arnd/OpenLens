@@ -490,6 +490,9 @@ mod tests {
 mod behaviour_tests;
 
 #[cfg(test)]
+mod colour_tests;
+
+#[cfg(test)]
 mod diff_tests {
     #[test]
     fn line_diff_keeps_common_lines() {
