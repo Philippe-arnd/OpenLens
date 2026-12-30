@@ -351,6 +351,7 @@ mod tests {
             p95_ms: 50.0,
             trend_p95_ms: vec![Some(25.0), None, Some(50.0), Some(250.0)],
             change: None,
+            p95_range: None,
             browser_failed: None,
         };
         let mut r = routes(vec![route]);
@@ -377,6 +378,7 @@ mod tests {
             p95_ms: 50.0,
             trend_p95_ms: Vec::new(),
             change: None,
+            p95_range: None,
             browser_failed: None,
         }
     }

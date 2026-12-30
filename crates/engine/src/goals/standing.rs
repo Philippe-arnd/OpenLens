@@ -122,9 +122,11 @@ pub fn standing(value: Option<f64>, spread: Spread, target: f64, up: bool) -> St
 #[must_use]
 pub fn goal_of<'a>(goals: &'a [Goal], kpi: &str, today: NaiveDate) -> Option<&'a Goal> {
     let today = today.format("%Y-%m-%d").to_string();
+    // A goal in releases runs until they are out, whatever the day reckoned.
+    let runs = |g: &Goal| g.open() && (g.releases.is_some() || g.deadline >= today);
     let of_kpi = || goals.iter().filter(move |g| g.kpi == kpi);
     of_kpi()
-        .filter(|g| g.deadline >= today)
+        .filter(|g| runs(g))
         .min_by(|a, b| a.deadline.cmp(&b.deadline))
         .or_else(|| of_kpi().max_by(|a, b| a.deadline.cmp(&b.deadline)))
 }

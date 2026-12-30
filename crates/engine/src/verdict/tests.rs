@@ -235,6 +235,8 @@ fn a_guardrail_crossed_and_a_goal_are_given_with_their_bar() {
             up: false,
         }],
         releases: None,
+        releases_from: None,
+        ended: None,
     };
     let mut cur = side("v2", 120, 400, 8);
     cur.bounced = 130;

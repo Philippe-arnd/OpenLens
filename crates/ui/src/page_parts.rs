@@ -61,8 +61,9 @@ pub(crate) fn page_header(title: &str, line: Markup, actions: Markup) -> Markup 
 /// The ⋯ menu of a page header (v3 B6, #1028): a quiet icon button and
 /// a native popover holding the page's secondary actions, links or
 /// buttons, a destructive one last with the `danger` class (it still goes
-/// through its confirmation). No script. One per page: the stylesheet
-/// anchors the menu under its button by a fixed anchor name.
+/// through its confirmation). No script. A page may hold several, one per
+/// line for example, each with its own `id`: the browser anchors a menu to
+/// the button that opened it.
 pub(crate) fn more_menu(id: &str, label: &str, items: Markup) -> Markup {
     html! {
         button.btn.ghost.more-btn type="button" popovertarget=(id) aria-label=(label) title=(label) { (icon("more")) }

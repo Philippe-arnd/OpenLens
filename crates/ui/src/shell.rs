@@ -580,6 +580,8 @@ fn page(
     let toast = body.0.contains(crate::toast_script::MARK);
     let filters = body.0.contains(crate::filters_script::MARK)
         || context.0.contains(crate::filters_script::MARK);
+    // The info bubbles open on hover too (#1304).
+    let bubbles = crate::info_script::needed(&body.0);
     // The Ctrl K palette (#1028 B3) needs a project: Go to… looks names
     // up in one.
     let palette = project.map(|p| goto::palette(p, viewer_is_admin()));
@@ -599,6 +601,7 @@ fn page(
                 @if palette.is_some() { (PreEscaped(crate::palette_tag())) }
                 @if filters { (PreEscaped(crate::filters_tag())) }
                 @if toast { (PreEscaped(crate::toast_tag())) }
+                @if bubbles { (PreEscaped(crate::info_tag())) }
             }
             body {
                 // #680: the first Tab stop skips the sidebar (WCAG 2.4.1).

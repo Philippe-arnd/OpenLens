@@ -10,6 +10,12 @@
   var FIELD = "input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled])";
   document.querySelectorAll("dialog.action-dialog").forEach(function (d) {
     var opener = document.querySelector('[popovertarget="' + d.id + '"]:not([popovertargetaction=hide])');
+    // Several buttons may open the same dialog: the focus goes back to the
+    // one that was used.
+    d.addEventListener("beforetoggle", function (e) {
+      var a = document.activeElement;
+      if (e.newState === "open" && a && a.getAttribute("popovertarget") === d.id) opener = a;
+    });
     d.addEventListener("toggle", function (e) {
       if (e.newState === "open") {
         var f = d.querySelector(FIELD);
