@@ -24,7 +24,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/alerts",
         "read",
-        "Alert settings: the alerts that need no rule, quiet hours, the probe's path, email. Webhooks and ntfy topics are alert channels (`/alert-channels`).",
+        "Alert settings: the alerts that need no rule, quiet hours, the probe's path, email. `email_delivery` is the last alert email: `state` (`not_set_up` when this server has no SMTP, `none` when no alert email was sent yet, `delivered`, `failed`), `at` (Unix seconds), `rule` and `error`. Webhooks and ntfy topics are alert channels (`/alert-channels`).",
     ),
     (
         "PUT",

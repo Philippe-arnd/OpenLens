@@ -8,7 +8,9 @@ pub(super) async fn view(
     project: &str,
     channels: Option<maud::Markup>,
 ) -> Result<openlens_ui::AlertsView, Error> {
-    let a = alerts::GetSettings::run(state, &Caller::default(), project_input(project)).await?;
+    let a = alerts::GetSettings::run(state, &Caller::default(), project_input(project))
+        .await?
+        .settings;
     Ok(openlens_ui::AlertsView {
         down: a.down,
         down_wait: a.down_wait,
