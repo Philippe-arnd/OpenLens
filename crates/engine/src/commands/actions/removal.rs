@@ -63,7 +63,7 @@ pub(super) async fn drafted<H: Host>(
     };
     let (m, v) = host.feature_map(&p.id).await.ok_or_else(gone)?;
     let key = m.current_key(key).ok_or_else(gone)?;
-    let cost = subtraction::read(host, &p.id, PRODUCTION, &m, v)
+    let cost = subtraction::read(host, &p.id, PRODUCTION, &m, v, EFFORT_DAYS)
         .await
         .map_err(|e| Error::Unavailable(e.to_string()))?
         .features
