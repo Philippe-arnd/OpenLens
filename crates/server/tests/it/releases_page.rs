@@ -23,10 +23,19 @@ async fn seeded() -> Harness {
     h
 }
 
-async fn page(h: &Harness, cookie: &str, query: &str) -> (StatusCode, String) {
+/// The page once its comparison is there: it does not wait for a long one
+/// (D-481), and has it when it is opened again.
+pub(super) async fn page(h: &Harness, cookie: &str, query: &str) -> (StatusCode, String) {
     let path = format!("/p/default/releases{query}");
-    let r = get(h, &path, Some(cookie), false).await;
-    (r.status(), body_text(r).await)
+    for _ in 0..600 {
+        let r = get(h, &path, Some(cookie), false).await;
+        let (status, html) = (r.status(), body_text(r).await);
+        if !html.contains("The releases are being compared") {
+            return (status, html);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the releases were never compared");
 }
 
 /// The card of the comparison.
@@ -115,6 +124,31 @@ async fn a_comparison_that_cannot_be_read_leaves_the_list() {
     assert_eq!(status, StatusCode::OK);
     assert!(top(&html).contains("could not be read right now"), "{html}");
     assert!(html.contains(r#"id="release-v1""#), "{html}");
+}
+
+/// D-481: the list comes before any comparison is read, and says that the
+/// better and worse counts are for later.
+#[tokio::test]
+async fn the_list_does_not_wait_for_the_comparison() {
+    use openlens_engine::commands::Caller;
+    use openlens_engine::commands::releases::{ListInput, listed, newest_for_page};
+    let mut h = seeded().await;
+    h.state.query = h
+        .state
+        .query
+        .failing_for_tests(&["SELECT g.release AS release, g.fp AS fp"])
+        .keeping_long();
+    let input = ListInput {
+        project: "default".into(),
+        environment: None,
+    };
+    let l = listed(&*h.state, &Caller::default(), &input).await.unwrap();
+    assert_eq!(l.releases.releases[0].release, "v3");
+    assert!(l.releases.latest.is_none() && l.uncounted);
+    let mut r = l.releases;
+    newest_for_page(&*h.state, &l.project, &l.environment, &mut r)
+        .await
+        .unwrap_err();
 }
 
 /// Notes that cannot be read are not days without a note.

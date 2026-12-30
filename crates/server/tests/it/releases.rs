@@ -380,7 +380,7 @@ async fn a_release_that_breaks_a_key_route_names_it_in_its_finding_and_on_the_re
     assert!(backend.contains("POST /api/auth/sign-in"), "{lead}");
     assert!(backend.contains(">Key<"), "tagged a key action: {lead}");
 
-    let page = body_text(get(&h, "/p/default/releases", Some(&owner), false).await).await;
+    let (_, page) = super::releases_page::page(&h, &owner, "").await;
     // Its line of the list, open: what was concluded, then its layers.
     let line = r#"id="release-v2""#;
     let latest = &page[page.find(line).expect("the newest release")..];

@@ -78,6 +78,8 @@ COUNTS_S = 10 * 60
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 FLUSHED = "flushed events to parquet"
+# What the Releases page says until its comparison is there.
+LATER = b"The releases are being compared"
 COMPUTED = re.compile(r"board computed .*?\bms=(\d+) key=(.*)")
 # What the server says itself of a disk that made a capture wait (from half a
 # second): crates/storage/src/wal.rs and crates/server/src/capture.rs.
@@ -202,17 +204,27 @@ class Server:
         still answer 200, since a slow page is streamed."""
         cookie = self.cookie + (f"; tz={zone}" if zone else "")
         cpu, t = self.cpu()["usage_usec"], time.monotonic()
+        body = b""
         try:
             r, body = self.ask("GET", path, headers={"cookie": cookie})
             ok = r.status == 200 and b"t show that" not in body and b"t finish this page" not in body
         except (OSError, http.client.HTTPException) as e:
             print(f"{path}: {e!r}", file=sys.stderr)
             ok = False
-        return {
-            "s": round(time.monotonic() - t, 3),
-            "cpu_s": round((self.cpu()["usage_usec"] - cpu) / 1e6, 2),
-            "ok": ok,
-        }
+        took = round(time.monotonic() - t, 3)
+        out = {"s": took, "cpu_s": round((self.cpu()["usage_usec"] - cpu) / 1e6, 2), "ok": ok}
+        # A page that came before one of its parts (D-481): `s` is until the
+        # whole of it can be read, as before, and `first_s` until it came.
+        while ok and LATER in body and time.monotonic() - t < COUNTS_S:
+            # As long as the page took: it takes the processor from the rest.
+            time.sleep(took)
+            try:
+                r, body = self.ask("GET", path, headers={"cookie": cookie})
+                ok = r.status == 200
+            except (OSError, http.client.HTTPException):
+                ok = False
+            out |= {"first_s": took, "s": round(time.monotonic() - t, 3), "ok": ok and LATER not in body}
+        return out
 
     def cpu(self):
         return counters(CGROUP / "cpu.stat")

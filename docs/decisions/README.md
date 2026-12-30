@@ -376,3 +376,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-450](D-450.md) | 2026-12-30 | Lists apply their search as you type; scripts may do more for interactions, 32 kB in all (owner decision); amends D-136 and D-164 | accepted |
 | [D-451](D-451.md) | 2026-12-30 | An app may give the name of a person (`display_name`), for the pages alone (to confirm by the owner) | accepted |
 | [D-480](D-480.md) | 2026-12-30 | A board over closed days keeps its server requests and capture coverage with its other period blocks, and the board of a role takes them from the board of everyone; amends D-064 | accepted |
+| [D-481](D-481.md) | 2026-12-30 | The Releases page shows its list first and waits one second at most for the comparison, which goes on behind the page | accepted |
