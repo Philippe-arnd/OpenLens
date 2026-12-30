@@ -842,6 +842,13 @@ mod tests {
         })
         .await;
         assert_eq!(viewer.surveys, 2);
+        // A project that has no survey any more, or never had one.
+        let none = read(Ask {
+            surveys: Some(&[]),
+            ..ask
+        })
+        .await;
+        assert_eq!((none.surveys, none.total), (2, without.total));
         let json = serde_json::to_string(&viewer).unwrap();
         assert!(
             !json.contains("too slow") && !json.contains("words"),
