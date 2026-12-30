@@ -247,12 +247,20 @@ async fn the_retention_curve_is_the_churn_reports_on_rolled_days() {
             window: r.window,
             users: r.arrived,
             survival: r.survival,
+            followed_days: r.followed_days,
             median_days: r.median_days,
         });
     }
     assert_eq!(told[0].users, 5);
     assert_ne!(told[0].survival, told[1].survival, "someone cancelled");
     assert_eq!(told[2].users, 3);
+    // Until now for who is still here, until they left for the others: the
+    // curve goes no further.
+    let followed: Vec<_> = told.iter().map(|t| t.followed_days).collect();
+    assert_eq!(followed, [Some(40), Some(40), Some(30)]);
+    for t in &told {
+        assert_eq!(t.survival.last().map(|p| p.0), t.followed_days);
+    }
 
     // From the events, then from the tables of the days that are over, whose
     // events are gone.
@@ -349,6 +357,7 @@ async fn long_time_customers_are_not_new_users() {
             window: r.window,
             users: r.arrived,
             survival: r.survival,
+            followed_days: r.followed_days,
             median_days: r.median_days,
         };
         assert_eq!(stay(&q, "p", None, &f).await.unwrap(), told);

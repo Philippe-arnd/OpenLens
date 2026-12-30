@@ -417,9 +417,11 @@ fn arrivals(c: &ChurnReport) -> Markup {
             (section("By role", html! {
                 div.scroll { table {
                     thead { tr { th scope="col" { "Role" } (th_num("Users")) (th_num("Still here at 30 days")) } }
-                    tbody { @for (r, n, s) in &c.by_role { tr { th scope="row" { (r) } td.num { (compact(*n)) } td.num { (pct(*s)) } } } }
+                    tbody { @for (r, n, s) in &c.by_role { tr { th scope="row" { (r) } td.num { (compact(*n)) } td.num {
+                        @if let Some(s) = s { (pct(*s)) } @else { span.muted { "not known yet" } }
+                    } } } }
                 } }
-                p.muted.small { "Users first seen in these 90 days." }
+                p.muted.small { "Users first seen in these 90 days. A share is not known yet when nobody with the role was followed for 30 days." }
             }))
         }
     }
