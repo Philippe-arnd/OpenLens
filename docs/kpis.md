@@ -274,6 +274,14 @@ Shown only when the app's server records its subscriptions (D-251): People › R
 
 A goal targets one of the KPIs below (#235, #272). Goals read the fixed windows, and their trend is a straight line through the KPI per release when releases give it, else per week (the last 12 weeks), projected to the deadline once there are 3 points. A goal shows its value, target, gap, days left and projection; its status is a fact: *reached*, *missed* (the deadline passed without reaching it), *open* or *not measured* (D-216). The business KPIs (D-119) are offered, in the Goals page, `set_goal` and `goals.set`, **only when their data exists** for the project; otherwise `goals` lists them under `not_available` with why, and setting one is refused with that reason. Higher is better for all of them.
 
+**Against the goal** (D-376): `standing` says how the value stands against the target that you set, and gives a measure its colour. It is not a judgement by OpenLens (D-200, D-253).
+
+- **A share** has its 95% range. `better`: the whole range is on the side you want. `close`: the target is inside the range, its two ends included, so it is too close to call. `worse`: the whole range is on the other side.
+- **A number of people** is exact: `better` at the target or past it, else `worse`.
+- **`none`:** no value, or a value without a known range (an average, a p75, an amount, or a share whose total is not known).
+
+`goals` gives it for each goal, with the `range` and what the share is out of (`n`). `board` gives it in `goal_standings` for its own measures, over the board's window and filters, so the value can differ from the one of the goal. With several goals on one KPI, the open one with the nearest deadline counts, else the last one that ended.
+
 | Goal KPI | Definition | Weekly trend |
 | --- | --- | --- |
 | Engagement and technical | Sessions with errors, bounce rate, average session, task completion (D-165; goals set on tasks per session before it keep it, new ones cannot), stickiness, DAU, MAU, LCP, INP and CLS at p75, and `success:<feature>` (the share of a feature's users who reach its success event, now and per week), as defined above. | Per release, else per week. |

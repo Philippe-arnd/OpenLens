@@ -77,6 +77,12 @@ pub fn values(w: &Weeks, kpi: &str) -> Option<Values> {
     Some((w.now.get(key).map(|x| x.0), series))
 }
 
+/// The share now of `kpi` and the answers behind it ([`Weeks::now`]).
+#[must_use]
+pub fn now(w: &Weeks, kpi: &str) -> Option<(f64, i64)> {
+    w.now.get(key_of(kpi)?).copied()
+}
+
 /// The weekly series of `kpi`; none for another KPI.
 #[must_use]
 pub fn series(w: &Weeks, kpi: &str) -> Option<Vec<(String, f64)>> {
