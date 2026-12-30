@@ -2,7 +2,8 @@
 //! budget gives, the budget behind them and why, with the fixed replay
 //! and event retention (D-015) for the record. The rules are in [`crate::capacity`]; the host measures.
 //! It also carries OpenLens's own footprint (#990): the process's memory
-//! now and the daily history kept in the metadata store.
+//! now and the daily history kept in the metadata store, and how long the
+//! disk budget lasts at the pace of that history (#1413).
 
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +31,7 @@ impl Command for Get {
             .meta()
             .self_usage_days(chrono::Utc::now())
             .map_err(|e| Error::Unavailable(format!("the footprint history: {e}")))?;
+        c.room = capacity::room(c.used_bytes, c.budget_bytes, &c.history, &c.reason);
         Ok(c)
     }
 }

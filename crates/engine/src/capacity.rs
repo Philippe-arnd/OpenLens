@@ -25,7 +25,9 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod room;
 pub mod window;
+pub use room::{Room, room};
 pub use window::{StatsLoad, stats_load};
 
 /// Recordings a project keeps a day, at least (D-035).
@@ -268,6 +270,9 @@ pub struct Capacity {
     /// last 90 days, #990): resident memory min, mean and max, the bytes
     /// under the data directory, and the starts.
     pub history: Vec<openlens_meta::SelfUsageDay>,
+    /// How long before the budget is used up, at the pace of the last
+    /// measured days (#1413).
+    pub room: Room,
 }
 
 impl Capacity {
@@ -293,6 +298,7 @@ impl Capacity {
             measured_at: None,
             memory: None,
             history: Vec::new(),
+            room: Room::default(),
         }
     }
 }

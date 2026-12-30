@@ -225,7 +225,7 @@ async fn alert_settings(
     };
     let input = alerts::ProjectInput { project: p.id };
     match alerts::GetSettings::run(&state, &Caller::default(), input).await {
-        Ok(s) => Json(shown(&s)).into_response(),
+        Ok(a) => Json(json!(a)).into_response(),
         Err(e) => failed(e),
     }
 }
@@ -250,6 +250,10 @@ fn merged(stored: &alerts::Settings, change: &Value) -> Result<alerts::Settings,
             return Err(format!(
                 "`{k}` is an alert channel now: POST /api/projects/{{id}}/alert-channels (#800)"
             ));
+        }
+        if k == "email_delivery" {
+            // What was read with the settings (#1407), sent back with them.
+            continue;
         }
         if let Some(why) = alerts::replaced(k) {
             return Err(why);
@@ -287,7 +291,7 @@ async fn alerts_change(
     )
     .await
     {
-        Ok(s) => s,
+        Ok(a) => a.settings,
         Err(e) => return failed(e),
     };
     let settings = match merged(&stored, &change) {
@@ -980,6 +984,7 @@ mod tests {
         let stored = alerts::Settings::default();
         let mut back = shown(&stored);
         back["cert"] = json!(!stored.cert);
+        back["email_delivery"] = json!({ "state": "failed" });
         let s = merged(&stored, &back).unwrap();
         assert_ne!(s.cert, stored.cert);
         assert_eq!(s.down_wait, stored.down_wait);

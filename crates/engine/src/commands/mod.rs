@@ -300,6 +300,7 @@ pub const REGISTRY: &[Spec] = &[
     // What the agent did on a project, and its status lines (#805).
     spec::<setup::GetActivity>(),
     spec::<setup::Note>(),
+    spec::<setup::GetArrivals>(),
     // API tokens belong to a team member (#807, D-127).
     spec::<tokens::List>(),
     spec::<tokens::Create>(),
@@ -332,6 +333,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<features::Subtraction>(),
     // The change brief (#1088).
     spec::<features::Brief>(),
+    // One value of the map (D-420).
+    spec::<features::SetChurnWindow>(),
     // What the data allow to say (#1095).
     spec::<evidence::Compare>(),
     spec::<evidence::Chart>(),

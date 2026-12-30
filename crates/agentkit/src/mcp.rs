@@ -262,7 +262,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "manage_environments",
                 effect: Effect::Destructive,
-                description: "The app's environments: hosts and the rule of each, hosts no rule classifies yet, aliases, hidden environments, per-environment checks and the host allow-list. Without a change it only reads. Optional changes, applied first: host+env sets a host's rule, and also moves its events of the last 30 days unless no_relabel is true; remove removes it; alias+to renames an environment the app sends, unalias removes it; env or to 'ignore' drops the events; hide / show; monitor+url (+level) checks a non-production environment every minute, unmonitor stops it; relabel moves a host's past events, a dry run unless dry_run is false; allow previews a host allow-list, and with confirm true saves it: events of other hosts are then dropped at ingestion. Rules and aliases apply to the next events, with no change to the app.",
+                description: "The app's environments over the last 28 days: hosts, the rule of each and when it was first seen, the state of each environment now (`states`; not_checked is not up), hosts no rule classifies yet, aliases, hidden environments, per-environment checks and the host allow-list. Without a change it only reads. Optional changes, applied first: host+env sets a host's rule, and also moves its events of the last 30 days unless no_relabel is true; remove removes it; alias+to renames an environment the app sends, unalias removes it; env or to 'ignore' drops the events; hide / show; monitor+url (+level) checks a non-production environment every minute, unmonitor stops it; relabel moves a host's past events, a dry run unless dry_run is false; allow previews a host allow-list, and with confirm true saves it: events of other hosts are then dropped at ingestion. Rules and aliases apply to the next events, with no change to the app.",
                 input_schema: json!({"type":"object","properties":with(json!({"allow":{"description":"Hosts or *.suffix to allow (at most 50; [] turns the allow-list off): previewed unless confirm is true","type":"array","items":{"type":"string"},"maxItems":50},"confirm":{"description":"Save the allow-list instead of previewing it (default: false)","type":"boolean","default":false},"relabel":{"description":"A host or *.suffix whose past events move to the environment the rules give now","type":"string"},"days":{"description":"How many days of past events relabel moves, 1 to 90 (default: 30)","type":"integer","minimum":1,"maximum":90},"dry_run":{"description":"Only count the events relabel would move (default: true)","type":"boolean","default":true},"host":{"description":"A host (exact or *.suffix) to classify, with env","type":"string"},"no_relabel":{"description":"With host+env: only save the rule, without moving the host's past events (default: false)","type":"boolean","default":false},"env":{"description":"With host: the environment its events go to, or ignore to drop them","type":"string"},"remove":{"description":"A host rule to remove","type":"string"},"alias":{"description":"An environment name the app sends, stored under `to`","type":"string"},"to":{"description":"With alias: the environment to store it as, or ignore to drop its events","type":"string"},"unalias":{"description":"An alias to remove","type":"string"},"hide":{"description":"An environment to take out of the selector","type":"string"},"show":{"description":"A hidden environment to put back in the selector","type":"string"},"monitor":{"description":"A non-production environment to check every minute, with url","type":"string"},"url":{"description":"With monitor: the address to check","type":"string"},"level":{"description":"With monitor: log only records failures, notify also alerts (default: log)","type":"string","enum":["log","notify"]},"unmonitor":{"description":"An environment to stop checking","type":"string"}}))}),
             },
             ToolSpec {
@@ -389,6 +389,10 @@ impl<A: Api> OpenLensTools<A> {
         tools.extend(crate::mcp_status_page::specs());
         // API tokens and their owners (#807).
         tools.extend(crate::mcp_tokens::specs());
+        // One value of the feature map (D-420).
+        tools.extend(crate::mcp_map::specs());
+        // What the app sends (#1334).
+        tools.extend(crate::mcp_arrivals::specs());
         // Changing a goal (D-380).
         tools.extend(crate::mcp_goals::specs());
         // Approval requests (#804).
@@ -950,6 +954,8 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 .or_else(|| crate::mcp_announcements::call(c, name, args))
                 .or_else(|| crate::mcp_status_page::call(c, name, args))
                 .or_else(|| crate::mcp_tokens::call(c, name, args))
+                .or_else(|| crate::mcp_map::call(c, name, args))
+                .or_else(|| crate::mcp_arrivals::call(c, name, args))
                 .or_else(|| crate::mcp_goals::call(c, name, args))
                 .or_else(|| crate::mcp_approvals::call(c, name, args))
                 .or_else(|| crate::mcp_alert_rules::call(c, name, args))

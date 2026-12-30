@@ -165,6 +165,23 @@ fn run(cli: Cli) -> Result<bool, String> {
             Ok(status == 200)
         }
         Command::Features {
+            action:
+                FeaturesCmd::ChurnWindow {
+                    days,
+                    seen,
+                    project,
+                },
+        } => {
+            let path = format!(
+                "/api/projects/{}/feature-map/churn-window",
+                query_value(project)
+            );
+            let body = json!({ "days": days, "seen": seen });
+            let (status, v) = client()?.call("PUT", &path, Some(Body::Json(body)))?;
+            out(&v);
+            Ok(status == 200)
+        }
+        Command::Features {
             action: FeaturesCmd::Context { key, project },
         } => {
             let (status, v) = client()?.call(
@@ -405,6 +422,12 @@ fn run(cli: Cli) -> Result<bool, String> {
             *limit,
         ),
         Command::RecurringRevenue(args) => recurring::run(&client()?, args),
+        Command::Arrivals { project } => {
+            let path = format!("/api/projects/{}/setup/arrivals", query_value(project));
+            let (status, v) = client()?.call("GET", &path, None)?;
+            out(&v);
+            Ok(status == 200)
+        }
         Command::Status { project } => {
             let (status, v) = client()?.call(
                 "GET",

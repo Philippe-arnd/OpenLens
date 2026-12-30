@@ -440,6 +440,13 @@ pub(super) enum Command {
     },
     /// Who changed what on this instance, newest first (JSON, admin token).
     Audit(crate::audit::AuditArgs),
+    /// What arrived in the last 24 hours, by kind, with the last time of
+    /// each (JSON).
+    Arrivals {
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+    },
     /// Is the app up? (`up`, `down`, `maintenance`, `unknown`, `off`, with
     /// open incidents and maintenance windows.) Exits non-zero when down:
     /// handy right after a deploy.
@@ -870,6 +877,19 @@ pub(super) enum FeaturesCmd {
         /// Why this version (kept in the map's history).
         #[arg(long, short)]
         message: Option<String>,
+    },
+    /// Change one value of the pushed map: the days without use after which
+    /// a person counts as gone. Write the same value in the file, or its
+    /// next push puts the old one back.
+    ChurnWindow {
+        /// Days, 1 to 365.
+        days: u32,
+        /// The version you read: refused when there is a newer one.
+        #[arg(long)]
+        seen: Option<i64>,
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
     },
     /// One feature in depth: definition, health, numbers by role, top
     /// pages, adoption ladder (JSON).

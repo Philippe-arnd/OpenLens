@@ -48,6 +48,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     // What the agent did on a project, and its status lines (#805).
     ("setup.activity", "onboarding"),
     ("setup.note", "post_onboarding_note"),
+    ("setup.arrivals", "arrivals"),
     ("tickets.list", "tickets"),
     ("tickets.draft", "ticket_draft"),
     // OpenLens files no issue (D-166): the agent records the one it filed.
@@ -196,6 +197,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("features.subtraction", "subtraction_review"),
     // The change brief (#1088).
     ("features.brief", "change_brief"),
+    // One value of the map (D-420).
+    ("features.set_churn_window", "set_churn_window"),
     // What the data allow to say (#1095).
     ("evidence.compare", "evidence_compare"),
     ("evidence.chart", "evidence_chart"),
