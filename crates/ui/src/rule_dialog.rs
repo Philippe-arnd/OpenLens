@@ -17,6 +17,10 @@ use openlens_engine::rules::{Against, Condition, MEASURES, Measure, Rule};
 /// The days and hours that one choice sets.
 const OFFICE: (&[&str], u8, u8) = (&["mon", "tue", "wed", "thu", "fri"], 8, 19);
 
+/// The days a choice sets, none for every day, and its first and last hour,
+/// none for all day.
+pub type DaysAndHours = (&'static [&'static str], Option<(u8, u8)>);
+
 /// When a rule watches, as the first part of the form offers it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Watch {
@@ -57,7 +61,7 @@ impl Watch {
 
     /// The days and the hours it sets; none for those typed in the form.
     #[must_use]
-    pub fn sets(self) -> Option<(&'static [&'static str], Option<(u8, u8)>)> {
+    pub fn sets(self) -> Option<DaysAndHours> {
         match self {
             Self::All => Some((&[], None)),
             Self::Office => Some((OFFICE.0, Some((OFFICE.1, OFFICE.2)))),
