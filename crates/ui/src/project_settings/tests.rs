@@ -3,6 +3,34 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
 
+/// A wired app without a server SDK, and without an error.
+pub(super) fn arrived() -> openlens_engine::commands::setup::Arrivals {
+    use openlens_engine::commands::setup::{Arrivals, Arrived, FeaturesSeen};
+    let some = Arrived {
+        count: 7,
+        last_at: Some(1_700_000_000),
+    };
+    let none = Arrived::default();
+    Arrivals {
+        hours: 24,
+        events: some,
+        pages: some,
+        clicks: some,
+        browser_errors: none,
+        server_requests: none,
+        releases: some,
+        features: Some(FeaturesSeen {
+            count: 2,
+            of: 3,
+            last_at: some.last_at,
+        }),
+        logins: some,
+        with_role: some,
+        anonymous: none,
+        map_version: Some(3),
+    }
+}
+
 /// The `<input …>` tags of `html`, without their `<input `.
 pub(crate) fn inputs(html: &str) -> Vec<&str> {
     html.split("<input ")
@@ -92,8 +120,8 @@ pub(crate) fn view(tab: SettingsTab) -> SettingsView<'static> {
         app_url: None,
         detected_url: Some("https://app.example.com"),
         host: "https://lens.example.com",
-        checks: Some(&[]),
-        map_version: None,
+        arrivals: Some(arrived()),
+        via: Via::Agent,
         admin: true,
         wire: true,
         notice: None,
@@ -304,21 +332,6 @@ fn left_says_its_default_and_whom_it_counts() {
 }
 
 #[test]
-fn install_snippets_fold_under_the_check_once_events_arrive() {
-    let waiting = project_settings(&P, &view(SettingsTab::Install)).into_string();
-    assert!(!waiting.contains("install-more"));
-    assert!(waiting.find("Script tag") < waiting.find("Wiring check"));
-    // Without a map, the check names the command that exists.
-    assert!(waiting.contains("openlens-cli features push"));
-    let mut v = view(SettingsTab::Install);
-    v.checks = Some(&[("Pageviews", 12, "add the script tag")]);
-    let live = project_settings(&P, &v).into_string();
-    let fold = live.find("<details class=\"install-more\"").unwrap();
-    assert!(live.find("Wiring check").unwrap() < fold);
-    assert!(live.find("Script tag").unwrap() > fold);
-}
-
-#[test]
 fn every_alert_type_is_a_switch_in_the_form_that_posts_the_alerts() {
     let html = project_settings(&P, &view(SettingsTab::Alerts)).into_string();
     let at = html.find(r#"action="/p/p1/settings/alerts""#).unwrap();
@@ -356,8 +369,11 @@ fn the_settings_tabs_need_no_inline_style_or_script() {
     ] {
         let html = project_settings(&P, &view(tab)).into_string();
         assert!(!html.contains(" style="), "{tab:?}");
-        // The one script allowed: the add dialogs' focus (#1028 B2).
-        let rest = crate::palette_script::without_palette(&html).replace(crate::dialog_tag(), "");
+        // The scripts allowed: the add dialogs' focus (#1028 B2) and the
+        // copy button of *Install*.
+        let rest = crate::palette_script::without_palette(&html)
+            .replace(crate::dialog_tag(), "")
+            .replace(crate::copy_tag(), "");
         assert!(!rest.contains("<script"), "{tab:?}");
         // Each tab holds its settings, its dialogs, or (Install) the
         // key's danger zone (v3 B6).

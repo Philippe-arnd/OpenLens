@@ -530,7 +530,7 @@ async fn project_settings_do_what_the_cli_does() {
     )
     .unwrap();
     let key = h.state.meta.project("default").unwrap().unwrap().api_key;
-    assert!(html.contains(&key) && html.contains("Wiring check"));
+    assert!(html.contains(&key) && html.contains("What arrives"));
     assert!(!html.contains(" style="));
 
     assert_eq!(

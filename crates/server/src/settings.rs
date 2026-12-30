@@ -9,6 +9,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
 use openlens_engine::commands::alerts::{self, ProjectInput};
+use openlens_engine::commands::setup::GetArrivals;
 use openlens_engine::commands::uptime;
 use openlens_engine::commands::{Caller, Command, Error};
 use openlens_engine::slo::views;
@@ -84,6 +85,9 @@ pub(crate) struct Notice {
     /// *Sharing*: `?confirm=revoke&item=<id>`, that link's (#681).
     #[serde(default)]
     item: Option<String>,
+    /// *Install*: how to connect an app (#1335).
+    #[serde(default)]
+    via: Option<String>,
     /// The line of the tab to open on its form (#1417).
     #[serde(default)]
     edit: Option<String>,
@@ -299,16 +303,17 @@ async fn page_at(
     } else {
         (None, None)
     };
-    let (checks, map_version) = if tab == openlens_ui::SettingsTab::Install {
-        match state.meta.feature_map(&p.id) {
-            Ok(m) => (
-                install::checks(&state, &p.id).await,
-                m.map(|(version, _)| version),
-            ),
-            Err(e) => return unread(&e),
+    let arrivals = if tab == openlens_ui::SettingsTab::Install {
+        match GetArrivals::run(&state, &Caller::default(), project_input(&p.id)).await {
+            Ok(a) => Some(a),
+            Err(Error::Storage(e)) => return unread(&e),
+            Err(e) => {
+                tracing::warn!(project = %p.id, ?e, "what arrives was not read");
+                None
+            }
         }
     } else {
-        (None, None)
+        None
     };
     let (shares, releases) = if sharing {
         match state.meta.share_links(&p.id) {
@@ -325,8 +330,12 @@ async fn page_at(
     let notice = match nq.done.as_deref() {
         Some("saved") => Some("Saved."),
         Some("icon") => Some("OpenLens looks for the icon again. Reload the page in a moment."),
-        Some("rotated") => Some("New capture key: update every app that sends events."),
-        Some("created") => Some("Project created. Add the snippet below to the app."),
+        Some("rotated") => {
+            Some("The key is changed: give the new one to every app that sends events.")
+        }
+        Some("created") => {
+            Some("Project created. Now connect the app: give the text below to your coding agent.")
+        }
         Some("alerts") => Some("Alert settings saved."),
         Some("environments") => {
             Some("Saved. Rules and aliases apply to events received from now on.")
@@ -448,8 +457,8 @@ async fn page_at(
                 app_url: app_url.as_deref(),
                 detected_url: detected.as_deref(),
                 host: &host,
-                checks: checks.as_deref(),
-                map_version,
+                arrivals,
+                via: openlens_ui::Via::parse(nq.via.as_deref()),
                 admin: viewer.admin,
                 wire: viewer.can_wire(),
                 notice,

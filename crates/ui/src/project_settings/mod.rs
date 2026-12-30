@@ -15,6 +15,7 @@ use alerts::alerts;
 use data::data;
 pub use general::CountsAs;
 use general::general;
+pub use install::Via;
 use install::install;
 use sharing::sharing;
 
@@ -75,11 +76,11 @@ pub struct SettingsView<'a> {
     pub detected_url: Option<&'a str>,
     /// This server's public address (for the snippets).
     pub host: &'a str,
-    /// Wiring check over the last 24 hours, as (label, count, hint); none
-    /// when it could not be read.
-    pub checks: Option<&'a [(&'a str, i64, &'a str)]>,
-    /// Version of the feature map, if one was pushed.
-    pub map_version: Option<i64>,
+    /// What arrived in the last 24 hours, on the *Install* tab; none when it
+    /// could not be read.
+    pub arrivals: Option<openlens_engine::commands::setup::Arrivals>,
+    /// How to connect an app: the choice of the *Install* tab.
+    pub via: Via,
     /// Admins see the forms.
     pub admin: bool,
     /// Those who may wire the app, App maintainers too, see the forms of
@@ -323,5 +324,7 @@ pub(crate) fn setup_step(n: usize, st: &SetupStep, next: bool) -> Markup {
     }
 }
 
+#[cfg(test)]
+mod install_tests;
 #[cfg(test)]
 pub(crate) mod tests;
