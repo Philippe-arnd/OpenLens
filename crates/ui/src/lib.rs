@@ -172,7 +172,7 @@ pub use digest_page::*;
 pub use entry::{
     WelcomeAccount, login, login_continue, message, message_html, welcome, welcome_account,
 };
-pub use events::events;
+pub use events::{Curve, EventCount, EventsView, events};
 pub use explore::*;
 pub use feature_page::*;
 pub use features::*;

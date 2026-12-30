@@ -44,6 +44,7 @@ mod environments;
 mod erase_data;
 mod erasure;
 mod event_pages;
+mod events_curve;
 mod evidence;
 mod feature_health;
 mod feature_tabs;
