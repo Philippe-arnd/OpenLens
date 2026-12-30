@@ -472,6 +472,14 @@ pub(crate) async fn board_of(
             None => Ok(None),
         }
     };
+    // Performance (D-374): the same spans, and the days of the curves.
+    let visits = performance::Reads {
+        src: &src,
+        role: &people.role,
+        back,
+        now,
+    };
+    let performance = performance::read(q, project, f, &visits, server_spans, curve_plan.as_ref());
     // A period block that is kept, or that nobody asked for.
     let skip = |block| reuse || !blocks.has(block);
     let (
@@ -495,6 +503,7 @@ pub(crate) async fn board_of(
         movement,
         features_before,
         top_errors,
+        performance,
     ) = futures::join!(
         board_kept::unless_kept(q, project, &users_sql, !blocks.has(Block::Users)),
         board_kept::unless_kept(q, project, &sessions_sql, skip(Block::Sessions)),
@@ -516,6 +525,7 @@ pub(crate) async fn board_of(
         only(every, movement),
         features_before,
         only(every, top_errors),
+        only(every && !reuse, Box::pin(performance)),
     );
 
     let mut unread = Unread::default();
@@ -606,6 +616,7 @@ pub(crate) async fn board_of(
         .collect();
     b.curves = unread.take(BoardBlock::Curves, curves)?.flatten();
     b.movement = unread.take(BoardBlock::Movement, movement)?.flatten();
+    b.performance = unread.take(BoardBlock::Performance, performance)?.flatten();
     b.vitals = unread
         .take(BoardBlock::Vitals, vitals)?
         .map(|r| r.rows)

@@ -251,10 +251,22 @@ pub(crate) async fn days_of_any_map(
     now: DateTime<Utc>,
     back: i64,
 ) -> Result<(Vec<NaiveDate>, Vec<NaiveDate>)> {
+    days_with(q, project, now, back, ("person_day", "interactions")).await
+}
+
+/// [`days_of_any_map`] for any daily `table` that gained a `column` after
+/// days were rolled up, which is never null in a row made since.
+pub(crate) async fn days_with(
+    q: &QueryEngine,
+    project: &str,
+    now: DateTime<Utc>,
+    back: i64,
+    (table, column): (&'static str, &'static str),
+) -> Result<(Vec<NaiveDate>, Vec<NaiveDate>)> {
     let last = openlens_query::last_closed(now);
     let since = (now - Duration::days(back)).date_naive();
     let sql = format!(
-        "SELECT date, count(*) AS n, count(interactions) AS counted FROM person_day \
+        "SELECT date, count(*) AS n, count({column}) AS counted FROM {table} \
          WHERE date > '{since}' AND date <= '{last}' GROUP BY date"
     );
     let (mut days, mut older) = (Vec::new(), Vec::new());
