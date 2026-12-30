@@ -177,7 +177,7 @@ pub fn audit(v: &AuditView) -> Markup {
                 (card_head("audit-h", "Who changed what", Some(html! { "Accounts, keys, settings, flags, surveys, rules, goals, storage, exports and erasures." }), html! {
                     a.btn.ghost.sm href=(f.href("/audit.csv")) { (icon("download")) "Export" }
                 }))
-                form.search-row method="get" action=(PAGE) role="search" {
+                form.search-row method="get" action=(PAGE) role="search" data-autosubmit {
                     input type="search" name="text" value=(f.text) aria-label="Find a person or an action" placeholder="Find a person or an action" maxlength="200";
                     (choice("project", "Project", "Every project", &v.projects, &f.project))
                     (choice("actor", "Person", "Everyone", &v.people, &f.actor))

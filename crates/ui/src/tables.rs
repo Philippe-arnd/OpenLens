@@ -214,6 +214,25 @@ pub(crate) fn day_rows<'a, T: 'a>(
     PreEscaped(out)
 }
 
+/// The names that the app gives to people, by id (D-451); an id without one
+/// says who it is.
+pub type PeopleNames = std::collections::HashMap<String, String>;
+
+/// What a page calls the person `who`: their name, else their id.
+pub(crate) fn name_or_id<'a>(names: &'a PeopleNames, who: &'a str) -> &'a str {
+    names.get(who).map_or(who, String::as_str)
+}
+
+/// [`user_cell`] under the name of the person when there is one.
+pub(crate) fn person_cell(pid: &str, who: &str, names: &PeopleNames) -> Markup {
+    match names.get(who) {
+        Some(name) => {
+            html! { a href={ "/p/" (pid) "/people/" (url_enc(who)) } title=(who) { (name) } }
+        }
+        None => user_cell(pid, who),
+    }
+}
+
 /// A user id linking to their profile.
 pub(crate) fn user_cell(pid: &str, who: &str) -> Markup {
     html! { a.mono href={ "/p/" (pid) "/people/" (url_enc(who)) } title="Profile" { (who) } }

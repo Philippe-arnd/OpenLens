@@ -148,6 +148,8 @@ async fn content(
         _ => None,
     };
     let list = block(&p.id, "people", list);
+    let listed = list.iter().flat_map(|l| &l.people).map(|x| x.id.as_str());
+    let people = crate::identity::names_of(&state, &p.id, listed).await;
     let counted = if crate::population::current_words().is_some() {
         Counted::InDetail
     } else if block(&p.id, "who is logged in", anyone) == Some(false) {
@@ -172,6 +174,7 @@ async fn content(
                 weeks: weeks.as_ref(),
                 shape: shape.as_ref(),
                 list: list.as_ref(),
+                people: &people,
                 refused: refused.as_deref(),
                 accounts: block(
                     &p.id,

@@ -25,6 +25,8 @@ pub struct Change {
 pub enum Finished {
     /// The feature has no success event.
     NoEndStep,
+    /// It has one, and the app has not sent it yet.
+    NotSent,
     /// The share of its people who finished, from 0 to 1, and its change
     /// when the period before is known.
     Share(f64, Option<Change>),
@@ -64,13 +66,13 @@ fn way(now: f64, change: Option<Change>) -> Way {
     }
 }
 
-/// The difference of two shares in points: `+8 pts`, with one decimal when
-/// a share is written with one, or under one point.
+/// The difference of two shares in points: `+8 pts`, with one decimal under
+/// one point, or under ten when a share is written with one.
 pub(crate) fn points(now: f64, before: f64) -> String {
     let d = (now - before) * 100.0;
     let sign = if d < 0.0 { "−" } else { "+" };
     let d = d.abs();
-    if d < 0.95 || now.min(before) * 100.0 < 9.95 {
+    if d < 0.95 || (d < 9.95 && now.min(before) * 100.0 < 9.95) {
         format!("{sign}{d:.1} pts")
     } else {
         format!("{sign}{d:.0} pts")
@@ -194,6 +196,7 @@ fn feature_line(l: &FeatureLine<'_>, longest: f64) -> Markup {
                     @if let Some(used) = &used { (used) ". " }
                     @match l.finished {
                         Finished::NoEndStep => "No end step.",
+                        Finished::NotSent => "Its end event has not come yet.",
                         Finished::Share(s, c) => {
                             (pct(s)) " finished."
                             @if let Some(said) = told(s, c) { " " (said) "." }
@@ -206,6 +209,7 @@ fn feature_line(l: &FeatureLine<'_>, longest: f64) -> Markup {
                 span.fl-end aria-hidden="true" {
                     @match l.finished {
                         Finished::NoEndStep => span.muted.small { "No end step" },
+                        Finished::NotSent => span.muted.small { "Not received" },
                         Finished::Share(s, c) => { (ring(s)) (trend_arrow(s, c)) }
                     }
                 }
@@ -214,8 +218,10 @@ fn feature_line(l: &FeatureLine<'_>, longest: f64) -> Markup {
             div.fl-more {
                 p { (l.detail) }
                 p { "Used it: " (pct(l.share)) "." @if let Some(used) = &used { " " (used) "." } }
-                @if let Finished::Share(s, c) = l.finished {
-                    p { "Finished: " (pct(s)) "." @if let Some(said) = told(s, c) { " " (said) "." } }
+                @match l.finished {
+                    Finished::NoEndStep => {},
+                    Finished::NotSent => p { "Finished: not known. The app has not sent its end event yet." },
+                    Finished::Share(s, c) => p { "Finished: " (pct(s)) "." @if let Some(said) = told(s, c) { " " (said) "." } },
                 }
                 @if let Some(href) = l.href { p { a href=(href) { "Open " (l.name) } } }
             }
@@ -314,6 +320,25 @@ mod tests {
         assert_eq!(w.len(), 3, "{html}");
         assert!(w[0] > w[1] && w[1] > w[2], "{w:?}");
         assert!(w[0] > 99.0, "the longest fills the width: {w:?}");
+    }
+
+    /// Decimals are for the small ones: "−26 pts", not "−26.0 pts".
+    #[test]
+    fn a_large_change_has_no_decimal() {
+        assert_eq!(points(0.02, 0.28), "−26 pts");
+        assert_eq!(points(0.0, 0.02), "−2.0 pts");
+        assert_eq!(points(0.5, 0.495), "+0.5 pts");
+    }
+
+    /// The app does not send the end event yet: no share, and not "no end".
+    #[test]
+    fn an_end_event_that_never_came_is_no_share() {
+        let html = feature_lines(&[line("Search", 0.8, None, Finished::NotSent)]).into_string();
+        assert!(html.contains("has not come yet") && html.contains("Not received"));
+        assert!(
+            !html.contains("% finished") && !html.contains("No end step"),
+            "{html}"
+        );
     }
 
     /// What was lost is outlined after the bar, inside the width.

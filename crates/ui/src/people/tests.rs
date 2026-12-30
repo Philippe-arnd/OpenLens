@@ -82,7 +82,8 @@ fn numbers_being_counted_are_not_shown_as_none() {
     let said = "These numbers are being counted";
     let since = chrono::DateTime::from_timestamp(1_780_000_000, 0);
     let html = page(Some(Counting { since }), None);
-    assert_eq!(html.matches(said).count(), 3, "{html}");
+    // Beside the curve, and once in the fold for all of its parts.
+    assert_eq!(html.matches(said).count(), 2, "{html}");
     assert!(html.contains("counted since "), "{html}");
     for none in ["Nothing to compare yet", "Nobody came back"] {
         assert!(!html.contains(none), "{none}: {html}");
@@ -288,6 +289,10 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
             },
         )),
     ];
+    // The breakdowns of Revenue: no two regions have one name.
+    let named = pages[3].matches(r#"role="region" aria-label="By "#).count();
+    assert_eq!(named, 1, "{}", pages[3]);
+    assert!(!pages[3].contains(r#"role="region" aria-labelledby"#));
     for html in &pages {
         // The one script allowed: the add dialogs' focus (#1028 B2).
         let rest = crate::palette_script::without_palette(html).replace(crate::dialog_tag(), "");

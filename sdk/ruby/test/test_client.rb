@@ -71,7 +71,7 @@ class ClientTest < Minitest::Test
   def test_batches_and_flags
     srv = FakeServer.new
     ol = OpenLens::Client.new(host: "http://127.0.0.1:#{srv.port}/", key: "pk_t", release: "v9", flush_interval: 60)
-    ol.identify("u1", role: "admin", seats: 12)
+    ol.identify("u1", role: "admin", seats: 12, display_name: "Lena Fischer")
     ol.capture("u1", "invoice_sent")
     ol.feature("u1", "export")
     ol.shutdown
@@ -81,6 +81,7 @@ class ClientTest < Minitest::Test
     assert_equal %w[$identify invoice_sent $feature], body["batch"].map { |e| e["event"] }
     assert_equal "admin", body["batch"][0]["properties"]["$role"]
     assert_equal 12, body["batch"][0]["properties"]["$seats"]
+    assert_equal "Lena Fischer", body["batch"][0]["properties"]["$display_name"]
     assert_equal "v9", body["batch"][1]["properties"]["$release"]
     assert_equal "ruby", body["batch"][1]["properties"]["$lib"]
     assert ol.enabled?("beta", "u1", role: "admin")

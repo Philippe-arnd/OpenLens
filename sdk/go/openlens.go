@@ -175,6 +175,9 @@ type Traits struct {
 	CreatedAt time.Time
 	// Seats the account pays (Identify only, #1103). 0 sends nothing.
 	Seats int
+	// DisplayName is the name that the pages show instead of the id (Identify
+	// only): never an email address. Empty sends nothing.
+	DisplayName string
 	// Properties feed flag rules (IsEnabled only, never stored).
 	Properties map[string]string
 }
@@ -537,6 +540,9 @@ func (c *Client) Identify(distinctID string, t Traits) {
 	}
 	if t.Seats > 0 {
 		p["$seats"] = t.Seats
+	}
+	if t.DisplayName != "" {
+		p["$display_name"] = t.DisplayName
 	}
 	c.Capture(distinctID, "$identify", p)
 }

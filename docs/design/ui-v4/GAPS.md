@@ -222,7 +222,7 @@ In the code, not in the mockup, and where it goes:
 | Rhythm (`usage::rhythm_card`) | Stays on Retention | UI4-3.10 |
 | Recurring: ratios and full table | Revenue, folded under the charts; API and CLI unchanged | UI4-3.18 |
 | Lifecycle (`board/lifecycle.rs`, on the board) | A view of Acquisition | UI4-3.19 |
-| Churn: releases, roles, early features, came back, exit survey, win-back flags | Churn, folded under *More about who left* | UI4-3.14 |
+| Churn: releases, roles, early features, came back, exit survey, win-back flags | Churn, folded under *More* | UI4-3.14 |
 
 ### Decisions taken
 

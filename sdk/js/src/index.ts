@@ -72,6 +72,9 @@ export interface Dimensions {
    * user who signed up long before the wiring is not counted as new. Sent
    * on `$identify` only, never stored on the device. */
   created_at?: string | Date;
+  /** The name that the pages show instead of the id. Only when you pass it;
+   * never an email address. Sent on `$identify` only. */
+  display_name?: string;
   /** The seats the account pays (#1103). Sent on `$identify` only. */
   seats?: number;
   /** Other properties flag rules can target (`seats`, `beta_tester`…): sent
@@ -555,11 +558,11 @@ export function identify(id: string, dims: Dimensions = {}): void {
     who = [id, dims];
     return;
   }
-  const { created_at, seats, ...traits } = writable(dims as Props) as Dimensions;
+  const { created_at, seats, display_name, ...traits } = writable(dims as Props) as Dimensions;
   state.uid = id;
   state.dims = { ...state.dims, ...traits };
   const created = createdAt(created_at);
-  const h = fnv(id + JSON.stringify(state.dims) + (created || "") + (seats || ""));
+  const h = fnv(id + JSON.stringify(state.dims) + (created || "") + (seats || "") + (display_name ?? ""));
   const day = new Date().toISOString().slice(0, 10);
   const same = h === state.ih && day === state.iday;
   state.ih = h;
@@ -570,6 +573,7 @@ export function identify(id: string, dims: Dimensions = {}): void {
   const props: Props = anon ? { $anon_distinct_id: anon } : {};
   if (created) props.$created_at = created;
   if (seats) props.$seats = seats;
+  if (display_name != null) props.$display_name = display_name;
   track("$identify", props);
   loadFlags();
 }

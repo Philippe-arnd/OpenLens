@@ -87,6 +87,7 @@ pub(super) async fn content(
     let ids: Vec<&str> = c.quiet.iter().map(|q| q.distinct_id.as_str()).collect();
     let days = openlens_ui::QUIET_DAYS;
     let known = beside(&state, &p.id, &f, &ids, days).await;
+    let people = crate::identity::names_of(&state, &p.id, ids.iter().copied()).await;
     let status = if flag_errors.is_empty() {
         StatusCode::OK
     } else {
@@ -102,6 +103,7 @@ pub(super) async fn content(
         goal: goal.flatten(),
         beside: block(&p.id, "days of the quiet users", known),
         flag_errors,
+        people,
     };
     html_page(status, openlens_ui::churn(&info, &b, &f, &c, &extras))
 }

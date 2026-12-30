@@ -125,6 +125,32 @@ async fn a_large_change_is_clear_and_the_feature_is_named() {
     }
 }
 
+/// The app does not send the success event of a new map yet: who finished is
+/// not known, and is not zero. Sent in one of the two periods, it is known.
+#[tokio::test]
+async fn a_success_event_that_never_came_is_no_zero() {
+    let kind = |done| Kind {
+        came: 20,
+        used: 10,
+        done,
+    };
+    let never = read(&both(kind(0), kind(0))).await;
+    let search = feature(&never, "search");
+    assert!(search.success_unseen && search.users > 0, "{search:?}");
+    assert_eq!(search.success_rate, None);
+    let before = search.before.as_ref().unwrap();
+    assert_eq!(
+        (before.finished_before, before.finished_change),
+        (None, None)
+    );
+    let stopped = read(&both(kind(5), kind(0))).await;
+    let search = feature(&stopped, "search");
+    assert_eq!(
+        (search.success_rate, search.success_unseen),
+        (Some(0.0), false)
+    );
+}
+
 #[tokio::test]
 async fn nothing_is_said_without_a_period_before() {
     let kind = Kind {

@@ -87,3 +87,41 @@ async fn without_their_days_the_page_still_answers() {
     assert!(html.contains("Their days could not be read now"), "{html}");
     assert!(html.contains("Take out the data") && html.contains("note_saved"));
 }
+
+/// A name that the app gives (D-451) is on the pages of people, in what they
+/// may ask for, and nowhere an agent, a model or a query reads.
+#[tokio::test]
+async fn a_name_that_the_app_gives_is_on_the_pages_alone() {
+    let h = with_ana().await;
+    let owner = login_cookie(&h).await;
+    let body = serde_json::json!({"key": h.key, "batch": [
+        {"event": "$identify", "distinct_id": "ana",
+         "properties": {"$role": "admin", "$display_name": "Lena Fischer"}},
+    ]});
+    let (status, _) = post(&h, "/capture", body.to_string().into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    for uri in [PAGE, "/p/default/events", "/p/default/live"] {
+        let html = body_text(get(&h, uri, Some(&owner), false).await).await;
+        assert!(html.contains("Lena Fischer"), "{uri}: {html}");
+    }
+    let export = format!("{PAGE}/export.json");
+    let text = body_text(get(&h, &export, Some(&owner), false).await).await;
+    let export: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(export["person"]["display_name"], "Lena Fischer");
+    assert!(!export["events"].to_string().contains("Lena"), "{export}");
+    // What agents and models read.
+    for uri in [
+        "/api/projects/default/people/ana",
+        "/api/projects/default/live",
+    ] {
+        let answer = body_text(get(&h, uri, None, true).await).await;
+        assert!(!answer.contains("Lena"), "{uri}: {answer}");
+    }
+    // Forgotten, the name goes with the person.
+    let forget = format!("{PAGE}/forget");
+    let status = post_form(&h, &forget, &owner, "confirm=ana").await;
+    assert_eq!(status, StatusCode::OK);
+    let names = h.state.meta.person_names("default", &["ana"]).unwrap();
+    assert!(names.is_empty(), "{names:?}");
+}

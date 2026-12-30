@@ -83,6 +83,7 @@ pub mod findings;
 mod forget;
 pub use forget::{FOR_EVER, Forgotten};
 mod identity;
+mod person_names;
 /// Decisions and predictions kept as product memory (#1092, D-235).
 pub mod product_memory;
 /// Standing orders and their runs (#1090, D-234).
@@ -423,6 +424,7 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
     }
     // Share links: what the link is for (#1408).
     collab::migrate(c)?;
+    person_names::migrate(c)?;
     // Deploys: a release recorded twice by its deploy step is one row (#1003).
     deploys::migrate(c)?;
     config::migrate(c)?;

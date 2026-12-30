@@ -252,7 +252,7 @@ pub struct Search<'a> {
 #[must_use]
 pub fn search(s: &Search<'_>) -> Markup {
     html! {
-        form.search-row method="get" action=(s.action) role="search" {
+        form.search-row method="get" action=(s.action) role="search" data-autosubmit {
             @for (k, v) in s.kept { input type="hidden" name=(k) value=(v); }
             input type="search" name=(s.name) value=(s.value) aria-label=(s.label) placeholder=(s.label);
             button.btn type="submit" { "Search" }
@@ -398,5 +398,8 @@ mod tests {
         })
         .into_string();
         assert!(html.contains(r#"name="env" value="staging""#) && !html.contains("<b>"));
+        // It applies as it is typed; without a script, its button is there.
+        assert!(html.contains(crate::filters_script::MARK));
+        assert!(html.contains(r#"<button class="btn" type="submit">Search</button>"#));
     }
 }

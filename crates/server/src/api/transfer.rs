@@ -12,7 +12,8 @@ use super::*;
 /// `POST /api/projects/{id}/import`: backfill from the app's own data.
 ///
 /// Body: JSONL. A line with `"type": "person"` is a user
-/// (`id`, `role`, `account`, `plan`, `created_at`, `last_seen_at`): it
+/// (`id`, `role`, `account`, `plan`, `display_name`, `created_at`,
+/// `last_seen_at`): it
 /// updates the person and adds `$identify` at `created_at` and `$seen` at
 /// `last_seen_at`. A valid `created_at` (RFC 3339, from 1990 to now) is
 /// also the person's signup date (#707, D-111), carried by the
@@ -78,6 +79,7 @@ struct Person {
     role: Option<String>,
     account: Option<String>,
     plan: Option<String>,
+    name: Option<String>,
     signed_up: Option<DateTime<Utc>>,
     /// When the line says the person was there, oldest first: created, then
     /// last seen; now when it says neither.
@@ -257,6 +259,8 @@ fn read_lines(
                 role: text(&o, "role"),
                 account: text(&o, "account"),
                 plan: text(&o, "plan"),
+                name: text(&o, "display_name")
+                    .and_then(|n| openlens_event::display_name::clean(&n)),
                 signed_up,
                 seen,
                 id,
@@ -407,6 +411,7 @@ fn take(st: &AppState, project: &str, body: &str) -> Result<Option<Value>, Strin
                 role: p.role.as_deref(),
                 account: p.account.as_deref(),
                 plan: p.plan.as_deref(),
+                name: p.name.as_deref(),
                 at: *at,
                 signed_up: p.signed_up,
             })

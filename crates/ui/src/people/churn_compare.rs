@@ -6,7 +6,7 @@
 use openlens_engine::ChurnReport;
 use openlens_engine::candidates::{Candidate, Group};
 
-use super::churn::{being_counted, counted_to, disclose};
+use super::churn::{being_counted, counted_to, section};
 use super::titled;
 use crate::bars::{Pair, pairs, pairs_legend};
 use crate::draw::Tone;
@@ -80,15 +80,10 @@ pub(super) fn compare(f: &Filters, c: &ChurnReport) -> Markup {
     }
 }
 
-/// Every comparison and the last places, folded.
+/// Every comparison and the last places, for the fold of the page.
 pub(super) fn folded(pid: &str, f: &Filters, c: &ChurnReport) -> Markup {
-    if let Some(now) = c.counting {
-        return being_counted("lp-h", "The last thing they did", now, &f.tz);
-    }
     html! {
-        @if !c.comparisons.is_empty() {
-            (disclose("All comparisons", &format!("{} of {} compared", c.comparisons.len(), c.compared), every(c)))
-        }
+        @if !c.comparisons.is_empty() { (section("All comparisons", every(c))) }
         (last_place(pid, f, c))
     }
 }
@@ -153,7 +148,7 @@ fn every(c: &ChurnReport) -> Markup {
                 }
             } }
         } }
-        p.muted.small { "The least likely by chance first. The range is where the difference likely is (95%): a range that holds 0 may be chance." }
+        p.muted.small { (c.comparisons.len()) " of " (c.compared) " compared. The least likely by chance first. The range is where the difference likely is (95%): a range that holds 0 may be chance." }
     }
 }
 
@@ -162,9 +157,8 @@ fn last_place(pid: &str, f: &Filters, c: &ChurnReport) -> Markup {
     if c.last_place.is_empty() {
         return html! {};
     }
-    disclose(
+    section(
         "The last thing they did",
-        "where they were last active, with a session to watch",
         html! {
             div.scroll { table.plain {
                 thead { tr {

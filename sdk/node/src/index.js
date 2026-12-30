@@ -303,6 +303,8 @@ export class OpenLens {
     }
     // The seats the account pays (#1103).
     if (Number.isInteger(dims.seats) && dims.seats >= 0) p.$seats = dims.seats;
+    // The name that the pages show instead of the id, only when it is given.
+    if (typeof dims.display_name === "string") p.$display_name = dims.display_name;
     this.capture(distinctId, "$identify", p);
   }
 

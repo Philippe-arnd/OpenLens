@@ -20,8 +20,8 @@ const SCRIPTS: &[(&str, &str)] = &[
 
 /// Each file, gzipped (D-136, D-164).
 const FILE_BUDGET_GZ: usize = 4 * 1024;
-/// All of them together, gzipped (D-136, D-164).
-const TOTAL_BUDGET_GZ: usize = 20 * 1024;
+/// All of them together, gzipped (D-450).
+const TOTAL_BUDGET_GZ: usize = 32 * 1024;
 
 fn gzip_best(s: &str) -> usize {
     use std::io::Write;
@@ -60,6 +60,17 @@ fn the_scripts_build_no_code_and_call_no_other_origin() {
         ] {
             assert!(!js.contains(banned), "{name} uses {banned}");
         }
+    }
+}
+
+/// One file hands the field being typed in over to the next page, and
+/// removes it when it is read (D-450).
+#[test]
+fn only_the_filters_use_the_storage_of_the_tab() {
+    for (name, js) in SCRIPTS {
+        let uses = js.contains("sessionStorage.setItem");
+        assert_eq!(uses, *name == "filters.js", "{name}");
+        assert_eq!(uses, js.contains("sessionStorage.removeItem"), "{name}");
     }
 }
 

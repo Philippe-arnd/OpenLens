@@ -8,7 +8,7 @@ use crate::list_cells::{Column, Days, count_of, days_line, fold, names, said_cel
 use crate::measure::day_words;
 use crate::page_head::{PageHead, days_read, page_head};
 use crate::rows::{ListLine, filter_pill, list_line, show_more};
-use crate::tables::{day_and_time, ev_pill, feature_cell, user_cell};
+use crate::tables::{day_and_time, ev_pill, feature_cell, name_or_id, person_cell};
 use openlens_engine::events_summary::{EventDay, EventsSummary};
 use openlens_engine::tracking::Declared;
 use openlens_engine::{EventQuery, LatestRelease};
@@ -61,6 +61,8 @@ pub struct EventsView<'a> {
     pub declared: &'a [Declared],
     /// The page's own filters.
     pub query: &'a EventQuery,
+    /// The names of the people in the list.
+    pub people: &'a crate::PeopleNames,
     /// The address of the next lines.
     pub next: Option<&'a str>,
     /// The first card.
@@ -242,7 +244,13 @@ fn day_word(day: &str, today: Option<chrono::NaiveDate>) -> String {
 }
 
 /// One event. Its links are in what it opens on.
-fn event_line(pid: &str, r: &EventRow, tz: &str, today: Option<chrono::NaiveDate>) -> Markup {
+fn event_line(
+    pid: &str,
+    r: &EventRow,
+    people: &crate::PeopleNames,
+    tz: &str,
+    today: Option<chrono::NaiveDate>,
+) -> Markup {
     let (day, time) = day_and_time(&r.timestamp, tz);
     let when = said(&r.timestamp, tz, today);
     let none = || html! { span.muted { "Not sent" } };
@@ -257,13 +265,13 @@ fn event_line(pid: &str, r: &EventRow, tz: &str, today: Option<chrono::NaiveDate
         cells: html! {
             span.ll-title { time datetime=(day) { (when) } }
             (said_cell(EVENT, ev_pill(&r.event)))
-            (said_cell(PERSON, html! { strong { (r.distinct_id) } }))
+            (said_cell(PERSON, html! { strong { (name_or_id(people, &r.distinct_id)) } }))
             (said_cell(PAGE, html! { @match &r.path { Some(p) => code { (p) }, None => span.muted { "None" } } }))
             (said_cell(BROWSER, html! { @match &r.browser { Some(b) => span.muted { (b) }, None => span.muted { "Not known" } } }))
         },
         facts: vec![
             ("Time", html! { span.num { (day) " " (time) } }),
-            ("Person", user_cell(pid, &r.distinct_id)),
+            ("Person", person_cell(pid, &r.distinct_id, people)),
             ("Role", text(&r.role)),
             ("Feature", feature_cell(pid, r.feature.as_deref())),
             ("Release", text(&r.release)),
@@ -338,7 +346,7 @@ fn list_card(pid: &str, f: &Filters, v: &EventsView<'_>) -> Markup {
                 (empty_state("events", "Nothing matches: widen the period or clear a filter.", cta))
             } @else {
                 (names("When", &[EVENT, PERSON, PAGE, BROWSER]))
-                @for r in v.rows { (event_line(pid, r, &f.tz, today)) }
+                @for r in v.rows { (event_line(pid, r, v.people, &f.tz, today)) }
                 @if let Some(next) = v.next { (show_more(next, "Show more")) }
             }
             @if later { p.small { a href=(href(pid, f, q, "")) { "Back to the first ones" } } }
@@ -468,6 +476,7 @@ mod tests {
             rows,
             declared: &[],
             query: q,
+            people: &Default::default(),
             next,
             curve,
         };

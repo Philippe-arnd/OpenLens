@@ -611,6 +611,8 @@ async fn events_of(
 /// What the metadata and the recordings folder hold about a person.
 struct Kept {
     person: Option<openlens_meta::Person>,
+    /// The name that the app gives them (D-451).
+    name: Option<String>,
     roles: Vec<(String, String)>,
     plans: Vec<(String, String)>,
     /// An app whose account is one person (#1102).
@@ -623,6 +625,10 @@ fn kept(state: &AppState, project: &str, who: &str, ids: &[String]) -> Result<Ke
     let m = &state.meta;
     Ok(Kept {
         person: m.person(project, who).map_err(|_| "profile")?,
+        name: m
+            .person_names(project, &[who])
+            .map_err(|_| "name")?
+            .remove(who),
         roles: m.role_history(project, who).map_err(|_| "role history")?,
         plans: m.plan_history(project, who).map_err(|_| "plan history")?,
         subscriptions: m
@@ -678,6 +684,7 @@ pub(crate) async fn export(
     };
     let Kept {
         person,
+        name,
         roles,
         plans,
         subscriptions,
@@ -699,7 +706,7 @@ pub(crate) async fn export(
         "distinct_id": who,
         "linked_anonymous_ids": ids.iter().filter(|i| **i != who).collect::<Vec<_>>(),
         "person": person.map(|p| json!({
-            "role": p.role, "account": p.account, "plan": p.plan,
+            "role": p.role, "account": p.account, "plan": p.plan, "display_name": name,
             "first_seen": p.first_seen, "last_seen": p.last_seen, "signed_up": p.signed_up,
         })),
         "role_history": roles.iter().map(|(r, s)| json!({ "role": r, "since": s })).collect::<Vec<_>>(),

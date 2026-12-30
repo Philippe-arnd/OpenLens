@@ -50,7 +50,7 @@ fn admin() -> ChurnExtras {
 /// The card of the quiet people.
 fn card(html: &str) -> &str {
     let at = html.find("id=\"quiet\"").unwrap();
-    let end = html[at..].find("More about who left").unwrap();
+    let end = html[at..].find("page-more").unwrap();
     &html[at..at + end]
 }
 
@@ -75,6 +75,11 @@ fn the_page_sets_no_limit_of_its_own() {
     for word in ["Make the flag", "quiet.csv", "days or more"] {
         assert!(!card.contains(word), "{word}: {card}");
     }
+    // The button leads to the first limit.
+    let to = card.split_once("Make a flag for them").unwrap().0;
+    let href = to.rsplit_once("class=\"btn\" href=\"#").unwrap().1;
+    let id = href.split_once('"').unwrap().0;
+    assert!(card.contains(&format!("id=\"{id}\"")), "{card}");
 }
 
 #[test]
@@ -170,4 +175,21 @@ fn a_refused_flag_opens_its_dialog_with_the_reason_and_what_was_typed() {
         dialog.contains("error-summary") && dialog.contains("value=\"80\""),
         "{dialog}"
     );
+}
+
+/// A name that the app gave stands in place of the id; the link keeps it.
+#[test]
+fn a_person_with_a_name_is_called_by_it() {
+    let x = ChurnExtras {
+        people: HashMap::from([("user-0".to_owned(), "Lena <Fischer>".to_owned())]),
+        ..admin()
+    };
+    let html = page(2, Quiet::default(), &x);
+    let card = card(&html);
+    assert!(
+        card.contains("<strong>Lena &lt;Fischer&gt;</strong>"),
+        "{card}"
+    );
+    assert!(card.contains("/p/d/people/user-0") && !card.contains("<strong>user-0"));
+    assert!(card.contains("<strong>user-1</strong>"), "{card}");
 }

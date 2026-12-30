@@ -236,7 +236,7 @@ fn a_number_has_the_colour_of_its_goal_and_the_words() {
         html.contains("Goal: 3% or less. Worse than the goal."),
         "{html}"
     );
-    assert!(html.contains("+15.0 pts, from 5.0% to 20%."), "{html}");
+    assert!(html.contains("+15 pts, from 5.0% to 20%."), "{html}");
     assert_eq!(FeatureMeasure::parse(Some("other")), FeatureMeasure::Used);
 }
 
@@ -304,7 +304,7 @@ fn each_friction_says_how_it_moved_and_has_its_sessions() {
         rows[1]
     );
     assert!(
-        rows[2].contains("+15.0 pts, from 5.0% to 20%") && rows[2].contains("arrow-up-right"),
+        rows[2].contains("+15 pts, from 5.0% to 20%") && rows[2].contains("arrow-up-right"),
         "{}",
         rows[2]
     );

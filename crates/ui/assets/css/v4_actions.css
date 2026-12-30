@@ -3,7 +3,7 @@
   .actions-page { display: flex; flex-direction: column; gap: 16px; } .actions-page > * { margin-block: 0; }
   /* One card shows: the one of the address, else the one the page opens on. */
   .ncards:not(:has(.ncard:target)) > .ncard:not(.on), .ncards:has(.ncard:target) > .ncard:not(:target) { display: none; }
-  .ncard { width: 100%; max-width: 640px; margin-inline: auto; scroll-margin-top: 72px; touch-action: pan-y; }
+  .ncard { width: 100%; max-width: 640px; margin-inline: auto; scroll-margin-top: 72px; touch-action: pan-y; } .ncard.dragged { user-select: none; cursor: grabbing; }
   .ncard:has(.nc-open[open]), .nc-one .ncard { max-width: none; }
   .nc-nav { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; color: var(--muted); } .nc-nav > .num { white-space: nowrap; }
   .nc-segs { display: flex; flex: 1; gap: 4px; }
@@ -48,7 +48,7 @@
   .h-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; } .h-legend span { display: inline-flex; align-items: center; gap: 6px; }
   .h-month { padding: 16px 20px 6px; } .h-month h2 { margin: 0; font-size: 16px; } .h-month ul { margin: 0; padding: 0; list-style: none; }
   .h-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 52px 190px; gap: 4px 24px; align-items: center; padding: 14px 0; } .h-row + .h-row { border-top: 1px solid var(--line-2); }
-  .h-what, .h-measure { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; } .h-what > a { color: inherit; } .h-row [rel] { text-decoration: underline; }
+  .h-what, .h-measure { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; } .h-what > a { color: inherit; } .h-row [rel] { text-decoration: underline; } .h-what .small a { display: inline; min-width: 0; }
   .h-measure .track { y: 16px; height: 2px; fill: var(--line); } .h-now { font-size: 16px; text-align: left; }
   .h-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .h-row:not(:has(> .h-now)) .h-state { grid-column: 3 / -1; }
   .h-agent { grid-column: 1 / -1; margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }

@@ -134,8 +134,8 @@ fn split(id: &str, title: &str, rows: &[(String, String, f64)], r: &Revenue) -> 
         @if rows.is_empty() { p.muted.small { "Nothing yet." } }
         @else {
             // Beside two others it can be too narrow for its lines: the
-            // keyboard scrolls it too.
-            div.scroll role="region" aria-labelledby=(id) tabindex="0" { table.share-bars { tbody { @for (k, c, v) in rows {
+            // keyboard scrolls it too. Its name is not the one of the card.
+            div.scroll role="region" aria-label={ (title) ", amounts" } tabindex="0" { table.share-bars { tbody { @for (k, c, v) in rows {
                 tr {
                     th scope="row" { span.mono { (k) } }
                     td.bar { (barcell(if of(c) > 0.0 { *v / of(c) } else { 0.0 })) }

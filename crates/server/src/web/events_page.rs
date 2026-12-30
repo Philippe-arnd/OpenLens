@@ -121,6 +121,8 @@ pub(super) async fn events(
     };
     crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
     crate::replay::keep_recorded(&state, &p.id, &mut rows, |r| &mut r.session_id).await;
+    let ids = rows.iter().map(|r| r.distinct_id.as_str());
+    let people = crate::identity::names_of(&state, &p.id, ids).await;
     let next = next_page(&p.id, &raw, &eq, &rows);
     let input = SummaryInput {
         project: p.id.clone(),
@@ -143,6 +145,7 @@ pub(super) async fn events(
             rows: &rows,
             declared: &declared,
             query: &eq,
+            people: &people,
             next: next.as_deref(),
             curve,
         };
