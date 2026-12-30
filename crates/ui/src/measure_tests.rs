@@ -181,7 +181,7 @@ fn a_chart_is_a_sentence_for_a_screen_reader() {
     );
     c.standing = Standing::Better;
     assert_eq!(
-        sentence(&c),
+        sentence(&c, "Goal"),
         "Active people: from 98 on 2 December to 123 on 4 December. Goal: 100 or more. The period is better than the goal."
     );
 }

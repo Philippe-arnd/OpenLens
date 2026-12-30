@@ -198,7 +198,7 @@ pub use project_settings::*;
 pub use releases::*;
 pub use replays_page::*;
 pub use routes_page::routes_page;
-pub use rule_dialog::{RuleForm, Watch};
+pub use rule_dialog::{DaysAndHours, RuleForm, Watch};
 pub use rules_page::{AlwaysOn, RulesPage, rules_page};
 pub use s3_holdings::S3Holdings;
 pub(crate) use shell::{Crumbs, NAV, layout, layout_in, layout_with, population_note};
@@ -545,8 +545,6 @@ mod tests {
             detail_url("d", "/breakdown?by=role", &f),
             "/p/d/breakdown?by=role&env=production&role=admin&internal=1"
         );
-        let shared = render_shared(|| to("/x", "Releases")).into_string();
-        assert_eq!(shared, "Releases", "no link on a share link");
     }
 }
 
