@@ -97,7 +97,7 @@ pub(crate) fn view(tab: SettingsTab) -> SettingsView<'static> {
         app_url: None,
         detected_url: Some("https://app.example.com"),
         host: "https://lens.example.com",
-        checks: &[],
+        checks: Some(&[]),
         map_version: None,
         admin: true,
         notice: None,

@@ -23,6 +23,7 @@ mod announcements;
 mod anonymous_shares;
 mod anonymous_users;
 mod approvals;
+mod arrivals;
 mod board_cohorts;
 mod board_curves;
 mod board_people;

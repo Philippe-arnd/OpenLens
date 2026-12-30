@@ -280,6 +280,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     // What the agent did, and its status lines (#805).
     ("GET", "/api/projects/{project}/setup/activity", Api),
     ("POST", "/api/projects/{project}/setup/note", Api),
+    ("GET", "/api/projects/{project}/setup/arrivals", Api),
     // MCP over HTTP (#780): API tokens only.
     ("POST", "/mcp", Api),
     ("GET", "/mcp", Api),

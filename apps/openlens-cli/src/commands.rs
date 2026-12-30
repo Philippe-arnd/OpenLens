@@ -432,6 +432,13 @@ pub(super) enum Command {
         #[command(subcommand)]
         action: crate::storage::StorageCmd,
     },
+    /// What arrived in the last 24 hours, by kind, with the last time of
+    /// each (JSON).
+    Arrivals {
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+    },
     /// Is the app up? (`up`, `down`, `maintenance`, `unknown`, `off`, with
     /// open incidents and maintenance windows.) Exits non-zero when down:
     /// handy right after a deploy.

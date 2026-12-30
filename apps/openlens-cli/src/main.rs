@@ -417,6 +417,12 @@ fn run(cli: Cli) -> Result<bool, String> {
             *limit,
         ),
         Command::RecurringRevenue(args) => recurring::run(&client()?, args),
+        Command::Arrivals { project } => {
+            let path = format!("/api/projects/{}/setup/arrivals", query_value(project));
+            let (status, v) = client()?.call("GET", &path, None)?;
+            out(&v);
+            Ok(status == 200)
+        }
         Command::Status { project } => {
             let (status, v) = client()?.call(
                 "GET",

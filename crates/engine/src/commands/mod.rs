@@ -294,6 +294,7 @@ pub const REGISTRY: &[Spec] = &[
     // What the agent did on a project, and its status lines (#805).
     spec::<setup::GetActivity>(),
     spec::<setup::Note>(),
+    spec::<setup::GetArrivals>(),
     // API tokens belong to a team member (#807, D-127).
     spec::<tokens::List>(),
     spec::<tokens::Create>(),

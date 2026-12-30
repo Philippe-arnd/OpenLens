@@ -80,4 +80,10 @@ pub(super) const ROUTES: &[super::Route] = &[
         "write",
         "`setup.note` (#805): the agent's status line on *Setup progress*, JSON `text`, plain text of 1 to 200 characters (one line; longer is refused). The last 20 per project are kept, for 7 days. Returns the line as kept and `watch_url`.",
     ),
+    (
+        "GET",
+        "/api/projects/{project}/setup/arrivals",
+        "read",
+        "`setup.arrivals`: what arrived over the last 24 hours (`hours`), every environment together. For each kind, `count` and `last_at` (Unix seconds, null when none came): `events`, `pages`, `clicks`, `browser_errors`, `server_requests` (the requests counted, not the messages that carry them), `releases` (different ones), `logins`, `with_role`, `anonymous` (people signed in and measured anonymously: with some, no login and no role is not a gap). `features` has how many features of the map were used, `of` how many (null without a map), and `map_version`. An error when it could not be read, never zeros.",
+    ),
 ];

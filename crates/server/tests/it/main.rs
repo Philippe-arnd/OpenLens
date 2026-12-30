@@ -28,6 +28,7 @@ mod allowlist;
 mod announcements;
 mod anonymous_mode;
 mod approvals;
+mod arrivals;
 mod ask;
 mod assets;
 mod auth;

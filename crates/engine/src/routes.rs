@@ -395,7 +395,7 @@ pub(crate) fn attr_sql(k: &str, pat: &str) -> String {
 }
 
 /// The SQL of integer property `k`, 0 when absent.
-fn int_sql(k: &str) -> String {
+pub(crate) fn int_sql(k: &str) -> String {
     format!(
         "COALESCE(CAST({} AS BIGINT), 0)",
         attr_sql(k, "([0-9]{1,18})")

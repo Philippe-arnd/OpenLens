@@ -73,8 +73,9 @@ pub struct SettingsView<'a> {
     pub detected_url: Option<&'a str>,
     /// This server's public address (for the snippets).
     pub host: &'a str,
-    /// Wiring check over the last 24 hours, as (label, count, hint).
-    pub checks: &'a [(&'a str, i64, &'a str)],
+    /// Wiring check over the last 24 hours, as (label, count, hint); none
+    /// when it could not be read.
+    pub checks: Option<&'a [(&'a str, i64, &'a str)]>,
     /// Version of the feature map, if one was pushed.
     pub map_version: Option<i64>,
     /// Admins see the forms.

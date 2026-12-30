@@ -391,6 +391,8 @@ impl<A: Api> OpenLensTools<A> {
         tools.extend(crate::mcp_tokens::specs());
         // One value of the feature map (D-420).
         tools.extend(crate::mcp_map::specs());
+        // What the app sends (#1334).
+        tools.extend(crate::mcp_arrivals::specs());
         // Approval requests (#804).
         tools.extend(crate::mcp_approvals::specs());
         // Alert rules (#1139).
@@ -946,6 +948,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 .or_else(|| crate::mcp_status_page::call(c, name, args))
                 .or_else(|| crate::mcp_tokens::call(c, name, args))
                 .or_else(|| crate::mcp_map::call(c, name, args))
+                .or_else(|| crate::mcp_arrivals::call(c, name, args))
                 .or_else(|| crate::mcp_approvals::call(c, name, args))
                 .or_else(|| crate::mcp_alert_rules::call(c, name, args))
                 .or_else(|| crate::mcp_orders::call(c, name, args))
