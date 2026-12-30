@@ -125,15 +125,17 @@ pub(super) fn features(p: &ProjectInfo<'_>, f: &Filters, b: &Board) -> Markup {
                     before.and_then(|p| p.share_before),
                     before.and_then(|p| p.share_change.as_ref()),
                 ),
-                finished: x.success_rate.map_or(Finished::NoEndStep, |r| {
-                    Finished::Share(
+                finished: match x.success_rate {
+                    _ if x.success_unseen => Finished::NotSent,
+                    None => Finished::NoEndStep,
+                    Some(r) => Finished::Share(
                         r,
                         change(
                             before.and_then(|p| p.finished_before),
                             before.and_then(|p| p.finished_change.as_ref()),
                         ),
-                    )
-                }),
+                    ),
+                },
                 detail: detail(b, x, total),
             }
         })

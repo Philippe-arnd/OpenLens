@@ -48,7 +48,7 @@
   .h-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; } .h-legend span { display: inline-flex; align-items: center; gap: 6px; }
   .h-month { padding: 16px 20px 6px; } .h-month h2 { margin: 0; font-size: 16px; } .h-month ul { margin: 0; padding: 0; list-style: none; }
   .h-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 52px 190px; gap: 4px 24px; align-items: center; padding: 14px 0; } .h-row + .h-row { border-top: 1px solid var(--line-2); }
-  .h-what, .h-measure { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; } .h-what > a { color: inherit; } .h-row [rel] { text-decoration: underline; }
+  .h-what, .h-measure { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; } .h-what > a { color: inherit; } .h-row [rel] { text-decoration: underline; } .h-what .small a { display: inline; min-width: 0; }
   .h-measure .track { y: 16px; height: 2px; fill: var(--line); } .h-now { font-size: 16px; text-align: left; }
   .h-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .h-row:not(:has(> .h-now)) .h-state { grid-column: 3 / -1; }
   .h-agent { grid-column: 1 / -1; margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }

@@ -104,8 +104,31 @@ fn days_in(from: &str, to: &str, this_year: i32) -> String {
     }
 }
 
+/// A moment as people say it, in the zone `tz`: "6 December, 10:30". The year
+/// shows when it is not this one. `t` is in seconds since 1970.
+#[must_use]
+pub fn moment(t: i64, tz: &str) -> String {
+    let zone: chrono_tz::Tz = tz.parse().unwrap_or(chrono_tz::UTC);
+    let this_year = chrono::Utc::now().with_timezone(&zone).year();
+    moment_in(t, zone, this_year)
+}
+
+fn moment_in(t: i64, zone: chrono_tz::Tz, this_year: i32) -> String {
+    let Some(at) = chrono::DateTime::from_timestamp(t, 0) else {
+        return String::new();
+    };
+    let at = at.with_timezone(&zone);
+    let words = if at.year() == this_year {
+        "%-d %B, %H:%M"
+    } else {
+        "%-d %B %Y, %H:%M"
+    };
+    at.format(words).to_string()
+}
+
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
@@ -125,6 +148,18 @@ mod tests {
         ] {
             assert_eq!(days_in(from, to, 2026), said);
         }
+    }
+
+    /// On the clock of the reader, on the last night of a year too.
+    #[test]
+    fn a_moment_is_said_as_people_say_it() {
+        let t = "2026-12-31T23:30:00Z".parse::<chrono::DateTime<chrono::Utc>>();
+        let t = t.unwrap().timestamp();
+        let utc = chrono_tz::UTC;
+        assert_eq!(moment_in(t, utc, 2026), "31 December, 23:30");
+        assert_eq!(moment_in(t, utc, 2027), "31 December 2026, 23:30");
+        let paris = chrono_tz::Europe::Paris;
+        assert_eq!(moment_in(t, paris, 2027), "1 January, 00:30");
     }
 
     #[test]

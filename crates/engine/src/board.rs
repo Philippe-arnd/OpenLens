@@ -613,6 +613,7 @@ pub(crate) async fn board_of(
                 user_days,
                 share: part(counted(users, user_days), active_days),
                 success_rate: None,
+                success_unseen: false,
                 success_of: counted(users, user_days),
                 declared: false,
                 before: None,
@@ -630,6 +631,12 @@ pub(crate) async fn board_of(
     if let Some((m, version)) = map {
         b.map_version = Some(version);
         b.quiet = crate::feature_signals::expected_quiet(m);
+        // Under a role or a release, nobody of it may have finished.
+        let everyone = f.role.is_none() && f.release.is_none();
+        let seen = |ev: &str| {
+            let now = |r: &Map<String, Value>| text(r, "event").as_deref() == Some(ev);
+            success_rows.iter().any(now) || features_before.as_ref().is_some_and(|b| b.came(ev))
+        };
         for decl in &m.features {
             let of = |col: &str| {
                 decl.success.as_deref().map_or(0, |ev| {
@@ -647,9 +654,10 @@ pub(crate) async fn board_of(
                     x.name = Some(decl.name.clone());
                     x.completed = completed;
                     x.completed_users = completed_users.min(x.users);
-                    x.success_rate = decl
-                        .success
-                        .as_ref()
+                    let event = decl.success.as_deref();
+                    x.success_unseen = everyone && event.is_some_and(|ev| !seen(ev));
+                    x.success_rate = event
+                        .filter(|_| !x.success_unseen)
                         .and_then(|_| part(reached, counted(x.users, x.user_days)));
                     x.declared = true;
                 }
@@ -664,6 +672,7 @@ pub(crate) async fn board_of(
                     user_days: 0,
                     share: part(0, active_days),
                     success_rate: None,
+                    success_unseen: false,
                     success_of: 0,
                     declared: true,
                     before: None,
@@ -680,7 +689,7 @@ pub(crate) async fn board_of(
             map.as_ref().and_then(of_key)
         };
         for x in &mut b.features {
-            let event = success(&x.key);
+            let event = success(&x.key).filter(|_| !x.success_unseen);
             let done = success_rows
                 .iter()
                 .filter(|r| event.is_some() && text(r, "event") == event)

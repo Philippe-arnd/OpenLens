@@ -123,6 +123,11 @@ pub struct FeatureUse {
     /// The share of its users who reached its success event, made the same
     /// way; none without a user or a success event.
     pub success_rate: Option<f64>,
+    /// Its success event came neither in the period nor in the one before,
+    /// from anybody: the app does not send it yet, and nobody knows who
+    /// finished. `success_rate` is then none, never a false zero.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub success_unseen: bool,
     /// What `success_rate` is out of (with anonymous users, user-days).
     #[serde(skip)]
     pub success_of: i64,

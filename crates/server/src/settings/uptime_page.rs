@@ -1,15 +1,11 @@
 //! The Uptime page.
 
+use openlens_ui::moment as when;
+
 use super::*;
 
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
-}
-
-fn when(t: i64, tz: &str) -> String {
-    chrono::DateTime::from_timestamp(t, 0).map_or_else(String::new, |d| {
-        openlens_ui::local_time(&d.format("%Y-%m-%d %H:%M:%S").to_string(), tz, false)
-    })
 }
 
 /// The query of the Uptime page: the page of incidents (#559).

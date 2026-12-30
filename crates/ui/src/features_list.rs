@@ -80,6 +80,9 @@ impl Line<'_> {
         if !self.ends {
             return Some(Finished::NoEndStep);
         }
+        if self.used.success_unseen {
+            return Some(Finished::NotSent);
+        }
         let b = self.used.before.as_ref();
         let change =
             b.and_then(|b| change_of(b.finished_before, b.finished_change.and_then(|c| c.clear)));
@@ -284,6 +287,7 @@ fn sentence(l: &Line<'_>, share: Option<f64>) -> String {
     };
     out.push_str(&match (l.finished(), share) {
         (Some(Finished::NoEndStep), _) => "No end step. ".to_owned(),
+        (Some(Finished::NotSent), _) => "Its end event has not come yet. ".to_owned(),
         (Some(Finished::Share(s, c)), Some(_)) => {
             format!("{} finished. {}. ", pct(s), change_words(s, c))
         }
@@ -320,6 +324,7 @@ fn line(v: &FeaturesView<'_>, l: &Line<'_>, longest: f64) -> Markup {
         span.fl-end aria-hidden="true" {
             @match (l.finished(), share) {
                 (Some(Finished::NoEndStep), _) => span.muted.small { "No end step" },
+                (Some(Finished::NotSent), _) => span.muted.small { "Not received" },
                 (Some(Finished::Share(s, c)), Some(_)) => { (ring(s)) (trend_arrow(s, c)) },
                 (Some(Finished::Share(..)), None) => span.num { (compact(x.completed_users)) " finished" },
                 (None, _) => span.muted { "—" },

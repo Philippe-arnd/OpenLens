@@ -27,6 +27,7 @@ fn used(key: &str, name: &str, users: i64) -> FeatureUse {
         declared: true,
         before: None,
         no_before: None,
+        success_unseen: false,
     }
 }
 

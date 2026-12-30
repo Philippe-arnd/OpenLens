@@ -117,7 +117,7 @@ pub use player_assets::{
 };
 pub use toast_script::{TOAST_JS, toast_file, toast_src, toast_tag};
 mod page_head;
-pub use page_head::{PageHead, days_read, list_sentence, page_head, shown_of};
+pub use page_head::{PageHead, days_read, list_sentence, moment, page_head, shown_of};
 mod pages_page;
 mod people;
 mod portfolio;
