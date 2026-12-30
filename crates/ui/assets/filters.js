@@ -2,7 +2,13 @@
 // dependency, no inline code. A filter form marked `data-autosubmit` is a
 // plain GET form with an Apply button, which is all a page without script
 // shows. This file submits it when a select, a radio or a checkbox is
-// picked, and hides Apply when no field of the form needs typing.
+// picked, and hides Apply, except beside a date, which is typed whole.
+//
+// A text or a number applies soon after the last key (D-450): the page of the
+// form's address opens, and the field takes back its focus, its caret, what
+// was typed meanwhile and its place on the screen. That is handed over in
+// `sessionStorage`, in this tab, and removed as soon as it is read. The whole
+// search is one entry in the history, so Back undoes it.
 //
 // Keyboard (WCAG 3.2.2, On Input): arrow keys and type-ahead change a
 // closed select or a radio group at once, so a change that follows such a
@@ -18,7 +24,53 @@
 (function () {
   "use strict";
   var PICK = "select, input[type=radio], input[type=checkbox]";
-  var TYPED = "textarea, input:not([type=hidden]):not([type=radio]):not([type=checkbox])";
+  var LIVE = "input[type=search], input[type=text], input[type=number]";
+  var WHOLE = "textarea, input[type=date], input[type=datetime-local], input[type=time]";
+  var DELAY = 400, KEY = "ol-typing";
+  var wait, moving = null, again = false;
+  function hand() {
+    if (!moving) return;
+    var x = moving.field, to = { path: location.pathname, action: x.form.getAttribute("action"), name: x.name,
+      value: x.value, sent: moving.sent, from: x.selectionStart, till: x.selectionEnd, y: scrollY, at: Date.now() };
+    try { sessionStorage.setItem(KEY, JSON.stringify(to)); } catch (e) { /* the page opens without it */ }
+  }
+  // Open the address of the form of `x`, without what is empty.
+  function open(x) {
+    var u = new URL(x.form.action), q = new URLSearchParams();
+    new FormData(x.form).forEach(function (v, k) { if (v !== "") q.append(k, v); });
+    u.search = q;
+    // Whoever left the field since keeps the focus where it is.
+    moving = document.activeElement === x ? { field: x, sent: x.value } : null;
+    hand();
+    if (again) location.replace(u);
+    else location.assign(u);
+  }
+  function typing(x) {
+    clearTimeout(wait);
+    wait = setTimeout(open, DELAY, x);
+  }
+  // The field that was typed in on the page before this one.
+  function resume() {
+    var was = null;
+    try {
+      was = JSON.parse(sessionStorage.getItem(KEY));
+      sessionStorage.removeItem(KEY);
+    } catch (e) { return; }
+    if (!was || was.path !== location.pathname || Date.now() - was.at > 60000) return;
+    var x = Array.from(document.querySelectorAll("form[data-autosubmit] input")).find(function (i) {
+      return i.name === was.name && i.type !== "hidden" && i.form.getAttribute("action") === was.action;
+    });
+    if (!x) return;
+    for (var d = x.closest("details"); d; d = d.parentNode.closest("details")) d.open = true;
+    x.value = was.value;
+    scrollTo({ top: was.y, behavior: "instant" });
+    x.focus({ preventScroll: true });
+    try { x.setSelectionRange(was.from, was.till); } catch (e) { /* a number has no caret to set */ }
+    again = true;
+    // The search ends with its field: the next one is another entry.
+    x.addEventListener("blur", function () { again = false; }, { once: true });
+    if (was.value !== was.sent) typing(x);
+  }
   function isOpen(pop) {
     try { return !!pop && pop.matches(":popover-open"); } catch (e) { return false; }
   }
@@ -35,7 +87,23 @@
       else f.submit();
     }
     function show(on) { apply.forEach(function (b) { b.hidden = !on; }); }
-    if (!f.querySelector(TYPED) && !isOpen(f.closest("[popover]"))) show(false);
+    // In a menu that closes, a text keeps its button.
+    var live = !f.closest("[popover]");
+    if (!f.querySelector(live ? WHOLE : WHOLE + "," + LIVE) && !isOpen(f.closest("[popover]"))) show(false);
+    if (live) f.querySelectorAll(LIVE).forEach(function (x) {
+      // Back shows what the server searched, not what was typed since.
+      x.autocomplete = "off";
+      x.addEventListener("input", function (e) { if (!e.isComposing) typing(x); });
+      x.addEventListener("compositionend", function () { typing(x); });
+      x.addEventListener("blur", function () {
+        moving = null;
+        try { sessionStorage.removeItem(KEY); } catch (e) { /* nothing was kept */ }
+      });
+      x.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" && !e.isComposing) moving = { field: x, sent: x.value };
+      });
+    });
+    f.addEventListener("submit", function () { clearTimeout(wait); });
     f.addEventListener("pointerdown", function () { nav = false; });
     f.addEventListener("mousedown", function () { nav = false; });
     f.addEventListener("keydown", function (e) {
@@ -81,4 +149,12 @@
   var full = document.getElementById("filters-full");
   if (full) full.content.querySelectorAll("[popover]").forEach(complete);
   document.querySelectorAll("form[data-autosubmit]").forEach(enhance);
+  resume();
+  addEventListener("pagehide", hand);
+  // A page kept in memory comes back as the server sent it.
+  addEventListener("pageshow", function (e) {
+    if (!e.persisted) return;
+    moving = null;
+    document.querySelectorAll("form[data-autosubmit]").forEach(function (f) { f.reset(); });
+  });
 })();

@@ -313,7 +313,7 @@ pub fn users(v: &TeamView<'_>) -> Markup {
                     html! {},
                 ))
                 @if !v.q.is_empty() || rows.len() > ONE_SCREEN {
-                    form.form-line method="get" action="/users" role="search" {
+                    form.form-line method="get" action="/users" role="search" data-autosubmit {
                         label.field { "Find someone" input type="search" name="q" value=(v.q) placeholder="Name or email"; }
                         button.btn type="submit" { "Search" }
                     }

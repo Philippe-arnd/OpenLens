@@ -114,7 +114,7 @@ fn limits_form(pid: &str, f: &Filters, q: Quiet) -> Markup {
     html! {
         details.quiet-limits {
             summary { (icon("funnel")) "Filter" }
-            form.inline method="get" action={ "/p/" (pid) "/churn#quiet" } {
+            form.inline method="get" action={ "/p/" (pid) "/churn#quiet" } data-autosubmit {
                 (kept(f))
                 label { "Days without activity " input.narrow #quiet-days type="number" name="idle_days" min="0" max="90" value=(typed(q.idle_days)); }
                 label { "Active days lost against the window before " input.narrow type="number" name="min_drop" min="0" max="90" value=(typed(q.min_drop)); }

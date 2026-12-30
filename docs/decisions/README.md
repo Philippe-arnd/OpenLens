@@ -137,7 +137,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-133](D-133.md) | 2026-11-29 | The query pool is 45 % of the memory limit, 768 MiB with none; hot queries at once follow it (#748) | amended by [D-310](D-310.md) |
 | [D-134](D-134.md) | 2026-11-29 | A third role, App maintainer: wires their projects, holds their own write token | accepted |
 | [D-135](D-135.md) | 2026-11-29 | A copy button next to the blocks to paste: a third first-party script | amended by [D-136](D-136.md) |
-| [D-136](D-136.md) | 2026-11-30 | First-party enhancement scripts: one general rule instead of one decision per script | amended by [D-164](D-164.md) |
+| [D-136](D-136.md) | 2026-11-30 | First-party enhancement scripts: one general rule instead of one decision per script | amended by [D-164](D-164.md) and [D-450](D-450.md) |
 | [D-137](D-137.md) | 2026-11-30 | Times follow the reader's browser; projects own no time zone | amended by [D-262](D-262.md) |
 | [D-138](D-138.md) | 2026-11-30 | Free-form queries wait for their turn | accepted |
 | [D-139](D-139.md) | 2026-11-30 | Uptime: only 2xx and 3xx are up, and the health path finds itself | amended by [D-277](D-277.md) |
@@ -164,7 +164,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-160](D-160.md) | 2026-12-16 | A project with 2 identified users at most is a solo audience: releases are judged on sessions, per-person numbers are not enough people to tell | amended by [D-210](D-210.md) and [D-218](D-218.md) |
 | [D-161](D-161.md) | 2026-12-21 | The board's default window is the last 7 days, releases are markers on it | superseded by [D-373](D-373.md) (the default window), amended by [D-263](D-263.md) |
 | [D-163](D-163.md) | 2026-12-21 | The dashboard's icons are a vendored subset of Lucide, not drawn by us | accepted |
-| [D-164](D-164.md) | 2026-12-21 | First-party enhancement scripts: 4 kB per file and 20 kB in all | accepted |
+| [D-164](D-164.md) | 2026-12-21 | First-party enhancement scripts: 4 kB per file and 20 kB in all | amended by [D-450](D-450.md) |
 | [D-165](D-165.md) | 2026-12-21 | The value number is task completion (completed ÷ started tasks), else the share of sessions with a completed task; tasks per session is shown, not judged | amended by [D-252](D-252.md) |
 | [D-162](D-162.md) | 2026-12-21 | Short releases are judged together, against the 7 days before | amended by [D-166](D-166.md), [D-200](D-200.md) and [D-210](D-210.md) |
 | [D-166](D-166.md) | 2026-12-21 | OpenLens stops creating tickets: the agent files the issue, OpenLens records its link (`tickets.record`) and measures | amended by [D-211](D-211.md), [D-254](D-254.md), [D-259](D-259.md), [D-278](D-278.md) and [D-389](D-389.md) |
@@ -373,3 +373,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-333](D-333.md) | 2026-12-29 | A shared board or digest gives a ticket by its number or as *A ticket*, never by its title (owner decision); amends D-212 | accepted |
 | [D-334](D-334.md) | 2026-12-29 | The comments pinned to a recording are deleted with it, those of recordings already expired too; it cannot be undone (owner decision) | accepted |
 | [D-335](D-335.md) | 2026-12-29 | The errors already stored lose what follows `?` or `#` in the web addresses they quote, on the disk and on S3; it cannot be undone (owner decision); amends D-302 | accepted |
+| [D-450](D-450.md) | 2026-12-30 | Lists apply their search as you type; scripts may do more for interactions, 32 kB in all (owner decision); amends D-136 and D-164 | accepted |
