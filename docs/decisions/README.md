@@ -134,7 +134,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-130](D-130.md) | 2026-11-29 | Approval requests: the agent prepares a command, an instance admin approves it in one click | amended by [D-234](D-234.md) and [D-254](D-254.md) |
 | [D-131](D-131.md) | 2026-11-29 | The coding agent's status lines on *Setup progress*: the last 20 per project, 7 days | accepted |
 | [D-132](D-132.md) | 2026-11-29 | A show/hide toggle on password fields: the one script besides the replay player | amended by [D-136](D-136.md) |
-| [D-133](D-133.md) | 2026-11-29 | The query pool is 45 % of the memory limit, 768 MiB with none; hot queries at once follow it (#748) | amended by [D-310](D-310.md) |
+| [D-133](D-133.md) | 2026-11-29 | The query pool is 45 % of the memory limit, 768 MiB with none; hot queries at once follow it (#748) | amended by [D-310](D-310.md) and [D-482](D-482.md) |
 | [D-134](D-134.md) | 2026-11-29 | A third role, App maintainer: wires their projects, holds their own write token | accepted |
 | [D-135](D-135.md) | 2026-11-29 | A copy button next to the blocks to paste: a third first-party script | amended by [D-136](D-136.md) |
 | [D-136](D-136.md) | 2026-11-30 | First-party enhancement scripts: one general rule instead of one decision per script | amended by [D-164](D-164.md) and [D-450](D-450.md) |
@@ -377,3 +377,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-451](D-451.md) | 2026-12-30 | An app may give the name of a person (`display_name`), for the pages alone (to confirm by the owner) | accepted |
 | [D-480](D-480.md) | 2026-12-30 | A board over closed days keeps its server requests and capture coverage with its other period blocks, and the board of a role takes them from the board of everyone; amends D-064 | accepted |
 | [D-481](D-481.md) | 2026-12-30 | The Releases page shows its list first and waits one second at most for the comparison, which goes on behind the page | accepted |
+| [D-482](D-482.md) | 2026-12-30 | Under a memory limit that keeps the query pool below its ceiling, two hot queries run at once, whatever the processors; amends D-133 | accepted |
