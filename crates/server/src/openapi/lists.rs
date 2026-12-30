@@ -72,7 +72,7 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/events/summary",
         "read",
-        "How many events the filters of the Events page keep, over the last `days` (1 to 90, default 30) in `env`: `total`, `days` (every day with its `count`, 0 without an event; a day whose events are no longer kept is absent), `release` (the latest one that came in the period) and `since_release`, the events since it came, both absent without one (`release_unread` true: the releases could not be read). `event` (exact name), `family` (`page`, `click`, `form`, `feature`, `identify`, `error`, `vital`, `survey`, `custom` or `other`), `person` (exact id), `path` (a part of the address), `browser` (that of the session's page views, as `Firefox`) and `search`: an exact event name, an exact person id or a part of the address.",
+        "How many events the filters of the Events page keep, over the last `days` (1 to 90, default 30) in `env`: `total`, `days` (every day with its `count`, 0 without an event; a day whose events are no longer kept is absent), `release` (the latest one that came in the period) and `since_release`, the events since it came, both absent without one (`release_unread` true: the releases could not be read). `event` (exact name), `family` (`page`, `click`, `form`, `feature`, `identify`, `error`, `vital`, `survey`, `custom` or `other`), `person` (exact id), `path` (a part of the address), `browser` (that of the session's page views, as `Firefox`) and `search`: a part of an event name, of a person's id or of the address, in capitals or not.",
     ),
     (
         "GET",

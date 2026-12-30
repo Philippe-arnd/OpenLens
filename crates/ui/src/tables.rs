@@ -218,19 +218,42 @@ pub(crate) fn day_rows<'a, T: 'a>(
 /// says who it is.
 pub type PeopleNames = std::collections::HashMap<String, String>;
 
-/// What a page calls the person `who`: their name, else their id.
-pub(crate) fn name_or_id<'a>(names: &'a PeopleNames, who: &'a str) -> &'a str {
-    names.get(who).map_or(who, String::as_str)
+/// What a page calls the person `who`: their name with the id beside it, else
+/// the id. A browser can send any name for any id, so a name never hides one.
+pub(crate) fn who_words(names: &PeopleNames, who: &str) -> Markup {
+    html! {
+        @match names.get(who) {
+            Some(name) => { bdi { (name) } " " (who_id(who)) },
+            None => (who),
+        }
+    }
 }
 
-/// [`user_cell`] under the name of the person when there is one.
-pub(crate) fn person_cell(pid: &str, who: &str, names: &PeopleNames) -> Markup {
-    match names.get(who) {
-        Some(name) => {
-            html! { a href={ "/p/" (pid) "/people/" (url_enc(who)) } title=(who) { (name) } }
+/// The id of a person beside their name, on one line however long it is.
+fn who_id(who: &str) -> Markup {
+    html! { bdi.who-id.muted.small title=(who) { (who) } }
+}
+
+/// The first cell of the line of a person: what they are called, and under it
+/// their id when they have a name, then `note` (may be empty).
+pub(crate) fn person_title(names: &PeopleNames, who: &str, note: &str) -> Markup {
+    let Some(name) = names.get(who) else {
+        return crate::rows::line_title(who, note);
+    };
+    html! {
+        span.ll-title {
+            strong { bdi { (name) } } " "
+            span.muted.small { (who_id(who)) @if !note.is_empty() { " · " (note) } }
         }
-        None => user_cell(pid, who),
     }
+}
+
+/// [`user_cell`] with the name of the person when there is one.
+pub(crate) fn person_cell(pid: &str, who: &str, names: &PeopleNames) -> Markup {
+    if !names.contains_key(who) {
+        return user_cell(pid, who);
+    }
+    html! { a href={ "/p/" (pid) "/people/" (url_enc(who)) } { (who_words(names, who)) } }
 }
 
 /// A user id linking to their profile.

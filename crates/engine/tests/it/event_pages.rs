@@ -276,7 +276,15 @@ async fn one_text_finds_an_event_a_person_or_a_page() {
     assert!(all(&find("ana").await, &|r| r.distinct_id == "ana"));
     let page = find("TEAM").await;
     assert!(all(&page, &|r| r.path.as_deref() == Some("/Settings/team")));
-    assert!(find("save").await.is_empty(), "a part of a name is no name");
+    // It applies while it is typed: a part finds, in capitals or not.
+    assert!(all(&find("SAV").await, &|r| r.event == "saved"));
+    assert!(all(&find("An").await, &|r| {
+        let path = r.path.as_deref().unwrap_or_default();
+        [r.event.as_str(), &r.distinct_id, path]
+            .iter()
+            .any(|x| x.to_lowercase().contains("an"))
+    }));
+    assert!(find("no such thing").await.is_empty());
     // Every line has the browser of its session.
     let clicks = find("$click").await;
     assert!(all(&clicks, &|r| r.browser.as_deref() == Some("Chrome")));

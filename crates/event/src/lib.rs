@@ -414,7 +414,7 @@ pub fn normalize_batch(
         let name = display_name::take(&mut raw);
         match normalize_event(project, raw, received_at, skew) {
             Ok(ev) => {
-                if let Some(name) = name {
+                if let Some(name) = name.filter(|_| ev.distinct_id != names::SERVER_ID) {
                     out.names.insert(ev.distinct_id.clone(), name);
                 }
                 out.events.push(ev);

@@ -8,7 +8,9 @@
 // form's address opens, and the field takes back its focus, its caret, what
 // was typed meanwhile and its place on the screen. That is handed over in
 // `sessionStorage`, in this tab, and removed as soon as it is read. The whole
-// search is one entry in the history, so Back undoes it.
+// search is one entry in the history, so Back undoes it. A field marked
+// `data-enter` holds a whole name and waits for Enter. So does every text on a
+// touch screen, where the keyboard would close at each page.
 //
 // Keyboard (WCAG 3.2.2, On Input): arrow keys and type-ahead change a
 // closed select or a radio group at once, so a change that follows such a
@@ -27,6 +29,7 @@
   var LIVE = "input[type=search], input[type=text], input[type=number]";
   var WHOLE = "textarea, input[type=date], input[type=datetime-local], input[type=time]";
   var DELAY = 400, KEY = "ol-typing";
+  var touch = matchMedia("(pointer: coarse)");
   var wait, moving = null, again = false;
   function hand() {
     if (!moving) return;
@@ -36,6 +39,7 @@
   }
   // Open the address of the form of `x`, without what is empty.
   function open(x) {
+    if (!x.form.reportValidity()) return;
     var u = new URL(x.form.action), q = new URLSearchParams();
     new FormData(x.form).forEach(function (v, k) { if (v !== "") q.append(k, v); });
     u.search = q;
@@ -57,9 +61,10 @@
       sessionStorage.removeItem(KEY);
     } catch (e) { return; }
     if (!was || was.path !== location.pathname || Date.now() - was.at > 60000) return;
-    var x = Array.from(document.querySelectorAll("form[data-autosubmit] input")).find(function (i) {
+    // The last one: a page sent in two times holds a hidden copy before it.
+    var x = Array.from(document.querySelectorAll("form[data-autosubmit] input")).filter(function (i) {
       return i.name === was.name && i.type !== "hidden" && i.form.getAttribute("action") === was.action;
-    });
+    }).pop();
     if (!x) return;
     for (var d = x.closest("details"); d; d = d.parentNode.closest("details")) d.open = true;
     x.value = was.value;
@@ -88,12 +93,14 @@
     }
     function show(on) { apply.forEach(function (b) { b.hidden = !on; }); }
     // In a menu that closes, a text keeps its button.
-    var live = !f.closest("[popover]");
-    if (!f.querySelector(live ? WHOLE : WHOLE + "," + LIVE) && !isOpen(f.closest("[popover]"))) show(false);
-    if (live) f.querySelectorAll(LIVE).forEach(function (x) {
+    var texts = Array.from(f.querySelectorAll(LIVE)), live = f.closest("[popover]") || touch.matches ? [] :
+      texts.filter(function (x) { return !x.hasAttribute("data-enter"); });
+    if (live.length === texts.length && !f.querySelector(WHOLE) && !isOpen(f.closest("[popover]"))) show(false);
+    live.forEach(function (x) {
       // Back shows what the server searched, not what was typed since.
       x.autocomplete = "off";
       x.addEventListener("input", function (e) { if (!e.isComposing) typing(x); });
+      x.addEventListener("compositionstart", function () { clearTimeout(wait); });
       x.addEventListener("compositionend", function () { typing(x); });
       x.addEventListener("blur", function () {
         moving = null;
@@ -103,7 +110,6 @@
         if (e.key === "Enter" && !e.isComposing) moving = { field: x, sent: x.value };
       });
     });
-    f.addEventListener("submit", function () { clearTimeout(wait); });
     f.addEventListener("pointerdown", function () { nav = false; });
     f.addEventListener("mousedown", function () { nav = false; });
     f.addEventListener("keydown", function (e) {
@@ -150,6 +156,11 @@
   if (full) full.content.querySelectorAll("[popover]").forEach(complete);
   document.querySelectorAll("form[data-autosubmit]").forEach(enhance);
   resume();
+  // Whoever goes elsewhere does not go to the search.
+  document.addEventListener("submit", function () { clearTimeout(wait); });
+  document.addEventListener("click", function (e) {
+    if (e.target.closest("a[href]") && !e.ctrlKey && !e.metaKey && !e.shiftKey) clearTimeout(wait);
+  });
   addEventListener("pagehide", hand);
   // A page kept in memory comes back as the server sent it.
   addEventListener("pageshow", function (e) {

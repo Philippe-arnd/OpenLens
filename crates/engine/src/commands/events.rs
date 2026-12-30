@@ -37,8 +37,8 @@ pub struct SummaryInput {
     /// The browser of the session, as its page views name it.
     #[serde(default)]
     pub browser: Option<String>,
-    /// The exact name of an event, the exact id of a user, or a part of the
-    /// page's address.
+    /// A part of the name of an event, of the id of a user or of the page's
+    /// address, in capitals or not.
     #[serde(default)]
     pub search: Option<String>,
 }

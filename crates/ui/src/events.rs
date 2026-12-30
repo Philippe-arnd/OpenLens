@@ -8,7 +8,7 @@ use crate::list_cells::{Column, Days, count_of, days_line, fold, names, said_cel
 use crate::measure::day_words;
 use crate::page_head::{PageHead, days_read, page_head};
 use crate::rows::{ListLine, filter_pill, list_line, show_more};
-use crate::tables::{day_and_time, ev_pill, feature_cell, name_or_id, person_cell};
+use crate::tables::{day_and_time, ev_pill, feature_cell, person_cell, who_words};
 use openlens_engine::events_summary::{EventDay, EventsSummary};
 use openlens_engine::tracking::Declared;
 use openlens_engine::{EventQuery, LatestRelease};
@@ -265,7 +265,7 @@ fn event_line(
         cells: html! {
             span.ll-title { time datetime=(day) { (when) } }
             (said_cell(EVENT, ev_pill(&r.event)))
-            (said_cell(PERSON, html! { strong { (name_or_id(people, &r.distinct_id)) } }))
+            (said_cell(PERSON, html! { strong { (who_words(people, &r.distinct_id)) } }))
             (said_cell(PAGE, html! { @match &r.path { Some(p) => code { (p) }, None => span.muted { "None" } } }))
             (said_cell(BROWSER, html! { @match &r.browser { Some(b) => span.muted { (b) }, None => span.muted { "Not known" } } }))
         },
@@ -283,9 +283,10 @@ fn event_line(
 
 /// "+ Filter": the filters of the page as fields, with or without a script.
 fn add_filter(pid: &str, f: &Filters, q: &EventQuery) -> Markup {
-    let field = |label: &str, name: &str, value: &Option<String>| {
+    // A whole name finds nothing until its last letter: it waits for Enter.
+    let field = |label: &str, name: &str, value: &Option<String>, whole: bool| {
         html! {
-            label.field { (label) input type="text" name=(name) value=[value.as_deref()] placeholder="Any" maxlength="200"; }
+            label.field { (label) input type="text" name=(name) value=[value.as_deref()] placeholder="Any" maxlength="200" data-enter[whole]; }
         }
     };
     let search: Vec<(&str, &str)> = q
@@ -307,10 +308,10 @@ fn add_filter(pid: &str, f: &Filters, q: &EventQuery) -> Markup {
                         }
                     }
                 }
-                (field("Event", "event", &q.event))
-                (field("Person", "person", &q.person))
-                (field("Page", "path", &q.path))
-                (field("Browser", "browser", &q.browser))
+                (field("Event", "event", &q.event, true))
+                (field("Person", "person", &q.person, true))
+                (field("Page", "path", &q.path, false))
+                (field("Browser", "browser", &q.browser, true))
                 label.field { "Order"
                     select name="sort" {
                         @for (value, label) in [("time", "Newest first"), ("event", "Event name"), ("person", "Person")] {
@@ -364,7 +365,7 @@ pub fn events(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &EventsView<'_>) -
             title: "Events",
             // Its id is also in the whole page.
             about: (!counting).then(|| html! {
-                "Everything your app sends, one line each. The other pages are made from these. The search finds the exact name of an event, the exact id of a person, or a part of a page's address."
+                "Everything your app sends, one line each. The other pages are made from these. The search finds a part of the name of an event, of the id of a person or of a page's address."
             }),
             line: html! {
                 @if let Curve::Read(s) = &v.curve {

@@ -10,6 +10,7 @@ import { plant as decide, walk } from "./decisions.mjs";
 import { dirname, join } from "node:path";
 import { plant } from "./screens-data.mjs";
 import { cards, firstDays, mockups } from "./screens-mockups.mjs";
+import { typing } from "./typing.mjs";
 import { ADMIN_PAGES, PROJECT_PAGES, eachState, withoutScript } from "./settings-states.mjs";
 
 // axe-core is injected by this test only (the dashboard ships no script).
@@ -167,6 +168,7 @@ for (const theme of ["light", "dark"]) {
     await pt.screenshot({ path: `${out}/phone${p.replace("/p/default", "").replace(/[\/?=]/g, "-") || "-board"}-${theme}.png`, fullPage: true });
   }
 }
+await typing(tab, pt, server, problems);
 await walk(tab, server, out, "wide", problems);
 await walk(pt, server, out, "phone", problems);
 // The settings and Administration in each state they can open (#1432): none

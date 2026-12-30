@@ -44,8 +44,8 @@ pub struct EventQuery {
     pub path: Option<String>,
     /// The browser that the page views of the session name (#1402).
     pub browser: Option<String>,
-    /// One text for the three: the exact name of an event, the exact id of a
-    /// user, or a part of the page's address (#1402).
+    /// One text for the three: a part of the name of an event, of the id of a
+    /// user or of the page's address, in capitals or not (#1402, D-450).
     pub search: Option<String>,
     /// Days back (1 to 90; default 30).
     pub days: Option<i64>,
@@ -164,12 +164,11 @@ pub(crate) fn narrowed(
             .map_err(|_| EngineError::InvalidFilter("value"))?;
     }
     if let Some(s) = &eq.search {
-        let (is, part) = (
-            crate::bind(params, s)?,
-            crate::bind(params, &s.to_lowercase())?,
-        );
+        // The address is looked into in any case: a part of the two others
+        // costs no more reading.
+        let part = crate::bind(params, &s.to_lowercase())?;
         w.push_str(&format!(
-            " AND (event = {is} OR distinct_id = {is} \
+            " AND (strpos(lower(event), {part}) > 0 OR strpos(lower(distinct_id), {part}) > 0 \
              OR strpos(lower(coalesce(path, '')), {part}) > 0)"
         ));
     }

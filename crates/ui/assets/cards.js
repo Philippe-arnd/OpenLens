@@ -30,6 +30,7 @@
         });
     });
     card.addEventListener("pointerdown", function (e) {
+      end();
       // A control or a wide text has its own use, and a mouse selects the
       // text of a card that is open.
       if (!e.isPrimary || e.button || e.target.closest("a, button, input, textarea, select, summary, pre, table, [popover]")) return;
@@ -38,6 +39,8 @@
     });
     card.addEventListener("pointermove", function (e) {
       if (!from) return;
+      // The button was let go outside of the card.
+      if (e.pointerType === "mouse" && !(e.buttons & 1)) return end();
       var x = e.clientX - from.x;
       if (!dragged && Math.abs(x) > 8) {
         dragged = true;

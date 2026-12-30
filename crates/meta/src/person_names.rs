@@ -13,16 +13,29 @@ use crate::{Meta, Result};
 /// Ids looked up in one statement.
 const AT_ONCE: usize = 500;
 
-/// Add the column to a store made before it.
+/// Add the columns to a store made before them: the name and when it was
+/// received. The index holds the people with a name only: the pass that takes
+/// the names away reads it, every ten minutes.
 pub(crate) fn migrate(c: &Connection) -> rusqlite::Result<()> {
-    let there: bool = c
-        .prepare("SELECT 1 FROM pragma_table_info('persons') WHERE name = 'display_name'")?
-        .exists([])?;
-    if !there {
-        c.execute_batch("ALTER TABLE persons ADD COLUMN display_name TEXT")?;
+    for column in ["display_name", "named_at"] {
+        let there: bool = c
+            .prepare("SELECT 1 FROM pragma_table_info('persons') WHERE name = ?1")?
+            .exists([column])?;
+        if !there {
+            c.execute_batch(&format!("ALTER TABLE persons ADD COLUMN {column} TEXT"))?;
+        }
     }
-    Ok(())
+    c.execute_batch(
+        "CREATE INDEX IF NOT EXISTS persons_named ON persons (project, last_seen) \
+         WHERE display_name IS NOT NULL",
+    )
 }
+
+/// Takes away the names of the people of `?1` last seen before `?2`, when the
+/// name was received before it too.
+const EXPIRE: &str = "UPDATE persons SET display_name = NULL, named_at = NULL
+     WHERE project = ?1 AND display_name IS NOT NULL AND last_seen < ?2
+     AND COALESCE(named_at, '') < ?2";
 
 impl Meta {
     /// The name of each of `ids` that has one.
@@ -45,15 +58,10 @@ impl Meta {
         })
     }
 
-    /// Take the names away of the people last seen before `limit`; how many.
+    /// Take the names away of the people last seen before `limit`, unless the
+    /// name itself came later (an import gives old dates); how many.
     pub fn expire_person_names(&self, project: &str, limit: DateTime<Utc>) -> Result<usize> {
-        self.with(|c| {
-            Ok(c.execute(
-                "UPDATE persons SET display_name = NULL
-                 WHERE project = ?1 AND display_name IS NOT NULL AND last_seen < ?2",
-                params![project, limit.to_rfc3339()],
-            )?)
-        })
+        self.with(|c| Ok(c.execute(EXPIRE, params![project, limit.to_rfc3339()])?))
     }
 }
 
@@ -111,10 +119,31 @@ mod tests {
         m.forget_until("p", &["gone".to_owned()], crate::FOR_EVER)
             .unwrap();
         let limit = now - Duration::days(400);
+        // An import gave it today, with the old date of the account.
+        assert_eq!(m.expire_person_names("p", limit).unwrap(), 0);
+        m.with(|c| {
+            let sql = "UPDATE persons SET named_at = ?1";
+            Ok(c.execute(sql, [old.to_rfc3339()])?)
+        })
+        .unwrap();
         assert_eq!(m.expire_person_names("p", limit).unwrap(), 1);
         let left = m.person_names("p", &["gone", "old", "here"]).unwrap();
         assert_eq!(left.into_keys().collect::<Vec<_>>(), ["here"]);
         assert!(m.person("p", "old").unwrap().is_some(), "only the name");
+    }
+
+    /// The pass runs often, under the lock of every write: it reads the
+    /// people with a name and nobody else.
+    #[test]
+    fn the_pass_reads_only_the_people_with_a_name() {
+        let m = Meta::in_memory().unwrap();
+        let plan: String = m
+            .read(|c| {
+                let sql = format!("EXPLAIN QUERY PLAN {EXPIRE}");
+                Ok(c.query_row(&sql, ["p", "2026"], |r| r.get(3))?)
+            })
+            .unwrap();
+        assert!(plan.contains("persons_named"), "{plan}");
     }
 
     /// What commands, agents and a model read of a person has no name.

@@ -72,7 +72,7 @@ export interface Dimensions {
    * user who signed up long before the wiring is not counted as new. Sent
    * on `$identify` only, never stored on the device. */
   created_at?: string | Date;
-  /** The name that the pages show instead of the id. Only when you pass it;
+  /** The name that the pages show beside the id. Only when you pass it;
    * never an email address. Sent on `$identify` only. */
   display_name?: string;
   /** The seats the account pays (#1103). Sent on `$identify` only. */
@@ -562,7 +562,7 @@ export function identify(id: string, dims: Dimensions = {}): void {
   state.uid = id;
   state.dims = { ...state.dims, ...traits };
   const created = createdAt(created_at);
-  const h = fnv(id + JSON.stringify(state.dims) + (created || "") + (seats || "") + (display_name ?? ""));
+  const h = fnv(id + JSON.stringify(state.dims) + (created || "") + (seats || "") + (display_name == null ? "" : "n" + display_name));
   const day = new Date().toISOString().slice(0, 10);
   const same = h === state.ih && day === state.iday;
   state.ih = h;

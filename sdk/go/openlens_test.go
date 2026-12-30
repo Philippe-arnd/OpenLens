@@ -44,6 +44,8 @@ func TestBatchesAndFlags(t *testing.T) {
 	ol.Identify("u1", Traits{Role: "admin", Seats: 12, DisplayName: "Lena Fischer"})
 	ol.Capture("u1", "invoice_sent", nil)
 	ol.Feature("u1", "export", nil)
+	ol.Identify("u1", Traits{ClearDisplayName: true})
+	ol.Identify("u2", Traits{Role: "viewer"})
 	ol.Shutdown()
 	if len(got) != 1 || key != "pk_t" {
 		t.Fatalf("want one batch with the key, got %d batches, key %q", len(got), key)
@@ -53,13 +55,19 @@ func TestBatchesAndFlags(t *testing.T) {
 	for _, e := range batch {
 		names = append(names, e.(map[string]any)["event"].(string))
 	}
-	if len(names) != 3 || names[0] != "$identify" || names[1] != "invoice_sent" || names[2] != "$feature" {
+	if len(names) != 5 || names[0] != "$identify" || names[1] != "invoice_sent" || names[2] != "$feature" {
 		t.Fatalf("events %v", names)
 	}
 	p0 := batch[0].(map[string]any)["properties"].(map[string]any)
 	p1 := batch[1].(map[string]any)["properties"].(map[string]any)
 	if p0["$role"] != "admin" || p0["$seats"] != float64(12) || p0["$display_name"] != "Lena Fischer" || p1["$release"] != "v9" || p1["$lib"] != "go" {
 		t.Fatalf("properties %v %v", p0, p1)
+	}
+	if name, sent := batch[3].(map[string]any)["properties"].(map[string]any)["$display_name"]; !sent || name != "" {
+		t.Fatalf("a name is taken away with an empty one, got %v (%v)", name, sent)
+	}
+	if name, sent := batch[4].(map[string]any)["properties"].(map[string]any)["$display_name"]; sent {
+		t.Fatalf("no name was given, got %v", name)
 	}
 	if !ol.IsEnabled(context.Background(), "beta", "u1", Traits{Role: "admin"}) {
 		t.Fatal("beta should be on for admin")

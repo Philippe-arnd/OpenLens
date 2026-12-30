@@ -1,7 +1,7 @@
 //! What changed in the use of the features since the period before (#1312).
 
 use openlens_engine::rollups::day_features;
-use openlens_engine::{FeatureUse, FullBoard, Window, board};
+use openlens_engine::{FeatureUse, FullBoard, Window, board, goals};
 use openlens_event::Event;
 use openlens_query::{Limits, QueryEngine};
 
@@ -149,6 +149,28 @@ async fn a_success_event_that_never_came_is_no_zero() {
         (search.success_rate, search.success_unseen),
         (Some(0.0), false)
     );
+}
+
+/// Fixed windows read no period before: an end event that stopped coming is a
+/// share of 0, and the goal on it is still measured.
+#[tokio::test]
+async fn fixed_windows_keep_the_zero_of_an_end_event_that_stopped() {
+    let kind = |done| Kind {
+        came: 20,
+        used: 10,
+        done,
+    };
+    let (_dir, q) = store(&both(kind(5), kind(0)));
+    let (m, f) = (map(), on(Window::Fixed));
+    let b = board(&q, "p", &f, Some((&m, 1))).await.unwrap();
+    let search = feature(&b, "search");
+    assert_eq!(
+        (search.success_rate, search.success_unseen),
+        (Some(0.0), false)
+    );
+    let w = goals::weekly(&q, "p", Some(&m), &f).await.unwrap();
+    let (now, _) = goals::kpi_values_with(&b, &w, "success:search");
+    assert_eq!(now, Some(0.0));
 }
 
 #[tokio::test]

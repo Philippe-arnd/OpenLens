@@ -470,7 +470,7 @@ final class OpenLens
      * Set the user's role (and account, plan). `created_at` (a DateTimeInterface
      * or an RFC 3339 string) is when the account was created: its signup.
      * `seats` is how many the account pays. `display_name` is the name that the
-     * pages show instead of the id: never an email address.
+     * pages show beside the id: never an email address.
      * @param array{role?: string, account?: string, plan?: string, created_at?: string|\DateTimeInterface, seats?: int, display_name?: string} $traits
      */
     public function identify(string $distinctId, array $traits = []): void

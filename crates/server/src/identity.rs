@@ -110,7 +110,10 @@ pub(crate) async fn names_of<'a>(
     project: &str,
     ids: impl Iterator<Item = &'a str>,
 ) -> HashMap<String, String> {
-    let ids: std::collections::BTreeSet<String> = ids.map(str::to_owned).collect();
+    let ids: std::collections::BTreeSet<String> = ids
+        .filter(|id| *id != openlens_event::names::SERVER_ID)
+        .map(str::to_owned)
+        .collect();
     let (meta, project) = (state.meta.clone(), project.to_owned());
     let read = tokio::task::spawn_blocking(move || {
         let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
