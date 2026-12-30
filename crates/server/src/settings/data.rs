@@ -67,6 +67,8 @@ pub(crate) async fn find_person(
     let input = PersonInput {
         project: id.clone(),
         distinct_id: who.to_owned(),
+        filters: openlens_engine::Filters::default(),
+        days: None,
     };
     match GetPerson::run(&state, &Caller::default(), input).await {
         Ok(_) => {}
