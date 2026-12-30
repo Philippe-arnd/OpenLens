@@ -410,6 +410,19 @@ pub(super) enum Command {
         #[arg(long, conflicts_with = "state")]
         curve: Option<String>,
     },
+    /// What was decided on the next actions (#1324, JSON): the value before,
+    /// the one expected and the one since the release, newest first.
+    ActionHistory {
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+        /// Only the decisions in this state.
+        #[arg(long, value_parser = ["all", "under_way", "shipped", "dismissed", "dropped"])]
+        state: Option<String>,
+        /// The page, 50 decisions each.
+        #[arg(long, default_value_t = 1)]
+        page: usize,
+    },
     /// What the agents and the owner concluded (#1144): list the findings,
     /// record or revise one, close one.
     Findings {

@@ -399,6 +399,7 @@ impl<A: Api> OpenLensTools<A> {
         tools.extend(crate::mcp_orders::specs());
         // Product memory (#1092).
         tools.extend(crate::mcp_learnings::specs());
+        tools.extend(crate::mcp_history::specs());
         // The S3 destination (#1227).
         tools.extend(crate::mcp_storage::specs());
         tools.extend(crate::agent_kit::specs(&proj));
@@ -950,6 +951,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 .or_else(|| crate::mcp_alert_rules::call(c, name, args))
                 .or_else(|| crate::mcp_orders::call(c, name, args))
                 .or_else(|| crate::mcp_learnings::call(c, name, args))
+                .or_else(|| crate::mcp_history::call(c, name, args))
                 .or_else(|| crate::mcp_storage::call(c, name, args))
                 .unwrap_or_else(|| Err(format!("unknown tool {name}"))),
         }

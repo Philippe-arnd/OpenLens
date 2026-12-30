@@ -33,12 +33,15 @@ use crate::goals;
 use crate::insights::found::kind_of;
 use crate::release_git::segment;
 
+mod after;
 mod compared;
 mod hourly;
 mod learning;
 mod measure;
 mod plan;
 mod record;
+pub use self::after::{After, Found, results};
+pub(super) use self::after::{followed, known};
 pub use self::hourly::hourly;
 #[cfg(test)]
 use self::learning::save;
@@ -135,6 +138,9 @@ pub struct Ticket {
     /// and is followed there by its number, as it always was.
     #[serde(default)]
     pub recorded: bool,
+    /// What its metric is since the release, read once a day (D-386).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<After>,
 }
 
 /// What a kind of finding puts in its ticket: title, problem, evidence,
@@ -544,6 +550,7 @@ pub async fn draft<H: Host>(
             flag,
             method: None,
             recorded: false,
+            after: None,
         },
         markdown: md,
         app_outcomes,

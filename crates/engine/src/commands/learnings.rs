@@ -464,7 +464,7 @@ fn cut<T>(mut all: Vec<T>) -> (Vec<T>, usize) {
 
 /// The finding that concludes a ticket; none for what OpenLens judged
 /// before 0.19 (D-211).
-fn concluded(t: &tickets::Ticket) -> Option<Conclusion> {
+pub(super) fn concluded(t: &tickets::Ticket) -> Option<Conclusion> {
     let ((conclusion, reason), c) = (t.outcome.as_ref()?, t.concluded.as_ref()?);
     Some(Conclusion {
         finding: c.finding?.0,

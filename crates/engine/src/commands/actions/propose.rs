@@ -150,6 +150,7 @@ fn last_seen(pid: &str, f: &Finding, host: &str) -> Draft {
             flag: None,
             method: None,
             recorded: false,
+            after: None,
         },
         markdown: md,
         app_outcomes: f.app_outcomes.clone(),

@@ -366,6 +366,11 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::NextActions { project, state, .. } => {
             findings::next_actions(&client()?, project, state.as_deref())
         }
+        Command::ActionHistory {
+            project,
+            state,
+            page,
+        } => findings::action_history(&client()?, project, state.as_deref(), *page),
         Command::AlertRules { action } => alert_rules::run(&client()?, action),
         Command::Orders { project } => orders::run(&client()?, project),
         Command::Learnings {

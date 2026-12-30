@@ -178,6 +178,7 @@ pub const REGISTRY: &[Spec] = &[
     // Next actions (#715, D-114).
     spec::<actions::Next>(),
     spec::<actions::Curve>(),
+    spec::<actions::PastDecisions>(),
     spec::<actions::Propose>(),
     spec::<actions::AskMore>(),
     spec::<actions::Approve>(),

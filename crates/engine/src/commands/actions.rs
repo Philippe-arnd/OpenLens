@@ -42,6 +42,7 @@ mod ask_more;
 mod curve;
 mod decide;
 mod facts;
+mod history;
 mod inbox;
 pub(crate) mod noted;
 mod predict;
@@ -58,6 +59,9 @@ pub use curve::{ActionCurve, Curve, CurveInput};
 use decide::unkept;
 pub use decide::{Approve, ApproveInput, Dismiss, DismissInput};
 pub use facts::{Fact, Tag};
+pub use history::{
+    Counts, HISTORY_PAGE, History, HistoryInput, Measured, Outcome, Past, PastDecisions, history,
+};
 pub use inbox::{Decision, INBOX, Inbox, inbox};
 pub use predict::{Predict, PredictInput, Predicted};
 pub use propose::{Case, MAX_OPTIONS, Offer, Propose, ProposeInput, Touches};

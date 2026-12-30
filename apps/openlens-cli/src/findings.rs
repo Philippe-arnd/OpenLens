@@ -149,6 +149,23 @@ pub(crate) fn action_curve(c: &Client, project: &str, id: &str) -> Result<bool, 
     Ok(status == 200)
 }
 
+/// `GET /api/projects/{project}/next-actions/history`, printed.
+pub(crate) fn action_history(
+    c: &Client,
+    project: &str,
+    state: Option<&str>,
+    page: usize,
+) -> Result<bool, String> {
+    let path = format!(
+        "/api/projects/{}/next-actions/history?state={}&page={page}",
+        query_value(project),
+        query_value(state.unwrap_or("all"))
+    );
+    let (status, v) = c.call("GET", &path, None)?;
+    out(&v);
+    Ok(status == 200)
+}
+
 /// `GET /api/projects/{project}/next-actions`, printed.
 pub(crate) fn next_actions(c: &Client, project: &str, state: Option<&str>) -> Result<bool, String> {
     let q = state.map_or_else(String::new, |s| format!("?state={}", query_value(s)));

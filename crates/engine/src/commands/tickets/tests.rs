@@ -32,6 +32,7 @@ fn t(baseline: f64, n: i64, up: bool) -> Ticket {
         flag: None,
         method: None,
         recorded: false,
+        after: None,
     }
 }
 

@@ -13,8 +13,8 @@ use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::commands::actions::{
-    self as cmd, ApproveInput, AskInput, CurveInput, DismissInput, Expected, NextInput, Offer,
-    PredictInput, ProposeInput, UndoInput,
+    self as cmd, ApproveInput, AskInput, CurveInput, DismissInput, Expected, HistoryInput,
+    NextInput, Offer, PredictInput, ProposeInput, UndoInput,
 };
 use openlens_engine::commands::learnings::predictions::Prediction;
 use openlens_engine::commands::{Caller, Command, Error, Host};
@@ -294,6 +294,36 @@ pub(crate) async fn api_list(
         state: q.state,
     };
     match cmd::Next::run(&state, &Caller::default(), input).await {
+        Ok(out) => axum::Json(out).into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct HistoryQuery {
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    page: Option<usize>,
+}
+
+/// `GET /api/projects/{id}/next-actions/history?state=&page=`:
+/// `actions.history`.
+pub(crate) async fn api_history(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HistoryQuery>,
+) -> Response {
+    if let Some(r) = crate::api::guard(&state, &headers) {
+        return r;
+    }
+    let input = HistoryInput {
+        project: id,
+        state: q.state,
+        page: q.page,
+    };
+    match cmd::PastDecisions::run(&state, &Caller::default(), input).await {
         Ok(out) => axum::Json(out).into_response(),
         Err(e) => failed(e),
     }

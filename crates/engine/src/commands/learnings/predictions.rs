@@ -195,6 +195,8 @@ pub struct Calibration {
     pub author: Author,
     /// Its predictions with a conclusion: how much its score rests on.
     pub judged: usize,
+    /// Of those, the ones whose conclusion is what was predicted.
+    pub right: usize,
     /// Its Brier score, 0 (best) to 1; none without a judged prediction.
     pub brier: Option<f64>,
 }
@@ -322,7 +324,7 @@ impl Judged {
 
     /// The predictions of an attempt: those its conclusion judges; for the
     /// `last` attempt without one, those nothing judged yet.
-    pub(super) fn predictions(
+    pub(crate) fn predictions(
         &self,
         fp: &str,
         conclusion: Option<&Conclusion>,
@@ -361,6 +363,7 @@ impl Judged {
                 Calibration {
                     author,
                     judged: of.len(),
+                    right: of.iter().filter(|(_, happened)| *happened).count(),
                     brier: (!of.is_empty()).then(|| brier(&of)),
                 }
             })

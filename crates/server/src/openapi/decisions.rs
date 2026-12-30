@@ -28,6 +28,12 @@ pub(super) const ROUTES: &[super::Route] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/next-actions/history",
+        "read",
+        "Every approval and dismissal, newest first, 50 a page (`page`, from 1), and the tickets recorded without a decision (`decision`: `none`). Each has its `state` (`under_way`, `shipped`, `dismissed` or `dropped`, closed without being done), its `issue`, its `release`, the `reason` of a dismissal, the `conclusion` somebody recorded, and `measure`: the value `before`, the one `expected`, the value `now` with its 95% range (`low`, `high`) over `days`, and `standing`, how it stands against the one expected (`better`, `close`, `worse`, or `none` without a range or an expected value). The values are stored once a day, 90 days at most after the release: no event is read. `missing` says why there is none. `counts` has the decisions per state, `calibration` how many predictions were `right` of those `judged`. `state` keeps one state (`all`).",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/next-actions/{action}/curve",
         "read",
         "The curve of a next action, read apart from the list: `days`, the last 28 closed days, and `previous`, the 28 before, each with a `value`, null for a day that was not measured. It draws the users a day of the feature that a finding is about, or the KPI of a missed goal (`dau`, `error_rate`, `bounce_rate`, `task_completion`); `curve` is null for any other.",
