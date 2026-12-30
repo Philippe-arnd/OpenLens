@@ -16,6 +16,7 @@ mod actions;
 mod board;
 mod evidence;
 mod feature_map;
+mod feature_trend;
 pub(crate) mod limits;
 mod projects;
 mod reads;
@@ -162,6 +163,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .merge(signals::routes())
         .merge(uptime::routes())
         .merge(evidence::routes())
+        .merge(feature_trend::routes())
 }
 
 /// Largest import chunk, in bytes (the CLI sends ~5,000 lines per chunk).

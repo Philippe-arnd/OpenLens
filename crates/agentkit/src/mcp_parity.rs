@@ -186,6 +186,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("frictions.list", "frictions"),
     // A feature's health in words (#1062).
     ("features.health", "feature_health"),
+    // A feature day by day (#1362).
+    ("features.trend", "feature_trend"),
     // The product handbook (#1081).
     ("features.handbook", "handbook"),
     // The subtraction review (#1082).
