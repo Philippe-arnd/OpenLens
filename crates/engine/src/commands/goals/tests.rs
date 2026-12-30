@@ -5,13 +5,9 @@ use super::*;
 
 fn evaluated(choices: Vec<GoalChoice>, unavailable: Vec<(String, String, String)>) -> Evaluated {
     Evaluated {
-        rows: Vec::new(),
-        past: Vec::new(),
         choices,
-        objectives: Vec::new(),
         unavailable,
-        unread: None,
-        release_days: Vec::new(),
+        ..Evaluated::default()
     }
 }
 
@@ -81,6 +77,7 @@ fn a_revenue_goal_is_set_from_its_value_now() {
             share,
             current,
             suggested,
+            ..GoalChoice::default()
         }],
         unavailable(None, &b, &w),
     );
@@ -112,6 +109,7 @@ fn a_kpi_has_one_guardrail() {
         share: true,
         current: 0.5,
         suggested: 0.5,
+        ..GoalChoice::default()
     };
     let mut ev = evaluated(
         vec![choice("signup_rate", true), choice("bounce_rate", false)],
@@ -149,6 +147,7 @@ fn a_kpi_has_one_guardrail() {
         ev.rows = vec![GoalRow {
             goal: stored,
             label: "Sign-ups".into(),
+            name: "Sign-ups".into(),
             share: true,
             current: None,
             behind: Behind::default(),
@@ -236,6 +235,7 @@ fn a_project_without_goals_is_measured_once_a_day() {
         share: true,
         current: 0.4,
         suggested: 0.3,
+        ..GoalChoice::default()
     };
     close_periods(&meta, &p, &evaluated(vec![choice], Vec::new()));
     assert!(idle());

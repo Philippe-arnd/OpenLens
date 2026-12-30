@@ -67,6 +67,7 @@ mod feedback_themes;
 mod first_success;
 mod followup_cohorts;
 mod goals_ended;
+mod goals_home;
 mod goals_hourly;
 mod handbook;
 mod instance_status_page;

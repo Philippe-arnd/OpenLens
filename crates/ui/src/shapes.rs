@@ -47,11 +47,14 @@ fn sentence(r: &RangeLine<'_>) -> String {
         out.push_str(&format!(", goal {}", g.words));
     }
     out.push('.');
-    match r.standing {
-        Standing::None => {}
-        Standing::Better => out.push_str(" Better than the goal."),
-        Standing::Close => out.push_str(" Too close to call."),
-        Standing::Worse => out.push_str(" Worse than the goal."),
+    // Without a goal, it stands against what was expected.
+    match (r.standing, r.goal.is_some()) {
+        (Standing::None, _) => {}
+        (Standing::Better, true) => out.push_str(" Better than the goal."),
+        (Standing::Better, false) => out.push_str(" Better than expected."),
+        (Standing::Close, _) => out.push_str(" Too close to call."),
+        (Standing::Worse, true) => out.push_str(" Worse than the goal."),
+        (Standing::Worse, false) => out.push_str(" Below what was expected."),
     }
     if let Some(range) = r.range {
         out.push_str(&format!(

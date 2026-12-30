@@ -2,6 +2,8 @@
 //! dismissal, and the action is as it was before. The journal keeps both
 //! lines (D-235): the decision, and that it was undone.
 
+use std::collections::BTreeMap;
+
 use super::*;
 
 /// The last approval or dismissal of an action, and what it replaced.
@@ -83,6 +85,84 @@ pub(super) fn made(t: &Tracked, ticket: Option<&Ticket>, today: NaiveDate) -> Op
     })
 }
 
+/// The decisions of a project that can be undone now, by action.
+///
+/// # Errors
+/// As [`just_decided`].
+pub fn undoable(meta: &Meta, project: &str) -> Result<BTreeMap<String, Made>, Error> {
+    let tracked = read(meta, project)?;
+    let recorded = tickets::read(meta, project)?;
+    let (tickets, now) = (tickets_by_fp(&recorded), today());
+    let of = |t: &Tracked| {
+        let made = made(t, tickets.get(t.id.as_str()).copied(), now)?;
+        Some((t.id.clone(), made))
+    };
+    Ok(tracked.iter().filter_map(of).collect())
+}
+
+/// What a person just did, for the page that follows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Just {
+    /// The action's id.
+    pub id: String,
+    /// The question of its proposal, else the title of its finding.
+    pub title: String,
+    /// The decision; none when they took it back.
+    pub made: Option<Made>,
+}
+
+/// The decision `decision` on the action `id`, from what is stored: none when
+/// it is not the last one, or cannot be undone.
+///
+/// # Errors
+/// [`Error::Storage`] when what is stored cannot be read.
+pub fn just_decided(
+    meta: &Meta,
+    project: &str,
+    id: &str,
+    decision: &str,
+) -> Result<Option<Just>, Error> {
+    let tracked = read(meta, project)?;
+    let recorded = tickets::read(meta, project)?;
+    let ticket = tickets_by_fp(&recorded).get(id).copied();
+    Ok(tracked.iter().find(|t| t.id == id).and_then(|t| {
+        let made = made(t, ticket, today()).filter(|m| !m.id.is_empty() && m.id == decision)?;
+        Some(Just {
+            id: t.id.clone(),
+            title: asks(t),
+            made: Some(made),
+        })
+    }))
+}
+
+/// The action `id`, when the last thing done on it was to take a decision
+/// back.
+///
+/// # Errors
+/// As [`just_decided`].
+pub fn just_undone(meta: &Meta, project: &str, id: &str) -> Result<Option<Just>, Error> {
+    let all = meta
+        .decisions(project)
+        .map_err(|e| Error::Storage(e.to_string()))?;
+    let last = all.iter().find(|d| d.fp == id);
+    let Some(d) = last.filter(|d| d.decision == Choice::Undone.word()) else {
+        return Ok(None);
+    };
+    let tracked = read(meta, project)?;
+    let title = tracked.iter().find(|t| t.id == id).map(asks);
+    Ok(Some(Just {
+        id: id.to_owned(),
+        title: title.unwrap_or_else(|| d.title.clone()),
+        made: None,
+    }))
+}
+
+/// What `t` asks a person.
+fn asks(t: &Tracked) -> String {
+    let asked = t.proposed.as_ref().and_then(|p| p.title.as_ref());
+    asked.unwrap_or(&t.finding.title).clone()
+}
+
 /// Whether nobody did anything on `t`: it says no more than its finding.
 pub(super) fn blank(t: &Tracked) -> bool {
     t.proposed.is_none() && t.approved.is_none() && t.dismissed.is_none() && t.asked.is_none()
@@ -111,6 +191,15 @@ fn refused(
     Err(Error::Invalid(format!(
         "An issue is recorded for this action, so its approval cannot be undone. Close the issue where it is: {issue}"
     )))
+}
+
+/// Why the last decision on `t` cannot be undone; none when it can, and
+/// without one.
+pub(super) fn stands(t: &Tracked, ticket: Option<&Ticket>, today: NaiveDate) -> Option<String> {
+    let last = t.last.clone().or_else(|| Last::unnamed(t))?;
+    refused(&last, t, ticket, today)
+        .err()
+        .map(|e| e.to_string())
 }
 
 /// The decision `said` on `t`, when it is still the last one and can be

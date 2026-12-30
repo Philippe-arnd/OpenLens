@@ -386,36 +386,4 @@ mod tests {
         assert!(box_of(true).contains(" checked"));
         assert!(!box_of(false).contains(" checked"));
     }
-
-    /// The GitHub token is one for every project: a project without a
-    /// repository says that it is stored, so nobody replaces it for want
-    /// of seeing it.
-    #[test]
-    fn tickets_say_the_token_is_stored_before_a_repository_is_set() {
-        let p = ProjectInfo {
-            id: "d",
-            name: "D",
-            key: "k",
-        };
-        let page = |link, admin| render(crate::tickets(&p, &[], &[], link, admin));
-        let stored = page(("", true), true);
-        assert!(
-            stored.contains("token stored") && stored.contains("leave empty to keep it"),
-            "{stored}"
-        );
-        let none = page(("acme/app", false), true);
-        assert!(
-            none.contains("no token") && !none.contains("leave empty to keep it"),
-            "{none}"
-        );
-        // The others are told whom to ask while the link is not complete.
-        let ask = "An instance admin links the app's GitHub repository here.";
-        for (link, asked) in [
-            (("", true), true),
-            (("acme/app", false), true),
-            (("acme/app", true), false),
-        ] {
-            assert_eq!(page(link, false).contains(ask), asked, "{link:?}");
-        }
-    }
 }

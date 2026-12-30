@@ -82,6 +82,10 @@ mod info_script;
 pub use info_script::{INFO_JS, info_file, info_src, info_tag};
 mod list_cells;
 pub use list_cells::Days;
+mod cards_script;
+pub use cards_script::{CARDS_JS, cards_file, cards_src, cards_tag};
+mod goal_script;
+pub use goal_script::{GOAL_JS, goal_file, goal_src, goal_tag};
 mod live;
 mod live_screens;
 mod maintainers;
@@ -148,7 +152,6 @@ mod status_page;
 mod surveys_page;
 pub use instance_status::instance_status_page;
 mod team;
-mod tickets_page;
 mod timeline_page;
 mod totp;
 mod uptime_page;
@@ -204,7 +207,9 @@ pub use maintainers::{MemberStart, SharedProject, invite_maintainers_page, membe
 pub use maintenance::{MaintenanceRow, MaintenanceView};
 pub use manage::*;
 pub use my_tokens::{MyTokensView, my_tokens};
-pub use next_actions::next_actions;
+pub use next_actions::{
+    ActionsAt, PastView, RecommendationAt, next_actions, next_history, recommendation,
+};
 use openlens_engine::{Board, EventRow, Filters};
 pub use pages_page::*;
 pub use people::*;
@@ -229,7 +234,6 @@ pub use slo::{AvailabilityView, availability_card};
 pub use status_page::{StatusComponentRow, StatusPageCard, state_words, status_page};
 pub use surveys_page::*;
 pub use team::*;
-pub use tickets_page::*;
 pub use timeline_page::*;
 pub use totp::{TotpCard, login_code, totp_recovery_codes};
 pub use uptime_page::*;

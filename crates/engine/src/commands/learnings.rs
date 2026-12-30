@@ -517,8 +517,8 @@ pub(crate) fn tried(
     Ok(out)
 }
 
-/// What the Tickets page shows next to each ticket, and each group's
-/// calibration.
+/// Every ticket with what was predicted of it and concluded, and each
+/// group's calibration.
 ///
 /// # Errors
 /// [`Error::Storage`] when the metadata cannot be read.

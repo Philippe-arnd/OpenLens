@@ -9,6 +9,7 @@ mod alerts;
 mod data;
 mod deploy_hook;
 mod general;
+mod github;
 mod install;
 mod sharing;
 
@@ -18,6 +19,7 @@ use data::data;
 pub use deploy_hook::DeployHook;
 pub use general::CountsAs;
 use general::general;
+pub use github::{GITHUB_LINE, Github};
 pub use install::Via;
 use install::install;
 use sharing::sharing;
@@ -88,6 +90,8 @@ pub struct SettingsView<'a> {
     pub via: Via,
     /// The board that Home counted last, for what OpenLens sees (#1317).
     pub home: Option<&'a Board>,
+    /// The GitHub connection, read for the *Install* tab only (#1336).
+    pub github: Option<Github<'a>>,
     /// Admins see the forms.
     pub admin: bool,
     /// Those who may wire the app, App maintainers too, see the forms of

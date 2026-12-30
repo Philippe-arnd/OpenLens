@@ -14,42 +14,6 @@ fn project() -> ProjectInfo<'static> {
     }
 }
 
-fn goal_row(current: f64) -> GoalRow {
-    GoalRow {
-        goal: openlens_engine::goals::Goal {
-            id: format!("g{current}"),
-            kpi: "stickiness".into(),
-            target: 10.0,
-            up: true,
-            deadline: "2027-01-01".into(),
-            owner: String::new(),
-            baseline: 0.0,
-            created: "2026-11-01".into(),
-            guardrails: Vec::new(),
-            releases: None,
-            releases_from: None,
-            ended: None,
-        },
-        label: "Stickiness".into(),
-        share: false,
-        current: Some(current),
-        behind: openlens_engine::goals::Behind::default(),
-        standing: openlens_engine::goals::Standing::None,
-        gap: Some(10.0 - current),
-        projected: None,
-        series: Vec::new(),
-        status: "open".into(),
-        good: false,
-        bad: false,
-        days_left: 30,
-        state: openlens_engine::goals::Status::Open,
-        guards: Vec::new(),
-        moves: Vec::new(),
-        marks: Vec::new(),
-        app_outcomes: Vec::new(),
-    }
-}
-
 /// The Revenue page without a subscription.
 fn paid(payments: Option<&openlens_engine::Revenue>) -> RevenueView<'_> {
     RevenueView {
@@ -62,95 +26,6 @@ fn paid(payments: Option<&openlens_engine::Revenue>) -> RevenueView<'_> {
 fn part<'a>(html: &'a str, from: &str, to: &str) -> &'a str {
     let rest = &html[html.find(from).unwrap()..];
     &rest[..rest.find(to).unwrap()]
-}
-
-/// The widths of the progress bars of a page, in order.
-fn bar_widths(html: &str) -> Vec<f64> {
-    html.split("<rect class=\"bar\" width=\"")
-        .skip(1)
-        .map(|s| s[..s.find('"').unwrap()].parse::<f64>().unwrap())
-        .collect()
-}
-
-/// A past objective keeps its final values as numbers: a share is written
-/// as one, a duration is not.
-#[test]
-fn a_past_objective_writes_its_shares_in_percent() {
-    let results = ["bounce_rate", "avg_secs"].map(|kpi| {
-        let label = openlens_engine::goals::kpi_info(kpi).0;
-        (kpi.to_owned(), label, Some(0.25), 0.5, true)
-    });
-    let past = openlens_engine::commands::goals::ObjectiveRow {
-        objective: openlens_engine::goals::Objective {
-            id: "o1".into(),
-            title: "Calmer pages".into(),
-            goals: Vec::new(),
-            start: "2026-01-01".into(),
-            end: "2026-03-31".into(),
-            archived: Some(openlens_engine::goals::Archived {
-                at: "2026-04-01".into(),
-                achieved: true,
-                results: results.to_vec(),
-            }),
-        },
-        status: "reached".into(),
-        good: true,
-        bad: false,
-        results: Vec::new(),
-    };
-    let html = render(goals(
-        &project(),
-        &[],
-        &[],
-        &[past],
-        &[],
-        "2027-01-01",
-        crate::RowActions::default(),
-    ));
-    let line = |kpi: &str| {
-        let label = openlens_engine::goals::kpi_info(kpi).0;
-        part(&html, &format!("{label}: "), "✓").to_owned()
-    };
-    let share = line("bounce_rate");
-    assert!(share.contains("25%") && share.contains("50%"), "{share}");
-    assert!(!line("avg_secs").contains('%'), "{html}");
-}
-
-#[test]
-fn goal_progress_bars_grow_with_progress_and_stay_inside_their_track() {
-    // Below the baseline, on the way, at the target, past it.
-    let rows: Vec<GoalRow> = [-3.0, 2.0, 5.0, 10.0, 15.0]
-        .into_iter()
-        .map(goal_row)
-        .collect();
-    let html = render(goals(
-        &project(),
-        &rows,
-        &[],
-        &[],
-        &[],
-        "2027-01-01",
-        crate::RowActions::default(),
-    ));
-    let track = html.matches("<rect class=\"track\" width=\"100\"").count();
-    let widths = bar_widths(&html);
-    assert_eq!(widths.len(), rows.len(), "one bar per goal: {html}");
-    assert_eq!(track, rows.len(), "each bar has its track");
-    for w in widths.windows(2) {
-        assert!(
-            w[1] >= w[0],
-            "a bar never shrinks as progress grows: {widths:?}"
-        );
-    }
-    assert!(widths[2] > widths[1], "more progress, a longer bar");
-    assert!(
-        widths.iter().all(|w| (0.0..=100.0).contains(w)),
-        "{widths:?}"
-    );
-    assert!(
-        widths[0] < widths[3],
-        "behind the baseline is shorter than reached"
-    );
 }
 
 fn churn_page(last_place: Vec<(String, i64, f64, f64)>) -> String {
@@ -384,7 +259,6 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
         partial: true,
         ..Default::default()
     };
-    let rows = [goal_row(4.0)];
     let pages = [
         render(visitors(
             &p,
@@ -405,11 +279,9 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
         render(revenue(&p, &alone(&b), &f, &paid(Some(&rev)))),
         render(goals(
             &p,
-            &rows,
-            &[],
-            &[],
-            &[],
+            &Evaluated::default(),
             "2027-01-01",
+            None,
             crate::RowActions {
                 me: Some(("u1", true)),
                 pending: None,

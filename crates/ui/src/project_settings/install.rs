@@ -6,7 +6,7 @@ use openlens_engine::commands::setup::{Arrivals, Arrived};
 use super::*;
 use crate::draw::Tone;
 use crate::rows::{Choice, SettingRow, copy_text, danger_row, segmented, setting_row, state};
-use crate::setting_line::card_head;
+use crate::setting_line::{LinesOf, card_head, setting_lines};
 
 /// How an app is connected: the choice of the *Connect an app* card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -263,6 +263,23 @@ fn connect(p: &ProjectInfo<'_>, v: &SettingsView<'_>, page: &str) -> Markup {
     }
 }
 
+/// The other services that OpenLens reads, a line for each.
+fn others(p: &ProjectInfo<'_>, v: &SettingsView<'_>, page: &str) -> Markup {
+    let of = LinesOf {
+        page,
+        open: v.edit,
+        errors: &v.errors,
+    };
+    html! {
+        @if let Some(g) = &v.github {
+            section.card.wide #others aria-labelledby="others-h" {
+                (card_head("others-h", "Other connections", None, html! {}))
+                (setting_lines(of, &[github::line(p, g, &v.errors, &format!("/p/{}/tickets/target", url_enc(p.id)))]))
+            }
+        }
+    }
+}
+
 /// *Install*: what arrives first, then how to connect an app, and the key.
 pub(super) fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
     let page = format!("{base}/install");
@@ -270,6 +287,7 @@ pub(super) fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> 
     html! {
         (arrives(p, v, &page))
         (connect(p, v, &page))
+        (others(p, v, &page))
         (crate::board::moved::install(p.id, v.home))
         (deploy_hook::dialog(p, v, &page))
         @if v.admin {

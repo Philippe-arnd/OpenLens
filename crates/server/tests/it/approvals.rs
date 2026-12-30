@@ -267,8 +267,18 @@ async fn only_an_instance_admin_sets_the_github_repository() {
         post_form(&h, form, &project_admin, "repo=acme%2Fapp").await,
         StatusCode::FORBIDDEN
     );
-    let page = get(&h, "/p/default/tickets", Some(&project_admin), false).await;
-    assert!(!body_text(page).await.contains(form));
+    let page = get(
+        &h,
+        "/p/default/settings/install",
+        Some(&project_admin),
+        false,
+    )
+    .await;
+    let page = body_text(page).await;
+    assert!(
+        page.contains("Not connected") && !page.contains(form),
+        "{page}"
+    );
     assert_eq!(linked(&h), "");
 
     // An agent files it; the token stays a person's, and so does the click.

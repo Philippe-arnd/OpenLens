@@ -225,7 +225,10 @@ fn cost(v: &FeaturesView<'_>, lines: &[Line<'_>]) -> Markup {
     let why = v.changes.effort_unknown.as_deref().or_else(of_one);
     let pid = url_enc(v.p.id);
     let (to, label) = if !v.changes.linked {
-        (format!("/p/{pid}/tickets"), "Link the repository")
+        (
+            format!("/p/{pid}/settings/install#others"),
+            "Link the repository",
+        )
     } else if v.changes.releases == 0 {
         (format!("/p/{pid}/releases"), "See the releases")
     } else {

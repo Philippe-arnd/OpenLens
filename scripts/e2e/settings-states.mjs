@@ -17,6 +17,7 @@ const shape = (href) => {
 const REFUSED = [
   ["/p/default/settings?edit=address", "/p/default/settings", "app_url", "not an address"],
   ["/p/default/settings/alerts?edit=down", "/p/default/settings/alerts", "down_wait", "0"],
+  ["/p/default/settings/install?edit=github", "/p/default/tickets/target", "repo", "not a repository"],
   ["/settings/storage?edit=keep", "/settings/storage/backups", "keep", "0"],
   ["/users", "/users", "email", "nobody"],
   ["/settings/tokens", "/settings/tokens", "label", " "],

@@ -1,4 +1,4 @@
-//! Tickets (#245): the page, form and REST adapters of the engine's
+//! Tickets (#245): the form and REST adapters of the engine's
 //! `tickets.*` commands (#503, D-042), and the GitHub transport they run
 //! on: where the token comes from, and the HTTP calls. The drafting, the
 //! recording and the hourly follow-up live in
@@ -15,7 +15,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::commands::tickets::{
     self as cmd, FindingInput, MeasureInput, ProjectInput, RecordInput, TargetInput,
 };
-use openlens_engine::commands::{Caller, Command, Error, Host};
+use openlens_engine::commands::{Caller, Command, Error};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -25,7 +25,7 @@ use crate::web::html_page;
 
 /// The GitHub token of the instance, one for every project: the
 /// environment's, else the one stored.
-fn token(state: &AppState) -> Option<String> {
+pub(crate) fn token(state: &AppState) -> Option<String> {
     std::env::var("OPENLENS_GITHUB_TOKEN")
         .ok()
         .filter(|t| !t.trim().is_empty())
@@ -104,80 +104,10 @@ fn host(headers: &HeaderMap) -> String {
     crate::public_url(headers)
 }
 
-fn info(p: &openlens_meta::Project) -> openlens_ui::ProjectInfo<'_> {
-    openlens_ui::ProjectInfo {
-        id: &p.id,
-        name: &p.name,
-        key: &p.api_key,
-    }
-}
-
-fn not_found() -> Response {
-    html_page(
-        StatusCode::NOT_FOUND,
-        openlens_ui::message("Not found", "No such project."),
-    )
-}
-
-/// `GET /p/{id}/tickets`: tickets and the learning log.
-pub(crate) async fn list(
-    crate::access::Signed(v): crate::access::Signed,
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Response {
-    let Some(p) = state.project(&id).await else {
-        return not_found();
-    };
-    let input = ProjectInput {
-        project: p.id.clone(),
-    };
-    let out = match cmd::List::run(&state, &Caller::default(), input).await {
-        Ok(out) => out,
-        Err(e) => {
-            let title = "The tickets could not be read now";
-            let page = (StatusCode::SERVICE_UNAVAILABLE, title);
-            return crate::documents::failed_page(&state, &p.id, page, &e);
-        }
-    };
-    // What was predicted and concluded (#1092); the page shows without it
-    // when it cannot be read.
-    let (memory, calibration) =
-        openlens_engine::commands::learnings::on_tickets(&state.meta, &p.id).unwrap_or_default();
-    let rows: Vec<openlens_ui::TicketRow> = out
-        .tickets
-        .into_iter()
-        .rev()
-        .map(|t| openlens_ui::TicketRow {
-            memory: memory
-                .iter()
-                .find(|m| m.id == t.fp && m.created == t.created)
-                .cloned(),
-            title: t.title,
-            kind: t.kind,
-            created: t.created,
-            url: t.issue.map(|i| i.1),
-            metric: t.metric.map(|m| openlens_engine::goals::kpi_info(&m).0),
-            shipped_in: t
-                .shipped_in
-                .map(|s| s.split('|').next().unwrap_or("").to_owned()),
-            dropped: t.dropped.is_some(),
-            outcome: t.outcome,
-            by: t.concluded.map(|c| match &c.days {
-                Some(d) => format!("{}, over {d}", c.byline()),
-                None => c.byline(),
-            }),
-        })
-        .collect();
-    html_page(
-        StatusCode::OK,
-        openlens_ui::tickets(
-            &info(&p),
-            &rows,
-            &calibration,
-            (&out.repo, token(&state).is_some()),
-            v.admin && v.projects.is_none(),
-        ),
-    )
+/// `GET /p/{id}/tickets`: the page went away (#1336), and its address leads
+/// to the history of the decisions.
+pub(crate) async fn moved(_: crate::access::Signed, Path(id): Path<String>) -> Redirect {
+    Redirect::to(&format!("/p/{id}/actions/history"))
 }
 
 #[derive(Deserialize)]
@@ -200,18 +130,19 @@ pub(crate) async fn target(
 ) -> Response {
     let input = TargetInput {
         project: id.clone(),
-        repo: f.repo,
+        repo: f.repo.clone(),
         token: f.token,
     };
     match cmd::SetTarget::run(&state, &Caller::default(), input).await {
         Ok(repo) => {
             crate::privacy::audit(&state, &headers, Some(&id), "tickets.target", &repo);
-            Redirect::to(&format!("/p/{id}/tickets")).into_response()
+            Redirect::to(&format!("/p/{id}/settings/install?done=github")).into_response()
         }
-        Err(Error::Invalid(e)) => html_page(
-            StatusCode::BAD_REQUEST,
-            openlens_ui::message("Not a repository", &e),
-        ),
+        Err(Error::Invalid(e)) => {
+            let errors =
+                openlens_ui::FormErrors::field("github-repo", &e).keep("github-repo", &f.repo);
+            crate::settings::github_failed(state, headers, id, errors).await
+        }
         Err(Error::NotFound) => html_page(
             StatusCode::NOT_FOUND,
             openlens_ui::message("Not found", "No such project."),

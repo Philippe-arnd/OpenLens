@@ -24,7 +24,7 @@ async fn the_list_has_every_feature_of_the_map_and_leads_to_the_map() {
         "href=\"/p/default/map\"",
         // No repository is linked: the reason, and where to link it.
         "no GitHub repository is linked",
-        "href=\"/p/default/tickets\"",
+        "href=\"/p/default/settings/install#others\"",
         "Not known",
         // The other order keeps the period.
         "order=changed&amp;window=rolling",

@@ -18,7 +18,7 @@ use crate::alert_rules::answer;
 use crate::web::html_page;
 
 /// The two calls, explained.
-pub(crate) const HOW: &str = "https://github.com/Philippe-arnd/OpenLens/blob/main/docs/deploy/README.md#when-a-list-or-a-setting-cannot-be-read";
+pub(crate) use openlens_ui::UNREADABLE_HOW as HOW;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()

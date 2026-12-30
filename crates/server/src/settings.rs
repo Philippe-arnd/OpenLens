@@ -236,6 +236,21 @@ pub(crate) async fn sharing_failed(
     tab_failed_at(state, headers, id, nq, tab, errors).await
 }
 
+/// The *Install* tab after a refused GitHub connection: a 400, its line open.
+pub(crate) async fn github_failed(
+    state: AppState,
+    headers: HeaderMap,
+    id: String,
+    errors: openlens_ui::FormErrors,
+) -> Response {
+    let nq = Notice {
+        edit: Some(openlens_ui::GITHUB_LINE.to_owned()),
+        ..Notice::default()
+    };
+    let tab = openlens_ui::SettingsTab::Install;
+    tab_failed_at(state, headers, id, nq, tab, errors).await
+}
+
 /// The *Sharing* tab with the link just made, shown this once (#1408).
 pub(crate) async fn link_made(
     state: AppState,
@@ -371,6 +386,17 @@ async fn page_at(
     } else {
         Ok(None)
     };
+    let github = if tab == openlens_ui::SettingsTab::Install {
+        match state.meta.project_setting(&p.id, "tickets_repo") {
+            Ok(repo) => Some((
+                repo.unwrap_or_default(),
+                crate::tickets::token(&state).is_some(),
+            )),
+            Err(e) => return unread(&e),
+        }
+    } else {
+        None
+    };
     // What OpenLens sees (#1317): from the board that Home counted last.
     let home = if tab == openlens_ui::SettingsTab::Install {
         crate::boards::kept_default(&state, &p, Some(&zone))
@@ -394,6 +420,7 @@ async fn page_at(
     let moved = nq.moved.map(environments_form::moved_words);
     let notice = match nq.done.as_deref() {
         Some("saved") => Some("Saved."),
+        Some("github") => Some("GitHub settings saved."),
         Some("icon") => Some("OpenLens looks for the icon again. Reload the page in a moment."),
         Some("rotated") => {
             Some("The key is changed: give the new one to every app that sends events.")
@@ -526,6 +553,12 @@ async fn page_at(
                 arrivals,
                 via: openlens_ui::Via::parse(nq.via.as_deref()),
                 home: home.as_ref().map(|(b, _)| b.as_ref()),
+                github: github.as_ref().map(|(repo, token)| openlens_ui::Github {
+                    repo,
+                    token: *token,
+                    // Every project shares the token (D-254).
+                    admin: viewer.admin && viewer.projects.is_none(),
+                }),
                 admin: viewer.admin,
                 wire: viewer.can_wire(),
                 notice,

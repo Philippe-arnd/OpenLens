@@ -17,6 +17,7 @@ mod checks;
 mod ended;
 mod hourly;
 mod now;
+mod shown;
 mod store;
 pub use self::change::{ChangeGoal, ChangeGoalInput, ChangedGoal, GoalChange};
 pub use self::hourly::{
@@ -24,6 +25,7 @@ pub use self::hourly::{
 };
 pub(crate) use self::hourly::{guard_rules, missed};
 pub(crate) use self::now::values;
+pub use self::shown::{Best, HOME};
 pub use self::store::open_on;
 use self::store::{GOALS, OBJECTIVES, edit, read};
 pub(crate) use self::store::{open, stored};
@@ -66,6 +68,8 @@ pub struct GoalRow {
     pub goal: Goal,
     /// KPI label.
     pub label: String,
+    /// The KPI as people say it: a feature by its name of the map.
+    pub name: String,
     /// A share (shown as %).
     pub share: bool,
     /// Value now.
@@ -125,28 +129,58 @@ pub struct ObjectiveRow {
     pub good: bool,
     /// A key result missed.
     pub bad: bool,
-    /// Key results: (label, now, target, share, status).
-    pub results: Vec<(String, Option<f64>, f64, bool, String)>,
+    /// Its key results.
+    pub results: Vec<KeyResult>,
+}
+
+/// A goal inside an objective.
+pub struct KeyResult {
+    /// The KPI as people say it.
+    pub name: String,
+    /// A share.
+    pub share: bool,
+    /// Higher is better.
+    pub up: bool,
+    /// Value now, or on its last day.
+    pub current: Option<f64>,
+    /// The target.
+    pub target: f64,
+    /// How sure that value is.
+    pub behind: Behind,
+    /// How it stands against the target.
+    pub standing: Standing,
+    /// Status label.
+    pub status: String,
+    /// Its last day, once its time is over.
+    pub ended: Option<String>,
 }
 
 /// A KPI a goal can be set on, with its suggested target.
+#[derive(Debug, Clone, Default)]
 pub struct GoalChoice {
     /// Key.
     pub kpi: String,
     /// Label.
     pub label: String,
+    /// The KPI as people say it: a feature by its name of the map.
+    pub name: String,
     /// Higher is better.
     pub up: bool,
     /// A share.
     pub share: bool,
     /// Value now.
     pub current: f64,
+    /// How sure that value is, and what a share is out of.
+    pub behind: Behind,
+    /// Its best value so far, when it has a series.
+    pub best: Option<Best>,
     /// Suggested target.
     pub suggested: f64,
 }
 
 /// Goals, objectives and suggestions, evaluated now. Serialised as the
 /// REST API returns them.
+#[derive(Default)]
 pub struct Evaluated {
     /// Every goal that runs.
     pub rows: Vec<GoalRow>,
@@ -156,7 +190,11 @@ pub struct Evaluated {
     pub choices: Vec<GoalChoice>,
     /// Every objective.
     pub objectives: Vec<ObjectiveRow>,
-    /// The business KPIs (#714) this project cannot set a goal on now:
+    /// Why the objectives could not be read, when they could not: the goals
+    /// do not depend on them.
+    pub objectives_unread: Option<String>,
+    /// The KPIs that need data of their own (#714) and that this project
+    /// cannot set a goal on now:
     /// (key, label, why), so a refusal says why (rule 11).
     pub unavailable: Vec<(String, String, String)>,
     /// Why the weekly values could not be read, when they could not: a
@@ -168,10 +206,10 @@ pub struct Evaluated {
 
 impl Serialize for Evaluated {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        json!({
+        let mut all = json!({
             "goals": self.rows.iter().map(|r| {
                 let mut v = json!({
-                    "goal": r.goal, "label": r.label, "current": r.current,
+                    "goal": r.goal, "label": r.label, "name": r.name, "current": r.current,
                     "gap": r.gap, "projected": r.projected, "status": r.status, "days_left": r.days_left,
                     "guardrails": r.guards.iter().map(|g| json!({
                         "label": g.label, "current": g.current, "limit": g.limit, "breached": g.breached,
@@ -183,6 +221,7 @@ impl Serialize for Evaluated {
                 // Better, too close to call or worse (D-376); none without a
                 // value, or a range for one that is not exact.
                 v["standing"] = json!(r.standing);
+                v["wanted"] = json!(goals::wanted(r.goal.target, r.goal.up, r.share));
                 if let Some(range) = r.behind.spread.range() {
                     v["range"] = json!(range);
                 }
@@ -200,7 +239,7 @@ impl Serialize for Evaluated {
                 v
             }).collect::<Vec<_>>(),
             "past_goals": self.past.iter().map(|r| json!({
-                "goal": r.goal, "label": r.label, "value": r.current,
+                "goal": r.goal, "label": r.label, "name": r.name, "value": r.current,
                 "range": r.behind.spread.range(), "n": r.behind.n,
                 "status": r.status, "standing": r.standing,
             })).collect::<Vec<_>>(),
@@ -208,14 +247,18 @@ impl Serialize for Evaluated {
                 "objective": o.objective, "status": o.status,
             })).collect::<Vec<_>>(),
             "suggestions": self.choices.iter().map(|c| json!({
-                "kpi": c.kpi, "label": c.label, "current": c.current, "suggested_target": c.suggested,
-                "higher_is_better": c.up, "share": c.share,
+                "kpi": c.kpi, "label": c.label, "name": c.name, "current": c.current,
+                "suggested_target": c.suggested, "higher_is_better": c.up, "share": c.share,
+                "best": c.best,
             })).collect::<Vec<_>>(),
             "not_available": self.unavailable.iter().map(|(kpi, label, why)| json!({
                 "kpi": kpi, "label": label, "why": why,
             })).collect::<Vec<_>>(),
-        })
-        .serialize(s)
+        });
+        if let Some(why) = &self.objectives_unread {
+            all["objectives_unread"] = json!(why);
+        }
+        all.serialize(s)
     }
 }
 
@@ -224,12 +267,17 @@ impl Serialize for Evaluated {
 ///
 /// # Errors
 /// [`Error::Unavailable`] when the board cannot be computed,
-/// [`Error::Storage`] when the goals cannot be read.
+/// [`Error::Storage`] when the goals cannot be read. The objectives that
+/// cannot be are said in what it returns.
 pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evaluated, Error> {
     let (running, over): (Vec<Goal>, Vec<Goal>) = stored(host.meta(), &p.id)?
         .into_iter()
         .partition(Goal::open);
-    let planned: Vec<Objective> = read(host.meta(), &p.id, OBJECTIVES)?;
+    let (planned, objectives_unread): (Vec<Objective>, _) =
+        match read(host.meta(), &p.id, OBJECTIVES) {
+            Ok(all) => (all, None),
+            Err(e) => (Vec::new(), Some(e.to_string())),
+        };
     let map = host.feature_map(&p.id).await;
     let f = Filters {
         tz: tz.to_owned(),
@@ -261,10 +309,12 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
             .map(|(m, _)| crate::outcomes::of_kpi(m, kpi))
             .unwrap_or_default()
     };
+    let name = |kpi: &str| shown::name(kpi, map.as_ref().map(|(m, _)| m));
     let mut past: Vec<GoalRow> = over
         .into_iter()
         .map(|g| GoalRow {
             app_outcomes: outcomes(&g.kpi),
+            name: name(&g.kpi),
             ..ended::past_row(g, today)
         })
         .collect();
@@ -284,6 +334,7 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
                 .collect();
             let app_outcomes = outcomes(&g.kpi);
             GoalRow {
+                name: name(&g.kpi),
                 moves,
                 marks: during,
                 app_outcomes,
@@ -329,15 +380,24 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
         .into_iter()
         .filter_map(|k| {
             let (current, series) = goals::kpi_values_with(&b, &w, &k);
-            Some(choice(k, current?, &series))
+            let mut c = choice(k, current?, &series);
+            c.name = name(&c.kpi);
+            c.behind = goals::behind(&b, &w, &c.kpi);
+            c.best = shown::best(&c.kpi, c.up, &series, &b);
+            Some(c)
         })
         .collect();
+    let choices = shown::in_order(choices, |key| {
+        let f = b.home.features.iter().find(|f| f.key == key);
+        f.map_or(0, |f| f.uses)
+    });
     let objectives = objective_rows(planned, &rows, &past);
     Ok(Evaluated {
         rows,
         past,
         choices,
         objectives,
+        objectives_unread,
         unavailable,
         unread,
         release_days: b
@@ -388,6 +448,7 @@ fn goal_row(
         good: st == Status::Reached,
         bad: st == Status::Missed,
         gap: current.map(|c| g.target - c),
+        name: label.clone(),
         label,
         share,
         current,
@@ -410,10 +471,13 @@ fn choice(kpi: String, current: f64, series: &[(String, f64)]) -> GoalChoice {
     let (_, suggested) = goals::suggest(current, series, up, share);
     GoalChoice {
         kpi,
+        name: label.clone(),
         label,
         up,
         share,
         current,
+        behind: Behind::default(),
+        best: None,
         suggested,
     }
 }
@@ -440,14 +504,16 @@ fn objective_rows(
                 bad: st == Status::Missed,
                 results: krs
                     .iter()
-                    .map(|r| {
-                        (
-                            r.label.clone(),
-                            r.current,
-                            r.goal.target,
-                            r.share,
-                            r.status.clone(),
-                        )
+                    .map(|r| KeyResult {
+                        name: r.name.clone(),
+                        share: r.share,
+                        up: r.goal.up,
+                        current: r.current,
+                        target: r.goal.target,
+                        behind: r.behind,
+                        standing: r.standing,
+                        status: r.status.clone(),
+                        ended: r.goal.ended.as_ref().map(|e| e.day.clone()),
                     })
                     .collect(),
                 objective: o,

@@ -53,7 +53,7 @@ fn numbers(f: &findings::Finding) -> Vec<Fact> {
 fn page(pid: &str, f: &findings::Finding) -> String {
     match f.kind {
         Kind::Release => format!("/p/{pid}/releases"),
-        Kind::Ticket => format!("/p/{pid}/tickets"),
+        Kind::Ticket => format!("/p/{pid}/actions/{}", f.subject),
         Kind::Feature => format!("/p/{pid}/features/{}", f.subject),
         Kind::Account | Kind::App => format!("/p/{pid}"),
     }

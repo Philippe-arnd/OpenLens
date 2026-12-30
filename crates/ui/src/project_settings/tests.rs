@@ -124,6 +124,7 @@ pub(crate) fn view(tab: SettingsTab) -> SettingsView<'static> {
         arrivals: Some(arrived()),
         via: Via::Agent,
         home: None,
+        github: None,
         admin: true,
         wire: true,
         notice: None,

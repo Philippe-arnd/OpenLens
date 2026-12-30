@@ -127,7 +127,7 @@ fn without_changes_the_reason_takes_the_place_of_the_drawing() {
     };
     let html = page(&board(), &unknown, FeatureOrder::Used);
     assert!(html.contains("no repository is linked."), "{html}");
-    assert!(html.contains("href=\"/p/p1/tickets\">Link the repository"));
+    assert!(html.contains("href=\"/p/p1/settings/install#others\">Link the repository"));
     assert!(!html.contains("fdots"));
     let list = list_of(&html);
     assert_eq!(list.matches("Not known").count(), 3, "{list}");

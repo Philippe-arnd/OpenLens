@@ -6,6 +6,7 @@
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
+import { plant, walk } from "./decisions.mjs";
 import { ADMIN_PAGES, PROJECT_PAGES, eachState, withoutScript } from "./settings-states.mjs";
 
 // axe-core is injected by this test only (the dashboard ships no script).
@@ -13,7 +14,7 @@ const axePath = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 const [server, token, out] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
-const pages = ["", "/events", "/pages", "/heatmap", "/heatmap?mode=rage", "/heatmap?mode=scroll", "/errors", "/replays", "/flags", "/surveys", "/digest", "/audience", "/audience?period=quarter&state=left", "/audience/visitors", "/accounts", "/accounts?sort=change", "/flows", "/features", "/map", ...PROJECT_PAGES.map((p) => p.replace("/p/default", "")), "/breakdown?by=role", "/acquisition", "/acquisition?view=lifecycle&by=channel", "/churn", "/live", "/uptime", "/rules", "/rules?drafts=1", "/rules/edit", "/goals", "/revenue", "/forms", "/retention", "/actions", "/tickets", "/releases", "/handbook", "/ask"];
+const pages = ["", "/events", "/pages", "/heatmap", "/heatmap?mode=rage", "/heatmap?mode=scroll", "/errors", "/replays", "/flags", "/surveys", "/digest", "/audience", "/audience?period=quarter&state=left", "/audience/visitors", "/accounts", "/accounts?sort=change", "/flows", "/features", "/map", ...PROJECT_PAGES.map((p) => p.replace("/p/default", "")), "/breakdown?by=role", "/acquisition", "/acquisition?view=lifecycle&by=channel", "/churn", "/live", "/uptime", "/rules", "/rules?drafts=1", "/rules/edit", "/goals", "/revenue", "/forms", "/retention", "/actions", "/actions/history", "/releases", "/handbook", "/ask"];
 // Pages outside a project (the owner is an admin, so /users is allowed).
 const global = ["/projects", ...ADMIN_PAGES, "/welcome", "/setup", "/setup/agent"];
 
@@ -28,6 +29,7 @@ await tab.goto(`${server}/login`);
 await tab.fill("input[name=token]", token);
 await Promise.all([tab.waitForNavigation(), tab.click("button[type=submit]")]);
 
+await plant(tab, server, token, problems);
 for (const theme of ["light", "dark"]) {
   await tab.goto(`${server}/theme/${theme}`);
   for (const p of pages) {
@@ -154,6 +156,8 @@ for (const theme of ["light", "dark"]) {
     await pt.screenshot({ path: `${out}/phone${p.replace("/p/default", "").replace(/[\/?=]/g, "-") || "-board"}-${theme}.png`, fullPage: true });
   }
 }
+await walk(tab, server, out, "wide", problems);
+await walk(pt, server, out, "phone", problems);
 // The settings and Administration in each state they can open (#1432): none
 // of them widens a phone, and nothing that opens over the page leaves it.
 await pt.goto(`${server}/theme/light`);

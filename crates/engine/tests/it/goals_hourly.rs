@@ -195,7 +195,12 @@ async fn every_kpi_read_alone_is_the_one_of_the_board() {
                     "{kpi}: {r:?}"
                 );
             }
-            Spread::Exact => assert!(["dau", "mau"].contains(&kpi.as_str()), "{kpi}"),
+            Spread::Exact => {
+                assert!(
+                    ["dau", "mau", "active_people"].contains(&kpi.as_str()),
+                    "{kpi}"
+                );
+            }
             Spread::Unknown => assert!(!share, "{kpi}: a share without its range"),
         }
     }
@@ -255,7 +260,7 @@ async fn the_target_suggested_without_a_goal_is_the_boards() {
 #[tokio::test]
 async fn a_pass_judges_nothing_without_a_block_it_needs() {
     /// A piece of SQL that only the block of the KPI has.
-    const BLOCKS: [(&str, &str); 4] = [
+    const BLOCKS: [(&str, &str); 5] = [
         ("dau", "AS dau, "),
         (
             "lcp_p75",
@@ -266,6 +271,7 @@ async fn a_pass_judges_nothing_without_a_block_it_needs() {
             "paid_conversion",
             "SELECT plan, count(DISTINCT distinct_id) AS users",
         ),
+        ("churn", "ELSE 0 END) AS at_start, "),
     ];
     for (kpi, sql) in BLOCKS {
         let (mut host, p) = shop();

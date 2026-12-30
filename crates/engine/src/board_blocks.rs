@@ -24,6 +24,8 @@ pub(crate) enum Block {
     Lifecycle,
     /// [`crate::Aside::plans`].
     Plans,
+    /// [`crate::Board::churn`], without its days.
+    Churn,
     /// [`crate::Detail::releases`].
     Releases,
     /// [`crate::Detail::retention`].

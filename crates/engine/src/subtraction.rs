@@ -342,7 +342,7 @@ fn effort_unknown(r: &Releases, env: &str, days: i64) -> Option<String> {
         return Some("the releases could not be read now: try again in a moment".to_owned());
     }
     if !r.linked {
-        return Some("no GitHub repository is linked, so the files each release changed are not read: an instance admin links the app's repository on the Tickets page".to_owned());
+        return Some("no GitHub repository is linked, so the files each release changed are not read: an instance admin links the app's repository on the Install page of the project's settings".to_owned());
     }
     if r.deployed == 0 {
         return Some(format!(
