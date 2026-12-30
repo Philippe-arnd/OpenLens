@@ -1,0 +1,15 @@
+/* Availability and the error budget (#560), v2 parts. */
+@layer components {
+  .availability > .section-head { margin: 24px 0 8px; }
+  .availability h3 { font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 16px 0 8px; }
+  .card.budget { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .card.budget h3 { margin: 0; }
+  svg.budget-meter { display: block; width: 100%; height: 6px; }
+  svg.budget-meter .track { fill: var(--line); }
+  svg.budget-meter .fill { fill: var(--tone, var(--accent)); }
+  .card.form-card { margin-top: 16px; display: flex; flex-direction: column; gap: 20px; padding: 22px; }
+  .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink); font-weight: 500; }
+  .field input, .field select { height: 38px; font-size: 14px; }
+  .field small { color: var(--muted); font-weight: 400; font-size: var(--step--1); line-height: 1.45; }
+}
+

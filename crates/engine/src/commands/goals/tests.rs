@@ -150,6 +150,8 @@ fn a_kpi_has_one_guardrail() {
             label: "Sign-ups".into(),
             share: true,
             current: None,
+            behind: Behind::default(),
+            standing: Standing::None,
             gap: None,
             projected: None,
             series: Vec::new(),
@@ -203,6 +205,18 @@ fn unreadable_goals_are_refused_and_kept() {
         meta.project_setting(&p, GOALS).unwrap().as_deref(),
         Some("[{")
     );
+}
+
+/// The numbers stored by the version before are still read, without a range.
+#[test]
+fn a_snapshot_without_ranges_still_loads() {
+    let meta = Meta::in_memory().unwrap();
+    let p = meta.create_project("shop", None).unwrap().id;
+    let before = r#"{"day":"2026-12-01","missed":[],"goals":[],"rows":[["g1",0.3,"open"]],"suggestion":null}"#;
+    meta.set_project_setting(&p, "goals_snapshot", before)
+        .unwrap();
+    assert_eq!(measured(&meta, &p).unwrap().0.len(), 1);
+    assert!(ranges(&meta, &p).unwrap().is_empty());
 }
 
 /// Without a goal, one pass a day is enough for the target that the home page suggests.

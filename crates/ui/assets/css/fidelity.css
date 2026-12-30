@@ -1,0 +1,23 @@
+/* Board fidelity (#588) */
+@layer components {
+  /* The lead and the ranked list, the chart and in flight: equal heights. */
+  .board .focus-grid, .board > .split { align-items: stretch; }
+  /* Features and funnels: the adoption bar takes the room. */
+  table.pulse td.adopt { width: 40%; }
+}
+
+/* Events and Person fidelity (#589, #590) */
+@layer components {
+  /* Events: the page's own filters on one row, the short ones narrower. */
+  .refine label.sm { flex-basis: 110px; max-width: 150px; }
+}
+
+/* Sign-in, logo and heatmap fidelity (#591, #592) */
+@layer components {
+  /* The agent's login link under the "or", as on the mockup. */
+  .auth-card p.hint { font-size: 13px; line-height: 1.5; }
+  .auth-card p.hint code { color: var(--ink); font-size: 12.5px; overflow-wrap: anywhere; }
+  /* The Heatmap tab before any page view: one empty card under the picker. */
+  .card.empty.heat-empty { margin-top: 16px; }
+}
+

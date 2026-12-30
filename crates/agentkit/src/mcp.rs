@@ -195,7 +195,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "goals",
                 effect: Effect::ReadOnly,
-                description: "Goals on KPIs and objectives: value now, target, deadline, status (reached, missed, open or not measured), the gap to the target and the projection at the deadline, guardrails and whether they are breached, what moved each goal (releases with their effect, flag/survey/map changes and notes since it was set), suggested targets per KPI, and `not_available`: the business KPIs this project cannot set a goal on yet, with why.",
+                description: "Goals on KPIs and objectives: value now, target, deadline, status (reached, missed, open or not measured), `standing` against the target (better, close: too close to call, worse, or none), the gap to the target and the projection at the deadline, guardrails and whether they are breached, what moved each goal (releases with their effect, flag/survey/map changes and notes since it was set), suggested targets per KPI, and `not_available`: the business KPIs this project cannot set a goal on yet, with why.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {

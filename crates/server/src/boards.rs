@@ -283,6 +283,8 @@ async fn served(
     }
     // And every finding of the environment (#1148, D-212).
     b.read_findings(&state.meta, project, &f.environment, &f.tz);
+    // And how the measures stand against the goals (D-376).
+    b.read_goals(&state.meta, project);
     b
 }
 

@@ -1,0 +1,54 @@
+/* OpenLens. One palette with light-dark(); html[data-theme] picks the scheme. */
+
+@layer tokens, base, layout, components, motion, utilities;
+
+@layer tokens {
+  :root {
+    color-scheme: light dark;
+    --bg:      light-dark(oklch(97.6% 0.005 85),  oklch(15.5% 0.010 285));
+    --surface: light-dark(oklch(100% 0 0),        oklch(19.5% 0.012 285));
+    --raised:  light-dark(oklch(98.6% 0.004 85),  oklch(22.5% 0.013 285));
+    --ink:     light-dark(oklch(21% 0.018 285),   oklch(95% 0.006 285));
+    --ink-2:   light-dark(oklch(38% 0.016 285),   oklch(83% 0.010 285));
+    --muted:   light-dark(oklch(49% 0.014 285),   oklch(70% 0.012 285));
+    --line:    light-dark(oklch(91.5% 0.006 85),  oklch(28% 0.014 285));
+    --line-2:  light-dark(oklch(95% 0.005 85),    oklch(24% 0.012 285));
+    /* Form control borders: >= 3:1 (WCAG 1.4.11, #680). */
+    --field-line: light-dark(oklch(62% 0.008 85), oklch(54% 0.014 285));
+    /* UI v4 (#1295): one meaning per colour, on every page. Fills, lines and icons hold 3:1;
+       the -text ones hold 4.5:1, also on the state's own tint. */
+    --use: light-dark(#5b4ef0, #8f84ff);     --use-text: light-dark(#5344de, #8f84ff);     /* how many use; no goal */
+    --better: light-dark(#14804a, #34c38f);  --better-text: light-dark(#0f6f3f, #34c38f);  /* better than the goal; gained */
+    --close: light-dark(#c46200, #f2a044);   --close-text: light-dark(#944800, #f2a044);   /* too close to call */
+    --worse: light-dark(#cf2e48, #ff6f8b);   --worse-text: light-dark(#bb2440, #ff6f8b);   /* worse than the goal; an error; no way back */
+    --lost: light-dark(#b8399f, #e27acb);    --lost-text: light-dark(#a52f8e, #e27acb);    /* lost, used less */
+    --ring: light-dark(#46444f, #cfcdd8);    /* the ring of people who finished */
+    --state-tint: 12%;                       /* a selected tile: its colour at this strength */
+    --accent: var(--use);
+    --on-accent: light-dark(oklch(99% 0 0),       oklch(17% 0.02 281));
+    /* Older names, for the pages not redrawn yet. */
+    --good: var(--better-text);
+    --bad: var(--worse-text);
+    --warn: var(--close-text);
+    --info:    light-dark(oklch(52% 0.14 245),    oklch(75% 0.11 245));
+    /* Fills of bars and dots (#1157): >= 3:1 on a card; text keeps the tones above. */
+    --fill-up: light-dark(#16a34a, #22c55e); --fill-partial: light-dark(#d97706, #facc15); --fill-down: light-dark(#dc2626, #ef4444);
+    --tint: 11%;
+    --r-l: 16px; --r: 12px; --r-s: 8px; --r-pill: 999px;
+    --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+    --step--1: 12.5px; --step-0: 14px; --step-1: 15px; --step-2: 16px; --step-3: 20px; --step-4: 24px;
+    /* v3 (#1028): flat cards, a hairline and the faintest lift. */
+    --shadow: 0 1px 2px light-dark(oklch(20% 0.02 285 / .04), transparent);
+    --shadow-pop: var(--shadow), 0 12px 32px -12px color-mix(in oklab, var(--ink) 30%, transparent);
+    /* v3 (#1028): the v1 colours, the logo's five hues, back as the joyful accents of
+       icons, chips and tints. Text keeps the status tones above (contrast). */
+    --violet: var(--accent); --mint: light-dark(#0e9f6e, #34c38f); --sky: light-dark(#2f8cf0, #58a8ff);
+    --sun: light-dark(#d99400, #f2b544); --coral: light-dark(#e5486a, #ff6f8b);
+    /* The logo keeps the v1 colours exactly (the aliases above follow the v2 status tones). */
+    --logo-violet: light-dark(#5b4ef0, #8f84ff); --logo-sky: light-dark(#2f8cf0, #58a8ff); --logo-mint: light-dark(#0e9f6e, #34c38f);
+    --logo-sun: light-dark(#d99400, #f2b544); --logo-coral: light-dark(#e5486a, #ff6f8b);
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+}
+

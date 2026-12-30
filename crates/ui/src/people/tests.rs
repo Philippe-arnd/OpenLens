@@ -31,6 +31,8 @@ fn goal_row(current: f64) -> GoalRow {
         label: "Stickiness".into(),
         share: false,
         current: Some(current),
+        behind: openlens_engine::goals::Behind::default(),
+        standing: openlens_engine::goals::Standing::None,
         gap: Some(10.0 - current),
         projected: None,
         series: Vec::new(),
