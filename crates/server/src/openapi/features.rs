@@ -58,6 +58,12 @@ pub(super) const ROUTES: &[super::Route] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/features/{key}/trend",
+        "read",
+        "One feature day by day (#1362), over the last 28 whole days or from `from` to `to` (`YYYY-MM-DD`, 90 days at most), with as many days before. `users`, `share` (of the active users), `finished` (the share of its users who reached its success event; null without one) and `error_sessions` (the share of its sessions with an error on it). Each has `value`, `before`, `daily` and `daily_before` (one value per day of `days` and `days_before`, null when there was nothing to count); a share also has `of`, its 95% `range` and the range of its `change`, and, when a goal or a target of the map is on it, `against` and `standing` (`better`, `close` when the range holds the target, `worse`). `unread` names the parts that could not be read. `env` (production by default), `role` and `release` filter it.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/handbook",
         "read",
         "The product handbook (#1081): every feature of the map grouped by area, with its purpose, owner (mapped to a team member's display name, or why not; `owner_news` is what they hear), the outcomes it serves, stage, expected use, the users' words, targets, its health as the feature page gives it (read in the background and kept an hour; `health_read_at` is empty while it is being read), the latest releases that touched its code and the tickets that name it. Feedback is counts and the mean rating, never the texts. `markdown` says the same. `env` picks the environment (production by default).",

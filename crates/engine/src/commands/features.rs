@@ -6,6 +6,9 @@
 //! `openlens-cli feature-health` and the MCP `feature_health` tool run it.
 //! What they say is in [`crate::feature_health`].
 //!
+//! `features.trend` (#1362) is a feature day by day over a period, with as
+//! many days before. Written in [`crate::feature_trend`].
+//!
 //! `features.handbook` (#1081, D-174) is the product handbook: every
 //! feature of the map with its facts, its health as the feature page
 //! says it (read by the host in the background), the releases that
@@ -238,6 +241,96 @@ impl Command for Health {
             ai: ai.ok().and_then(|r| r.features.into_iter().next()),
         };
         Ok(feature_health::describe(&key, &feature.name, &env, m))
+    }
+}
+
+/// The input of `features.trend`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TrendInput {
+    /// Project id.
+    pub project: String,
+    /// The feature's key (an old key counts as the feature renamed from it).
+    pub key: String,
+    /// The environment (production when absent).
+    #[serde(default)]
+    pub environment: Option<String>,
+    /// Only this role.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Only this release.
+    #[serde(default)]
+    pub release: Option<String>,
+    /// First day of the period (`YYYY-MM-DD`, the caller's days); the last
+    /// [`crate::feature_trend::DAYS`] whole days when absent.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// Last day; today when only `from` is given.
+    #[serde(default)]
+    pub to: Option<String>,
+}
+
+/// `features.trend` (#1362): a feature's users, their share, who finishes
+/// and its sessions with an error, per day over a period and as many days
+/// before, each with its range and against its goal. Written in
+/// [`crate::feature_trend`].
+pub struct Trend;
+
+impl Command for Trend {
+    const NAME: &'static str = "features.trend";
+    const ACCESS: Access = Access::Read;
+    type Input = TrendInput;
+    type Output = crate::feature_trend::Trend;
+
+    async fn run<H: Host>(
+        host: &H,
+        caller: &Caller,
+        input: TrendInput,
+    ) -> Result<crate::feature_trend::Trend, Error> {
+        let failed = |e: crate::EngineError| match e {
+            crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
+            crate::EngineError::Query(_) | crate::EngineError::Unread(_) => {
+                Error::Unavailable(e.to_string())
+            }
+        };
+        let some = |v: Option<String>| v.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+        let asked = input.key.trim();
+        if asked.is_empty() || asked.len() > MAX_TEXT {
+            return Err(Error::Invalid(format!(
+                "key must be a feature key of 1 to {MAX_TEXT} bytes"
+            )));
+        }
+        let tz = caller.tz.clone().unwrap_or_else(|| "UTC".to_owned());
+        let window = crate::Window::asked(
+            None,
+            input.from.as_deref(),
+            input.to.as_deref(),
+            &tz,
+            chrono::Utc::now(),
+        )
+        .map_err(failed)?;
+        let f = crate::Filters {
+            environment: environment(input.environment.as_deref())?,
+            role: some(input.role),
+            release: some(input.release),
+            tz,
+            window: window.unwrap_or_default(),
+            ..crate::Filters::default()
+        };
+        let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
+        let Some((map, version)) = host.feature_map(&p.id).await else {
+            return Err(no_map());
+        };
+        let goals = super::goals::stored(host.meta(), &p.id).ok();
+        crate::feature_trend::read(
+            host.query(),
+            &p.id,
+            (&map, version),
+            asked,
+            &f,
+            goals.as_deref(),
+        )
+        .await
+        .map_err(failed)
     }
 }
 

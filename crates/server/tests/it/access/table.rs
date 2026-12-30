@@ -291,6 +291,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ),
     ("GET", "/api/projects/{project}/frictions", Api),
     ("GET", "/api/projects/{project}/features/{key}/health", Api),
+    ("GET", "/api/projects/{project}/features/{key}/trend", Api),
     ("GET", "/api/projects/{project}/handbook", Api),
     ("GET", "/api/projects/{project}/agent-visitors", Api),
     ("GET", "/api/projects/{project}/subtraction", Api),
