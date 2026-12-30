@@ -484,6 +484,8 @@ impl Meta {
                 c.execute("DELETE FROM api_tokens WHERE owner = ?1", [id])?;
                 // Their board visits (#1060, D-168).
                 c.execute("DELETE FROM board_visits WHERE user_id = ?1", [id])?;
+                // The digests they asked for (#1446, D-436).
+                crate::digest_readers::forget_in(c, id)?;
             }
             Ok(gone)
         })

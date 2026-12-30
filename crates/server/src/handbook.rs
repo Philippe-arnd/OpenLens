@@ -60,7 +60,8 @@ pub(crate) struct EnvQuery {
     env: Option<String>,
 }
 
-/// `features.handbook` for the dashboard's viewer.
+/// `features.handbook` for the dashboard's viewer. Its Markdown ends with the
+/// words that the page has in its frame, wherever it is copied from.
 async fn run(
     state: &AppState,
     headers: &HeaderMap,
@@ -72,7 +73,11 @@ async fn run(
         environment: env,
     };
     let caller = crate::commands::caller(state, headers);
-    Handbook::run(state, &caller, input).await
+    let mut h = Handbook::run(state, &caller, input).await?;
+    if let Some(note) = crate::population::current_words() {
+        h.markdown.push_str(&format!("\n{note}\n"));
+    }
+    Ok(h)
 }
 
 /// `GET /p/{id}/handbook`: the handbook page.
@@ -116,24 +121,18 @@ pub(crate) async fn markdown(
     Query(q): Query<EnvQuery>,
 ) -> Response {
     match run(&state, &headers, &id, q.env).await {
-        Ok(mut h) => {
-            // The words that the page has in its frame.
-            if let Some(note) = crate::population::current_words() {
-                h.markdown.push_str(&format!("\n{note}\n"));
-            }
-            (
-                StatusCode::OK,
-                [
-                    (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
-                    (
-                        header::CONTENT_DISPOSITION,
-                        "inline; filename=\"handbook.md\"",
-                    ),
-                ],
-                h.markdown,
-            )
-                .into_response()
-        }
+        Ok(h) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
+                (
+                    header::CONTENT_DISPOSITION,
+                    "inline; filename=\"handbook.md\"",
+                ),
+            ],
+            h.markdown,
+        )
+            .into_response(),
         Err(e) => (StatusCode::NOT_FOUND, e.to_string()).into_response(),
     }
 }

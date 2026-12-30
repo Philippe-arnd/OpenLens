@@ -627,6 +627,9 @@ pub(super) enum Command {
         #[arg(long)]
         limit: Option<u32>,
     },
+    /// Email me this project's weekly digest every Monday, or stop: for
+    /// the person your token belongs to, and nobody else (#1446).
+    DigestEmail(crate::digest_email::DigestEmailArgs),
     /// Recurring revenue (#1102, JSON), when the app's server records its
     /// subscriptions: per month what was new, resurrected, expanded,
     /// contracted and churned, the quick ratio, net and gross retention,

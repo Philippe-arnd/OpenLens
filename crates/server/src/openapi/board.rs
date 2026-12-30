@@ -54,13 +54,25 @@ pub(super) const ROUTES: &[super::Route] = &[
         "GET",
         "/api/projects/{project}/digest",
         "read",
-        "The weekly digest: the numbers against the week before, `findings` (the open ones written or revised in the week), `older_findings` (how many older ones are open) and `last_analysis` (when and by whom, null: never); `below_target` lists the features that missed a target of the map this week; `goals_unread` is there when the goals could not be read.",
+        "The weekly digest: a calendar week, Monday to Sunday in UTC, against the 7 days before. `week` names it by its Monday, at most 12 weeks back (another day, a week that is not over or an older one: 400 with the reason); without it, the last full week, or the current one `so_far` for an app whose first event is in it. `story` is the week in three sentences at most, `measures` the active people, the sessions with errors, the performance and what has a goal (a share with the 95% `range` of its change and `clear`, false when the range holds zero), `rollouts` the flags changed in the week with what they are now, `alerts_open` the alerts open now, `unread` the parts that could not be read and `not_kept` what a past week leaves out because it exists for now only. Also the numbers of the two weeks, `findings` (the open ones written or revised in the week), `older_findings` (how many older ones are open) and `last_analysis` (when and by whom, null: never); `below_target` lists the features that missed a target of the map this week; `goals_unread` is there when the goals could not be read.",
+    ),
+    (
+        "PUT",
+        "/api/projects/{project}/digest/email",
+        "read",
+        "Email this project's weekly digest every Monday to the caller, a member of the team, and to nobody else: with a token that belongs to them (the admin token is nobody: 422). `subscribed` is the choice now; `notes` say what else decides, such as a mail server that is not set. Whether they may still open the project is checked each time an email goes out.",
+    ),
+    (
+        "DELETE",
+        "/api/projects/{project}/digest/email",
+        "read",
+        "Stop emailing this project's weekly digest to the caller. The addresses of `OPENLENS_DIGEST_TO` still get it: `notes` say so.",
     ),
     (
         "GET",
         "/api/digest",
         "read",
-        "The weekly digest of every project the token may see (#717): that project's (`project`, `digest`, `markdown`) when it sees one; with two or more, `projects` (each `project`, `name`, `digest`, `available`) in the portfolio's order and one `markdown` with a section per project.",
+        "The weekly digest of every project the token may see (#717): that project's (`project`, `digest`, `markdown`) when it sees one; with two or more, `projects` (each `project`, `name`, `digest`, `available`) in the portfolio's order and one `markdown` with a section per project. `week` as for one project.",
     ),
     (
         "GET",

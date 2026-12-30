@@ -1,18 +1,76 @@
 //! The heatmap of a page, and its overlay on a recorded visit.
 
+use openlens_engine::commands::pages::{Dead, DeadElement};
+use openlens_engine::{At, ClickMap, Element, Reached};
+
 use super::*;
+use crate::draw::{Tone, n1, thin_bar};
+use crate::rows::{Choice, segmented};
 
 /// The heatmap of one page, with the filters of the page that links to it.
 pub(crate) fn heatmap_href(pid: &str, path: &str, f: &Filters) -> String {
     crate::explore::filtered_href(pid, "/heatmap", f, &[("path", path)])
 }
 
-/// What the heatmap page shows around the map (#548).
+/// The three views, by their name in the address: the clicks, those that did
+/// nothing, and how far down the visits go. `rage` was the view of the rage
+/// clicks: an address saved then still opens.
+const VIEWS: [(&str, &str); 3] = [
+    ("clicks", "Clicks"),
+    ("rage", "Without effect"),
+    ("scroll", "How far"),
+];
+
+/// The view asked for, by its name in the address; the clicks for a name
+/// nobody knows.
+#[must_use]
+pub fn heatmap_mode(asked: Option<&str>) -> &'static str {
+    VIEWS
+        .iter()
+        .find(|(k, _)| Some(*k) == asked)
+        .map_or("clicks", |(k, _)| k)
+}
+
+/// The page's own query, kept when a filter changes.
+#[must_use]
+pub fn heatmap_own<'a>(path: &'a str, mode: &'static str) -> Vec<(&'a str, &'a str)> {
+    [
+        ("path", path),
+        ("mode", if mode == "clicks" { "" } else { mode }),
+    ]
+    .into_iter()
+    .filter(|(_, v)| !v.is_empty())
+    .collect()
+}
+
+/// What was read of the page drawn.
+#[derive(Clone, Copy)]
+pub struct HeatmapRead<'a> {
+    /// The places of the clicks.
+    pub map: &'a ClickMap,
+    /// The most clicked elements, the most clicks first.
+    pub elements: &'a [Element],
+    /// Who viewed the page, and how far they went; none when it could not
+    /// be read.
+    pub scroll: Option<&'a Reached>,
+    /// The clicks without effect, in their view only.
+    pub dead: Option<&'a Dead>,
+    /// The first and the last day read (`YYYY-MM-DD`).
+    pub days: (&'a str, &'a str),
+}
+
+/// What the heatmap page shows.
 pub struct HeatmapView<'a> {
-    /// The asked mode: `clicks` (the default), `rage` or `scroll`.
-    pub mode: &'a str,
-    /// The most viewed pages: the picker's suggestions, and this page's
-    /// most clicked labels and scroll depth when it is one of them.
+    /// The page drawn; empty before any page view.
+    pub path: &'a str,
+    /// The view, from [`heatmap_mode`].
+    pub mode: &'static str,
+    /// What was read of it, or why it cannot be shown. None before any page
+    /// view.
+    pub read: Option<Result<HeatmapRead<'a>, &'a str>>,
+    /// The link to the same map over a recorded visit, when there is one.
+    pub overlay: Option<&'a str>,
+    /// The most viewed pages: the picker's suggestions.
     pub pages: &'a [openlens_engine::PageStats],
     /// The lists of the filter bar.
     pub bar: &'a Board,
@@ -20,200 +78,418 @@ pub struct HeatmapView<'a> {
     pub filters: &'a Filters,
 }
 
-/// The click map as SVG dots, every click or the rage clicks only.
-fn click_svg(map: &openlens_engine::ClickMap, rage_only: bool) -> Markup {
-    let cols = openlens_engine::MAP_COLUMNS;
-    let row = openlens_engine::MAP_ROW;
-    let vw = if map.viewport > 0 { map.viewport } else { 1280 };
-    let cells: Vec<(i64, i64, i64, i64)> = map
-        .cells
-        .iter()
-        .copied()
-        .filter(|c| !rage_only || c.3 > 0)
-        .collect();
-    let rows = cells.iter().map(|c| c.1).max().unwrap_or(0) + 2;
-    let height = (rows * row).max(400);
-    let weight = |c: (i64, i64, i64, i64)| if rage_only { c.3 } else { c.2 };
-    let max = cells.iter().map(|c| weight(*c)).max().unwrap_or(1).max(1) as f64;
-    let cw = vw as f64 / cols as f64;
-    let what = if rage_only {
-        "Rage clicks"
+/// `n` people, as the subject of a sentence.
+fn people(n: i64) -> String {
+    let who = if n == 1 { "person" } else { "people" };
+    format!("{} {who}", compact(n))
+}
+
+/// The width of the sketch, in its own units.
+const WIDE: f64 = 640.0;
+/// The shortest and the tallest sketch: a long page is drawn closer.
+const TALL: (f64, f64) = (360.0, 900.0);
+/// The height of the box of an element.
+const BOX: f64 = 30.0;
+
+/// How the page's pixels are drawn: its height, and what a pixel becomes
+/// from top to bottom.
+struct Scale {
+    height: f64,
+    down: f64,
+}
+
+impl Scale {
+    /// The scale that shows every one of these places, in pixels from the
+    /// top of the page.
+    fn of(viewport: i64, places: impl Iterator<Item = i64>) -> Self {
+        let wide = if viewport > 0 {
+            viewport as f64
+        } else {
+            1280.0
+        };
+        let bottom = places.max().unwrap_or(0).max(0) as f64 + 40.0;
+        let down = (WIDE / wide).min(TALL.1 / bottom);
+        Self {
+            height: (bottom * down).max(TALL.0),
+            down,
+        }
+    }
+}
+
+/// The element's box on the sketch: its left, its top and its width. Its
+/// size on the page is not known: the box is as wide as its name.
+fn box_of(at: At, label: &str, scale: &Scale) -> (f64, f64, f64) {
+    let wide = (label.chars().count() as f64 * 8.0 + 24.0).clamp(56.0, 260.0);
+    let left = (at.x * WIDE - wide / 2.0).clamp(4.0, WIDE - wide - 4.0);
+    let top = (at.y as f64 * scale.down - BOX / 2.0).clamp(4.0, scale.height - BOX - 4.0);
+    (left, top, wide)
+}
+
+/// The boxes of the elements, and their names over what is drawn between.
+/// One that would cover another is left to the list.
+fn boxes(elements: &[Element], scale: &Scale, between: Markup) -> Markup {
+    let mut placed: Vec<(f64, f64, f64, &str)> = Vec::new();
+    for e in elements {
+        let Some(at) = e.at else { continue };
+        let (x, y, w) = box_of(at, &e.spot.label, scale);
+        let covers = |p: &(f64, f64, f64, &str)| {
+            x < p.0 + p.2 && p.0 < x + w && y < p.1 + BOX && p.1 < y + BOX
+        };
+        if !placed.iter().any(covers) {
+            placed.push((x, y, w, &e.spot.label));
+        }
+    }
+    let name = |label: &str| {
+        if label.chars().count() > 29 {
+            format!("{}…", label.chars().take(28).collect::<String>())
+        } else {
+            label.to_owned()
+        }
+    };
+    html! {
+        @for (x, y, w, _) in &placed { rect.box x=(n1(*x)) y=(n1(*y)) width=(n1(*w)) height=(BOX) rx="8" {} }
+        (between)
+        @for (x, y, w, label) in &placed {
+            text.name x=(n1(x + w / 2.0)) y=(n1(y + 20.0)) text-anchor="middle" { (name(label)) }
+        }
+    }
+}
+
+/// The sketch: a frame, and what is drawn in it. `said` is its text.
+fn sketch(said: &str, height: f64, inside: Markup) -> Markup {
+    html! {
+        svg.heatmap viewBox={ "0 0 " (WIDE) " " (n1(height)) } role="img" aria-label=(said) {
+            rect.page x="0" y="0" width=(WIDE) height=(n1(height)) rx="12" {}
+            (inside)
+        }
+    }
+}
+
+/// The names of the first elements of a list, for the text of a sketch.
+fn first_names(names: &[&str]) -> String {
+    names.iter().take(3).copied().collect::<Vec<_>>().join(", ")
+}
+
+/// The clicks on the sketch: a dot where people clicked, darker with more
+/// clicks, with a ring where there were rage clicks.
+fn clicks_sketch(path: &str, r: &HeatmapRead<'_>) -> Markup {
+    let (cols, row) = (
+        openlens_engine::MAP_COLUMNS as f64,
+        openlens_engine::MAP_ROW,
+    );
+    let cells = r.map.cells.iter().map(|c| (c.1 + 1) * row);
+    let places = cells.chain(r.elements.iter().filter_map(|e| Some(e.at?.y)));
+    let scale = Scale::of(r.map.viewport, places);
+    let max = r.map.cells.iter().map(|c| c.2).max().unwrap_or(1).max(1) as f64;
+    let dots = html! {
+        @for (col, line, n, rage) in &r.map.cells {
+            @let strong = 0.15 + 0.45 * (*n as f64 / max);
+            circle class=(if *rage > 0 { "dot rage" } else { "dot" })
+                cx=(n1((*col as f64 + 0.5) / cols * WIDE)) cy=(n1((line * row + row / 2) as f64 * scale.down))
+                r="7" fill-opacity=(format!("{strong:.2}")) {}
+        }
+    };
+    let names: Vec<&str> = r.elements.iter().map(|e| e.spot.label.as_str()).collect();
+    let said = if names.is_empty() {
+        format!("A sketch of {path}, where people click")
     } else {
-        "Click density"
+        format!(
+            "A sketch of {path}, where people click: most on {}",
+            first_names(&names)
+        )
     };
+    sketch(&said, scale.height, boxes(r.elements, &scale, dots))
+}
+
+/// The clicks without effect on the sketch: a dark dot on each element that
+/// has a place, larger with more people.
+fn dead_sketch(path: &str, r: &HeatmapRead<'_>, dead: &[DeadElement]) -> Markup {
+    let placed = dead.iter().filter_map(|d| Some((d.at?, d.people)));
+    let ys = r.elements.iter().filter_map(|e| Some(e.at?.y));
+    let scale = Scale::of(r.map.viewport, ys.chain(placed.clone().map(|(at, _)| at.y)));
+    let max = placed.clone().map(|(_, n)| n).max().unwrap_or(1).max(1) as f64;
+    let dots = html! {
+        @for (at, people) in placed {
+            circle.dot.dead cx=(n1(at.x * WIDE)) cy=(n1(at.y as f64 * scale.down))
+                r=(n1(8.0 + 14.0 * people as f64 / max)) {}
+        }
+    };
+    let names: Vec<&str> = dead.iter().filter_map(|d| d.label.as_deref()).collect();
+    let said = format!(
+        "A sketch of {path}, clicks without effect: most on {}",
+        first_names(&names)
+    );
+    sketch(&said, scale.height, boxes(r.elements, &scale, dots))
+}
+
+/// How far the visits go: ten bands, darker where more of them pass.
+fn far_sketch(path: &str, tenths: &[f64]) -> Markup {
+    let high = 60.0;
+    let end = tenths.last().copied().unwrap_or_default();
+    let said = format!("A sketch of {path}: {} of visits reach its end", pct(end));
+    let bands = html! {
+        @for (i, share) in tenths.iter().enumerate() {
+            @let foot = (i + 1) as f64 * high;
+            rect.band x="0" y=(n1(foot - high)) width=(WIDE) height=(high) fill-opacity=(format!("{:.2}", 0.3 * share.clamp(0.0, 1.0))) {}
+            line.edge x1="0" x2=(WIDE) y1=(n1(foot)) y2=(n1(foot)) {}
+            text.share x=(WIDE - 16.0) y=(n1(foot - 12.0)) text-anchor="end" { (pct(*share)) }
+        }
+    };
+    sketch(&said, high * tenths.len() as f64, bands)
+}
+
+/// A line of the list beside the sketch: a name, a number, and its bar.
+fn heat_line(name: Markup, number: &str, share: f64) -> Markup {
     html! {
-        svg.heatmap viewBox={ "0 0 " (vw) " " (height) } role="img" aria-label={ (what) " on " (map.path) } {
-            rect.page x="0" y="0" width=(vw) height=(height) {}
-            @for c in &cells {
-                @let (cx, cy, n, rage) = *c;
-                @let o = format!("{:.2}", (0.15 + 0.85 * (weight(*c) as f64 / max)).min(1.0));
-                circle class=(if rage > 0 { "dot rage" } else { "dot" })
-                    cx=(format!("{:.0}", (cx as f64 + 0.5) * cw)) cy=((cy * row) + row / 2)
-                    r=(format!("{:.0}", (cw * 0.9).max(8.0))) fill-opacity=(o) {
-                    title { (n) " clicks" @if rage > 0 { ", " (rage) " rage" } }
+        li {
+            span.heat-name { (name) }
+            strong.num { (number) }
+            (thin_bar(share, Tone::Use))
+        }
+    }
+}
+
+/// The view of the clicks: its sketch, and the list of the elements.
+fn clicks_view(path: &str, r: &HeatmapRead<'_>) -> (Markup, Markup) {
+    if r.elements.is_empty() && r.map.cells.is_empty() {
+        let none =
+            html! { h2 { "What people click" } p { "Nobody clicked on this page in these days." } };
+        return (html! {}, none);
+    }
+    let mut by_people: Vec<&Element> = r.elements.iter().collect();
+    by_people.sort_by_key(|e| std::cmp::Reverse(e.people));
+    let max = by_people.first().map_or(1, |e| e.people).max(1) as f64;
+    let viewers = r.scroll.map(|s| s.people).filter(|n| *n > 0);
+    let list = html! {
+        h2 { "What people click" }
+        @if let Some(top) = by_people.first() {
+            p {
+                @if let Some(n) = viewers.filter(|n| *n >= top.people) {
+                    (compact(top.people)) " of the " (people(n)) " on this page clicked "
+                } @else { (people(top.people)) " clicked " }
+                b { (top.spot.label) } "."
+            }
+        }
+        @if !by_people.is_empty() {
+            ol.heat-list aria-label="Clicked elements, by the people who clicked them" {
+                @for e in &by_people {
+                    (heat_line(html! {
+                        (e.spot.label)
+                        @if e.spot.rage > 0 { " " span.muted.small { (compact(e.spot.rage)) " rage click" @if e.spot.rage != 1 { "s" } } }
+                    }, &compact(e.people), e.people as f64 / max))
                 }
             }
         }
-    }
+        p.muted.small { (compact(r.map.clicks)) " clicks with a position. The darker a dot, the more clicks; a ring marks rage clicks." }
+    };
+    (clicks_sketch(path, r), list)
 }
 
-/// The most clicked labels (or the most rage-clicked), busiest first, as
-/// a ranked list of bars.
-fn ranked_labels(list: &[openlens_engine::Hotspot], rage: bool) -> Markup {
-    let n = |h: &openlens_engine::Hotspot| if rage { h.rage } else { h.clicks };
-    let mut v: Vec<&openlens_engine::Hotspot> = list.iter().filter(|h| n(h) > 0).collect();
-    v.sort_by_key(|h| std::cmp::Reverse(n(h)));
-    let max = v.first().map_or(1, |h| n(h)).max(1) as f64;
-    let unit = if rage { " rage" } else { " clicks" };
-    html! {
-        @if v.is_empty() { p.muted.small { "No clicked element on this page in this window." } }
-        @else {
-            ol.ranked-bars aria-label=(if rage { "Most rage-clicked elements" } else { "Most clicked elements" }) {
-                @for (i, h) in v.iter().enumerate() {
-                    li {
-                        span.rank { (format!("{:02}", i + 1)) }
-                        span.label { (h.label) }
-                        (crate::board::bar_with(n(h) as f64 / max, &format!("{}{unit}", compact(n(h)))))
-                    }
-                }
+/// The view of the clicks without effect. It says the days and the
+/// recordings it reads: they are not those of the page.
+fn dead_view(p: &ProjectInfo<'_>, path: &str, r: &HeatmapRead<'_>) -> (Markup, Markup) {
+    let title = html! { h2 { "Clicks without effect" } };
+    let Some(d) = r.dead else {
+        return (
+            html! {},
+            html! { (title) p { "The recordings could not be read." } },
+        );
+    };
+    let from = html! {
+        p.muted.small {
+            "From " (compact(d.recordings as i64)) " recorded session" @if d.recordings != 1 { "s" }
+            " of the last " (d.days) " days" @if d.capped { ", the most recent ones" } ", every role and device."
+        }
+    };
+    let Some(all) = &d.elements else {
+        let how = d.recordings == 0;
+        return (
+            html! {},
+            html! {
+                (title)
+                p { (d.note) }
+                @if how { p { "These clicks are read from recorded sessions. " a href={ "/p/" (p.id) "/replays" } { "Replays" } " says how to record them." } }
+            },
+        );
+    };
+    let Some(top) = all.first() else {
+        let none = html! { (title) p { "Every click of these recordings had an effect." } (from) };
+        return (html! {}, none);
+    };
+    let max = all.iter().map(|x| x.people).max().unwrap_or(1).max(1) as f64;
+    let name = |x: &DeadElement| {
+        x.label
+            .clone()
+            .unwrap_or_else(|| "An element without a name".to_owned())
+    };
+    let list = html! {
+        (title)
+        p { (people(top.people as i64)) " clicked " b { (name(top)) } ", and nothing happened." }
+        ol.heat-list.heat-dead aria-label="Elements whose clicks did nothing, by the people who clicked them" {
+            @for x in all {
+                (heat_line(html! {
+                    (name(x))
+                    @if x.at.is_none() { " " span.muted.small { "Not on the sketch" } }
+                }, &compact(x.people as i64), x.people as f64 / max))
+            }
+        }
+        (from)
+        (watch(p, all))
+    };
+    (dead_sketch(path, r, all), list)
+}
+
+/// The example sessions of these elements, to watch: at most 3, each once.
+fn watch(p: &ProjectInfo<'_>, all: &[DeadElement]) -> Markup {
+    let mut sessions: Vec<(&str, Option<&str>)> = Vec::new();
+    for x in all {
+        for s in &x.examples {
+            if sessions.len() < 3 && !sessions.iter().any(|(known, _)| known == s) {
+                sessions.push((s, x.label.as_deref()));
             }
         }
     }
-}
-
-/// How far visits of the page scroll, as bars.
-fn scroll_bars(pg: &openlens_engine::PageStats) -> Markup {
+    let href = |s: &str| format!("/p/{}/replays/{}", p.id, url_enc(s));
     html! {
-        ol.ranked-bars aria-label="Scroll depth" {
-            li { span.label { "Reach half the page" } (crate::board::bar_with(pg.reach_half, &pct(pg.reach_half))) }
-            li { span.label { "Reach the end" } (crate::board::bar_with(pg.reach_end, &pct(pg.reach_end))) }
+        @match sessions.as_slice() {
+            [] => {},
+            [(only, _)] => a.btn href=(href(only)) { (icon("play")) "Watch 1 session" },
+            many => details.heat-watch {
+                summary.btn { (icon("play")) "Watch " (many.len()) " sessions" }
+                ul { @for (i, (s, label)) in many.iter().enumerate() {
+                    li { a href=(href(s)) { "Session " (i + 1) @if let Some(l) = label { ": " (l) } } }
+                } }
+            },
         }
-        p.muted.small { "Median deepest scroll: " (format!("{:.0}", pg.median_scroll)) "% of the page." }
     }
 }
 
-/// A page's heatmap (#548): a page picker, one tab per mode the data has
-/// (clicks, rage clicks, scroll depth), the click map drawn in SVG (no
-/// script), and a link to see it over the real page when a recording of
-/// that page exists. Without one, the most clicked elements and the scroll
-/// depth stand in for the page.
-pub fn heatmap(
-    p: &ProjectInfo<'_>,
-    map: &openlens_engine::ClickMap,
-    overlay: Option<&str>,
-    v: &HeatmapView<'_>,
-) -> Markup {
-    let vw = if map.viewport > 0 { map.viewport } else { 1280 };
-    let page = v.pages.iter().find(|x| x.path == map.path);
-    let has_rage = map.cells.iter().any(|c| c.3 > 0)
-        || page.is_some_and(|pg| pg.hotspots.iter().any(|h| h.rage > 0));
-    let has_scroll = page.is_some_and(|pg| pg.median_scroll >= 0.0);
-    let mode = match v.mode {
-        "rage" if has_rage => "rage",
-        "scroll" if has_scroll => "scroll",
-        _ => "clicks",
+/// The view of how far the visits go.
+fn far_view(path: &str, r: &HeatmapRead<'_>) -> (Markup, Markup) {
+    let title = html! { h2 { "How far people go" } };
+    let Some(s) = r.scroll else {
+        return (
+            html! {},
+            html! { (title) p { "How far people go could not be read." } },
+        );
     };
+    let Some(end) = s.tenths.last() else {
+        return (
+            html! {},
+            html! { (title) p { "No visit with a measured scroll in these days." } },
+        );
+    };
+    let list = html! {
+        (title)
+        p { (pct(*end)) " of visits reach the end of the page." }
+        ol.heat-list aria-label="The share of visits that reach each tenth of the page" {
+            @for (i, share) in s.tenths.iter().enumerate() {
+                (heat_line(html! { @if i + 1 == s.tenths.len() { "The end" } @else { ((i + 1) * 10) "% of the page" } }, &pct(*share), *share))
+            }
+        }
+        p.muted.small { (compact(s.visits)) " visits measured, on every device." }
+    };
+    (far_sketch(path, &s.tenths), list)
+}
+
+/// A page's heatmap (#1439): a page picker, then one of three views, each a
+/// sketch of the page beside the list that says the same.
+pub fn heatmap(p: &ProjectInfo<'_>, v: &HeatmapView<'_>) -> Markup {
     let f = v.filters;
-    let base = crate::heatmap::heatmap_href(p.id, &map.path, f);
-    // The page and the mode stay when a filter changes.
-    let mut own = Vec::new();
-    if !map.path.is_empty() {
-        own.push(("path", map.path.as_str()));
-    }
-    if mode != "clicks" {
-        own.push(("mode", mode));
-    }
-    let mut modes = vec![("clicks", "Clicks")];
-    if has_rage {
-        modes.push(("rage", "Rage clicks"));
-    }
-    if has_scroll {
-        modes.push(("scroll", "Scroll depth"));
-    }
-    let no_labels = html! { p.muted.small { "Clicked elements and scroll depth are kept for the most viewed pages; this page is not one of them." } };
+    let own = heatmap_own(v.path, v.mode);
+    let read = v.read.as_ref().and_then(|r| r.as_ref().ok());
+    let line = html! {
+        @if v.path.is_empty() {
+            "No page viewed in the last 30 days, " strong { (f.environment) } "."
+        } @else {
+            @if let Some(r) = read {
+                @if let Some(s) = r.scroll { (people(s.people)) " on " }
+                span.mono { (v.path) } ", " (days_read(r.days.0, r.days.1)) ", "
+            } @else { span.mono { (v.path) } ", " }
+            strong { (f.environment) }
+        }
+    };
+    let head = PageHead {
+        title: "Heatmap",
+        about: Some(html! {
+            "Where people click, and how far they go. The drawing is a sketch, not the page: a box is where people clicked an element, as wide as its name. "
+            "Clicks from every screen width are drawn together at the median width. Above about 2,000 active people a day, the places come from a sample of the sessions."
+        }),
+        line,
+        actions: html! {},
+    };
     layout_in(
         "Heatmap",
         Some(p),
-        crate::components::context_bar_kept(p.id, v.bar, f, "/heatmap", &own, false),
+        crate::components::context_bar_kept(p.id, v.bar, f, "/heatmap", &own, true),
         html! {
-            div.heading { div {
-                h1 { "Heatmap" }
-                @if map.path.is_empty() {
-                    p.muted { "No page viewed in the last 30 days, " strong { (f.environment) } "." }
-                } @else {
-                    p.muted { span.mono { (map.path) } " · " strong { (f.environment) } " · " (compact(map.clicks)) " clicks with a position, last 30 days · median screen " (vw) " px wide" }
+            (page_head(&head))
+            div.heat-top {
+                form.heat-pick method="get" action={ "/p/" (p.id) "/heatmap" } aria-label="Pick a page" {
+                    input type="text" name="path" value=(v.path) list="heat-pages" required spellcheck="false" aria-label="Page";
+                    datalist #heat-pages { @for pg in v.pages { option value=(pg.path) {} } }
+                    @if v.mode != "clicks" { input type="hidden" name="mode" value=(v.mode); }
+                    @for (k, x) in crate::components::kept_filters(f, crate::components::Ctx::Env, &[("env", &f.environment)]) {
+                        input type="hidden" name=(k) value=(x);
+                    }
+                    button.btn type="submit" { "Show" }
                 }
-            } }
-            form.card.refine method="get" action={ "/p/" (p.id) "/heatmap" } aria-label="Pick a page" {
-                label { "Page"
-                    input type="text" name="path" value=(map.path) list="heat-pages" required spellcheck="false";
-                }
-                datalist #heat-pages { @for pg in v.pages { option value=(pg.path) {} } }
-                @if mode != "clicks" { input type="hidden" name="mode" value=(mode); }
-                @for (k, x) in crate::components::kept_filters(f, crate::components::Ctx::Period, &[]) {
-                    input type="hidden" name=(k) value=(x);
-                }
-                button.primary type="submit" { "Show" }
+                @if !v.path.is_empty() { (views(p, v)) }
             }
-            @if map.path.is_empty() {
+            @match &v.read {
                 // The Heatmap tab with no page view yet (#592): say so, no error.
-                section.card.empty.heat-empty {
+                None => section.card.empty.heat-empty {
                     (crate::tables::empty_art())
                     div {
                         h2 { "No page to draw yet" }
                         p.muted { "The heatmap opens on the most viewed page once page views arrive. " a href={ "/p/" (p.id) "/pages" } { "Pages" } " lists every page with its own heatmap." }
                     }
-                }
-            } @else {
-                @if modes.len() > 1 {
-                    nav.section-tabs aria-label="Mode" {
-                        @for (k, l) in &modes {
-                            a href=(if *k == "clicks" { base.clone() } else { format!("{base}&mode={k}") }) aria-current=[(*k == mode).then_some("page")] { (l) }
-                        }
-                    }
-                }
-                @if let Some(href) = overlay {
-                    p { a.btn href=(href) { (icon("play")) "See it over the real page" } }
-                } @else {
-                    p.muted.small.no-replay { (icon("play")) " No recorded visit of this page yet: with session replays on, the map is also drawn over the page as it was recorded." }
-                }
-                @match mode {
-                    "scroll" => {
-                        section.card.wide aria-label="Scroll depth" {
-                            h2 { "How far people scroll" }
-                            @if let Some(pg) = page { (scroll_bars(pg)) }
-                        }
-                    },
-                    _ => {
-                        @let rage = mode == "rage";
-                        @if !map.cells.iter().any(|c| !rage || c.3 > 0) {
-                            section.card { p.muted { @if rage { "No rage click with a position on this page." } @else { "No clicks with a position on this page yet (positions are recorded by SDK 0.1 builds from 2026-11-22 on)." } } }
-                        } @else {
-                            section.card.wide {
-                                (click_svg(map, rage))
-                                p.muted.small { "Each dot is a 2% × 20 px area; darker means more " (if rage { "rage clicks" } else { "clicks" }) ". Red marks rage clicks. Clicks from every screen width are drawn together at the median width: the engine keeps one width per page, not per click, so there is no Mobile, Tablet or Desktop view. Above about 2,000 active people a day, positions come from a sample of sessions (every click is still counted in the lists): the map shows where people click, not how many times." }
-                            }
-                        }
-                        div.grid {
-                            section.card aria-label="Most clicked" {
-                                h2 { (if rage { "Most rage-clicked" } else { "Most clicked" }) }
-                                @match page { Some(pg) => (ranked_labels(&pg.hotspots, rage)), None => (no_labels) }
-                            }
-                            @if overlay.is_none() && !rage {
-                                section.card aria-label="Scroll depth" {
-                                    h2 { "How far people scroll" }
-                                    @match page.filter(|_| has_scroll) {
-                                        Some(pg) => (scroll_bars(pg)),
-                                        None => p.muted.small { "No scroll measured on this page." },
-                                    }
-                                }
-                            }
-                        }
-                    },
-                }
+                },
+                Some(Err(why)) => p.alert role="alert" { (why) },
+                Some(Ok(r)) => (drawn(p, v, r)),
             }
         },
     )
+}
+
+/// The three views as links, the filters kept.
+fn views(p: &ProjectInfo<'_>, v: &HeatmapView<'_>) -> Markup {
+    let base = heatmap_href(p.id, v.path, v.filters);
+    let hrefs = VIEWS.map(|(k, _)| match k {
+        "clicks" => base.clone(),
+        k => format!("{base}&mode={k}"),
+    });
+    let all: Vec<Choice<'_>> = VIEWS
+        .iter()
+        .zip(&hrefs)
+        .map(|((k, label), href)| Choice {
+            label,
+            count: None,
+            href,
+            on: *k == v.mode,
+        })
+        .collect();
+    segmented("What to show", &all)
+}
+
+/// The view asked for: the sketch, then the list.
+fn drawn(p: &ProjectInfo<'_>, v: &HeatmapView<'_>, r: &HeatmapRead<'_>) -> Markup {
+    let (sketch, list) = match v.mode {
+        "rage" => dead_view(p, v.path, r),
+        "scroll" => far_view(v.path, r),
+        _ => clicks_view(v.path, r),
+    };
+    html! {
+        div.heat-view {
+            @if !sketch.0.is_empty() { section.card.heat-sketch aria-label="Sketch of the page" { (sketch) } }
+            section.card.heat-side { (list) }
+        }
+        @if let Some(href) = v.overlay {
+            p { a.btn href=(href) { (icon("play")) "See it on the real page" } }
+        } @else {
+            p.muted.small.no-replay { (icon("play")) " No recorded visit of this page yet: with session replays on, the map is also drawn over the page as it was recorded." }
+        }
+    }
 }
 
 /// Where the heatmap of `path` is drawn over a recorded visit, with the
