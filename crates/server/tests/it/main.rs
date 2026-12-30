@@ -79,6 +79,7 @@ mod privacy;
 mod probes;
 mod reach;
 mod real_journeys;
+mod recommendation_page;
 mod recordings;
 mod recurring;
 mod refusals;

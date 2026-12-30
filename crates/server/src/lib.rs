@@ -71,6 +71,7 @@ mod maps;
 pub mod mcp_http;
 mod metrics;
 mod network;
+mod next_action_page;
 mod next_actions;
 mod oidc;
 mod openapi;

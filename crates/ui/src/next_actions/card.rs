@@ -3,7 +3,7 @@
 //! of one recommendation show the same.
 
 use openlens_engine::card_curves::CardCurve;
-use openlens_engine::commands::actions::{Action, Curves, Expected, Fact, Tag};
+use openlens_engine::commands::actions::{Action, Curves, Expected, Fact, State, Tag};
 use openlens_engine::commands::learnings::predictions::{Author, PredictionView};
 use openlens_engine::goals::{Standing, kpi_info, wanted};
 use openlens_engine::shares;
@@ -182,7 +182,7 @@ fn plan(a: &Action, predictions: &[PredictionView]) -> Markup {
             @if a.proposed.is_some() {
                 p.nc-says { (icon("spark")) " Your agent proposes" }
                 @if let Some(d) = does { p { strong { (d) } } }
-            } @else {
+            } @else if matches!(a.state, State::New | State::NeedsEvidence) {
                 p.muted { "No recommendation yet: ask for more, and your agent makes the case." }
             }
             @if a.work.is_some() || a.expected.is_some() {

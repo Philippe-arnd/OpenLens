@@ -47,6 +47,7 @@ mod history;
 mod inbox;
 pub(crate) mod noted;
 mod on_feature;
+mod one;
 mod predict;
 mod propose;
 pub(crate) mod removal;
@@ -66,6 +67,7 @@ pub use history::{
 };
 pub use inbox::{Decision, INBOX, Inbox, inbox};
 pub(crate) use on_feature::waiting_on_features;
+pub use one::{One, one};
 pub use predict::{Predict, PredictInput, Predicted};
 pub use propose::{Case, MAX_OPTIONS, Offer, Propose, ProposeInput, Touches};
 pub use removal::Removal;

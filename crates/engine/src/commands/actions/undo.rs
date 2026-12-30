@@ -176,6 +176,15 @@ fn refused(
     )))
 }
 
+/// Why the last decision on `t` cannot be undone; none when it can, and
+/// without one.
+pub(super) fn stands(t: &Tracked, ticket: Option<&Ticket>, today: NaiveDate) -> Option<String> {
+    let last = t.last.clone().or_else(|| Last::unnamed(t))?;
+    refused(&last, t, ticket, today)
+        .err()
+        .map(|e| e.to_string())
+}
+
 /// The decision `said` on `t`, when it is still the last one and can be
 /// undone.
 fn to_undo(

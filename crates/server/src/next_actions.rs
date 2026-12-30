@@ -315,6 +315,7 @@ pub(crate) async fn predict(
         p.ok_or_else(|| Error::Invalid("Say what you expect of this change.".into()))
     });
     let (title, at) = ("What you expect is not kept", card(&action));
+    let one = format!("/p/{id}/actions/{action}");
     let input = match said {
         Ok(prediction) => PredictInput {
             project: id.clone(),
@@ -327,7 +328,7 @@ pub(crate) async fn predict(
     match cmd::Predict::run(&state, &caller, input).await {
         Ok(a) => {
             crate::privacy::audit(&state, &headers, Some(&id), "action.predict", &a.title);
-            Redirect::to(&format!("/p/{id}/actions")).into_response()
+            Redirect::to(&one).into_response()
         }
         Err(e) => undecided((&state, &headers), &id, (title, &e), at).await,
     }

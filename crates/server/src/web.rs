@@ -172,6 +172,14 @@ pub(crate) fn routes() -> Router<AppState> {
         // Next actions (#715, D-114).
         .route("/p/{project}/actions", get(crate::next_actions::page))
         .route(
+            "/p/{project}/actions/{action}",
+            get(crate::next_action_page::page),
+        )
+        .route(
+            "/p/{project}/actions/{action}/record",
+            post(crate::next_action_page::record),
+        )
+        .route(
             "/p/{project}/actions/{action}/approve",
             post(crate::next_actions::approve),
         )

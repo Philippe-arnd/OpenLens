@@ -31,6 +31,9 @@
   .nc-reasons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .nc-reasons .btn { min-height: 44px; white-space: normal; }
   .nc-done { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border: 1px solid var(--line); border-radius: var(--r); background: var(--raised); }
   .nc-done p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .nc-back { margin: 0; } .nc-back a { display: inline-flex; align-items: center; gap: 6px; }
+  .nc-one .ncard { max-width: 1080px; margin-inline: 0; } .nc-one .ncard:not(:has(> .nc-foot)) { padding-bottom: 20px; }
+  .nc-form { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: 480px; margin-top: 12px; } .nc-form > .field { width: 100%; }
   .nc-after { max-width: 680px; margin: 0 auto; width: 100%; }
   @media (max-width: 640px) {
     .ncard { padding: 16px 16px 0; } .ncard h2 { font-size: 20px; } .nc-foot { margin-inline: -16px; padding: 10px 16px; gap: 8px; } .nc-foot .btn { padding: 0 8px; }

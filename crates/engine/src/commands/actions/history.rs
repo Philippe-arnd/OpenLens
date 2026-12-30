@@ -434,8 +434,22 @@ pub fn history(
     state: Option<&str>,
     page: usize,
 ) -> Result<History, Error> {
-    let state = asked(state)?;
-    let page = page.max(1);
+    read_past(meta, project, asked(state)?, None, page.max(1))
+}
+
+/// The decisions on the action `id`, newest first.
+pub(super) fn of_action(meta: &Meta, project: &str, id: &str) -> Result<Vec<Past>, Error> {
+    Ok(read_past(meta, project, None, Some(id), 1)?.rows)
+}
+
+/// A page of the decisions in `state`, or on the action `only`.
+fn read_past(
+    meta: &Meta,
+    project: &str,
+    state: Option<Outcome>,
+    only: Option<&str>,
+    page: usize,
+) -> Result<History, Error> {
     let decided = learnings::decisions(meta, project, None)?;
     let tickets = tickets::read(meta, project)?;
     let tracked = read(meta, project)?;
@@ -458,7 +472,7 @@ pub fn history(
         // same action was about another.
         let last = asks.insert(e.id());
         let last_open = at != Outcome::Dismissed && open.insert(e.id());
-        if state.is_none_or(|s| s == at) {
+        if state.is_none_or(|s| s == at) && only.is_none_or(|id| id == e.id()) {
             shown.push((e, last, last_open));
         }
     }

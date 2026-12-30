@@ -14,7 +14,9 @@ use openlens_engine::commands::learnings::Choice;
 use crate::page_head::{PageHead, page_head};
 
 mod card;
+mod page;
 use card::{label, question};
+pub use page::{RecommendationAt, recommendation};
 
 /// How the page opens.
 #[derive(Debug, Clone, Default)]
@@ -61,7 +63,7 @@ fn row(a: &Action, pid: &str, admin: bool) -> Markup {
     html! {
         tr {
             th scope="row" {
-                (a.finding.title)
+                a href=(base) { (a.finding.title) }
                 @for e in &a.finding.evidence { br; span.muted.small { (e) } }
                 @if !a.finding.app_outcomes.is_empty() {
                     br; span.small { "Serves " @for (i, o) in a.finding.app_outcomes.iter().enumerate() { @if i > 0 { ", " } strong { (o.name) } } }
@@ -250,14 +252,14 @@ fn one(
 }
 
 /// The decisions that wait for the agent, which a person asked for more.
-fn asked<'a>(all: impl Iterator<Item = &'a Action>) -> Markup {
+fn asked<'a>(pid: &str, all: impl Iterator<Item = &'a Action>) -> Markup {
     let all: Vec<&Action> = all.filter(|a| a.state == State::NeedsEvidence).collect();
     html! {
         @if !all.is_empty() {
             section.card.pad aria-labelledby="asked-h" {
                 h2 #asked-h { "Waiting for your agent" }
                 ul.plain-list { @for a in &all {
-                    li { strong { (question(a)) } @if let Some(q) = &a.asked { br; span.muted { "You asked: " (q.note) } } }
+                    li { a href={ "/p/" (pid) "/actions/" (a.id) } { (question(a)) } @if let Some(q) = &a.asked { br; span.muted { "You asked: " (q.note) } } }
                 } }
             }
         }
@@ -369,7 +371,7 @@ pub fn next_actions(
                     @if v.more > 0 { p.muted.nc-after { (v.more) " more: they show as you decide." } }
                     @if v.dismissed > 0 { p.muted.small.nc-after { (v.dismissed) " dismissed for now." } }
                 }
-                (asked(v.decided.iter()))
+                (asked(p.id, v.decided.iter()))
                 @if !v.decided.is_empty() {
                     details {
                         summary { "Already decided (" (v.decided.len() + v.decided_more) ")" }
