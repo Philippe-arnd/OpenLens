@@ -29,13 +29,10 @@
   /* A person's story (#1063): facts, latest session. */
   :is(.person-left, .person-meta) { margin: 0 0 18px; }
   .person-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 13px; }
-  .person-head, .person-when { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-  .person-session { display: flex; flex-direction: column; gap: 12px; } .person-when { font-weight: 500; }
-  .person-moments { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
-  .person-moments li { display: flex; gap: 10px; } .person-moments li > span:nth-child(2) { flex: 1; }
-  .person-moments .dot { flex: none; width: 8px; height: 8px; margin-top: 7px; border-radius: 50%; background: var(--muted); }
-  .person-moments .is-warn .dot { background: var(--warn); } .person-moments .is-bad .dot { background: var(--bad); }
-  .person-moments .is-bad > span:nth-child(2) { color: var(--bad); }
+  .person-session { display: flex; flex-direction: column; gap: 14px; margin-top: 12px; } .person-session .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .person-moments { margin: 0; padding: 0; list-style: none; }
+  .person-moments li { display: flex; gap: 12px; padding: 8px 0; } .person-moments li + li { border-top: 1px solid var(--line-2); } .person-moments li > :first-child { flex: 0 0 44px; } .person-moments li > :last-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .person-moments .is-bad > :last-child { color: var(--worse-text); }
   .person-session .btn { min-height: 44px; justify-content: center; }
 
   /* Where people struggle, on the Pages page (#1062). */
@@ -49,15 +46,6 @@
   .struggle .what { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; }
   .struggle .title { font-weight: 500; overflow-wrap: anywhere; }
   .struggle .trend { width: 56px; font-size: 12px; color: var(--tone, var(--muted)); }
-
-  /* Danger zone: always the last card of its page. */
-  .card.danger { margin-top: 24px; border-color: color-mix(in oklab, var(--bad) 30%, var(--line)); }
-  .card.danger > h2 { margin: 0 0 4px; display: flex; align-items: center; gap: 8px; font-size: var(--step-2); font-weight: 600; }
-  .card.danger > h2 .icon { color: var(--bad); }
-  .card.danger .item { gap: 12px 24px; padding: 16px 0 4px; }
-  .card.danger .item + .item { margin-top: 12px; }
-  .card.danger .item b { font-weight: 600; }
-  .card.danger .item p { margin: 2px 0 0; max-width: 70ch; color: var(--muted); font-size: 13px; }
 
   /* Confirmation without script: `?confirm=` renders an open dialog. */
   .scrim { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 24px; overflow-y: auto;
@@ -74,10 +62,10 @@
 
   /* Action dialogs (v3 B2): an add form behind a quiet button, a bottom sheet on a phone. */
   .action-row { margin: 0 0 16px; }
-  .action-dialog { width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 22px; border: 1px solid var(--line);
+  .action-dialog { width: min(500px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 24px; border: 1px solid var(--line);
     border-radius: 14px; background: var(--surface); color: var(--ink); box-shadow: 0 24px 60px -20px #0006; }
   .action-dialog::backdrop { background: #0004; }
-  .action-dialog > h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; font-size: var(--step-2); }
+  .action-dialog > h2 { margin: 0 0 16px; font-size: 18px; } .action-dialog .form-foot { flex-direction: row-reverse; gap: 8px; padding-top: 0; border: 0; }
   .action-dialog form { display: flex; flex-direction: column; gap: 16px; margin: 0; }
   .action-dialog .form-grid { grid-template-columns: 1fr; }
   /* Sent back with errors: open in the page, as a panel (no script needed). */

@@ -4,8 +4,10 @@ use openlens_engine::commands::flags::{Difference, Effect, Effects, Listed, NoEf
 
 use super::*;
 use crate::draw::Tone;
-use crate::list_cells::{Column, bar_cell, cell, count_of, names, on_off, switch_button, switched};
-use crate::rows::{SettingRow, line_title, link_line, setting_rows, state};
+use crate::list_cells::{
+    Column, bar_cell, count_of, names, on_off, said_cell, state_name, switch_button, switched,
+};
+use crate::rows::{SettingRow, code_title, link_line, setting_rows, state};
 
 /// What is known of what the flags change.
 #[derive(Debug, Clone, Copy)]
@@ -104,9 +106,9 @@ fn flag_line(pid: &str, x: &Listed, v: &FlagsView<'_>) -> Markup {
     let line = link_line(
         &format!("/p/{pid}/flags-edit?key={}", url_enc(&f.key)),
         html! {
-            (line_title(&f.key, &f.description))
+            (code_title(&f.key, &f.description))
             (bar_cell(PEOPLE.0, &format!("{}%", f.rollout), share, Tone::Use))
-            (cell(EFFECT, effect(x, v.effects)))
+            (said_cell(EFFECT, effect(x, v.effects)))
         },
     );
     let switch = if v.may_change {
@@ -195,7 +197,7 @@ fn flags_content(p: &ProjectInfo<'_>, v: &FlagsView<'_>, comparing: bool) -> Mar
                     p.muted { "The effects could not be read now. The flags are as they are." }
                 }
                 (everyone_has_it(v))
-                (switched(names("Flag", &[PEOPLE, EFFECT]), html! { span.muted.small aria-hidden="true" { "State" } }))
+                (switched(names("Flag", &[PEOPLE, EFFECT]), state_name()))
                 @for x in v.flags { (flag_line(p.id, x, v)) }
             }
         }

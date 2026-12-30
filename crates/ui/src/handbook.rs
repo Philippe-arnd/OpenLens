@@ -37,11 +37,15 @@ pub fn handbook_page(p: &ProjectInfo<'_>, h: Option<&Handbook>, error: Option<&s
         about: Some(html! {
             "The whole product in one read, written from the feature map. A line opens on what OpenLens knows of the feature. Agents read the same text with the "
             code { "handbook" } " tool."
+            @if let Some(h) = h {
+                " It is written from map version " (h.map_version) "."
+                @for n in &h.asides { " " (with_code(n)) }
+            }
         }),
         line: html! {
             @if let Some(h) = h {
                 (h.features) " feature" @if h.features != 1 { "s" }
-                ", map version " (h.map_version) ", " (h.environment) "."
+                ", " (h.environment) "."
                 @if let Some(w) = without_owner_words(&h.without_owner) { " " (w) }
             }
         },
@@ -69,7 +73,7 @@ pub fn handbook_page(p: &ProjectInfo<'_>, h: Option<&Handbook>, error: Option<&s
                     ))
                 }
                 Some(h) => {
-                    @for n in &h.notes { p.muted.small { (with_code(n)) } }
+                    @for n in h.notes.iter().filter(|n| !h.asides.contains(n)) { p.muted.small { (with_code(n)) } }
                     div.handbook {
                         @for a in &h.areas {
                             @let name = a.name.as_deref().unwrap_or("No area");
@@ -128,7 +132,7 @@ fn entry(p: &ProjectInfo<'_>, h: &Handbook, e: &Entry) -> Markup {
     let targets = targets_words(e);
     let owner = e.owner.as_ref().map(Owner::words);
     let fact = |name: &str, said: Option<Markup>| {
-        html! { @if let Some(said) = said { dt { (name) } dd { (said) } } }
+        html! { @if let Some(said) = said { div { dt { (name) } dd { (said) } } } }
     };
     let words = |s: String| html! { (s) };
     html! {
@@ -143,37 +147,38 @@ fn entry(p: &ProjectInfo<'_>, h: &Handbook, e: &Entry) -> Markup {
                 span.hb-owner.small {
                     @match &e.owner {
                         Some(o) => span.muted { (o.member.as_deref().unwrap_or("Not routed")) },
-                        None => "No owner",
+                        None => strong { "No owner" },
                     }
                 }
                 (icon("chev"))
             }
-            dl.facts {
-                (fact("Users call it", (!e.says.is_empty()).then(|| joined(e.says.iter().map(|w| html! { "“" (w) "”" }), ", "))))
-                (fact("Pages", (!e.routes.is_empty()).then(|| joined(e.routes.iter().map(|r| html! { code { (r) } }), ", "))))
-                (fact("Goals", goals_words(e).map(words)))
-                (fact("Releases that touched its code", (!e.releases.is_empty()).then(|| joined(e.releases.iter().map(|(r, n)| html! {
-                    code { (r) } " (" (n) " file" @if *n != 1 { "s" } ")"
-                }), ", "))))
-                (fact("To decide", waiting_words(e).map(|w| html! {
-                    @if e.waiting.is_some() { a href={ "/p/" (p.id) "/actions" } { (w) } } @else { (w) }
-                })))
-                dt { "Owner" }
-                dd {
-                    (owner.as_deref().unwrap_or("Nobody yet"))
-                    @if let Some(n) = e.owner_news { span.muted { ", " (n) } }
+            div.ll-more {
+                dl.ll-facts {
+                    (fact("Users call it", (!e.says.is_empty()).then(|| joined(e.says.iter().map(|w| html! { "“" (w) "”" }), ", "))))
+                    (fact("Pages", (!e.routes.is_empty()).then(|| joined(e.routes.iter().map(|r| html! { code { (r) } }), ", "))))
+                    (fact("Goals", goals_words(e).map(words)))
+                    (fact("Changed by", (!e.releases.is_empty()).then(|| joined(e.releases.iter().map(|(r, n)| html! {
+                        code { (r) } " (" (n) " file" @if *n != 1 { "s" } ")"
+                    }), ", "))))
+                    (fact("To decide", waiting_words(e).map(|w| html! {
+                        @if e.waiting.is_some() { a href={ "/p/" (p.id) "/actions" } { (w) } } @else { (w) }
+                    })))
+                    (fact("Owner", Some(html! {
+                        (owner.as_deref().unwrap_or("Nobody yet"))
+                        @if let Some(n) = e.owner_news { span.muted { ", " (n) } }
+                    })))
+                    (fact("Used by", Some(words(use_words(h, e)))))
+                    (fact("Health", Some(words(health_words(h, e)))))
+                    (fact("Numbers", e.health.as_ref().map(|x| words(numbers(x).join(" · ")))))
+                    (fact("Finding", e.finding.as_ref().map(|n| words(n.line()))))
+                    (fact("Serves", (!e.outcomes.is_empty()).then(|| joined(e.outcomes.iter().map(|o| html! { (o.name) }), "; "))))
+                    (fact("Stage", Some(html! { (e.stage) @if let Some(c) = &e.cadence { " · expected use " (c) } })))
+                    (fact("Success", e.success.as_ref().map(|ok| html! { code { (ok) } })))
+                    (fact("Targets", (!targets.is_empty()).then(|| words(targets.join(" · ")))))
+                    (fact("Tickets", (!e.tickets.is_empty()).then(|| joined(e.tickets.iter().map(ticket), " · "))))
                 }
-                (fact("Used by", Some(words(use_words(h, e)))))
-                (fact("Health", Some(words(health_words(h, e)))))
-                (fact("Numbers", e.health.as_ref().map(|x| words(numbers(x).join(" · ")))))
-                (fact("Finding", e.finding.as_ref().map(|n| words(n.line()))))
-                (fact("Serves", (!e.outcomes.is_empty()).then(|| joined(e.outcomes.iter().map(|o| html! { (o.name) }), "; "))))
-                (fact("Stage", Some(html! { (e.stage) @if let Some(c) = &e.cadence { " · expected use " (c) } })))
-                (fact("Success", e.success.as_ref().map(|ok| html! { code { (ok) } })))
-                (fact("Targets", (!targets.is_empty()).then(|| words(targets.join(" · ")))))
-                (fact("Tickets", (!e.tickets.is_empty()).then(|| joined(e.tickets.iter().map(ticket), " · "))))
+                div.ll-actions { a.btn href=(page) { "Open " (e.name) } }
             }
-            p { a.btn href=(page) { "Open " (e.name) } }
         }
     }
 }
@@ -273,7 +278,7 @@ mod tests {
         let text = text.and_then(|t| t.strip_suffix("</code>")).expect("code");
         assert_eq!(text, html! { (h.markdown) }.into_string());
         for button in [
-            r#"class="btn sm copy" type="button" hidden aria-controls="handbook-text""#,
+            r#"class="btn ghost copy" type="button" hidden aria-controls="handbook-text""#,
             r#"class="btn print" type="button" hidden"#,
         ] {
             assert!(html.contains(button), "{button}");

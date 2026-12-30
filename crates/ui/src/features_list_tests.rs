@@ -130,8 +130,12 @@ fn without_changes_the_reason_takes_the_place_of_the_drawing() {
     assert!(html.contains("href=\"/p/p1/settings/install#others\">Link the repository"));
     assert!(!html.contains("fdots"));
     let list = list_of(&html);
-    assert_eq!(list.matches("Not known").count(), 3, "{list}");
-    assert!(!list.contains("no repository"), "said once: {list}");
+    let each = "The changes to its code are not known.";
+    assert_eq!(list.matches(each).count(), 3, "{list}");
+    assert!(
+        !list.contains("no repository") && !list.contains("Not known"),
+        "said once: {list}"
+    );
 }
 
 /// The features nobody used are last, with the engine's words; the other

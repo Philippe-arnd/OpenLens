@@ -13,7 +13,7 @@
   .section-tabs a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 12px; margin-bottom: -1px; white-space: nowrap;
     color: var(--muted); font-weight: 500; border-bottom: 2px solid transparent; }
   .section-tabs a:hover { color: var(--ink); text-decoration: none; }
-  .section-tabs a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--ink); }
+  .section-tabs a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--ink); scroll-initial-target: nearest; }
   .side .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .side .expand { display: none; }
   .brand { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 15px; color: var(--ink); letter-spacing: -.01em; }
@@ -35,7 +35,7 @@
   .btn.ghost:hover, button.ghost:hover { background: var(--line-2); }
   .btn.sm { min-height: 30px; padding: 0 10px; font-size: var(--step--1); }
   .btn.ghost.sm { padding-inline: 6px; }
-  :is(.btn.danger-btn, .btn.danger, button.danger) { color: var(--bad); border-color: color-mix(in oklab, var(--bad) 40%, var(--line)); background: var(--surface); }
+  :is(.btn.danger-btn, .btn.danger, button.danger) { color: var(--bad); border-color: var(--line); background: var(--surface); }
   :is(.btn.danger-btn, .btn.danger, button.danger):hover { border-color: var(--bad); }
   .btn.danger-solid { background: var(--worse-text); border-color: var(--worse-text); color: var(--on-accent); }
   .btn.danger-solid:hover { background: color-mix(in oklab, var(--bad) 85%, var(--ink)); border-color: transparent; }
@@ -47,6 +47,7 @@
 
   /* Page heading (the v2 page head): title, one muted line, actions at the end. */
   .heading { margin: 8px 0 24px; display: flex; align-items: end; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; }
+  .heading:has(> .actions > .more-btn:first-child) { flex-wrap: nowrap; }
   .heading p { margin: 6px 0 0; }
   .heading p.muted { font-size: var(--step-0); max-width: 72ch; }
   .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 0 0 22px; padding: 12px;
@@ -80,7 +81,6 @@
   .spark { width: 100%; height: 76px; display: block; }
   .spark .bar { fill: color-mix(in oklab, var(--violet) 22%, transparent); }
   .spark .bar.now, .spark .bar:hover { fill: var(--violet); }
-  .spark.cohorts { height: 40px; max-width: 420px; }
 
   .fill { display: block; width: 100%; height: 6px; overflow: visible; }
   /* Status words in cells and lists: the v2 tag, toned. */
@@ -242,11 +242,11 @@
   pre.diff del { text-decoration: none; color: var(--bad); background: color-mix(in oklab, var(--bad) var(--tint), transparent); }
 
   /* Retention (#619): the survival curve, a step line. */
-  svg.survival { width: 100%; height: auto; display: block; }
+  svg.survival { display: block; overflow: visible; }
   svg.survival .grid { stroke: var(--line); }
-  svg.survival text { fill: var(--muted); font-size: 12.5px; }
-  svg.survival .km { fill: none; stroke: var(--accent); stroke-width: 2; }
-  svg.survival circle { fill: var(--accent); }
+  svg.survival text { fill: var(--muted); font-size: 12px; } svg.survival .v { fill: var(--ink); font-size: 13px; font-weight: 600; }
+  svg.survival .km { fill: none; stroke: var(--use); stroke-width: 2; vector-effect: non-scaling-stroke; } svg.survival .under { fill: var(--use); opacity: .12; }
+  svg.survival circle { fill: var(--use); } svg.survival .said { stroke: var(--surface); stroke-width: 2; }
 
   /* Audience map (#225): one hue, five steps; no data stays neutral. */
   svg.world { width: 100%; height: auto; display: block; }

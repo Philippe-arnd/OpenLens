@@ -10,8 +10,8 @@ use openlens_engine::routes::{Exemplar, RouteStat, StoreStat};
 
 use super::*;
 use crate::draw::Tone;
-use crate::list_cells::{bar_cell, cell, names, search_box};
-use crate::rows::{Choice, ListLine, line_title, list_line, segmented, show_more, state};
+use crate::list_cells::{Column, bar_cell, names, said_cell, search_box};
+use crate::rows::{Choice, ListLine, choice_menu, code_title, list_line, show_more, state};
 
 /// Milliseconds as shown.
 pub(crate) fn ms(v: f64) -> String {
@@ -224,6 +224,10 @@ fn moved(x: &Route, previous: Option<&str>) -> Markup {
     }
 }
 
+const UNDER: Column<'static> = ("95% under", true);
+const CHANGE: Column<'static> = ("Change", true);
+const FAILED: Column<'static> = ("Failed", false);
+
 /// "POST /api/login".
 fn name(s: &RouteStat) -> String {
     format!("{} {}", s.method, s.route)
@@ -251,16 +255,16 @@ fn line(
     list_line(&ListLine {
         id: None,
         cells: html! {
-            (line_title(&name(s), &note))
+            (code_title(&name(s), &note))
             @if s.requests == 0 {
-                (cell(("95% under", true), html! { span.muted { "No request" } }))
-                (cell(("Change", true), html! { span.muted { "—" } }))
-                (cell(("Failed", false), html! { span.muted { "—" } }))
+                (said_cell(UNDER, html! { span.muted { "No request" } }))
+                (said_cell(CHANGE, html! { span.muted { "—" } }))
+                (said_cell(FAILED, html! { span.muted { "—" } }))
             } @else {
-                (bar_cell("95% under", &ms(x.p95_ms), x.p95_ms / longest, Tone::Use))
-                (cell(("Change", true), moved(x, previous)))
-                (cell(("Failed", false), html! {
-                    @if s.errors > 0 { (state(&pct(x.error_rate), Tone::Worse)) } @else { span.muted { "None failed" } }
+                (bar_cell(UNDER.0, &ms(x.p95_ms), x.p95_ms / longest, Tone::Ink))
+                (said_cell(CHANGE, moved(x, previous)))
+                (said_cell(FAILED, html! {
+                    @if s.errors > 0 { span.tone-text.tone-worse { (pct(x.error_rate)) " failed" } } @else { span.muted { "None failed" } }
                 }))
             }
         },
@@ -412,7 +416,9 @@ pub fn routes_page(
                     }
                 },
                 actions: html! {
-                    @if !r.routes.is_empty() { a.btn href={ "/p/" (p.id) "/map" } { "Declare key actions" } }
+                    @if !r.routes.is_empty() {
+                        (crate::page_parts::more_menu("routes-more", "More actions", html! { a href={ "/p/" (p.id) "/map" } { "Declare key actions" } }))
+                    }
                 },
             }))
             @if r.routes.is_empty() {
@@ -423,26 +429,24 @@ pub fn routes_page(
                         h2 { "Server time" }
                         (crate::glossary::bubble("routes-list", "this list", html! {
                             "The time under which 95% of the requests are answered. It is the upper bound of a range of times, not an exact measure. The change is against the release before, and shows only when it is clear."
+                            @if r.routes.iter().all(|x| x.stat.stores.is_empty()) {
+                                " The time spent in data stores is not measured. With the Node SDK, call "
+                                code { "ol.instrumentPg(pool)" } " for each Postgres pool, and "
+                                code { "ol.captureOutgoing()" } " for outgoing HTTP calls."
+                            }
                         }))
                     }
                     (slowest(&r.routes))
                     div.list-head {
                         (search_box(&format!("/p/{}/routes", p.id), "search", "Find a route", ask.search, f, sort))
-                        (segmented("Order", &orders))
+                        (choice_menu("routes-order", "Order", &orders))
                     }
                     @if kept.is_empty() {
                         p.muted { "No route has “" (ask.search) "” in its method, its path or its feature." }
                     } @else {
-                        (names("Route", &[("95% under", true), ("Change", true), ("Failed", false)]))
+                        (names("Route", &[UNDER, CHANGE, FAILED]))
                         @for x in kept.iter().take(limit) { (line(p.id, &f.tz, x, previous, &r.trend_days, longest)) }
                         @if kept.len() > limit { (show_more(&href(&wider), "Show more")) }
-                    }
-                    @if r.routes.iter().all(|x| x.stat.stores.is_empty()) {
-                        p.muted.small {
-                            "Data-store time per route is not measured. With the Node SDK, call "
-                            code { "ol.instrumentPg(pool)" } " for each Postgres pool, and "
-                            code { "ol.captureOutgoing()" } " for outgoing HTTP calls."
-                        }
                     }
                 }
             }
@@ -552,7 +556,7 @@ mod tests {
 
     /// The routes of the page, in its order.
     fn order(html: &str) -> Vec<&str> {
-        html.split("<strong>GET ")
+        html.split("<strong><code>GET ")
             .skip(1)
             .filter_map(|x| x.split('<').next())
             .collect()
@@ -698,7 +702,7 @@ mod tests {
     /// The line of the route `path`, with what it opens on.
     fn row_of<'a>(html: &'a str, path: &str) -> &'a str {
         html.split("<details class=\"lline\"")
-            .find(|r| r.contains(&format!(" {path}</strong>")))
+            .find(|r| r.contains(&format!(" {path}</code></strong>")))
             .and_then(|r| r.split("</details>").next())
             .unwrap_or_default()
     }

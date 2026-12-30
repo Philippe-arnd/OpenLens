@@ -126,7 +126,7 @@ pub(super) fn past(ev: &Evaluated) -> Markup {
     html! {
         @if !past.is_empty() {
             details.card.pad.goal-list.goals-over {
-                summary { h2 { "Past objectives " (past.len()) ", " (achieved) " achieved" } (icon("chev")) }
+                summary { h2 { "Past objectives" } span.muted.small { (past.len()) ", " (achieved) " achieved" } (icon("chev")) }
                 @for (o, a) in &past {
                     div.objective {
                         div.obj-head {

@@ -20,7 +20,7 @@
   .proposal p { margin: 4px 0 0; } .proposal form { display: flex; flex-wrap: wrap; gap: 8px; }
   .ask-next { display: flex; flex-wrap: wrap; gap: 8px; } .ask-next .btn { border-radius: var(--r-pill); text-align: left; white-space: normal; }
   .ask-field { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 0 16px; background: var(--bg); }
-  .ask-field > input { flex: 1 1 200px; min-width: 0; min-height: 48px; border-radius: var(--r); font-size: var(--step-1); }
+  .ask-field > input { flex: 1 1 calc(100% - 100px); min-width: 0; min-height: 48px; border-radius: var(--r); font-size: var(--step-1); }
   .ask-field > .btn { min-height: 48px; padding: 0 18px; border-radius: var(--r); }
   .ask-field p { flex: 1 1 auto; margin: 0; }
   .ask .check { display: flex; align-items: center; gap: 8px; min-height: 32px; }

@@ -210,15 +210,27 @@ fn option(m: &Measure<'_>, picked: bool) -> Markup {
 }
 
 /// How the value stands today against the target typed: `goal.js` shows one
-/// of these. Without it, the line of the goal says so once it is set.
+/// of these, and places the marks of the line. Without it nothing shows:
+/// the line of the goal says so once it is set.
 fn readings() -> Markup {
     let part = |of: &str, said: Markup| html! { span data-reading=(of) hidden { (said) } };
     html! {
-        p.goal-today role="status" {
-            (part(Standing::Better.key(), state("Today: better than the goal", Tone::Better)))
-            (part(Standing::Close.key(), state("Today: too close to call", Tone::Close)))
-            (part(Standing::Worse.key(), state("Today: worse than the goal", Tone::Worse)))
-            (part(Standing::None.key(), html! { span.muted { "Today: no range for this measure, so nothing is said of it" } }))
+        div.goal-today hidden {
+            div data-line {
+                svg.rline width="100%" height="34" aria-hidden="true" focusable="false" {
+                    rect.track x="0" y="11" width="100%" height="12" rx="6" {}
+                    rect.wanted y="11" height="12" rx="6" {}
+                    line.range y1="17" y2="17" {}
+                    circle.value cy="17" r="6.5" {}
+                    line.goal y1="3" y2="31" {}
+                }
+            }
+            p role="status" {
+                (part(Standing::Better.key(), state("Today: better than the goal", Tone::Better)))
+                (part(Standing::Close.key(), state("Today: too close to call", Tone::Close)))
+                (part(Standing::Worse.key(), state("Today: worse than the goal", Tone::Worse)))
+                (part(Standing::None.key(), html! { span.muted { "Today: no range for this measure, so nothing is said of it" } }))
+            }
         }
     }
 }

@@ -12,6 +12,12 @@ pub(super) struct PagesQuery {
     limit: Option<String>,
 }
 
+/// The name that the map gives to the feature `key`; the key without one.
+pub(super) fn feature_name(map: Option<&openlens_featuremap::FeatureMap>, key: &str) -> String {
+    map.and_then(|m| m.features.iter().find(|x| x.key == key))
+        .map_or_else(|| key.to_owned(), |x| x.name.clone())
+}
+
 /// Lines of the page before *Show more*.
 const LINES: usize = 25;
 
@@ -74,7 +80,13 @@ pub(super) async fn pages_page(
         list.map_err(|e| e.to_string()),
     );
     match (b, list) {
-        (Ok(mut b), Ok(l)) => {
+        (Ok(mut b), Ok(mut l)) => {
+            for x in &mut l.pages {
+                x.feature = x
+                    .feature
+                    .take()
+                    .map(|k| feature_name(map.as_ref().map(|(m, _)| m), &k));
+            }
             crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
             b.window = Some(l.period.window());
             let struggle = struggle.ok();
@@ -93,5 +105,19 @@ pub(super) async fn pages_page(
             html(StatusCode::OK, openlens_ui::pages(&info, &b, &f, &view))
         }
         (Err(e), _) | (_, Err(e)) => cannot(&e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::feature_name;
+
+    #[test]
+    fn a_feature_has_the_name_of_the_map_and_its_key_without_one() {
+        let yaml = "version: 1\nfeatures:\n  - { key: checkout, name: Pay the cart, entry: { routes: [\"/checkout\"] } }\n";
+        let map = openlens_featuremap::parse(yaml).map;
+        assert_eq!(feature_name(map.as_ref(), "checkout"), "Pay the cart");
+        assert_eq!(feature_name(map.as_ref(), "gone"), "gone");
+        assert_eq!(feature_name(None, "checkout"), "checkout");
     }
 }

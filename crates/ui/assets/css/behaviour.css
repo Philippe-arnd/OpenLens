@@ -1,16 +1,12 @@
 /* Behaviour screens (#548) */
 @layer components {
-  /* Bar cells in the Breakdown and Forms tables. */
-  .table-card td.users, .table-card td.funnel { min-width: 180px; }
-  .table-card td.funnel .fg { fill: color-mix(in oklab, var(--accent) 80%, var(--surface)); }
+  /* Bar cells in the Breakdown tables. */
+  .table-card td.users { min-width: 180px; }
 
   /* Pages: Web Vitals as small rated pills. */
   .vital { display: inline-block; padding: 3px 7px; margin: 1px 0; border-radius: var(--r-pill); white-space: nowrap;
     font: 500 12.5px/1.2 var(--mono); color: var(--ink-2);
     background: color-mix(in oklab, currentColor 10%, transparent); }
   .vital.good { color: var(--good); } .vital.warn { color: var(--warn); } .vital.bad { color: var(--bad); }
-
-  /* Forms: the summary line under each form's title. */
-  .table-card .table-head .form-sum { flex-basis: 100%; margin: 0; font-size: 13.5px; color: var(--ink-2); }
 }
 

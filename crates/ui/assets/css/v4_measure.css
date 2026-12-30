@@ -17,6 +17,7 @@
   /* A day alone is a line without a length: its round ends draw a dot. */
   .mcurve polyline, .mdays polyline { fill: none; stroke: var(--c); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
   .mlegend { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 0 0 4px; font-size: var(--step--1); color: var(--muted); }
+  @media (min-width: 641px) { .title-row:not(:has(> .mlink)) + .mchart > .mlegend { margin-top: -24px; pointer-events: none; } }
   .mchart .prev { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 4; }
   .mplot { display: flex; }
   .mplot svg { display: block; } .maxis { flex: none; } .mdays { flex: 1; min-width: 0; overflow: visible; }

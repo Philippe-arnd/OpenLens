@@ -28,7 +28,8 @@ async fn the_pages_are_searched_ordered_and_counted_in_all() {
         body_text(r).await
     };
     let lines = |html: &str| html.matches("<details class=\"lline\"").count();
-    let place = |html: &str, path: &str| html.find(&format!("<strong>{path}</strong>"));
+    let place =
+        |html: &str, path: &str| html.find(&format!("<strong><code>{path}</code></strong>"));
 
     let html = page("").await;
     assert!(!html.contains(" style="));

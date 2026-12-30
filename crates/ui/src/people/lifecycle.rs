@@ -102,7 +102,6 @@ fn existing(l: &LifecycleLine, period: &str) -> Option<String> {
 /// average day.
 fn stages(l: &Lifecycle, period: &str, average: bool) -> Markup {
     let line = &l.total;
-    let rated = line.visitor_rate.as_ref().is_some_and(|r| r.available);
     html! {
         div.kpis {
             @for s in &line.stages {
@@ -120,12 +119,17 @@ fn stages(l: &Lifecycle, period: &str, average: bool) -> Markup {
         @if let Some(n) = &l.note {
             p.small { (n) }
         }
-        p.muted.small {
-            "A stage shows only when the data has it. Signup: the account's "
-            code { "created_at" } " when the app sends it, else the first identify. The visitor → account rate is a lower bound: a signup on another device leaves no link."
-            @if average && rated {
-                " It is made from every visitor of the period, not from those of an average day."
-            }
+    }
+}
+
+/// What the stages are, behind the ⓘ of their card.
+fn explained(l: &Lifecycle, average: bool) -> Markup {
+    let rate = l.total.visitor_rate.as_ref();
+    html! {
+        "A stage shows only when the data has it. Signup: the account's "
+        code { "created_at" } " when the app sends it, else the first identify. The visitor → account rate is a lower bound: a signup on another device leaves no link."
+        @if average && rate.is_some_and(|r| r.available) {
+            " It is made from every visitor of the period, not from those of an average day."
         }
     }
 }
@@ -179,8 +183,8 @@ pub fn lifecycle(
                 actions: html! {},
             }))
             div.board.people {
-                section.card aria-labelledby="life-h" {
-                    h2 id="life-h" { "Lifecycle" }
+                section.card.pad.stack aria-labelledby="life-h" {
+                    (super::titled("life-h", "Lifecycle", explained(l, average), html! {}))
                     @if l.is_empty() {
                         p.muted { "Nobody in these " (l.days) " days yet: no visitor, no account created and no active user." }
                     } @else {
@@ -323,7 +327,10 @@ mod tests {
             note: None,
         };
         let said = ["anonymous, a day on average", "every visitor of the period"];
-        let of = |average| stages(&l, "in the last 90 days", average).into_string();
+        let of = |average| {
+            let said = explained(&l, average).into_string();
+            said + &stages(&l, "in the last 90 days", average).into_string()
+        };
         let html = of(false);
         assert!(said.iter().all(|s| !html.contains(s)), "{html}");
         let html = of(true);

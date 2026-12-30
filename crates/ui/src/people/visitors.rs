@@ -1,7 +1,7 @@
 //! People › Audience › All visitors (#1347): where they are, and on what
 //! they come. Moved from the Audience page.
 
-use super::{bar_rows, card, head, key_numbers, plain_tile};
+use super::{bar_rows, card, key_numbers, plain_tile};
 use crate::*;
 
 /// One of the lists of an audience: (value, visitors).
@@ -61,10 +61,12 @@ pub fn visitors(
         };
         card(id, title, aside, body)
     };
+    // Imported events can have a country without the database.
+    let known = geo || !a.countries.is_empty();
     let tiles = html! {
         (plain_tile("All visitors", html! { (compact(a.all_visitors)) }, format!("with a page view, last 30 days; {} of them users", compact(a.users))))
         (plain_tile("Countries", html! { (a.countries.len()) },
-            (if geo { "with at least one visitor" } else { "the country database is not installed" }).to_owned()))
+            (if known { "with at least one visitor" } else { "the country database is not installed" }).to_owned()))
         @match countries.first() {
             Some((iso, n, share)) => (plain_tile("Top country", html! { (name(iso)) small { (pct(*share)) } }, format!("{} visitors", compact(*n)))),
             None => (plain_tile("Top country", html! { "—" }, "no country known yet".to_owned())),
@@ -80,12 +82,17 @@ pub fn visitors(
         Some(p),
         context_bar(p.id, b, f, "/audience/visitors", false),
         html! {
+            (page_head(&PageHead {
+                title: "All visitors",
+                about: Some(html! { "Everyone with a page view, logged in or not. The " em { "Active people" } " of Home counts users only, over its own period. IP addresses are used for the country and never stored." }),
+                line: html! { strong { (compact(a.all_visitors)) } " visitors with a page view in the last 30 days, " (compact(a.users)) " of them are users" },
+                actions: html! {},
+            }))
             div.board.people {
-                (head("All visitors", html! { (compact(a.all_visitors)) " visitors with a page view in the last 30 days, logged in or not, in " strong { (f.environment) } ". " (compact(a.users)) " of them are users: the " em { "Active people" } " of Home counts users only, over its own period. IP addresses are used for the country and never stored." }))
                 (key_numbers(tiles))
                 section.card.pad.stack aria-labelledby="map-h" {
                     div.section-head { h2 id="map-h" { "Where they are" } }
-                    @if !geo { p.small.muted { "The country database is not installed on this server (it ships in the Docker image; see the deploy guide), so countries are unknown." } }
+                    @if !known { p.small.muted { "The country database is not installed on this server (it ships in the Docker image; see the deploy guide), so countries are unknown." } }
                     svg.world viewBox={ "0 0 " (w) " " (h) } role="img" aria-label="Visitors per country (the table below has the numbers)" {
                         @for (iso, cname, d) in world::COUNTRIES {
                             @let of = |a: &openlens_engine::Audience| a.countries.iter().find(|c| c.0 == *iso).map_or(0, |c| c.1);
@@ -147,8 +154,13 @@ mod tests {
         let head_title = &html[first..first + html[first..].find("</title>").unwrap()];
         assert!(head_title.contains("All visitors"), "{head_title}");
         // The difference with the board's Active users is said (#1168).
-        assert!(html.contains("4 visitors with a page view"), "{html}");
+        assert!(
+            html.contains("<strong>4</strong> visitors with a page view"),
+            "{html}"
+        );
         assert!(html.contains("1 of them are users"), "{html}");
+        // Countries that are known are not said to be unknown.
+        assert!(!html.contains("countries are unknown"), "{html}");
         // The credits, and the map's numbers as a table.
         assert!(html.contains("DB-IP") && html.contains("Natural Earth"));
         assert!(html.contains("As a table"), "{html}");
@@ -189,7 +201,10 @@ mod tests {
         let mut a = of(4, 1, 4);
         a.days = Some(Box::new(of(99, 1, 100)));
         let html = page(&a);
-        assert!(html.contains("4 visitors with a page view"), "{html}");
+        assert!(
+            html.contains("<strong>4</strong> visitors with a page view"),
+            "{html}"
+        );
         assert!(html.contains("then phone, 1.0%"), "{html}");
         assert!(html.contains(">99%<"), "{html}");
         assert!(!html.contains("25%") && !html.contains(">100%<"), "{html}");

@@ -17,14 +17,9 @@ pub(crate) fn switch_form(action: &str, name: &str, label: &str, on: bool, more:
         form.inline method="post" action=(action) {
             (more)
             input type="hidden" name=(name) value=(if on { "off" } else { "on" });
-            button.sw-btn type="submit" role="switch" aria-checked=(if on { "true" } else { "false" }) aria-label=(label) {}
+            button.sw-btn type="submit" role="switch" aria-checked=(if on { "true" } else { "false" }) aria-label=(label) { (if on { "On" } else { "Off" }) }
         }
     }
-}
-
-/// On or off, in words.
-fn on_off(on: bool) -> Markup {
-    html! { @if on { "On" } @else { span.muted { "Off" } } }
 }
 
 /// The hour `h` (UTC) as the reader's clock says it today.
@@ -61,12 +56,16 @@ fn hour(er: &FormErrors, name: &str, now: Option<u8>) -> Markup {
 fn always_on(of: LinesOf<'_>, p: &ProjectInfo<'_>, v: &SettingsView<'_>, action: &str) -> Markup {
     let (a, er) = (&v.alerts, &v.errors);
     let pid = url_enc(p.id);
-    let switch =
-        |name, label, on| html! { @if v.admin { (switch_button(action, name, label, on)) } };
+    let switch = |key, name, label, on| {
+        let button = html! { @if v.admin { (switch_button(action, name, label, on)) } };
+        Line::switch(key, label, on, button)
+    };
     // Nothing is asked without an address, whatever the switch says.
     let needs = html! {
-        (state("Needs the address of the app", Tone::Close))
-        @if v.admin { " " a href={ "/p/" (pid) "/settings?edit=address#line-address" } { "Set it" } }
+        @if !a.address {
+            (state("Needs the address of the app", Tone::Close))
+            @if v.admin { " " a href={ "/p/" (pid) "/settings?edit=address#line-address" } { "Set it" } }
+        }
     };
     let down_note = format!(
         "After {} without an answer, asked at {}.",
@@ -101,7 +100,7 @@ fn always_on(of: LinesOf<'_>, p: &ProjectInfo<'_>, v: &SettingsView<'_>, action:
     });
     let goal = html! {
         @match a.uptime_goal {
-            Some(true) => (on_off(a.budget_spent)),
+            Some(true) => {}
             Some(false) => { span.muted { "No uptime goal yet. " } a href={ "/p/" (pid) "/uptime" } { "Set one on Uptime" } }
             None => "The uptime goals could not be read now",
         }
@@ -112,30 +111,23 @@ fn always_on(of: LinesOf<'_>, p: &ProjectInfo<'_>, v: &SettingsView<'_>, action:
             Line {
                 note: &down_note,
                 form: down,
-                action: switch("down", "The app is down", a.down),
-                ..Line::shown(
-                    "down",
-                    "The app is down",
-                    if a.address {
-                        on_off(a.down)
-                    } else {
-                        needs.clone()
-                    },
-                )
+                value: needs.clone(),
+                ..switch("down", "down", "The app is down", a.down)
             },
             Line {
                 note: "14 days before, then on the day.",
-                action: switch("cert", "The certificate ends", a.cert),
-                ..Line::shown(
-                    "cert",
-                    "The certificate ends",
-                    if a.address { on_off(a.cert) } else { needs },
-                )
+                value: needs,
+                ..switch("cert", "cert", "The certificate ends", a.cert)
             },
             Line {
                 note: "Once, when the allowed time is used.",
-                action: switch("budget_spent", "The uptime goal is missed", a.budget_spent),
-                ..Line::shown("goal", "The uptime goal is missed", goal)
+                value: goal,
+                ..switch(
+                    "goal",
+                    "budget_spent",
+                    "The uptime goal is missed",
+                    a.budget_spent,
+                )
             },
         ],
     )

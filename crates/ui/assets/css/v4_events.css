@@ -1,10 +1,16 @@
 /* UI v4: the Events page, its count per day and its filters. */
 @layer components {
   .ev-count .title-row { justify-content: space-between; flex-wrap: wrap; } .ev-count h2 { min-width: 0; overflow-wrap: anywhere; }
-  .ev-list .list-head { justify-content: flex-start; }
   .ev-add > summary { list-style: none; cursor: pointer; } .ev-add > summary::-webkit-details-marker { display: none; }
   .ev-add[open] { flex: 1 1 100%; }
   .ev-add form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end; gap: 12px; margin-top: 12px; }
   .ev-add :is(input, select) { width: 100%; min-width: 0; }
-  @media (max-width: 640px) { .ev-add :is(summary, input, select, button) { min-height: 44px; } }
+  .ev-list .ll-cell strong { font-weight: 600; }
+  @media (max-width: 640px) {
+    .ev-add :is(summary, input, select, button) { min-height: 44px; }
+    /* Who, and when beside it; then what, where and with which browser. */
+    .ev-list details.lline > summary { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(60%); gap: 4px 12px; padding-right: 26px; }
+    .ev-list .lline .ll-title { grid-area: 1 / 2; padding: 0; text-align: right; color: var(--muted); font-size: 13px; }
+    .ev-list .lline .ll-cell:nth-child(3) { grid-area: 1 / 1; font-size: 15px; } .ev-list .ll-cell:nth-child(4) { text-align: right; }
+  }
 }

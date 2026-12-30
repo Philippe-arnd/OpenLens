@@ -301,7 +301,7 @@ fn release_label(names: &[&str]) -> String {
 }
 
 /// A day in words: "28 Dec".
-fn day_words(day: &str, format: &str) -> String {
+pub(crate) fn day_words(day: &str, format: &str) -> String {
     chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
         .map_or_else(|_| day.to_owned(), |d| d.format(format).to_string())
 }

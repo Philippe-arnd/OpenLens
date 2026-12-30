@@ -57,19 +57,26 @@ fn came_on(days: &[String], from: chrono::NaiveDate, n: i64) -> Vec<bool> {
     came
 }
 
-/// A People page's head: its title and one line under it.
-fn head(title: &str, line: Markup) -> Markup {
-    html! {
-        div.page-head { div { h1 { (title) } p { (line) } } }
-    }
-}
-
 /// The key numbers of a page, as the board's tiles.
 fn key_numbers(tiles: Markup) -> Markup {
     html! {
         section.key-numbers aria-labelledby="kpi-h" {
-            h2.eyebrow id="kpi-h" { "Key numbers" }
+            h2.sr-only id="kpi-h" { "Key numbers" }
             div.kpis { (tiles) }
+        }
+    }
+}
+
+/// The first line of a card: its title (`id` names it), an ⓘ with the long
+/// explanation, and what stands at the right: a legend, or nothing.
+fn titled(id: &str, title: &str, about: Markup, aside: Markup) -> Markup {
+    html! {
+        div.flow-top {
+            div.title-row {
+                h2 id=(id) { (title) }
+                (crate::glossary::bubble(&format!("{id}-about"), "this card", about))
+            }
+            (aside)
         }
     }
 }
@@ -88,14 +95,7 @@ fn plain_tile(label: &str, value: Markup, sub: String) -> Markup {
     )
 }
 
-/// Rows of (value, count) as bar cells, each the share of `of`, with the
-/// count after it.
-fn share_rows<'a>(rows: impl IntoIterator<Item = &'a (String, i64)>, of: f64) -> Markup {
-    let of = of.max(1.0);
-    bar_rows(rows.into_iter().map(|(v, n)| (v, *n, *n as f64 / of)))
-}
-
-/// Rows of (value, count, share).
+/// Rows of (value, count, share) as bar cells, with the count after it.
 fn bar_rows<'a>(rows: impl IntoIterator<Item = (&'a String, i64, f64)>) -> Markup {
     html! {
         div.scroll { table.share-bars { tbody { @for (v, n, share) in rows {
@@ -118,9 +118,12 @@ fn card(id: &str, title: &str, aside: Markup, body: Markup) -> Markup {
     }
 }
 
-/// An amount with its currency, rounded to the unit above 100.
+/// An amount with its currency, rounded to the unit above 100: "0 EUR",
+/// "28.45 EUR", "8420 EUR".
 pub fn money(v: f64, cur: &str) -> String {
-    let n = if v.abs() >= 100.0 {
+    let n = if v.abs() < 0.005 {
+        "0".to_owned()
+    } else if v.abs() >= 100.0 {
         format!("{v:.0}")
     } else {
         format!("{v:.2}")

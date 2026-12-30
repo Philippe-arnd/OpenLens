@@ -65,10 +65,12 @@ fn when_they_leave_has_its_own_total() {
         html.contains("for the 5 people who arrived in the last 90 days and left"),
         "{html}"
     );
+    // Week 5 and after are one bar.
     assert!(
-        html.contains("Week 5 and later") && !html.contains("Week 6"),
+        html.contains("Later: in week 5 or after") && !html.contains("Week 5"),
         "{html}"
     );
+    assert!(html.contains("<strong>Later</strong>: 2"), "{html}");
 }
 
 #[test]
@@ -174,7 +176,7 @@ fn a_comparison_is_coloured_only_when_it_is_clear() {
     let card = &html[at..at + html[at..].find("</section>").unwrap()];
     let (clear, close) = card.split_once("Last seen on search").unwrap();
     assert!(
-        clear.contains("tone-lost") && !clear.contains("Too close to call"),
+        clear.contains("cmp-row tone-lost") && !clear.contains("Too close to call"),
         "{card}"
     );
     assert!(

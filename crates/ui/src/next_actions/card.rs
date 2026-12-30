@@ -51,22 +51,56 @@ fn label(link: &str) -> &str {
     }
 }
 
-/// What it says before anything opens: the sentence, the curve, the numbers
-/// and what the agent proposes.
-pub(super) fn front(a: &Action, predictions: &[PredictionView], curves: &Curves) -> Markup {
+/// The card: what was found, then what the agent proposes, side by side once
+/// it is open. `more` is whether the details show, behind their button; none
+/// shows them all without a button, on the page of one recommendation.
+pub(super) fn body(
+    a: &Action,
+    predictions: &[PredictionView],
+    curves: &Curves,
+    title: &Markup,
+    more: Option<bool>,
+) -> Markup {
+    let numbers = facts(a);
+    let (first, others) = numbers.split_at(numbers.len().min(FACTS));
+    let (why, ticket) = (reasons(a), ticket_side(a));
+    html! {
+        div.card.nc-card {
+            (title)
+            (front(a))
+            div.nc-cols {
+                div {
+                    @match curves.of.get(&a.id) {
+                        Some(Ok(Some(c))) => (curve(c, &curves.releases)),
+                        Some(Err(_)) => p.muted.small { "The curve could not be read now." },
+                        Some(Ok(None)) | None => {},
+                    }
+                    (rows(first))
+                    div.nc-extra { (rows(others)) (closer(a)) }
+                }
+                div.nc-plan {
+                    div { (plan(a, predictions)) @if let Some(w) = &why { div.nc-extra { (w) } } }
+                    @if let Some(t) = &ticket { div.nc-extra { (t) } }
+                }
+            }
+            @if let Some(open) = more {
+                details.nc-open open[open] {
+                    summary.btn { span.when-shut { "See why, and the details" } span.when-open { "Show less" } (icon("chev")) }
+                    p.sr-only { "The details are above, in the card." }
+                }
+            }
+        }
+    }
+}
+
+/// What it says first: the sentence, and where it stands.
+fn front(a: &Action) -> Markup {
     html! {
         @if let Some(s) = sentence(a) { p.nc-line { (s) } }
         @if !a.current { p.muted.small { "No longer among the findings: this is how it was last seen." } }
         @if let Some(q) = &a.asked {
             p.nc-asked { (icon("clock")) " Waiting for your agent. You asked on " (day_in_words(&q.day)) ": " q { (q.note) } }
         }
-        @match curves.of.get(&a.id) {
-            Some(Ok(Some(c))) => (curve(c, &curves.releases)),
-            Some(Err(_)) => p.muted.small { "The curve could not be read now." },
-            Some(Ok(None)) | None => {},
-        }
-        (facts(a))
-        (plan(a, predictions))
     }
 }
 
@@ -126,23 +160,23 @@ fn tag(f: &Fact) -> Markup {
             Some(Standing::Close) => (state("Too close to call", Tone::Close)),
             Some(Standing::Worse) => (state("Worse than the goal", Tone::Worse)),
             Some(Standing::None) | None => @match f.tag {
-                Some(Tag::New) => span.tag { "New" },
-                Some(Tag::NoClearChange) => span.tag { "No clear change" },
-                Some(Tag::Change) => span.tag { (by(f)) },
+                Some(Tag::New) => span.nc-by { "New" },
+                Some(Tag::NoClearChange) => span.nc-by { "No clear change" },
+                Some(Tag::Change) => span.nc-by { (by(f)) },
                 None => {},
             },
         }
     }
 }
 
-/// The numbers: three at most. Those of a removal come first: they are what
-/// the feature costs and gives.
-fn facts(a: &Action) -> Markup {
+/// The numbers, a line each: the value, what it is, how it changed. Those of
+/// a removal come first: they are what the feature costs and gives.
+fn facts(a: &Action) -> Vec<Markup> {
     let mut all: Vec<Markup> = Vec::new();
     if let Some(r) = &a.removes {
-        all.push(html! { strong.num { (r.users) } " " (if r.users == 1 { "person" } else { "people" }) " used it in " (r.value_days) " days" });
+        all.push(html! { strong.num { (r.users) } " " span { (if r.users == 1 { "person" } else { "people" }) " used it in " (r.value_days) " days" } });
         if let Some(e) = &r.effort {
-            all.push(html! { strong.num { (e.files) } " changes to its files in " (r.effort_days) " days" });
+            all.push(html! { strong.num { (e.files) } " " span { "changes to its files in " (r.effort_days) " days" } });
         }
     }
     for f in &a.finding.numbers {
@@ -151,11 +185,13 @@ fn facts(a: &Action) -> Markup {
         } else {
             kpi_fmt(f.number.value, false)
         };
-        all.push(html! { strong.num { (value) } " " (f.number.label) " " (tag(f)) });
+        all.push(html! { strong.num { (value) } " " span { (f.number.label) } " " (tag(f)) });
     }
-    html! {
-        @if !all.is_empty() { ul.nc-facts { @for f in all.iter().take(FACTS) { li { (f) } } } }
-    }
+    all
+}
+
+fn rows(all: &[Markup]) -> Markup {
+    html! { @if !all.is_empty() { ul.nc-facts { @for f in all { li { (f) } } } } }
 }
 
 /// "Sessions with errors: 3% or less, by 10 January".
@@ -180,37 +216,39 @@ fn plan(a: &Action, predictions: &[PredictionView]) -> Markup {
         .find(|p| p.author == Author::Agent && !p.late)
         .map(|p| p.prediction.confidence * 100.0);
     html! {
-        div.nc-plan {
-            @if a.proposed.is_some() {
-                p.nc-says { (icon("spark")) " Your agent proposes" }
-                @if let Some(d) = does { p { strong { (d) } } }
-            } @else if matches!(a.state, State::New | State::NeedsEvidence) {
-                p.muted { "No recommendation yet: ask for more, and your agent makes the case." }
+        @if a.proposed.is_some() {
+            p.muted.small { "Your agent proposes" }
+            @if let Some(d) = does { p.nc-does { (d) } }
+        } @else if matches!(a.state, State::New | State::NeedsEvidence) {
+            p.muted { "No recommendation yet: ask for more, and your agent makes the case." }
+        }
+        @if a.work.is_some() || a.expected.is_some() {
+            dl {
+                @if let Some(w) = &a.work { div { dt { "Work" } dd { (w) } } }
+                @if let Some(e) = &a.expected { div { dt { "Expects" } dd {
+                    (expects(e)) @if let Some(s) = sure { " " (format!("{s:.0}")) "% sure." }
+                } } }
             }
-            @if a.work.is_some() || a.expected.is_some() {
-                dl {
-                    @if let Some(w) = &a.work { div { dt { "Work" } dd { (w) } } }
-                    @if let Some(e) = &a.expected { div { dt { "Expects" } dd {
-                        (expects(e)) @if let Some(s) = sure { " " (format!("{s:.0}")) "% sure." }
-                    } } }
-                }
-            }
-            @if a.expected.is_none() && !predictions.is_empty() {
-                ul.plain-list.small { @for p in predictions { li { (p.line()) } } }
-            }
+        }
+        @if a.expected.is_none() && !predictions.is_empty() {
+            ul.plain-list.small { @for p in predictions { li { (p.line()) } } }
         }
     }
 }
 
-/// What the card opens on: the links, the reasons, the other options, what
-/// the change touches and the ticket.
-pub(super) fn details(a: &Action) -> Markup {
-    let c = &a.case;
-    let note = a.proposed.as_ref().is_some_and(|p| !p.1.is_empty());
-    let why = c.recommendation.as_ref().filter(|_| note);
-    // The first one is the sentence of the card.
+/// Under the numbers of an open card: where to look, and what it is based on.
+fn closer(a: &Action) -> Markup {
+    // The first one is the sentence of the card, and a number of the card is
+    // not said twice.
     let from = usize::from(a.proposed_title.is_none());
-    let evidence = a.finding.evidence.get(from..).unwrap_or_default();
+    let shown = |e: &str| a.finding.numbers.iter().any(|f| f.number.line() == e);
+    let evidence: Vec<&String> = a
+        .finding
+        .evidence
+        .iter()
+        .skip(from)
+        .filter(|e| !shown(e))
+        .collect();
     // Not the page of the action itself.
     let links: Vec<&String> = a
         .finding
@@ -219,51 +257,72 @@ pub(super) fn details(a: &Action) -> Markup {
         .filter(|l| !l.ends_with(&format!("/actions/{}", a.id)))
         .collect();
     html! {
-        div.nc-more {
-            @if !links.is_empty() {
-                section { h3 { "Look closer" } p.nc-links { @for l in &links { a href=(l) { (label(l)) } } } }
-            }
-            @if why.is_some() || c.answers.is_some() {
-                section { h3 { "Why" }
-                    @if let Some(w) = why { p { (w) } }
-                    @if let Some(q) = &c.answers { p.small { "You asked: " q { (q) } } }
+        @if !links.is_empty() {
+            h3 { "Look closer" }
+            p.nc-links { @for l in &links { a.btn href=(l) { (label(l)) } } }
+        }
+        @if !evidence.is_empty() || !a.finding.app_outcomes.is_empty() || a.finding.priority.is_some() {
+            h3 { "What it is based on" }
+            ul.plain-list {
+                @for e in evidence { li { (e) } }
+                @if let Some(p) = a.finding.priority { li { "Its author gave it a " (p.word()) " priority." } }
+                @if !a.finding.app_outcomes.is_empty() {
+                    li { "Serves " @for (i, o) in a.finding.app_outcomes.iter().enumerate() { @if i > 0 { ", " } (o.name) } }
                 }
-            }
-            @if !evidence.is_empty() || !a.finding.app_outcomes.is_empty() || a.finding.priority.is_some() {
-                section { h3 { "What it is based on" }
-                    ul.plain-list {
-                        @for e in evidence { li { (e) } }
-                        @if let Some(p) = a.finding.priority { li { "Its author gave it a " (p.word()) " priority." } }
-                        @if !a.finding.app_outcomes.is_empty() {
-                            li { "Serves " @for (i, o) in a.finding.app_outcomes.iter().enumerate() { @if i > 0 { ", " } (o.name) } }
-                        }
-                    }
-                }
-            }
-            @if !c.options.is_empty() {
-                section { h3 { "Other options" }
-                    ul.plain-list { @for o in &c.options { li { (o.what) @if !o.cost.is_empty() { br; span.muted { "Cost: " (o.cost) } } } } }
-                }
-            }
-            @if let Some(t) = &c.touches {
-                section { h3 { "Touches" }
-                    p { (t.summary) }
-                    @if !t.features.is_empty() {
-                        p { @for (i, (name, users)) in t.features.iter().enumerate() { @if i > 0 { ", " } (name) " (" (users) " people)" } }
-                    }
-                }
-                @if !t.guardrails.is_empty() {
-                    section { h3 { "To watch once it ships" } ul.plain-list { @for g in &t.guardrails { li { (g) } } } }
-                }
-            }
-            @if let Some(r) = a.removes.as_ref().and_then(|r| r.effort_unknown.as_ref()) {
-                section { h3 { "Its code" } p.muted { "How often it changes is not known: " (r) } }
-            }
-            @if let Some(md) = &a.draft {
-                section.nc-ticket { h3 { "The ticket your agent will open" } pre.mono.small tabindex="0" aria-label="The ticket" { (md) } }
             }
         }
     }
+}
+
+/// Under what is proposed: why, and what else could be done.
+fn reasons(a: &Action) -> Option<Markup> {
+    let c = &a.case;
+    let note = a.proposed.as_ref().is_some_and(|p| !p.1.is_empty());
+    let why = c.recommendation.as_ref().filter(|_| note);
+    if why.is_none() && c.answers.is_none() && c.options.is_empty() {
+        return None;
+    }
+    Some(html! {
+        @if why.is_some() || c.answers.is_some() {
+            h3 { "Why" }
+            @if let Some(w) = why { p { (w) } }
+            @if let Some(q) = &c.answers { p.small { "You asked: " q { (q) } } }
+        }
+        @if !c.options.is_empty() {
+            h3 { "Other options" }
+            ul.nc-rows { @for o in &c.options { li { (o.what) @if !o.cost.is_empty() { " " span.muted.small { "Cost: " (o.cost) } } } } }
+        }
+    })
+}
+
+/// Beside them: what the change touches, what to watch, and the ticket.
+fn ticket_side(a: &Action) -> Option<Markup> {
+    let touches = a.case.touches.as_ref();
+    let code = a.removes.as_ref().and_then(|r| r.effort_unknown.as_ref());
+    if touches.is_none() && code.is_none() && a.draft.is_none() {
+        return None;
+    }
+    Some(html! {
+        @if let Some(t) = touches {
+            h3 { "Touches" }
+            p { (t.summary) }
+            @if !t.features.is_empty() {
+                p { @for (i, (name, users)) in t.features.iter().enumerate() { @if i > 0 { ", " } (name) " (" (users) " people)" } }
+            }
+            @if !t.guardrails.is_empty() {
+                h3 { "To watch once it ships" }
+                ul.nc-rows { @for g in &t.guardrails { li { (g) } } }
+            }
+        }
+        @if let Some(r) = code {
+            h3 { "Its code" }
+            p.muted { "How often it changes is not known: " (r) }
+        }
+        @if let Some(md) = &a.draft {
+            h3 { "The ticket your agent will open" }
+            pre.nc-ticket.small tabindex="0" aria-label="The ticket" { (md) }
+        }
+    })
 }
 
 #[cfg(test)]

@@ -83,6 +83,7 @@ fn compared(pid: &str, v: &ReleasesView<'_>, r: &Report) -> Markup {
         None => r.release.clone(),
     };
     let (this, before) = periods(v, r);
+    let concluded = crate::release_verdict::concluded(r.finding.as_ref());
     let once = each_once(&r.checks);
     let of = |clear: &str| -> Vec<&Check> {
         let all = once.iter().copied();
@@ -98,12 +99,12 @@ fn compared(pid: &str, v: &ReleasesView<'_>, r: &Report) -> Markup {
                 div.title-row {
                     h2 #rl-top-h { (title) }
                     (bubble("rl-about", "this comparison", html! {
-                        "Only the measures whose change is clear: the range of the difference (95%) leaves out zero. Better or worse is the definition of each measure, not what the release is worth."
+                        "Only the measures whose change is clear: the range of the difference (95%) leaves out zero. Better or worse is the definition of each measure, not what the release is worth. "
+                        @if let (Some(this), Some(b)) = (&this, &before) { (this) ", against " (b) ". " }
+                        @if r.finding.is_none() { (concluded) }
                     }))
                 }
-                @if let Some(this) = this {
-                    span.muted { (this) @if let Some(b) = before { ", against " (b) } }
-                }
+                @if let Some(this) = &this { span.muted.small { (this) } }
             }
             @if v.notes.is_none() { p.muted.small { "The notes of these days could not be read now." } }
             @let notes = v.notes.unwrap_or_default();
@@ -113,7 +114,7 @@ fn compared(pid: &str, v: &ReleasesView<'_>, r: &Report) -> Markup {
             @if notes.len() > NOTES {
                 p.small { a href={ "/p/" (url_enc(pid)) "/timeline?show=notes" } { (notes.len() - NOTES) " more on the timeline" } }
             }
-            p.rl-said { (crate::release_verdict::concluded(r.finding.as_ref())) }
+            @if r.finding.is_some() { p.rl-said { (concluded) } }
             @if better.is_empty() && worse.is_empty() {
                 @if compared {
                     p { strong { "No clear change" } }
@@ -142,7 +143,7 @@ fn compared(pid: &str, v: &ReleasesView<'_>, r: &Report) -> Markup {
 /// The measures that changed clearly one way.
 fn side(pid: &str, v: &ReleasesView<'_>, r: &Report, name: &str, all: &[&Check]) -> Markup {
     let (class, glyph) = if name == "Better" {
-        ("rl-side up", "task")
+        ("rl-side up", "check")
     } else {
         ("rl-side down", "arrow-down")
     };
@@ -188,20 +189,19 @@ fn to(pid: &str, r: &Report, path: &str) -> String {
     )
 }
 
-/// The label of a feature's measure with the name the map gives it, instead
-/// of its key.
+/// The label of a feature's measure as a column of names reads best: the
+/// name the map gives the feature (else its key), then what is measured.
 fn named(v: &ReleasesView<'_>, c: &Check, label: String) -> String {
-    let of = match c.kind {
-        "feature" => "Success rate of ",
-        "use" => "People who used ",
-        "feature_errors" => "Sessions with errors on ",
+    let (of, what) = match c.kind {
+        "feature" => ("Success rate of ", "finished"),
+        "use" => ("People who used ", "used by"),
+        "feature_errors" => ("Sessions with errors on ", "sessions with errors"),
         _ => return label,
     };
     let rest = label.strip_prefix(of).and_then(|l| l.strip_prefix(&c.key));
-    match (v.names.get(&c.key), rest) {
-        (Some(name), Some(rest)) => format!("{of}{name}{rest}"),
-        _ => label,
-    }
+    let Some(rest) = rest else { return label };
+    let name = v.names.get(&c.key).unwrap_or(&c.key);
+    format!("{name}{rest}, {what}")
 }
 
 /// A measure: its name, before and now, and the change when it is clear.

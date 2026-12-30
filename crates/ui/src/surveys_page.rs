@@ -9,8 +9,10 @@ use openlens_featuremap::FeatureMap;
 use openlens_flags::survey::Survey;
 
 use super::*;
-use crate::draw::Tone;
-use crate::list_cells::{Column, cell, count_of, names, on_off, switch_button, switched};
+use crate::draw::{Tone, n1, ratio};
+use crate::list_cells::{
+    Column, count_of, names, on_off, said_cell, state_name, switch_button, switched,
+};
 use crate::rows::{ListLine, line_title, list_line};
 
 /// The answer types of a survey: (form value, label).
@@ -250,6 +252,26 @@ fn marked(r: &SurveyResults) -> i64 {
     r.answered - r.texts
 }
 
+/// How many gave each mark: one column per mark, with its name below.
+fn mark_columns(marks: &[(String, i64)]) -> Markup {
+    let each: Vec<String> = marks
+        .iter()
+        .map(|(m, n)| format!("{m}: {}", count_of(*n, "answer", "answers")))
+        .collect();
+    let most = marks.iter().map(|m| m.1).max().unwrap_or(0) as f64;
+    let width = marks.len() * 26;
+    html! {
+        svg class={ "marks " (Tone::Use.class()) } width=(width) height="42" role="img" aria-label=(each.join(", ")) {
+            @for (i, (mark, n)) in marks.iter().enumerate() {
+                // No answer is still a mark on the line.
+                @let h = (26.0 * ratio(*n as f64, most)).max(1.0);
+                rect x=(i * 26 + 3) y=(n1(28.0 - h)) width="20" height=(n1(h)) rx="1" {}
+                text x=(i * 26 + 13) y="41" text-anchor="middle" { (mark) }
+            }
+        }
+    }
+}
+
 /// What came out of a survey, in one cell.
 fn outcome(s: &Survey, r: Option<&SurveyResults>) -> Markup {
     let none = html! { span.muted { "No answer yet" } };
@@ -257,20 +279,17 @@ fn outcome(s: &Survey, r: Option<&SurveyResults>) -> Markup {
         return none;
     };
     if s.kind == "text" || marked(r) == 0 {
-        return html! { (kept_back(r).unwrap_or_else(|| count_of(r.texts, "text", "texts"))) };
+        let read = || {
+            format!(
+                "{}, read them in Feedback",
+                count_of(r.texts, "text", "texts")
+            )
+        };
+        return html! { (kept_back(r).unwrap_or_else(read)) };
     }
     if let Some(mean) = r.mean {
-        let bars: Vec<Option<f64>> = r.marks.iter().map(|m| Some(m.1 as f64)).collect();
-        let each: Vec<String> = r
-            .marks
-            .iter()
-            .map(|(m, n)| format!("{m}: {}", count_of(*n, "answer", "answers")))
-            .collect();
         return html! {
-            span.ll-bar {
-                strong.num { (format!("{mean:.1}")) }
-                (crate::shapes::day_bars(&each.join(", "), &bars, Tone::Use))
-            }
+            span.ll-bar { strong.num { (format!("{mean:.1}")) } (mark_columns(&r.marks)) }
         };
     }
     // The first of those that were given the most.
@@ -355,11 +374,11 @@ fn survey_line(pid: &str, x: &Listed, v: &SurveysView<'_>) -> Markup {
         cells: html! {
             (line_title(&s.question, &when(x, v.map)))
             @if unread {
-                (cell(RESULT, html! { span.muted { "Not read" } }))
-                (cell(ANSWERS, html! { span.muted { "Not read" } }))
+                (said_cell(RESULT, html! { span.muted { "Not read" } }))
+                (said_cell(ANSWERS, html! { span.muted { "Not read" } }))
             } @else {
-                (cell(RESULT, outcome(s, r)))
-                (cell(ANSWERS, html! { (count_of(r.map_or(0, |r| r.answered), "answer", "answers")) }))
+                (said_cell(RESULT, outcome(s, r)))
+                (said_cell(ANSWERS, html! { (count_of(r.map_or(0, |r| r.answered), "answer", "answers")) }))
             }
         },
         facts: facts(x, v),
@@ -437,7 +456,7 @@ pub fn surveys(p: &ProjectInfo<'_>, v: &SurveysView<'_>) -> Markup {
                     code { "set_survey" } ". Each answer is also a " code { "$survey" } " event."
                 }),
                 line: html! {
-                    @if !list.is_empty() { (on) " on, " (list.len() - on) " off. Answers from " (days) "." }
+                    @if !list.is_empty() { (on) " on, " (list.len() - on) " off." }
                 },
                 actions: if list.is_empty() { html! {} } else { new.clone() },
             }))
@@ -460,11 +479,12 @@ pub fn surveys(p: &ProjectInfo<'_>, v: &SurveysView<'_>) -> Markup {
                     div.title-row {
                         h2 { "All questions" }
                         (crate::glossary::bubble("surveys-list", "this list", html! {
-                            "The mark is the average, from 1 to 5. The bars count the answers for each mark, from 1 on the left. For a choice, the answer given most often and its share."
+                            "The mark is the average, from 1 to 5. The bars count the answers for each mark. For a choice, the answer given most often and its share. The answers are those of "
+                            (days) "."
                         }))
                     }
                     (lowest(v))
-                    (switched(names("Question", &[RESULT, ANSWERS]), html! { span.muted.small aria-hidden="true" { "State" } }))
+                    (switched(names("Question", &[RESULT, ANSWERS]), state_name()))
                     @for x in list { (survey_line(p.id, x, v)) }
                 }
             }

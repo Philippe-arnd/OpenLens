@@ -402,18 +402,14 @@ pub(crate) fn status_page_card(p: &ProjectInfo<'_>, v: &StatusPageCard, of: Line
     };
     let lines = [
         Line {
-            note: "Off: the page, its data, its badge and its feed answer that they do not exist.",
+            note: if v.enabled { "" } else { "Off: the page, its data, its badge and its feed answer that they do not exist." },
             action: html! {
                 @if v.admin {
                     @if chosen { (crate::project_settings::switch_button(&action, "enabled", "Show a public status page", v.enabled)) }
                     @else { a.btn.ghost.sm href=(edit_href(of.page, "address")) { "Choose an address" } }
-                }
+                } @else { (crate::list_cells::on_off(v.enabled)) }
             },
-            ..Line::shown(
-                "page",
-                "Show a public status page",
-                html! { @if v.enabled { "On" } @else { span.muted { "Off" } } },
-            )
+            ..Line::switch("page", "Show a public status page", v.enabled, html! {})
         },
         Line {
             form: v.admin.then(|| part(&action, html! {
@@ -440,19 +436,13 @@ pub(crate) fn status_page_card(p: &ProjectInfo<'_>, v: &StatusPageCard, of: Line
         },
         Line {
             note: &link_note,
-            action: html! {
-                @if v.admin && chosen && v.address.is_some() { (crate::project_settings::switch_button(&action, "link", "Link to your app", v.link)) }
+            value: html! {
+                @if v.address.is_none() { (no_address(p.id)) }
+                @else if !chosen { (first()) }
             },
-            ..Line::shown(
-                "link",
-                "Link to your app",
-                html! {
-                    @if v.address.is_none() { (no_address(p.id)) }
-                    @else if !chosen { (first()) }
-                    @else if v.link { "Shown" }
-                    @else { span.muted { "Not shown" } }
-                },
-            )
+            ..Line::switch("link", "Link to your app", v.link, html! {
+                @if v.admin && chosen && v.address.is_some() { (crate::project_settings::switch_button(&action, "link", "Link to your app", v.link)) }
+            })
         },
     ];
     html! {

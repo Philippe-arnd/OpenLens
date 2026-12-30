@@ -189,7 +189,7 @@ fn the_heatmap_says_in_a_list_what_its_sketch_draws() {
     assert!(at("Save &lt;now&gt;") < at("Buy") && at("Buy") < at("Help"));
     assert!(list.contains("2 rage clicks") && list.contains("1 rage click<"));
     assert!(html.contains("12 of the 30 people on this page clicked"));
-    assert!(html.contains("1 to 28 December 2020"));
+    assert!(html.contains("1 to 28 December 2020") && html.contains("Most clicked"));
     let sketch = part(&html, "<svg class=\"heatmap\"", "</svg>");
     assert!(sketch.contains("most on Buy, Save &lt;now&gt;, Help"));
     assert!(sketch.contains(">Buy</text>") && !sketch.contains("now&gt;</text>"));
@@ -309,7 +309,7 @@ fn the_heatmap_is_a_behaviour_tab_current_on_its_page_and_has_an_empty_state() {
     let tabs = part(&html, "aria-label=\"Behaviour\"", "</nav>");
     assert!(tabs.contains("href=\"/p/d/heatmap\" aria-current=\"page\""));
     assert!(tabs.contains("href=\"/p/d/pages\"") && !tabs.contains("/pages\" aria-current"));
-    assert!(html.contains("heat-empty") && !html.contains("What people click"));
+    assert!(html.contains("heat-empty") && !html.contains("Most clicked"));
 }
 
 #[test]
@@ -340,7 +340,8 @@ fn forms_draw_a_longer_funnel_bar_for_a_field_more_sessions_reach() {
     .into_string();
     clean(&html);
     assert!(html.contains("Counted on part of the sessions"));
-    assert_eq!(html.matches("class=\"card table-card\"").count(), 1);
+    let card = "<section class=\"card\" aria-label=\"signup\"";
+    assert_eq!(html.matches(card).count(), 1);
     let w: Vec<f64> = html
         .split("class=\"on\" width=\"")
         .skip(1)
@@ -525,7 +526,7 @@ fn feature_flow_shows_the_way_to_a_first_success_in_every_view() {
     for to_success in [false, true] {
         let card = card(to_success, Some(&first));
         assert!(card.contains("The way to a first success"), "{card}");
-        assert!(card.contains(">90 days<"), "{card}");
+        assert!(card.contains("Over the last 90 days."), "{card}");
         assert!(
             card.contains("<strong>7 of 9</strong> go through Search."),
             "{card}"

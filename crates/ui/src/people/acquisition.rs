@@ -90,7 +90,7 @@ pub fn acquisition(
                         (crate::tables::empty_art())
                         div {
                             h2 id="no-landing" { "No landing with a channel yet" }
-                            p { "The SDK sends the referrer and the campaign parameters on the first page view of a visit (SDK builds from 2026-11-23 on)." }
+                            p { "Nobody came in the last 90 days with a known origin. The SDK sends the site or the campaign that brought somebody on the first page of their visit." }
                         }
                     }
                 } @else {
@@ -107,12 +107,10 @@ fn by_day(report: &AcquisitionReport) -> bool {
     report.rows.iter().any(|r| r.visitors_average.is_some())
 }
 
-/// One of the four steps: its name, how many, its share and what it is a
-/// share of.
+/// One of the four steps: its name, how many, and its share in words.
 struct Stage<'a> {
     name: &'a str,
     n: i64,
-    share: Option<f64>,
     note: String,
 }
 
@@ -140,7 +138,6 @@ fn habit(pid: &str, f: &Filters, s: &AcquisitionSteps, by_day: bool) -> Markup {
         Stage {
             name: "Visitors",
             n: s.visitors,
-            share: None,
             note: if by_day {
                 "On an average day, not logged in".to_owned()
             } else {
@@ -150,19 +147,16 @@ fn habit(pid: &str, f: &Filters, s: &AcquisitionSteps, by_day: bool) -> Markup {
         Stage {
             name: "Accounts created",
             n: s.accounts,
-            share: follow.then_some(s.signup_rate),
             note: created,
         },
         Stage {
             name: "First success",
             n: s.first_success,
-            share: success,
             note: accounts(success),
         },
         Stage {
             name: "Came back",
             n: s.came_back,
-            share: back,
             note: accounts(back),
         },
     ];
@@ -175,13 +169,11 @@ fn habit(pid: &str, f: &Filters, s: &AcquisitionSteps, by_day: bool) -> Markup {
                 }))
             }
             ol.acq-steps.joined[follow] {
-                @for (i, x) in stages.iter().enumerate() {
+                @for x in &stages {
                     li {
                         span { (x.name) }
                         strong.num { (compact(x.n)) }
-                        @if let Some(v) = x.share { (thin_bar(v, Tone::Use)) }
                         span.muted.small { (x.note) }
-                        @if follow && i + 1 < stages.len() { (icon("right")) }
                     }
                 }
             }
@@ -365,8 +357,8 @@ fn line(by: &str, r: &AcquisitionRow, most: i64, linked: bool) -> Markup {
         cells: html! {
             (line_title(name(by, r), &behind(by, r)))
             span.acq-n { strong.num { (compact(r.users)) } span.sr-only { " people" } (thin_bar(share(r.users, most), Tone::Use)) }
-            span.acq-ring { @if some { (ring(r.value_rate())) span.sr-only { " first success" } } @else { span.muted { "—" } } }
-            span.acq-back { @if some { span.num { (pct(share(r.returned, r.users))) } span.sr-only { " came back" } } @else { span.muted { "—" } } }
+            span.acq-ring { @if some { (ring(r.value_rate())) span.ll-name { " first success" } } @else { span.muted { "—" } } }
+            span.acq-back { @if some { span.num { (pct(share(r.returned, r.users))) } span.ll-name { " came back" } } @else { span.muted { "—" } } }
         },
         facts,
         actions: html! {},

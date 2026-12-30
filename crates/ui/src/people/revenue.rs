@@ -102,7 +102,7 @@ fn nothing_yet(pid: &str) -> Markup {
 /// and release.
 fn payments(r: &Revenue) -> Markup {
     html! {
-        section.key-numbers aria-labelledby="rev-payments" {
+        section.key-numbers.stack aria-labelledby="rev-payments" {
             h2 id="rev-payments" { "Payments, last 30 days" }
             div.kpis {
                 @for m in &r.totals {

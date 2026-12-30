@@ -61,6 +61,7 @@ fn page(h: &History, filter: &str, undo: &BTreeMap<String, Made>, admin: bool) -
         filter,
         undo,
         waiting: Some(2),
+        last: "Not analysed yet".into(),
     };
     render(next_history(&P, &v, admin))
 }

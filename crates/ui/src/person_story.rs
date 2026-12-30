@@ -117,13 +117,9 @@ fn friction_words(f: &Friction) -> (Markup, bool) {
     }
 }
 
-/// The latest session: when, how long, its first page, its frictions and
-/// its end, then the player.
-pub(crate) fn latest_card(pid: &str, l: &LatestSession, tz: &str) -> Markup {
-    let (start, end) = (
-        local_time(&l.started, tz, false),
-        local_time(&l.ended, tz, false),
-    );
+/// When the latest session was and how long it took: "Today, 6 min".
+pub(crate) fn session_when(l: &LatestSession, tz: &str) -> String {
+    let start = local_time(&l.started, tz, false);
     let today = local_time(
         &chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
         tz,
@@ -134,34 +130,39 @@ pub(crate) fn latest_card(pid: &str, l: &LatestSession, tz: &str) -> Markup {
     } else {
         short_day(&l.started, tz)
     };
-    let mins = (l.secs + 30) / 60;
+    match (l.secs + 30) / 60 {
+        0 => format!("{day}, {} s", l.secs),
+        mins => format!("{day}, {mins} min"),
+    }
+}
+
+/// The latest session: its first page, its frictions and its end, then the
+/// player, with `all` beside it.
+pub(crate) fn latest_card(pid: &str, l: &LatestSession, tz: &str, all: &Markup) -> Markup {
     html! {
         div.person-session {
-            div.person-when {
-                span { (day) ", " (start.get(11..16).unwrap_or("")) " to " (end.get(11..16).unwrap_or("")) }
-                span.muted { @if mins > 0 { (mins) " min" } @else { (l.secs) " s" } }
-            }
             ol.person-moments {
                 @if let Some(p) = &l.first_page {
-                    li { span.dot {} span { "Opened " code { (p) } } span.muted.num { (clock(&l.started, tz)) } }
+                    li { span.muted.num { (clock(&l.started, tz)) } span { "Opened " code { (p) } } }
                 }
                 @match &l.frictions {
                     Some(list) => {
                         @for f in list.iter().take(SHOWN) {
                             @let (words, bad) = friction_words(f);
-                            li.is-bad[bad].is-warn[!bad] {
-                                span.dot {} span { (words) } span.muted.num { (clock(&f.at, tz)) }
-                            }
+                            li.is-bad[bad] { span.muted.num { (clock(&f.at, tz)) } span { (words) } }
                         }
                         @if l.friction_count > SHOWN {
-                            li { span.dot {} span.muted { (l.friction_count - SHOWN) " more in the replay" } }
+                            li { span {} span.muted { (l.friction_count - SHOWN) " more in the replay" } }
                         }
                     },
-                    None => { li { span.dot {} span.muted { "Its recording could not be read: struggles unknown." } } }
+                    None => { li { span {} span.muted { "Its recording could not be read: struggles unknown." } } }
                 }
-                li { span.dot {} span { "Left the site" } span.muted.num { (clock(&l.ended, tz)) } }
+                li { span.muted.num { (clock(&l.ended, tz)) } span { "Left the site" } }
             }
-            a.btn href={ "/p/" (pid) "/replays/" (url_enc(&l.session)) } { (icon("play")) "Watch this session" }
+            div.actions {
+                a.btn href={ "/p/" (pid) "/replays/" (url_enc(&l.session)) } { (icon("play")) "Watch this session" }
+                (all)
+            }
         }
     }
 }
@@ -286,7 +287,8 @@ mod tests {
     }
 
     fn latest(s: &Story) -> String {
-        latest_card("p1", s.latest.as_ref().unwrap(), "UTC").into_string()
+        let l = s.latest.as_ref().unwrap();
+        session_when(l, "UTC") + &latest_card("p1", l, "UTC", &html! {}).into_string()
     }
 
     fn in_order(html: &str, order: &[&str]) {

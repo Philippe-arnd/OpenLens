@@ -29,6 +29,18 @@ pub fn line_title(title: &str, note: &str) -> Markup {
     }
 }
 
+/// [`line_title`] when the title is a name from the app's code: a path, a
+/// flag, a route.
+#[must_use]
+pub fn code_title(title: &str, note: &str) -> Markup {
+    html! {
+        span.ll-title {
+            strong { code { (title) } }
+            @if !note.is_empty() { " " span.muted.small { (note) } }
+        }
+    }
+}
+
 /// A line of a list that opens in place.
 #[derive(Debug, Clone)]
 pub struct ListLine<'a> {
@@ -153,6 +165,20 @@ pub fn segmented(label: &str, all: &[Choice<'_>]) -> Markup {
     choices("segs", label, all)
 }
 
+/// One choice among several that only change the order or the scope of a
+/// list: a button that says the one in use and opens the others. `id` is the
+/// menu's.
+#[must_use]
+pub fn choice_menu(id: &str, label: &str, all: &[Choice<'_>]) -> Markup {
+    let now = all.iter().find(|c| c.on).map_or(label, |c| c.label);
+    html! {
+        button.btn.pick type="button" popovertarget=(id) { span.sr-only { (label) ": " } (now) (icon("chev")) }
+        nav.me-menu.more-menu id=(id) popover aria-label=(label) {
+            @for c in all { a href=(c.href) aria-current=[c.on.then_some("true")] { (c.label) } }
+        }
+    }
+}
+
 /// The same choice inside a form: radio buttons called `name`, each a
 /// `(value, label)`, `current` checked.
 #[must_use]
@@ -248,15 +274,6 @@ pub fn being_counted(title: &str, line: &str) -> Markup {
     }
 }
 
-/// A line of a danger zone: what the action is, what is lost, and the
-/// button that opens its confirmation.
-#[must_use]
-pub fn danger_row(title: &str, lost: &str, action: Markup) -> Markup {
-    html! {
-        div.danger-row { (line_title(title, lost)) (action) }
-    }
-}
-
 /// A text to give to an agent, in a block that one click selects whole.
 /// The *Copy* button is added by a script when the browser can copy. `id`
 /// is the block's; `label` says what the text is. The page adds
@@ -331,6 +348,27 @@ mod tests {
         assert!(
             form.contains(r#"value="down" checked"#) && !form.contains(r#"value="up" checked"#)
         );
+    }
+
+    /// The button says the choice in use; its menu holds a link per choice.
+    #[test]
+    fn a_choice_menu_names_the_one_in_use_and_links_them_all() {
+        let of = |label, href, on| Choice {
+            label,
+            count: None,
+            href,
+            on,
+        };
+        let all = [
+            of("Most people first", "?a", false),
+            of("By name", "?b", true),
+        ];
+        let html = choice_menu("m", "Order", &all).into_string();
+        let (button, menu) = html.split_once("</button>").unwrap();
+        assert!(button.contains(r#"popovertarget="m""#) && button.contains("By name"));
+        assert!(!button.contains("Most people first"));
+        assert_eq!(menu.matches("<a ").count(), all.len());
+        assert_eq!(menu.matches("aria-current").count(), 1);
     }
 
     /// A locked switch says why and sends nothing.

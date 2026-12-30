@@ -4,10 +4,11 @@
 
 use super::*;
 use crate::draw::{n1, percent, ratio};
-use crate::list_cells::{Column, Days, cell, count_of, days_line, fold, names, search_box};
+use crate::list_cells::{Column, Days, count_of, days_line, fold, names, said_cell, search_box};
+use crate::measure::day_words;
 use crate::page_head::{PageHead, days_read, page_head};
 use crate::rows::{ListLine, filter_pill, list_line, show_more};
-use crate::tables::{day_and_time, ev_pill, feature_cell, user_cell};
+use crate::tables::{day_and_time, feature_cell, user_cell};
 use openlens_engine::events_summary::{EventDay, EventsSummary};
 use openlens_engine::tracking::Declared;
 use openlens_engine::{EventQuery, LatestRelease};
@@ -146,8 +147,7 @@ fn bars(s: &EventCount<'_>, tz: &str) -> Markup {
         let day = s.days.get(at).map_or("", |d| d.day.as_str());
         said.push_str(&format!(". {name} came on {}", days_read(day, day)));
     }
-    let of = |i: usize| s.days.get(i).map(|d| days_read(&d.day, &d.day));
-    let last = s.days.len().saturating_sub(1);
+    let every = s.days.len().div_ceil(4).max(1);
     html! {
         svg.colbars width="100%" height=(HEIGHT) role="img" aria-label=(said) {
             line.zero x1="0" x2="100%" y1=(n1(BOTTOM)) y2=(n1(BOTTOM)) {}
@@ -166,8 +166,9 @@ fn bars(s: &EventCount<'_>, tz: &str) -> Markup {
                 line.join x1=(x) x2=(x) y1="4" y2=(n1(BOTTOM)) {}
                 text x=(x) y="13" dx=(if left { "6" } else { "-6" }) text-anchor=(if left { "start" } else { "end" }) { (name) }
             }
-            @if let Some(day) = of(0) { text.ax x="0" y=(HEIGHT - 6.0) { (day) } }
-            @if last > 0 { @if let Some(day) = of(last) { text.ax x="100%" y=(HEIGHT - 6.0) text-anchor="end" { (day) } } }
+            @for (i, d) in s.days.iter().enumerate().step_by(every) {
+                text.ax x=(percent((i as f64 + 0.5) / n)) y=(HEIGHT - 6.0) text-anchor="middle" { (day_words(&d.day, "%-d %b")) }
+            }
         }
         details.as-table {
             summary.small.muted { "Show as a table" }
@@ -189,7 +190,7 @@ fn curve_card(pid: &str, v: &EventsView<'_>, tz: &str) -> Markup {
         section.card.ev-count aria-label="How many" {
             div.title-row {
                 h2 { (counted(v.query)) }
-                a.small href={ "/p/" (pid) "/settings/data" } { (icon("download")) "Download" }
+                a.btn.ghost href={ "/p/" (pid) "/settings/data" } { (icon("download")) "Download" }
             }
             @match &v.curve {
                 Curve::Counting => p.muted role="status" { "Counting them…" },
@@ -218,10 +219,17 @@ const PERSON: Column<'static> = ("Person", true);
 const PAGE: Column<'static> = ("Page", true);
 const BROWSER: Column<'static> = ("Browser", false);
 
-/// When an event came, as people say it: "Today, 14:01".
-fn said(day: &str, time: &str) -> String {
-    let minute = time.get(..5).unwrap_or(time);
-    format!("{day}, {minute}")
+/// Today in the time zone `tz`.
+pub(crate) fn today_in(tz: &str) -> Option<chrono::NaiveDate> {
+    let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    day_and_time(&now, tz).0.parse().ok()
+}
+
+/// When something came, as people say it: "Today, 14:01".
+pub(crate) fn said(ts: &str, tz: &str, today: Option<chrono::NaiveDate>) -> String {
+    let (day, time) = day_and_time(ts, tz);
+    let minute = time.get(..5).unwrap_or(&time);
+    format!("{}, {minute}", day_word(&day, today))
 }
 
 /// A day beside today: "Today", "Yesterday", "26 December".
@@ -236,7 +244,7 @@ fn day_word(day: &str, today: Option<chrono::NaiveDate>) -> String {
 /// One event. Its links are in what it opens on.
 fn event_line(pid: &str, r: &EventRow, tz: &str, today: Option<chrono::NaiveDate>) -> Markup {
     let (day, time) = day_and_time(&r.timestamp, tz);
-    let when = said(&day_word(&day, today), &time);
+    let when = said(&r.timestamp, tz, today);
     let none = || html! { span.muted { "Not sent" } };
     let text = |v: &Option<String>| html! { @match v { Some(v) => (v), None => (none()) } };
     let watch = html! {
@@ -247,11 +255,11 @@ fn event_line(pid: &str, r: &EventRow, tz: &str, today: Option<chrono::NaiveDate
     list_line(&ListLine {
         id: None,
         cells: html! {
-            span.ll-title { strong { time datetime=(day) { (when) } } }
-            (cell(EVENT, ev_pill(&r.event)))
-            (cell(PERSON, html! { (r.distinct_id) }))
-            (cell(PAGE, html! { @match &r.path { Some(p) => code { (p) }, None => span.muted { "None" } } }))
-            (cell(BROWSER, html! { @match &r.browser { Some(b) => (b), None => span.muted { "Not known" } } }))
+            span.ll-title { time datetime=(day) { (when) } }
+            (said_cell(EVENT, html! { code { (r.event) } }))
+            (said_cell(PERSON, html! { strong { (r.distinct_id) } }))
+            (said_cell(PAGE, html! { @match &r.path { Some(p) => code { (p) }, None => span.muted { "None" } } }))
+            (said_cell(BROWSER, html! { @match &r.browser { Some(b) => span.muted { (b) }, None => span.muted { "Not known" } } }))
         },
         facts: vec![
             ("Time", html! { span.num { (day) " " (time) } }),
@@ -313,8 +321,7 @@ fn list_card(pid: &str, f: &Filters, v: &EventsView<'_>) -> Markup {
     let q = v.query;
     let later = q.before.is_some();
     let used = in_use(q);
-    let today = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    let today = day_and_time(&today, &f.tz).0.parse().ok();
+    let today = today_in(&f.tz);
     html! {
         section.card.ev-list aria-label="The events" {
             h2 { @match q.sort.as_deref() { Some("event") => "By event name", Some("person") => "By person", _ => "The latest" } }

@@ -35,7 +35,7 @@ fn outcome(p: &Past) -> &'static str {
 pub(super) fn issue(url: &str) -> Markup {
     html! {
         @if url.starts_with("https://") {
-            a href=(url) rel="noopener noreferrer" { "The issue" (icon("external")) }
+            a href=(url) rel="noopener noreferrer" { "The issue" " " (icon("external")) }
         } @else { (url) }
     }
 }
@@ -58,6 +58,7 @@ fn past(pid: &str, p: &Past) -> Markup {
             @if let Some(why) = &p.reason { " " q { (why) } }
             @if let Some(u) = &p.issue { " " (issue(u)) }
             @if let Some(m) = p.measure.as_ref().filter(|_| p.state == Outcome::Shipped) {
+                br; (m.label)
                 div.nc-past { (measure(m)) }
                 @if let Some(d) = &m.days { span.muted.small { "Read from " (day_in_words(&d.from.to_string())) " to " (day_in_words(&d.to.to_string())) "." } }
             }
@@ -129,11 +130,9 @@ pub fn recommendation(
                     p.muted.small { "Not read now: " (v.unavailable.join("; ")) }
                 }
                 @if let Some(a) = &v.action {
-                    article.ncard.card.on {
-                        (card::front(a, &v.predictions, curves))
-                        (card::details(a))
-                        @if admin && open.is_some() { (ask(a, &base, "")) }
-                        @if open.is_some() { (foot(a, &base, None, admin)) }
+                    article.ncard.on {
+                        (card::body(a, &v.predictions, curves, &html! {}, None))
+                        @if open.is_some() { (foot(a, &base, None, admin, "")) }
                         @if admin && open.is_some() { (why(a, &base, "")) }
                     }
                 } @else {

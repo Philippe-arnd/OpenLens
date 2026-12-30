@@ -43,6 +43,13 @@ const HEIGHT: f64 = 240.0;
 const TOP: f64 = 24.0;
 const BOTTOM: f64 = 214.0;
 
+/// The places on the drawing for `n` bars, and those left free before the
+/// first one: a few bars stay in the middle and are not giant.
+fn places(n: usize) -> (f64, f64) {
+    let all = n.max(5) as f64;
+    (all, (all - n as f64) / 2.0)
+}
+
 /// Whether the text of column `i` of `n` is written: all of them when they
 /// are few, else about six.
 fn labelled(i: usize, n: usize) -> bool {
@@ -76,7 +83,8 @@ pub fn columns(label: &str, columns: &[Column<'_>]) -> Markup {
         BOTTOM
     };
     let height = |v: f64| (BOTTOM - TOP) * ratio(finite(v).max(0.0), up + down);
-    let width = 1.0 / n as f64;
+    let (places, free) = places(n);
+    let width = 1.0 / places;
     // The parts of a column: where each starts and how tall it is.
     let stack = |parts: &[Part<'_>], above: bool| -> Vec<(f64, f64, Tone)> {
         let mut edge = zero;
@@ -95,7 +103,7 @@ pub fn columns(label: &str, columns: &[Column<'_>]) -> Markup {
         svg.colbars width="100%" height=(HEIGHT) role="img" aria-label=(label) {
             line.zero x1="0" x2="100%" y1=(n1(zero)) y2=(n1(zero)) {}
             @for (i, c) in columns.iter().enumerate() {
-                @let x = i as f64 * width;
+                @let x = (i as f64 + free) * width;
                 @let mid = percent(x + width / 2.0);
                 @for (y, h, tone) in stack(&c.up, true).into_iter().chain(stack(&c.down, false)) {
                     rect class=(tone.class()) x=(percent(x + width * 0.15)) width=(percent(width * 0.7)) y=(n1(y)) height=(n1(h)) rx="3" {}
@@ -122,7 +130,8 @@ fn columns_table(columns: &[Column<'_>]) -> Markup {
                     li {
                         strong { (c.label) }
                         @if !c.value.is_empty() { ": " (c.value) }
-                        @for p in c.up.iter().chain(&c.down) { ", " (p.name) " " (p.text) }
+                        // One part that is the whole is said once.
+                        @for p in c.up.iter().chain(&c.down).filter(|p| c.up.len() + c.down.len() > 1 || p.text != c.value) { ", " (p.name) " " (p.text) }
                     }
                 }
             }
@@ -173,12 +182,13 @@ pub fn steps(label: &str, steps: &[Step<'_>]) -> Markup {
             (TOP + floor) / 2.0
         }
     };
-    let width = 1.0 / n as f64;
+    let (places, free) = places(n);
+    let width = 1.0 / places;
     html! {
         svg.colbars width="100%" height=(HEIGHT) role="img" aria-label=(label) {
             line.zero x1="0" x2="100%" y1=(BOTTOM) y2=(BOTTOM) {}
             @for (i, s) in steps.iter().enumerate() {
-                @let x = i as f64 * width;
+                @let x = (i as f64 + free) * width;
                 @let mid = percent(x + width / 2.0);
                 @let (a, b) = (s.start.map_or(BOTTOM, y), y(s.end));
                 @let top = a.min(b);
@@ -214,6 +224,18 @@ pub struct Pair<'a> {
     pub tone: Tone,
 }
 
+/// Which dot is which in [`pairs`], beside the title of the card. `tone` is
+/// the colour of the first group.
+#[must_use]
+pub fn pairs_legend(first: &str, second: &str, tone: Tone) -> Markup {
+    html! {
+        div class={ "legend cmp " (tone.class()) } aria-hidden="true" {
+            span { svg width="12" height="12" { circle.full cx="6" cy="6" r="5" {} } (first) }
+            span { svg width="12" height="12" { circle.hollow cx="6" cy="6" r="4.5" {} } (second) }
+        }
+    }
+}
+
 /// Values against others, on one scale: a full dot for the first group
 /// (`first`: "Left"), a hollow one for the second (`second`: "Stayed"), and
 /// a pale band between the two.
@@ -227,10 +249,6 @@ pub fn pairs(first: &str, second: &str, pairs: &[Pair<'_>]) -> Markup {
     let x = |v: f64| percent(0.02 + 0.96 * ratio(finite(v), most));
     html! {
         div.cmp {
-            p.legend aria-hidden="true" {
-                span { svg width="12" height="12" { circle.full cx="6" cy="6" r="5" {} } (first) }
-                span { svg width="12" height="12" { circle.hollow cx="6" cy="6" r="4.5" {} } (second) }
-            }
             @for p in pairs {
                 div class={ "cmp-row " (p.tone.class()) } {
                     div.cmp-top {
@@ -420,9 +438,11 @@ mod tests {
         }
         let html = pairs("Left", "Stayed", &[pair(0.44, 0.14)]).into_string();
         let cx = numbers(&html, "cx");
-        // After the two dots of the legend: the second group, then the first.
-        assert!(cx[2] < cx[3], "{cx:?}");
+        // The second group, then the first.
+        assert!(cx[0] < cx[1], "{cx:?}");
         assert!(html.contains("Last seen on Reports: Left 44%, Stayed 14%"));
+        let legend = pairs_legend("Left", "Stayed", Tone::Lost).into_string();
+        assert!(legend.contains("tone-lost") && legend.find("Left") < legend.find("Stayed"));
     }
 
     /// The value and its limit are both inside, also far past the limit.

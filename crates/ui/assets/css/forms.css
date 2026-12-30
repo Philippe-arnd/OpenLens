@@ -94,10 +94,10 @@
   label.switch small { display: block; color: var(--muted); font-size: var(--step--1); }
   label.switch input[type=checkbox]:not([role=switch]) { flex: none; margin: 3px 0 0; accent-color: var(--bad); }
   input[role=switch] { appearance: none; flex: none; position: relative; width: 36px; height: 20px;
-    margin: 1px 0 0; padding: 0; border: 0; border-radius: var(--r-pill); background: color-mix(in oklab, var(--muted) 45%, var(--line)); cursor: pointer; }
+    margin: 1px 0 0; padding: 0; border: 0; border-radius: var(--r-pill); background: var(--muted); cursor: pointer; }
   input[role=switch]::before { content: ""; position: absolute; top: 2px; left: 2px;
     width: 16px; height: 16px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px color-mix(in oklab, var(--ink) 25%, transparent); }
-  input[role=switch]:checked { background: var(--accent); }
+  input[role=switch]:checked { background: var(--ink); }
   input[role=switch]:checked::before { left: 18px; }
 
 }

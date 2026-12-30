@@ -3,10 +3,10 @@
   .acc-n { flex: 0 0 190px; } .acc-n .small { display: block; }
   .acc-limits { margin: 0 0 12px; } .acc-limits summary { min-height: 32px; align-content: center; cursor: pointer; color: var(--muted); }
   .acc-limits form { padding: 8px 0 12px; }
-  .ppl-role { flex: 0 0 90px; color: var(--ink-2); overflow-wrap: anywhere; } .ppl-days { flex: 0 0 196px; } .ppl-seen { flex: 0 0 110px; } .ppl-state { flex: 0 0 42px; }
+  .ppl-role { flex: 0 0 90px; color: var(--ink-2); overflow-wrap: anywhere; } .ppl-days { flex: 0 0 196px; } .ppl-seen { flex: 0 0 110px; } .ppl-state { flex: 0 0 42px; color: var(--c-text); }
   @media (max-width: 640px) {
     .lline .ll-title:has(~ .ppl-days) { flex: 1 1 0; } .ppl-seen, .ppl-state { flex: 0 0 auto; }
-    .ppl-role, .ppl-days { order: 1; flex: 1 0 100%; } :is(.ppl-role, .ppl-state):has(> :empty), .ppl-role:empty { display: none; }
+    .ppl-role, .ppl-days { order: 1; flex: 1 0 100%; } .ppl-days svg { width: 100%; } :is(.ppl-role, .ppl-state):has(> :empty), .ppl-role:empty { display: none; }
     .acc-n { flex: 1 1 40%; } .acc-n:last-of-type { flex-basis: 100%; }
     .acc-limits summary { min-height: 44px; }
   }

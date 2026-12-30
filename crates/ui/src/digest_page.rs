@@ -62,8 +62,9 @@ pub fn digest(p: &ProjectInfo<'_>, v: &DigestView<'_>) -> Markup {
         about: Some(html! {
             "A week, Monday to Sunday in UTC, against the 7 days before it, on production. "
             @if matches!(v.email, DigestEmail::Choice(_) | DigestEmail::BySettings | DigestEmail::Nobody) {
-                "The same text goes by email every Monday, with links to each page."
+                "The same text goes by email every Monday, with links to each page. "
             }
+            (by_email(v.email))
         }),
         line: html! {
             "Week of " (monday)
@@ -78,11 +79,14 @@ pub fn digest(p: &ProjectInfo<'_>, v: &DigestView<'_>) -> Markup {
         "Weekly digest",
         Some(p),
         html! {
+            // Outside of the rest: the shell puts the tabs under it.
+            (page_head(&head))
             div.digest {
-                (page_head(&head))
-                (by_email(v.email))
+                @if v.email == DigestEmail::Unread {
+                    p.muted { "Whether it is emailed to you could not be read now." }
+                }
                 @if let Some(p) = &d.population { (crate::population_note(&p.note)) }
-                section.card.pad aria-label="The week in short" { p.dg-story { (d.story.join(" ")) } }
+                section.card.pad aria-label="The week in short" { p.dg-story { (story(&d.story)) } }
                 div.dg-cards {
                     (the_numbers(d))
                     @if !shared() { (to_decide(p.id, d)) }
@@ -108,10 +112,22 @@ fn email_switch(pid: &str, on: bool) -> Markup {
     }
 }
 
-/// Why the reader has no switch for the email.
+/// The sentences of the week, with what the first one opens on in bold: how
+/// many people came.
+fn story(said: &[String]) -> Markup {
+    let all = said.join(" ");
+    html! {
+        @match all.split_once(", ") {
+            Some((who, rest)) => { strong { (who) } ", " (rest) },
+            None => (all),
+        }
+    }
+}
+
+/// Why the reader has no switch for the email, behind the ⓘ of the page.
 fn by_email(email: DigestEmail) -> Markup {
     let said = match email {
-        DigestEmail::Nothing | DigestEmail::Choice(_) => return html! {},
+        DigestEmail::Nothing | DigestEmail::Choice(_) | DigestEmail::Unread => return html! {},
         DigestEmail::ToSet(what) => format!("By email: {what}."),
         DigestEmail::NoSender => {
             "By email: not yet, the server has no address to send from. An admin can set it."
@@ -122,9 +138,8 @@ fn by_email(email: DigestEmail) -> Markup {
                 .to_owned()
         }
         DigestEmail::BySettings => "Sent to you by the server's settings.".to_owned(),
-        DigestEmail::Unread => "Whether it is emailed to you could not be read now.".to_owned(),
     };
-    html! { p.muted { (said) } }
+    html! { (said) }
 }
 
 /// The weeks that can be read, as a form that works without a script.
@@ -173,12 +188,12 @@ fn moved(m: &Measure) -> Markup {
             let tone = if wanted { Tone::Better } else { Tone::Worse };
             rows::state(&by, tone)
         }
+        // "+0" once rounded.
+        _ if !by.contains(|c: char| matches!(c, '1'..='9')) => {
+            html! { span.muted { "No change" } }
+        }
         _ => {
-            let glyph = match m.change {
-                Some(c) if c > 0.0 => "up",
-                Some(c) if c < 0.0 => "down",
-                _ => "right",
-            };
+            let glyph = if by.starts_with('+') { "up" } else { "down" };
             html! { span.muted { (icon(glyph)) (by) } }
         }
     }
@@ -209,16 +224,14 @@ fn the_numbers(d: &Digest) -> Markup {
                         span.dg-name {
                             strong { (m.name) }
                             @if let Some(n) = map_note(d, m) { span.muted.small { (n) } }
+                            @if m.now.is_none() { span.muted.small { (m.note.unwrap_or("Not measured")) } }
                         }
-                        @match m.value() {
-                            Some(now) => {
-                                span.dg-value {
-                                    strong.num { (now) } " "
-                                    span.muted.small { @match m.value_before() { Some(b) => { (b) " before" }, None => "not measured before" } }
-                                }
-                                span.dg-moved { (moved(m)) }
-                            },
-                            None => span.muted.small { (m.note.unwrap_or("Not measured")) },
+                        @if let Some(now) = m.value() {
+                            span.dg-value {
+                                strong.num { (now) } " "
+                                span.muted.small { @match m.value_before() { Some(b) => { (b) " before" }, None => "not measured before" } }
+                            }
+                            span.dg-moved { (moved(m)) }
                         }
                     }
                 }
@@ -251,7 +264,7 @@ fn to_decide(pid: &str, d: &Digest) -> Markup {
             h2 id="dg-decide" { "To decide" }
             @if let Some(w) = &d.decisions {
                 @for t in w.titles.iter().take(DECISIONS) { (line(Some(actions.clone()), t, "")) }
-                p.dg-all { a.btn href=(actions) { @if w.waiting == 1 { "Decide" } @else { "See the " (w.waiting) } } }
+                p.dg-all { a.btn href=(actions) { @if w.waiting == 1 { "See it" } @else { "See the " (w.waiting) } } }
             } @else if d.week.past() {
                 p.muted { "What waited that week is not kept. " a href=(actions) { "Next actions" } " has what waits now." }
             } @else if not_read(d, "the decisions waiting") {
@@ -320,7 +333,7 @@ fn what_people_said(pid: &str, v: &DigestView<'_>) -> Markup {
             } @else {
                 p.muted { "Nobody sent feedback this week." }
             }
-            p.dg-all { a.btn href={ "/p/" (pid) "/feedback" } { "All feedback" } }
+            p.dg-all { a.btn.ghost href={ "/p/" (pid) "/feedback" } { "All feedback" } }
         }
     }
 }

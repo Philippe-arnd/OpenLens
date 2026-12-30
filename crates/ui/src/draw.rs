@@ -22,6 +22,8 @@ pub enum Tone {
     Lost,
     /// Grey: nothing to point at.
     Quiet,
+    /// Dark: a count that is not people, or a time.
+    Ink,
 }
 
 impl Tone {
@@ -36,6 +38,7 @@ impl Tone {
             Self::Worse => "tone-worse",
             Self::Lost => "tone-lost",
             Self::Quiet => "tone-quiet",
+            Self::Ink => "tone-ink",
         }
     }
 
@@ -48,7 +51,7 @@ impl Tone {
             Self::Close => "circle-equal",
             Self::Worse => "circle-alert",
             Self::Lost => "arrow-down-right",
-            Self::Quiet => "minus",
+            Self::Quiet | Self::Ink => "minus",
         }
     }
 }

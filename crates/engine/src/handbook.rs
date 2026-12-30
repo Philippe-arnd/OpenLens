@@ -385,6 +385,10 @@ pub struct Handbook {
     pub health_read_at: Option<String>,
     /// What to know before reading it, in sentences.
     pub notes: Vec<String>,
+    /// Those of the notes that only explain the page: nothing is missing and
+    /// there is nothing to do.
+    #[serde(skip)]
+    pub asides: Vec<String>,
     /// The areas, in the map's order; the features without one last.
     pub areas: Vec<Area>,
     /// The same, in Markdown.
@@ -494,19 +498,19 @@ pub fn build(s: &Sources<'_>) -> Handbook {
     }
     // The features without an area last.
     areas.sort_by_key(|a| a.name.is_none());
-    let mut notes = Vec::new();
+    let (mut notes, mut asides) = (Vec::new(), Vec::new());
     match s.health {
         None => notes.push(
             "The health numbers are being read in the background, two features at a time: reload in a minute."
                 .to_owned(),
         ),
-        Some(r) => notes.push(format!(
+        Some(r) => asides.push(format!(
             "Health read {} UTC, as each feature's page says it; it is read again after an hour.",
             r.at.format("%Y-%m-%d %H:%M")
         )),
     }
     if let Some(p) = uses.and_then(|u| u.period.as_ref()) {
-        notes.push(format!(
+        asides.push(format!(
             "“Used by” covers the period of Home ({p}); the health covers the last 30 days."
         ));
     }
@@ -525,10 +529,11 @@ pub fn build(s: &Sources<'_>) -> Handbook {
             if not_routed == 1 { " is" } else { "s are" }
         ));
     }
-    notes.push(
+    asides.push(
         "Tickets are listed under a feature when their metric or subject names it, so a list may be partial."
             .to_owned(),
     );
+    notes.extend(asides.iter().cloned());
     let mut h = Handbook {
         project: s.project.to_owned(),
         environment: s.environment.to_owned(),
@@ -540,6 +545,7 @@ pub fn build(s: &Sources<'_>) -> Handbook {
         use_period: uses.and_then(|u| u.period.clone()),
         health_read_at: s.health.map(|r| r.at.to_rfc3339()),
         notes,
+        asides,
         areas,
         markdown: String::new(),
     };

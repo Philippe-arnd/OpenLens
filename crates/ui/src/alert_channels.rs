@@ -445,7 +445,6 @@ fn email(v: &ChannelsCard<'_>, project: &str, e: &EmailLine) -> Markup {
         actions: html! {
             @if v.admin {
                 (crate::project_settings::switch_button(&format!("/p/{project}/settings/alerts"), "email", "Alerts by email", e.on))
-                span { @if e.on { "On" } @else { "Off" } }
             }
         },
         open: v.edit == Some("email"),
@@ -522,7 +521,7 @@ pub fn alert_channels_card(v: &ChannelsCard<'_>) -> Markup {
             @if v.admin {
                 div.actions {
                     (add(v))
-                    form.inline method="post" action=(test) { button.btn type="submit" { "Send a test" } }
+                    form.inline method="post" action=(test) { button.btn.ghost type="submit" { "Send a test" } }
                 }
             }
         }
@@ -551,7 +550,7 @@ pub fn alert_channels_page(v: &ChannelsCard<'_>, notice: Option<&str>) -> Markup
         "Alert channels",
         None,
         html! {
-            (crate::page_head::admin_head(html! { "Webhooks and ntfy topics that say when something is wrong. What raises an alert stays the choice of each project." }))
+            (crate::page_head::admin_head(html! { "Webhooks and ntfy topics that say when something is wrong. What raises an alert stays the choice of each project." }, html! { "Shared by every project" }, html! {}))
             @if let Some(n) = notice { (channel_notice(n)) }
             @if let Some(f) = v.failed { (f.errors.summary()) }
             (refused(v))

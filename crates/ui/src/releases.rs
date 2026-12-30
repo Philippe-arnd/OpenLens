@@ -83,20 +83,31 @@ fn now(v: &ReleasesView<'_>) -> String {
     said.join(", ")
 }
 
-/// The choice of an environment: a plain form, sent as soon as one is
-/// picked.
+/// The choice of an environment.
 fn environments(page: &str, v: &ReleasesView<'_>) -> Markup {
-    html! {
-        @if v.environments.len() > 1 || v.asked.is_some() {
-            form.rl-env method="get" action=(page) data-autosubmit {
-                select name="env" aria-label="Environment" {
-                    option value="" selected[v.asked.is_none()] { "Every environment" }
-                    @for e in v.environments { option value=(e) selected[v.asked == Some(e.as_str())] { (e) } }
-                }
-                button.btn type="submit" { "Show" }
-            }
-        }
+    if v.environments.len() < 2 && v.asked.is_none() {
+        return html! {};
     }
+    let hrefs: Vec<String> = v
+        .environments
+        .iter()
+        .map(|e| format!("{page}?env={}", url_enc(e)))
+        .collect();
+    let choice = |label, href, on| crate::rows::Choice {
+        label,
+        count: None,
+        href,
+        on,
+    };
+    let mut all = vec![choice("Every environment", page, v.asked.is_none())];
+    for (e, href) in v.environments.iter().zip(&hrefs) {
+        all.push(choice(
+            e.as_str(),
+            href.as_str(),
+            v.asked == Some(e.as_str()),
+        ));
+    }
+    crate::rows::choice_menu("rl-env", "Environment", &all)
 }
 
 /// The dialog that compares two releases: a GET form, so that the address of
@@ -145,7 +156,7 @@ fn compare_two(page: &str, v: &ReleasesView<'_>) -> Markup {
 }
 
 /// How the states, the numbers and the notes of a release are made.
-fn how(v: &ReleasesView<'_>) -> Markup {
+fn how(v: &ReleasesView<'_>, hook: &str) -> Markup {
     html! {
         details.card.disclose {
             summary { h2 { "How releases are compared" } (icon("chev")) }
@@ -161,6 +172,7 @@ fn how(v: &ReleasesView<'_>) -> Markup {
                 p.muted.small { strong { "Numbers" } ": each measure gives its value before and now, the range the difference lies in 95 times in 100, however often you look, and both samples: a wide range says how little a few sessions tell. A change is clear when its range leaves out zero. "
                     strong { "Finding" } ": OpenLens writes no verdict. You or your agent read the numbers and record a conclusion, shown with its author and date; until then a release is not analysed yet. Users are compared with the release before it in the same environment." }
                 p.muted.small { strong { "Release notes" } ": " (crate::release_notes::HOW) }
+                @if !v.list.releases.is_empty() { p.small { a href=(hook) { "What makes a release" } } }
                 @if let Some(why) = &v.list.notes.unavailable { p.small { "Release notes are not available: " (why) } }
             }
         }
@@ -189,8 +201,7 @@ pub fn releases(p: &ProjectInfo<'_>, v: &ReleasesView<'_>) -> Markup {
                 (crate::release_top::card(p.id, v))
                 (crate::releases_list::card(p.id, v))
             }
-            @if !r.releases.is_empty() { p.small { a href=(hook) { "What makes a release" } } }
-            (how(v))
+            (how(v, &hook))
             @match v.delivery {
                 Some(d) => (crate::delivery::delivery_card(d)),
                 None => section.card { h2 { "Delivery" } p.muted { "Could not be read now. Reload to try again." } },

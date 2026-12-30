@@ -114,7 +114,7 @@ async fn ask_for_more_reaches_the_agent_and_its_answer_comes_back() {
         "{said}"
     );
     // On the card it is about, each form with the mark of that card (#1329).
-    assert!(said.contains(&format!(r#"class="ncard card on" id="card-{id}""#)));
+    assert!(said.contains(&format!(r#"class="ncard on" id="card-{id}""#)));
     let marks = said
         .matches(&format!(r#"name="seen" value="{mark}""#))
         .count();

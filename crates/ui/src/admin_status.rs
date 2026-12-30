@@ -91,11 +91,12 @@ fn project_line<'a>(
     let value = html! {
         @match &r.environments {
             Some(_) if shown => {
-                "Shown"
-                @if !r.public_name.is_empty() && r.public_name != r.name { " as " (r.public_name) }
-                @if r.link && r.address.is_some() { ", with a link to the app" }
+                @let named = !r.public_name.is_empty() && r.public_name != r.name;
+                @let linked = r.link && r.address.is_some();
+                @if named { "Shown as " (r.public_name) @if linked { ", with a link to the app" } }
+                @else if linked { "With a link to the app" }
             }
-            Some(_) => { span.muted { "Not shown" } }
+            Some(_) => {}
             None => { span.muted { "Its own status page is off" } }
         }
     };
@@ -106,7 +107,7 @@ fn project_line<'a>(
             a.btn.ghost.sm href={ "/p/" (url_enc(&r.project)) "/settings/sharing#status-page" } { "Turn it on" span.sr-only { ": " (r.name) } }
         } @else if shown || !full {
             (switch_form(PAGE, "show", &label, shown, field))
-        }
+        } @else { (crate::list_cells::on_off(false)) }
     };
     let form = (shown && r.environments.is_some()).then(|| LineForm {
         action: PAGE,
@@ -118,7 +119,8 @@ fn project_line<'a>(
         note,
         form,
         action,
-        ..Line::shown(key, &r.name, value)
+        value,
+        ..Line::switch(key, &r.name, shown, html! {})
     }
 }
 
@@ -142,15 +144,17 @@ fn page_card(v: &InstanceStatusSettings<'_>, visible: usize) -> Markup {
     };
     let lines = [
         Line {
-            note: "Off: the page, its data, its badge and its feed answer that they do not exist.",
-            action: switch_button(PAGE, "enabled", "Show a public status page", v.enabled),
-            ..Line::shown(
+            note: if v.enabled {
+                ""
+            } else {
+                "Off: the page, its data, its badge and its feed answer that they do not exist."
+            },
+            value: html! { (v.url) },
+            ..Line::switch(
                 "page",
                 "Show a public status page",
-                html! {
-                    @if v.enabled { "On" } @else { span.muted { "Off" } }
-                    br; span.muted { (v.url) }
-                },
+                v.enabled,
+                switch_button(PAGE, "enabled", "Show a public status page", v.enabled),
             )
         },
         Line {
@@ -170,8 +174,7 @@ fn page_card(v: &InstanceStatusSettings<'_>, visible: usize) -> Markup {
     ];
     html! {
         section.card.wide #instance-status aria-labelledby="page-h" {
-            (card_head("page-h", "Page", Some(html! { "Each project shown is a section with what its own status page shows: its state, 90 days, announcements and maintenance. For a host name of its own, such as status.example.com, see the deploy guide." }), html! {}))
-            p.muted { "Anyone can open it, without an account. It never shows an error or a person, nor the address of an app unless you link it." }
+            (card_head("page-h", "Page", Some(html! { "Anyone can open it, without an account. It never shows an error or a person, nor the address of an app unless you link it. Each project shown is a section with what its own status page shows: its state, 90 days, announcements and maintenance. For a host name of its own, such as status.example.com, see the deploy guide." }), html! {}))
             (setting_lines(of, &lines))
             @if v.enabled {
                 @if visible == 0 { p { "No project is shown yet, so the page answers that it does not exist." } }
@@ -210,13 +213,12 @@ pub fn instance_status_settings(v: &InstanceStatusSettings<'_>) -> Markup {
         "Instance status page",
         None,
         html! {
-            (crate::page_head::admin_head(html! { "One public page for all your apps." }))
+            (crate::page_head::admin_head(html! { "A page that says whether your apps are up. Anyone can open it." }, html! { "One public page for all your apps" }, html! {}))
             @if let Some(n) = v.notice { (flash(n)) }
             @if above { (v.errors.summary()) }
             (page_card(v, visible))
             section.card.wide aria-labelledby="shows-h" {
-                (card_head("shows-h", "What it shows", None, html! {}))
-                p.muted { "A project needs its own status page first, in its settings, under Sharing." }
+                (card_head("shows-h", "What it shows", Some(html! { "A project needs its own status page first, in its settings, under Sharing." }), html! {}))
                 @if full { p { "The page holds " (v.max) " projects at most. Take one off to show another." } }
                 @if lines.is_empty() { p.muted { "No project yet." } } @else { (setting_lines(of, &lines)) }
             }

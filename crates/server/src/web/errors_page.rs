@@ -88,11 +88,14 @@ async fn errors_content(
         routes::List::run(&state, &caller, routes_in),
         dependencies::List::run(&state, &caller, deps_in)
     );
-    let (mut b, list) = match (b, list) {
+    let (mut b, mut list) = match (b, list) {
         (Ok(b), Ok(list)) => (b, list),
         (Err(e), _) => return cant_show(&e.to_string()),
         (_, Err(e)) => return cant_show(&e.to_string()),
     };
+    for place in list.groups.iter_mut().flat_map(|g| &mut g.group.places) {
+        place.0 = feature_name(map.as_ref().map(|(m, _)| m), &place.0);
+    }
     b.window = Some(list.period.window());
     crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
     let goal = goal_of(&state, &p.id, &list);

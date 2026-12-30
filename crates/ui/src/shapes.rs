@@ -1,5 +1,5 @@
 //! Three small drawings of UI v4 (#1302): a value on a line with its range
-//! and its goal, one square per day, one bar per day. Plain SVG made by the
+//! and its goal, one mark per day, one bar per day. Plain SVG made by the
 //! server; the numbers and the standing come from the engine.
 
 use maud::{Markup, html};
@@ -72,11 +72,21 @@ fn sentence(r: &RangeLine<'_>) -> String {
     out
 }
 
-/// A value on its line: the side of the goal lightly shaded, the 95% range
+/// A value on its line: the side of the goal a little darker, the 95% range
 /// as a thick pale line, a dot on the value and a line on the goal. The
 /// scale holds all of them with a margin, whatever their distance.
 #[must_use]
 pub fn range_line(r: &RangeLine<'_>) -> Markup {
+    on_scale(r, None)
+}
+
+/// [`range_line`] from zero to `most`: lines under each other on one scale.
+#[must_use]
+pub fn range_line_to(r: &RangeLine<'_>, most: f64) -> Markup {
+    on_scale(r, Some(most))
+}
+
+fn on_scale(r: &RangeLine<'_>, most: Option<f64>) -> Markup {
     let all = || {
         [
             Some(r.value),
@@ -90,24 +100,23 @@ pub fn range_line(r: &RangeLine<'_>) -> Markup {
         .flatten()
         .filter(|v| v.is_finite())
     };
-    let low = all().fold(f64::INFINITY, f64::min);
-    let high = all().fold(f64::NEG_INFINITY, f64::max);
-    let x = |v: f64| {
-        percent(if high > low {
+    let low = most.map_or_else(|| all().fold(f64::INFINITY, f64::min), |_| 0.0);
+    let high = most.unwrap_or_else(|| all().fold(f64::NEG_INFINITY, f64::max));
+    let part = |v: f64| {
+        if high > low {
             0.08 + 0.84 * ratio(v - low, high - low)
         } else {
             0.5
-        })
+        }
     };
+    let x = |v: f64| percent(part(v));
     html! {
         svg class={ "rline " (Tone::from(r.standing).class()) } width="100%" height="34" role="img" aria-label=(sentence(r)) {
             rect.track x="0" y="11" width="100%" height="12" rx="6" {}
             @if let Some(g) = r.goal {
-                @let at = x(g.target);
+                @let at = part(g.target);
                 // The side where the owner wants to be.
-                svg x=(if g.up { at.as_str() } else { "0" }) y="11" width=(if g.up { "100%" } else { at.as_str() }) height="12" overflow="hidden" {
-                    rect.wanted x=(if g.up { "-6" } else { "0" }) width="100%" height="12" rx="6" {}
-                }
+                rect.wanted x=(percent(if g.up { at } else { 0.0 })) y="11" width=(percent(if g.up { 1.0 - at } else { at })) height="12" rx="6" {}
             }
             @if let Some(range) = r.range {
                 line.range x1=(x(range.low)) x2=(x(range.high)) y1="17" y2="17" {}
@@ -125,24 +134,25 @@ pub fn range_line(r: &RangeLine<'_>) -> Markup {
 pub enum DayMark {
     /// Before the first data: a short line.
     NoData,
-    /// No visit: an empty square.
+    /// No visit: a pale mark.
     Away,
-    /// A visit: a full square.
+    /// A visit: a full mark.
     Came,
 }
 
-/// One square per day. `label` is its sentence: "9 active days of 28".
+/// One mark per day. `label` is its sentence: "9 active days of 28". Its
+/// width can be stretched: the marks fill it.
 #[must_use]
 pub fn day_squares(label: &str, days: &[DayMark]) -> Markup {
-    let width = days.len().max(1) * 11;
+    let width = days.len().max(1) * 7;
     html! {
-        svg.dsquares width=(width) height="12" viewBox={ "0 0 " (width) " 12" } role="img" aria-label=(label) {
+        svg.dsquares width=(width) height="16" viewBox={ "0 0 " (width) " 16" } preserveAspectRatio="none" role="img" aria-label=(label) {
             @for (i, d) in days.iter().enumerate() {
-                @let x = i * 11;
+                @let x = i * 7;
                 @match d {
-                    DayMark::NoData => line.none x1=(x + 3) x2=(x + 8) y1="6" y2="6" {},
-                    DayMark::Away => rect.away x=(x as f64 + 1.5) y="1.5" width="7" height="7" rx="2" {},
-                    DayMark::Came => rect.came x=(x + 1) y="1" width="8" height="8" rx="2" {},
+                    DayMark::NoData => line.none x1=(x + 1) x2=(x + 5) y1="8" y2="8" {},
+                    DayMark::Away => rect.away x=(x) y="1" width="6" height="14" rx="2" {},
+                    DayMark::Came => rect.came x=(x) y="1" width="6" height="14" rx="2" {},
                 }
             }
         }
@@ -237,9 +247,14 @@ mod tests {
     fn the_shaded_side_is_the_one_the_owner_wants() {
         let side = |up| {
             let html = range_line(&line(6.0, 8.0, up)).into_string();
-            html.split("<svg x=\"").nth(1).unwrap().to_owned()
+            let of = |name| at(&html, r#"class="wanted""#, name);
+            (of("x"), of("width"))
         };
-        assert!(side(false).starts_with("0\"") && !side(true).starts_with("0\""));
+        let (below, above) = (side(false), side(true));
+        assert!(below.0 == 0.0 && above.0 > 0.0, "{below:?} {above:?}");
+        // Neither goes past the end of the track.
+        assert!((below.1 - above.0).abs() < 0.2, "{below:?} {above:?}");
+        assert!((above.0 + above.1 - 100.0).abs() < 0.2, "{above:?}");
     }
 
     #[test]
@@ -263,6 +278,20 @@ mod tests {
         assert!(html.contains("\"Churn: 6 now.\"") && !html.contains("NaN"));
         l.value = f64::NAN;
         assert!(!range_line(&l).into_string().contains("cx=\"NaN"));
+    }
+
+    /// On one scale, the same value is at the same place on every line.
+    #[test]
+    fn lines_on_one_scale_can_be_compared() {
+        let dot = |value: f64| {
+            at(
+                &range_line_to(&line(value, 8.0, false), 30.0).into_string(),
+                "<circle",
+                "cx",
+            )
+        };
+        assert!(dot(3.0) < dot(12.0) && dot(12.0) < dot(30.0));
+        assert!((dot(12.0) * 2.0 - dot(3.0) - dot(21.0)).abs() < 0.1);
     }
 
     /// Each kind of day has its own shape, not only its own colour.

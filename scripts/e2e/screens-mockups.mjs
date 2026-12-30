@@ -6,6 +6,7 @@
 // not answer is a problem, but a dialog or a row that is not there is only
 // said in the log: a mockup may be ahead of the product.
 import { mkdirSync } from "node:fs";
+import { asked } from "./screens-ask.mjs";
 
 const P = "/p/default";
 const FEW = "/p/first-days";
@@ -21,15 +22,46 @@ const press = (...selectors) => async (tab) => {
   }
   throw new Error(`nothing to press: ${selectors.join(" or ")}`);
 };
-/** Follow the first link whose address starts with `start`. */
-const follow = (start) => async (tab) => {
-  const to = await tab.locator(`main a[href^="${start}"]`).evaluateAll((all) => all.map((a) => a.getAttribute("href")).find((h) => !/[?]|\/history$/.test(h)));
-  if (!to) throw new Error(`no link to ${start}`);
-  await tab.goto(new URL(to, tab.url()).href);
+/** The handbook once its numbers are read in the background, one line open. */
+const written = async (tab) => {
+  for (let i = 0; i < 30 && (await tab.getByText("Being read", { exact: true }).count()); i++) {
+    await tab.waitForTimeout(1_000);
+    await tab.reload();
+  }
+  await press("#f-checkout > summary")(tab);
+};
+/** Churn once its rates are counted in the background. */
+const churned = async (tab) => {
+  for (let i = 0; i < 30 && (await tab.getByText("These numbers are being counted").count()); i++) {
+    await tab.waitForTimeout(1_000);
+    await tab.reload();
+  }
+};
+/** The cards of Next actions once their curves are there: the server counts
+ * the days every ten minutes. It waits once, three minutes at most. */
+let patience = 36;
+const drawn = async (tab) => {
+  for (; patience > 0 && !(await tab.locator(".nc-card .mchart").count()); patience--) {
+    await tab.waitForTimeout(5_000);
+    await tab.reload();
+  }
+  if (!(await tab.locator(".nc-card .mchart").count())) throw new Error("no curve on a card yet");
+};
+/** The page of one recommendation: of the first card, else of a past one. */
+const recommendation = async (tab) => {
+  const card = tab.locator(".ncard");
+  if (await card.count()) {
+    await tab.goto(new URL(`${P}/actions/${(await card.first().getAttribute("id")).replace("card-", "")}`, tab.url()).href);
+    return;
+  }
+  await tab.goto(new URL(`${P}/actions/history`, tab.url()).href);
+  await press(".h-what a")(tab);
 };
 /** Drag the first decision to the left, as a thumb does. */
 const swipe = async (tab) => {
-  const box = await tab.locator(".ncard").first().boundingBox();
+  // The page has finished to come in.
+  await tab.waitForTimeout(800);
+  const box = await tab.locator(".nc-card").first().boundingBox();
   if (!box) throw new Error("no decision to swipe");
   const y = box.y + Math.min(60, box.height / 2);
   const cdp = await tab.context().newCDPSession(tab);
@@ -43,14 +75,8 @@ const SCREENS = [
   ["HomeA3", P],
   ["HomeFirstDays", FEW],
   ["HomeA3Perf", `${P}?m=performance`],
-  ["HomeChurn", `${P}?m=churn`],
   ["HomeErrors", `${P}?m=errors`],
   ["HomeInfo", P, press(".kpi-info", "main .info-btn", "main button[popovertarget]"), "phone"],
-  ["NextActions", `${P}/actions`],
-  ["NextDetail", `${P}/actions`, follow(`${P}/actions/`)],
-  ["NextWhy", `${P}/actions`, press("[popovertarget^=why-]", ".ncard details > summary")],
-  ["NextHistory", `${P}/actions/history`],
-  ["NextSwipe", `${P}/actions`, swipe, "phone"],
   ["Ask", `${P}/ask`],
   ["Releases", `${P}/releases`],
   ["Timeline", `${P}/timeline`],
@@ -62,7 +88,7 @@ const SCREENS = [
   ["Replay", `${P}/replays/recorded-0`],
   ["Events", `${P}/events`],
   ["Pages", `${P}/pages`],
-  ["Heatmap", `${P}/heatmap`],
+  ["Heatmap", `${P}/heatmap?path=/checkout`],
   ["Forms", `${P}/forms`],
   ["Flow", `${P}/flows`],
   ["Audience", `${P}/audience`],
@@ -72,7 +98,6 @@ const SCREENS = [
   ["AcquisitionLifecycle", `${P}/acquisition?view=lifecycle`],
   ["Person", `${P}/people/u2`],
   ["Retention", `${P}/retention`],
-  ["Churn", `${P}/churn`],
   ["Acquisition", `${P}/acquisition`],
   ["Revenue", `${P}/revenue`],
   ["Features", `${P}/features`],
@@ -82,7 +107,7 @@ const SCREENS = [
   ["Flags", `${P}/flags`],
   ["Surveys", `${P}/surveys`],
   ["Feedback", `${P}/feedback`],
-  ["Handbook", `${P}/handbook`],
+  ["Handbook", `${P}/handbook`, written],
   ["Digest", `${P}/digest`],
   ["Settings", `${P}/settings`],
   ["SettingsInstall", `${P}/settings/install`],
@@ -90,24 +115,29 @@ const SCREENS = [
   ["SettingsSharing", `${P}/settings/sharing`],
   ["SettingsEnv", `${P}/settings/environments`],
   ["SettingsData", `${P}/settings/data`],
-  ["Admin", "/settings"],
+  ["Admin", "/settings/storage"],
   ["Team", "/users"],
   ["TeamInvite", "/users", press("[popovertarget=invite]", "main .heading button", "main button[popovertarget]")],
   ["AdminTokens", "/settings/tokens"],
   ["AdminAI", "/settings/ai"],
   ["AdminAlerts", "/settings/alerts"],
   ["AdminStatus", "/settings/status-page"],
-  ["AdminStorage", "/settings/storage"],
   ["AdminAbout", "/settings/about"],
   ["AdminAudit", "/audit"],
   // Late: the server reads the rules and the churn in the background first.
+  ["NextDetail", `${P}/actions`, press(".nc-open > summary")],
+  ["NextWhy", `${P}/actions`, press("[popovertarget^=why-]")],
+  ["NextHistory", `${P}/actions/history`],
+  ["NextSwipe", `${P}/actions`, swipe, "phone"],
+  // One recommendation has a page of its own, without a mockup.
+  ["NextOne", `${P}/actions`, recommendation],
   ["AlertRules", `${P}/rules`],
   ["AlertRuleNew", `${P}/rules/edit`],
   ["Palette", P, (tab) => tab.keyboard.press("Control+k"), "wide"],
   ["Nav", P, press(".bar-btn[popovertarget=nav-drawer]"), "phone"],
 ];
 // A dialog and a menu stand over the page: only what the screen shows.
-const ONE_SCREEN = new Set(["HomeInfo", "NextWhy", "NextSwipe", "TeamInvite", "Palette", "Nav"]);
+const ONE_SCREEN = new Set(["HomeInfo", "NextWhy", "NextSwipe", "GoalsSet", "AlertRuleNew", "TeamInvite", "Palette", "Nav"]);
 
 /** Home before anything is set up, and a project of a few days. To call
  * before the demo data is planted. */
@@ -136,9 +166,14 @@ export async function mockups(browser, server, token, out, problems) {
   await first.tab.goto(`${server}${P}/settings?edit=address`);
   await first.tab.fill("main input[name=app_url]", "https://example.com");
   await Promise.all([first.tab.waitForNavigation(), first.tab.locator("main form:has(input[name=app_url]) button[type=submit]").first().click()]);
+  // A link to read only and the rule of an address: only forms make them.
+  await send(first.tab, `${server}${P}/settings/sharing`, "#share-new form[method=post]", { note: "For the partners" }, problems);
+  await send(first.tab, `${server}${P}/settings/environments`, "#add-rule form[method=post]", { host: "*.qa.example.com", env: "staging" }, problems);
   await first.ctx.close();
   await each(browser, server, token, out, problems, SCREENS);
   const { ctx, tab } = await signedIn(browser, server, token, "wide");
+  // Ask with a model, against the mockup of an answer; then without, as before.
+  await asked(tab, server, P, problems, () => each(browser, server, token, out, problems, [["AskAnswer", `${P}/ask`]]));
   for (const theme of ["light", "dark"]) {
     await tab.goto(`${server}/theme/${theme}`);
     await tab.goto(`${server}${P}`);
@@ -148,6 +183,26 @@ export async function mockups(browser, server, token, out, problems) {
     await tab.goto(`${server}/nav/expanded`);
   }
   await ctx.close();
+}
+
+/** What the server counts in the background first: the churn, the curves of
+ * Next actions. To call last. */
+export const cards = (browser, server, token, out, problems) =>
+  each(browser, server, token, out, problems, [
+    ["Churn", `${P}/churn`, churned],
+    ["HomeChurn", `${P}?m=churn`],
+    ["NextActions", `${P}/actions`, drawn],
+  ]);
+
+/** Fills the fields of a form of a page and sends it. */
+async function send(tab, page, form, fields, problems) {
+  await tab.goto(page);
+  await Promise.all([tab.waitForNavigation(), tab.evaluate(([where, values]) => {
+    const f = document.querySelector(where);
+    for (const [name, value] of Object.entries(values)) f.elements[name].value = value;
+    f.requestSubmit(f.querySelector("button[type=submit]"));
+  }, [form, fields])]);
+  if (await tab.locator("main .error-summary").count()) problems.push(`mockups: ${page}: the form was refused`);
 }
 
 async function signedIn(browser, server, token, size) {
@@ -170,6 +225,8 @@ async function each(browser, server, token, out, problems, screens) {
       for (const [name, address, act, only] of screens) {
         if (only && only !== size) continue;
         const shown = `${name}${size === "phone" ? "Phone" : ""}`;
+        // The card follows the thumb unless less motion is asked for.
+        await tab.emulateMedia({ reducedMotion: name === "NextSwipe" ? "no-preference" : "reduce" });
         const status = (await tab.goto(`${server}${address}`))?.status() ?? 0;
         if (status !== 200) problems.push(`mockups: ${shown}: HTTP ${status}`);
         try {

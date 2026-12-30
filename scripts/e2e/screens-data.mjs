@@ -4,9 +4,9 @@
 // now, goals, alert rules, flags, surveys, jobs, releases, findings and
 // people of the team. Every name and number is made up.
 //
-// Everything goes through the public API. The history of the uptime checks is
-// the exception: nothing can send checks of the past, so they are written in
-// the demo's own `meta.db` when it is there.
+// Everything goes through the public API. The history of the uptime checks and
+// of the changes is the exception: nothing can send the past, so it is written
+// in the demo's own `meta.db` when it is there.
 import { existsSync } from "node:fs";
 
 const P = "/api/projects/default";
@@ -19,12 +19,12 @@ roles:
   - { key: admin, match: ["admin"] }
   - { key: viewer, match: ["viewer"] }
 features:
-  - { key: dashboard, name: Dashboard, entry: { routes: ["/home"] }, success: $pageview }
-  - { key: reports, name: Reports, purpose: "Read the numbers of the month.", entry: { routes: ["/reports"] }, success: report_read }
-  - { key: search, name: Search, purpose: "Find an order or a customer.", entry: { routes: ["/search"] }, success: result_opened }
-  - { key: export, name: Export, entry: { routes: ["/export"] }, success: export_done }
-  - { key: checkout, name: Checkout, purpose: "Pay for a cart in a few steps.", entry: { routes: ["/checkout"] }, success: order_paid }
-  - { key: billing, name: Billing, entry: { routes: ["/billing"] }, success: $pageview }
+  - { key: dashboard, name: Dashboard, area: Follow, purpose: "See the week at a glance.", entry: { routes: ["/home"] } }
+  - { key: reports, name: Reports, area: Follow, cadence: weekly, purpose: "Read the numbers of the month.", entry: { routes: ["/reports"] }, success: report_read }
+  - { key: search, name: Search, area: Buy, cadence: daily, purpose: "Find an order or a customer.", entry: { routes: ["/search"] }, success: result_opened }
+  - { key: export, name: Export, area: Follow, cadence: monthly, purpose: "Take the numbers out.", entry: { routes: ["/export"] }, success: export_done }
+  - { key: checkout, name: Checkout, area: Buy, cadence: weekly, purpose: "Pay for a cart in a few steps.", says: [cart, payment, order], entry: { routes: ["/checkout"] }, success: order_paid }
+  - { key: billing, name: Billing, area: Buy, purpose: "Get the invoice of an order.", entry: { routes: ["/billing"] } }
 `;
 
 /** The same numbers on every run (mulberry32). */
@@ -38,25 +38,39 @@ function dice(seed) {
   };
 }
 
+const ACCOUNTS = ["acme", "globex", "initech", "umbrella", "hooli"];
+const roleOf = (u) => (u % 9 === 0 ? "admin" : u % 5 === 0 ? "viewer" : "member");
+const planOf = (u) => (u % 5 < 2 ? "team" : "free");
+
+/** The people of the visits, as the app's own data has them. */
+const people = (now) => Array.from({ length: PEOPLE }, (_, u) =>
+  JSON.stringify({ type: "person", id: `u${u}`, role: roleOf(u), account: ACCOUNTS[u % 5], plan: planOf(u), created_at: new Date(now - (28 + (u % 5) * 2) * DAY).toISOString() }));
+
 /** A month of visits of people the demo knows, and a few new ones. */
 function visits(now) {
   const next = dice(4);
+  // Apart, so that the clicks on Checkout change no other number.
+  const spot = dice(9);
   const of = (list) => list[Math.floor(next() * list.length)];
   const lines = [];
   for (let u = 0; u < PEOPLE; u++) {
     const who = `u${u}`;
-    const account = ["acme", "globex", "initech", "umbrella", "hooli"][u % 5];
     const about = {
-      $role: u % 9 === 0 ? "admin" : u % 5 === 0 ? "viewer" : "member",
-      $account: account,
-      $plan: u % 5 < 2 ? "team" : "free",
+      $role: roleOf(u),
+      $account: ACCOUNTS[u % 5],
+      $plan: planOf(u),
       $environment: u % 20 === 19 ? "staging" : "production",
       $browser: ["Chrome", "Safari", "Firefox", "Edge"][u % 4],
       $device: u % 3 === 0 ? "mobile" : "desktop",
       $country: ["FR", "DE", "ES", "GB"][u % 4],
       $lang: ["fr", "de", "es", "en"][u % 4],
     };
-    const from = [{ $referrer: "https://www.google.com/" }, { $utm_source: "newsletter", $utm_medium: "email" }, { $referrer: "https://news.example/" }, {}][u % 4];
+    // As the server stores them: an import is not read again for its channel.
+    const from = {
+      ...[{ $channel: "search", $ref_host: "www.google.com" }, { $channel: "email", $utm_source: "newsletter", $utm_campaign: "autumn" }, { $channel: "referral", $ref_host: "news.example" }, { $channel: "direct" }][u % 4],
+      $os: ["Windows", "macOS", "Linux", "Android"][u % 4],
+      $sw: [390, 1920, 1366][u % 3],
+    };
     for (let d = 27; d >= 1; d -= 1 + Math.floor(next() * 4)) {
       const release = d < 10 ? "v2" : "v1";
       const session = `demo-${who}-${d}`;
@@ -84,6 +98,11 @@ function visits(now) {
       if (next() < 0.6) {
         say("$pageview", "/checkout");
         for (const field of ["name", "street", "postcode"]) say("$field", "/checkout", { $form: "address", $field: field, $ms: 1500 + Math.floor(next() * 9000), $changed: true });
+        for (const [label, x, y, share] of [["Name", 0.2, 190, 0.8], ["Street", 0.22, 270, 0.75], ["Postcode", 0.2, 350, 0.8], ["Continue", 0.24, 480, 0.9], ["Order summary", 0.75, 190, 0.15], ["Back to the cart", 0.14, 560, 0.2]]) {
+          if (spot() > share) continue;
+          const there = { $tag: "button", $text: label, $x: Math.round((x + (spot() - 0.5) * 0.18) * 1000) / 1000, $y: Math.round(y + (spot() - 0.5) * 24), $vw: 1360 };
+          lines.push(JSON.stringify({ event: "$click", distinct_id: who, session_id: session, timestamp: new Date(at).toISOString(), properties: { ...about, $release: release, $pathname: "/checkout", ...there } }));
+        }
         const broken = release === "v2" && next() < 0.35;
         if (broken) say("$error", "/checkout", { $kind: "error", $message: "TypeError: cart.items is undefined", $source: "https://shop.example/app.js:12:4" });
         else if (next() < 0.8) {
@@ -156,7 +175,7 @@ export async function plant(server, token, metaDb, problems) {
   const day = (n) => new Date(now + n * DAY).toISOString().slice(0, 10);
 
   await call("PUT", `${P}/feature-map`, MAP, "text/plain");
-  const sent = await call("POST", `${P}/import`, [...visits(now), ...requests(now)].join("\n"), "text/plain");
+  const sent = await call("POST", `${P}/import`, [...people(now), ...visits(now), ...requests(now)].join("\n"), "text/plain");
   if (sent.rejected?.length) problems.push(`demo data: refused: ${JSON.stringify(sent.rejected.slice(0, 3))}`);
 
   const key = (await call("GET", "/api/projects")).projects?.find((p) => p.id === "default")?.key;
@@ -203,15 +222,97 @@ export async function plant(server, token, metaDb, problems) {
   await call("PUT", `${P}/uptime/target`, { target: 0.999 });
 
   await call("POST", `${P}/releases`, { release: "v2", commit: "0000000b", from: "0000000a" });
-  for (const [account, amount, plan] of [["acme", 240, "team"], ["globex", 180, "team"], ["initech", 60, "starter"]]) await call("POST", `${P}/subscriptions`, { account, amount, currency: "EUR", status: "active", plan });
+  // A year of subscriptions: what an account became, and how many days ago.
+  const paid = [
+    ["acme", 160, "starter", 330], ["globex", 90, "starter", 270], ["hooli", 140, "team", 215], ["initech", 60, "starter", 150], ["acme", 240, "team", 95],
+    ["globex", 180, "team", 21], ["hooli", 100, "starter", 14], ["umbrella", 120, "team", 9], ["initech", 0, "starter", 5],
+  ];
+  for (const [account, amount, plan, ago] of paid) await call("POST", `${P}/subscriptions`, { account, amount, currency: "EUR", status: amount ? "active" : "canceled", plan, at: new Date(now - ago * DAY).toISOString() });
 
   const finding = (kind, subject, reason, priority) => call("POST", `${P}/findings`, { kind, ...(subject ? { subject } : {}), conclusion: subject ? "broken" : "problem", reason, priority });
   await finding("feature", "reports", "Fewer people read their reports since v2. Sorting disappeared in it.", "high");
   await finding("feature", "checkout", "Continue fails for some people on the address page.", "high");
   await finding("app", undefined, "The search finds nothing one time out of four.", "medium");
+  await proposals(call, day);
 
-  if (metaDb && existsSync(metaDb)) await checks(metaDb, now, problems);
+  await team(server, call, problems);
+  await call("POST", "/api/alert-channels", { target: "https://hooks.example.com/on-call", label: "On call" });
+  await call("PUT", `${P}/status-page`, { slug: "demo-shop", enabled: true });
+  await call("PUT", "/api/status-page", { enabled: true, projects: [{ project: "default", name: "", link: false }] });
+
+  if (metaDb && existsSync(metaDb)) {
+    await checks(metaDb, now, problems);
+    await past(metaDb, day, problems);
+  }
   else console.log("demo data: no meta.db to write past uptime checks in");
+}
+
+/** What the agent proposes on two of the findings; the third one waits for it. */
+async function proposals(call, day) {
+  const { actions = [] } = await call("GET", `${P}/next-actions`);
+  const on = (word) => actions.find((a) => JSON.stringify(a).includes(word));
+  const all = [
+    ["Sorting disappeared", {
+      title: "Bring back sorting in Reports?", work: "2 days", note: "Sort the list by any column",
+      recommendation: "v2 replaced the table with cards, and cards cannot be sorted.",
+      expected: { metric: "success:reports", value: 0.45, by: day(30) }, prediction: { direction: "improve", confidence: 0.7 },
+      options: [{ what: "Go back to the table", cost: "1 day, loses the new filters" }, { what: "Wait two weeks", cost: "no work" }],
+      paths: ["src/reports/list.ts"],
+    }],
+    ["Continue fails", {
+      title: "Repair Continue on Checkout?", work: "Half a day", note: "Wait for the address before reading the cart",
+      recommendation: "The button reads the cart before the address is saved. A second click works.",
+      expected: { metric: "error_rate", value: 0.03, by: day(20) }, prediction: { direction: "improve", confidence: 0.85 },
+      options: [{ what: "Hide the button until it is ready", cost: "1 hour, people wait" }],
+      paths: ["src/checkout/address.ts"],
+    }],
+  ];
+  for (const [word, body] of all) {
+    const a = on(word);
+    if (a) await call("POST", `${P}/next-actions/${a.id}/propose`, body);
+    else console.log(`demo data: no action about "${word}" to propose on`);
+  }
+}
+
+/** Changes of the past weeks, for the History of Next actions: in a release,
+ * with what was expected and what was read since, one still open. */
+async function past(metaDb, day, problems) {
+  try {
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(metaDb);
+    db.exec("PRAGMA busy_timeout = 10000");
+    const change = (n, title, created, more) => ({ fp: String(n).repeat(12), kind: "error", subject: `past-${n}`, title, created: day(created), recorded: true, ...more });
+    const shipped = (metric, at, baseline, expected, count, total) => ({
+      metric, baseline, closed: day(at), shipped_in: `v1|${day(at)}`,
+      after: { metric, from: day(at + 1), to: day(-1), count, total, expected: { metric, value: expected, by: day(-1) } },
+    });
+    const all = [
+      change(1, "Say the delivery date before payment", -4, { issue: [12, "https://git.example/shop/issues/12"] }),
+      change(2, "Shorten the delivery form", -21, shipped("success:checkout", -18, 0.91, 0.94, 372, 400)),
+      change(3, "Show search results while typing", -36, shipped("success:search", -33, 0.62, 0.7, 320, 400)),
+      change(4, "Send a weekly summary", -44, shipped("task_completion", -41, 0.6, 0.7, 230, 400)),
+      change(5, "Remove the old invoice page", -48, { dropped: "not_planned" }),
+    ];
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('project:default:tickets', ?)").run(JSON.stringify(all));
+    db.close();
+  } catch (e) {
+    problems.push(`demo data: the past decisions: ${e.message}`);
+  }
+}
+
+/** A team and its tokens: two people who signed in, one who did not yet. */
+async function team(server, call, problems) {
+  const at = (name) => `${name}${String.fromCharCode(64)}example.com`;
+  for (const [name, email, role, signsIn] of [["Mia Torres", "mia", "admin", true], ["Leo Brandt", "leo", "maintainer", true], ["Noor Haddad", "noor", "viewer", false]]) {
+    const { url, user } = await call("POST", "/api/login-links", { email: at(email), role, ...(role === "maintainer" ? { projects: ["default"] } : {}) });
+    if (!user) continue;
+    await call("PATCH", `/api/users/${user.id}`, { name });
+    if (!signsIn) continue;
+    const r = await fetch(`${server}${new URL(url).pathname}`, { method: "POST", redirect: "manual" });
+    if (r.status >= 400) problems.push(`demo data: ${name} could not sign in: ${r.status}`);
+  }
+  await call("POST", "/api/tokens", { scope: "write", label: "Coding agent", owner: at("mia") });
+  await call("POST", "/api/tokens", { scope: "read", label: "Weekly report", projects: ["default"], owner: at("leo") });
 }
 
 /** Ninety days of uptime checks, three of them with time down. */
