@@ -10,6 +10,7 @@ use openlens_mcp::{Effect, ToolSpec};
 use serde_json::{Value, json};
 
 use crate::mcp_alerts::{alerts, set_alerts};
+use crate::mcp_handbook::handbook_that_fits;
 use crate::{Api, Body};
 
 fn s(args: &Value, k: &str) -> Option<String> {
@@ -49,7 +50,7 @@ pub(crate) fn query(args: &Value, tail: &str, keys: &[&str]) -> String {
 }
 
 /// [`query`], with the numbers `nums` of `args` too.
-fn numbered(args: &Value, tail: &str, keys: &[&str], nums: &[&str]) -> String {
+pub(crate) fn numbered(args: &Value, tail: &str, keys: &[&str], nums: &[&str]) -> String {
     let mut path = query(args, tail, keys);
     add_numbers(&mut path, args, nums);
     path
@@ -363,12 +364,14 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "feedback",
             effect: Effect::ReadOnly,
-            description: "What users said ($feedback events, from openlens.feedback(text, { feature, rating }), a server SDK or a support tool, and the mood check's texts after Not great) over `days` (1 to 90, default 30), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great` (the mood check's texts), and the latest texts (newest first, `limit` 1 to 200, default 20) with rating, date, feature, `found` (how the feature was found: `named` by the feedback, its `page`, or the users' `words` of the map's `says`), `source` (`feedback`, `mood_check`, or where an agent heard it) and who sent it. `recorded` counts what agents recorded with record_feedback (`source` conversation, email or support: second-hand, in no other count or mean). `groups` holds every feature's counts and its 5 latest texts, the most first, the texts no feature was found for last, and, while a project admin has feedback themes on, its `themes`: what the configured model grouped its texts into (name, `count`, `halves`: the period's first and second half, 2 `examples`), the most first, with `behaviour`: how its people did against the feature's other users (`succeeded`, `errors`, `rage_clicks`, `left`; `theme` and `others` as [happened to, compared], the `difference` of the two shares, its 95% `interval` and its `p`; `why` when there is no comparison: fewer than 3 people on a side are never compared; `behaviour_tests` counts the comparisons and gives the false discovery cutoff). `themes_unread` true: the themes could not be read this time, so a group without any may have some. A theme is the model's reading: check it against the texts before acting on it. Texts are personal data: quote them only as needed, never in a public place; they are removed after 90 days (the rating stays). Read it next to the feature's numbers (feature_context) to see why users struggle.",
+            description: "What users said ($feedback events, from openlens.feedback(text, { feature, rating }), a server SDK or a support tool, and the mood check's texts after Not great) over `days` (1 to 90, default 30), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great` (the mood check's texts), and the latest texts (newest first, `limit` 1 to 200, default 20) with rating, date, feature, `found` (how the feature was found: `named` by the feedback, its `page`, or the users' `words` of the map's `says`), `source` (`feedback`, `mood_check`, or where an agent heard it) and who sent it. `recorded` counts what agents recorded with record_feedback (`source` conversation, email or support: second-hand, in no other count or mean). `groups` holds every feature's counts and its 5 latest texts, the most first, the texts no feature was found for last, and, while a project admin has feedback themes on, its `themes`: what the configured model grouped its texts into (name, `count`, `halves`: the period's first and second half, 2 `examples`), the most first, with `behaviour`: how its people did against the feature's other users (`succeeded`, `errors`, `rage_clicks`, `left`; `theme` and `others` as [happened to, compared], the `difference` of the two shares, its 95% `interval` and its `p`; `why` when there is no comparison: fewer than 3 people on a side are never compared; `behaviour_tests` counts the comparisons and gives the false discovery cutoff). `release` is the latest release that came in the period, and `since_release` (on each group and theme) how many came since; both absent without one. `themes_unread` true: the themes could not be read this time, so a group without any may have some. A theme is the model's reading: check it against the texts before acting on it. Texts are personal data: quote them only as needed, never in a public place; they are removed after 90 days (the rating stays). Read it next to the feature's numbers (feature_context) to see why users struggle.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "feature":{"description":"One feature key of the map (default: every feature)","type":"string"},
                 "days":{"description":"Days of the period, 1 to 90 (default: 30)","type":"integer","minimum":1,"maximum":90},
                 "env":{"type":"string"},
-                "limit":{"description":"Latest texts listed, 1 to 200 (default: 20)","type":"integer","minimum":1,"maximum":200}
+                "limit":{"description":"Latest texts listed, 1 to 200 (default: 20)","type":"integer","minimum":1,"maximum":200},
+                "theme":{"description":"One theme of `feature`, by its id in `themes`: only its texts","type":"string"},
+                "cursor":{"description":"`next` of the answer before, for the texts after it","type":"string"}
             }))}),
         },
         ToolSpec {
@@ -869,7 +872,12 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
         }
         "feedback" => get(
             c,
-            &numbered(args, "/feedback", &["feature", "env"], &["days", "limit"]),
+            &numbered(
+                args,
+                "/feedback",
+                &["feature", "env", "theme", "cursor"],
+                &["days", "limit"],
+            ),
         ),
         "searches" => get(
             c,
@@ -909,63 +917,9 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
     })
 }
 
-/// The handbook as it is while it fits one tool result. A larger one is
-/// one list, `entries`, each with its `area`, and without the Markdown,
-/// which says the same again: the client then cuts at a feature, not at
-/// an area or at the whole answer.
-fn handbook_that_fits(mut v: Value) -> Value {
-    if openlens_mcp::sent_bytes(&v) <= openlens_mcp::MAX_RESULT_BYTES {
-        return v;
-    }
-    let Some(book) = v.as_object_mut() else {
-        return v;
-    };
-    book.remove("markdown");
-    let Some(Value::Array(areas)) = book.remove("areas") else {
-        return v;
-    };
-    let mut entries = Vec::new();
-    for mut area in areas {
-        let name = area.get("name").cloned().unwrap_or(Value::Null);
-        let Some(Value::Array(features)) = area.get_mut("features").map(Value::take) else {
-            continue;
-        };
-        for mut e in features {
-            if let Some(e) = e.as_object_mut() {
-                e.insert("area".into(), name.clone());
-            }
-            entries.push(e);
-        }
-    }
-    book.insert("entries".into(), Value::Array(entries));
-    if let Some(notes) = book.get_mut("notes").and_then(Value::as_array_mut) {
-        notes.push(json!(
-            "Too long for one tool result: the features are one list, `entries`, without the Markdown. The Handbook page has it whole; `feature_context` has one feature."
-        ));
-    }
-    v
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_long_handbook_keeps_its_features_not_its_markdown() {
-        let book = |n: usize| {
-            let features: Vec<Value> = (0..n)
-                .map(|i| json!({ "key": format!("f{i}"), "purpose": "p".repeat(900) }))
-                .collect();
-            json!({ "areas": [{ "name": "Buying", "features": features }],
-                "notes": ["a"], "markdown": "m".repeat(900 * n) })
-        };
-        assert_eq!(handbook_that_fits(book(2)), book(2), "a short one is whole");
-        let long = handbook_that_fits(book(40));
-        assert!(long.get("markdown").is_none() && long.get("areas").is_none());
-        assert_eq!(long["entries"].as_array().map(Vec::len), Some(40));
-        assert_eq!(long["entries"][39]["area"], "Buying");
-        assert_eq!(long["notes"].as_array().map(Vec::len), Some(2));
-    }
 
     #[test]
     fn every_listed_tool_is_answered_and_others_are_not() {

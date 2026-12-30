@@ -78,6 +78,7 @@ mod privacy;
 mod probes;
 mod reach;
 mod real_journeys;
+mod recordings;
 mod recurring;
 mod refusals;
 mod release_impact;

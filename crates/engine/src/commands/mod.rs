@@ -211,6 +211,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<ask::lookups::GetFeedback>(),
     spec::<flags::List>(),
     spec::<flags::Update>(),
+    spec::<flags::GetEffects>(),
     // Explore (#507).
     spec::<explore::GetPerson>(),
     spec::<explore::Breakdown>(),
@@ -334,6 +335,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<pages::List>(),
     spec::<pages::GetClickMap>(),
     // One recorded session as moments (#961).
+    spec::<replays::List>(),
     spec::<replays::Digest>(),
     // Frictions across recorded sessions (#961).
     spec::<frictions::List>(),

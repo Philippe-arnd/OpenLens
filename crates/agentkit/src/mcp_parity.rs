@@ -104,6 +104,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("actions.propose", "propose_action"),
     ("flags.list", "flags"),
     ("flags.update", "update_flag"),
+    ("flags.effects", "flag_effects"),
     ("explore.person", "user_timeline"),
     ("explore.breakdown", "kpi_report"),
     // The trimmed reads the agent tools return (#690).
@@ -186,6 +187,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     // Pages and their heatmap (#961).
     ("pages.list", "pages"),
     ("pages.click_map", "pages"),
+    // The recorded sessions with their moments (#1388).
+    ("replays.list", "replays"),
     // One recorded session as moments (#961).
     ("replays.digest", "session_digest"),
     // Frictions across recorded sessions (#961).

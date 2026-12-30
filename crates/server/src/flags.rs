@@ -27,7 +27,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use openlens_engine::commands::flags::{self as cmd, Listed, UpdateInput};
+use openlens_engine::commands::flags::{self as cmd, Saved, UpdateInput};
 use openlens_engine::commands::{Caller, Command, Error};
 use openlens_flags::{Flag, Subject};
 use serde::Deserialize;
@@ -75,7 +75,7 @@ pub(crate) async fn save(
     project: &str,
     f: &Flag,
     seen: Option<&str>,
-) -> Result<(), String> {
+) -> Result<Saved, String> {
     let meta = state.meta.clone();
     let (p, f, seen) = (project.to_owned(), f.clone(), seen.map(str::to_owned));
     tokio::task::spawn_blocking(move || cmd::save(&meta, &p, &f, seen.as_deref()))
@@ -308,9 +308,9 @@ async fn admin_switch(
         seen: b.seen,
     };
     match cmd::Update::run(&state, &Caller::default(), input).await {
-        Ok(f) => {
-            crate::privacy::audit(&state, &headers, Some(&id), "flag.save", &f.key);
-            Json(json!({ "flag": Listed::from(f) })).into_response()
+        Ok(s) => {
+            crate::privacy::audit(&state, &headers, Some(&id), "flag.save", &s.said);
+            Json(json!({ "flag": s.flag })).into_response()
         }
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
@@ -340,9 +340,9 @@ async fn admin_put(
     }
     f.key = key;
     match save(&state, &project, &f, seen.as_deref()).await {
-        Ok(()) => {
-            crate::privacy::audit(&state, &headers, Some(&project), "flag.save", &f.key);
-            Json(json!({ "flag": Listed::from(f) })).into_response()
+        Ok(s) => {
+            crate::privacy::audit(&state, &headers, Some(&project), "flag.save", &s.said);
+            Json(json!({ "flag": s.flag })).into_response()
         }
         Err(e) => err(StatusCode::BAD_REQUEST, &e),
     }
@@ -459,8 +459,8 @@ async fn page_update(
         ..UpdateInput::default()
     };
     match cmd::Update::run(&state, &Caller::default(), input).await {
-        Ok(f) => {
-            crate::privacy::audit(&state, &headers, Some(&id), "flag.save", &f.key);
+        Ok(s) => {
+            crate::privacy::audit(&state, &headers, Some(&id), "flag.save", &s.said);
             Redirect::to(&format!("/p/{id}/flags")).into_response()
         }
         Err(e) => {

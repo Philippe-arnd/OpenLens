@@ -264,10 +264,11 @@ pub(crate) async fn flag_save(
     } else {
         seen.as_str()
     };
-    if let Err(e) = crate::flags::save(&state, &p.id, &flag, Some(made_from)).await {
-        return refused(&e);
-    }
-    crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &flag.key);
+    let saved = match crate::flags::save(&state, &p.id, &flag, Some(made_from)).await {
+        Ok(s) => s,
+        Err(e) => return refused(&e),
+    };
+    crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &saved.said);
     if renamed {
         let meta = state.meta.clone();
         let (pid, old) = (p.id.clone(), f.original.clone());
