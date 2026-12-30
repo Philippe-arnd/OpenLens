@@ -79,6 +79,7 @@ const PAGES: &[&str] = &[
     "rules",
     "surveys",
     "tickets",
+    "timeline",
 ];
 
 tokio::task_local! {

@@ -100,6 +100,7 @@ mod team;
 mod teams;
 mod themes_erasure;
 mod time_zone;
+mod timeline_page;
 mod token_owners;
 mod totp;
 mod tracking_plan;

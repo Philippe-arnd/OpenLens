@@ -262,6 +262,11 @@ pub struct Mark {
     pub link: Option<String>,
     /// The rule of an alert.
     pub rule: Option<String>,
+    /// The name of a release seen for the first time.
+    pub release: Option<String>,
+    /// How many of that release's measures are clearly better, and clearly
+    /// worse, than those of the one before; none when not compared.
+    pub better_worse: Option<(usize, usize)>,
 }
 
 /// A series of counts of users as bars; `label` says what it counts and

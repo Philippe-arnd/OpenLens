@@ -61,6 +61,7 @@ pub(crate) fn collect(
                 text: format!("Release {release} first seen"),
                 what: What::Release,
                 link: Some(release_link(project, release)),
+                release: Some(release.clone()),
                 ..Mark::default()
             });
         }
@@ -156,6 +157,10 @@ fn entries(
     tz: &str,
 ) -> openlens_meta::Result<Vec<Mark>> {
     let mut out = collect(state, project, &shipped.releases, 90, tz)?;
+    for m in &mut out {
+        let counts = m.release.as_ref().and_then(|r| shipped.changes.get(r));
+        m.better_worse = counts.copied();
+    }
     out.extend(shipped.rollbacks.iter().map(|r| Mark {
         day: r.day.clone(),
         kind: "release".into(),
@@ -237,14 +242,23 @@ const GOAL_SET: &str = "A goal was set";
 /// What says that the timeline is not known.
 const UNREAD: &str = "The timeline could not be read now";
 
+/// What the list is asked: `show=` (a kind of entry) and `days=`.
+#[derive(Deserialize, Default)]
+pub(crate) struct ListQuery {
+    show: Option<String>,
+    days: Option<String>,
+}
+
 /// `GET /p/{id}/timeline` (`?confirm=delete&item=<note>`: the dialog that
-/// deletes that note, #681).
+/// deletes that note, #681). The curve is the one of the board, that Home
+/// shows for its default period: no query of its own.
 pub(crate) async fn page(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<crate::explore::ConfirmQuery>,
+    Query(list): Query<ListQuery>,
 ) -> Response {
     let Ok(Some(p)) = state.meta.project(&id) else {
         return html_page(
@@ -266,26 +280,57 @@ pub(crate) async fn page(
             );
         }
     };
-    let info = openlens_ui::ProjectInfo {
+    let doing = "Counting the active people of each day…";
+    let shell = openlens_ui::waiting_page("Timeline", &info(&p), doing);
+    let asking = q.pending().is_some();
+    let content = async move {
+        let zone = tz.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
+        let today = chrono::Utc::now().with_timezone(&zone);
+        let today = today.format("%Y-%m-%d").to_string();
+        let curves = curves(&state, &p.id, &tz).await;
+        let page = openlens_ui::timeline(
+            &info(&p),
+            &openlens_ui::TimelineView {
+                marks: &marks,
+                releases_unread: unread,
+                curves: curves.as_ref(),
+                show: openlens_ui::TimelineShow::parse(list.show.as_deref()),
+                days: openlens_ui::timeline_days(list.days.as_deref()),
+                me: &v.id,
+                admin: v.admin,
+                today: &today,
+                pending: q.pending().as_ref(),
+            },
+        );
+        html_page(StatusCode::OK, page)
+    };
+    // The dialog is outside what a streamed page replaces: it waits.
+    if asking {
+        return content.await;
+    }
+    // Streamed when slow (#686, D-073).
+    crate::streamed::page(shell, content).await
+}
+
+fn info(p: &openlens_meta::Project) -> openlens_ui::ProjectInfo<'_> {
+    openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
         key: &p.api_key,
-    };
-    let zone = tz.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
-    let today = chrono::Utc::now().with_timezone(&zone);
-    let today = today.format("%Y-%m-%d").to_string();
-    html_page(
-        StatusCode::OK,
-        openlens_ui::timeline(
-            &info,
-            &marks,
-            unread,
-            &v.id,
-            v.admin,
-            &today,
-            q.pending().as_ref(),
-        ),
-    )
+    }
+}
+
+/// The people of each day of the board's default period and of the days
+/// before it: none when they could not be read, and a line in the log.
+async fn curves(state: &AppState, project: &str, tz: &str) -> Option<openlens_engine::Curves> {
+    let map = crate::load_map(state, project).await;
+    let map = map.as_ref().map(|(m, v)| (m, *v));
+    let f = crate::board_query::BoardQuery::default().filters(tz).ok()?;
+    crate::boards::board(state, project, &f, map)
+        .await
+        .inspect_err(|err| tracing::warn!(project, %err, "active people not read"))
+        .ok()?
+        .curves
 }
 
 #[derive(Deserialize)]

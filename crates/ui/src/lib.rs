@@ -149,7 +149,7 @@ mod uptime_views;
 mod users_page;
 mod vitals;
 mod waiting;
-pub use waiting::{ShellFilters, waiting_shell};
+pub use waiting::{ShellFilters, waiting_page, waiting_shell};
 mod world;
 pub use admin_about::*;
 pub use admin_ai::*;

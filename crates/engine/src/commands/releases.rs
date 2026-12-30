@@ -119,6 +119,9 @@ pub struct Shipped {
     pub releases: Vec<(String, String)>,
     /// Those that were rolled back, with the day.
     pub rollbacks: Vec<releases::Rollback>,
+    /// How many measures are clearly better, and clearly worse, in those
+    /// whose counts are kept (#1367).
+    pub changes: HashMap<String, (usize, usize)>,
 }
 
 /// The releases of production over the last 90 days and their rollbacks,
@@ -129,7 +132,8 @@ pub struct Shipped {
 /// The project is unknown, or its releases could not be read.
 pub async fn shipped<H: Host>(host: &H, project: &str, tz: &str) -> Result<Shipped, Error> {
     let p = host.project(project).await.ok_or(Error::NotFound)?;
-    let version = host.feature_map(&p.id).await.map(|(_, v)| v);
+    let map = host.feature_map(&p.id).await;
+    let version = map.as_ref().map(|(_, v)| *v);
     let f = crate::Filters::default();
     let long = Long::of(host.query(), &p.id, &f, version).await;
     let traffic = long.releases(releases::PRODUCTION, tz);
@@ -139,8 +143,25 @@ pub async fn shipped<H: Host>(host: &H, project: &str, tz: &str) -> Result<Shipp
         .meta()
         .deploys(&p.id, since)
         .map_err(|e| Error::Unavailable(e.to_string()))?;
-    let r = traffic.releases(&[], &deploys);
+    let mut r = traffic.releases(&[], &deploys);
     let rollbacks = releases::rollbacks(&r, releases::PRODUCTION);
+    // The counts that are kept, and the others behind the pages. They are
+    // only a detail here: without them, the releases still come.
+    let touched = HashMap::new();
+    let scope = counts_scope(releases::PRODUCTION, tz, map.as_ref(), &touched);
+    let now = chrono::Utc::now();
+    if let Ok(true) = release_changes::put(host.query(), &p.id, &scope, &mut r, now).await {
+        host.compare_releases(&p.id, releases::PRODUCTION);
+    }
+    let counts = |x: &releases::Release| {
+        let c = x.changes.as_ref()?;
+        Some((x.release.clone(), (c.better?, c.worse?)))
+    };
+    let ours = r.releases.iter();
+    let changes = ours
+        .filter(|x| x.environment == releases::PRODUCTION)
+        .filter_map(counts)
+        .collect();
     let releases = r.releases.into_iter();
     Ok(Shipped {
         releases: releases
@@ -149,6 +170,7 @@ pub async fn shipped<H: Host>(host: &H, project: &str, tz: &str) -> Result<Shipp
             .map(|x| (x.release, x.first_seen))
             .collect(),
         rollbacks,
+        changes,
     })
 }
 

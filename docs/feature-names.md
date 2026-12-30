@@ -28,6 +28,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Key action | A server route a feature of the map declares under `server:`; it comes first in a release's comparison |
 | Deploy hook | The project's secret URL that platforms post their deploy notifications to, made and rotated in Project settings › Install (#1369) |
 | Replaced | On the Releases page: a release that a newer one took over (`superseded` in the API) (#1368) |
+| Timeline | `/p/{id}/timeline` and `GET /api/projects/{id}/timeline`: the active people per day, then releases, flags, surveys, feature map versions, alerts, goals and notes, by month, up to 90 days back (#267, #1380, #1381) |
 | Release notes | In a release's line of the Releases page and in `release_report`: a release's merged pull requests, read from GitHub and grouped Added, Fixed, Changed |
 | Features touched | In a release's notes and `release_report`: the features whose code paths the release's changed files are in; a feature page lists the releases that changed it |
 | Finding write-back | The finding on a production release written to GitHub: a commit status, a note in the GitHub release, a comment on each pull request and an issue when it says regressed |
