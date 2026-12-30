@@ -355,7 +355,7 @@ fn the_phone_bar_opens_the_drawer_and_the_palette_as_popovers() {
     // The sidebar's search entry: one word and the hidden shortcut hint.
     let side = &html[html.find(r#"<aside class="side""#).unwrap()..html.find("</aside>").unwrap()];
     assert!(
-        side.contains(r#"placeholder="Search""#) && side.contains("Ctrl K"),
+        side.contains(r#"<a class="search-link" href="/p/d/go""#) && side.contains("Ctrl K"),
         "{side}"
     );
     // No project, no palette (Go to… looks names up in one) and no script.

@@ -42,7 +42,7 @@
   :is(.btn, button)[disabled] { opacity: .55; cursor: not-allowed; }
   :is(.btn, button)[hidden] { display: none; }
   /* Touch targets of 44 px on touch screens (v3, #1028). */
-  @media (pointer: coarse) { .btn, .side-nav a, .section-tabs a, .me-menu :is(a, button), .context .chip, .filters-btn, .palette a { min-height: 44px; } }
+  @media (pointer: coarse) { .btn, .side-nav a, .section-tabs a, .me-menu :is(a, button), .context .chip, .filters-btn { min-height: 44px; } }
   .pw-toggle { grid-column: 1 / -1; justify-self: start; align-self: start; }
 
   /* Page heading (the v2 page head): title, one muted line, actions at the end. */

@@ -24,8 +24,8 @@ mod replays;
 mod second_factor;
 mod welcome_account;
 pub(crate) use appearance::{
-    current_admin, current_name, current_portfolio, current_projects, current_signed,
-    current_waiting, display_layer,
+    current_admin, current_latest_release, current_name, current_portfolio, current_projects,
+    current_signed, current_waiting, display_layer,
 };
 pub(crate) use board_view::render_board;
 use board_view::*;

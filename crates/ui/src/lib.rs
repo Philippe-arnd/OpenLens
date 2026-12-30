@@ -169,7 +169,7 @@ pub use forms_page::*;
 pub use get_started::*;
 pub(crate) use glossary::{th_def, th_num, vital_info};
 pub use goals::*;
-pub use goto::{GotoPlace, goto_results, goto_sections};
+pub use goto::{GotoPlace, goto_all, goto_results, goto_sections, set_latest_release_source};
 pub use heatmap::*;
 pub use icons::icon;
 pub use live::live;

@@ -88,6 +88,15 @@ tokio::task_local! {
     static CACHES: std::sync::Arc<crate::cache::Caches>;
 }
 
+/// For `openlens_ui`: the newest production release of a project, as the last
+/// board computed knew it (#1306).
+pub(crate) fn current_latest_release(project: &str) -> Option<String> {
+    CACHES
+        .try_with(|c| c.latest_release.get(&project.to_owned()))
+        .ok()
+        .flatten()
+}
+
 /// For `openlens_ui`: how many decisions wait in a project, as last counted
 /// (#1305). Nothing is counted here.
 pub(crate) fn current_waiting(project: &str) -> Option<usize> {

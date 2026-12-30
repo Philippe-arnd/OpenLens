@@ -3,7 +3,7 @@
 //! top bar with the breadcrumb and a place for the page's context, and the
 //! section tabs under it. It works without script: the project switch and
 //! the account menu are native `popover`s; no `accesskey`, which can collide
-//! with screen reader shortcuts (#685): the "Go to" form is the keyboard way.
+//! with screen reader shortcuts (#685): Search is the keyboard way.
 //! The phone's menu is in [`crate::nav_drawer`].
 //!
 //! Moved out of `lib.rs` (the file-length check) when the shell changed.
@@ -152,10 +152,10 @@ fn section_tabs(title: &str, p: &ProjectInfo<'_>) -> Markup {
 }
 
 /// A tab group outside projects: path, label, titles.
-type Tabs = &'static [(&'static str, &'static str, &'static [&'static str])];
+pub(crate) type Tabs = &'static [(&'static str, &'static str, &'static [&'static str])];
 
 /// Administration: the whole install, for admins (#403, #438, #883).
-const INSTANCE_TABS: Tabs = &[
+pub(crate) const INSTANCE_TABS: Tabs = &[
     ("/users", "Team", &["Team"]),
     ("/settings/tokens", "API tokens", &["API tokens"]),
     ("/settings/ai", "AI", &["AI"]),
@@ -686,7 +686,7 @@ fn page(
                                 span.chev aria-hidden="true" { (icon("down")) }
                             }
                             div.me-menu.switch-menu #switch-menu popover aria-label="Switch project" { (switch_links(p, title)) }
-                            (goto::goto_form(p))
+                            (goto::search_link(p))
                             nav.side-nav aria-label="Project" {
                                 @for g in sections().0 { (nav_entry(p, g, current)) }
                             }
