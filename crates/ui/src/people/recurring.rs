@@ -5,9 +5,9 @@
 //! no "good" and no "bad", a sign says which way.
 
 use super::churn::disclose;
-use super::{accounts, money};
+use super::{accounts, money, titled};
 use crate::bars::{Column, Part, Step, columns, steps};
-use crate::draw::Tone;
+use crate::draw::{Tone, ratio, thin_bar};
 use crate::rows::{line_title, link_line};
 use crate::tables::day_label;
 use crate::*;
@@ -123,13 +123,12 @@ fn what_moved(c: &InCurrency) -> Markup {
     let went_out: f64 = changes.iter().map(|c| (-c.1).max(0.0)).sum();
     // Where each step starts and ends, and the texts they borrow.
     let mut at = x.start;
-    let (mut low, mut high) = (x.start.min(x.end), x.start.max(x.end));
+    let mut low = x.start.min(x.end);
     let mut moves: Vec<(&str, f64, f64, String)> = Vec::new();
     for (name, by) in changes.into_iter().filter(|c| c.1 != 0.0) {
         moves.push((name, at, at + by, signed(by, "?")));
         at += by;
         low = low.min(at);
-        high = high.max(at);
     }
     let (start, end) = (money(x.start, "?"), money(x.end, "?"));
     let end_name = if x.partial { "Now" } else { "End" };
@@ -156,21 +155,21 @@ fn what_moved(c: &InCurrency) -> Markup {
     let id = format!("moved-{}", c.currency.to_lowercase());
     html! {
         section.card aria-labelledby=(id) {
-            div.title-row {
-                h2 id=(id) { "What moved it in " (last_words(x)) }
-                (crate::glossary::bubble(&format!("{id}-about"), "these steps", html! {
-                    "New: never paid before. Back: had stopped, and pays again. More and Less: another plan, other seats or another price. Left: pays nothing any more. The end of a month is the start of the next one."
-                }))
-            }
+            (titled(&id, &format!("What moved it in {}", last_words(x)), html! {
+                "New: never paid before. Back: had stopped, and pays again. More and Less: another plan, other seats or another price. Left: pays nothing any more. The end of a month is the start of the next one."
+            }, html! {
+                @if !moves.is_empty() {
+                    span.muted.small {
+                        @if low > 0.0 { "The scale starts near " (money(low, &c.currency)) ", not at zero" }
+                        @else { "The scale starts at 0" }
+                    }
+                }
+            }))
             @if moves.is_empty() {
                 p.muted { "Nothing moved: " (money(x.end, &c.currency)) " at the start and " (if x.partial { "now" } else { "at the end" }) "." }
             } @else {
                 p { (money(went_in, &c.currency)) " came in, " (money(went_out, &c.currency)) " went out." }
                 (steps(&format!("In {}: {}", c.currency, said.join(", ")), &drawn))
-                p.muted.small {
-                    @if low > 0.0 { "The scale starts near " (money(low, &c.currency)) ", not at zero, and ends at " (money(high, &c.currency)) "." }
-                    @else { "The scale goes from 0 to " (money(high, &c.currency)) "." }
-                }
             }
         }
     }
@@ -225,12 +224,13 @@ fn its_people(m: &Moved) -> String {
 
 /// The accounts whose amount changed in 30 days, the largest change first.
 fn who_moved(pid: &str, f: &Filters, c: &InCurrency) -> Markup {
+    let most = c.moved.iter().map(|m| m.now).fold(0.0, f64::max);
     let one = |m: &Moved| {
         link_line(
             &accounts::link(pid, f, &m.account),
             html! {
                 (line_title(&m.account, &why(m)))
-                span.rev-now { (money(m.now, &c.currency)) span.sr-only { " a month" } }
+                span.rev-now { span.num { (money(m.now, &c.currency)) } span.sr-only { " a month" } (thin_bar(ratio(m.now, most), Tone::Use)) }
                 strong.rev-by { (signed(m.now - m.before, &c.currency)) }
                 span.rev-people { (its_people(m)) }
             },
@@ -380,7 +380,7 @@ pub(super) fn section(pid: &str, f: &Filters, r: &Recurring) -> Markup {
         return html! {};
     }
     html! {
-        @for c in &r.currencies { (by_month(c)) (what_moved(c)) (who_moved(pid, f, c)) }
+        @for c in &r.currencies { div.fv-pair { (by_month(c)) (what_moved(c)) } (who_moved(pid, f, c)) }
         @if let Some(b) = &r.behaviour { (behaviour(b)) }
         @if r.behaviour_unread { p.muted.small { "Who is active in these accounts, and the features they use, could not be read. Reload the page to try again." } }
         @for c in &r.currencies { (folded(c)) }

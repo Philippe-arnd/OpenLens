@@ -142,12 +142,9 @@ fn growth(v: &AccountsView<'_>) -> Markup {
     html! {
         @match drawn {
             Some((s, g)) => section.card aria-labelledby="acc-moves" {
-                div.title-row {
-                    h2 id="acc-moves" { "Accounts that came and left" }
-                    (crate::glossary::bubble("acc-moves-about", "this drawing", html! {
-                        "Accounts with somebody active in each period of " (s.period_days) " days. Above the line, those who stayed, then those who are new or back. Under it, those of the period before with nobody active. Whole days in UTC, up to yesterday. The small accounts are in these numbers."
-                    }))
-                }
+                (super::titled("acc-moves", "Accounts that came and left", html! {
+                    "Accounts with somebody active in each period of " (s.period_days) " days. Above the line, those who stayed, then those who are new or back. Under it, those of the period before with nobody active. Whole days in UTC, up to yesterday. The small accounts are in these numbers."
+                }, moves::legend()))
                 (moves::moves(&format!("Accounts active in each period of {} days, with those that are new or back and those that left", s.period_days), g))
                 @for n in &s.notes { p.muted.small { (n) } }
             },

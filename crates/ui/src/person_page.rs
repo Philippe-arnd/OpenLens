@@ -10,7 +10,7 @@ use crate::detail::{confirm_dialog, confirm_href, typed_form};
 use crate::draw::{Tone, ratio};
 use crate::list_cells::{Column, and_list, bar_cell, cell, count_of, fold, names};
 use crate::page_head::{PageHead, days_read, page_head};
-use crate::person_story::{channel, latest_card, more_facts, short_day};
+use crate::person_story::{channel, latest_card, more_facts, session_when, short_day};
 use crate::rows::{line_title, link_line};
 use crate::shapes::{DayMark, day_squares};
 
@@ -65,7 +65,8 @@ fn number(label: &str, value: Markup, note: Markup) -> Markup {
     html! {
         div {
             dt { (label) }
-            dd { strong.num { (value) } @if !note.0.is_empty() { " " span.muted.small { (note) } } }
+            dd { strong.num { (value) } }
+            @if !note.0.is_empty() { dd.muted.small { (note) } }
         }
     }
 }
@@ -107,7 +108,7 @@ fn day_word(d: &Day) -> &'static str {
     }
 }
 
-/// One square per day, and the same days as a table.
+/// One mark per day, and the same days as a table.
 fn squares(days: &[Day], said: &str) -> Markup {
     let marks: Vec<DayMark> = days
         .iter()
@@ -191,12 +192,18 @@ fn what_they_use(pid: &str, activity: Option<&PersonPeriod>) -> Markup {
     let (shown, rest) = used.split_at(used.len().min(FEATURES));
     html! {
         section.card aria-labelledby="p-features" {
-            h2 #p-features { "What this person uses" }
+            div.title-row {
+                h2 #p-features { "What this person uses" }
+                @if let Some(a) = activity.filter(|_| !used.is_empty()) {
+                    (crate::glossary::bubble("p-features-about", "this list", html! {
+                        "Times used, " (days_read(&a.period.from, &a.period.to)) ", and in as many days before."
+                    }))
+                }
+            }
             @match activity {
                 None => p.muted { "Their features could not be read now." },
                 Some(_) if used.is_empty() => p.muted { "No feature used in these days, or no feature map yet." },
                 Some(a) => {
-                    p.muted.small { "Times used, " (days_read(&a.period.from, &a.period.to)) ", and in as many days before." }
                     (names("Feature", &[("Times used", true), BEFORE]))
                     @for u in shown { (feature_line(pid, u, most)) }
                     @if !rest.is_empty() {
@@ -218,18 +225,25 @@ fn what_they_use(pid: &str, activity: Option<&PersonPeriod>) -> Markup {
 /// The third card: their latest recorded session.
 fn latest_session(pid: &str, v: &PersonPage<'_>, tz: &str) -> Markup {
     let recordings = v.replays.len();
+    let latest = v.story.and_then(|s| s.latest.as_ref());
+    // Beside the button that watches the session, or alone under the text.
+    let all = html! {
+        @if recordings > 0 {
+            a.btn.ghost href={ "/p/" (pid) "/replays?u=" (url_enc(v.who)) } aria-label={ "All " (count_of(recordings as i64, "recording", "recordings")) } { "All " (recordings) }
+        }
+    };
     html! {
         section.card aria-labelledby="p-latest" {
-            div.person-head {
+            div.flow-top {
                 h2 #p-latest { "Latest session" }
-                @if recordings > 0 {
-                    a href={ "/p/" (pid) "/replays?u=" (url_enc(v.who)) } aria-label={ "All " (count_of(recordings as i64, "recording", "recordings")) } { "All " (recordings) }
-                }
+                @if let Some(l) = latest { span.muted { (session_when(l, tz)) } }
             }
-            @match v.story.map(|s| s.latest.as_ref()) {
-                None => p.muted { "Their latest session could not be read now." },
-                Some(None) => p.muted { "No recorded session in the last 14 days. Recordings are kept 30 days." },
-                Some(Some(l)) => (latest_card(pid, l, tz)),
+            @match latest {
+                Some(l) => (latest_card(pid, l, tz, &all)),
+                None => {
+                    p.muted { (if v.story.is_some() { "No recorded session in the last 14 days. Recordings are kept 30 days." } else { "Their latest session could not be read now." }) }
+                    (all)
+                }
             }
         }
     }
@@ -351,8 +365,7 @@ pub fn person(
                 }))
             }
             (in_short(&view))
-            (what_they_use(p.id, view.activity))
-            (latest_session(p.id, &view, tz))
+            div.fv-pair { (what_they_use(p.id, view.activity)) (latest_session(p.id, &view, tz)) }
             div.p-more {
                 (fold("More about this person", "Plan, role, recordings, errors and events", more(p.id, &view, tz, admin), false))
             }

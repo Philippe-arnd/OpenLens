@@ -560,8 +560,6 @@ fn the_retention_line_names_two_complete_cohorts_and_which_way_it_went() {
         "Rising"
     };
     assert!(line.contains(tag), "{line}");
-    // Two cohorts: the line names both, no bars.
-    assert!(!line.contains("spark cohorts"), "{line}");
     // Too few complete cohorts: the line says why, without numbers.
     let html = cohort_table(&rows[2..], "UTC").into_string();
     let line = part(&html, r#"id="coh-h""#, "<table");
@@ -572,35 +570,10 @@ fn the_retention_line_names_two_complete_cohorts_and_which_way_it_went() {
 }
 
 #[test]
-fn the_retention_line_draws_every_complete_cohort_once_there_are_three() {
-    let row = |week: &str, w1: f64| RetentionRow {
-        week: week.into(),
-        users: 20,
-        weeks: vec![w1, 0.1],
-    };
-    let mut rows = vec![
-        row("2026-10-05", 0.6),
-        row("2026-10-12", 0.5),
-        row("2026-10-19", 0.4),
-        row("2026-10-26", 0.3),
-    ];
-    // The newest cohort is still in its week 1: not drawn.
-    rows.push(RetentionRow {
-        week: "2026-11-02".into(),
-        users: 9,
-        weeks: vec![0.9],
-    });
-    let html = cohort_table(&rows, "UTC").into_string();
-    let bars = part(&html, r#"<svg class="spark cohorts""#, "</svg>");
-    assert_eq!(bars.matches("<rect").count(), 4, "{bars}");
-    assert!(!bars.contains(&pct(0.9)), "{bars}");
-}
-
-#[test]
 fn the_survival_curve_steps_down_as_users_leave_and_says_its_points() {
     let (_, html) = retention_page();
     let svg = &html[html.find("<svg class=\"survival\"").unwrap()..];
-    let svg = &svg[..svg.find("</svg>").unwrap()];
+    let svg = &svg[..svg.find("</section>").unwrap()];
     // A step line: horizontal then vertical moves only.
     let path = svg.split("class=\"km\" d=\"").nth(1).unwrap();
     let path = &path[..path.find('"').unwrap()];
@@ -623,8 +596,11 @@ fn the_survival_curve_steps_down_as_users_leave_and_says_its_points() {
     }
     assert!(svg.contains("role=\"img\"") && svg.contains("aria-labelledby="));
     // The end of the curve is among the numbers, never a day after it.
-    assert!(html.contains("After 89 days") && !html.contains("After 90 days"));
-    assert!(!html.contains("Not known yet"), "{html}");
+    assert!(
+        svg.contains(">89 days<") && !svg.contains(">90 days<"),
+        "{svg}"
+    );
+    assert!(!html.contains("not known yet"), "{html}");
 }
 
 /// An app of 20 days: no number for 30 days or more, and no curve there.
@@ -649,11 +625,13 @@ fn a_young_app_says_what_is_not_known_yet() {
         html.contains("After 30 days: not known yet, nobody was followed for more than 20 days."),
         "{html}"
     );
-    assert_eq!(html.matches("Not known yet").count(), 3, "30, 60 and 90");
-    assert!(html.contains("<dt>After 7 days</dt><dd>90%</dd>"), "{html}");
     let svg = &html[html.find("<svg class=\"survival\"").unwrap()..];
-    let svg = &svg[..svg.find("</svg>").unwrap()];
-    assert!(svg.contains(">day 20<") && !svg.contains("day 30"), "{svg}");
+    let svg = &svg[..svg.find("</section>").unwrap()];
+    assert!(svg.contains(">90%<") && svg.contains(">7 days<"), "{svg}");
+    assert!(
+        svg.contains(">20 days<") && !svg.contains(">30 days<"),
+        "{svg}"
+    );
 }
 
 #[test]

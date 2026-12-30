@@ -20,10 +20,10 @@ roles:
   - { key: viewer, match: ["viewer"] }
 features:
   - { key: dashboard, name: Dashboard, area: Follow, purpose: "See the week at a glance.", entry: { routes: ["/home"] } }
-  - { key: reports, name: Reports, area: Follow, purpose: "Read the numbers of the month.", entry: { routes: ["/reports"] }, success: report_read }
-  - { key: search, name: Search, area: Buy, purpose: "Find an order or a customer.", entry: { routes: ["/search"] }, success: result_opened }
-  - { key: export, name: Export, area: Follow, purpose: "Take the numbers out.", entry: { routes: ["/export"] }, success: export_done }
-  - { key: checkout, name: Checkout, area: Buy, purpose: "Pay for a cart in a few steps.", says: [cart, payment, order], entry: { routes: ["/checkout"] }, success: order_paid }
+  - { key: reports, name: Reports, area: Follow, cadence: weekly, purpose: "Read the numbers of the month.", entry: { routes: ["/reports"] }, success: report_read }
+  - { key: search, name: Search, area: Buy, cadence: daily, purpose: "Find an order or a customer.", entry: { routes: ["/search"] }, success: result_opened }
+  - { key: export, name: Export, area: Follow, cadence: monthly, purpose: "Take the numbers out.", entry: { routes: ["/export"] }, success: export_done }
+  - { key: checkout, name: Checkout, area: Buy, cadence: weekly, purpose: "Pay for a cart in a few steps.", says: [cart, payment, order], entry: { routes: ["/checkout"] }, success: order_paid }
   - { key: billing, name: Billing, area: Buy, purpose: "Get the invoice of an order.", entry: { routes: ["/billing"] } }
 `;
 
@@ -38,6 +38,14 @@ function dice(seed) {
   };
 }
 
+const ACCOUNTS = ["acme", "globex", "initech", "umbrella", "hooli"];
+const roleOf = (u) => (u % 9 === 0 ? "admin" : u % 5 === 0 ? "viewer" : "member");
+const planOf = (u) => (u % 5 < 2 ? "team" : "free");
+
+/** The people of the visits, as the app's own data has them. */
+const people = (now) => Array.from({ length: PEOPLE }, (_, u) =>
+  JSON.stringify({ type: "person", id: `u${u}`, role: roleOf(u), account: ACCOUNTS[u % 5], plan: planOf(u), created_at: new Date(now - (28 + (u % 5) * 2) * DAY).toISOString() }));
+
 /** A month of visits of people the demo knows, and a few new ones. */
 function visits(now) {
   const next = dice(4);
@@ -47,18 +55,22 @@ function visits(now) {
   const lines = [];
   for (let u = 0; u < PEOPLE; u++) {
     const who = `u${u}`;
-    const account = ["acme", "globex", "initech", "umbrella", "hooli"][u % 5];
     const about = {
-      $role: u % 9 === 0 ? "admin" : u % 5 === 0 ? "viewer" : "member",
-      $account: account,
-      $plan: u % 5 < 2 ? "team" : "free",
+      $role: roleOf(u),
+      $account: ACCOUNTS[u % 5],
+      $plan: planOf(u),
       $environment: u % 20 === 19 ? "staging" : "production",
       $browser: ["Chrome", "Safari", "Firefox", "Edge"][u % 4],
       $device: u % 3 === 0 ? "mobile" : "desktop",
       $country: ["FR", "DE", "ES", "GB"][u % 4],
       $lang: ["fr", "de", "es", "en"][u % 4],
     };
-    const from = [{ $referrer: "https://www.google.com/" }, { $utm_source: "newsletter", $utm_medium: "email" }, { $referrer: "https://news.example/" }, {}][u % 4];
+    // As the server stores them: an import is not read again for its channel.
+    const from = {
+      ...[{ $channel: "search", $ref_host: "www.google.com" }, { $channel: "email", $utm_source: "newsletter", $utm_campaign: "autumn" }, { $channel: "referral", $ref_host: "news.example" }, { $channel: "direct" }][u % 4],
+      $os: ["Windows", "macOS", "Linux", "Android"][u % 4],
+      $sw: [390, 1920, 1366][u % 3],
+    };
     for (let d = 27; d >= 1; d -= 1 + Math.floor(next() * 4)) {
       const release = d < 10 ? "v2" : "v1";
       const session = `demo-${who}-${d}`;
@@ -163,7 +175,7 @@ export async function plant(server, token, metaDb, problems) {
   const day = (n) => new Date(now + n * DAY).toISOString().slice(0, 10);
 
   await call("PUT", `${P}/feature-map`, MAP, "text/plain");
-  const sent = await call("POST", `${P}/import`, [...visits(now), ...requests(now)].join("\n"), "text/plain");
+  const sent = await call("POST", `${P}/import`, [...people(now), ...visits(now), ...requests(now)].join("\n"), "text/plain");
   if (sent.rejected?.length) problems.push(`demo data: refused: ${JSON.stringify(sent.rejected.slice(0, 3))}`);
 
   const key = (await call("GET", "/api/projects")).projects?.find((p) => p.id === "default")?.key;
@@ -210,7 +222,12 @@ export async function plant(server, token, metaDb, problems) {
   await call("PUT", `${P}/uptime/target`, { target: 0.999 });
 
   await call("POST", `${P}/releases`, { release: "v2", commit: "0000000b", from: "0000000a" });
-  for (const [account, amount, plan] of [["acme", 240, "team"], ["globex", 180, "team"], ["initech", 60, "starter"]]) await call("POST", `${P}/subscriptions`, { account, amount, currency: "EUR", status: "active", plan });
+  // A year of subscriptions: what an account became, and how many days ago.
+  const paid = [
+    ["acme", 160, "starter", 330], ["globex", 90, "starter", 270], ["hooli", 140, "team", 215], ["initech", 60, "starter", 150], ["acme", 240, "team", 95],
+    ["globex", 180, "team", 21], ["hooli", 100, "starter", 14], ["umbrella", 120, "team", 9], ["initech", 0, "starter", 5],
+  ];
+  for (const [account, amount, plan, ago] of paid) await call("POST", `${P}/subscriptions`, { account, amount, currency: "EUR", status: amount ? "active" : "canceled", plan, at: new Date(now - ago * DAY).toISOString() });
 
   const finding = (kind, subject, reason, priority) => call("POST", `${P}/findings`, { kind, ...(subject ? { subject } : {}), conclusion: subject ? "broken" : "problem", reason, priority });
   await finding("feature", "reports", "Fewer people read their reports since v2. Sorting disappeared in it.", "high");

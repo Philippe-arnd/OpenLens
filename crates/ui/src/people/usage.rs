@@ -1,9 +1,11 @@
 //! How people use the app over time: its rhythm (#1098), on People ›
 //! Retention, and the shape of use (#1105), on People › Audience.
 
-use super::{card, share_rows};
+use super::titled;
+use crate::bars::{Column, Part, columns};
+use crate::draw::Tone;
 use crate::rows::{line_title, link_line};
-use crate::shapes::{RangeLine, range_line};
+use crate::shapes::{RangeLine, range_line_to};
 use crate::*;
 use openlens_engine::goals::Standing;
 use openlens_engine::ranges::Range;
@@ -50,9 +52,24 @@ fn differs(features: &[FeatureRhythm]) -> Option<String> {
     ))
 }
 
+/// The end of the scale that every line shares, in days.
+fn longest(features: &[FeatureRhythm]) -> f64 {
+    features
+        .iter()
+        .filter(|f| f.interval.median_days.is_some())
+        .flat_map(|f| {
+            let i = &f.interval;
+            [i.median_days, i.high, expected(f.declared.as_deref()).1]
+        })
+        .flatten()
+        .filter(|d| d.is_finite())
+        .fold(1.0, f64::max)
+}
+
 /// One feature: the days between two uses on their line, with a mark for
-/// what the map expects. Without enough people, a dash and why.
-fn feature(pid: &str, f: &FeatureRhythm) -> Markup {
+/// what the map expects. Without enough people, a dash and why. `most` is
+/// the end of the scale.
+fn feature(pid: &str, f: &FeatureRhythm, most: f64) -> Markup {
     let i = &f.interval;
     let name = f.name.as_deref().unwrap_or(&f.key);
     let (words, expected) = expected(f.declared.as_deref());
@@ -64,7 +81,7 @@ fn feature(pid: &str, f: &FeatureRhythm) -> Markup {
             @match i.median_days {
                 Some(days) => {
                     span.rh-n { strong.num { (format!("{days:.1}")) } span.sr-only { " days between two uses" } }
-                    span.rh-line { (range_line(&RangeLine {
+                    span.rh-line { (range_line_to(&RangeLine {
                         name,
                         value: days,
                         range: i.low.zip(i.high).map(|(low, high)| Range { low, high }),
@@ -73,12 +90,12 @@ fn feature(pid: &str, f: &FeatureRhythm) -> Markup {
                         before: None,
                         expected,
                         show: &|v| format!("{v:.1} days"),
-                    })) }
+                    }, most)) }
                 }
                 None => { span.rh-n { "—" } span.rh-line {} }
             }
             span.rh-expected { span.sr-only { "Expected: " } (words) }
-            span.rh-people { (compact(i.sample)) " of " (compact(i.used_by)) " people" }
+            span.rh-people { (compact(i.sample)) (if i.sample == 1 { " person" } else { " people" }) }
         },
     )
 }
@@ -86,52 +103,68 @@ fn feature(pid: &str, f: &FeatureRhythm) -> Markup {
 /// How often people come back, to the app and to each feature.
 pub(super) fn rhythm_card(pid: &str, r: &Rhythm) -> Markup {
     let (first, others) = r.features.split_at(r.features.len().min(LINES));
-    card(
-        "rhythm-h",
-        "How often they use each feature",
-        html! { span.muted.small { "Last " (r.days) " days" } },
-        html! {
-            p { "The app: " strong { (word(&r.app)) } ". " (r.note) }
-            @if let Some(line) = differs(&r.features) { p { (line) } }
+    let most = longest(&r.features);
+    let marked = r
+        .features
+        .iter()
+        .any(|f| f.interval.median_days.is_some() && expected(f.declared.as_deref()).1.is_some());
+    html! {
+        section.card.pad.stack aria-labelledby="rhythm-h" {
+            (titled("rhythm-h", "Days between two uses", html! {
+                "The middle value, over the people active on " (openlens_engine::rhythm::MIN_ACTIVE_DAYS) " days or more in the last " (r.days) ", of the days between two uses. The pale band is its 95% range. The mark is what the feature map expects. "
+                @if r.app.rhythm.is_some() { (r.note) }
+            }, html! {
+                @if marked {
+                    div.legend aria-hidden="true" { span { svg.rline.rh-mark width="8" height="16" { line.expected x1="4" x2="4" y1="0" y2="16" {} } "Expected" } }
+                }
+            }))
+            p {
+                "The app: " strong { (word(&r.app)) } "."
+                @if r.app.rhythm.is_none() { " " (r.note) }
+                @if let Some(line) = differs(&r.features) { " " (line) }
+            }
             @if !r.features.is_empty() {
                 div.rh-list {
                     div.err-heads aria-hidden="true" {
-                        span { "Feature" } span.rh-n { "Days" } span.rh-line { "Between two uses" } span.rh-expected { "Expected" } span.rh-people { "People counted" }
+                        span { "Feature" } span.rh-n { "Days" } span.rh-line {} span.rh-expected { "Expected" } span.rh-people { "Counted" }
                     }
-                    @for f in first { (feature(pid, f)) }
+                    @for f in first { (feature(pid, f, most)) }
                     @if !others.is_empty() {
-                        details.table-view {
+                        details.all-lines {
                             summary { "The " (others.len()) " other features" }
-                            @for f in others { (feature(pid, f)) }
+                            @for f in others { (feature(pid, f, most)) }
                         }
                     }
                 }
             }
-            p.muted.small { "The middle value, over the people active on " (openlens_engine::rhythm::MIN_ACTIVE_DAYS) " days or more, of the days between two uses, with its 95% range. The dashed mark is what the feature map expects." }
             @if !r.unavailable_days.is_empty() {
                 p.muted.small { (r.unavailable_days.len()) " older days are not counted per feature: their events are gone." (uncounted(&r.uncounted_days)) }
             }
-        },
-    )
+        }
+    }
 }
 
 /// Bars the active-days curve is drawn with, at most: one per day of a
 /// week, else one per several days.
 const BARS: usize = 7;
 
-/// The curve as (label, people), at most [`BARS`] rows, each of as many
+/// The curve as (days, people), at most [`BARS`] rows, each of as many
 /// days.
 fn bars(active_days: &[i64]) -> Vec<(String, i64)> {
-    let step = active_days.len().div_ceil(BARS).max(1);
+    let step = if active_days.len() > BARS {
+        active_days.len().div_ceil(BARS - 1)
+    } else {
+        1
+    };
     active_days
         .chunks(step)
         .enumerate()
         .map(|(i, c)| {
             let (from, to) = (i * step + 1, i * step + c.len());
-            let label = match (from, to) {
-                (1, 1) => "1 day".to_owned(),
-                (a, b) if a == b => format!("{a} days"),
-                (a, b) => format!("{a} to {b} days"),
+            let label = if from == to {
+                from.to_string()
+            } else {
+                format!("{from} to {to}")
             };
             (label, c.iter().sum())
         })
@@ -169,10 +202,28 @@ fn group_table(what: &str, groups: &[Group]) -> Markup {
 /// How many people came on how many days of the period, in one sentence and
 /// as bars, with the same per role and per feature folded under it.
 pub(super) fn curve(s: &Shape) -> Markup {
+    let texts: Vec<(String, i64, String)> = bars(&s.active_days)
+        .into_iter()
+        .map(|(days, n)| (days, n, compact(n)))
+        .collect();
+    let drawn: Vec<Column<'_>> = texts
+        .iter()
+        .map(|(days, n, text)| Column {
+            label: days,
+            value: text,
+            up: vec![Part {
+                name: "people",
+                value: *n as f64,
+                text: text.clone(),
+                tone: Tone::Use,
+            }],
+            down: Vec::new(),
+        })
+        .collect();
     html! {
         // The first sentence is the growth, which has its own drawing.
         @if let Some(line) = s.sentences.get(1) { p { (line) } }
-        (share_rows(&bars(&s.active_days), s.people as f64))
+        (columns("People by number of active days", &drawn))
         @if !(s.roles.is_empty() && s.features.is_empty()) {
             details.table-view {
                 summary { "By role and feature" }
@@ -218,7 +269,7 @@ mod tests {
             assert!(b.len() <= BARS);
             assert_eq!(b.iter().map(|x| x.1).sum::<i64>(), days.iter().sum::<i64>());
         }
-        assert_eq!(bars(&[1; 7])[0].0, "1 day");
-        assert_eq!(bars(&[1; 28])[0].0, "1 to 4 days");
+        assert_eq!(bars(&[1; 7])[0].0, "1");
+        assert_eq!(bars(&[1; 28])[0].0, "1 to 5");
     }
 }

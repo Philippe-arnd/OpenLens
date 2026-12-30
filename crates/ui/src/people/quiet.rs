@@ -67,28 +67,26 @@ pub(super) fn quiet(pid: &str, f: &Filters, c: &ChurnReport, x: &ChurnExtras) ->
     };
     html! {
         section.card #quiet aria-labelledby="quiet-h" {
-            div.title-row {
-                h2 id="quiet-h" { "Going quiet" }
-                (crate::glossary::bubble("quiet-about", "this list", html! {
-                    "People who have not left yet. OpenLens has no rule for who is about to leave: choose your own limits with the filter. A visit today counts, so somebody who came back this morning has no silence."
-                }))
-                @if x.admin && chosen && !c.quiet.is_empty() {
-                    (more_menu("quiet-more", "Take this list", html! {
-                        a href=(export("quiet.csv")) { "Download as CSV" }
-                        a href=(export("quiet.json")) { "Download as JSON" }
+            div.flow-top {
+                div.title-row {
+                    h2 id="quiet-h" { "Going quiet" }
+                    (crate::glossary::bubble("quiet-about", "this list", html! {
+                        "People who have not left yet. OpenLens has no rule for who is about to leave: choose your own limits with the filter. A visit today counts, so somebody who came back this morning has no silence. Active days are those of the last " (c.window) " days, and of the " (c.window) " before. One mark per day, the last " (QUIET_DAYS) " days up to yesterday (UTC)."
                     }))
+                    @if x.admin && chosen && !c.quiet.is_empty() {
+                        (more_menu("quiet-more", "Take this list", html! {
+                            a href=(export("quiet.csv")) { "Download as CSV" }
+                            a href=(export("quiet.json")) { "Download as JSON" }
+                        }))
+                    }
                 }
+                (limits_form(pid, f, q))
             }
-            (limits_form(pid, f, q))
             @if c.quiet.is_empty() {
                 p.muted { (if chosen { "Nobody passes these limits." } else { "Nobody to list yet." }) }
             } @else {
                 p { (c.quiet.len()) " of " (compact(c.quiet_matched)) " users, " (in_words(q)) "." }
-                p.muted.small {
-                    "Active days in the last " (c.window) " days, and in the " (c.window) " before."
-                    @if x.beside.is_some() { " One square per day, the last " (QUIET_DAYS) " days up to yesterday (UTC)." }
-                    @else { " Their days and accounts could not be read now." }
-                }
+                @if x.beside.is_none() { p.muted.small { "Their days and accounts could not be read now." } }
                 @let (first, rest) = c.quiet.split_at(c.quiet.len().min(FIRST));
                 @for one in first { (line(pid, one, x.beside.as_ref())) }
                 @if !rest.is_empty() {

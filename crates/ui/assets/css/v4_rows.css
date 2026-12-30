@@ -52,6 +52,6 @@
     .srow > :not(.srow-act) { grid-area: auto / 1; } .srow .srow-act { grid-area: 1 / 2 / span 2; }
     :is(.pills a, .pill-off, .segs a, .search-row :is(input, select), .swrow, .srow-act .btn) { min-height: 44px; }
     .search-row :is(input, select) { flex: 1 1 130px; font-size: 16px; } .search-row:has(select) input { flex-basis: 100%; max-width: none; }
-    .segs a { padding: 0 6px; white-space: normal; }
+    .segs a { flex: 1 1 auto; padding: 0 6px; white-space: normal; }
   }
 }

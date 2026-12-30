@@ -5,8 +5,9 @@
 use openlens_engine::people_list::{Keep, LAST_PAGE, Listed, PeopleList, SEARCHED, State};
 use openlens_engine::use_shape::{Growth, Shape};
 
-use super::moves::moves;
+use super::moves::{self, moves};
 use super::usage;
+use crate::draw::Tone;
 use crate::rows::{Choice, Search, line_title, link_line, pills, search, segmented, show_more};
 use crate::shapes::{DayMark, day_squares};
 use crate::*;
@@ -69,6 +70,9 @@ const STATES: [(Keep, &str, &str); 4] = [
     (Keep::Back, "back", "Back"),
     (Keep::Left, "left", "Left"),
 ];
+
+/// People shown before the others of the first page are folded.
+const FIRST: usize = 10;
 
 /// What the reader asked for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -177,8 +181,7 @@ pub fn audience(p: &ProjectInfo<'_>, b: &Board, f: &Filters, v: &AudienceView<'_
                 actions: html! {},
             }))
             div.list-tools { (segmented("Period", &periods)) }
-            (came_and_left(v))
-            (how_often(v))
+            div.fv-pair { (came_and_left(v)) (how_often(v)) }
             (people(p, f, v))
             p {
                 a href=(detail_url(p.id, "/audience/visitors", f)) { "All visitors" } ": countries, devices and languages, logged in or not."
@@ -237,12 +240,9 @@ fn came_and_left(v: &AudienceView<'_>) -> Markup {
     let label = format!("{} active each week{range}", v.counted.title());
     html! {
         section.card aria-labelledby="aud-moves" {
-            div.title-row {
-                h2 id="aud-moves" { (title) }
-                (crate::glossary::bubble("aud-moves-about", "this drawing", html! {
-                    (v.counted.title()) " active each week. Above the line, those who stayed, then those who are new or back. Under it, those who were here the week before and did not come. A week is seven whole days in UTC, the last one up to yesterday."
-                }))
-            }
+            (super::titled("aud-moves", title, html! {
+                (v.counted.title()) " active each week. Above the line, those who stayed, then those who are new or back. Under it, those who were here the week before and did not come. A week is seven whole days in UTC, the last one up to yesterday."
+            }, moves::legend()))
             @if s.growth.is_empty() {
                 p.muted { "Nobody was active yet in a whole day: today counts from tomorrow on." }
             } @else {
@@ -263,13 +263,12 @@ fn how_often(v: &AudienceView<'_>) -> Markup {
     };
     html! {
         section.card aria-labelledby="aud-often" {
-            h2 id="aud-often" { (title) }
+            (super::titled("aud-often", title, html! {
+                "Days active in the last " (s.period_days) ", for the " (compact(s.people)) " " (v.counted.active(s.people)) "."
+            }, html! {}))
             @if s.people == 0 {
                 p.muted { "Nobody was active in this period." }
             } @else {
-                p.muted.small {
-                    "Days active in the last " (s.period_days) ", for the " (compact(s.people)) " " (v.counted.active(s.people)) "."
-                }
                 (usage::curve(s))
             }
         }
@@ -354,7 +353,14 @@ fn people(p: &ProjectInfo<'_>, f: &Filters, v: &AudienceView<'_>) -> Markup {
                     span.ppl-days { (if by_week { "Weeks active, " } else { "Days active, " }) (days_read(&list.from, &list.to)) }
                     span.ppl-seen { "Last seen" } span.ppl-state {}
                 }
-                @for one in &list.people { (line(p.id, list, one)) }
+                @let (first, rest) = list.people.split_at(if v.ask.page > 1 { list.people.len() } else { list.people.len().min(FIRST) });
+                @for one in first { (line(p.id, list, one)) }
+                @if !rest.is_empty() {
+                    details.all-lines {
+                        summary { "Show " (rest.len()) " more" }
+                        @for one in rest { (line(p.id, list, one)) }
+                    }
+                }
             }
             @if v.ask.page > 1 { p { a href=(to(v.ask.state, 1)) { "Back to the first people" } } }
             @if list.more && v.ask.page < LAST_PAGE { (show_more(&to(v.ask.state, v.ask.page + 1), "Show the next people")) }
@@ -387,7 +393,7 @@ fn squares(list: &PeopleList, one: &Listed) -> Markup {
     day_squares(&label, &marks)
 }
 
-/// "Today", "Yesterday", "26 Dec 2026": a day in UTC.
+/// "Today", "Yesterday", "26 December": a day in UTC.
 fn seen(day: &str) -> String {
     let today = chrono::Utc::now().date_naive();
     match day
@@ -396,7 +402,7 @@ fn seen(day: &str) -> String {
     {
         Ok(0) => "Today".to_owned(),
         Ok(1) => "Yesterday".to_owned(),
-        _ => crate::tables::day_label(day),
+        _ => days_read(day, day),
     }
 }
 
@@ -407,11 +413,11 @@ fn line(pid: &str, list: &PeopleList, one: &Listed) -> Markup {
         (None, true) => "Small account",
         (None, false) => "",
     };
-    let state = match one.state {
-        State::New => "New",
-        State::Back => "Back",
-        State::Left => "Left",
-        State::Stayed => "",
+    let (state, tone) = match one.state {
+        State::New => ("New", Tone::Better),
+        State::Back => ("Back", Tone::Better),
+        State::Left => ("Left", Tone::Lost),
+        State::Stayed => ("", Tone::Quiet),
     };
     link_line(
         &format!("/p/{pid}/people/{}", url_enc(&one.id)),
@@ -420,7 +426,7 @@ fn line(pid: &str, list: &PeopleList, one: &Listed) -> Markup {
             span.ppl-role { (one.role.as_deref().unwrap_or("")) }
             span.ppl-days { (squares(list, one)) }
             span.ppl-seen { span.sr-only { "Last seen " } (seen(&one.last_day)) }
-            span.ppl-state { strong { (state) } }
+            span class={ "ppl-state " (tone.class()) } { strong { (state) } }
         },
     )
 }
