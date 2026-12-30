@@ -1,7 +1,7 @@
 //! Computing one closed day's rollups (#322) from its events. Where they
 //! are written, and when they go away, is `openlens_storage::rollup`.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use arrow::array::RecordBatch;
 use arrow::datatypes::SchemaRef;
@@ -389,11 +389,24 @@ impl QueryEngine {
             let _slot = engine.slot().await;
             // A page's query that runs out of memory beside it runs again.
             let _running = crate::retry::Running::start();
+            let (started, peak_before_mb) = (Instant::now(), crate::host::peak_mib());
             let table = async {
                 let (ctx, _) = self.context(project).await?;
                 compute(&ctx, name, &schema, day, features).await
             };
-            match tokio::time::timeout(limit, table).await {
+            let made = tokio::time::timeout(limit, table).await;
+            // What closing a day costs, for the small-server test: no page
+            // waits for it, so nothing else says it (#1277).
+            tracing::debug!(
+                table = name,
+                day,
+                ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                rss_mb = crate::host::resident_mib(),
+                peak_before_mb,
+                peak_mb = crate::host::peak_mib(),
+                "daily table computed"
+            );
+            match made {
                 Ok(batch) => {
                     let table = openlens_storage::rollup::mark(batch?, features.map_version);
                     out.push((name, table));

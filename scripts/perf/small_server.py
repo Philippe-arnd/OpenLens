@@ -8,7 +8,8 @@ The server runs on the generated app in <data-dir> (`xtask bench-gen
 to one processor and 1 GB of memory by a cgroup, and goes through what a day
 asks of it, in this order:
 
-1. **start-up**: the work a server does first, until its default board is
+1. **start-up**: the work a server does first, with the daily tables of the
+   last closed day to make, as every night, until its default board is
    computed, or has failed, and the processor is quiet;
 2. **pages**: the default board, Retention, Releases, a board filtered on a
    role, the default board of a reader in Europe/Paris, then the page of a
@@ -42,6 +43,7 @@ import math
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -108,6 +110,17 @@ def stamp(data):
 
 def counters(path):
     return {k: int(v) for k, v in (line.split() for line in path.read_text().splitlines())}
+
+
+def open_last_day(data):
+    """Take away the daily tables of the last closed day, which the generator
+    has made: the server makes them, as it does every night. Returns the
+    day."""
+    days = sorted((data / "rollups").glob("v*/project=default/date=*"), key=lambda d: d.name)
+    if not days:
+        return None
+    shutil.rmtree(days[-1])
+    return days[-1].name.removeprefix("date=")
 
 
 class Server:
@@ -482,6 +495,7 @@ def main():
         return text
 
     stamp(data)
+    result["day_to_close"] = open_last_day(data)
     limit()
     server = Server(data, out / "server.log")
     todo = collections.deque([

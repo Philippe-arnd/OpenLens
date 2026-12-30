@@ -16,6 +16,10 @@ printf '%05d' 0 > "$tmp/data/rollups/v1/project=default/date=2027-01-02/click_q.
 disk=$(python3 -c 'import json, pathlib, sys, small_server; print(json.dumps(small_server.disk(pathlib.Path(sys.argv[1]))))' "$tmp/data")
 [ "$(jq -c '[.folders.rollups, .daily_tables.person_q, .daily_tables.click_q]' <<< "$disk")" = '[30,20,5]' ] || fail "$disk"
 
+# The server closes the last day itself, and that day only.
+day=$(python3 -c 'import pathlib, sys, small_server; print(small_server.open_last_day(pathlib.Path(sys.argv[1])))' "$tmp/data")
+[ "$day $(ls "$tmp/data/rollups/v1/project=default")" = "2027-01-02 date=2027-01-01" ] || fail "$day"
+
 mkdir "$tmp/sizes"
 jq -n --argjson disk "$disk" '{asked_events: 1000000, cpus: 1, steps: {"page of a feature": {s: 2.5, ok: true}}, died: [], peak_rss_mb: {}, disk: $disk}' > "$tmp/sizes/small-server.json"
 python3 "$root/scripts/perf/small_server_report.py" "$tmp/sizes" > "$tmp/report" 2> /dev/null

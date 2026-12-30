@@ -150,10 +150,19 @@ pub(crate) fn effective(cgroup: Option<u64>, physical: Option<u64>) -> Option<u6
 /// This process's resident memory in MiB (`VmRSS`), for the query log;
 /// none when `/proc` cannot be read.
 pub(crate) fn resident_mib() -> Option<u64> {
+    status_mib("VmRSS:")
+}
+
+/// The most resident memory this process has had, in MiB (`VmHWM`).
+pub(crate) fn peak_mib() -> Option<u64> {
+    status_mib("VmHWM:")
+}
+
+fn status_mib(name: &str) -> Option<u64> {
     std::fs::read_to_string("/proc/self/status")
         .ok()?
         .lines()
-        .find_map(|l| l.strip_prefix("VmRSS:"))?
+        .find_map(|l| l.strip_prefix(name))?
         .trim()
         .strip_suffix("kB")?
         .trim()
