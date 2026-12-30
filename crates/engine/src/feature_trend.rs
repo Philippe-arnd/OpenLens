@@ -298,7 +298,6 @@ pub async fn read(
     let read = Read {
         q,
         project,
-        m,
         version,
         f,
         p,
@@ -401,7 +400,6 @@ impl Done {
 struct Read<'a> {
     q: &'a QueryEngine,
     project: &'a str,
-    m: &'a FeatureMap,
     version: i64,
     f: &'a Filters,
     p: &'a Periods,
