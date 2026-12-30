@@ -395,10 +395,12 @@ pub fn live(p: &ProjectInfo<'_>, f: &Filters, v: &LiveView<'_>) -> Markup {
         Some(p),
         refresh,
         html! {
-            div.heading { div {
-                h1 { "Live" }
-                p.muted { "What happens now in " strong { (f.environment) } ". An event shows after a few seconds." }
-            } }
+            (crate::page_head(&crate::PageHead {
+                title: "Live",
+                about: None,
+                line: html! { "What happens now in " strong { (f.environment) } ". An event shows after a few seconds." },
+                actions: html! {},
+            }))
             div.grid.live {
                 (now_card(p, f, l))
                 section.card.wide aria-labelledby="fine-h" {
