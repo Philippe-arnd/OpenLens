@@ -134,19 +134,30 @@ async fn show(
     let Some(p) = state.project(id).await else {
         return not_found();
     };
+    let now = chrono::Utc::now().timestamp();
+    let orders = openlens_engine::commands::orders::list(&state.meta, &p.id, now)
+        .map(|all| all.len())
+        .map_err(|e| e.to_string());
     let orders =
-        crate::orders::view(state, headers, &p.id).unwrap_or_else(|e| openlens_ui::OrdersView {
-            unavailable: Some(e.to_string()),
-            ..openlens_ui::OrdersView::default()
-        });
-    let orders = openlens_ui::orders_section(&info(&p), &orders);
+        openlens_ui::orders_line(&info(&p), orders.as_ref().copied().map_err(String::as_str));
+    // Every open finding (#1148, #1317), read now, with the names and the
+    // measures that Home counted last: nothing is counted for this page.
+    let zone = crate::auth::tz_for(state, headers);
+    let kept = crate::boards::kept_default(state, &p, Some(&zone)).await;
+    let mut board = kept.board.map(|(b, _)| (*b).clone()).unwrap_or_default();
+    let f = openlens_engine::Filters::default();
+    board.read_findings(&state.meta, &p.id, &f.environment, &zone);
+    let below = maud::html! {
+        (openlens_ui::findings_section(&p.id, &f, &board))
+        (orders)
+    };
     match cmd::inbox(state, &p.id).await {
         Ok(out) => {
             let ids: Vec<&str> = out.waiting.iter().map(|d| d.action.id.as_str()).collect();
             let curves = Box::pin(cmd::curves(state, &p.id, &ids)).await;
             html_page(
                 status,
-                openlens_ui::next_actions(&info(&p), &out, &curves, at, admin, &orders),
+                openlens_ui::next_actions(&info(&p), &out, &curves, at, admin, &below),
             )
         }
         Err(e) => {

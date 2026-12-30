@@ -44,14 +44,17 @@ async fn a_shared_board_says_what_it_could_not_read_and_is_not_kept() {
     assert_eq!(s, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
     let link = board_link(&h).await;
-    h.state.meta.lose_table_for_tests("flags").unwrap();
+    h.state.meta.lose_table_for_tests("findings").unwrap();
     // Twice: the first one was not kept.
     for _ in 0..2 {
         let r = get(&h, &link, None, false).await;
         assert_eq!(r.status(), StatusCode::OK, "the rest of the board shows");
         assert_eq!(r.headers()["cache-control"], "no-store");
         let html = body_text(r).await;
-        assert!(html.contains("The flags could not be read now"), "{html}");
+        assert!(
+            html.contains("The findings could not be read now"),
+            "{html}"
+        );
         assert!(!html.contains("no such table"), "never why");
     }
     h.state.meta.lose_table_for_tests("share_links").unwrap();
@@ -71,7 +74,8 @@ async fn a_board_shows_the_blocks_it_could_read_and_names_the_other() {
     openlens_server::flush_now(&h.state).unwrap();
     let (owner, link) = (login_cookie(&h).await, board_link(&h).await);
     let vitals = "approx_percentile_cont(v, 0.75) AS p75, count(*) AS samples";
-    h.state.query = h.state.query.failing_for_tests(&[vitals]);
+    let works = h.state.query.clone();
+    h.state.query = works.failing_for_tests(&[vitals]);
 
     let r = get(&h, "/api/projects/default/board", None, true).await;
     assert_eq!(r.status(), StatusCode::OK);
@@ -86,10 +90,13 @@ async fn a_board_shows_the_blocks_it_could_read_and_names_the_other() {
     assert_ne!(r.status(), StatusCode::OK);
     assert!(body_text(r).await.contains("vitals"), "it says which");
 
+    // Home has no Web Vitals block; it says the same of one that it shows.
+    h.state.query = works.failing_for_tests(&["count(*) AS visits, "]);
     let why = "more memory than the server gives";
+    let note = "Could not be read now";
     let r = get(&h, "/p/default", Some(&owner), false).await;
     let html = body_text(r).await;
-    assert!(html.contains("Could not be read now: Web Vitals"), "{html}");
+    assert!(html.contains(note), "{html}");
     assert!(html.contains(why) && html.contains("Active people"));
     // Behind a link: the same, but why, and it is not kept.
     for _ in 0..2 {
@@ -97,7 +104,7 @@ async fn a_board_shows_the_blocks_it_could_read_and_names_the_other() {
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(r.headers()["cache-control"], "no-store");
         let html = body_text(r).await;
-        assert!(html.contains("Could not be read now: Web Vitals"), "{html}");
+        assert!(html.contains(note), "{html}");
         assert!(!html.contains(why), "never why");
     }
 }

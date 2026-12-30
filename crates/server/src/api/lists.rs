@@ -5,22 +5,27 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
-use openlens_engine::commands::{Caller, Command, flags, replays};
+use openlens_engine::commands::{Caller, Command, events, explore, flags, replays};
 use serde::Deserialize;
 
 use super::actions::{answer, open};
-use super::err;
+use super::{FilterQuery, err};
 use crate::AppState;
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/projects/{project}/events/summary", get(event_numbers))
+        .route("/api/projects/{project}/forms", get(forms))
         .route("/api/projects/{project}/recordings", get(recordings))
         .route("/api/projects/{project}/flag-effects", get(flag_effects))
 }
 
 /// The number in `raw`, none when it is absent or empty: a query takes no
 /// numbers.
-fn number<T: std::str::FromStr>(raw: Option<&str>, name: &str) -> Result<Option<T>, Box<Response>> {
+pub(super) fn number<T: std::str::FromStr>(
+    raw: Option<&str>,
+    name: &str,
+) -> Result<Option<T>, Box<Response>> {
     raw.map(str::trim)
         .filter(|v| !v.is_empty())
         .map(|v| {
@@ -32,6 +37,78 @@ fn number<T: std::str::FromStr>(raw: Option<&str>, name: &str) -> Result<Option<
             })
         })
         .transpose()
+}
+
+#[derive(Deserialize)]
+struct EventsQuery {
+    #[serde(flatten)]
+    f: FilterQuery,
+    family: Option<String>,
+    person: Option<String>,
+    path: Option<String>,
+    browser: Option<String>,
+    search: Option<String>,
+    days: Option<String>,
+}
+
+/// `GET /api/projects/{id}/events/summary`: `events.summary` (#1402).
+async fn event_numbers(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<EventsQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let days = match number(q.days.as_deref(), "days") {
+        Ok(d) => d,
+        Err(r) => return *r,
+    };
+    let input = events::SummaryInput {
+        project: p.id,
+        filters: q.f.filters("UTC"),
+        days,
+        event: q.f.event,
+        family: q.family,
+        person: q.person,
+        path: q.path,
+        browser: q.browser,
+        search: q.search,
+    };
+    answer(events::Summary::run(&state, &Caller::default(), input).await)
+}
+
+#[derive(Deserialize)]
+struct FormsQuery {
+    #[serde(flatten)]
+    f: FilterQuery,
+    days: Option<String>,
+}
+
+/// `GET /api/projects/{id}/forms`: `explore.forms`.
+async fn forms(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<FormsQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let days = match number(q.days.as_deref(), "days") {
+        Ok(d) => d,
+        Err(r) => return *r,
+    };
+    let input = explore::FormsInput {
+        project: p.id,
+        filters: q.f.filters("UTC"),
+        days,
+    };
+    let forms = explore::Forms::run(&state, &Caller::default(), input).await;
+    answer(forms.map(|forms| serde_json::json!({ "forms": forms })))
 }
 
 #[derive(Deserialize)]

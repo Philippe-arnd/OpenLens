@@ -253,8 +253,8 @@ fn about() -> Markup {
 }
 
 /// The page (#1091, D-236): the decisions waiting, a few at a time, then
-/// what waits for the agent and the standing orders
-/// ([`orders_section`]).
+/// what waits for the agent, then the open findings and where the standing
+/// orders are ([`orders_line`]).
 pub fn next_actions(
     p: &ProjectInfo<'_>,
     v: &Inbox,

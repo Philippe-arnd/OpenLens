@@ -93,6 +93,9 @@
   function open() {
     q.value = "";
     pal.showPopover();
+    // Now, not at the "toggle" event, which comes later: the first letters of
+    // a fast typist would be lost.
+    q.focus();
   }
   pal.addEventListener("toggle", function (e) {
     if (e.newState === "open") {

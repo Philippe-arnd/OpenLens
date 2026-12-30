@@ -279,8 +279,8 @@ interface Mark {
   rage?: boolean | null;
 }
 
-// Fixed order and colours (checked for colour-blind separation in light and
-// dark); errors use the status colour and their own shape.
+// Fixed order. The stylesheet gives each kind its own shape, all in grey;
+// errors alone are red.
 const KINDS: Record<string, string> = {
   page: "Page view",
   goal: "Success or custom event",
@@ -413,8 +413,8 @@ const FRICTIONS: Record<string, [string, string]> = {
   dead_click: ["dead", "Dead click"],
   u_turn: ["uturn", "U-turn"],
   correction: ["fix", "Corrected field"],
-  search_no_result: ["dead", "Search with no result"],
-  help: ["uturn", "Help asked for"],
+  search_no_result: ["search", "Search with no result"],
+  help: ["help", "Help asked for"],
 };
 
 /** Dead clicks, U-turns and corrected fields from the session digest

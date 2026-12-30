@@ -37,6 +37,9 @@ pub struct MapView<'a> {
     pub draft: Option<&'a str>,
     /// A notice to show.
     pub notice: Option<&'a str>,
+    /// The board of Home, for the most done tasks and what nobody used
+    /// (#1317); none when checking a draft.
+    pub home: Option<&'a crate::FromHome>,
 }
 
 /// The map's app outcomes (#1077, D-171): each with its measure and the
@@ -542,6 +545,9 @@ pub fn feature_map(v: &MapView<'_>) -> Markup {
                         }
                     },
                 ))
+            }
+            @if let Some(h) = v.home.filter(|_| v.map.is_some()) {
+                (crate::board::moved::features(p.id, &Filters::default(), h))
             }
             @if let Some(g) = v.map.and_then(openlens_engine::outcomes::grouped) { (app_outcomes(p.id, v.map, &g)) }
             @if let (Some(m), Some(x)) = (v.map, v.roles) { (role_matrix(p.id, m, x)) }

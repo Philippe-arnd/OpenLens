@@ -87,6 +87,7 @@ mod owners;
 mod page_map;
 mod people_list;
 mod performance;
+mod person_period;
 mod plans;
 mod reach;
 mod reader_scope;

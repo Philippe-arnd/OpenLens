@@ -292,8 +292,8 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "user_timeline",
                 effect: Effect::ReadOnly,
-                description: "One user's story: role, account, plan, role and plan changes, recorded sessions (with dashboard links) and their latest 100 events (90 days), plus `story`: `standing` (active or churned, by the map's churn window or event) with `why` when churned, `recent_days` and `before_days` (active days in the last churn window and the one before), `stage_label` (lifecycle stage), `first_touch`, `account` (its active users and their change, only for accounts of 3 users or more), `sessions`, `errors`, `last_seen`, `latest` (their latest recorded session of the last 14 days with its frictions) and `features` (most used first). Use it to see what a churned or frustrated user did.",
-                input_schema: json!({"type":"object","properties":with(json!({"distinct_id":{"description":"The user's id, as the app sends it with identify()","type":"string"}})),"required":["distinct_id"]}),
+                description: "One user's story: role, account, plan, role and plan changes, recorded sessions (with dashboard links) and their latest 100 events (90 days), plus `story`: `standing` (active or churned, by the map's churn window or event) with `why` when churned, `recent_days` and `before_days` (active days in the last churn window and the one before), `stage_label` (lifecycle stage), `first_touch`, `account` (its active users and their change, only for accounts of 3 users or more), `sessions`, `errors`, `last_seen`, `latest` (their latest recorded session of the last 14 days with its frictions) and `features` (most used first), and `activity`, what they did over the last `days`: `days` (each `active` or not), `sessions`, `sessions_with_errors`, `errors` by feature, and `features` with `uses`, `before` (as many days before) and `not_since` (the release after which they never used it again): counts of one person, too few to call a change. Use it to see what a churned or frustrated user did.",
+                input_schema: json!({"type":"object","properties":with(json!({"distinct_id":{"description":"The user's id, as the app sends it with identify()","type":"string"},"days":{"description":"The last days of `activity` (default 30)","type":"integer","minimum":1,"maximum":90}})),"required":["distinct_id"]}),
             },
             ToolSpec {
                 name: "board",
@@ -349,8 +349,11 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "surveys",
                 effect: Effect::ReadOnly,
-                description: "The project's micro-surveys and their results (answers, mean rating, by role, latest text answers, dismissals), last 30 days. `results_unread`, in place of `results`: the answers could not be read this time, and why. They are unknown, not none: ask again in a few minutes.",
-                input_schema: json!({"type":"object","properties":proj}),
+                description: "The project's micro-surveys and their results (answers, mean rating, by role, latest text answers, dismissals, `marks`: each mark or choice with its count, `texts`: how many answered in words), last 30 days, with the `feature` whose event shows each one. `results_unread`, in place of `results`: the answers could not be read this time, and why. They are unknown, not none: ask again in a few minutes.",
+                input_schema: json!({"type":"object","properties":with(json!({
+                    "days":{"description":"The last days read (default 30)","type":"integer","minimum":1,"maximum":90},
+                    "env":{"type":"string"}
+                }))}),
             },
             ToolSpec {
                 name: "set_survey",
@@ -812,12 +815,9 @@ impl<A: Api> Tools for OpenLensTools<A> {
             }
             "user_timeline" => {
                 let who = s(args, "distinct_id").ok_or("distinct_id is required")?;
-                let who = enc(&who);
-                let (st, v) = c.call(
-                    "GET",
-                    &format!("/api/projects/{}/people/{who}", project(args)),
-                    None,
-                )?;
+                let mut path = format!("/api/projects/{}/people/{}", project(args), enc(&who));
+                crate::mcp_commands::add_numbers(&mut path, args, &["days"]);
+                let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }
             "sql" => {
@@ -882,11 +882,8 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 ok_or(st, v)
             }
             "surveys" => {
-                let (st, v) = c.call(
-                    "GET",
-                    &format!("/api/projects/{}/surveys", project(args)),
-                    None,
-                )?;
+                let path = crate::mcp_commands::numbered(args, "/surveys", &["env"], &["days"]);
+                let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }
             "set_survey" => {

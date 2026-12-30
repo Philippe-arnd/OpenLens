@@ -7,7 +7,6 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use maud::Markup;
 use openlens_engine::commands::announcements::{
     self as ann, AddUpdateInput, CloseInput, CreateInput, DeleteInput, ListInput, NO_SUCH,
     SendInput, UpdateInput,
@@ -119,7 +118,11 @@ async fn load(state: &AppState, id: &str) -> Option<Project> {
 
 /// The Uptime page's announcements section; `None` when they cannot be
 /// read (the rest of the page still shows).
-pub(crate) async fn section(state: &AppState, p: &Project, tz: &str) -> Option<Markup> {
+pub(crate) async fn section(
+    state: &AppState,
+    p: &Project,
+    tz: &str,
+) -> Option<openlens_ui::NoticesView> {
     let input = ListInput {
         project: p.id.clone(),
         days: None,
@@ -127,7 +130,7 @@ pub(crate) async fn section(state: &AppState, p: &Project, tz: &str) -> Option<M
     let l = ann::List::run(state, &Caller::default(), input)
         .await
         .ok()?;
-    let view = openlens_ui::NoticesView {
+    Some(openlens_ui::NoticesView {
         items: l
             .announcements
             .iter()
@@ -160,8 +163,7 @@ pub(crate) async fn section(state: &AppState, p: &Project, tz: &str) -> Option<M
             })
             .collect(),
         send: l.send,
-    };
-    Some(openlens_ui::notices(&info(p), &view))
+    })
 }
 
 #[derive(Deserialize, Default)]
@@ -248,7 +250,7 @@ fn refused(p: &Project, f: &NoticeFields, id: Option<i64>, e: &Error) -> Respons
 }
 
 fn back(p: &Project) -> Response {
-    Redirect::to(&format!("/p/{}/uptime", p.id)).into_response()
+    Redirect::to(&format!("/p/{}/uptime?more=1#announcements", p.id)).into_response()
 }
 
 /// `POST /p/{id}/uptime/announcements`: `announcements.create`.
@@ -414,7 +416,7 @@ pub(crate) async fn page_update(
                 "announcement.add_update",
                 &detail(&a),
             );
-            Redirect::to(&format!("/p/{id}/uptime")).into_response()
+            Redirect::to(&format!("/p/{id}/uptime?more=1#announcements")).into_response()
         }
         Err(e) => oops(&e.to_string()),
     }
@@ -449,7 +451,7 @@ pub(crate) async fn page_close(
                 "announcement.close",
                 &detail(&a),
             );
-            Redirect::to(&format!("/p/{id}/uptime")).into_response()
+            Redirect::to(&format!("/p/{id}/uptime?more=1#announcements")).into_response()
         }
         Err(e) => oops(&e.to_string()),
     }
@@ -496,7 +498,7 @@ pub(crate) async fn page_delete(
                 "announcement.delete",
                 &a.to_string(),
             );
-            Redirect::to(&format!("/p/{id}/uptime")).into_response()
+            Redirect::to(&format!("/p/{id}/uptime?more=1#announcements")).into_response()
         }
         Err(e) => oops(&e.to_string()),
     }
@@ -524,7 +526,7 @@ pub(crate) async fn page_send(
         Ok(on) => {
             let d = if on { "on" } else { "off" };
             crate::privacy::audit(&state, &headers, Some(&id), "announcement.send", d);
-            Redirect::to(&format!("/p/{id}/uptime")).into_response()
+            Redirect::to(&format!("/p/{id}/uptime?more=1#announcements")).into_response()
         }
         Err(e) => oops(&e.to_string()),
     }

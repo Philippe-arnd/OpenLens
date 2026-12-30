@@ -33,9 +33,10 @@ pub(crate) async fn acquisition(
         touch: q.touch,
     };
     let caller = Caller::default();
-    let (b, a) = tokio::join!(
+    let (b, a, home) = tokio::join!(
         filter_bar(&state, &p.id, &f, map.as_ref().map(|(m, _)| m)),
-        cmd::GetAcquisition::run(&state, &caller, input)
+        cmd::GetAcquisition::run(&state, &caller, input),
+        crate::boards::from_home(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
     );
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
@@ -45,7 +46,7 @@ pub(crate) async fn acquisition(
     match (b, a) {
         (Ok(b), Ok(a)) => html_page(
             StatusCode::OK,
-            openlens_ui::acquisition(&info, &b, &f, &a.report.rows, a.by, a.last),
+            openlens_ui::acquisition(&info, &b, &f, &a.report.rows, a.by, a.last, &home),
         ),
         (Err(e), _) => cant_show(&e.to_string()),
         (_, Err(e)) => cant_show(&e.to_string()),

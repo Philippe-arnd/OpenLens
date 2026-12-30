@@ -1,6 +1,6 @@
 //! `feedback.list` (#718, D-116): what users said, per rating and
-//! feature, over a period, with the mood check's texts after *Not great*
-//! and what agents recorded, grouped by feature (#1126, D-182). The texts
+//! feature, over a period, with the mood check's texts after *Not great*,
+//! the free answers to the surveys (#1398) and what agents recorded, grouped by feature (#1126, D-182). The texts
 //! (with who sent them) go only to a caller allowed to read personal text
 //! ([`Caller::detail`]: an admin or the automation token); viewers get the
 //! counts, and no theme the model made (#1127, D-184). The rules are in
@@ -127,6 +127,9 @@ impl Command for List {
         let release = latest_release(q, &p.id, &f.environment, days, chrono::Utc::now()).await;
         let release_unread = release.is_err();
         let release = release.ok().flatten();
+        // The free answers to the surveys (#1398), with the feedback.
+        let surveys = super::surveys::stored(host, &p.id);
+        let surveys_unread = surveys.is_err();
         let ask = Ask {
             feature: feature.as_deref(),
             days,
@@ -135,6 +138,7 @@ impl Command for List {
             after: after.as_ref(),
             themes: themes.as_ref(),
             theme,
+            surveys: surveys.as_deref().ok(),
             release: release.as_ref(),
         };
         let report = feedback::feedback(q, &p.id, map.as_ref(), &f, &ask)
@@ -146,6 +150,7 @@ impl Command for List {
         Ok(FeedbackReport {
             themes_unread,
             release_unread,
+            surveys_unread,
             ..report
         })
     }

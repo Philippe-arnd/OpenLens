@@ -14,6 +14,8 @@ use crate::{EngineError, Result, float, text};
 /// Days read before the period, to tell a release that came in it from one
 /// that was there before.
 const BEFORE: i64 = 30;
+/// Releases read at most, the last ones.
+const MAX: usize = 1_000;
 
 /// The latest release of a period.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -39,7 +41,43 @@ pub(crate) async fn latest_release(
     days: i64,
     now: DateTime<Utc>,
 ) -> Result<Option<LatestRelease>> {
-    let since = (now - Duration::days(days + BEFORE)).date_naive();
+    let from = now - Duration::days(days);
+    latest_release_in(q, project, environment, (from, None), now).await
+}
+
+/// [`latest_release`] of the period that starts at `from` and ends before
+/// `until` (none: now).
+///
+/// # Errors
+/// A bad environment or a failed query.
+pub(crate) async fn latest_release_in(
+    q: &QueryEngine,
+    project: &str,
+    environment: &str,
+    (from, until): (DateTime<Utc>, Option<DateTime<Utc>>),
+    now: DateTime<Utc>,
+) -> Result<Option<LatestRelease>> {
+    let all = arrivals(q, project, environment, from, now).await?;
+    Ok(all
+        .into_iter()
+        .find(|l| until.is_none_or(|t| l.at < t))
+        .filter(|l| l.at >= from))
+}
+
+/// When each release of `environment` seen since [`BEFORE`] days before
+/// `from` came, the last one first. A release older than that is there with
+/// the first event read.
+///
+/// # Errors
+/// A bad environment or a failed query.
+pub(crate) async fn arrivals(
+    q: &QueryEngine,
+    project: &str,
+    environment: &str,
+    from: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<Vec<LatestRelease>> {
+    let since = (from - Duration::days(BEFORE)).date_naive();
     let last = openlens_query::last_closed(now);
     let mut params = openlens_sqlgen::Params::new();
     let env = params
@@ -76,18 +114,20 @@ pub(crate) async fn latest_release(
     }
     let sql = format!(
         "SELECT release, date_part('epoch', min(first_ts)) AS first FROM ({from}) r \
-         GROUP BY release ORDER BY min(first_ts) DESC, release LIMIT 1"
+         GROUP BY release ORDER BY min(first_ts) DESC, release LIMIT {MAX}"
     );
     let rows = q.sql(project, &sql).await?.rows;
-    let latest = rows.first().and_then(|r| {
-        let at = DateTime::from_timestamp(float(r, "first") as i64, 0)?;
-        Some(LatestRelease {
-            release: text(r, "release")?,
-            from: at.format("%Y-%m-%dT%H:%M:%S").to_string(),
-            at,
+    Ok(rows
+        .iter()
+        .filter_map(|r| {
+            let at = DateTime::from_timestamp(float(r, "first") as i64, 0)?;
+            Some(LatestRelease {
+                release: text(r, "release")?,
+                from: at.format("%Y-%m-%dT%H:%M:%S").to_string(),
+                at,
+            })
         })
-    });
-    Ok(latest.filter(|l| l.at >= now - Duration::days(days)))
+        .collect())
 }
 
 #[cfg(test)]
@@ -121,5 +161,10 @@ mod tests {
         // Both were there before the last three days.
         assert_eq!(of("production", 3).await, None);
         assert_eq!(of("nowhere", 28).await, None);
+        // A period that ended before v2 came.
+        let ago = |d| Utc::now() - Duration::days(d);
+        let ended = (ago(28), Some(ago(10)));
+        let l = latest_release_in(&q, "p", "production", ended, Utc::now()).await;
+        assert_eq!(l.unwrap().map(|l| l.release).as_deref(), Some("v1"));
     }
 }

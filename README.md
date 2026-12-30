@@ -88,8 +88,8 @@ openlens.identify(user.id, { role: user.role, account: user.orgId, plan: user.pl
 
 ## 🎯 What you see
 
-- **Home:** the measures of the last 28 whole days against the 28 before, today apart, then the findings, by the priority their author gave. It says when the app was last analysed, or *Not analysed yet*.
-- **Next actions:** the decisions that wait for you, five at a time.
+- **Home:** the measures of the last 28 whole days against the 28 before, today apart, and the features people use most. It says when the app was last analysed, or *Not analysed yet*.
+- **Next actions:** the decisions that wait for you, five at a time, and the findings, by the priority their author gave.
 - **People:** active users, retention, churn, accounts and plans, all by role. The team's own accounts are left out.
 - **Features:** adoption, completion and task time, the paths to each success, and where people drop off.
 - **Quality:** errors grouped by cause with source maps, Web Vitals, server routes, session replays with inputs masked, click and scroll maps.

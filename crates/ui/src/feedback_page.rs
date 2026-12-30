@@ -21,6 +21,7 @@ pub fn feedback_page(
     tz: &str,
     error: Option<&str>,
     themes: Option<&Status>,
+    home: &crate::FromHome,
 ) -> Markup {
     layout(
         "Feedback",
@@ -29,19 +30,20 @@ pub fn feedback_page(
             (crate::page_parts::page_header(
                 "Feedback",
                 html! {
-                    "What users wrote: every feedback, every text after a Not great answer to the mood check, and what agents recorded from conversations, emails and support, grouped by feature and by rating. "
+                    "What users wrote: every feedback, every text after a Not great answer to the mood check, every answer in words to a survey, and what agents recorded from conversations, emails and support, grouped by feature and by rating. "
                     "A text's feature is the one it names, else the page it was sent from, else the feature whose users' words it uses. "
                     "When an admin turns themes on, the AI model set for this server groups each feature's texts into themes, shown to admins only. "
                     "Agents read the same with the " code { "feedback" } " tool."
                 },
                 html! {},
             ))
+            (crate::board::moved::feedback(home))
             @if let Some(s) = themes { (switch(p, s)) }
             @match r {
                 None => {
                     (empty_state("idea", error.unwrap_or("The feedback could not be read right now."), None))
                 }
-                Some(r) if r.total + r.not_great + r.recorded == 0 => {
+                Some(r) if r.all() == 0 => {
                     (empty_state("idea", &format!("No feedback in the last {} days.", r.days), None))
                 }
                 Some(r) => {
@@ -49,13 +51,15 @@ pub fn feedback_page(
                         (compact(r.total)) " feedback"
                         @if let Some(m) = r.mean_rating { ", rated " (format!("{m:.1}")) " out of 5 on average" }
                         @if r.not_great > 0 { ", " (compact(r.not_great)) " text" @if r.not_great != 1 { "s" } " after Not great" }
+                        @if r.surveys > 0 { ", " (compact(r.surveys)) " answer" @if r.surveys != 1 { "s" } " to surveys" }
                         @if r.recorded > 0 { ", " (compact(r.recorded)) " recorded by agents" }
                         " in the last " (r.days) " days · " (r.environment)
                         @if r.capped { " · the newest " (compact(openlens_engine::feedback::MAX_ROWS as i64)) " only" }
                     }
+                    @if r.surveys_unread { p.muted.small { "The answers to surveys could not be read now." } }
                     @if !r.texts { p.muted.small { "Only admins read what users wrote." } }
                     @for g in &r.groups { (group(p, g, names, tz)) }
-                    @if r.texts { p.muted.small { "Texts are removed after 90 days; the rating stays." } }
+                    @if r.texts { p.muted.small { "Feedback texts are removed after 90 days; the rating stays." } }
                 }
             }
         },
@@ -80,14 +84,15 @@ fn group(p: &ProjectInfo<'_>, g: &FeedbackGroup, names: &[(String, String)], tz:
                     (Some(n), Some(k)) => { a href={ "/p/" (p.id) "/features/" (url_enc(k)) } { (n) } }
                     _ => { "No feature found" }
                 }
-                " " span.count { (compact(g.total + g.not_great + g.recorded)) }
+                " " span.count { (compact(g.all())) }
             }
             p.muted.small {
                 @for (r, n) in g.by_rating.iter().rev().filter(|x| x.1 > 0) { (r) " / 5: " (compact(*n)) " · " }
                 @if g.unrated > 0 { "No rating: " (compact(g.unrated)) " · " }
                 @if g.not_great > 0 { "Not great: " (compact(g.not_great)) " · " }
+                @if g.surveys > 0 { "Surveys: " (compact(g.surveys)) " · " }
                 @if g.recorded > 0 { "Recorded: " (compact(g.recorded)) " · " }
-                (compact(g.total + g.not_great + g.recorded)) " in all"
+                (compact(g.all())) " in all"
             }
             @if !g.themes.is_empty() { (themes_of(&g.themes)) }
             @if !g.latest.is_empty() { (texts(p.id, &g.latest, tz)) }
@@ -231,6 +236,7 @@ fn heard(source: Source) -> Option<&'static str> {
         Source::Conversation => Some("heard in a conversation"),
         Source::Email => Some("from an email"),
         Source::Support => Some("from support"),
+        Source::Survey => Some("answers a survey"),
         Source::Feedback | Source::MoodCheck => None,
     }
 }
@@ -241,6 +247,7 @@ fn placed(found: Option<Found>) -> &'static str {
         Some(Found::Named) => "Named in it",
         Some(Found::Page) => "Its page",
         Some(Found::Words) => "Users' words",
+        Some(Found::Survey) => "The survey's event",
         None => "—",
     }
 }
@@ -307,16 +314,32 @@ mod tests {
     #[test]
     fn an_admin_reads_the_texts_grouped_by_feature_and_a_viewer_the_counts() {
         let names = vec![("editor".to_owned(), "Editor".to_owned())];
-        let admin =
-            feedback_page(&demo(), Some(&report(true)), &names, "UTC", None, None).into_string();
+        let admin = feedback_page(
+            &demo(),
+            Some(&report(true)),
+            &names,
+            "UTC",
+            None,
+            None,
+            &FromHome::BeingCounted,
+        )
+        .into_string();
         assert!(admin.contains("Saving lost my day") && admin.contains("Slow to open"));
         assert!(admin.contains(">Editor</a>") && admin.contains("Not great: 1"));
         assert!(admin.contains("2 / 5: 1") && admin.contains("Its page"));
         // What an agent recorded says where it was heard, and links no one.
         assert!(admin.contains("Export keeps timing out") && admin.contains("(from an email)"));
         assert!(admin.contains("Recorded: 1") && !admin.contains("/people/\""));
-        let viewer =
-            feedback_page(&demo(), Some(&report(false)), &names, "UTC", None, None).into_string();
+        let viewer = feedback_page(
+            &demo(),
+            Some(&report(false)),
+            &names,
+            "UTC",
+            None,
+            None,
+            &FromHome::BeingCounted,
+        )
+        .into_string();
         assert!(!viewer.contains("Saving lost my day") && !viewer.contains("Slow to open"));
         assert!(viewer.contains("Only admins read what users wrote."));
         assert!(viewer.contains("Not great: 1"));
@@ -324,7 +347,16 @@ mod tests {
             days: 30,
             ..FeedbackReport::default()
         };
-        let none = feedback_page(&demo(), Some(&empty), &names, "UTC", None, None).into_string();
+        let none = feedback_page(
+            &demo(),
+            Some(&empty),
+            &names,
+            "UTC",
+            None,
+            None,
+            &FromHome::BeingCounted,
+        )
+        .into_string();
         assert!(none.contains("No feedback in the last 30 days."));
         assert!(!none.contains("Turn on"), "no switch for a viewer");
     }
@@ -354,7 +386,16 @@ mod tests {
             }),
         }];
         let off = Status::default();
-        let page = feedback_page(&demo(), Some(&r), &names, "UTC", None, Some(&off)).into_string();
+        let page = feedback_page(
+            &demo(),
+            Some(&r),
+            &names,
+            "UTC",
+            None,
+            Some(&off),
+            &FromHome::BeingCounted,
+        )
+        .into_string();
         assert!(page.contains("Turn on") && page.contains("No AI model is set yet"));
         assert!(page.contains("Saving loses work") && page.contains("1 → 2"));
         // #1128: both rates, the difference and both sizes.
@@ -373,7 +414,16 @@ mod tests {
             note: Some("Export: the model's answer was refused.".into()),
             ..Status::default()
         };
-        let page = feedback_page(&demo(), Some(&r), &names, "UTC", None, Some(&on)).into_string();
+        let page = feedback_page(
+            &demo(),
+            Some(&r),
+            &names,
+            "UTC",
+            None,
+            Some(&on),
+            &FromHome::BeingCounted,
+        )
+        .into_string();
         assert!(page.contains("Turn off") && page.contains("qwen3"));
         assert!(page.contains("Last pass: 2026-12-22") && page.contains("answer was refused"));
         assert!(page.contains("/p/d/feedback/sent"));
@@ -382,8 +432,16 @@ mod tests {
             unread: true,
             ..Status::default()
         };
-        let page =
-            feedback_page(&demo(), Some(&r), &names, "UTC", None, Some(&unread)).into_string();
+        let page = feedback_page(
+            &demo(),
+            Some(&r),
+            &names,
+            "UTC",
+            None,
+            Some(&unread),
+            &FromHome::BeingCounted,
+        )
+        .into_string();
         assert!(page.contains("could not be read now"), "{page}");
         assert!(!page.contains("Turn on") && !page.contains("Turn off"));
     }

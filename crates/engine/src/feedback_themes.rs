@@ -197,7 +197,7 @@ pub async fn texts(
     map: Option<&openlens_featuremap::FeatureMap>,
     f: &Filters,
 ) -> Result<(BTreeMap<String, Vec<Text>>, bool)> {
-    let (items, capped) = crate::feedback::read_items(q, project, map, f, MAX_DAYS).await?;
+    let (items, capped) = crate::feedback::read_items(q, project, map, f, MAX_DAYS, None).await?;
     let mut out: BTreeMap<String, Vec<Text>> = BTreeMap::new();
     for i in items {
         let said: String = i.text.trim().chars().take(MAX_CHARS).collect();

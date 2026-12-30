@@ -254,6 +254,7 @@ fn acquisition_tabs_mark_one_current_tab_each_and_keep_the_filters() {
             &rows,
             by,
             last,
+            &FromHome::BeingCounted,
         ));
         let navs: Vec<&str> = html
             .split("<nav class=\"section-tabs\"")
@@ -302,6 +303,7 @@ fn the_audience_title_is_the_page_title_and_country_names_stay_in_the_map() {
         &a,
         true,
         None,
+        &FromHome::BeingCounted,
     ));
     let first = html.find("<title>").unwrap();
     let head_title = &html[first..first + html[first..].find("</title>").unwrap()];
@@ -339,7 +341,7 @@ fn the_audience_makes_its_shares_from_the_days() {
     };
     let page = |a: &openlens_engine::Audience| {
         let (p, b, f) = (project(), Board::default(), Filters::default());
-        render(audience(&p, &b, &f, a, true, None))
+        render(audience(&p, &b, &f, a, true, None, &FromHome::BeingCounted))
     };
     let mut a = of(4, 1, 4);
     a.days = Some(Box::new(of(99, 1, 100)));
@@ -377,8 +379,17 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
             &openlens_engine::Audience::default(),
             false,
             None,
+            &FromHome::BeingCounted,
         )),
-        render(acquisition(&p, &b, &f, &[], "channel", false)),
+        render(acquisition(
+            &p,
+            &b,
+            &f,
+            &[],
+            "channel",
+            false,
+            &FromHome::BeingCounted,
+        )),
         churn_page(vec![("billing".into(), 12, 0.4, 0.1)]),
         render(revenue(&p, &b, &f, Some(&rev), None)),
         render(goals(
@@ -415,7 +426,15 @@ fn the_visitors_never_linked_are_added_up_before_the_rounding() {
     };
     let (p, b, f) = (project(), Board::default(), Filters::default());
     let rows = [row.clone(), row.clone(), row];
-    let html = render(acquisition(&p, &b, &f, &rows, "channel", false));
+    let html = render(acquisition(
+        &p,
+        &b,
+        &f,
+        &rows,
+        "channel",
+        false,
+        &FromHome::BeingCounted,
+    ));
     let said = "0 signups for 2 visitors never linked";
     assert!(html.contains(said), "{html}");
 }
@@ -432,7 +451,15 @@ fn acquisition_says_whom_it_leaves_out() {
             visitors_average,
             ..AcquisitionRow::default()
         };
-        render(acquisition(&p, &b, &f, &[row], "channel", false))
+        render(acquisition(
+            &p,
+            &b,
+            &f,
+            &[row],
+            "channel",
+            false,
+            &FromHome::BeingCounted,
+        ))
     };
     let said = "People signed in anonymously are neither users nor visitors here";
     let html = page(Some(0.0));
@@ -458,6 +485,7 @@ fn the_top_channel_is_the_one_that_brought_the_most_users() {
             rows,
             "channel",
             false,
+            &FromHome::BeingCounted,
         ));
         part(&html, "Top channel", "reached value").to_owned()
     };
