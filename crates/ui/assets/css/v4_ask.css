@@ -1,0 +1,37 @@
+/* UI v4: Ask (#1436) */
+@layer components {
+  .ask { display: flex; flex-direction: column; gap: 16px; max-width: 820px; }
+  .ask form { margin: 0; }
+  .ask-last { display: flex; flex-direction: column; gap: 16px; scroll-margin-top: 80px; }
+  .ask-said { align-self: flex-end; max-width: 85%; padding: 12px 16px; border-radius: 16px 16px 4px 16px; background: color-mix(in oklab, var(--accent) var(--tint), var(--surface)); }
+  .ask-said h2 { margin: 0; font-size: var(--step-1); font-weight: 500; letter-spacing: 0; overflow-wrap: anywhere; }
+  .card.answer-card { display: flex; flex-direction: column; gap: 16px; margin: 0; padding: 20px; }
+  .answer { font-size: var(--step-2); line-height: 1.55; overflow-wrap: anywhere; }
+  .answer > :first-child { margin-top: 0; } .answer > :last-child { margin-bottom: 0; }
+  .answer-h { margin: 0 0 8px; font-size: var(--step-1); font-weight: 600; letter-spacing: 0; overflow-wrap: anywhere; }
+  .answer-limit { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(--raised); color: var(--ink-2); overflow-wrap: anywhere; }
+  .fact.lline { flex-wrap: nowrap; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 10px 26px 10px 0; }
+  .fact .num { flex: 0 0 60px; font-size: 17px; font-weight: 600; } .fact > span { min-width: 0; overflow-wrap: anywhere; } .fact .muted { display: block; }
+  .fact-query { margin: 0 0 8px; } .fact-query summary { cursor: pointer; } .fact-query pre { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .answer-foot { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; }
+  .answer-foot summary { cursor: pointer; }
+  .card.proposal { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin: 0; padding: 16px 20px; }
+  .proposal > div { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; } .proposal strong { display: block; font-weight: 600; }
+  .proposal p { margin: 4px 0 0; } .proposal form { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ask-next { display: flex; flex-wrap: wrap; gap: 8px; } .ask-next .btn { border-radius: var(--r-pill); text-align: left; white-space: normal; }
+  .ask-field { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 0 16px; background: var(--bg); }
+  .ask-field > input { flex: 1 1 200px; min-width: 0; min-height: 48px; border-radius: var(--r); font-size: var(--step-1); }
+  .ask-field > .btn { min-height: 48px; padding: 0 18px; border-radius: var(--r); }
+  .ask-field p { flex: 1 1 auto; margin: 0; }
+  .ask .check { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+  .card.ask-fold { margin: 0; padding: 0 20px; } .ask-fold > summary { min-height: 44px; align-content: center; font-weight: 500; cursor: pointer; }
+  .ask-fold > :last-child:not(summary) { margin-bottom: 16px; }
+  .ask-allow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-top: 12px; }
+  .ask-fold .answer-card { padding: 16px; } .ask-fold .proposal { margin-top: 12px; }
+  /* A phone: the field scrolls with the page, so that it hides nothing. */
+  @media (max-width: 640px) {
+    .ask-field { position: static; } .ask-field > input { font-size: 16px; }
+    .card.answer-card, .card.proposal { padding: 14px; }
+    :is(.ask .check, .ask .btn, .answer-foot summary, .fact-query summary) { min-height: 44px; } :is(.answer-foot, .fact-query) summary { align-content: center; }
+  }
+}

@@ -232,9 +232,9 @@ pub use board_unread::{BoardBlock, UnreadBeside, UnreadBlock, UnreadReason};
 pub use board_window::{BoardWindow, Period, ReleaseMarker};
 pub use churn::{ChurnLine, ChurnReport, QuietUser, churn, churned_sessions};
 pub use digest::{
-    Delta, Digest, DigestSection, MapChange, MapStatus, PeopleDelta, RELEASE_LINES, digest,
-    digest_markdown, digests_markdown, mark_map_changes, older_findings, release_lines,
-    release_week,
+    Delta, Digest, DigestSection, MapChange, MapStatus, Measure, OpenAlert, PeopleDelta, Quote,
+    RELEASE_LINES, Rollout, WEEKS_BACK, Week, digest, digest_markdown, digests_markdown,
+    mark_map_changes, older_findings, quotes as digest_quotes, release_lines, release_week, short,
 };
 pub use errors::{
     ErrorGroup, ErrorsReport, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit,
@@ -255,8 +255,9 @@ pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};
 pub use page_period::PagePeriod;
 pub use pages::{
-    ClickMap, DESKTOP_FROM, Element, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageSort, PageStats,
-    TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages, sessions_on_path,
+    At, ClickMap, DESKTOP_FROM, Element, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageSort,
+    PageStats, Reached, TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages,
+    sessions_on_path,
 };
 pub use people::*;
 pub use period::{Today, Window};

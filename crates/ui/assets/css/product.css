@@ -12,9 +12,6 @@
   /* Table cards: a search form or a status in the head. */
   .table-card td.path { font-size: 12.5px; }
 
-  /* Weekly digest: the board's parts, without links. */
-  .digest .kpis .card.kpi { min-height: 112px; }
-  .digest .card.pad h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: var(--step-2); }
 
   /* Forms: monospace text areas, ticked lists, the actions under a card. */
   .form-grid .field textarea { width: 100%; box-sizing: border-box; min-height: 120px; }

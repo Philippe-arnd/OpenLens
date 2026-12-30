@@ -227,10 +227,13 @@ pub struct ClickMapInput {
     /// Cells returned, busiest first, 1 to 3000 (3000 when absent).
     #[serde(default)]
     pub cells: Option<usize>,
-    /// Leave `scroll` and `dead` out, for a page that draws the clicks alone:
-    /// the second reads recordings.
+    /// Leave `scroll` out, for a page that does not show it.
     #[serde(default)]
-    pub clicks_only: bool,
+    pub no_scroll: bool,
+    /// Leave `dead` out, for a page that does not show it: it reads
+    /// recordings.
+    #[serde(default)]
+    pub no_dead: bool,
 }
 
 /// One page's click map, with what is clicked on it.
@@ -410,7 +413,7 @@ impl Command for GetClickMap {
             pages::click_map(q, &p.id, &src, over, path, viewport, cells),
             pages::page_elements(q, &p.id, &src, over, path, viewport),
             async {
-                if input.clicks_only {
+                if input.no_scroll {
                     return None;
                 }
                 pages::page_reached(q, &p.id, &src, over, path).await.ok()
@@ -418,7 +421,7 @@ impl Command for GetClickMap {
         );
         let map = map.map_err(failed)?;
         let (mut elements, viewports) = elements.map_err(failed)?;
-        let dead = if input.clicks_only {
+        let dead = if input.no_dead {
             None
         } else {
             Some(dead(host, caller, &p.id, f, path, &elements).await)

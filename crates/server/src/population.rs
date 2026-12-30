@@ -59,6 +59,7 @@ const ANSWERS: &[&str] = &[
 const PAGES: &[&str] = &[
     "acquisition",
     "actions",
+    "ask",
     "audience",
     "breakdown",
     "churn",

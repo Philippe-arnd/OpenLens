@@ -4,7 +4,8 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use openlens_engine::{BreakdownRow, ClickMap, Hotspot, PageStats};
+use openlens_engine::commands::pages::{Dead, DeadElement};
+use openlens_engine::{At, BreakdownRow, ClickMap, Element, Hotspot, PageStats, Reached};
 
 fn demo() -> ProjectInfo<'static> {
     ProjectInfo {
@@ -116,102 +117,199 @@ fn breakdown_tabs_mark_exactly_one_current_tab_and_keep_the_filters() {
     assert!(w[0] > w[1], "{w:?}");
 }
 
-#[test]
-fn a_heatmap_without_recording_ranks_the_labels_in_click_order() {
-    let list = [page(
-        "/pricing",
-        10,
-        vec![hot("Save", 3, 0), hot("Buy", 9, 2), hot("Help", 5, 0)],
-    )];
-    let map = ClickMap {
-        path: "/pricing".into(),
-        cells: vec![(10, 4, 9, 2), (20, 8, 3, 0)],
-        clicks: 12,
-        viewport: 1280,
-    };
-    let (bar, filters) = (Board::default(), Filters::default());
-    let view = |mode| HeatmapView {
-        mode,
-        pages: &list,
-        bar: &bar,
-        filters: &filters,
-    };
-    let html = heatmap(&demo(), &map, None, &view("clicks")).into_string();
-    clean(&html);
-    let ranked = part(&html, "class=\"ranked-bars\"", "</ol>");
-    let at = |l: &str| ranked.find(&format!(">{l}<")).unwrap();
-    assert!(
-        at("Buy") < at("Help") && at("Help") < at("Save"),
-        "{ranked}"
-    );
-    // Without a recording, one line says replays add the page, and the
-    // scroll depth stands in; with one, the link replaces the line.
-    assert!(html.contains("class=\"muted small no-replay\""));
-    assert!(html.contains("aria-label=\"Scroll depth\""));
-    let rec = heatmap(
-        &demo(),
-        &map,
-        Some("/p/d/heatmap/overlay?x"),
-        &view("clicks"),
-    )
-    .into_string();
-    assert!(!rec.contains("no-replay") && rec.contains("/p/d/heatmap/overlay?x"));
-    // The modes the data has are tabs, one current; rage keeps rage only.
-    let nav = part(&html, "aria-label=\"Mode\"", "</nav>");
-    assert_eq!(nav.matches("<a ").count(), 3);
-    assert_eq!(nav.matches("aria-current=\"page\"").count(), 1);
-    let rage = heatmap(&demo(), &map, None, &view("rage")).into_string();
-    clean(&rage);
-    let ranked = part(&rage, "class=\"ranked-bars\"", "</ol>");
-    assert!(ranked.contains(">Buy<") && !ranked.contains(">Save<"));
-    assert!(rage.matches("<circle").count() < html.matches("<circle").count());
-    clean(&heatmap(&demo(), &map, None, &view("scroll")).into_string());
-    // A page without scroll data has no Scroll depth tab, and asking for it
-    // shows the clicks.
-    let mut bare = list.clone();
-    bare[0].median_scroll = -1.0;
+/// The heatmap of `path`, with these filters and what was read of it.
+fn heat(
+    (path, mode): (&str, &'static str),
+    read: Option<Result<HeatmapRead<'_>, &str>>,
+    overlay: Option<&str>,
+    filters: &Filters,
+) -> String {
     let html = heatmap(
         &demo(),
-        &map,
-        None,
         &HeatmapView {
-            mode: "scroll",
-            pages: &bare,
-            bar: &bar,
-            filters: &filters,
+            path,
+            mode,
+            read,
+            overlay,
+            pages: &[page("/pricing", 10, vec![]), page("/docs", 4, vec![])],
+            bar: &Board::default(),
+            filters,
         },
     )
     .into_string();
-    let nav = part(&html, "aria-label=\"Mode\"", "</nav>");
-    assert!(!nav.contains("mode=scroll"));
-    assert!(part(nav, "<a ", "</a>").contains("aria-current=\"page\""));
+    clean(&html);
+    html
+}
+
+fn clicked(label: &str, people: i64, rage: i64, y: i64) -> Element {
+    Element {
+        spot: hot(label, people * 2, rage),
+        people,
+        tag: None,
+        at: Some(At { x: 0.5, y }),
+    }
+}
+
+fn clicks_of_pricing() -> ClickMap {
+    ClickMap {
+        path: "/pricing".into(),
+        cells: vec![(25, 4, 18, 2), (20, 8, 6, 0)],
+        clicks: 24,
+        viewport: 1280,
+    }
+}
+
+/// The clicks: a sketch that names its first elements, and the list of all
+/// of them by people, with the rage clicks in words (#1439).
+#[test]
+fn the_heatmap_says_in_a_list_what_its_sketch_draws() {
+    let map = clicks_of_pricing();
+    let elements = [
+        clicked("Buy", 9, 2, 100),
+        // Under the box of Buy: left to the list.
+        clicked("Save <now>", 12, 0, 104),
+        clicked("Help", 5, 1, 700),
+    ];
+    let far = Reached {
+        people: 30,
+        visits: 40,
+        tenths: vec![],
+    };
+    let read = HeatmapRead {
+        map: &map,
+        elements: &elements,
+        scroll: Some(&far),
+        dead: None,
+        days: ("2020-12-01", "2020-12-28"),
+    };
+    let f = Filters::default();
+    let html = heat(("/pricing", "clicks"), Some(Ok(read)), None, &f);
+    let list = part(&html, "class=\"heat-list\"", "</ol>");
+    let at = |l: &str| list.find(l).unwrap();
+    assert!(at("Save &lt;now&gt;") < at("Buy") && at("Buy") < at("Help"));
+    assert!(list.contains("2 rage clicks") && list.contains("1 rage click<"));
+    assert!(html.contains("12 of the 30 people on this page clicked"));
+    assert!(html.contains("1 to 28 December 2020"));
+    let sketch = part(&html, "<svg class=\"heatmap\"", "</svg>");
+    assert!(sketch.contains("most on Buy, Save &lt;now&gt;, Help"));
+    assert!(sketch.contains(">Buy</text>") && !sketch.contains("now&gt;</text>"));
+    assert_eq!(sketch.matches("class=\"box\"").count(), 2);
+    assert_eq!(sketch.matches("<circle").count(), 2);
+    // The button needs a recorded visit; one line says so without any.
+    assert!(html.contains("no-replay") && !html.contains("See it on the real page"));
+    let over = Some("/p/d/heatmap/overlay?x");
+    let rec = heat(("/pricing", "clicks"), Some(Ok(read)), over, &f);
+    assert!(!rec.contains("no-replay") && rec.contains("/p/d/heatmap/overlay?x"));
+    // Three views, one current.
+    let views = part(&html, "aria-label=\"What to show\"", "</nav>");
+    assert_eq!(views.matches("<a ").count(), 3);
+    assert_eq!(views.matches("aria-current").count(), 1);
+    assert_eq!(heatmap_mode(Some("rage")), "rage");
+    assert_eq!(heatmap_mode(Some("nothing")), "clicks");
+}
+
+/// The clicks without effect are dark, not the red of an error; the view
+/// says what it reads, and how to get it when there is nothing (#1439).
+#[test]
+fn clicks_without_effect_say_their_recordings_and_are_not_errors() {
+    let map = clicks_of_pricing();
+    let elements = [clicked("Buy", 9, 0, 100)];
+    let one = |label: Option<&str>, people, at, examples: &[&str]| DeadElement {
+        label: label.map(str::to_owned),
+        people,
+        sessions: people,
+        examples: examples.iter().map(|s| (*s).to_owned()).collect(),
+        at,
+    };
+    let at = Some(At { x: 0.5, y: 100 });
+    let mut dead = Dead {
+        days: 14,
+        recordings: 120,
+        capped: true,
+        elements: Some(vec![
+            one(Some("Buy"), 7, at, &["s/1", "s2"]),
+            one(None, 1, None, &["s2", "s3", "s4"]),
+        ]),
+        note: String::new(),
+    };
+    let f = Filters::default();
+    let show = |dead: Option<&Dead>| {
+        let read = HeatmapRead {
+            map: &map,
+            elements: &elements,
+            scroll: None,
+            dead,
+            days: ("2020-12-01", "2020-12-28"),
+        };
+        heat(("/pricing", "rage"), Some(Ok(read)), None, &f)
+    };
+    let html = show(Some(&dead));
+    let main = part(&html, "<main", "</main>");
+    assert!(main.contains("7 people clicked"), "{main}");
+    assert!(main.contains("120 recorded sessions of the last 14 days, the most recent ones"));
+    assert!(main.contains("An element without a name") && main.contains("Not on the sketch"));
+    assert_eq!(main.matches("class=\"dot dead\"").count(), 1);
+    for red in ["tone-worse", "tone-bad", "dot rage"] {
+        assert!(!main.contains(red), "{red}: {main}");
+    }
+    assert!(main.contains("Watch 3 sessions") && !main.contains("/replays/s4"));
+    assert!(main.contains("href=\"/p/d/replays/s%2F1\""), "{main}");
+
+    dead.elements = Some(vec![]);
+    let none = show(Some(&dead));
+    assert!(none.contains("had an effect") && none.contains("120 recorded sessions"));
+    assert!(!part(&none, "<main", "</main>").contains("Watch "));
+    dead.elements = None;
+    dead.recordings = 0;
+    dead.note = "No session was recorded in the last 14 days.".into();
+    let html = show(Some(&dead));
+    let main = part(&html, "<main", "</main>");
+    assert!(main.contains(&dead.note) && main.contains("href=\"/p/d/replays\""));
+    assert!(!main.contains("0 people"));
+}
+
+/// How far: ten bands and the same ten numbers in the list.
+#[test]
+fn how_far_people_go_is_ten_bands_and_a_list() {
+    let map = clicks_of_pricing();
+    let far = Reached {
+        people: 30,
+        visits: 40,
+        tenths: (0..10).map(|i| 1.0 - f64::from(i) * 0.05).collect(),
+    };
+    let f = Filters::default();
+    let show = |scroll: Option<&Reached>| {
+        let read = HeatmapRead {
+            map: &map,
+            elements: &[],
+            scroll,
+            dead: None,
+            days: ("2020-12-01", "2020-12-28"),
+        };
+        heat(("/pricing", "scroll"), Some(Ok(read)), None, &f)
+    };
+    let html = show(Some(&far));
+    assert_eq!(html.matches("class=\"band\"").count(), 10);
+    let list = part(&html, "class=\"heat-list\"", "</ol>");
+    assert_eq!(list.matches("<li>").count(), 10);
+    assert!(list.contains("The end") && list.contains(">55%<"), "{list}");
+    assert!(html.contains("55% of visits reach the end of the page."));
+    assert!(show(None).contains("could not be read"));
+    let none = Reached {
+        people: 3,
+        visits: 0,
+        tenths: vec![],
+    };
+    assert!(show(Some(&none)).contains("No visit with a measured scroll"));
 }
 
 #[test]
 fn the_heatmap_is_a_behaviour_tab_current_on_its_page_and_has_an_empty_state() {
-    let empty = ClickMap {
-        path: String::new(),
-        cells: vec![],
-        clicks: 0,
-        viewport: 0,
-    };
-    let html = heatmap(
-        &demo(),
-        &empty,
-        None,
-        &HeatmapView {
-            mode: "clicks",
-            pages: &[],
-            bar: &Board::default(),
-            filters: &Filters::default(),
-        },
-    )
-    .into_string();
-    clean(&html);
+    let html = heat(("", "clicks"), None, None, &Filters::default());
     let tabs = part(&html, "aria-label=\"Behaviour\"", "</nav>");
     assert!(tabs.contains("href=\"/p/d/heatmap\" aria-current=\"page\""));
     assert!(tabs.contains("href=\"/p/d/pages\"") && !tabs.contains("/pages\" aria-current"));
-    assert!(html.contains("heat-empty") && !html.contains("Most clicked"));
+    assert!(html.contains("heat-empty") && !html.contains("What people click"));
 }
 
 #[test]
@@ -253,45 +351,108 @@ fn forms_draw_a_longer_funnel_bar_for_a_field_more_sessions_reach() {
     assert!(w[0] > w[1], "{w:?}");
 }
 
+/// The sessions of these paths, none with a success.
+fn flow_of(paths: &[(&[&str], usize)]) -> openlens_engine::Flow {
+    let sessions: Vec<openlens_engine::flows::Session> = paths
+        .iter()
+        .flat_map(|(path, n)| {
+            let path: Vec<String> = path.iter().map(|k| (*k).to_owned()).collect();
+            std::iter::repeat_n((path, None), *n)
+        })
+        .collect();
+    openlens_engine::flows::fold(&sessions, &openlens_engine::FlowQuery::default())
+}
+
+/// Feature flow for these filters, with no first success read.
+fn flow_page(
+    f: &Filters,
+    flow: &openlens_engine::Flow,
+    asked: &openlens_engine::FlowQuery,
+    first: Option<&openlens_engine::first_success::FirstSuccess>,
+) -> String {
+    let names = [("search".to_owned(), "Search".to_owned())];
+    let view = FlowView {
+        flow,
+        days: ("2026-01-01", "2026-01-28"),
+        first,
+        first_note: None,
+        features: &names,
+        asked,
+    };
+    flows(&demo(), &Board::default(), f, &view).into_string()
+}
+
 #[test]
-fn feature_flow_colours_nodes_by_class_and_keeps_the_table_as_a_disclosure() {
-    use openlens_engine::flows::{EXIT, FlowLink, SUCCESS};
-    let link = |step, from: &str, to: &str, sessions| FlowLink {
-        step,
-        from: from.into(),
-        to: to.into(),
-        sessions,
-    };
-    let flow = openlens_engine::Flow {
-        steps: vec![
-            vec![("search".into(), 10)],
-            vec![(SUCCESS.into(), 6), (EXIT.into(), 4)],
-        ],
-        links: vec![link(0, "search", SUCCESS, 6), link(0, "search", EXIT, 4)],
-        sessions: 10,
-        succeeded: 6,
-        partial: true,
-        ..openlens_engine::Flow::default()
-    };
-    let html = flows(
-        &demo(),
-        &Board::default(),
-        &Filters::default(),
-        &flow,
-        &[],
-        &openlens_engine::FlowQuery::default(),
-        None,
-    )
-    .into_string();
+fn feature_flow_draws_three_steps_and_says_the_first_in_words() {
+    let mut flow = flow_of(&[
+        (&["search", "cart", "pay", "done"], 3),
+        (&["search", "cart"], 2),
+        (&["search"], 4),
+        (&["home"], 1),
+    ]);
+    flow.partial = true;
+    let starts = [
+        (vec!["search", "cart"], 5),
+        (vec!["search", "cart", "pay"], 3),
+    ];
+    flow.paths = starts
+        .iter()
+        .map(|(keys, n)| openlens_engine::flows::Start {
+            features: keys.iter().map(|k| (*k).to_owned()).collect(),
+            sessions: *n,
+            people: *n,
+        })
+        .collect();
+    let asked = openlens_engine::FlowQuery::default();
+    let html = flow_page(&Filters::default(), &flow, &asked, None);
     clean(&html);
+    let said = part(&html, "<p class=\"flow-said\">", "</p>");
+    assert!(
+        said.contains("<strong>Search</strong> starts 9 of the 10 sessions. 5 go on to cart."),
+        "{said}"
+    );
+    let drawing = part(&html, "<svg class=\"flow\"", "</svg>");
+    for has in [
+        ">First<",
+        ">Then<",
+        ">And then<",
+        "Search: 9 sessions, 5 go on, 4 stop here",
+    ] {
+        assert!(drawing.contains(has), "{has}: {drawing}");
+    }
+    // Neither the fourth step nor a box for the ends of the sessions.
+    assert!(
+        !drawing.contains(">done<") && !drawing.contains("exit"),
+        "{drawing}"
+    );
+    assert_eq!(drawing.matches("move most").count(), 1, "{drawing}");
+    // The list says the same; the stylesheet takes one of the two away.
+    let list = part(&html, "<div class=\"flow-list\">", "</ol>");
+    assert!(list.contains("cart") && list.contains(">5<"), "{list}");
+    assert!(crate::CSS.contains(".flow-list { display: none; }"));
+    assert!(crate::CSS.contains(".flow-draw, .flow-key { display: none; }"));
     assert!(html.contains("Measured on part of the sessions"));
-    assert!(html.contains("class=\"node s0\"") && html.contains("class=\"node ok\""));
+    // Every step and the ends are in the table, closed.
     let table = part(
         &html,
-        "<details class=\"card disclose flow-table\"",
+        "<details class=\"card disclose flow-table\">",
         "</details>",
     );
-    assert!(table.contains("As a table"));
+    assert!(
+        table.contains("As a table") && table.contains("done"),
+        "{table}"
+    );
+    assert!(table.contains("stops here"), "{table}");
+}
+
+#[test]
+fn a_flow_without_a_session_says_where_features_come_from() {
+    let asked = openlens_engine::FlowQuery::default();
+    let flow = openlens_engine::Flow::default();
+    let html = flow_page(&Filters::default(), &flow, &asked, None);
+    clean(&html);
+    assert!(html.contains("No session used a feature in this period."));
+    assert!(!html.contains("flow-table") && !html.contains("<svg class=\"flow\""));
 }
 
 /// Changing a filter keeps the view on screen: the forms and the words that
@@ -299,19 +460,11 @@ fn feature_flow_colours_nodes_by_class_and_keeps_the_table_as_a_disclosure() {
 #[test]
 fn feature_flow_keeps_its_view_when_a_filter_changes() {
     let page = |asked: openlens_engine::FlowQuery| {
-        flows(
-            &demo(),
-            &Board::default(),
-            &Filters {
-                internal: true,
-                ..Filters::default()
-            },
-            &openlens_engine::Flow::default(),
-            &[],
-            &asked,
-            None,
-        )
-        .into_string()
+        let f = Filters {
+            internal: true,
+            ..Filters::default()
+        };
+        flow_page(&f, &openlens_engine::Flow::default(), &asked, None)
     };
     let after = page(openlens_engine::FlowQuery {
         from: Some("export".into()),
@@ -331,67 +484,66 @@ fn feature_flow_keeps_its_view_when_a_filter_changes() {
         assert!(form.contains(hidden), "{form}");
     }
     assert!(paths.contains("to=success&amp;env="), "{paths}");
+    // The two dates of the period have the same names, in fields of their own.
     for start in bar_forms(&page(openlens_engine::FlowQuery::default())) {
         assert!(
-            !start.contains(r#"name="from""#) && !start.contains(r#"name="to""#),
+            !start.contains(r#"type="hidden" name="from""#)
+                && !start.contains(r#"type="hidden" name="to""#),
             "{start}"
         );
     }
 }
 
 #[test]
-fn feature_flow_shows_the_paths_to_success_that_left_the_board() {
-    // #620: the board's "Paths to value" is on Feature flow's "Paths to
-    // success" tab, with the features' names.
-    let flow = openlens_engine::Flow::default();
-    let j = openlens_engine::Journey {
-        success: "export_done".into(),
-        feature: "export".into(),
-        path: vec!["home".into(), "search".into()],
-        users: 5,
-        share: 0.5,
+fn feature_flow_shows_the_way_to_a_first_success_in_every_view() {
+    use openlens_engine::first_success::{Before, FirstSuccess, Way};
+    let first = FirstSuccess {
+        days: 90,
+        reached: 9,
+        features: vec![Before {
+            feature: "search".into(),
+            people: 7,
+            share: 0.78,
+        }],
+        paths: vec![Way {
+            features: vec!["home".into(), "search".into()],
+            people: 5,
+            share: 0.56,
+        }],
+        left_out: false,
     };
-    let taken = [j];
-    let names = [("search".to_owned(), "Search".to_owned())];
-    let render = |to_success, paths| {
+    let flow = openlens_engine::Flow::default();
+    let card = |to_success, first: Option<&FirstSuccess>| {
         let asked = openlens_engine::FlowQuery {
             to_success,
             ..Default::default()
         };
-        flows(
-            &demo(),
-            &Board::default(),
-            &Filters::default(),
-            &flow,
-            &names,
-            &asked,
-            paths,
-        )
-        .into_string()
-    };
-    let html = render(true, Some(&taken[..]));
-    clean(&html);
-    let card = part(&html, r#"id="pts-h""#, "</section>");
-    assert!(card.contains("Paths to success"), "{card}");
-    let path = part(card, "<ul class=\"journeys\">", "</ul>");
-    assert!(
-        path.find(">home<") < path.find(">Search<")
-            && path.find(">Search<") < path.find("export_done"),
-        "{path}"
-    );
-    assert!(path.contains("5 users"), "{path}");
-    // Not on the tab that starts from the start.
-    assert!(!render(false, None).contains(r#"id="pts-h""#));
-    // Without a path, the card says why; paths that could not be read are
-    // not "none" (#1198).
-    let card = |paths| {
-        let html = render(true, paths);
+        let html = flow_page(&Filters::default(), &flow, &asked, first);
+        clean(&html);
         part(&html, r#"id="pts-h""#, "</section>").to_owned()
     };
-    let none = card(Some(&taken[..0]));
+    for to_success in [false, true] {
+        let card = card(to_success, Some(&first));
+        assert!(card.contains("The way to a first success"), "{card}");
+        assert!(card.contains(">90 days<"), "{card}");
+        assert!(
+            card.contains("<strong>7 of 9</strong> go through Search."),
+            "{card}"
+        );
+        let path = part(&card, "<ol class=\"paths-list\">", "</ol>");
+        assert!(path.find(">home<") < path.find(">Search<"), "{path}");
+        assert!(path.contains(">5<"), "{path}");
+    }
+    // Without a path, the card says why; a way that could not be read is
+    // not "none" (#1198).
+    let empty = FirstSuccess {
+        days: 90,
+        ..FirstSuccess::default()
+    };
+    let none = card(true, Some(&empty));
     assert!(none.contains("No path yet"), "{none}");
-    let unread = card(None);
-    assert!(unread.contains("not available right now"), "{unread}");
+    let unread = card(true, None);
+    assert!(unread.contains("could not be read"), "{unread}");
     assert!(!unread.contains("No path yet"), "{unread}");
 }
 
@@ -405,20 +557,20 @@ fn a_heatmap_keeps_the_filters_and_names_its_environment() {
         ..Filters::default()
     };
     let list = [page("/pricing", 10, vec![hot("Buy", 9, 2)])];
-    let map = ClickMap {
-        path: "/pricing".into(),
-        cells: vec![(10, 4, 9, 2)],
-        clicks: 9,
-        viewport: 1280,
-    };
-    let view = HeatmapView {
-        mode: "rage",
-        pages: &list,
-        bar: &Board::default(),
-        filters: &f,
+    let map = clicks_of_pricing();
+    let read = HeatmapRead {
+        map: &map,
+        elements: &[],
+        scroll: None,
+        dead: None,
+        days: ("2020-12-01", "2020-12-28"),
     };
     let kept = "?path=%2Fpricing&amp;env=staging&amp;role=admin";
-    let html = heatmap(&demo(), &map, None, &view).into_string();
+    // A period it cannot read is said in place, and the filters stay.
+    let why = "choose a shorter period";
+    let refused = heat(("/pricing", "rage"), Some(Err(why)), None, &f);
+    assert!(refused.contains(why) && refused.contains("value=\"/pricing\""));
+    let html = heat(("/pricing", "rage"), Some(Ok(read)), None, &f);
     let main = &html[html.find("<main").unwrap()..];
     assert!(main.contains("<strong>staging</strong>"), "{main}");
     assert!(main.contains(&format!("/p/d/heatmap{kept}&amp;mode=scroll")));

@@ -21,7 +21,11 @@ pub async fn digest_for_tests(
     let mail = digest::Mail {
         url: url.to_owned(),
         to: to.to_vec(),
-        from: to.first().cloned().unwrap_or_default(),
+        // As `OPENLENS_DIGEST_FROM`, when nobody is in the list.
+        from: to
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "openlens\u{40}example.com".to_owned()),
     };
     Box::pin(digest::send_week(state, &mail, now)).await;
 }
