@@ -21,7 +21,6 @@ pub const CSS: &str = concat!(
     include_str!("../assets/css/status_page.css"),
     include_str!("../assets/css/shell.css"),
     include_str!("../assets/css/entry.css"),
-    include_str!("../assets/css/context_bar.css"),
     include_str!("../assets/css/tables.css"),
     include_str!("../assets/css/forms.css"),
     include_str!("../assets/css/board.css"),

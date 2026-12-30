@@ -255,8 +255,12 @@ impl Command for Report {
             .meta()
             .subscriptions(&p.id, &f.environment)
             .map_err(stored)?;
+        let first_payment = (host.meta().first_payment(&p.id))
+            .map_err(stored)?
+            .map(|at| at.to_rfc3339_opts(SecondsFormat::Millis, true));
         if rows.is_empty() {
             return Ok(Recurring {
+                first_payment,
                 environment: f.environment,
                 note: Some(
                     "No subscription yet: the app's server records them from its billing webhooks (docs/agents/wire.md)."
@@ -272,13 +276,26 @@ impl Command for Report {
         let map = host.feature_map(&p.id).await.map(|(m, _)| m);
         let settings = map.as_ref().and_then(|m| m.revenue.as_ref());
         let now = Utc::now();
-        let currencies = recurring::compute(&rows, settings, &users, now, limit);
-        let behaviour = recurring::behaviour(host.query(), &p.id, map.as_ref(), &f, &rows, now)
-            .await
-            .map_err(|e| match e {
-                crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
-                _ => Error::Unavailable(e.to_string()),
-            })?;
+        let mut currencies = recurring::compute(&rows, settings, &users, now, limit);
+        // The amounts come from the store: they stand when the events cannot
+        // be read, and what is missing is said.
+        let unread = |e: crate::EngineError| match e {
+            crate::EngineError::InvalidFilter(_) => Err(Error::Invalid(e.to_string())),
+            _ => Ok(()),
+        };
+        let (mut behaviour, mut behaviour_unread) = (None, false);
+        match recurring::behaviour(host.query(), &p.id, map.as_ref(), &f, &rows, now).await {
+            Ok(b) => behaviour = b,
+            Err(e) => {
+                unread(e)?;
+                behaviour_unread = true;
+            }
+        }
+        if let Err(e) =
+            recurring::moved::read_active(host.query(), &p.id, &f, &mut currencies, now).await
+        {
+            unread(e)?;
+        }
         let converted = settings.is_some_and(|s| {
             rows.iter()
                 .any(|c| c.currency != s.currency && s.rates.contains_key(&c.currency))
@@ -291,6 +308,8 @@ impl Command for Report {
             currencies,
             converted,
             behaviour,
+            behaviour_unread,
+            first_payment,
         })
     }
 }

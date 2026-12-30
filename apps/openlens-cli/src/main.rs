@@ -97,6 +97,21 @@ fn run(cli: Cli) -> Result<bool, String> {
             out(&v);
             Ok(status == 200)
         }
+        Command::EraseData { id, confirm } => {
+            let c = client()?;
+            let name = match confirm {
+                Some(name) => name.clone(),
+                None => asked_name(id)?,
+            };
+            let path = format!(
+                "/api/projects/{}/data?confirm={}",
+                query_value(id),
+                query_value(name.trim())
+            );
+            let (status, v) = c.call("DELETE", &path, None)?;
+            out(&v);
+            Ok(status == 200)
+        }
         Command::Init { name } => {
             let body = json!({ "name": name });
             let c = client()?;
@@ -723,6 +738,22 @@ fn run(cli: Cli) -> Result<bool, String> {
             Ok(true)
         }
     }
+}
+
+/// The project's name, typed by who asks to erase what `id` collected.
+fn asked_name(id: &str) -> Result<String, String> {
+    eprintln!(
+        "This erases everything that `{id}` collected: events, recordings, people. \
+         There is no undo. Type the project's name to go on:"
+    );
+    let mut name = String::new();
+    std::io::stdin()
+        .read_line(&mut name)
+        .map_err(|e| format!("the name could not be read: {e}"))?;
+    if name.trim().is_empty() {
+        return Err("nothing was erased: no name was given".to_owned());
+    }
+    Ok(name)
 }
 
 fn main() -> ExitCode {

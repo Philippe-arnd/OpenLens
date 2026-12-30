@@ -218,3 +218,151 @@ fn accounts_that_pay_more_and_less_are_told_apart() {
     let held = seats(&rows, day(2026, 5, 20));
     assert_eq!(held, BTreeMap::from([("a".to_owned(), 4)]));
 }
+
+fn known(names: &[&str], n: i64) -> HashMap<String, i64> {
+    names.iter().map(|a| ((*a).to_owned(), n)).collect()
+}
+
+/// `account` on `plan` with `seats`, `amount` a month from `at`.
+fn seated(
+    account: &str,
+    at: DateTime<Utc>,
+    amount: f64,
+    plan: &str,
+    seats: i64,
+) -> SubscriptionChange {
+    SubscriptionChange {
+        plan: Some(plan.to_owned()),
+        seats: Some(seats),
+        ..sub(account, at, amount)
+    }
+}
+
+/// One account per kind (#1356), and their changes are the whole change of
+/// the accounts named.
+#[test]
+fn each_kind_of_move_is_told_and_they_add_up() {
+    let rows = sorted(vec![
+        sub("new", day(2026, 5, 10), 25.0),
+        sub("back", day(2026, 1, 1), 40.0),
+        sub("back", day(2026, 2, 1), 0.0),
+        sub("back", day(2026, 5, 11), 45.0),
+        sub("more", day(2026, 1, 1), 100.0),
+        sub("more", day(2026, 5, 1), 160.0),
+        sub("less", day(2026, 1, 1), 80.0),
+        sub("less", day(2026, 5, 2), 70.0),
+        sub("left", day(2026, 1, 1), 50.0),
+        sub("left", day(2026, 5, 3), 0.0),
+        // Not in the list: the same as 30 days ago.
+        sub("still", day(2026, 1, 1), 500.0),
+        // Nor one that moved and came back to the same amount.
+        sub("swings", day(2026, 1, 1), 10.0),
+        sub("swings", day(2026, 5, 4), 30.0),
+        sub("swings", day(2026, 5, 5), 10.0),
+    ]);
+    let names = ["new", "back", "more", "less", "left", "still", "swings"];
+    let out = compute(&rows, None, &known(&names, 3), day(2026, 5, 20), 50);
+    let eur = &out[0];
+    let got: Vec<_> = (eur.moved.iter())
+        .map(|m| (m.account.as_str(), m.kind, m.now - m.before))
+        .collect();
+    let want = [
+        ("more", Kind::More, 60.0),
+        ("left", Kind::Left, -50.0),
+        ("back", Kind::Back, 45.0),
+        ("new", Kind::New, 25.0),
+        ("less", Kind::Less, -10.0),
+    ];
+    assert_eq!(got, want);
+    let moved: f64 = eur.moved.iter().map(|m| m.now - m.before).sum();
+    let all: f64 = eur.by_account.iter().map(|a| a.now - a.before).sum();
+    assert!((moved - all).abs() < 1e-9, "{eur:?}");
+    assert_eq!(eur.moved[1].at, "2026-05-03T12:00:00.000Z");
+    // Nobody read the events yet.
+    assert!(eur.moved.iter().all(|m| m.active.is_none()));
+}
+
+/// A change of seats and of plan on the same day: both are given, and
+/// neither is called the cause.
+#[test]
+fn a_change_of_seats_and_plan_gives_both() {
+    let rows = sorted(vec![
+        seated("acme", day(2026, 1, 1), 100.0, "team", 10),
+        seated("acme", day(2026, 5, 1), 300.0, "business", 15),
+        seated("gone", day(2026, 1, 1), 20.0, "team", 2),
+        SubscriptionChange {
+            status: "canceled".to_owned(),
+            ..seated("gone", day(2026, 5, 1), 20.0, "team", 2)
+        },
+    ]);
+    let users = known(&["acme", "gone"], 4);
+    let out = compute(&rows, None, &users, day(2026, 5, 20), 50);
+    let [acme, gone] = out[0].moved.as_slice() else {
+        panic!("{out:?}");
+    };
+    assert_eq!(acme.plan_before.as_deref(), Some("team"));
+    assert_eq!(acme.plan.as_deref(), Some("business"));
+    assert_eq!((acme.seats_before, acme.seats), (Some(10), Some(15)));
+    // Its last plan, and no seat that it still pays.
+    assert_eq!(
+        (gone.kind, gone.plan.as_deref()),
+        (Kind::Left, Some("team"))
+    );
+    assert_eq!((gone.seats_before, gone.seats), (Some(2), None));
+}
+
+/// Fewer than 3 known users: one total, also for an account that left.
+#[test]
+fn a_small_account_that_moved_is_never_named() {
+    let rows = sorted(vec![
+        sub("duo", day(2026, 1, 1), 50.0),
+        sub("duo", day(2026, 5, 1), 0.0),
+        sub("solo", day(2026, 5, 1), 30.0),
+        sub("trio", day(2026, 1, 1), 60.0),
+        sub("trio", day(2026, 5, 1), 0.0),
+    ]);
+    let mut users = known(&["duo"], 2);
+    users.insert("trio".to_owned(), 3);
+    let out = compute(&rows, None, &users, day(2026, 5, 20), 50);
+    let names: Vec<&str> = out[0].moved.iter().map(|m| m.account.as_str()).collect();
+    assert_eq!(names, ["trio"]);
+    let small = &out[0].moved_small;
+    assert_eq!((small.accounts, small.now, small.before), (2, 30.0, 50.0));
+    let told = serde_json::to_string(&out).unwrap();
+    assert!(!told.contains("duo") && !told.contains("solo"), "{told}");
+}
+
+/// The limit keeps the largest changes, not the largest payers.
+#[test]
+fn the_limit_keeps_the_largest_change() {
+    let rows = sorted(vec![
+        sub("big", day(2026, 1, 1), 900.0),
+        sub("big", day(2026, 5, 1), 901.0),
+        sub("small", day(2026, 1, 1), 60.0),
+        sub("small", day(2026, 5, 1), 10.0),
+    ]);
+    let users = known(&["big", "small"], 5);
+    let out = compute(&rows, None, &users, day(2026, 5, 20), 1);
+    assert_eq!(out[0].by_account[0].account, "big");
+    assert_eq!(out[0].moved[0].account, "small");
+    assert_eq!((out[0].moved.len(), out[0].moved_more), (1, 1));
+}
+
+/// A subscription that changes currency leaves one and is new in the other.
+#[test]
+fn a_change_of_currency_is_dated_on_both_sides() {
+    let rows = vec![
+        sub("acme", day(2026, 1, 1), 100.0),
+        SubscriptionChange {
+            currency: "USD".to_owned(),
+            ..sub("acme", day(2026, 5, 1), 110.0)
+        },
+    ];
+    let out = compute(&rows, None, &known(&["acme"], 3), day(2026, 5, 20), 50);
+    let got: Vec<_> = (out.iter())
+        .flat_map(|c| &c.moved)
+        .map(|m| (m.kind, m.at.as_str()))
+        .collect();
+    let at = "2026-05-01T12:00:00.000Z";
+    assert_eq!(got, [(Kind::Left, at), (Kind::New, at)]);
+}

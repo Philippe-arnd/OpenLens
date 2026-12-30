@@ -21,10 +21,25 @@ day=$(python3 -c 'import pathlib, sys, small_server; print(small_server.open_las
 [ "$day $(ls "$tmp/data/rollups/v1/project=default")" = "2027-01-02 date=2027-01-01" ] || fail "$day"
 
 mkdir "$tmp/sizes"
-jq -n --argjson disk "$disk" '{asked_events: 1000000, cpus: 1, steps: {"page of a feature": {s: 2.5, ok: true}}, died: [], peak_rss_mb: {}, disk: $disk}' > "$tmp/sizes/small-server.json"
+jq -n --argjson disk "$disk" '{asked_events: 1000000, cpus: 1, steps: {"page of a feature": {s: 2.5, ok: true}, "release counts": {s: 1.5, releases: 10, ok: true}}, died: [], peak_rss_mb: {}, disk: $disk}' > "$tmp/sizes/small-server.json"
 python3 "$root/scripts/perf/small_server_report.py" "$tmp/sizes" > "$tmp/report" 2> /dev/null
 grep -q '`person_q` | 0.0 MB (80 %)' "$tmp/report" || fail "$(cat "$tmp/report")"
 grep -q '^| Page of a feature | .*2.5 s' "$tmp/report" || fail "$(cat "$tmp/report")"
+grep -q '^| The newest releases compared, one pass | 1.5 s' "$tmp/report" || fail "$(cat "$tmp/report")"
+
+# The time of one pass over the releases, from the server's own line.
+counts=$(python3 - << 'P'
+import json, small_server
+class Server:
+    started = 0
+    def api(self, method, path):
+        return {"releases": [{"release": "v2", "changes": {"with": "v1"}}, {"release": "v1"}]}
+    def lines(self, since):
+        return [(1, "INFO openlens_server::boards: releases compared project=\"default\" releases=10 ms=1500")]
+print(json.dumps(small_server.release_counts(Server())))
+P
+)
+[ "$(jq -c '[.s, .releases, .ok]' <<< "$counts")" = '[1.5,10,true]' ] || fail "$counts"
 
 # The disk's own time, apart from what the server says of it.
 waits=$(python3 - "$tmp" << 'P'

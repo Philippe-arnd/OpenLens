@@ -777,3 +777,69 @@ fn a_bump_only_ages_its_own_project() {
     assert_eq!(c.generation("a"), 2);
     assert_eq!(c.generation("b"), 0, "project b is untouched");
 }
+
+/// #1367: the list of releases never waits for its better and worse counts.
+/// It asks for them, and a later one has them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_releases_are_compared_behind_the_list() {
+    use openlens_engine::commands::releases::{List, ListInput};
+    use openlens_engine::commands::{Caller, Command};
+    use openlens_engine::release_changes::State;
+    let dir = tempfile::tempdir().unwrap();
+    let meta = openlens_meta::Meta::in_memory().unwrap();
+    let p = meta.create_project("Shipped", None).unwrap();
+    let state = state_in(dir.path(), meta);
+    let state = crate::AppState {
+        query: state.query.clone().keeping_long(),
+        ..state
+    };
+    let seen = |release: &str, days: i64| {
+        let ts = chrono::Utc::now() - chrono::Duration::days(days);
+        openlens_event::Event {
+            uuid: format!("e-{release}"),
+            project: p.id.clone(),
+            event: "$pageview".into(),
+            distinct_id: "u1".into(),
+            session_id: Some(format!("s-{release}")),
+            timestamp: ts,
+            received_at: ts,
+            url: None,
+            path: Some("/".into()),
+            feature: None,
+            role: None,
+            account: None,
+            plan: None,
+            environment: "production".into(),
+            release: Some(release.into()),
+            flags: None,
+            properties: "{}".into(),
+        }
+    };
+    {
+        let mut writer = state.writer.lock().unwrap();
+        writer.append(&[seen("v1", 9), seen("v2", 6)]).unwrap();
+        writer.flush().unwrap();
+    }
+    let newest = async || {
+        let input = ListInput {
+            project: p.id.clone(),
+            environment: None,
+        };
+        let r = List::run(&state, &Caller::default(), input).await.unwrap();
+        assert_eq!(r.releases[0].release, "v2");
+        r.releases[0].changes.clone().unwrap()
+    };
+    let first = newest().await;
+    assert_eq!(first.state, State::NotComparedYet);
+    assert_eq!(first.with.as_deref(), Some("v1"));
+    let mut later = first;
+    for _ in 0..200 {
+        if later.state != State::NotComparedYet {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        later = newest().await;
+    }
+    assert_eq!(later.state, State::Compared);
+    assert!(later.better.is_some() && later.worse.is_some());
+}

@@ -227,6 +227,17 @@ pub(super) enum Command {
         #[arg(long)]
         confirm: String,
     },
+    /// Erase what a project collected (events, recordings, people, uptime…)
+    /// and keep the project, its key and its settings. There is no undo.
+    /// Backups made before still hold the data. Needs a token with the
+    /// `admin` scope.
+    EraseData {
+        /// Project id.
+        id: String,
+        /// The project's name. Asked for when it is not given.
+        #[arg(long)]
+        confirm: Option<String>,
+    },
     /// Feature map commands.
     Features {
         #[command(subcommand)]

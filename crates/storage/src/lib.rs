@@ -246,6 +246,16 @@ impl Writer {
         Ok((writer, count))
     }
 
+    /// Take events that were stored before again, as after a restart: those
+    /// of a project were erased, and a file of them can be imported once more
+    /// (#1412). What waits to be written is still known.
+    pub fn forget_recent(&mut self) {
+        self.recent = Recent::default();
+        for ev in &self.buffer {
+            self.recent.insert(event_key(ev));
+        }
+    }
+
     /// Append events. They are on disk (fsynced) when this returns `Ok`.
     /// Events whose uuid was stored recently in their project (a resent batch)
     /// are dropped.

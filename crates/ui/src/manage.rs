@@ -89,13 +89,15 @@ pub fn errors(
         Some(p),
         context_bar(p.id, b, f, &action, true),
         html! {
-            div.heading {
-                div { h1 { "Errors" } p.muted {
-                    "Uncaught errors grouped by cause, most users first. " (period.label) ". "
-                    @if let Some(href) = &today { "Today is not in it: " a href=(href) { "see today" } ". " }
-                    "A server error links to the browser sessions that made the request."
-                } }
-            }
+            (crate::page_head(&crate::PageHead {
+                title: "Errors",
+                about: Some(html! { "Errors nobody caught, in the browser and on the server, grouped by cause, most users first. A server error links to the browser sessions that made the request." }),
+                line: html! {
+                    (crate::days_read(&period.from, &period.to)) "."
+                    @if let Some(href) = &today { " Today is not in it: " a href=(href) { "see today" } "." }
+                },
+                actions: html! {},
+            }))
             nav.section-tabs aria-label="Origin" {
                 @for (o, label) in [(Origin::All, "All"), (Origin::Browser, "Browser"), (Origin::Server, "Server")] {
                     a href=(origin_href(o)) aria-current=[(o == origin).then_some("page")] { (label) }
