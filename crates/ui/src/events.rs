@@ -109,7 +109,7 @@ pub fn events(
                 }
                 div.actions {
                     a.btn href=(detail_url(p.id, "/breakdown?by=role", f)) { "Break down" }
-                    a.btn href={ "/p/" (p.id) "/settings/data" } { (icon("down")) "Export" }
+                    a.btn href={ "/p/" (p.id) "/settings/data" } { (icon("download")) "Export" }
                 }
             }
             form.card.refine method="get" action={ "/p/" (p.id) "/events" } aria-label="Refine the events" data-autosubmit {

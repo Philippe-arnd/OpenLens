@@ -146,7 +146,7 @@ fn hidden_fields(pairs: &[(String, String)]) -> Markup {
 fn pop(id: &str, title: &str, label: Markup, body: Markup) -> Markup {
     html! {
         button.chip type="button" id={ "ctx-" (id) "-btn" } popovertarget={ "ctx-" (id) } aria-haspopup="dialog" {
-            span.sr-only { (title) ": " } (label) (icon("down"))
+            span.sr-only { (title) ": " } (label) (icon("chev"))
         }
         div.pop popover="auto" id={ "ctx-" (id) } role="dialog" aria-labelledby={ "ctx-" (id) "-btn" } { (body) }
     }
