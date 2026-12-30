@@ -226,7 +226,7 @@ impl Counts {
                 day: day(ago),
                 active_at_start: active,
                 churned,
-                churn_rate: (active > 0).then(|| churned as f64 / active as f64),
+                churn_rate: (active > 0).then_some(churned as f64 / active as f64),
                 churn_rate_range: Range::of(churned, active),
             }
         };
@@ -265,7 +265,7 @@ fn places(of: HashMap<Option<String>, (i64, i64)>) -> Vec<LastPlace> {
             feature,
             people,
             share: people as f64 / left as f64,
-            share_stayed: (stayed > 0).then(|| others as f64 / stayed as f64),
+            share_stayed: (stayed > 0).then_some(others as f64 / stayed as f64),
         })
         .collect();
     out.sort_by(|a, b| {
