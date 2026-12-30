@@ -42,7 +42,7 @@ pub(crate) const NAV: &[NavGroup] = &[
     },
     NavGroup {
         label: "Ask",
-        icon: "spark",
+        icon: "sparkle",
         tabs: &[("/ask", "Ask", &["Ask"])],
     },
     NavGroup {
@@ -85,7 +85,7 @@ pub(crate) const NAV: &[NavGroup] = &[
     },
     NavGroup {
         label: "People",
-        icon: "people",
+        icon: "users",
         tabs: &[
             ("/audience", "Audience", &["Audience", "Person"]),
             ("/retention", "Retention", &["Retention"]),
@@ -96,7 +96,7 @@ pub(crate) const NAV: &[NavGroup] = &[
     },
     NavGroup {
         label: "Product",
-        icon: "layers",
+        icon: "box",
         tabs: &[
             ("/map", "Features", &["Features", "Feature map"]),
             ("/goals", "Goals", &["Goals"]),
@@ -235,7 +235,7 @@ pub(crate) fn admin_entry(title: &str) -> Markup {
     html! {
         @if viewer_is_admin() {
             a href="/settings" title="Administration" aria-current=[on.then_some("page")] {
-                (icon("admin")) span.label { "Administration" }
+                (icon("shield")) span.label { "Administration" }
             }
         }
     }

@@ -159,8 +159,7 @@ pub(crate) fn rule_dialog(base: &str, f: &RuleForm<'_>, held: bool, kept: &Marku
                     (more(f))
                     label.check { input type="checkbox" name="urgent" value="1" checked[f.rule.urgent]; " Urgent: warn during quiet hours too" }
                     label.field { "Why this rule"
-                        input type="text" name="reason" maxlength="500" value=(f.reason);
-                        small { "Optional, kept in its history." }
+                        input type="text" name="reason" maxlength="500" value=(f.reason) placeholder="Optional, kept in its history";
                     }
                     div.form-foot {
                         button.btn.primary type="submit" name="state" value="active" { "Save the rule" }
@@ -185,21 +184,20 @@ fn first(f: &RuleForm<'_>, focus: bool) -> Markup {
                 select name="measure" autofocus[focus] { @for m in MEASURES {
                     option value=(m.as_str()) selected[*m == r.measure] { (m.words(None)) " (" (unit(*m)) ")" }
                 } }
-                small { "A route, a host, a job or a feature is named in More options." }
-            }
-            div.field {
-                span aria-hidden="true" { "When it is" }
-                (crate::rows::segmented_field("When it is", "condition", &[("above", "Above"), ("below", "Below")], r.condition.as_str()))
+                small { "The unit of the limit is in brackets. A route, a host, a job or a feature is named in More options." }
             }
             div.pair {
+                div.field {
+                    span aria-hidden="true" { "When it is" }
+                    (crate::rows::segmented_field("When it is", "condition", &[("above", "Above"), ("below", "Below")], r.condition.as_str()))
+                }
                 label.field { "Limit"
                     input type="number" name="value" min="0" step="any" value=[r.value.map(|v| v.to_string())];
-                    small { "In %, ms, days or a count, as written beside what you chose." }
                 }
-                label.field { "Over (minutes)"
-                    input type="number" name="window_minutes" min="5" max="10080" required value=(r.window_minutes) list="rule-windows";
-                    small { "60 is an hour, 1440 a day, 10080 a week." }
-                }
+            }
+            label.field { "Measured over (minutes)"
+                input type="number" name="window_minutes" min="5" max="10080" required value=(r.window_minutes) list="rule-windows";
+                small { "60 is an hour, 1440 a day, 10080 a week." }
             }
             datalist id="rule-windows" { option value="60" { "One hour" } option value="1440" { "One day" } option value="10080" { "One week" } }
             input type="hidden" name="watched" value=(watch.as_str());

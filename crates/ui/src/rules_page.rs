@@ -191,8 +191,10 @@ pub fn rules_page(p: &ProjectInfo<'_>, v: &RulesPage<'_>) -> Markup {
             @else if live.is_empty() { (nothing(v)) }
             @else {
                 section.card.wide.rules aria-labelledby="rules-h" {
-                    h2 #rules-h { "Your rules" }
-                    p.muted { "The bar is the value now, the mark is the limit. A rule warns when it passes its limit, and again when it comes back." }
+                    h2 #rules-h { "Your rules" (crate::glossary::bubble("rules-i", "Your rules", html! {
+                        "The bar is the value now, the mark is the limit. A rule warns when it passes its limit, and again when it comes back."
+                    })) }
+                    div.rules-head.muted.small aria-hidden="true" { span { "Warn me about" } span { "Now, and the limit" } span {} span { "Last alert" } }
                     div { @for r in &live { (rule(&base, r, v)) } }
                 }
             }
@@ -278,17 +280,19 @@ fn always(p: &ProjectInfo<'_>, v: &RulesPage<'_>) -> Markup {
     html! {
         section.card.wide aria-labelledby="always-h" {
             div.section-head {
-                h2 #always-h { "Always on" }
+                h2 #always-h { "Always on" (crate::glossary::bubble("always-i", "Always on", html! {
+                    "Facts, not choices: they need no rule. The first two and the uptime goal can be switched off."
+                    @for (what, note, _) in &facts { br; strong { (what) } ": " (note) }
+                })) }
                 a.small href={ "/p/" (p.id) "/settings/alerts" } { "Alert settings" }
             }
-            p.muted { "Facts, not choices: they need no rule. The first two and the uptime goal can be switched off." }
             @if v.always.is_none() { p { "The alert settings cannot be read now, so three of them do not say whether they are on." } }
             ul.always {
-                @for (what, note, on) in &facts {
+                @for (what, _, on) in &facts {
                     li {
                         (icon(if *on == Some(true) { "check" } else { "minus" }))
-                        (line_title(what, note))
-                        span.muted { @match on { Some(true) => "On", Some(false) => "Off", None => "Not known now" } }
+                        span { (what) }
+                        @match on { Some(true) => {}, Some(false) => span.muted { "Off" }, None => span.muted { "Not known now" } }
                     }
                 }
             }
@@ -360,7 +364,7 @@ fn now(r: &RuleView) -> Markup {
         span.r-now {
             @match (&r.gauge, &r.no_gauge) {
                 (Some(g), _) => {
-                    span { strong.num { (g.value) } span.muted.small { " · limit " (g.limit) } }
+                    strong.num { (g.value) }
                     (crate::bars::limit_bar(&r.words, (g.value_at, g.value.as_str()), (g.limit_at, g.limit.as_str()), tone))
                 },
                 (None, Some(why)) if r.check.is_some() && r.state == State::Active => span.muted.small { (why) },
@@ -407,7 +411,7 @@ fn rule(base: &str, r: &RuleView, v: &RulesPage<'_>) -> Markup {
         id: Some(&id),
         cells: html! {
             (title(r)) (now(r)) (crate::rows::state(&words, tone))
-            span.r-last { @match r.last_fired { Some(t) => { span.muted.small { "Last alert " } (day(t, v.tz)) }, None => span.muted { "Never fired" } } }
+            span.r-last { @match r.last_fired { Some(t) => { span.sr-only { "Last alert " } (day(t, v.tz)) }, None => span.muted { "Never fired" } } }
         },
         facts,
         actions: html! { @if v.admin { (actions(base, r)) } },

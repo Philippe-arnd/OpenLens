@@ -88,8 +88,9 @@ pub(crate) fn orders_section(p: &ProjectInfo<'_>, v: &OrdersView) -> Markup {
     let ready = !v.rules.is_empty() && !v.choices.is_empty();
     html! {
         section.card.wide id="orders" aria-labelledby="orders-h" {
-            h2 #orders-h { "What OpenLens may do by itself" }
-            p.muted { "Only on your flags, your surveys and the mood check, when one of your rules fires. Each order has an end date and a number of runs, and each run can be undone." }
+            h2 #orders-h { "What OpenLens may do by itself" (crate::glossary::bubble("orders-i", "What OpenLens may do by itself", html! {
+                "Only on your flags, your surveys and the mood check, when one of your rules fires. Each order has an end date and a number of runs, and each run can be undone."
+            })) }
             @if let Some(why) = &v.unavailable { p { "The orders cannot be read now: " (why) } }
             @else if v.orders.is_empty() { p { "No order: OpenLens changes nothing by itself." } }
             @if !v.orders.is_empty() { ul.orders { @for o in &v.orders { (order(o, &base, v.admin)) } } }
