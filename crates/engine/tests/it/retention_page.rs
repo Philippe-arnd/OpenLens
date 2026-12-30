@@ -37,10 +37,6 @@ fn num(r: &Row, k: &str) -> i64 {
     r.get(k).and_then(Value::as_i64).unwrap_or(0)
 }
 
-fn float(r: &Row, k: &str) -> f64 {
-    r.get(k).and_then(Value::as_f64).unwrap_or(0.0)
-}
-
 fn epoch_day(t: &str) -> String {
     format!("CAST(floor(date_part('epoch', {t}) / 86400) AS BIGINT)")
 }
@@ -187,7 +183,7 @@ impl Before<'_> {
              c AS (SELECT k, gap, used_by, n, upto - timed AS below, upto, \
                      greatest(CAST(floor(CAST(n AS DOUBLE) / 2.0 \
                        - 0.98 * sqrt(CAST(n AS DOUBLE))) AS BIGINT), 1) AS lo FROM r) \
-             SELECT k, used_by, gap, below, upto, n, lo FROM c",
+             SELECT k, used_by, CAST(gap AS VARCHAR) AS gap, below, upto, n, lo FROM c",
             rows = self.days(90),
             least = rhythm::MIN_ACTIVE_DAYS,
         );
@@ -203,7 +199,8 @@ impl Before<'_> {
                 let at = |rank: i64| {
                     rs.iter()
                         .find(|r| num(r, "below") < rank && rank <= num(r, "upto"))
-                        .map_or(0.0, |r| float(r, "gap"))
+                        // As text: a number read from JSON can lose its last digit.
+                        .map_or(0.0, |r| r["gap"].as_str().unwrap().parse().unwrap())
                 };
                 let median = f64::midpoint(at((n + 1) / 2), at(n / 2 + 1));
                 let used_by = num(&rs[0], "used_by");
