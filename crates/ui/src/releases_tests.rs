@@ -8,10 +8,15 @@ use openlens_engine::releases::Release;
 
 /// The page of `list`, its releases compared with nothing.
 fn page(p: &ProjectInfo<'_>, list: &Releases) -> String {
+    view(p, list, false)
+}
+
+fn view(p: &ProjectInfo<'_>, list: &Releases, latest_late: bool) -> String {
     releases(
         p,
         &ReleasesView {
             list,
+            latest_late,
             asked: None,
             environments: &[],
             environment: "production",
@@ -23,6 +28,57 @@ fn page(p: &ProjectInfo<'_>, list: &Releases) -> String {
         },
     )
     .into_string()
+}
+
+/// D-481: the line of the newest release says that its measures are for
+/// later, and only that line.
+#[test]
+fn the_newest_release_says_that_its_measures_are_being_read() {
+    let p = ProjectInfo {
+        id: "demo",
+        name: "Demo",
+        key: "k",
+    };
+    let of = |name: &str| Release {
+        release: name.into(),
+        environment: "production".into(),
+        state: State::Live,
+        share: 1.0,
+        first_seen: "2026-11-20 10:00".into(),
+        last_seen: "2026-11-21 10:00".into(),
+        users: 8,
+        users_change: None,
+        all_visitors: 12,
+        events: 8,
+        staging_secs: None,
+        staged_as: None,
+        deployed_at: None,
+        deploy: None,
+        finding: None,
+        runtime: None,
+        changes: None,
+    };
+    let list = Releases {
+        audience: None,
+        days: 90,
+        timezone: "UTC".into(),
+        measure: "",
+        releases: vec![of("v2"), of("v1")],
+        deploys: Vec::new(),
+        deploy_hook: None,
+        notes: Default::default(),
+        armed: Vec::new(),
+        changes_left_out: 0,
+        latest: None,
+        read_from: None,
+        kept_per_day: None,
+        daily: Default::default(),
+    };
+    let said = "Its measures and routes are being read";
+    let html = view(&p, &list, true);
+    assert!(line_of(&html, "v2").contains(said), "{html}");
+    assert_eq!(html.matches(said).count(), 1, "{html}");
+    assert!(!page(&p, &list).contains(said));
 }
 
 /// The line of the release `name`, open.

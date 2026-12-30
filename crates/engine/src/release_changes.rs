@@ -38,7 +38,7 @@ const AGAIN: Duration = Duration::from_secs(3_600);
 /// the list shows it.
 const OVER: Duration = Duration::from_secs(90 * 86_400);
 /// How long the server waits after a failure.
-const RESTS: Duration = Duration::from_secs(600);
+pub(crate) const RESTS: Duration = Duration::from_secs(600);
 
 /// Whether a release of the list has its counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

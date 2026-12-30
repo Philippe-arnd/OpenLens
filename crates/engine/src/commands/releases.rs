@@ -306,7 +306,7 @@ impl Command for List {
 
     async fn run<H: Host>(host: &H, caller: &Caller, input: ListInput) -> Result<Releases, Error> {
         let mut l = listed(host, caller, &input).await?;
-        let compared = newest_for_page(host, &l.project, &l.environment, &mut l.releases).await;
+        let compared = newest(host, &l.project, &l.environment, &mut l.releases).await;
         if l.uncounted {
             host.compare_releases(&l.project, &l.environment);
         }
@@ -378,12 +378,48 @@ pub async fn listed<H: Host>(
     })
 }
 
-/// Compare the newest release of `environment` with the days before it, and
-/// put it in the list `r`.
+/// `read`, a comparison of the page, unless it failed in the last minutes
+/// ([`release_changes::RESTS`]): the page may have stopped waiting for it, so
+/// the next one says it, and does not try again each time (D-481).
+async fn resting<T>(
+    q: &openlens_query::QueryEngine,
+    project: &str,
+    key: String,
+    read: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    const FAILED: &str = "releases page failed";
+    let kept = q.kept();
+    if let Some(failed) = kept.peek::<Error>(project, FAILED, key.clone()) {
+        return Err(failed.value);
+    }
+    let read = read.await;
+    if let Err(e @ Error::Unavailable(_)) = &read {
+        let failed = async { Ok::<_, std::convert::Infallible>(e.clone()) };
+        let rests = |_| release_changes::RESTS;
+        let _ = kept.get(project, FAILED, key, rests, failed).await;
+    }
+    read
+}
+
+/// [`newest`], for the page: a failure is told again for a while instead of
+/// tried again.
 ///
 /// # Errors
 /// The comparison could not be read: `r` is as it was.
 pub async fn newest_for_page<H: Host>(
+    host: &H,
+    project: &str,
+    environment: &str,
+    r: &mut Releases,
+) -> Result<(), Error> {
+    let key = format!("newest {environment:?}");
+    let read = newest(host, project, environment, r);
+    resting(host.query(), project, key, read).await
+}
+
+/// Compare the newest release of `environment` with the days before it, and
+/// put it in the list `r`.
+async fn newest<H: Host>(
     host: &H,
     project: &str,
     environment: &str,
@@ -494,7 +530,8 @@ impl Command for ReleaseReport {
 
 /// `releases.report` for the Releases page (#1368), among the releases `r`
 /// that the page lists: `release` against `with`, or against the days before
-/// it. The numbers are kept a few minutes, as those of the newest release.
+/// it. The numbers are kept a few minutes, as those of the newest release, and
+/// so is a failure.
 ///
 /// # Errors
 /// One of the two has no traffic in the environment, or a query failed.
@@ -513,7 +550,9 @@ pub async fn report_for_page<H: Host>(
     };
     let against = input.against()?;
     let asked = Asked::Kept(release.trim(), &against);
-    report(host, project, environment, r, asked).await
+    let key = format!("{environment:?} {release:?} {with:?}");
+    let read = report(host, project, environment, r, asked);
+    resting(host.query(), project, key, read).await
 }
 
 /// The comparison `asked`, with the finding on the release and what is

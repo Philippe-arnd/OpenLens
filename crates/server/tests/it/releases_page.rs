@@ -126,6 +126,28 @@ async fn a_comparison_that_cannot_be_read_leaves_the_list() {
     assert!(html.contains(r#"id="release-v1""#), "{html}");
 }
 
+/// D-481: a comparison that failed is told to the next pages too, which do
+/// not try it again each time: the page that asked for it may be gone.
+#[tokio::test]
+async fn a_comparison_that_failed_is_told_for_a_while() {
+    let mut h = seeded().await;
+    let owner = login_cookie(&h).await;
+    let works = h.state.query.clone();
+    h.state.query = works.failing_for_tests(&["SELECT g.release AS release, g.fp AS fp"]);
+    let unread = "could not be read right now";
+    let (_, html) = page(&h, &owner, "").await;
+    assert!(top(&html).contains(unread), "{html}");
+    h.state.query = works;
+    let (_, html) = page(&h, &owner, "").await;
+    assert!(top(&html).contains(unread), "it rests: {html}");
+    // Another pair is another comparison.
+    let (_, html) = page(&h, &owner, "?release=v3&with=v1").await;
+    assert!(top(&html).contains("v3 against v1"), "{html}");
+    h.state.query.kept().forget("default");
+    let (_, html) = page(&h, &owner, "").await;
+    assert!(top(&html).contains("v3 against v2"), "{html}");
+}
+
 /// D-481: the list comes before any comparison is read, and says that the
 /// better and worse counts are for later.
 #[tokio::test]

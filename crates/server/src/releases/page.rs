@@ -4,6 +4,8 @@
 //! one (D-481).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
@@ -23,8 +25,8 @@ use crate::AppState;
 use crate::web::html_page;
 
 /// How long the page waits for the comparison once it has the list. A longer
-/// one goes on behind the page and is kept, so the page has it when it is
-/// opened again.
+/// one goes on without the page ([`crate::boards::finish_comparison`]) and is
+/// kept, so the page has it when it is opened again.
 const WAIT: Duration = Duration::from_secs(1);
 
 /// What the page is asked: an environment, and the two releases to compare.
@@ -104,32 +106,77 @@ fn info(p: &openlens_meta::Project) -> openlens_ui::ProjectInfo<'_> {
     }
 }
 
-/// The releases `l` with their newest one compared, and the two of `pair`:
-/// a release of `environment` and the one it is compared with. It goes on
-/// when nobody waits for it any more.
-async fn compare(
+/// What two reads gave in time, one after the other.
+struct Soon<A, B> {
+    first: Option<A>,
+    second: Option<B>,
+    /// What is left to do for the next page.
+    rest: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
+}
+
+/// What `first`, then `second`, give within `wait`. The first is handed over
+/// as soon as it is there, even when the second is late.
+async fn soon<A, B>(
+    wait: Duration,
+    first: impl Future<Output = A> + Send + 'static,
+    second: impl Future<Output = B> + Send + 'static,
+) -> Soon<A, B>
+where
+    A: Send + 'static,
+    B: Send + 'static,
+{
+    let end = tokio::time::Instant::now() + wait;
+    let (mut first, mut second) = (Box::pin(first), Box::pin(second));
+    let Ok(a) = tokio::time::timeout_at(end, &mut first).await else {
+        return Soon {
+            first: None,
+            second: None,
+            rest: Some(Box::pin(async move {
+                first.await;
+                second.await;
+            })),
+        };
+    };
+    match tokio::time::timeout_at(end, &mut second).await {
+        Ok(b) => Soon {
+            first: Some(a),
+            second: Some(b),
+            rest: None,
+        },
+        Err(_) => Soon {
+            first: Some(a),
+            second: None,
+            rest: Some(Box::pin(async move {
+                second.await;
+            })),
+        },
+    }
+}
+
+/// The two releases of `pair` compared: a release of `environment`, and the
+/// one it is compared with.
+async fn two_compared(
     state: AppState,
     l: Listed,
     environment: String,
     pair: Option<(String, Option<String>)>,
-) -> (Releases, Option<Result<Report, Error>>) {
-    let (state, project) = (&state, &l.project);
-    let mut r = l.releases;
-    let compared = match &pair {
-        Some((release, with)) => {
-            let with = with.as_deref();
-            Some(report_for_page(state, project, &environment, &r, release, with).await)
-        }
-        None => None,
-    };
-    if let Err(err) = newest_for_page(state, project, &l.environment, &mut r).await {
+) -> Option<Result<Report, Error>> {
+    let (release, with) = pair?;
+    let (r, with) = (&l.releases, with.as_deref());
+    Some(report_for_page(&state, &l.project, &environment, r, &release, with).await)
+}
+
+/// The releases `l`, with their newest one compared.
+async fn newest_compared(state: AppState, l: Listed) -> Releases {
+    let (project, mut r) = (&l.project, l.releases);
+    if let Err(err) = newest_for_page(&state, project, &l.environment, &mut r).await {
         tracing::warn!(project, %err, "the newest release was not compared");
     }
     // Last: it is the heaviest, and nobody waits for it.
     if l.uncounted {
         state.compare_releases(project, &l.environment);
     }
-    (r, compared)
+    r
 }
 
 /// The page, computed now.
@@ -154,12 +201,11 @@ async fn content(state: AppState, p: openlens_meta::Project, q: Asked, caller: C
     let ours = with_traffic(r, environment);
     let two = pair(q, &ours).map(|(a, b)| (a.to_owned(), b.map(str::to_owned)));
     let nothing = two.is_none();
-    let comparing = tokio::spawn(compare(
-        state.clone(),
-        l.clone(),
-        environment.to_owned(),
-        two,
-    ));
+    let comparing = soon(
+        WAIT,
+        two_compared(state.clone(), l.clone(), environment.to_owned(), two),
+        newest_compared(state.clone(), l.clone()),
+    );
     // The delivery card (#523), read from the same list so the findings
     // that fail its changes (#611) are read once.
     let delivery = DeliveryInput {
@@ -168,29 +214,28 @@ async fn content(state: AppState, p: openlens_meta::Project, q: Asked, caller: C
         days: None,
     };
     let (compared, known, delivery) = tokio::join!(
-        tokio::time::timeout(WAIT, comparing),
+        comparing,
         crate::explore::environments(state, &p.id, environment),
         with_releases(state, delivery, r),
     );
     let delivery = delivery
         .inspect_err(|err| tracing::warn!(project = %p.id, %err, "the delivery was not read"))
         .ok();
-    let (list, compared, late) = match &compared {
-        Ok(Ok((list, compared))) => (list, compared.as_ref(), false),
-        Ok(Err(err)) => {
-            tracing::warn!(project = %p.id, %err, "the comparison of the releases stopped");
-            (r, None, false)
-        }
-        Err(_) => (r, None, true),
-    };
+    if let Some(rest) = compared.rest {
+        // None when another one of the project runs: the next page tries.
+        let _ = crate::boards::finish_comparison(&state.boards, &p.id, rest);
+    }
+    let latest_late = compared.second.is_none();
+    let list = compared.second.as_ref().unwrap_or(r);
+    let late = compared.first.is_none();
+    let compared = compared.first.as_ref().and_then(Option::as_ref);
     let refused = match compared {
         Some(Err(Error::Invalid(why))) => Some(why.as_str()),
         _ => None,
     };
     let top = match compared {
-        None if nothing => TopRelease::Nothing,
-        None if late => TopRelease::BeingCompared,
-        None => TopRelease::Unread,
+        None if !late || nothing => TopRelease::Nothing,
+        None => TopRelease::BeingCompared,
         Some(Ok(report)) => TopRelease::Compared(report),
         Some(Err(Error::Invalid(why))) => TopRelease::Refused(why),
         Some(Err(err)) => {
@@ -234,6 +279,7 @@ async fn content(state: AppState, p: openlens_meta::Project, q: Asked, caller: C
             &info(&p),
             &ReleasesView {
                 list,
+                latest_late,
                 asked,
                 environments: &environments,
                 environment,
@@ -277,4 +323,31 @@ fn notes(
         .collect();
     out.reverse();
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// D-481: a comparison that is there is shown, though the page does not
+    /// wait for what comes after it.
+    #[tokio::test]
+    async fn what_is_ready_does_not_wait_for_the_rest() {
+        let wait = Duration::from_millis(20);
+        let both = soon(wait, async { 1 }, async { 2 }).await;
+        assert_eq!((both.first, both.second), (Some(1), Some(2)));
+        assert!(both.rest.is_none());
+
+        let (go, gone) = tokio::sync::oneshot::channel::<()>();
+        let one = soon(wait, async { 1 }, gone).await;
+        assert_eq!(one.first, Some(1));
+        assert!(one.second.is_none());
+        assert!(go.send(()).is_ok(), "the second one still runs");
+        one.rest.unwrap().await;
+
+        let none = soon(wait, std::future::pending::<()>(), async { 2 }).await;
+        assert!(none.first.is_none() && none.second.is_none());
+        assert!(none.rest.is_some());
+    }
 }

@@ -81,6 +81,7 @@ fn with_notes(top: TopRelease<'_>, notes: Option<&[(String, String)]>) -> String
         "p1",
         &ReleasesView {
             list: &list,
+            latest_late: false,
             asked: None,
             environments: &[],
             environment: "production",
