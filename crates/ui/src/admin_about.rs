@@ -214,6 +214,7 @@ mod tests {
         // Each link that leaves the server says where it goes.
         for link in html
             .split("<div class=\"srow\"")
+            .skip(1)
             .filter(|r| r.contains(REPO))
         {
             assert!(link.contains("GitHub"), "{link}");

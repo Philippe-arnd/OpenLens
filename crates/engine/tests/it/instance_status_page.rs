@@ -117,6 +117,7 @@ async fn sections_follow_the_order_and_nothing_else_appears() {
         enabled: Some(true),
         title: Some("Acme services".into()),
         projects: Some(vec![entry(&shop.id, "Shop"), entry(&billing, "Billing")]),
+        ..SetInput::default()
     };
     set(&h, i).await.unwrap();
     let v = public(&h).await.unwrap();

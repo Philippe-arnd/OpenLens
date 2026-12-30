@@ -1,4 +1,4 @@
-//! Settings → Storage and backups (#218): the S3 destination (the
+//! Administration → Storage (#218): the S3 destination (the
 //! environment wins and is shown read-only; the secret is write-only and
 //! sealed), its test and status, the backup plan, its history, *Back up
 //! now* and the latest copy as a download. Admins only.
@@ -561,7 +561,6 @@ pub(crate) async fn plan(
             crate::privacy::audit(&state, &headers, None, "backup.plan", &detail);
             render(
                 &state,
-                &headers,
                 &headers,
                 Some("Backup plan saved.".into()),
                 None,
