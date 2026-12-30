@@ -101,7 +101,7 @@ fn with_themes() -> FeedbackReport {
 fn an_admin_reads_the_texts_by_feature_and_a_viewer_the_counts() {
     let admin = page(Ok(&report(true)), None);
     assert!(admin.contains("Saving lost my day") && admin.contains("Slow to open"));
-    assert!(admin.contains("<h2>By feature</h2>") && admin.contains("Not great: 1"));
+    assert!(admin.contains(">By feature</h2>") && admin.contains("Not great: 1"));
     assert!(admin.contains("2 / 5: 1") && admin.contains("Its page"));
     // What an agent recorded says where it was heard, and links no one.
     assert!(admin.contains("Export keeps timing out") && admin.contains("(from an email)"));
