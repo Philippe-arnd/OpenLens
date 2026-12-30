@@ -5,7 +5,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
-use openlens_engine::commands::{Caller, Command, replays};
+use openlens_engine::commands::{Caller, Command, flags, replays};
 use serde::Deserialize;
 
 use super::actions::{answer, open};
@@ -13,7 +13,9 @@ use super::err;
 use crate::AppState;
 
 pub(super) fn routes() -> Router<AppState> {
-    Router::new().route("/api/projects/{project}/recordings", get(recordings))
+    Router::new()
+        .route("/api/projects/{project}/recordings", get(recordings))
+        .route("/api/projects/{project}/flag-effects", get(flag_effects))
 }
 
 /// The number in `raw`, none when it is absent or empty: a query takes no
@@ -70,4 +72,34 @@ async fn recordings(
         cursor: q.cursor,
     };
     answer(replays::List::run(&state, &Caller::default(), input).await)
+}
+
+#[derive(Deserialize)]
+struct EffectsQuery {
+    days: Option<String>,
+    env: Option<String>,
+}
+
+/// `GET /api/projects/{id}/flag-effects`: `flags.effects` (#1395). Not under
+/// `/flags/`, where any name is a flag's key.
+async fn flag_effects(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<EffectsQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let days = match number(q.days.as_deref(), "days") {
+        Ok(d) => d,
+        Err(r) => return *r,
+    };
+    let input = flags::EffectsInput {
+        project: p.id,
+        days,
+        environment: q.env,
+    };
+    answer(flags::GetEffects::run(&state, &Caller::default(), input).await)
 }

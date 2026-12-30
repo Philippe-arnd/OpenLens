@@ -350,6 +350,7 @@ const NOBODY: &[&str] = &[
     "feature-map/suggestions",
     "feature-map/versions",
     "findings",
+    "flag-effects",
     "flags",
     "forms",
     "frictions",

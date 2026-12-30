@@ -206,6 +206,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<ask::lookups::GetFeedback>(),
     spec::<flags::List>(),
     spec::<flags::Update>(),
+    spec::<flags::GetEffects>(),
     // Explore (#507).
     spec::<explore::GetPerson>(),
     spec::<explore::Breakdown>(),

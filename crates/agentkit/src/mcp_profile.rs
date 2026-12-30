@@ -102,6 +102,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "routes",
     "runtime",
     "replays",
+    "flag_effects",
     "session_digest",
     "set_feature",
     "set_goal",

@@ -102,6 +102,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("actions.propose", "propose_action"),
     ("flags.list", "flags"),
     ("flags.update", "update_flag"),
+    ("flags.effects", "flag_effects"),
     ("explore.person", "user_timeline"),
     ("explore.breakdown", "kpi_report"),
     // The trimmed reads the agent tools return (#690).

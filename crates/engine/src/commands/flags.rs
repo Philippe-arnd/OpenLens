@@ -11,6 +11,10 @@ use serde_json::Value;
 
 use super::{Access, Caller, Command, Error, Host, short_hash};
 
+mod effects;
+
+pub use effects::{Difference, Effect, Effects, EffectsInput, GetEffects, NoEffect, Side};
+
 /// The project's flags, by key; unreadable rows are left out.
 ///
 /// # Errors

@@ -69,6 +69,12 @@ pub(super) const ROUTES: &[super::Route] = &[
         "Feature flags, each with the `mark` of what it says now.",
     ),
     (
+        "GET",
+        "/api/projects/{project}/flag-effects",
+        "read",
+        "Each feature flag against the sessions without it, over the last `days` (1 to 90, default 30) in `env`: `finished`, the difference in finished tasks (`by`, with its 95% range `low`..`high`, -1 to 1), and `errors`, the same for sessions with an error. `why_none` when there is no difference to give: `variants`, `nobody_with`, `nobody_without`, `nothing_to_compare`, `unread`. `random_split` false: the flag names roles, accounts, people or rules, so the two sides may differ for another reason. Sessions are compared, not people.",
+    ),
+    (
         "PUT",
         "/api/projects/{project}/flags/{key}",
         "write",
