@@ -240,7 +240,7 @@ fn clicks_sketch(path: &str, r: &HeatmapRead<'_>) -> Markup {
     let dots = html! {
         g.clicks {
             @for (x, y, n, _) in &drawn {
-                circle.dot cx=(n1(*x)) cy=(n1(*y)) r="10" fill-opacity=(format!("{:.2}", 0.3 + 0.55 * n / max)) {}
+                circle.dot cx=(n1(*x)) cy=(n1(*y)) r="9" fill-opacity=(format!("{:.2}", 0.22 + 0.4 * n / max)) {}
             }
         }
         @for (x, y, _, _) in drawn.iter().filter(|d| d.3 > 0) {

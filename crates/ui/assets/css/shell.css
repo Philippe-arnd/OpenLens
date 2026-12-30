@@ -89,7 +89,7 @@
   :is(.drawer, .sheet, .palette)::backdrop { background: #0005; }
   @media (min-width: 641px) { .topbar, #main > .page-tools > :is(.env-badge, .filters-btn) { display: none; } }
   @media (max-width: 640px) {
-    .side { display: none; }
+    .side { display: none; } #main > .page-tools > .filters-btn { min-height: 44px; }
     .page-tools > .context:not(.env-only) { display: none; }
     /* Table rows stack (B3): the name, one number, one signal. */
     table.stacked thead, .stacked [data-more] { display: none; }
