@@ -208,6 +208,25 @@ From a first visit to a customer who stays (D-111). Read over the board's window
 
 **Visitors** (the board's block, shown only when the window has anonymous traffic, #709): per entry page (the first page view of each anonymous session) and per channel (that page view's landing channel), the top 10 by visitors, with sessions, bounce rate and **signup rate** = visitors linked to an account created in the window ÷ visitors (a lower bound). A session is anonymous when its first event was sent before login: it still counts after its id was linked, and when the visit ends in a signup (#1164). With people measured anonymously, the visitors are those of an average day, and the signup rate is made from the visitors of all the days, each counted once a day. A share link shows the channels only (D-281).
 
+## Acquisition
+
+Where people come from, over the last 90 days (D-037, D-111, D-392). `acquisition` groups them by the channel, source, campaign, site or page (`by`) of their first landing, or of the last one that was not direct (`touch`).
+
+`steps` is the whole project, whatever the grouping:
+
+| Step | Definition |
+| --- | --- |
+| **Visitors** | People seen in the period and never linked to a user. In an app that measures some users anonymously, those of an average day. |
+| **Accounts created** | Users whose **signup** (see Users) falls in the period. `signup_rate` = accounts ÷ (visitors + accounts), a lower bound, made from the visitors before their average. |
+| **First success** | Of these accounts, those who reached a success event of the feature map (any feature when the map declares none). |
+| **Came back** | Of these accounts, those active on two days or more in the period. |
+
+- Someone who signed up before the period and came back in it is in no step. The rows count them among their `users`.
+- An account without a known landing (a mobile app, a page without the script) is in the steps and in no row: `accounts_without_landing` says how many there are.
+- By page, the pages are the paths of the Pages screen, at most 200, those that brought the most people first kept (`more_pages`: there are others).
+- `names`, by channel, are the campaigns people came from, or the sites when the landing has no campaign: 3 at most, each from 3 people on. `others` counts everybody else of the channel.
+- Someone signed in anonymously is in no step and in no row.
+
 ## Features
 
 A **feature** is declared in the feature map. A **task** is one use of a feature, from its entry (route, `data-feature` element, or an `openlens.feature()` call) to its `success` event. A task with no success within 30 minutes is *abandoned*.
@@ -272,6 +291,8 @@ Shown only when the app's server records its subscriptions (D-251): People › R
 | **Net revenue retention** | (start + expansion − contraction − churned) ÷ start. None when nobody paid at the start. |
 | **Gross revenue retention** | (start − contraction − churned) ÷ start. |
 | **Per account** | What it pays a month now, 30 days ago and at each month's end. Named from 3 known users; the others are counted together. |
+| **Accounts that moved** | The accounts whose amount a month is not the one of 30 days ago, the largest change first (D-393). **New**: it never paid before these 30 days. **Back**: it had stopped. **More** and **less**: it pays more, or less. **Left**: it pays nothing any more. With the date its amount last changed, its plan and paid seats now and 30 days ago, its known people and those active in the last 30 days. These are facts side by side, not a cause. An account that moved and came back to the same amount is not listed. Named from 3 known users, also when it left; the others are one total. |
+| **First payment** | When the project's first payment was seen in production: a subscription that pays, or a success event with an amount. OpenLens keeps the date, so it lasts longer than the events. |
 | **Features of accounts that pay more, and less** | Of the accounts that paid 90 days ago, those that pay more now and those that pay less: how many of each used each feature in those 90 days. Counts, no test. |
 
 ## Goals
