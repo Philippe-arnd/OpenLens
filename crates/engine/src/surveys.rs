@@ -252,7 +252,7 @@ pub async fn survey_results(
             s.answers
                 .push((unescaped(text(&r, "a").unwrap_or_default()), int(&r, "n")));
         }
-        s.answers.sort_by(|a, b| b.1.cmp(&a.1));
+        s.answers.sort_by_key(|a| std::cmp::Reverse(a.1));
         s.latest_text = of(&latest, &s.key)
             .iter()
             .filter_map(|r| text(r, "a"))

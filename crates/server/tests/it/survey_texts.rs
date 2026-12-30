@@ -148,12 +148,12 @@ async fn an_answer_in_words_is_read_by_those_who_read_the_feedback() {
             project: "default".into(),
             ..surveys::ListInput::default()
         };
-        let list = surveys::List::run(&h.state, &caller, ask).await.unwrap();
+        let list = surveys::List::run(&*h.state, &caller, ask).await.unwrap();
         let ask = feedback::ListInput {
             project: "default".into(),
             ..feedback::ListInput::default()
         };
-        let said = feedback::List::run(&h.state, &caller, ask).await.unwrap();
+        let said = feedback::List::run(&*h.state, &caller, ask).await.unwrap();
         assert_eq!((list.texts, said.surveys), (detail, 1));
         for json in [
             serde_json::to_string(&list).unwrap(),
