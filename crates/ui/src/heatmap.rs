@@ -87,7 +87,7 @@ fn people(n: i64) -> String {
 /// The width of the sketch, in its own units.
 const WIDE: f64 = 640.0;
 /// The shortest and the tallest sketch: a long page is drawn closer.
-const TALL: (f64, f64) = (360.0, 900.0);
+const TALL: (f64, f64) = (360.0, 1600.0);
 /// The height of the box of an element.
 const BOX: f64 = 30.0;
 
@@ -116,22 +116,62 @@ impl Scale {
     }
 }
 
+/// How deep the sketch goes, in pixels of the page: nearly every click is
+/// above it. A click alone at the bottom of a long page would flatten all the
+/// others.
+fn depth(map: &ClickMap) -> Option<i64> {
+    let all: i64 = map.cells.iter().map(|c| c.2).sum();
+    let mut lines: Vec<(i64, i64)> = map.cells.iter().map(|c| (c.1, c.2)).collect();
+    lines.sort_unstable();
+    let mut seen = 0;
+    lines
+        .into_iter()
+        .find(|(_, n)| {
+            seen += n;
+            seen * 100 >= all * 98
+        })
+        .map(|(line, _)| (line + 1) * openlens_engine::MAP_ROW)
+}
+
 /// The element's box on the sketch: its left, its top and its width. Its
-/// size on the page is not known: the box is as wide as its name.
-fn box_of(at: At, label: &str, scale: &Scale) -> (f64, f64, f64) {
-    let wide = (label.chars().count() as f64 * 8.0 + 24.0).clamp(56.0, 260.0);
-    let left = (at.x * WIDE - wide / 2.0).clamp(4.0, WIDE - wide - 4.0);
+/// size on the page is not known: the box is as wide as its name, and as the
+/// clicks beside it (`near`, their places on the sketch) that are closer to
+/// it than to another.
+fn box_of(at: At, label: &str, scale: &Scale, near: &[f64]) -> (f64, f64, f64) {
+    let middle = at.x * WIDE;
+    let half = ((label.chars().count() as f64 * 8.0 + 24.0) / 2.0).clamp(28.0, 130.0);
+    let edge = |far: f64, x: &f64| far.max((x - middle).abs() + 12.0).min(150.0);
+    let before = near.iter().filter(|x| **x < middle).fold(half, edge);
+    let after = near.iter().filter(|x| **x > middle).fold(half, edge);
+    let wide = before + after;
+    let left = (middle - before).clamp(4.0, WIDE - wide - 4.0);
     let top = (at.y as f64 * scale.down - BOX / 2.0).clamp(4.0, scale.height - BOX - 4.0);
     (left, top, wide)
 }
 
 /// The boxes of the elements, and their names over what is drawn between.
 /// One that would cover another is left to the list.
-fn boxes(elements: &[Element], scale: &Scale, between: Markup) -> Markup {
+fn boxes(elements: &[Element], scale: &Scale, dots: &[(f64, f64)], between: Markup) -> Markup {
+    let shown = |at: &At| at.y as f64 * scale.down <= scale.height;
+    let all: Vec<At> = elements.iter().filter_map(|e| e.at).collect();
+    // The clicks on the line of an element, those closer to another left out.
+    let near = |of: At| -> Vec<f64> {
+        let on = |at: &At, y: f64| (at.y as f64 * scale.down - y).abs() <= BOX / 2.0;
+        let far = |at: &At, x: f64| (at.x * WIDE - x).abs();
+        dots.iter()
+            .filter(|(x, y)| {
+                let others = all.iter().filter(|a| on(a, *y));
+                on(&of, *y) && far(&of, *x) <= others.fold(f64::MAX, |m, a| m.min(far(a, *x)))
+            })
+            .map(|(x, _)| *x)
+            .collect()
+    };
     let mut placed: Vec<(f64, f64, f64, &str)> = Vec::new();
     for e in elements {
-        let Some(at) = e.at else { continue };
-        let (x, y, w) = box_of(at, &e.spot.label, scale);
+        let Some(at) = e.at.filter(shown) else {
+            continue;
+        };
+        let (x, y, w) = box_of(at, &e.spot.label, scale, &near(at));
         let covers = |p: &(f64, f64, f64, &str)| {
             x < p.0 + p.2 && p.0 < x + w && y < p.1 + BOX && p.1 < y + BOX
         };
@@ -177,16 +217,34 @@ fn clicks_sketch(path: &str, r: &HeatmapRead<'_>) -> Markup {
         openlens_engine::MAP_COLUMNS as f64,
         openlens_engine::MAP_ROW,
     );
-    let cells = r.map.cells.iter().map(|c| (c.1 + 1) * row);
-    let places = cells.chain(r.elements.iter().filter_map(|e| Some(e.at?.y)));
+    let below = depth(r.map);
+    let elements = r.elements.iter().filter_map(|e| Some(e.at?.y));
+    let places = elements.filter(|_| below.is_none()).chain(below);
     let scale = Scale::of(r.map.viewport, places);
     let max = r.map.cells.iter().map(|c| c.2).max().unwrap_or(1).max(1) as f64;
+    // Each place with clicks: where it is on the sketch, how many, how many
+    // in rage.
+    let drawn: Vec<(f64, f64, f64, i64)> = r
+        .map
+        .cells
+        .iter()
+        .map(|(col, line, n, rage)| {
+            let x = (*col as f64 + 0.5) / cols * WIDE;
+            let y = (line * row + row / 2) as f64 * scale.down;
+            (x, y, *n as f64, *rage)
+        })
+        .filter(|(_, y, _, _)| *y <= scale.height)
+        .collect();
+    let at: Vec<(f64, f64)> = drawn.iter().map(|d| (d.0, d.1)).collect();
+    // The stylesheet blurs the dots into one patch; the rings stay sharp.
     let dots = html! {
-        @for (col, line, n, rage) in &r.map.cells {
-            @let strong = 0.15 + 0.45 * (*n as f64 / max);
-            circle class=(if *rage > 0 { "dot rage" } else { "dot" })
-                cx=(n1((*col as f64 + 0.5) / cols * WIDE)) cy=(n1((line * row + row / 2) as f64 * scale.down))
-                r="7" fill-opacity=(format!("{strong:.2}")) {}
+        g.clicks {
+            @for (x, y, n, _) in &drawn {
+                circle.dot cx=(n1(*x)) cy=(n1(*y)) r="10" fill-opacity=(format!("{:.2}", 0.3 + 0.55 * n / max)) {}
+            }
+        }
+        @for (x, y, _, _) in drawn.iter().filter(|d| d.3 > 0) {
+            circle class="dot rage" cx=(n1(*x)) cy=(n1(*y)) r="9" {}
         }
     };
     let names: Vec<&str> = r.elements.iter().map(|e| e.spot.label.as_str()).collect();
@@ -198,7 +256,7 @@ fn clicks_sketch(path: &str, r: &HeatmapRead<'_>) -> Markup {
             first_names(&names)
         )
     };
-    sketch(&said, scale.height, boxes(r.elements, &scale, dots))
+    sketch(&said, scale.height, boxes(r.elements, &scale, &at, dots))
 }
 
 /// The clicks without effect on the sketch: a dark dot on each element that
@@ -219,7 +277,7 @@ fn dead_sketch(path: &str, r: &HeatmapRead<'_>, dead: &[DeadElement]) -> Markup 
         "A sketch of {path}, clicks without effect: most on {}",
         first_names(&names)
     );
-    sketch(&said, scale.height, boxes(r.elements, &scale, dots))
+    sketch(&said, scale.height, boxes(r.elements, &scale, &[], dots))
 }
 
 /// How far the visits go: ten bands, darker where more of them pass.
@@ -247,6 +305,14 @@ fn heat_line(name: Markup, number: &str, share: f64) -> Markup {
             (thin_bar(share, Tone::Use))
         }
     }
+}
+
+/// How many clicks are under the foot of the sketch, when there are any.
+fn lower(map: &ClickMap) -> Option<i64> {
+    let depth = depth(map)?;
+    let under = |c: &&(i64, i64, i64, i64)| c.1 * openlens_engine::MAP_ROW >= depth;
+    let n: i64 = map.cells.iter().filter(under).map(|c| c.2).sum();
+    (n > 0).then_some(n)
 }
 
 /// The view of the clicks: its sketch, and the list of the elements.
@@ -280,7 +346,9 @@ fn clicks_view(path: &str, r: &HeatmapRead<'_>) -> (Markup, Markup) {
                 }
             }
         }
-        p.muted.small { (compact(r.map.clicks)) " clicks with a position." @if r.map.cells.iter().any(|c| c.3 > 0) { " A ring marks rage clicks." } }
+        p.muted.small { (compact(r.map.clicks)) " clicks with a position." @if r.map.cells.iter().any(|c| c.3 > 0) { " A ring marks rage clicks." }
+            @if let Some(n) = lower(r.map) { " " (compact(n)) " of them " (if n == 1 { "is" } else { "are" }) " further down the page than the sketch goes." }
+        }
     };
     (clicks_sketch(path, r), list)
 }
@@ -425,9 +493,8 @@ pub fn heatmap(p: &ProjectInfo<'_>, v: &HeatmapView<'_>) -> Markup {
         html! {
             (page_head(&head))
             div.heat-top {
-                form.heat-pick method="get" action={ "/p/" (p.id) "/heatmap" } aria-label="Pick a page" {
-                    input type="text" name="path" value=(v.path) list="heat-pages" required spellcheck="false" aria-label="Page";
-                    datalist #heat-pages { @for pg in v.pages { option value=(pg.path) {} } }
+                form.heat-pick method="get" action={ "/p/" (p.id) "/heatmap" } aria-label="Pick a page" data-autosubmit {
+                    (page_picker(v))
                     @if v.mode != "clicks" { input type="hidden" name="mode" value=(v.mode); }
                     @for (k, x) in crate::components::kept_filters(f, crate::components::Ctx::Env, &[("env", &f.environment)]) {
                         input type="hidden" name=(k) value=(x);
@@ -450,6 +517,19 @@ pub fn heatmap(p: &ProjectInfo<'_>, v: &HeatmapView<'_>) -> Markup {
             }
         },
     )
+}
+
+/// The pages to pick from, the most viewed first, and the one drawn when it
+/// is not among them.
+fn page_picker(v: &HeatmapView<'_>) -> Markup {
+    let known = v.pages.iter().any(|pg| pg.path == v.path);
+    html! {
+        select name="path" required aria-label="Page" {
+            @if v.path.is_empty() { option value="" selected { "No page yet" } }
+            @else if !known { option value=(v.path) selected { (v.path) } }
+            @for pg in v.pages { option value=(pg.path) selected[pg.path == v.path] { (pg.path) } }
+        }
+    }
 }
 
 /// The three views as links, the filters kept.
@@ -505,10 +585,12 @@ pub fn heatmap_overlay(p: &ProjectInfo<'_>, path: &str, session: &str, f: &Filte
         "Heatmap",
         Some(p),
         html! {
-            div.heading { div {
-                h1 { "Click heatmap" }
-                p.muted { span.mono { (path) } " · " strong { (f.environment) } " · drawn over a recorded visit of this page (text is masked as recorded)" }
-            } }
+            (page_head(&PageHead {
+                title: "Heatmap",
+                about: Some(html! { "The clicks, drawn over a recorded visit of this page. Text is masked as it was recorded." }),
+                line: html! { span.mono { (path) } ", " strong { (f.environment) } },
+                actions: html! { a.btn href=(heatmap_href(p.id, path, f)) { "Back to the sketch" } },
+            }))
             link rel="stylesheet" href=(crate::player_css_href());
             section.card.wide {
                 div #ol-player
