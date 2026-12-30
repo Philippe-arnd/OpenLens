@@ -150,6 +150,7 @@ pub(super) fn features(p: &ProjectInfo<'_>, f: &Filters, b: &Board) -> Markup {
                 }
             }
             @if b.map_version.is_none() { (no_map(p)) }
+            (super::notices::compares_from(b))
             @if lines.is_empty() {
                 @if b.map_version.is_some() { p.muted { "No feature was used in this period." } }
             } @else {

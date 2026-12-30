@@ -132,6 +132,9 @@ fn the_first_days_compare_with_nothing_and_say_until_when() {
         ..ChurnLine::default()
     });
     b.window = Some(BoardWindow {
+        release: None,
+        since: "2026-11-09 00:00".into(),
+        until: Some("2026-11-19 00:00".into()),
         days: 10,
         label: "Since 2026-11-09".into(),
         compares_from: Some("2027-01-04".into()),
@@ -141,6 +144,12 @@ fn the_first_days_compare_with_nothing_and_say_until_when() {
     let html = page(&b);
     assert!(
         html.contains(&format!("Changes show from {}", states::day("2027-01-04"))),
+        "{html}"
+    );
+    // The period is said with a day that people read.
+    let since = format!("Since {}", states::day("2026-11-09"));
+    assert!(
+        html.contains(&since) && !html.contains("Since 2026"),
         "{html}"
     );
     let tiles = between(&html, r#"class="mtiles""#, "<section");

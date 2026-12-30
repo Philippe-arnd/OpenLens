@@ -88,7 +88,6 @@ pub fn board(
                     }
                     (crate::cost::unavailable_note(&b.unavailable_days))
                     @if let Some(p) = &b.population { (crate::population_note(&p.note)) }
-                    (notices::compares_from(b))
                     (behind_lines(b, &f.tz))
                     @if let Some(at) = b.long_computed_at.filter(|_| b.window.is_none()) {
                         (long_line(at, &["active people"], &f.tz))

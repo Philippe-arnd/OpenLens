@@ -68,7 +68,7 @@ pub(super) fn compares_from(b: &Board) -> Markup {
     let from = b.window.as_ref().and_then(|w| w.compares_from.as_deref());
     html! {
         @if let Some(day) = from {
-            p.muted.small { "Changes show from " (super::states::day(day)) ", once there is a period before to compare with." }
+            p.muted.small { "Changes show from " (super::states::day(day)) ", once there are two periods to compare." }
         }
     }
 }
