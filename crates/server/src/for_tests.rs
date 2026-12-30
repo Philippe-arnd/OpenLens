@@ -30,6 +30,15 @@ pub async fn digest_for_tests(
     Box::pin(digest::send_week(state, &mail, now)).await;
 }
 
+/// Email a login link to `to` through the mail server at `url`, as the sign-in
+/// page of the server at `base` does (tests).
+#[doc(hidden)]
+pub async fn login_email_for_tests(state: &AppState, url: &str, base: &str, to: &str) {
+    let from = "openlens\u{40}example.com".to_owned();
+    let by = (url.to_owned(), from, base.to_owned());
+    web::send_login_link(state, by, to.to_owned()).await;
+}
+
 /// Email a test alert about `project` to `to` through the mail server at
 /// `url`, as an alert does (tests): why it was not sent.
 #[doc(hidden)]
