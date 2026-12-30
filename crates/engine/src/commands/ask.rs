@@ -53,7 +53,7 @@ pub struct BoardInput {
     pub role: Option<String>,
 }
 
-/// `ask.board`: the Focus board of the last 30 days (KPIs, releases,
+/// `ask.board`: Home of the last 30 days (KPIs, releases,
 /// features, comparisons), optionally for one role.
 pub struct Board;
 

@@ -23,7 +23,7 @@ Two rules come with the promises:
 - **No arbitrary calendar windows.** Windows follow each app's rhythm and traffic, and a comparison may be read at any time.
 - **Product knowledge lives in the feature map,** written by agents, never in settings.
 
-The first North Star, *a PM's first login shows a populated Focus board that nobody configured by hand*, has held since M3. It stays as the promise of day zero.
+The first North Star, *a PM's first login shows a populated Home page that nobody configured by hand*, has held since M3. It stays as the promise of day zero.
 
 ## Status
 

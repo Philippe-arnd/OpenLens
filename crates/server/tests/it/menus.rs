@@ -73,3 +73,46 @@ async fn the_account_button_names_the_person_signed_in() {
     let html = body_text(get(&h, "/projects", Some(&owner), false).await).await;
     assert!(!html.contains("Ana Lima"));
 }
+
+/// #1307: the pages say the names people read, Home and Churn, and none of
+/// the older ones. The palette still finds a page by its older name, which it
+/// keeps in small letters.
+#[tokio::test]
+async fn the_main_pages_say_the_new_names_only() {
+    let h = harness();
+    let (status, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let owner = login_cookie(&h).await;
+    for page in [
+        "/p/default",
+        "/p/default/actions",
+        "/p/default/ask",
+        "/p/default/releases",
+        "/p/default/live",
+        "/p/default/errors",
+        "/p/default/events",
+        "/p/default/audience",
+        "/p/default/retention",
+        "/p/default/churn",
+        "/p/default/map",
+        "/p/default/goals",
+        "/p/default/digest",
+        "/p/default/setup",
+        "/p/default/settings",
+        "/p/default/settings/sharing",
+        "/projects",
+        "/portfolio",
+        "/setup",
+    ] {
+        let r = get(&h, page, Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::OK, "{page}");
+        let html = body_text(r).await;
+        for old in ["Focus board", "Churn rate", "churn rate", "Task completion"] {
+            assert!(!html.contains(old), "{page} says {old}");
+        }
+    }
+    let home = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    assert!(home.contains("<title>Home · "), "{home}");
+    assert!(home.contains("<h1>Home</h1>"), "{home}");
+}

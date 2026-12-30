@@ -220,7 +220,7 @@ impl Unread {
             }
             Self::Roles => "Who uses it: its use per role could not be read right now.",
             Self::Completion => {
-                "Task completion: the sessions that completed its task could not be read right now."
+                "Finished: the sessions that completed its task could not be read right now."
             }
         }
     }
@@ -512,7 +512,7 @@ fn adoption(m: &Measures) -> String {
     format!(
         "{} of {} used it in the last {DAYS} days{share}{retiring}",
         u.users,
-        count(u.active, "active user", "active users")
+        count(u.active, "active person", "active people")
     )
 }
 

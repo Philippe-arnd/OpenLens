@@ -279,7 +279,7 @@ fn accounts_tile(a: &openlens_engine::board_focus::AccountsTile) -> Kpi {
         sub: if shared() {
             "had an active user, 30 days".to_owned()
         } else if falls.is_empty() {
-            "none lost active users, 30 days".to_owned()
+            "none lost active people, 30 days".to_owned()
         } else {
             falls.join(", ")
         },
@@ -580,8 +580,8 @@ pub(super) fn outcomes(
                 }
             }
             div.kpis {
-                (kpi_to(&detail_url(pid, "/audience", f), "Active users", reach, tile_curve(b, |d| Some(d.users as f64))))
-                (kpi_to(&detail_url(pid, "/map", f), if v.completion { "Task completion" } else { "Sessions with a completed task" }, value, tile_curve(b, |d| d.value.rate)))
+                (kpi_to(&detail_url(pid, "/audience", f), "Active people", reach, tile_curve(b, |d| Some(d.users as f64))))
+                (kpi_to(&detail_url(pid, "/map", f), if v.completion { "Finished" } else { "Sessions with a completed task" }, value, tile_curve(b, |d| d.value.rate)))
                 // Active accounts in the third place when the app sends
                 // accounts (#1060, the v3 mockup), else the churn rate; both
                 // when the accounts could not be read (D-281).
@@ -591,10 +591,10 @@ pub(super) fn outcomes(
                     @if beside.accounts {
                         (kpi_to(&accounts_href, "Active accounts", unread_tile(), html! {}))
                     }
-                    (kpi_to(&detail_url(pid, "/churn", f), "Churn rate", retention, html! {}))
+                    (kpi_to(&detail_url(pid, "/churn", f), "Churn", retention, html! {}))
                 }
                 (kpi_to(&detail_url(pid, "/errors", f), "Sessions with errors", quality, tile_curve(b, openlens_engine::CurveDay::error_rate)))
-                (kpi_to(&detail_url(pid, "/pages", f), "Largest paint p75", speed, tile_curve(b, |d| d.lcp_p75)))
+                (kpi_to(&detail_url(pid, "/pages", f), "Performance", speed, tile_curve(b, |d| d.lcp_p75)))
                 @if let Some(k) = mood {
                     // no_detail: no page of the answers yet; the tile says it all.
                     (kpi_card(None, "How people feel", k, tile_curve(b, openlens_engine::CurveDay::mood_net)))
