@@ -438,6 +438,8 @@ pub(super) enum Command {
         #[command(subcommand)]
         action: crate::storage::StorageCmd,
     },
+    /// Who changed what on this instance, newest first (JSON, admin token).
+    Audit(crate::audit::AuditArgs),
     /// Is the app up? (`up`, `down`, `maintenance`, `unknown`, `off`, with
     /// open incidents and maintenance windows.) Exits non-zero when down:
     /// handy right after a deploy.

@@ -237,7 +237,8 @@ pub(crate) fn routes() -> Router<AppState> {
             "/p/{project}/people/{who}/export.json",
             get(crate::privacy::export),
         )
-        .route("/audit", get(crate::privacy::audit_page))
+        .route("/audit", get(crate::audit_log::page))
+        .route("/audit.csv", get(crate::audit_log::csv))
         .route("/p/{project}/breakdown", get(crate::explore::breakdown))
         .route("/p/{project}/audience", get(crate::explore::audience))
         .route("/p/{project}/forms", get(crate::explore::forms))

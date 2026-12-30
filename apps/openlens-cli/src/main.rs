@@ -6,6 +6,7 @@
 //! `OPENLENS_TOKEN` (no config file, D-014).
 
 mod announce;
+mod audit;
 use announce::AnnounceCmd;
 mod convert;
 
@@ -383,6 +384,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Announce { action } => announce::run(&client()?, action),
         Command::StatusPage { action } => status_page::run(&client()?, action),
         Command::Storage { action } => storage::run(&client()?, action),
+        Command::Audit(args) => audit::run(&client()?, args),
         Command::Feedback {
             project,
             feature,

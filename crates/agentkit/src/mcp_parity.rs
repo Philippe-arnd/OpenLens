@@ -39,6 +39,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     // The S3 destination (#1227).
     ("storage.get", "s3_storage"),
     ("storage.delete_leftovers", "delete_s3_leftovers"),
+    ("audit.list", "audit_log"),
     ("storage.bring_back", "bring_back_cold_days"),
     // The portfolio across projects (#717).
     ("portfolio.get", "portfolio"),
