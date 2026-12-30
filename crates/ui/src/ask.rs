@@ -234,16 +234,15 @@ fn answered(v: &AskView<'_>, t: &AskTurn) -> Markup {
             @if let Some(c) = &t.chart { (curve(c)) }
             @if !t.facts.is_empty() { (sources(&t.facts)) }
             @if let Some(limit) = &t.limit { p.answer-limit { (limit) } }
-            div.answer-foot {
-                // A turn of before the facts (#1434) has only these.
-                @if t.facts.is_empty() && !t.evidence.is_empty() {
+            // A turn of before the facts (#1434) has only these.
+            @if t.facts.is_empty() && !t.evidence.is_empty() {
+                div.answer-foot {
                     details { summary.small { "Evidence (" (t.evidence.len()) ")" }
                         ul.plain-list.small { @for (label, e) in &t.evidence {
                             li { @if e.starts_with('/') { a href=(e) { (label) } } @else { (label) ": " code { (e) } } }
                         } }
                     }
                 }
-                span.muted.small { (t.tokens) " tokens" @if t.cached > 0 { ", " (t.cached) " from the cache" } }
             }
         }
         @for (token, desc) in t.proposals() { (proposal(v, token, desc)) }
