@@ -86,6 +86,9 @@ pub(crate) fn pop_form(html: &str, label: &str) -> String {
         .to_owned()
 }
 
+/// The name of the form of "Filters".
+const MORE: &str = "Role, release and team";
+
 fn filters() -> Filters {
     let day = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
     Filters {
@@ -119,8 +122,7 @@ fn applying_one_chip_keeps_the_other_filters_in_the_url() {
     for (label, own) in [
         ("Period", &["from", "to"][..]),
         ("Environment", &["env"][..]),
-        ("Role", &["role"][..]),
-        ("Release", &["release"][..]),
+        (MORE, &["role", "release", "internal"][..]),
     ] {
         let form = pop_form(&html, label);
         assert!(
@@ -150,11 +152,7 @@ fn a_filter_the_board_does_not_list_stays_selected() {
         ..Board::default()
     };
     let html = context_bar("p1", &b, &filters(), "/audience", false).into_string();
-    for (label, value) in [
-        ("Environment", "staging"),
-        ("Role", "admin"),
-        ("Release", "v2"),
-    ] {
+    for (label, value) in [("Environment", "staging"), (MORE, "admin"), (MORE, "v2")] {
         let option = format!(r#"<option value="{value}" selected>{value}</option>"#);
         for form in [label, "Filters"] {
             let form = pop_form(&html, form);
@@ -170,13 +168,13 @@ fn a_filter_the_board_does_not_list_stays_selected() {
         ..Filters::default()
     };
     let html = context_bar("p1", &b, &since, "", true).into_string();
-    for form in ["Period", "Filters"] {
-        let form = pop_form(&html, form);
-        assert!(
-            form.contains(r#"name="since" value="v0" checked"#),
-            "{form}"
-        );
-    }
+    let link = r#"since=v0" aria-current="true">Since v0</a>"#;
+    assert_eq!(html.matches(link).count(), 2, "both menus: {html}");
+    let sheet = pop_form(&html, "Filters");
+    assert!(
+        sheet.contains(r#"type="hidden" name="since" value="v0""#),
+        "{sheet}"
+    );
     // The last 7 days go on from page to page; the default says nothing.
     for (window, kept) in [
         (openlens_engine::Window::Whole { days: 7 }, true),
@@ -187,20 +185,28 @@ fn a_filter_the_board_does_not_list_stays_selected() {
             ..Filters::default()
         };
         let html = context_bar("p1", &b, &f, "", true).into_string();
-        let role = pop_form(&html, "Role");
-        assert_eq!(role.contains(r#"name="window" value="7d""#), kept, "{role}");
+        let more = pop_form(&html, MORE);
+        assert_eq!(more.contains(r#"name="window" value="7d""#), kept, "{more}");
     }
     // Without a filter, nothing is added.
     let html = context_bar("p1", &b, &Filters::default(), "", true).into_string();
-    let role = pop_form(&html, "Role");
-    assert_eq!(role.matches("<option").count(), 1, "{role}");
+    let more = pop_form(&html, MORE);
+    // "All roles", "All releases", and the two of the team.
+    assert_eq!(more.matches("<option").count(), 4, "{more}");
 }
 
+/// A filter in use is a word beside the bar: its link removes this one and
+/// keeps the others.
 #[test]
-fn the_team_chip_toggles_the_team_and_keeps_the_others() {
-    let href = |html: &str| {
-        html.split("<a ")
-            .nth(1)
+fn a_word_removes_its_filter_and_keeps_the_others() {
+    let word = |html: &str, text: &str| {
+        html.split(r#"<a class="chip word" "#)
+            .skip(1)
+            .find(|a| {
+                a.split("</a>")
+                    .next()
+                    .is_some_and(|a| a.contains(&format!("</span>{text}<")))
+            })
             .and_then(|a| a.split(r#"href=""#).nth(1))
             .and_then(|h| h.split('"').next())
             .unwrap_or_default()
@@ -216,28 +222,36 @@ fn the_team_chip_toggles_the_team_and_keeps_the_others() {
         context_bar("p1", &b, &on, "/audience", false).into_string(),
         context_bar("p1", &b, &off, "/audience", false).into_string(),
     );
-    let (from_on, from_off) = (href(&on_html), href(&off_html));
-    assert!(!from_on.contains("internal="), "{from_on}");
-    assert!(from_off.contains("internal=1"), "{from_off}");
-    for link in [&from_on, &from_off] {
-        assert!(link.starts_with("/p/p1/audience?"), "{link}");
-        for kept in [
-            "env=staging",
-            "role=admin",
-            "release=v2",
-            "from=2026-10-01",
-            "to=2026-10-31",
-        ] {
-            assert!(link.contains(kept), "{kept}: {link}");
+    let all = [
+        "env=staging",
+        "role=admin",
+        "release=v2",
+        "internal=1",
+        "from=2026-10-01",
+        "to=2026-10-31",
+    ];
+    for (text, own) in [
+        ("admin", "role=admin"),
+        ("v2", "release=v2"),
+        ("Team included", "internal=1"),
+    ] {
+        let link = word(&on_html, text);
+        assert!(link.starts_with("/p/p1/audience?"), "{text}: {link}");
+        for pair in all {
+            assert_eq!(link.contains(pair), pair != own, "{text}, {pair}: {link}");
         }
     }
-    // Dashed when the team is left out.
-    assert!(off_html.contains(r#"class="chip is-off""#), "{off_html}");
-    assert!(!on_html.contains("is-off"), "{on_html}");
+    // The team left out is the default: no word, and the form can count it.
+    assert!(word(&off_html, "Team included").is_empty(), "{off_html}");
+    let form = pop_form(&off_html, MORE);
+    assert!(
+        form.contains(r#"<option value="1">Team included</option>"#),
+        "{form}"
+    );
     // Off the board there is no period chip, but the window rides along.
     assert!(pop_form(&on_html, "Period").is_empty(), "{on_html}");
     assert!(
-        pop_form(&on_html, "Role").contains(r#"name="from" value="2026-10-01""#),
+        pop_form(&on_html, MORE).contains(r#"name="from" value="2026-10-01""#),
         "{on_html}"
     );
 }
@@ -245,7 +259,7 @@ fn the_team_chip_toggles_the_team_and_keeps_the_others() {
 #[test]
 fn every_chip_is_anchored_to_its_popover_in_the_stylesheet() {
     let html = context_bar("p1", &Board::default(), &filters(), "", true).into_string();
-    for id in ["period", "env", "role", "release"] {
+    for id in ["period", "env", "filters"] {
         assert!(
             html.contains(&format!(r#"popovertarget="ctx-{id}""#)),
             "{id}: {html}"

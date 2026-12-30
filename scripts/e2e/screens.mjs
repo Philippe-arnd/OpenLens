@@ -75,6 +75,24 @@ for (const [w, h] of [[1366, 768], [1280, 720]]) {
   const tabs = await tab.locator('nav.section-tabs a[aria-current="page"]').count();
   if (tabs !== 1) problems.push(`the current tab is not marked at ${w}x${h} (${tabs})`);
 }
+// The palette (#1306): the shortcut opens it, the first line that matches is
+// announced and Enter opens it; the Search link opens it too.
+await tab.goto(`${server}/p/default/events`);
+await tab.keyboard.press("Control+k");
+await tab.keyboard.type("retention");
+const active = await tab.evaluate(() => {
+  const q = document.activeElement;
+  const line = document.getElementById(q?.getAttribute("aria-activedescendant") ?? "");
+  return { field: q?.id, line: line?.getAttribute("href"), on: line?.getAttribute("aria-selected") };
+});
+if (active.field !== "palette-q" || active.line !== "/p/default/retention" || active.on !== "true") problems.push(`palette: "retention" does not have its page ready (${JSON.stringify(active)})`);
+await Promise.all([tab.waitForNavigation().catch(() => {}), tab.keyboard.press("Enter")]);
+if (!tab.url().endsWith("/p/default/retention")) problems.push(`palette: Enter stayed on ${tab.url()}`);
+await tab.click(".side .search-link");
+if (!(await tab.evaluate(() => document.querySelector("#palette").matches(":popover-open")))) problems.push("palette: the Search link did not open it");
+await tab.keyboard.type("zzqx");
+if (!(await tab.isVisible("#palette-none"))) problems.push("palette: an unknown name says nothing");
+await tab.keyboard.press("Escape");
 for (const g of global) {
   const r = await tab.goto(`${server}${g}`);
   if (!r || r.status() !== 200) problems.push(`${g}: HTTP ${r ? r.status() : "none"}`);
@@ -170,6 +188,10 @@ await se.screenshot({ path: `${out}/se-menu.png` });
 await se.keyboard.press("Escape");
 const menuClosed = await se.evaluate(() => !document.querySelector("#nav-drawer")?.matches(":popover-open"));
 if (!menuClosed) problems.push("375 px: Esc did not close the menu");
+await se.click(".bar-btn[popovertarget=nav-drawer]");
+await se.click("#nav-drawer .drawer-x");
+const crossed = await se.evaluate(() => [document.querySelector("#nav-drawer")?.matches(":popover-open"), document.activeElement?.getAttribute("popovertarget")]);
+if (crossed[0] || crossed[1] !== "nav-drawer") problems.push(`375 px: the close button of the menu: still open (${crossed[0]}), or the focus is not back on Menu (${crossed[1]})`);
 await se.click(".filters-btn");
 const envs = await se.$$eval("#ctx-sheet select[name=env] option", (os) => os.map((o) => ({ v: o.value, on: o.selected })));
 const other = envs.find((o) => !o.on);
@@ -252,6 +274,8 @@ const noJsPages = [
   ["/p/default", "Focus board"],
   ["/p/default/events", "Events"],
   ["/p/default/setup", "Setup progress"],
+  // Where the Search link leads without the palette's script.
+  ["/p/default/go", "Go to"],
   // Administration: /settings opens its first tab.
   ["/settings", "Team"],
   ["/users", "Team"],

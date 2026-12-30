@@ -32,8 +32,16 @@ async fn ask_for_more_reaches_the_agent_and_its_answer_comes_back() {
         .unwrap();
     let id = openlens_engine::commands::actions::id_of("default", "finding", "1");
     let admin = login_cookie(&h).await;
+    // The menu of another page counts nothing itself (#1305): it says how
+    // many decisions wait once a page that lists them did.
+    let other = "/p/default/settings/install";
+    let badge = "Next actions, 1 decision waits";
+    let html = body_text(get(&h, other, Some(&admin), false).await).await;
+    assert!(!html.contains(badge), "nobody counted yet");
     let page = body_text(get(&h, PAGE, Some(&admin), false).await).await;
     assert!(page.contains("Half of them leave."), "{page}");
+    let html = body_text(get(&h, other, Some(&admin), false).await).await;
+    assert!(html.contains(badge), "{html}");
     let ask = format!("/p/default/actions/{id}/ask");
     assert!(page.contains(&ask) && page.contains("No recommendation yet"));
 

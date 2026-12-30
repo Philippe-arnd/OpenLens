@@ -439,6 +439,12 @@ pub trait Host: Sync {
     /// What happened in the project over the last `days` (releases first
     /// seen, changes, alerts, notes).
     fn changes(&self, project: &str, releases: &[(String, String)], days: i64) -> Vec<Change>;
+    /// The decisions that wait for a person in this project were just
+    /// counted, by a caller that listed them: a host may keep the count for
+    /// its menu (#1305). Nothing by default.
+    fn decisions_counted(&self, project: &str, waiting: usize) {
+        let _ = (project, waiting);
+    }
     /// The alert level of one of the project's environments (`notify` or
     /// `log`, #410), from the rules the host keeps.
     fn alert_level(&self, project: &str, env: &str) -> String;

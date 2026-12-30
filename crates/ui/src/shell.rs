@@ -1,9 +1,10 @@
-//! The shell (#540): the sidebar (brand, project switcher, Go to…, the
-//! nine sections, the user menu), the sticky top bar with the breadcrumb
-//! and a place for the page's context, and the section tabs under it. It
-//! works without script: the user menu is a native `popover`, the
-//! sections come in the v2.1 order (#621); no `accesskey`, which can collide with
-//! screen reader shortcuts (#685): the "Go to" form is the keyboard way.
+//! The shell (#540): the sidebar (brand, project switch, Go to…, the
+//! sections, the settings and the account at the bottom, #1305), the sticky
+//! top bar with the breadcrumb and a place for the page's context, and the
+//! section tabs under it. It works without script: the project switch and
+//! the account menu are native `popover`s; no `accesskey`, which can collide
+//! with screen reader shortcuts (#685): Search is the keyboard way.
+//! The phone's menu is in [`crate::nav_drawer`].
 //!
 //! Moved out of `lib.rs` (the file-length check) when the shell changed.
 
@@ -19,16 +20,25 @@ pub(crate) struct NavGroup {
     pub(crate) tabs: &'static [(&'static str, &'static str, &'static [&'static str])],
 }
 
-/// The project sidebar (#402, v2.1 #621): nine entries in the method's
-/// order, Releases first among the data sections (the "compare" step).
-/// Every page keeps its URL; a section opens its first tab. A page
-/// that does not exist gets no tab:
-/// Delivery stays a card on the Releases page until it has its own page.
+/// The first entry: the project's home page.
+const HOME: &str = "Home";
+
+/// The entry with the count of the decisions that wait.
+const ACTIONS: &str = "Next actions";
+
+/// The project menu (#402, #1305), in the order of UI v4; its last entry,
+/// the project's settings, is drawn at the bottom. Every page keeps its URL;
+/// a section opens its first tab. A page that does not exist gets no tab.
 pub(crate) const NAV: &[NavGroup] = &[
     NavGroup {
-        label: "Focus board",
+        label: HOME,
         icon: "board",
-        tabs: &[("", "Focus board", &["Focus board"])],
+        tabs: &[("", HOME, &[HOME, "Focus board"])],
+    },
+    NavGroup {
+        label: ACTIONS,
+        icon: "list-checks",
+        tabs: &[("/actions", ACTIONS, &[ACTIONS])],
     },
     NavGroup {
         label: "Ask",
@@ -88,19 +98,19 @@ pub(crate) const NAV: &[NavGroup] = &[
         label: "Product",
         icon: "layers",
         tabs: &[
-            ("/features", "Feature map", &["Feature map"]),
-            ("/handbook", "Handbook", &["Handbook"]),
+            ("/features", "Features", &["Features", "Feature map"]),
             ("/goals", "Goals", &["Goals"]),
             ("/flags", "Flags", &["Flags"]),
             ("/surveys", "Surveys", &["Surveys"]),
             ("/feedback", "Feedback", &["Feedback"]),
-            ("/actions", "Next actions", &["Next actions"]),
-            ("/tickets", "Tickets", &["Tickets"]),
+            ("/handbook", "Handbook", &["Handbook"]),
             ("/digest", "Digest", &["Weekly digest"]),
+            // Until its page moves (#1336): nothing else leads to the GitHub form.
+            ("/tickets", "Tickets", &["Tickets"]),
         ],
     },
     NavGroup {
-        label: "Settings",
+        label: "Project settings",
         icon: "gear",
         // One scope per project (#438): its tabs, by what they hold.
         tabs: &[
@@ -142,10 +152,10 @@ fn section_tabs(title: &str, p: &ProjectInfo<'_>) -> Markup {
 }
 
 /// A tab group outside projects: path, label, titles.
-type Tabs = &'static [(&'static str, &'static str, &'static [&'static str])];
+pub(crate) type Tabs = &'static [(&'static str, &'static str, &'static [&'static str])];
 
 /// Administration: the whole install, for admins (#403, #438, #883).
-const INSTANCE_TABS: Tabs = &[
+pub(crate) const INSTANCE_TABS: Tabs = &[
     ("/users", "Team", &["Team"]),
     ("/settings/tokens", "API tokens", &["API tokens"]),
     ("/settings/ai", "AI", &["AI"]),
@@ -170,7 +180,7 @@ const PROFILE_TABS: Tabs = &[
 
 /// The scope a page outside projects belongs to: its name, where it
 /// starts, and its tabs.
-fn scope_of(title: &str) -> Option<(&'static str, &'static str, Tabs)> {
+pub(crate) fn scope_of(title: &str) -> Option<(&'static str, &'static str, Tabs)> {
     [
         ("Administration", "/settings", INSTANCE_TABS),
         ("My profile", "/me", PROFILE_TABS),
@@ -188,6 +198,111 @@ fn instance_tabs(title: &str) -> Markup {
         .map(|(href, label, titles)| ((*href).to_owned(), *label, titles.contains(&title)))
         .collect();
     components::tabs(name, &items)
+}
+
+/// The sections of the menu, and the project's settings, which every menu
+/// draws apart, at its bottom.
+pub(crate) fn sections() -> (&'static [NavGroup], Option<&'static NavGroup>) {
+    match NAV.split_last() {
+        Some((settings, sections)) => (sections, Some(settings)),
+        None => (NAV, None),
+    }
+}
+
+/// One entry of the menu, in the sidebar or the drawer. With decisions
+/// waiting, *Next actions* shows how many (a dot on the narrow rail) and
+/// says it in its name.
+pub(crate) fn nav_entry(p: &ProjectInfo<'_>, g: &NavGroup, current: Option<&str>) -> Markup {
+    let waiting = (g.label == ACTIONS)
+        .then(|| waiting_in(p.id))
+        .flatten()
+        .filter(|n| *n > 0);
+    let name = waiting.map(|n| match n {
+        1 => format!("{}, 1 decision waits", g.label),
+        n => format!("{}, {n} decisions wait", g.label),
+    });
+    html! {
+        a href={ "/p/" (p.id) (g.tabs[0].0) } title=(g.label) aria-current=[(current == Some(g.label)).then_some("page")] aria-label=[name] {
+            (icon(g.icon)) span.label { (g.label) }
+            @if let Some(n) = waiting { span.nav-count aria-hidden="true" { @if n > 99 { "99+" } @else { (n) } } }
+        }
+    }
+}
+
+/// The link to Administration, for the readers who may open it.
+pub(crate) fn admin_entry(title: &str) -> Markup {
+    let on = scope_of(title).is_some_and(|s| s.1 == "/settings");
+    html! {
+        @if viewer_is_admin() {
+            a href="/settings" title="Administration" aria-current=[on.then_some("page")] {
+                (icon("admin")) span.label { "Administration" }
+            }
+        }
+    }
+}
+
+/// The links to every project and to the portfolio.
+pub(crate) fn all_projects(title: &str) -> Markup {
+    html! {
+        a href="/projects" title="Projects" aria-current=[(title == "Projects").then_some("page")] {
+            (icon("grid")) span.label { "Projects" }
+        }
+        @if viewer_has_portfolio() {
+            a href="/portfolio" title="Portfolio" aria-current=[(title == "Portfolio").then_some("page")] {
+                (icon("layers")) span.label { "Portfolio" }
+            }
+        }
+    }
+}
+
+/// The other projects the project switch offers at most: *Projects* lists
+/// them all.
+const SWITCH_MAX: usize = 12;
+
+/// What the project switch holds: the reader's other projects, then the
+/// pages about all of them.
+pub(crate) fn switch_links(p: &ProjectInfo<'_>, title: &str) -> Markup {
+    html! {
+        @for other in viewer_projects().iter().filter(|o| o.id != p.id).take(SWITCH_MAX) {
+            a href={ "/p/" (other.id) } {
+                span.monogram aria-hidden="true" { (initial(&other.name)) } span.label { (other.name) }
+            }
+        }
+        (all_projects(title))
+    }
+}
+
+static WAITING: std::sync::OnceLock<fn(&str) -> Option<usize>> = std::sync::OnceLock::new();
+
+/// Where the menu reads how many decisions wait for a person in a project:
+/// the last count known, never one made for the menu. Set once.
+pub fn set_waiting_source(source: fn(&str) -> Option<usize>) {
+    let _ = WAITING.set(source);
+}
+
+fn waiting_in(project: &str) -> Option<usize> {
+    WAITING.get().and_then(|f| f(project))
+}
+
+/// A project the reader may open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuProject {
+    /// Id.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+}
+
+static PROJECTS: std::sync::OnceLock<fn() -> Vec<MenuProject>> = std::sync::OnceLock::new();
+
+/// Where the project switch reads the projects the reader of the request
+/// may open, and only those. Set once.
+pub fn set_projects_source(source: fn() -> Vec<MenuProject>) {
+    let _ = PROJECTS.set(source);
+}
+
+pub(crate) fn viewer_projects() -> Vec<MenuProject> {
+    PROJECTS.get().map_or_else(Vec::new, |f| f())
 }
 
 static ADMIN: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
@@ -211,7 +326,7 @@ pub fn set_signed_source(source: fn() -> bool) {
     let _ = SIGNED.set(source);
 }
 
-fn viewer_is_signed() -> bool {
+pub(crate) fn viewer_is_signed() -> bool {
     SIGNED.get().is_some_and(|f| f())
 }
 
@@ -310,7 +425,7 @@ impl Crumbs {
         c.push(("Projects".to_owned(), Some("/projects".to_owned())));
         c.push((p.name.to_owned(), Some(format!("/p/{}", p.id))));
         if let Some(g) = group_of(title) {
-            if g.label != "Focus board" {
+            if g.label != HOME {
                 let first = format!("/p/{}{}", p.id, g.tabs[0].0);
                 c.push((g.label.to_owned(), (g.tabs.len() > 1).then_some(first)));
             }
@@ -382,7 +497,7 @@ fn initial(name: &str) -> String {
 
 /// The project's mark in the switcher: its icon when the server has one,
 /// else its monogram.
-fn project_mark(p: &ProjectInfo<'_>) -> Markup {
+pub(crate) fn project_mark(p: &ProjectInfo<'_>) -> Markup {
     html! {
         @if has_icon(p.id) {
             img.picon src={ "/p/" (p.id) "/icon" } alt="" width="24" height="24";
@@ -392,12 +507,11 @@ fn project_mark(p: &ProjectInfo<'_>) -> Markup {
     }
 }
 
-/// The user menu (#540): one button opening a popover with Administration
-/// (admins), the profile, the appearance and logging out. Beside it, the
-/// sidebar toggle is always in view (#897): one click folds or unfolds the
-/// menu. Pages outside a project keep only the toggle.
+/// The account menu (#540): one button opening a popover with the profile,
+/// the appearance and logging out. Beside it, the sidebar toggle is always
+/// in view (#897): one click folds or unfolds the menu. Signed out, only the
+/// toggle is there.
 fn user_menu(title: &str, signed: bool) -> Markup {
-    let scope = scope_of(title).map(|s| s.1);
     let fold = html! {
         a.nav-toggle.collapse href="/nav/collapsed" title="Collapse the menu" aria-label="Collapse the menu" { (icon("sidebar")) }
         a.nav-toggle.expand href="/nav/expanded" title="Expand the menu" aria-label="Expand the menu" { (icon("sidebar-open")) }
@@ -409,11 +523,7 @@ fn user_menu(title: &str, signed: bool) -> Markup {
                 (fold)
             }
             div.me-menu #me-menu popover aria-label="Account" {
-                @if viewer_is_admin() {
-                    a href="/settings" aria-current=[(scope == Some("/settings")).then_some("page")] { (icon("gear")) "Administration" }
-                }
-                a href="/me" aria-current=[(scope == Some("/me") && title != "Appearance").then_some("page")] { (icon("users")) "My profile" }
-                a href="/me/appearance" aria-current=[(title == "Appearance").then_some("page")] { (icon("auto")) "Appearance" }
+                (profile_links(title))
                 form #logout method="post" action="/logout" {
                     button type="submit" { (icon("logout")) "Log out" }
                 }
@@ -424,53 +534,12 @@ fn user_menu(title: &str, signed: bool) -> Markup {
     }
 }
 
-/// The phone menu (#801; #1028 B3 gives it its own Menu button at the
-/// end of the top bar, the logo now leads home): on a phone the sidebar
-/// is gone, and this drawer slides in from the left. A native popover, so
-/// no script: Esc and a tap outside close it, the focus goes back to the
-/// button, the browser exposes the button's expanded state, and Tab goes
-/// from the button into the drawer. A link loads another page, which
-/// closes it. Hidden on wider screens, where the sidebar holds the same
-/// links. Outside a project and signed out there is no menu to open (as
-/// in the sidebar). Its "Log out" submits the user menu's form, so the
-/// page keeps one way out.
-fn drawer(title: &str, project: Option<&ProjectInfo<'_>>, current: Option<&str>) -> Markup {
-    let scope = scope_of(title).map(|s| s.1);
-    // Signed in with no project in the page (#843): the menu still holds
-    // the projects and the account.
-    if project.is_none() && !viewer_is_signed() {
-        return html! {};
-    }
+/// The reader's own pages, in the account menu and in the drawer.
+pub(crate) fn profile_links(title: &str) -> Markup {
+    let mine = scope_of(title).is_some_and(|s| s.1 == "/me");
     html! {
-        button.bar-btn type="button" popovertarget="nav-drawer" aria-label="Menu" title="Menu" { (icon("menu")) }
-        div.drawer.me-menu #nav-drawer popover role="dialog" aria-label="Menu" {
-            a.brand href="/" { span.blob aria-hidden="true" {} "OpenLens" }
-            @if let Some(p) = project {
-                a.switch href="/projects" {
-                    (project_mark(p))
-                    span.label { (p.name) small { "Switch project" } }
-                }
-                nav aria-label="Project menu" {
-                    @for g in NAV.iter() {
-                        a href={ "/p/" (p.id) (g.tabs[0].0) } aria-current=[(current == Some(g.label)).then_some("page")] {
-                            (icon(g.icon)) (g.label)
-                        }
-                    }
-                }
-            }
-            a href="/projects" aria-current=[(title == "Projects").then_some("page")] { (icon("grid")) "Projects" }
-            @if viewer_has_portfolio() {
-                a href="/portfolio" aria-current=[(title == "Portfolio").then_some("page")] { (icon("layers")) "Portfolio" }
-            }
-            nav.drawer-foot aria-label="Account" {
-                @if viewer_is_admin() {
-                    a href="/settings" aria-current=[(scope == Some("/settings")).then_some("page")] { (icon("gear")) "Administration" }
-                }
-                a href="/me" aria-current=[(scope == Some("/me") && title != "Appearance").then_some("page")] { (icon("users")) "My profile" }
-                a href="/me/appearance" aria-current=[(title == "Appearance").then_some("page")] { (icon("auto")) "Appearance" }
-                button type="submit" form="logout" { (icon("logout")) "Log out" }
-            }
-        }
+        a href="/me" aria-current=[(mine && title != "Appearance").then_some("page")] { (icon("users")) "My profile" }
+        a href="/me/appearance" aria-current=[(title == "Appearance").then_some("page")] { (icon("auto")) "Appearance" }
     }
 }
 
@@ -590,7 +659,7 @@ fn page(
         html lang="en" data-theme=[prefs.theme] data-nav=[prefs.nav_collapsed.then_some("collapsed")] {
             head {
                 meta charset="utf-8";
-                meta name="viewport" content="width=device-width, initial-scale=1";
+                meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content";
                 meta name="color-scheme" content="light dark";
                 // Tabs of several projects read apart (#682); an instance page that
                 // only keeps the last project's menu does not name it.
@@ -614,32 +683,28 @@ fn page(
                             span.label { "OpenLens" }
                         }
                         @if let Some(p) = project {
-                            a.switch href="/projects" title={ "Project: " (p.name) " (switch)" } {
+                            button.switch type="button" popovertarget="switch-menu" title={ "Project: " (p.name) " (switch)" } {
                                 (project_mark(p))
-                                span.label { (p.name) small { "Switch project" } }
+                                span.label { span.sr-only { "Switch project, now " } (p.name) }
+                                span.chev aria-hidden="true" { (icon("down")) }
                             }
-                            (goto::goto_form(p))
+                            div.me-menu.switch-menu #switch-menu popover aria-label="Switch project" { (switch_links(p, title)) }
+                            (goto::search_link(p))
                             nav.side-nav aria-label="Project" {
-                                @for g in NAV.iter() {
-                                    a href={ "/p/" (p.id) (g.tabs[0].0) } title=(g.label) aria-current=[(current == Some(g.label)).then_some("page")] {
-                                        (icon(g.icon)) span.label { (g.label) }
-                                    }
+                                @for g in sections().0 { (nav_entry(p, g, current)) }
+                            }
+                        } @else if signed {
+                            nav.side-nav aria-label="All projects" { (all_projects(title)) }
+                        }
+                        div.side-foot {
+                            @if signed && (project.is_some() || viewer_is_admin()) {
+                                nav.side-nav.side-low aria-label="Settings" {
+                                    @if let (Some(p), Some(g)) = (project, sections().1) { (nav_entry(p, g, current)) }
+                                    (admin_entry(title))
                                 }
                             }
+                            (user_menu(title, signed))
                         }
-                        @if signed {
-                            nav.side-nav.side-portfolio aria-label="All projects" {
-                                a href="/projects" title="Projects" aria-current=[(title == "Projects").then_some("page")] {
-                                    (icon("grid")) span.label { "Projects" }
-                                }
-                                @if viewer_has_portfolio() {
-                                    a href="/portfolio" title="Portfolio" aria-current=[(title == "Portfolio").then_some("page")] {
-                                        (icon("layers")) span.label { "Portfolio" }
-                                    }
-                                }
-                            }
-                        }
-                        div.side-foot { (user_menu(title, signed)) }
                     }
                     div.content {
                         // On a phone (#801, #1028 B3) the bar is the only chrome, so
@@ -656,18 +721,17 @@ fn page(
                                 @if palette.is_some() {
                                     button.bar-btn type="button" popovertarget="palette" aria-label="Search" title="Search" { (icon("search")) }
                                 }
-                                (drawer(title, project, current))
+                                (crate::nav_drawer::drawer(title, project, current))
                             }
                         }
                         @if !tabs.0.is_empty() { div.subnav { (tabs) } }
                         // Outside `main`, which a page read in two times replaces.
                         @if let Some(w) = POPULATION.get().and_then(|f| f()) { (population_note(&w)) }
                         main #main tabindex="-1" { (body) }
-                        footer {
-                            "OpenLens " (env!("CARGO_PKG_VERSION")) " · map → measure → focus → act → compare"
-                            @if let Some(u) = update_available() {
-                                (update_notice(&u))
-                            }
+                        // Only when there is something to do (#1305): About
+                        // says the version at any time.
+                        @if let Some(u) = update_available() {
+                            footer { "OpenLens " (env!("CARGO_PKG_VERSION")) (update_notice(&u)) }
                         }
                     }
                 }

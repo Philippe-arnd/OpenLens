@@ -57,7 +57,7 @@ fn the_period_picker_keeps_the_window_and_the_filters() {
     assert!(html.contains(r#"name="to" value="2026-10-31""#), "{html}");
     assert!(html.contains(r#"name="role" value="admin""#), "{html}");
     assert!(
-        html.contains(r#"<input type="radio" name="since" value="v1">Since v1"#),
+        bar.contains(r#"href="/p/p1?env=production&amp;role=admin&amp;since=v1">Since v1</a>"#),
         "{html}"
     );
     assert!(!bar.contains("<script"), "no JavaScript");
@@ -81,7 +81,10 @@ fn the_period_picker_keeps_the_window_and_the_filters() {
     };
     let bar = context_bar("p1", &b, &f, "", true).into_string();
     let html = crate::components::tests::pop_form(&bar, "Period");
-    assert!(html.contains(r#"value="v1" checked"#), "{html}");
+    assert!(
+        bar.contains(r#"since=v1" aria-current="true">Since v1</a>"#),
+        "{bar}"
+    );
     assert!(!html.contains(r#"name="from" value"#), "{html}");
     // The other chips carry the window along.
     let env = crate::components::tests::pop_form(&bar, "Environment");
