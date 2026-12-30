@@ -22,12 +22,6 @@ const press = (...selectors) => async (tab) => {
   }
   throw new Error(`nothing to press: ${selectors.join(" or ")}`);
 };
-/** Follow the first link whose address starts with `start`. */
-const follow = (start) => async (tab) => {
-  const to = await tab.locator(`main a[href^="${start}"]`).evaluateAll((all) => all.map((a) => a.getAttribute("href")).find((h) => !/[?]|\/history$/.test(h)));
-  if (!to) throw new Error(`no link to ${start}`);
-  await tab.goto(new URL(to, tab.url()).href);
-};
 /** The handbook once its numbers are read in the background, one line open. */
 const written = async (tab) => {
   for (let i = 0; i < 30 && (await tab.getByText("Being read", { exact: true }).count()); i++) {
@@ -36,9 +30,31 @@ const written = async (tab) => {
   }
   await press("#f-checkout > summary")(tab);
 };
+/** The cards of Next actions once their curves are there: the server counts
+ * the days every ten minutes. It waits once, three minutes at most. */
+let patience = 36;
+const drawn = async (tab) => {
+  for (; patience > 0 && !(await tab.locator(".nc-card .mchart").count()); patience--) {
+    await tab.waitForTimeout(5_000);
+    await tab.reload();
+  }
+  if (!(await tab.locator(".nc-card .mchart").count())) throw new Error("no curve on a card yet");
+};
+/** The page of one recommendation: of the first card, else of a past one. */
+const recommendation = async (tab) => {
+  const card = tab.locator(".ncard");
+  if (await card.count()) {
+    await tab.goto(new URL(`${P}/actions/${(await card.first().getAttribute("id")).replace("card-", "")}`, tab.url()).href);
+    return;
+  }
+  await tab.goto(new URL(`${P}/actions/history`, tab.url()).href);
+  await press(".h-what a")(tab);
+};
 /** Drag the first decision to the left, as a thumb does. */
 const swipe = async (tab) => {
-  const box = await tab.locator(".ncard").first().boundingBox();
+  // The page has finished to come in.
+  await tab.waitForTimeout(800);
+  const box = await tab.locator(".nc-card").first().boundingBox();
   if (!box) throw new Error("no decision to swipe");
   const y = box.y + Math.min(60, box.height / 2);
   const cdp = await tab.context().newCDPSession(tab);
@@ -55,11 +71,6 @@ const SCREENS = [
   ["HomeChurn", `${P}?m=churn`],
   ["HomeErrors", `${P}?m=errors`],
   ["HomeInfo", P, press(".kpi-info", "main .info-btn", "main button[popovertarget]"), "phone"],
-  ["NextActions", `${P}/actions`],
-  ["NextDetail", `${P}/actions`, follow(`${P}/actions/`)],
-  ["NextWhy", `${P}/actions`, press("[popovertarget^=why-]", ".ncard details > summary")],
-  ["NextHistory", `${P}/actions/history`],
-  ["NextSwipe", `${P}/actions`, swipe, "phone"],
   ["Ask", `${P}/ask`],
   ["Releases", `${P}/releases`],
   ["Timeline", `${P}/timeline`],
@@ -108,14 +119,22 @@ const SCREENS = [
   ["AdminStatus", "/settings/status-page"],
   ["AdminAbout", "/settings/about"],
   ["AdminAudit", "/audit"],
-  // Late: the server reads the rules and the churn in the background first.
+  // Late: the server reads the rules, the churn and the days of the cards in
+  // the background first.
+  ["NextActions", `${P}/actions`, drawn],
+  ["NextDetail", `${P}/actions`, press(".nc-open > summary")],
+  ["NextWhy", `${P}/actions`, press("[popovertarget^=why-]")],
+  ["NextHistory", `${P}/actions/history`],
+  ["NextSwipe", `${P}/actions`, swipe, "phone"],
+  // One recommendation has a page of its own, without a mockup.
+  ["NextOne", `${P}/actions`, recommendation],
   ["AlertRules", `${P}/rules`],
   ["AlertRuleNew", `${P}/rules/edit`],
   ["Palette", P, (tab) => tab.keyboard.press("Control+k"), "wide"],
   ["Nav", P, press(".bar-btn[popovertarget=nav-drawer]"), "phone"],
 ];
 // A dialog and a menu stand over the page: only what the screen shows.
-const ONE_SCREEN = new Set(["HomeInfo", "NextWhy", "NextSwipe", "TeamInvite", "Palette", "Nav"]);
+const ONE_SCREEN = new Set(["HomeInfo", "NextWhy", "NextSwipe", "GoalsSet", "AlertRuleNew", "TeamInvite", "Palette", "Nav"]);
 
 /** Home before anything is set up, and a project of a few days. To call
  * before the demo data is planted. */
@@ -194,6 +213,8 @@ async function each(browser, server, token, out, problems, screens) {
       for (const [name, address, act, only] of screens) {
         if (only && only !== size) continue;
         const shown = `${name}${size === "phone" ? "Phone" : ""}`;
+        // The card follows the thumb unless less motion is asked for.
+        await tab.emulateMedia({ reducedMotion: name === "NextSwipe" ? "no-preference" : "reduce" });
         const status = (await tab.goto(`${server}${address}`))?.status() ?? 0;
         if (status !== 200) problems.push(`mockups: ${shown}: HTTP ${status}`);
         try {

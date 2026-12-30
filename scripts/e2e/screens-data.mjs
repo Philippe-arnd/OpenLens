@@ -4,9 +4,9 @@
 // now, goals, alert rules, flags, surveys, jobs, releases, findings and
 // people of the team. Every name and number is made up.
 //
-// Everything goes through the public API. The history of the uptime checks is
-// the exception: nothing can send checks of the past, so they are written in
-// the demo's own `meta.db` when it is there.
+// Everything goes through the public API. The history of the uptime checks and
+// of the changes is the exception: nothing can send the past, so it is written
+// in the demo's own `meta.db` when it is there.
 import { existsSync } from "node:fs";
 
 const P = "/api/projects/default";
@@ -216,14 +216,71 @@ export async function plant(server, token, metaDb, problems) {
   await finding("feature", "reports", "Fewer people read their reports since v2. Sorting disappeared in it.", "high");
   await finding("feature", "checkout", "Continue fails for some people on the address page.", "high");
   await finding("app", undefined, "The search finds nothing one time out of four.", "medium");
+  await proposals(call, day);
 
   await team(server, call, problems);
   await call("POST", "/api/alert-channels", { target: "https://hooks.example.com/on-call", label: "On call" });
   await call("PUT", `${P}/status-page`, { slug: "demo-shop", enabled: true });
   await call("PUT", "/api/status-page", { enabled: true, projects: [{ project: "default", name: "", link: false }] });
 
-  if (metaDb && existsSync(metaDb)) await checks(metaDb, now, problems);
+  if (metaDb && existsSync(metaDb)) {
+    await checks(metaDb, now, problems);
+    await past(metaDb, day, problems);
+  }
   else console.log("demo data: no meta.db to write past uptime checks in");
+}
+
+/** What the agent proposes on two of the findings; the third one waits for it. */
+async function proposals(call, day) {
+  const { actions = [] } = await call("GET", `${P}/next-actions`);
+  const on = (word) => actions.find((a) => JSON.stringify(a).includes(word));
+  const all = [
+    ["Sorting disappeared", {
+      title: "Bring back sorting in Reports?", work: "2 days", note: "Sort the list by any column",
+      recommendation: "v2 replaced the table with cards, and cards cannot be sorted.",
+      expected: { metric: "success:reports", value: 0.45, by: day(30) }, prediction: { direction: "improve", confidence: 0.7 },
+      options: [{ what: "Go back to the table", cost: "1 day, loses the new filters" }, { what: "Wait two weeks", cost: "no work" }],
+      paths: ["src/reports/list.ts"],
+    }],
+    ["Continue fails", {
+      title: "Repair Continue on Checkout?", work: "Half a day", note: "Wait for the address before reading the cart",
+      recommendation: "The button reads the cart before the address is saved. A second click works.",
+      expected: { metric: "error_rate", value: 0.03, by: day(20) }, prediction: { direction: "improve", confidence: 0.85 },
+      options: [{ what: "Hide the button until it is ready", cost: "1 hour, people wait" }],
+      paths: ["src/checkout/address.ts"],
+    }],
+  ];
+  for (const [word, body] of all) {
+    const a = on(word);
+    if (a) await call("POST", `${P}/next-actions/${a.id}/propose`, body);
+    else console.log(`demo data: no action about "${word}" to propose on`);
+  }
+}
+
+/** Changes of the past weeks, for the History of Next actions: in a release,
+ * with what was expected and what was read since, one still open. */
+async function past(metaDb, day, problems) {
+  try {
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(metaDb);
+    db.exec("PRAGMA busy_timeout = 10000");
+    const change = (n, title, created, more) => ({ fp: String(n).repeat(12), kind: "error", subject: `past-${n}`, title, created: day(created), recorded: true, ...more });
+    const shipped = (metric, at, baseline, expected, count, total) => ({
+      metric, baseline, closed: day(at), shipped_in: `v1|${day(at)}`,
+      after: { metric, from: day(at + 1), to: day(-1), count, total, expected: { metric, value: expected, by: day(-1) } },
+    });
+    const all = [
+      change(1, "Say the delivery date before payment", -4, { issue: [12, "https://git.example/shop/issues/12"] }),
+      change(2, "Shorten the delivery form", -21, shipped("success:checkout", -18, 0.91, 0.94, 372, 400)),
+      change(3, "Show search results while typing", -36, shipped("success:search", -33, 0.62, 0.7, 320, 400)),
+      change(4, "Send a weekly summary", -44, shipped("task_completion", -41, 0.6, 0.7, 230, 400)),
+      change(5, "Remove the old invoice page", -48, { dropped: "not_planned" }),
+    ];
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('project:default:tickets', ?)").run(JSON.stringify(all));
+    db.close();
+  } catch (e) {
+    problems.push(`demo data: the past decisions: ${e.message}`);
+  }
 }
 
 /** A team and its tokens: two people who signed in, one who did not yet. */

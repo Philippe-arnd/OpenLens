@@ -1,7 +1,7 @@
 /* UI v4: the range line, the day squares, the small day bars (#1302) */
 @layer components {
   .rline { display: block; overflow: visible; }
-  .rline .track { fill: var(--line-2); } .rline .wanted { fill: var(--better); opacity: .18; }
+  .rline .track { fill: var(--line-2); } .rline .wanted { fill: var(--line); }
   .rline .range { stroke: var(--c); stroke-width: 12; stroke-linecap: round; opacity: .35; }
   .rline .value { fill: var(--c); stroke: var(--surface); stroke-width: 2; }
   .rline .before { fill: var(--surface); stroke: var(--muted); stroke-width: 2; }

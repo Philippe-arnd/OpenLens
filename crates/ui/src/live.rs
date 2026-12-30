@@ -1,6 +1,8 @@
 //! The Live page (#228, #544, #1371): who is here now, three checks, what
 //! they use and what just happened, as sentences.
 
+use std::collections::BTreeMap;
+
 use openlens_engine::commands::alerts::Uptime;
 use openlens_engine::{Live, LiveMinute};
 
@@ -17,10 +19,15 @@ pub struct LiveView<'a> {
     pub uptime: &'a Uptime,
     /// The environments that the filter offers.
     pub bar: &'a Board,
+    /// The features of the map: their name by key.
+    pub names: &'a Names,
     /// *Roles and pages* is open. It is in the address: the page loads
     /// again every 10 seconds, which would close it.
     pub more: bool,
 }
+
+/// The name of each feature, by its key.
+type Names = BTreeMap<String, String>;
 
 /// The open alerts written one by one; the others are counted.
 const ALERTS_SHOWN: usize = 5;
@@ -185,7 +192,7 @@ fn answers(pid: &str, tz: &str, u: &Uptime) -> Markup {
 }
 
 /// The sessions with an error, and where.
-fn errors(p: &ProjectInfo<'_>, f: &Filters, l: &Live) -> Markup {
+fn errors(p: &ProjectInfo<'_>, f: &Filters, l: &Live, names: &Names) -> Markup {
     let on = l
         .errors_by_feature
         .iter()
@@ -195,13 +202,13 @@ fn errors(p: &ProjectInfo<'_>, f: &Filters, l: &Live) -> Markup {
         "in 30 minutes"
         @match on.as_slice() {
             [] => {},
-            [(Some(k), _)] => { ", all on " (feature_name(p.id, k)) },
+            [(Some(k), _)] => { ", all on " (feature_name(p.id, k, names)) },
             [(None, _)] => { ", on no feature of the map" },
             many => {
                 ": "
                 @for (i, (k, n)) in many.iter().enumerate() {
                     @if i > 0 { ", " }
-                    (compact(*n)) " on " @match k { Some(k) => (feature_name(p.id, k)), None => "no feature" }
+                    (compact(*n)) " on " @match k { Some(k) => (feature_name(p.id, k, names)), None => "no feature" }
                 }
             },
         }
@@ -229,9 +236,11 @@ fn errors(p: &ProjectInfo<'_>, f: &Filters, l: &Live) -> Markup {
     }
 }
 
-/// A feature by its key, which opens its page.
-fn feature_name(pid: &str, key: &str) -> Markup {
-    crate::tables::feature_cell(pid, Some(key))
+/// A feature by its name, or its key when the map has it no more: it opens
+/// its page.
+fn feature_name(pid: &str, key: &str, names: &Names) -> Markup {
+    let name = names.get(key).map_or(key, String::as_str);
+    html! { a href={ "/p/" (pid) "/features/" (url_enc(key)) } { (name) } }
 }
 
 /// The open alerts: one of a rule opens the rule, any other opens Uptime.
@@ -270,7 +279,7 @@ fn alerts(pid: &str, tz: &str, u: &Uptime) -> Markup {
 }
 
 /// What one event says, in words. Pages and names are values: escaped.
-fn did(pid: &str, e: &EventRow) -> Markup {
+fn did(pid: &str, e: &EventRow, names: &Names) -> Markup {
     let on = html! { @if let Some(p) = &e.path { " on " code { (p) } } };
     let words = |w: &str| html! { (w) (on) };
     match e.event.as_str() {
@@ -283,7 +292,7 @@ fn did(pid: &str, e: &EventRow) -> Markup {
         "$rage" => words("Clicked many times fast"),
         "$submit" => words("Sent a form"),
         "$feature" => match &e.feature {
-            Some(k) => html! { "Used " (feature_name(pid, k)) },
+            Some(k) => html! { "Used " (feature_name(pid, k, names)) },
             None => words("Used a feature"),
         },
         "$identify" => words("Logged in"),
@@ -298,7 +307,7 @@ fn did(pid: &str, e: &EventRow) -> Markup {
 }
 
 /// The latest events, newest first, each as a sentence.
-fn latest(p: &ProjectInfo<'_>, f: &Filters, l: &Live) -> Markup {
+fn latest(p: &ProjectInfo<'_>, f: &Filters, l: &Live, names: &Names) -> Markup {
     let z: chrono_tz::Tz = f.tz.parse().unwrap_or(chrono_tz::UTC);
     let today = chrono::Utc::now()
         .with_timezone(&z)
@@ -316,7 +325,7 @@ fn latest(p: &ProjectInfo<'_>, f: &Filters, l: &Live) -> Markup {
                 li {
                     time.num.muted datetime=(e.timestamp) { @if day != today { (day_label(&day)) " " } (time) }
                     span.who { @if e.distinct_id == "$server" { "Server" } @else { (crate::tables::user_cell(p.id, &e.distinct_id)) } }
-                    span.did.worse[e.event == "$error"] { (did(p.id, e)) }
+                    span.did.worse[e.event == "$error"] { (did(p.id, e, names)) }
                     @if let Some(s) = &e.session_id {
                         a.icon-link href={ "/p/" (p.id) "/replays/" (url_enc(s)) "?at=" (url_enc(&e.timestamp)) } title="Replay this moment" aria-label="Replay this moment" { (icon("play")) }
                     }
@@ -341,7 +350,7 @@ fn used(rows: &[(String, i64, i64)], name: &dyn Fn(&str) -> Markup) -> Markup {
 }
 
 /// *What they use*: the features, the releases behind the ⓘ.
-fn what_they_use(p: &ProjectInfo<'_>, l: &Live) -> Markup {
+fn what_they_use(p: &ProjectInfo<'_>, l: &Live, names: &Names) -> Markup {
     html! {
         section.card aria-labelledby="used-h" {
             h2 #used-h { "What they use" (glossary::bubble("live-used-i", "What they use", html! {
@@ -354,7 +363,7 @@ fn what_they_use(p: &ProjectInfo<'_>, l: &Live) -> Markup {
             })) }
             @if l.features.is_empty() {
                 p.muted { "No feature of the map was used in the last 30 minutes." }
-            } @else { (used(&l.features, &|k| feature_name(p.id, k))) }
+            } @else { (used(&l.features, &|k| feature_name(p.id, k, names))) }
         }
     }
 }
@@ -406,12 +415,12 @@ pub fn live(p: &ProjectInfo<'_>, f: &Filters, v: &LiveView<'_>) -> Markup {
                     })) }
                     ul.live-checks {
                         (answers(p.id, &f.tz, v.uptime))
-                        (errors(p, f, l))
+                        (errors(p, f, l, v.names))
                         (alerts(p.id, &f.tz, v.uptime))
                     }
                 }
-                (what_they_use(p, l))
-                (latest(p, f, l))
+                (what_they_use(p, l, v.names))
+                (latest(p, f, l, v.names))
                 (roles_and_pages(p, f, l, v.more))
             }
         },

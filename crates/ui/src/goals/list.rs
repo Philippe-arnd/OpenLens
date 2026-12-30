@@ -94,7 +94,7 @@ pub(super) fn your_goals(pid: &str, ev: &Evaluated, admin: bool, changing: Optio
         section.card.pad.goal-list aria-labelledby="goals-h" {
             div.title-row {
                 h2 id="goals-h" { "Your goals" }
-                (bubble("goals-scale", "the scale", html! { "The dot is the value now, its pale band the 95% range. The mark is the goal, and the shaded side is where you want to be." }))
+                (bubble("goals-scale", "the scale", html! { "The dot is the value now, its pale band the 95% range. The mark is the goal, and the darker side is where you want to be." }))
             }
             @for r in &ev.rows {
                 div.goal-line {
@@ -116,7 +116,7 @@ pub(super) fn past_goals(pid: &str, ev: &Evaluated, admin: bool) -> Markup {
     html! {
         @if !ev.past.is_empty() {
             details.card.pad.goal-list.goals-over {
-                summary { h2 { "Past goals " (ev.past.len()) ", " (reached) " reached" } (icon("chev")) }
+                summary { h2 { "Past goals" } span.muted.small { (ev.past.len()) ", " (reached) " reached" } (icon("chev")) }
                 p.muted.small { "Each keeps its value on the last day." }
                 @for r in &ev.past { div.goal-line { (goal_line(pid, r, admin, false)) } }
             }

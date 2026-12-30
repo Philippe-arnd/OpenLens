@@ -59,10 +59,17 @@ pub(crate) async fn live(
                 bar.environments = stored.environments;
             }
             crate::environments::offer(&state, &p.id, &mut bar, &f.environment).await;
+            let map = state.feature_map(&p.id).await;
+            let names: std::collections::BTreeMap<String, String> = map
+                .iter()
+                .flat_map(|(m, _)| &m.features)
+                .map(|x| (x.key.clone(), x.name.clone()))
+                .collect();
             let view = openlens_ui::LiveView {
                 live: &l,
                 uptime: &uptime,
                 bar: &bar,
+                names: &names,
                 more,
             };
             let mut r = html_page(StatusCode::OK, openlens_ui::live(&info, &f, &view));

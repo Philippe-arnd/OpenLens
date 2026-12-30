@@ -28,6 +28,8 @@ pub struct PastView<'a> {
     pub undo: &'a BTreeMap<String, Made>,
     /// How many decisions wait; none when that could not be read.
     pub waiting: Option<usize>,
+    /// When the app was last analysed and by whom, as the other tab says it.
+    pub last: String,
 }
 
 /// The two tabs of the page.
@@ -156,6 +158,7 @@ fn decision(pid: &str, p: &Past) -> Markup {
             ", in " a href=(crate::releases::link(pid, r)) { (r) }
             @if let Some(d) = &p.shipped { " since " (day_in_words(d)) }
         }
+        @if let Some(m) = p.measure.as_ref().filter(|_| p.state == Outcome::Shipped) { ". " (m.label) }
     }
 }
 
@@ -164,13 +167,18 @@ fn plain(glyph: &str, words: &str) -> Markup {
     html! { span.state-words { (icon(glyph)) (words) } }
 }
 
+/// A decision that changes nothing: muted.
+fn over(words: &str) -> Markup {
+    html! { span.state-words.tone-quiet { (icon("close")) (words) } }
+}
+
 /// What a decision came to, in words.
 fn came_to(p: &Past) -> Markup {
     let standing = p.measure.as_ref().map_or(Standing::None, |m| m.standing);
     match (p.state, standing) {
         (Outcome::UnderWay, _) => plain("clock", "Under way"),
-        (Outcome::Dismissed, _) => plain("close", "Dismissed"),
-        (Outcome::Dropped, _) => plain("close", "Closed without being done"),
+        (Outcome::Dismissed, _) => over("Dismissed"),
+        (Outcome::Dropped, _) => over("Closed without being done"),
         (Outcome::Shipped, Standing::Better) => state("Better than expected", Tone::Better),
         (Outcome::Shipped, Standing::Close) => state("Too close to call", Tone::Close),
         (Outcome::Shipped, Standing::Worse) => state("Below what was expected", Tone::Worse),
@@ -205,7 +213,6 @@ pub(super) fn measure(m: &Measured) -> Markup {
     .collect();
     html! {
         div.h-measure {
-            span.muted.small { (m.label) }
             @if let Some(line) = &line { (line) }
             @else if !said.is_empty() { span.small { (said.join(". ")) "." } }
             @if let Some(why) = m.missing { span.muted.small { (why) } }
@@ -240,6 +247,7 @@ fn row(pid: &str, p: &Past, made: Option<&Made>) -> Markup {
                 span.muted.small { (decision(pid, p)) }
             }
             @match (p.state, &p.measure) {
+                // Its name is under the title.
                 (Outcome::Shipped, Some(m)) => (measure(m)),
                 (Outcome::UnderWay, _) => (under_way(p)),
                 _ => div.h-measure {
@@ -264,7 +272,7 @@ fn legend() -> Markup {
         p.h-legend.small.muted aria-hidden="true" {
             span { svg.rline width="14" height="14" { circle.before cx="7" cy="7" r="5" {} } "Before" }
             span { svg.rline width="14" height="14" { line.expected x1="7" x2="7" y1="0" y2="14" {} } "Expected" }
-            span { svg.rline.tone-use width="14" height="14" { circle.value cx="7" cy="7" r="6" {} } "Now" }
+            span { svg.rline.tone-quiet width="14" height="14" { circle.value cx="7" cy="7" r="6" {} } "Now" }
         }
     }
 }
@@ -286,12 +294,11 @@ pub fn next_history(p: &ProjectInfo<'_>, v: &PastView<'_>, admin: bool) -> Marku
         "Next actions",
         Some(p),
         html! {
+            (page_head(&PageHead { title: "Next actions", about: Some(about()), line: html! { (v.last) }, actions: html! {} }))
             div.actions-page {
-                (page_head(&PageHead { title: "Next actions", about: Some(about()), line: html! {}, actions: html! {} }))
                 (sides(p.id, v.waiting, true))
                 (right(&h.calibration))
-                (filters(&base, v))
-                @if drawn { (legend()) }
+                div.h-top { (filters(&base, v)) @if drawn { (legend()) } }
                 @if h.rows.is_empty() {
                     p.muted {
                         @if h.counts.all == 0 { "Nothing was decided yet. What you approve and dismiss shows here, with what came of it." }
@@ -299,9 +306,9 @@ pub fn next_history(p: &ProjectInfo<'_>, v: &PastView<'_>, admin: bool) -> Marku
                     }
                 }
                 @for (name, rows) in by_month(&h.rows, chrono::Utc::now().date_naive()) {
-                    section.h-month {
+                    section.card.h-month {
                         h2 { (name) }
-                        ul.card { @for r in rows { (row(p.id, r, v.undo.get(&r.id).filter(|_| admin))) } }
+                        ul { @for r in rows { (row(p.id, r, v.undo.get(&r.id).filter(|_| admin))) } }
                     }
                 }
                 @if h.page > 1 { p { a href=(at(1)) { "Back to the newest ones" } } }

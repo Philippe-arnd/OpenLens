@@ -178,7 +178,7 @@ pub fn rules_page(p: &ProjectInfo<'_>, v: &RulesPage<'_>) -> Markup {
                 },
                 actions: html! {
                     a.btn.ghost href={ "/p/" (p.id) "/settings/alerts" } { "Where alerts go" }
-                    @if v.admin { a.btn.primary href={ (base) "/edit" } { (icon("plus")) "Add a rule" } }
+                    @if v.admin { a.btn.primary href={ (base) "/edit" } { "Add a rule" } }
                 },
             }))
             @if let Some(m) = v.done.and_then(done_words) { (flash(m)) }
@@ -564,7 +564,10 @@ fn drafts(base: &str, v: &RulesPage<'_>) -> Markup {
     let waiting = v.rules.iter().filter(|r| r.state == State::Draft).count();
     html! {
         section.card.wide id="drafts" aria-labelledby="drafts-h" {
-            h2 #drafts-h { "Suggested by your numbers" }
+            div.title-row {
+                h2 #drafts-h { "Suggested by your numbers" }
+                (crate::glossary::bubble("drafts-about", "a suggestion", html! { "A suggestion sends nothing until someone accepts it. Its limit is the edge of what the last weeks held, a place to start from." }))
+            }
             @if v.drafts_lost { p { "The suggestions cannot be read now." } }
             @else if let Some(d) = v.drafts {
                 @if v.reading {
@@ -575,8 +578,8 @@ fn drafts(base: &str, v: &RulesPage<'_>) -> Markup {
                         a href={ (base) "?drafts=1#drafts" } { "Look again" }
                     }
                 }
-                @if d.at > 0 { p.muted {
-                    "Read from the last " (d.history_days) " days, on " (when(d.at, v.tz)) ". A suggestion sends nothing until someone accepts it. Its limit is the edge of what these days held, a place to start from."
+                @if d.at > 0 { p.muted.small {
+                    "Read from the last " (d.history_days) " days, on " (when(d.at, v.tz)) "."
                     @if !d.complete { " Some suggestions may be missing, as not everything could be read in time: ask again later." }
                 } }
                 @if d.at > 0 && d.drafts.iter().all(|x| x.rule.state == State::Dismissed) { p { "No suggestion: each one was already decided on." } }

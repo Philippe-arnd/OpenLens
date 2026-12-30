@@ -722,12 +722,14 @@ pub fn suggest(current: f64, series: &[(String, f64)], up: bool, share: bool) ->
         }
         _ => step,
     };
+    let most = if share { 1.0 } else { f64::INFINITY };
     if share {
         target = target.clamp(0.0, 1.0);
     }
     if (target - baseline).abs() < 1e-9 {
+        // A share that is whole already has nowhere to go.
         target = if up {
-            baseline + if share { 0.01 } else { 1.0 }
+            (baseline + if share { 0.01 } else { 1.0 }).min(most)
         } else {
             (baseline - if share { 0.01 } else { 1.0 }).max(0.0)
         };

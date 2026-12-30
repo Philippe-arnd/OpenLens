@@ -421,8 +421,10 @@ fn top_errors(b: &Board) -> Markup {
                 || e.message.clone(),
                 |f| format!("{}. {}", e.message.trim_end_matches('.'), fact(f)),
             );
+            // The name people gave the feature, not its key.
+            let named = b.features.iter().find(|u| u.key == e.place);
             row(
-                &e.place,
+                named.and_then(|u| u.name.as_deref()).unwrap_or(&e.place),
                 e.sessions as f64 / t.sessions.max(1) as f64,
                 &compact(e.sessions),
                 &note,

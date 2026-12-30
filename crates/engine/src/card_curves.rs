@@ -108,7 +108,12 @@ pub async fn read(
     }
     let current = days.split_off(days.len() / 2);
     let (label, share) = match what {
-        Drawn::Feature(_) => ("Users a day".to_owned(), false),
+        Drawn::Feature(key) => {
+            let name = map
+                .and_then(|(m, _)| m.features.iter().find(|f| f.key == *key))
+                .map_or(key.as_str(), |f| f.name.as_str());
+            (format!("People who used {name}, per day"), false)
+        }
         Drawn::Kpi(k) => {
             let (label, _, share) = goals::kpi_info(k);
             (label, share)

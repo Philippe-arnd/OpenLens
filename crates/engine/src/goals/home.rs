@@ -220,6 +220,9 @@ mod tests {
         // Without a better point, 10% less.
         let (_, target) = suggest(0.2, &[], false, true);
         assert!((target - 0.18).abs() < 1e-9, "{target}");
+        // Everybody already: never more than everybody.
+        let (_, target) = suggest(1.0, &[], true, true);
+        assert!((target - 1.0).abs() < 1e-9, "{target}");
 
         let w = Weekly {
             home: HomeDays {

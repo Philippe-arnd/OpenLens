@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::Subject;
 use crate::commands::{Caller, Command, Error, Host};
+use crate::feature_health::MeasuresOut;
 use crate::findings::{Kind, MAX_NUMBERS, MAX_READS, MAX_SUBJECT, Number};
 use crate::goals::{self, Weekly};
 use crate::{Filters, FullBoard};
@@ -227,6 +228,57 @@ pub(super) fn of_release(read: &str, r: &crate::verdict::Report) -> Vec<Number> 
     out
 }
 
+/// The measures of a feature: first those people act on, each with the days
+/// before and its sample, then the others.
+pub(super) fn of_feature(read: &str, m: &MeasuresOut) -> Result<Vec<Number>, Error> {
+    let part = |label: &str, now: (i64, i64), before: (i64, i64)| {
+        let share = |(some, all): (i64, i64)| (all > 0).then(|| some.min(all) as f64 / all as f64);
+        Some(Number {
+            before: share(before),
+            n: Some(now.1),
+            n_before: Some(before.1),
+            share: true,
+            ..Number::of(read, label, share(now)?)
+        })
+    };
+    let (u, e) = (&m.use_, &m.errors);
+    let used = u.share.map(|value| Number {
+        before: u.prev_share,
+        n: Some(u.active),
+        n_before: Some(u.prev_active),
+        share: true,
+        ..Number::of(read, "Active people who use it", value)
+    });
+    let finished = m.completion.as_ref().and_then(|c| {
+        part(
+            "Sessions that finish it",
+            (c.completed, c.sessions),
+            (c.prev_completed, c.prev_sessions),
+        )
+    });
+    let failed = part(
+        "Its sessions with an error",
+        (e.with_errors, e.sessions),
+        (e.prev_with_errors, e.prev_sessions),
+    );
+    let people = Number {
+        before: Some(u.prev_users as f64),
+        ..Number::of(read, "People who use it", u.users as f64)
+    };
+    let mut out: Vec<Number> = [used, finished, failed, Some(people)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut rest = serde_json::to_value(m).map_err(unavailable)?;
+    if let Some(all) = rest.as_object_mut() {
+        for said in ["use", "completion", "errors"] {
+            all.remove(said);
+        }
+    }
+    leaves(read, "", &rest, &mut out);
+    Ok(out)
+}
+
 /// Every number the reads give, and how many were left out.
 pub(super) async fn numbers<H: Host>(
     host: &H,
@@ -290,8 +342,7 @@ pub(super) async fn numbers<H: Host>(
                 };
                 let h =
                     crate::commands::features::Health::run(host, &Caller::default(), input).await?;
-                let v = serde_json::to_value(&h).map_err(unavailable)?;
-                leaves(&name, "", v.get("measures").unwrap_or(&v), &mut out);
+                out.extend(of_feature(&name, &h.measures)?);
             }
             Read::Account => {
                 let a = super::account(host, p, &about.subject, &about.environment).await?;

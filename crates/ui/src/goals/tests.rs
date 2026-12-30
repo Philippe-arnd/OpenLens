@@ -256,7 +256,10 @@ fn the_goals_that_ended_are_below_with_their_last_value() {
     let mut ev = with(vec![row(None, Spread::Unknown)]);
     ev.past = vec![old];
     let html = page(&ev, true);
-    assert!(html.contains("Past goals 1, 1 reached"), "{html}");
+    assert!(
+        html.contains("Past goals</h2>") && html.contains(">1, 1 reached<"),
+        "{html}"
+    );
     let l = line(&html, "goal-g0");
     assert!(l.contains("Reached on 31 December 2025"), "{l}");
     assert!(l.contains("Better than the goal"), "{l}");
@@ -360,7 +363,10 @@ fn a_past_objective_writes_its_shares_in_percent() {
     };
     ev.objectives = vec![objective("o1", Some(archived), Vec::new())];
     let html = page(&ev, false);
-    assert!(html.contains("Past objectives 1, 1 achieved"), "{html}");
+    assert!(
+        html.contains("Past objectives</h2>") && html.contains(">1, 1 achieved<"),
+        "{html}"
+    );
     let line = |kpi: &str| {
         let label = openlens_engine::goals::kpi_info(kpi).0;
         let rest = &html[html.find(&format!("{label}: ")).unwrap()..];

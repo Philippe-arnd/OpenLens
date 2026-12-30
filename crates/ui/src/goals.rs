@@ -132,7 +132,7 @@ pub fn goals(
     let about = html! { "A goal is a number you want to reach, by a date. It gives a measure its colour: better, too close to call, or worse than the goal." };
     let offer = html! {
         @if admin && !ev.choices.is_empty() {
-            a.btn.primary href={ (page) "?set" } data-set="" data-opener[form.is_some_and(|f| f.change.is_none())] { (icon("plus")) "Set a goal" }
+            a.btn.primary href={ (page) "?set" } data-set="" data-opener[form.is_some_and(|f| f.change.is_none())] { "Set a goal" }
         }
     };
     let free = list::without_a_goal(p.id, ev, admin);
@@ -141,8 +141,9 @@ pub fn goals(
         "Goals",
         Some(p),
         html! {
+            // Outside of the rest: the shell puts the tabs under it.
+            (page_head(&PageHead { title: "Goals", about: Some(about), line, actions: offer }))
             div.goals-page {
-                (page_head(&PageHead { title: "Goals", about: Some(about), line, actions: offer }))
                 @if admin { (dialog::dialog(p.id, ev, deadline, form)) }
                 @if n == 0 {
                     (free)

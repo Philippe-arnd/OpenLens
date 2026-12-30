@@ -65,6 +65,7 @@ fn page(l: &Live, u: &Uptime, more: bool) -> String {
         live: l,
         uptime: u,
         bar: &Board::default(),
+        names: &BTreeMap::from([("search".to_owned(), "Search".to_owned())]),
         more,
     };
     render(live(&p(), &f(), &view))

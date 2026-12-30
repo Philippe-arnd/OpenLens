@@ -25,7 +25,8 @@
   var d = document.getElementById("set-goal");
   if (!d || !d.showPopover) return;
   var kpi = d.querySelector("#goal-kpi"), target = d.querySelector("#goal-target");
-  var offered = d.querySelector("[name=offered]"), status = d.querySelector("[role=status]");
+  var offered = d.querySelector("[name=offered]"), today = d.querySelector(".goal-today");
+  var status = today.querySelector("[role=status]"), line = today.querySelector("[data-line]");
   var opener = document.querySelector("[data-opener]"), timer;
 
   function measure() {
@@ -36,9 +37,30 @@
   function typed() {
     return target.value.trim() === "" ? NaN : +target.value;
   }
+  // The marks of the line, placed as `range_line` of shapes.rs does.
+  function draw(m, t, s) {
+    var all = [m.now, m.low, m.high, t].filter(function (v) { return v != null; });
+    var low = Math.min.apply(null, all), high = Math.max.apply(null, all);
+    var x = function (v) { return high > low ? 8 + 84 * (v - low) / (high - low) : 50; };
+    var set = function (what, of) {
+      var mark = line.querySelector("." + what);
+      Object.keys(of).forEach(function (k) { mark.setAttribute(k, of[k] + "%"); });
+      return mark;
+    };
+    line.className = s === "none" ? "gl-quiet" : "";
+    line.firstElementChild.setAttribute("class", "rline tone-" + s);
+    set("wanted", m.up ? { x: x(t), width: 100 - x(t) } : { x: 0, width: x(t) });
+    set("value", { cx: x(m.now) });
+    set("goal", { x1: x(t), x2: x(t) });
+    var ranged = m.low != null && m.high != null;
+    set("range", ranged ? { x1: x(m.low), x2: x(m.high) } : {}).setAttribute("visibility", ranged ? "visible" : "hidden");
+  }
   function read() {
     var m = measure(), t = typed();
-    var s = isNaN(t) || m.now == null ? "" : standing(m, m.share ? t / 100 : t);
+    if (m.share) t /= 100;
+    var s = !isFinite(t) || m.now == null ? "" : standing(m, t);
+    today.hidden = !s;
+    if (s) draw(m, t, s);
     status.querySelectorAll("[data-reading]").forEach(function (p) {
       p.hidden = p.dataset.reading !== s;
     });

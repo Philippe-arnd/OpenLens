@@ -88,12 +88,12 @@ pub(super) fn last_line(pid: &str, f: &Filters, b: &Board, waiting: Option<usize
                     Some(n) => { strong { (n) " decisions wait for you." } " " }
                     None => {}
                 }
-                (crate::analysed::last(a.last_analysis.as_ref(), a.unavailable.is_some())) "."
+                span.muted.small { (crate::analysed::last(a.last_analysis.as_ref(), a.unavailable.is_some())) "." }
                 @if nothing_yet { " No goal is set: with one, its number shows in colour." }
             }
             @if !shared() {
                 @if nothing_yet { a.btn href={ "/p/" (url_enc(pid)) "/goals" } { "Set a goal" } }
-                @else { a.btn href=(detail_url(pid, "/actions", f)) { "Next actions" } }
+                @else { a.small.mlink href=(detail_url(pid, "/actions", f)) { "Next actions" } }
             }
         }
     }
